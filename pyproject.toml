@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gw2api-client"
+version = "0.1.0"
+description = "A Guild Wars 2 API client that never lets a failed fetch look like a zero"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT" }
+keywords = ["guildwars2", "gw2", "api", "client", "rate-limit"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Topic :: Games/Entertainment",
+]
+# No runtime dependencies on purpose: the default transport is urllib, and
+# anything else plugs in through the Transport protocol.
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+
+[tool.setuptools.packages.find]
+include = ["gw2api*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
