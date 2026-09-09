@@ -145,6 +145,7 @@ class ClassificationTests(unittest.TestCase):
             206: Outcome.PARTIAL,
             304: Outcome.NOT_MODIFIED,
             400: Outcome.FATAL,
+            401: Outcome.RETRY,   # "Invalid access token" - documented as intermittent
             404: Outcome.FATAL,
             429: Outcome.RETRY,
             500: Outcome.RETRY,

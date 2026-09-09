@@ -1,0 +1,17 @@
+# This project has NO runtime dependencies.
+#
+# It uses only the Python standard library, so "installing" it is just having
+# Python 3.9 or newer. That is deliberate: fewer libraries means fewer things
+# that can break, need updating, or behave differently on another machine.
+#
+# Runtime:      (none)
+# Python:       3.9 or newer   (built and tested on 3.11)
+# HTTP:         urllib, from the standard library
+# Storage:      sqlite3 and json, from the standard library
+# Tests:        unittest, from the standard library
+#
+# Optional, for development only - the test suite does not need it:
+#   pytest>=7,<9      an alternative test runner
+#
+# If you swap in a different HTTP library, it plugs in through the Transport
+# protocol in gw2api/transport.py; nothing else in the package changes.

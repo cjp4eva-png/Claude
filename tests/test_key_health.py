@@ -104,6 +104,45 @@ class InvalidKeyRetryTests(unittest.TestCase):
         with self.assertRaises(KeyFailedError):
             self.client.get_one("account")
 
+    def test_a_401_is_treated_as_a_key_problem_like_a_403(self) -> None:
+        # The live API answers a bad or expired key with 401 "Invalid access
+        # token", which the published status table does not mention.
+        self.transport.queue(
+            "/v2/account",
+            [Stub(status=401, body={"text": "Invalid access token"})] * 2
+            + [Stub(status=200, body={"name": "Player.1234"})],
+        )
+
+        record = self.client.get_one("account")
+
+        self.assertEqual("Player.1234", record["name"])
+        self.assertEqual(3, len(self.transport.calls_to("/v2/account")))
+        self.assertEqual(KeyState.HEALTHY, self.client.key_health.state)
+
+    def test_a_401_that_never_clears_says_it_is_about_the_key(self) -> None:
+        from gw2api.cli import humanise
+
+        self.transport.queue(
+            "/v2/account", [Stub(status=401, body={"text": "Invalid access token"})] * 6
+        )
+        with self.assertRaises(Exception) as caught:
+            self.client.get_one("account")
+
+        problem, remedy = humanise(caught.exception)
+        self.assertIn("refused the API key", problem)
+        self.assertIn("account.arena.net", remedy)
+        self.assertEqual(KeyState.SUSPECT, self.client.key_health.state)
+
+    def test_a_key_check_fails_fast_instead_of_working_through_the_ladder(self) -> None:
+        # Startup validation is a diagnostic: it should report in a second, not
+        # in half a minute. Key *death* still needs the long window.
+        self.transport.queue(
+            "/v2/tokeninfo", [Stub(status=401, body={"text": "Invalid access token"})] * 6
+        )
+        with self.assertRaises(Exception):
+            self.client.token_info(force=True)
+        self.assertEqual(2, len(self.transport.calls_to("/v2/tokeninfo")))
+
     def test_a_403_naming_a_scope_is_not_retried(self) -> None:
         # Missing permission is a permanent refusal: retrying it just burns
         # budget on a certainty.

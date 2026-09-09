@@ -1,0 +1,239 @@
+# Design notes
+
+**Looking for how to run this? See the [README](../README.md).** This file is
+the developer-facing companion: why the pieces are shaped the way they are.
+
+A Guild Wars 2 API client built to the behaviour spec in
+[`api-client-spec.md`](api-client-spec.md). It is the layer everything else sits
+on, so its failure modes matter more than its features: getting this wrong
+corrupts every number downstream silently rather than loudly.
+
+Zero runtime dependencies (stdlib `urllib` by default, any HTTP library plugs in
+through the `Transport` protocol). Python 3.9+.
+
+## The four non-negotiables
+
+| | How it is enforced |
+|---|---|
+| **Pin the schema version** on every request | `?v=` is added in one place, `Config` refuses a pin older than `2022-03-23` (below which recipes with currency ingredients vanish from the index), and a caller passing their own `v=` cannot override it |
+| **Never let a failed fetch look like a zero** | Every hole - including the 206 that *looks* like success - becomes a `Gap` row. `BulkResult.missing_ids` is a first-class part of the result, and `complete` is False whenever it is non-empty |
+| **Only the hub talks to ArenaNet** | One `RateLimiter` per process, priority-ordered, with per-class reserves. The rate limit is per IP, so edges ask the hub rather than holding their own client |
+| **Every stored record carries provenance** | `Record.to_dict()` emits `observed_at`, `game_build`, `schema_version`, `source`, `confidence`, `request_id` alongside the payload |
+
+## Usage
+
+```python
+from gw2api import GW2Client, Endpoints, Priority, SQLiteGapStore
+
+api = GW2Client(api_key=os.environ["GW2_API_KEY"], gap_store=SQLiteGapStore("gaps.sqlite"))
+
+# Fail at startup, specifically, instead of 403-ing three hours into a sync.
+api.validate_permissions(["account_sync", "trading_post_history"])
+
+gw2 = Endpoints(api)
+prices = gw2.commerce.prices.sweep(item_ids)      # chunked, rate limited, retried
+
+for record in prices:                              # payload + provenance
+    store_row(record.to_dict())
+for gap in prices.gaps:                            # holes, recorded as facts
+    store_gap(gap.to_dict())
+
+if not prices.complete:
+    log.warning("%d ids did not come back", len(prices.missing_ids))
+```
+
+`../examples/hub_sweep.py` runs the whole flow against a fake transport - no key,
+no network:
+
+```console
+$ python3 examples/hub_sweep.py
+sweeping 250 items (~2 requests at 5/s)
+  observed : 248
+  missing  : ['7', '42']  <- gaps, not zeroes
+```
+
+## Module shape
+
+```
+gw2api/
+  client        auth, schema pinning, headers, bulk chunking, 206 handling
+  ratelimit     token bucket, priority queue, budget accounting
+  retry         backoff policy, transient classification, key health
+  gaps          gap recording and query (in-memory + SQLite stores)
+  cache         static data cache, build-change invalidation
+  availability  known-disabled endpoints, weekly re-probe
+  provenance    the envelope every stored record carries
+  enums         unknown-value bucketing
+  permissions   feature -> scope map, startup validation
+  transport     HTTP protocol + stdlib implementation
+  clock         injectable time (real / virtual)
+  testing       FakeTransport and friends, shipped for downstream tests
+  endpoints/    thin typed wrappers per endpoint family
+
+  settings      config file loading, validation, secret resolution
+  observability rotating logs, secret redaction, request lines
+  storage       JSONL observations, sweep progress, health, retention
+  sweep         resumable sweeps, heartbeat
+  cli           the operator's commands
+```
+
+Everything above `endpoints/` is unaware of rate limits and retries. That is the
+deal: get the bottom layers right once and no caller has to think about them.
+
+The five modules below the blank line are the operational layer added for §12:
+they turn the library into something a non-developer can run, without the
+library itself gaining a dependency on any of them.
+
+## Behaviour worth knowing
+
+**206 is the dangerous one.** It looks like success. `get_ids` diffs the
+requested id set against the returned one and records the difference:
+
+```python
+result = api.get_ids("commerce/prices", [1, 2, 3])   # API returns only 1
+result.records        # [Record(id=1, ...)]
+result.missing_ids    # ('2', '3')
+result.complete       # False
+api.gaps.is_gap("commerce/prices", 2)                # True - a hole, not a zero
+```
+
+A 200 that quietly drops ids is treated identically, because the caller cannot
+tell the difference and "missing never means zero" has to hold either way. A 404
+saying *all ids provided are invalid* is the opposite case - the API looked and
+there is nothing there - so those ids land in `invalid_ids`, not in gaps.
+
+**Three states stay distinguishable.** `observed value` (a record), `known gap`
+(a `Gap` row), `never looked` (no row at all). Valuation must treat a gap as
+unknown, never as zero; anything crossing one inherits reduced confidence.
+
+**A gap that later succeeds is resolved, not deleted.** Both records are
+retained, so "we had a hole here between 14:05 and 14:11" stays answerable.
+
+**Keys have health, not a death switch.** A 403 whose body says *invalid key* is
+documented as intermittent, so it is retried and the key becomes `suspect`. It
+only becomes `failed` after repeated failures spread across a long window
+**and** a `/v2/tokeninfo` verification - `mark_failed(verified=False)` raises on
+purpose.
+
+**503 is not a retry case.** `/v2/vendors`, `/v2/gemstore/catalog`, `/v2/events`,
+`/v2/account/mail`, `/v2/pvp/rewardtracks`, `/v2/wvw/rewardtracks`,
+`/v2/adventures`, `/v2/characters/:id/dungeons` and `/v2/achievements/daily` are
+on the known-disabled list and are never called. A 503 seen at runtime adds the
+endpoint to the same registry; it is re-probed weekly rather than retried.
+
+**Unknown enum values never crash and are never dropped.** ArenaNet adds enum
+values without a schema bump, so unknown values parse to `"unknown"` with the
+raw string preserved under `unknown_enums`, and the sighting is counted in
+`client.status()["unknown_enum_values"]`.
+
+**The schema pin is load-bearing, verified against the live API.** Fetching the
+recipe index at both schemas is a two-request experiment anyone can repeat:
+
+```
+recipe index @2022-03-23 : 13371
+recipe index @2019-12-19 : 13183
+recipes only visible with the pinned schema: 188   # every one has a Currency ingredient
+```
+
+188 recipes - the legendary-crafting ones - simply do not exist as far as an
+under-pinned client is concerned, and nothing about the response says so. That
+is why the floor is enforced in `Config` rather than left to a comment.
+
+**The build id dates everything.** Static reference data is cached until
+`/v2/build` reports a new build, at which point entries become suspect and are
+revalidated (with `If-Modified-Since` where the API offered a `Last-Modified`).
+If the build cannot be determined at all the cache fails *closed*: entries go
+stale and records minted meanwhile are downgraded from `confirmed` to
+`estimated`. Market data is never cached - the snapshot is the point - except
+that `commerce/transactions` is server-cached for five minutes, and the wrapper
+refuses to re-poll inside that window unless forced.
+
+**Budget is split by job class.** Strict priority with per-class reserves, so a
+market sweep cannot spend the burst an interactive question will need:
+
+| Job | Priority | Reserve it must leave |
+|---|---|---|
+| `INTERACTIVE` (a user asked) | highest, preempts | 0 |
+| `ACCOUNT_SYNC` | medium | 30 |
+| `MARKET_SWEEP` (~135 requests) | low | 60 |
+| `BACKFILL` | lowest | 120 |
+
+A 429 drains the bucket and holds it for `Retry-After`; queued work keeps its
+place and resumes rather than being discarded.
+
+## Operations (§12)
+
+**The key is never in the code.** `settings.py` resolves it from the config
+file, an environment variable, or a key file, and records *where* it came from
+so the status line can say so without saying what it is. `config.local.json` is
+gitignored by name; `config.example.json` ships with a placeholder that the
+loader explicitly rejects, so nobody accidentally sends `PASTE-YOUR-API-KEY-HERE`
+to ArenaNet. A `SecretFilter` on every log handler rewrites the key to `****`
+plus its last four characters if it ever reaches a log record by another route.
+
+**One option table, three outputs.** `settings.OPTIONS` is the single source of
+truth: it drives validation, generates `config.example.json`, and generates the
+settings table in the README. Tests assert all three agree, so a new setting
+cannot be added without documentation appearing alongside it.
+
+**Failing safely at startup.** A missing config file, malformed JSON, an unknown
+setting, a wrong type or a bad logging level each stop startup with a sentence
+naming the file, the setting, and the fix — including a "did you mean?" for
+misspellings. It never falls back to silent defaults.
+
+**Resumability is per chunk, not per sweep.** `SweepRunner` saves progress after
+every chunk of 200 ids, keyed by a fingerprint of the id list and chunk size. An
+interrupted sweep resumes at the next chunk and appends to the same file under
+the same `request_id`, so a resumed sweep is still one sweep. If the watchlist
+changes, the fingerprint changes and it starts fresh rather than stitching two
+different jobs together.
+
+**Nothing deletes itself.** Retention is a listing by default. Deletion needs
+`storage.allow_delete` in the config *and* `--yes` on the command line — two
+locks on the same door, so an operator who has not thought about deletion cannot
+lose data by running one command.
+
+**`Clock.wait`.** The daemon loop needs to sleep for five minutes and still stop
+instantly on Ctrl+C. A plain sleep ignores the stop request; a plain
+`Event.wait` ignores the injected clock and makes the loop untestable. The clock
+protocol owns both, so `run_forever` is exercised in the test suite in
+microseconds.
+
+## Tests
+
+The eight cases the spec asks for first, each in a named test:
+
+| Spec case | Test |
+|---|---|
+| 1. 206 -> gaps recorded, present ids processed | `tests/test_partial_206.py` |
+| 2. 403 "invalid key" -> retried, not failed | `tests/test_key_health.py` |
+| 3. 429 -> backs off, resumes, queue intact | `tests/test_ratelimit.py` |
+| 4. Unknown enum -> `unknown`, raw preserved | `tests/test_enums.py` |
+| 5. Build id change -> static cache invalidated | `tests/test_cache.py` |
+| 6. 201 ids -> split into two requests | `tests/test_request_construction.py` |
+| 7. Missing permission at startup -> actionable error | `tests/test_permissions.py` |
+| 8. Gap then success -> resolved, both retained | `tests/test_gaps.py` |
+
+And for §12:
+
+| Requirement | Test |
+|---|---|
+| Key from file / env / key-file, never in code, redacted everywhere | `tests/test_settings.py` |
+| Malformed config stops startup with an actionable message | `tests/test_settings.py` |
+| Example config and README table stay in step with the code | `tests/test_settings.py` |
+| Requests, gaps and retries logged; bodies withheld | `tests/test_logging.py` |
+| Interrupted sweep resumes instead of restarting | `tests/test_sweep.py` |
+| Health signal written every cycle | `tests/test_sweep.py` |
+| Nothing deleted without config permission *and* confirmation | `tests/test_sweep.py`, `tests/test_cli.py` |
+| Failures print advice, never a stack trace | `tests/test_cli.py` |
+
+Time is injected, so the full backoff ladder and the weekly re-probe window run
+in virtual time:
+
+```console
+$ python3 -m unittest discover -s tests -t .
+Ran 166 tests in 0.40s
+OK
+```
+
+`pytest` works too, if you have it.

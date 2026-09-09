@@ -151,7 +151,10 @@ def classify(
             status=status,
             gap_reason=GapReason.BAD_REQUEST,
         )
-    if status == 403:
+    if status in (401, 403):
+        # The live API answers a bad or expired key with 401 ("Invalid access
+        # token") and a scope problem with 403.  Both are about the key, so both
+        # land here; the body decides which kind of problem it is.
         scopes = missing_scopes_from(body)
         if scopes:
             return Decision(
@@ -166,7 +169,7 @@ def classify(
             # Documented behaviour: valid keys intermittently return invalid.
             return Decision(
                 Outcome.RETRY,
-                f"403 reported the key invalid ({_body_text(body) or 'no detail'}); "
+                f"the API reported the key invalid ({_body_text(body) or 'no detail'}); "
                 f"this is documented as intermittent, retrying rather than "
                 f"marking the key dead",
                 status=status,

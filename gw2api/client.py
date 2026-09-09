@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import threading
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Iterable, Iterator, Mapping, Sequence
 from urllib.parse import urlencode
 
@@ -40,11 +41,13 @@ from .errors import (
     ServerError,
     TransportError,
 )
-from .gaps import Gap, GapReason, GapStore, InMemoryGapStore
+from .gaps import Gap, GapReason, GapStore, InMemoryGapStore, SQLiteGapStore
+from .observability import get_logger, request_line
 from .permissions import explain_missing, missing_scopes
 from .provenance import Confidence, Provenance, Record, Source, new_request_id
 from .ratelimit import BudgetExhaustedError, Priority, RateLimiter
 from .retry import BackoffPolicy, Decision, KeyHealth, KeyState, Outcome, classify
+from .settings import Settings
 from .transport import HTTPResponse, Transport, UrllibTransport
 
 #: Endpoint families that require a key.  Used to decide whether to attach the
@@ -186,6 +189,8 @@ class GW2Client:
         key_health: KeyHealth | None = None,
         backoff: BackoffPolicy | None = None,
         source: Source = Source.GW2_API,
+        logger: Any = None,
+        log_response_bodies: bool = False,
     ) -> None:
         self.config = config or Config()
         self.clock = clock or SystemClock()
@@ -198,12 +203,44 @@ class GW2Client:
         self.key_health = key_health or KeyHealth(self.config.key_health, clock=self.clock)
         self.backoff = backoff or BackoffPolicy(self.config.retry)
         self.source = source
+        self.log = logger or get_logger("client")
+        #: Bodies are large and can contain account data; opt in deliberately.
+        self.log_response_bodies = log_response_bodies
         self._api_key = api_key
         self._token_info: TokenInfo | None = None
         self._lock = threading.RLock()
         self._in_build_fetch = False
         self._in_verify = False
         self.requests_made = 0
+
+    @classmethod
+    def from_settings(
+        cls,
+        settings: Settings,
+        *,
+        transport: Transport | None = None,
+        clock: Clock | None = None,
+        gap_store: GapStore | None = None,
+        logger: Any = None,
+    ) -> "GW2Client":
+        """Build a client from a validated config file.
+
+        The key comes from ``settings`` - which read it from the config file,
+        an environment variable or a key file - and never from source code.
+        """
+        if gap_store is None:
+            database = Path(settings.storage.gap_database)
+            database.parent.mkdir(parents=True, exist_ok=True)
+            gap_store = SQLiteGapStore(str(database))
+        return cls(
+            api_key=settings.api_key,
+            config=settings.client,
+            transport=transport,
+            clock=clock,
+            gap_store=gap_store,
+            logger=logger,
+            log_response_bodies=settings.logging.log_response_bodies,
+        )
 
     # ------------------------------------------------------------------ auth
 
@@ -254,6 +291,7 @@ class GW2Client:
         record_gaps: bool = True,
         timeout: float | None = None,
         extra_headers: Mapping[str, str] | None = None,
+        max_attempts: int | None = None,
     ) -> FetchResult:
         """One logical request: rate-limited, retried, cached, gap-recorded.
 
@@ -290,26 +328,32 @@ class GW2Client:
         url = self.build_url(endpoint, params)
 
         attempt = 0
-        last: Decision | None = None
         while True:
             attempt += 1
-            self.limiter.acquire(priority)
+            waited = self.limiter.acquire(priority)
             response: HTTPResponse | None = None
+            body: Any = None
+            started = self.clock.monotonic()
             try:
                 response = self.transport.request(
                     "GET", url, headers=headers, timeout=timeout or self.config.timeout
                 )
+                body = response.json()
                 decision = classify(
                     status=response.status,
-                    body=response.json(),
+                    body=body,
                     headers=response.headers,
                     has_ids=bool(ids),
                 )
             except TransportError as exc:
                 decision = classify(exception=exc)
+            duration = self.clock.monotonic() - started
             with self._lock:
                 self.requests_made += 1
-            last = decision
+            self._log_request(
+                endpoint=endpoint, decision=decision, body=body, ids=ids,
+                duration=duration, waited=waited, attempt=attempt, request_id=request_id,
+            )
 
             if decision.outcome is Outcome.NOT_MODIFIED and cacheable:
                 entry = self.cache.note_not_modified(key)
@@ -323,7 +367,7 @@ class GW2Client:
                 if authenticated:
                     self.key_health.record_success()
                 self.availability.mark_available(endpoint)
-                payload = response.json() if response is not None else None
+                payload = body if response is not None else None
                 if cacheable and response is not None and decision.outcome is Outcome.SUCCESS:
                     self.cache.put(
                         key, payload,
@@ -360,13 +404,23 @@ class GW2Client:
                 if decision.status == 429:
                     hold = self.limiter.note_rate_limited(decision.retry_after)
                     delay = decision.retry_after or hold
-                elif decision.status == 403 and authenticated:
-                    # Documented flaky-403.  Suspect, not dead.
-                    self.key_health.record_failure(403, decision.message)
+                elif decision.status in (401, 403) and authenticated:
+                    # Documented flaky key rejection.  Suspect, not dead.
+                    self.key_health.record_failure(decision.status, decision.message)
                     delay = self.backoff.delay_for(attempt, retry_after=decision.retry_after)
                 else:
                     delay = self.backoff.delay_for(attempt, retry_after=decision.retry_after)
-                if self.backoff.should_retry(attempt):
+                allowed = max_attempts or self.backoff.max_attempts
+                if attempt < allowed:
+                    self.log.warning(
+                        "retrying %s",
+                        request_line(
+                            endpoint=endpoint, status=decision.status,
+                            attempt=attempt, request_id=request_id,
+                            note=f"in {delay:.1f}s ({attempt} of "
+                                 f"{allowed}): {decision.message}",
+                        ),
+                    )
                     self.clock.sleep(delay)
                     continue
                 if record_gaps:
@@ -377,17 +431,55 @@ class GW2Client:
                 raise self._error_for(decision, endpoint, url, attempt, request_id, exhausted=True)
 
             # FATAL
-            if authenticated and decision.status == 403 and not decision.missing_scopes:
+            if authenticated and decision.status in (401, 403) and not decision.missing_scopes:
                 # A *scope* 403 says the key is fine and the permissions are
                 # not; counting it against key health would blame the wrong
                 # thing and eventually quarantine a perfectly good key.
-                self.key_health.record_failure(403, decision.message)
+                self.key_health.record_failure(decision.status, decision.message)
             if record_gaps:
                 self._record_gap(
                     endpoint, ids, decision.gap_reason or GapReason.SERVER_ERROR,
                     decision.status, request_id, decision.message,
                 )
             raise self._error_for(decision, endpoint, url, attempt, request_id)
+
+    def _log_request(
+        self,
+        *,
+        endpoint: str,
+        decision: Decision,
+        body: Any,
+        ids: Sequence[Any] | None,
+        duration: float,
+        waited: float,
+        attempt: int,
+        request_id: str,
+    ) -> None:
+        """One line per request: endpoint, status, duration, ids in vs out."""
+        returned = len(body) if isinstance(body, list) else (1 if isinstance(body, Mapping) else None)
+        line = request_line(
+            endpoint=endpoint,
+            status=decision.status,
+            duration=duration,
+            attempt=attempt,
+            ids_requested=len(ids) if ids else None,
+            ids_returned=returned,
+            request_id=request_id,
+            note=f"queued {waited:.1f}s" if waited >= 1.0 else "",
+        )
+        if decision.outcome in (Outcome.SUCCESS, Outcome.NOT_MODIFIED):
+            self.log.info("%s", line)
+        elif decision.outcome is Outcome.PARTIAL:
+            self.log.warning("%s partial=yes", line)
+        elif decision.outcome is Outcome.ALL_IDS_INVALID:
+            self.log.info("%s note=no such ids", line)
+        elif decision.outcome is Outcome.RETRY:
+            self.log.warning("%s failed=%s", line, decision.message)
+        else:
+            self.log.error("%s failed=%s", line, decision.message)
+        if self.log_response_bodies:
+            # Off by default: bodies are large and can contain account data.
+            self.log.debug("body endpoint=%s payload=%s", endpoint, body)
 
     # ------------------------------------------------------------- preflight
 
@@ -434,6 +526,15 @@ class GW2Client:
         detail: str | None = None,
     ) -> list[Gap]:
         now = self.clock.now()
+        self.log.warning(
+            "gap endpoint=%s ids=%s reason=%s status=%s request=%s %s",
+            endpoint,
+            len(ids) if ids else "-",
+            reason.value,
+            status if status is not None else "-",
+            request_id[:8],
+            detail or "",
+        )
         if ids:
             return self.gaps.record_ids(
                 endpoint, ids, reason=reason, attempted_at=now, http_status=status,
@@ -466,7 +567,7 @@ class GW2Client:
             return RetriesExhaustedError(f"{message} (gave up after {attempts} attempts)", **kwargs)
         if decision.status == 400:
             return BadRequestError(message, **kwargs)
-        if decision.status == 403:
+        if decision.status in (401, 403):
             if decision.missing_scopes:
                 return MissingPermissionError(message, missing=decision.missing_scopes)
             return AuthError(message, **kwargs)
@@ -769,14 +870,19 @@ class GW2Client:
 
     # ------------------------------------------------------- key validation
 
-    def token_info(self, *, force: bool = False) -> TokenInfo:
+    def token_info(self, *, force: bool = False, attempts: int = 2) -> TokenInfo:
         """``/v2/tokeninfo``: what this key actually is and what it carries."""
         with self._lock:
             cached = self._token_info
         if cached is not None and not force:
             return cached
-        fetched = self.fetch("tokeninfo", priority=Priority.INTERACTIVE, authenticated=True,
-                             use_cache=False, record_gaps=False)
+        fetched = self.fetch(
+            "tokeninfo", priority=Priority.INTERACTIVE, authenticated=True,
+            use_cache=False, record_gaps=False,
+            # A key check is a diagnostic: report quickly rather than working
+            # through the full ladder.  Key *death* still needs the long window.
+            max_attempts=attempts,
+        )
         payload = fetched.payload or {}
         info = TokenInfo(
             id=str(payload.get("id", "")),

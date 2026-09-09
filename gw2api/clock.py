@@ -29,6 +29,13 @@ class Clock(Protocol):
     def sleep(self, seconds: float) -> None:
         """Block for ``seconds`` (virtual time under :class:`ManualClock`)."""
 
+    def wait(self, seconds: float, event: "threading.Event | None" = None) -> bool:
+        """Sleep, but wake early if ``event`` is set.  True if it was set.
+
+        This is what a long-running loop waits on: a plain sleep would ignore a
+        stop request until it finished, and a plain ``Event.wait`` would ignore
+        the injected clock and make the loop untestable."""
+
 
 class SystemClock:
     """Real time."""
@@ -44,6 +51,12 @@ class SystemClock:
     def sleep(self, seconds: float) -> None:
         if seconds > 0:
             time.sleep(seconds)
+
+    def wait(self, seconds: float, event: threading.Event | None = None) -> bool:
+        if event is None:
+            self.sleep(seconds)
+            return False
+        return event.wait(max(0.0, seconds))
 
 
 class ManualClock:
@@ -74,6 +87,13 @@ class ManualClock:
         with self._lock:
             self.slept.append(seconds)
         self.advance(seconds)
+
+    def wait(self, seconds: float, event: threading.Event | None = None) -> bool:
+        """Virtual time passes instantly; an already-set event still wins."""
+        if event is not None and event.is_set():
+            return True
+        self.sleep(seconds)
+        return bool(event is not None and event.is_set())
 
     def advance(self, seconds: float) -> None:
         """Move both the monotonic and wall clocks forward."""

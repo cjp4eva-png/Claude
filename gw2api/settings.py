@@ -1,0 +1,673 @@
+"""Configuration from a file, not constants in the source.
+
+One table of :class:`Option` rows below is the single source of truth for every
+setting.  It drives three things that would otherwise drift apart:
+
+* validation, including the human-readable error when a setting is misspelled
+  or the wrong type,
+* ``config.example.json``,
+* the settings table in the README.
+
+The API key never appears in source code.  It is read from the config file, an
+environment variable, or a file containing just the key - and it is redacted to
+its last four characters anywhere it might be printed.
+"""
+
+from __future__ import annotations
+
+import difflib
+import json
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Iterable, Mapping
+
+from .config import (
+    CacheConfig,
+    Config,
+    KeyHealthConfig,
+    RateLimitConfig,
+    RetryConfig,
+)
+from .errors import ConfigError
+
+#: What the CLI looks for when no path is given.
+DEFAULT_CONFIG_FILENAME = "config.local.json"
+EXAMPLE_CONFIG_FILENAME = "config.example.json"
+#: Environment variable naming an alternative config file.
+CONFIG_PATH_ENV = "GW2_CONFIG"
+#: Default environment variable holding the key itself.
+DEFAULT_KEY_ENV = "GW2_API_KEY"
+
+
+class SettingsError(ConfigError):
+    """A configuration problem, phrased for the person who has to fix it.
+
+    Every instance carries a ``problem`` (what is wrong) and a ``remedy`` (what
+    to do about it), because a stack trace is not an instruction.
+    """
+
+    def __init__(self, problem: str, remedy: str = "", *, path: str | os.PathLike[str] | None = None) -> None:
+        self.problem = problem
+        self.remedy = remedy
+        self.path = str(path) if path else None
+        message = problem if not remedy else f"{problem}\n\nWhat to do: {remedy}"
+        super().__init__(message)
+
+
+# --------------------------------------------------------------------------- #
+# The option table                                                            #
+# --------------------------------------------------------------------------- #
+
+# Phrased so they read correctly inside "the setting X must be ...".
+TEXT = "some text"
+TEXT_OR_NULL = "some text, or left empty"
+WHOLE = "a whole number"
+WHOLE_OR_NULL = "a whole number, or left empty"
+NUMBER = "a number"
+YESNO = "true or false"
+TEXT_LIST = "a list of text in [square brackets]"
+NUMBER_LIST = "a list of whole numbers in [square brackets]"
+RESERVE_MAP = "a group of reserves, one per kind of job"
+
+
+@dataclass(frozen=True)
+class Option:
+    """One setting: where it lives, what it accepts, and what changing it does."""
+
+    path: str
+    kind: str
+    default: Any
+    description: str
+
+    @property
+    def section(self) -> str:
+        return self.path.split(".")[0] if "." in self.path else ""
+
+    @property
+    def name(self) -> str:
+        return self.path.split(".")[-1]
+
+
+OPTIONS: tuple[Option, ...] = (
+    Option("api_key", TEXT_OR_NULL, None,
+           "Your Guild Wars 2 API key. Leave it out and the key is read from the "
+           "environment variable named by api_key_env instead."),
+    Option("api_key_env", TEXT, DEFAULT_KEY_ENV,
+           "Name of the environment variable to read the key from when api_key is not set."),
+    Option("api_key_file", TEXT_OR_NULL, None,
+           "Path to a file containing only the key, if you would rather keep it "
+           "outside this config file entirely."),
+    Option("features", TEXT_LIST, ["account_sync"],
+           "Which features you intend to use. At startup the key is checked against "
+           "the permissions these need, so a missing permission is reported "
+           "immediately instead of failing hours later."),
+
+    Option("api.schema_version", TEXT, Config().schema_version,
+           "The API schema version to pin. Do not lower this below 2022-03-23: "
+           "older versions silently hide every recipe that uses a currency "
+           "ingredient. Changing it means newly stored data is not directly "
+           "comparable with older data."),
+    Option("api.base_url", TEXT, "https://api.guildwars2.com",
+           "The web address of the Guild Wars 2 API. There is no reason to change "
+           "this unless ArenaNet moves it or you are testing against a stand-in server."),
+    Option("api.language", TEXT_OR_NULL, None,
+           "Language for names and descriptions (en, de, fr, es, zh). "
+           "Leave empty for the API default."),
+    Option("api.timeout_seconds", NUMBER, 30,
+           "How long to wait for a single request before treating it as a timeout "
+           "and retrying. Raise it on a slow connection."),
+
+    Option("rate_limit.burst", WHOLE, 300,
+           "How many requests can be made back-to-back before throttling begins. "
+           "300 is the published limit; lowering it is polite, raising it will "
+           "get you rate limited."),
+    Option("rate_limit.refill_per_second", NUMBER, 5,
+           "How many requests per second are allowed once the burst above is used "
+           "up. 5 is the published limit; going higher will get you rate limited."),
+    Option("rate_limit.max_wait_seconds", NUMBER, 300,
+           "How long a job will queue for a free request slot before giving up "
+           "and recording a gap."),
+    Option("rate_limit.reserves", RESERVE_MAP,
+           {"interactive": 0, "account_sync": 30, "market_sweep": 60, "backfill": 120},
+           "How many requests each kind of job must leave unspent for more "
+           "important jobs. Raising a number makes that job yield sooner; "
+           "interactive should stay at 0 so your own questions never queue."),
+
+    Option("retry.max_attempts", WHOLE, 5,
+           "How many times a failing request is tried before it is recorded as a gap."),
+    Option("retry.first_delay_seconds", NUMBER, 1,
+           "How long to wait before trying a failed request again. Each further "
+           "retry waits longer, up to max_delay_seconds."),
+    Option("retry.delay_multiplier", NUMBER, 2,
+           "How much longer each retry waits than the one before (2 gives 1s, 2s, 4s, 8s...)."),
+    Option("retry.max_delay_seconds", NUMBER, 16,
+           "The longest wait between retries, however many times a request has "
+           "already failed."),
+    Option("retry.jitter", YESNO, True,
+           "Adds a little randomness to retry timing so several jobs do not all "
+           "retry at the same instant. Turn it off only when reproducing a problem."),
+
+    Option("key_health.failures_before_failed", WHOLE, 3,
+           "How many consecutive failures it takes before the key is considered "
+           "dead rather than merely flaky."),
+    Option("key_health.window_minutes", NUMBER, 15,
+           "Those failures must also be spread over at least this long. Together "
+           "these two stop a brief outage from retiring a perfectly good key."),
+    Option("key_health.recheck_after_seconds", NUMBER, 60,
+           "How long to wait before re-testing a key that has started failing."),
+
+    Option("cache.build_poll_seconds", NUMBER, 60,
+           "How often to ask which game build is live. A new build is what makes "
+           "stored item and recipe data suspect, so this is checked regularly."),
+    Option("cache.transactions_cache_seconds", NUMBER, 300,
+           "The trading post history endpoint is cached by ArenaNet for five "
+           "minutes; asking more often spends requests for identical data."),
+    Option("cache.disabled_reprobe_days", NUMBER, 7,
+           "How often to re-test endpoints that ArenaNet has switched off."),
+    Option("cache.enabled", YESNO, True,
+           "Whether to reuse item and recipe data between runs. Turning this off "
+           "makes everything slower and spends far more requests."),
+
+    Option("sweep.interval_minutes", NUMBER, 5,
+           "How long to wait between price sweeps when running continuously."),
+    Option("sweep.endpoints", TEXT_LIST, ["commerce/prices"],
+           "Which endpoints each sweep collects. commerce/listings is much heavier "
+           "per item - use a watchlist if you add it."),
+    Option("sweep.watchlist", NUMBER_LIST, [],
+           "Item ids to sweep. Leave empty to sweep every tradable item "
+           "(about 27,000 items, roughly 135 requests, under a minute)."),
+    Option("sweep.ids_per_request", WHOLE, 200,
+           "How many ids go in one request. 200 is the API maximum and there is "
+           "no reason to lower it."),
+    Option("sweep.resume_interrupted", YESNO, True,
+           "If a sweep is interrupted, continue it on the next run instead of "
+           "starting over."),
+
+    Option("storage.directory", TEXT, "data",
+           "Folder where collected data is written, as one file per sweep. Point "
+           "this at a drive with room to grow if you sweep the whole market."),
+    Option("storage.gap_database", TEXT, "data/gaps.sqlite",
+           "File recording every hole in the data - what was missing, when, and why."),
+    Option("storage.state_directory", TEXT, "state",
+           "Folder holding progress and health files. Deleting these loses the "
+           "ability to resume an interrupted sweep, nothing more."),
+    Option("storage.retention_days", WHOLE_OR_NULL, None,
+           "How many days of collected data to keep. Empty means keep everything "
+           "forever. Nothing is ever deleted automatically - see allow_delete."),
+    Option("storage.allow_delete", YESNO, False,
+           "Must be turned on before the 'prune' command will delete anything. "
+           "Left off, old data is only ever listed, never removed."),
+
+    Option("logging.directory", TEXT, "logs",
+           "Folder where log files are written. This is the first place to look "
+           "when something has gone wrong overnight."),
+    Option("logging.level", TEXT, "INFO",
+           "How much detail to log: DEBUG, INFO, WARNING or ERROR. INFO records "
+           "every request; WARNING records only problems."),
+    Option("logging.console", YESNO, True,
+           "Also print log lines to the screen while running. Turn this off when "
+           "running in the background; the log file still records everything."),
+    Option("logging.max_file_size_mb", NUMBER, 5,
+           "How large one log file grows before a fresh one is started. Older "
+           "files are kept according to keep_files below."),
+    Option("logging.keep_files", WHOLE, 7,
+           "How many older log files to keep before the oldest is discarded. "
+           "Seven files of five megabytes covers a normal week."),
+    Option("logging.log_response_bodies", YESNO, False,
+           "Log the full contents of every response. Off by default: the files "
+           "are enormous and can contain your account data."),
+)
+
+OPTIONS_BY_PATH: Mapping[str, Option] = {o.path: o for o in OPTIONS}
+SECTIONS: tuple[str, ...] = tuple(dict.fromkeys(o.section for o in OPTIONS if o.section))
+VALID_LOG_LEVELS = ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL")
+
+
+# --------------------------------------------------------------------------- #
+# Validation                                                                  #
+# --------------------------------------------------------------------------- #
+
+def _is_whole(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _describe(value: Any) -> str:
+    if isinstance(value, str):
+        return f'"{value}"'
+    if value is None:
+        return "nothing"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value)
+
+
+def _check(option: Option, value: Any, source: str) -> Any:
+    """Validate one setting, or raise a message the operator can act on."""
+    kind = option.kind
+    problem = f"{source}: the setting '{option.path}' must be {kind}, but it is {_describe(value)}."
+    remedy = f"{option.description}"
+
+    if kind == TEXT:
+        if not isinstance(value, str) or not value.strip():
+            raise SettingsError(problem, remedy, path=source)
+        return value
+    if kind == TEXT_OR_NULL:
+        if value is None or (isinstance(value, str) and not value.strip()):
+            return None
+        if not isinstance(value, str):
+            raise SettingsError(problem, remedy, path=source)
+        return value
+    if kind == WHOLE:
+        if not _is_whole(value) or value < 0:
+            raise SettingsError(problem, remedy, path=source)
+        return value
+    if kind == WHOLE_OR_NULL:
+        if value is None:
+            return None
+        if not _is_whole(value) or value < 0:
+            raise SettingsError(problem, remedy, path=source)
+        return value
+    if kind == NUMBER:
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
+            raise SettingsError(problem, remedy, path=source)
+        return float(value)
+    if kind == YESNO:
+        if not isinstance(value, bool):
+            raise SettingsError(
+                f"{source}: the setting '{option.path}' must be true or false, "
+                f"but it is {_describe(value)}.",
+                remedy, path=source,
+            )
+        return value
+    if kind == TEXT_LIST:
+        if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+            raise SettingsError(problem, remedy, path=source)
+        return list(value)
+    if kind == NUMBER_LIST:
+        if not isinstance(value, list) or not all(_is_whole(v) for v in value):
+            raise SettingsError(problem, remedy, path=source)
+        return list(value)
+    if kind == RESERVE_MAP:
+        known = ("interactive", "account_sync", "market_sweep", "backfill")
+        if not isinstance(value, dict):
+            raise SettingsError(problem, remedy, path=source)
+        for name, amount in value.items():
+            if name not in known:
+                raise SettingsError(
+                    f"{source}: '{option.path}' has an entry called '{name}', which is not a "
+                    f"kind of job. The kinds are: {', '.join(known)}.",
+                    remedy, path=source,
+                )
+            if not _is_whole(amount) or amount < 0:
+                raise SettingsError(
+                    f"{source}: the reserve for '{name}' must be a whole number, "
+                    f"but it is {_describe(amount)}.",
+                    remedy, path=source,
+                )
+        merged = dict(OPTIONS_BY_PATH["rate_limit.reserves"].default)
+        merged.update(value)
+        return merged
+    raise AssertionError(f"unhandled option kind {kind!r}")  # pragma: no cover
+
+
+def _unknown_setting(name: str, valid: Iterable[str], source: str, where: str) -> SettingsError:
+    valid = sorted(valid)
+    suggestion = difflib.get_close_matches(name, valid, n=1, cutoff=0.6)
+    hint = f" Did you mean '{suggestion[0]}'?" if suggestion else ""
+    return SettingsError(
+        f"{source}: '{name}' is not a setting{where}.{hint}",
+        f"Remove it, or use one of: {', '.join(valid)}.",
+        path=source,
+    )
+
+
+def _validate(raw: Mapping[str, Any], source: str) -> dict[str, Any]:
+    """Turn the parsed file into validated values, defaults filled in."""
+    top_level = {o.name for o in OPTIONS if not o.section}
+    for name in raw:
+        if name not in top_level and name not in SECTIONS:
+            raise _unknown_setting(name, set(top_level) | set(SECTIONS), source, "")
+
+    values: dict[str, Any] = {}
+    for option in OPTIONS:
+        if option.section:
+            section = raw.get(option.section, {})
+            if not isinstance(section, dict):
+                raise SettingsError(
+                    f"{source}: '{option.section}' must be a group of settings in "
+                    f"{{ curly braces }}, but it is {_describe(section)}.",
+                    f"See {EXAMPLE_CONFIG_FILENAME} for the expected shape.",
+                    path=source,
+                )
+            present = option.name in section
+            value = section.get(option.name, option.default)
+        else:
+            present = option.name in raw
+            value = raw.get(option.name, option.default)
+        values[option.path] = _check(option, value, source) if present else option.default
+
+    for section_name in SECTIONS:
+        section = raw.get(section_name, {})
+        if isinstance(section, dict):
+            valid = {o.name for o in OPTIONS if o.section == section_name}
+            for name in section:
+                if name not in valid:
+                    raise _unknown_setting(name, valid, source, f" in the '{section_name}' group")
+
+    level = str(values["logging.level"]).upper()
+    if level not in VALID_LOG_LEVELS:
+        raise SettingsError(
+            f"{source}: logging.level is \"{values['logging.level']}\", which is not a "
+            f"logging level.",
+            f"Use one of: {', '.join(VALID_LOG_LEVELS)}.",
+            path=source,
+        )
+    values["logging.level"] = level
+    return values
+
+
+# --------------------------------------------------------------------------- #
+# Settings                                                                    #
+# --------------------------------------------------------------------------- #
+
+def redact(secret: str | None) -> str:
+    """Anything a key might be printed into goes through here first."""
+    if not secret:
+        return "(not set)"
+    tail = secret[-4:] if len(secret) >= 4 else ""
+    return f"****{tail}"
+
+
+@dataclass(frozen=True)
+class LoggingSettings:
+    directory: str = "logs"
+    level: str = "INFO"
+    console: bool = True
+    max_file_size_mb: float = 5.0
+    keep_files: int = 7
+    log_response_bodies: bool = False
+
+
+@dataclass(frozen=True)
+class StorageSettings:
+    directory: str = "data"
+    gap_database: str = "data/gaps.sqlite"
+    state_directory: str = "state"
+    retention_days: int | None = None
+    allow_delete: bool = False
+
+
+@dataclass(frozen=True)
+class SweepSettings:
+    interval_minutes: float = 5.0
+    endpoints: tuple[str, ...] = ("commerce/prices",)
+    watchlist: tuple[int, ...] = ()
+    ids_per_request: int = 200
+    resume_interrupted: bool = True
+
+    @property
+    def interval_seconds(self) -> float:
+        return self.interval_minutes * 60.0
+
+
+@dataclass(frozen=True)
+class Settings:
+    """Everything the application needs, already validated."""
+
+    client: Config
+    features: tuple[str, ...] = ("account_sync",)
+    logging: LoggingSettings = field(default_factory=LoggingSettings)
+    storage: StorageSettings = field(default_factory=StorageSettings)
+    sweep: SweepSettings = field(default_factory=SweepSettings)
+    #: Never logged, never printed, never included in an error message.
+    api_key: str | None = None
+    #: Where the key came from, for the status line.  Not the key itself.
+    api_key_source: str = "not set"
+    config_path: str | None = None
+
+    @property
+    def has_key(self) -> bool:
+        return bool(self.api_key)
+
+    @property
+    def redacted_key(self) -> str:
+        return redact(self.api_key)
+
+    def describe(self) -> dict[str, Any]:
+        """A safe summary for the status line - no secrets in it."""
+        return {
+            "config file": self.config_path or "(defaults)",
+            "API key": (f"{self.redacted_key} (from {self.api_key_source})"
+                        if self.has_key else "not set (public data only)"),
+            "features": ", ".join(self.features) or "(none)",
+            "schema version": self.client.schema_version,
+            "requests per second": self.client.rate_limit.refill_per_second,
+            "sweep every": f"{self.sweep.interval_minutes:g} minutes",
+            "sweeping": ", ".join(self.sweep.endpoints),
+            "items swept": f"{len(self.sweep.watchlist)} watchlist items"
+                           if self.sweep.watchlist else "every tradable item",
+            "data folder": self.storage.directory,
+            "log folder": self.logging.directory,
+        }
+
+
+def _resolve_key(values: Mapping[str, Any], env: Mapping[str, str], source: str) -> tuple[str | None, str]:
+    """Find the key without ever putting it in a message."""
+    if values["api_key"]:
+        key = str(values["api_key"]).strip()
+        if key.upper().startswith("PASTE") or key.upper().startswith("YOUR-"):
+            raise SettingsError(
+                f"{source}: api_key is still the placeholder from "
+                f"{EXAMPLE_CONFIG_FILENAME}.",
+                "Replace it with your own key from https://account.arena.net/applications, "
+                "or delete the line and set the GW2_API_KEY environment variable instead.",
+                path=source,
+            )
+        return key, "the config file"
+
+    key_file = values["api_key_file"]
+    if key_file:
+        path = Path(str(key_file)).expanduser()
+        if not path.is_file():
+            raise SettingsError(
+                f"{source}: api_key_file points at {path}, which does not exist.",
+                "Create that file containing only your API key, or remove the "
+                "api_key_file setting and put the key in the config file instead.",
+                path=source,
+            )
+        return path.read_text(encoding="utf-8").strip(), f"the file {path}"
+
+    env_name = str(values["api_key_env"])
+    from_env = env.get(env_name)
+    if from_env:
+        return from_env.strip(), f"the {env_name} environment variable"
+    return None, "not set"
+
+
+def settings_from_values(
+    values: Mapping[str, Any],
+    *,
+    env: Mapping[str, str] | None = None,
+    source: str = "(defaults)",
+    config_path: str | None = None,
+) -> Settings:
+    env = os.environ if env is None else env
+    api_key, key_source = _resolve_key(values, env, source)
+
+    client = Config(
+        schema_version=values["api.schema_version"],
+        base_url=values["api.base_url"],
+        language=values["api.language"],
+        timeout=values["api.timeout_seconds"],
+        max_ids_per_request=values["sweep.ids_per_request"],
+        rate_limit=RateLimitConfig(
+            capacity=values["rate_limit.burst"],
+            refill_per_second=values["rate_limit.refill_per_second"],
+            reserves=values["rate_limit.reserves"],
+            max_wait_seconds=values["rate_limit.max_wait_seconds"],
+        ),
+        retry=RetryConfig(
+            max_attempts=values["retry.max_attempts"],
+            base_delay=values["retry.first_delay_seconds"],
+            factor=values["retry.delay_multiplier"],
+            max_delay=values["retry.max_delay_seconds"],
+            jitter=values["retry.jitter"],
+        ),
+        key_health=KeyHealthConfig(
+            failure_threshold=values["key_health.failures_before_failed"],
+            window_seconds=values["key_health.window_minutes"] * 60.0,
+            suspect_retry_seconds=values["key_health.recheck_after_seconds"],
+        ),
+        cache=CacheConfig(
+            build_poll_seconds=values["cache.build_poll_seconds"],
+            transactions_server_cache_seconds=values["cache.transactions_cache_seconds"],
+            disabled_reprobe_seconds=values["cache.disabled_reprobe_days"] * 24 * 3600,
+            enabled=values["cache.enabled"],
+        ),
+    )
+
+    return Settings(
+        client=client,
+        features=tuple(values["features"]),
+        logging=LoggingSettings(
+            directory=values["logging.directory"],
+            level=values["logging.level"],
+            console=values["logging.console"],
+            max_file_size_mb=values["logging.max_file_size_mb"],
+            keep_files=values["logging.keep_files"],
+            log_response_bodies=values["logging.log_response_bodies"],
+        ),
+        storage=StorageSettings(
+            directory=values["storage.directory"],
+            gap_database=values["storage.gap_database"],
+            state_directory=values["storage.state_directory"],
+            retention_days=values["storage.retention_days"],
+            allow_delete=values["storage.allow_delete"],
+        ),
+        sweep=SweepSettings(
+            interval_minutes=values["sweep.interval_minutes"],
+            endpoints=tuple(values["sweep.endpoints"]),
+            watchlist=tuple(values["sweep.watchlist"]),
+            ids_per_request=values["sweep.ids_per_request"],
+            resume_interrupted=values["sweep.resume_interrupted"],
+        ),
+        api_key=api_key,
+        api_key_source=key_source,
+        config_path=config_path,
+    )
+
+
+def find_config_file(
+    path: str | os.PathLike[str] | None = None,
+    *,
+    env: Mapping[str, str] | None = None,
+    start: str | os.PathLike[str] | None = None,
+) -> Path | None:
+    env = os.environ if env is None else env
+    if path:
+        return Path(path).expanduser()
+    from_env = env.get(CONFIG_PATH_ENV)
+    if from_env:
+        return Path(from_env).expanduser()
+    here = Path(start or Path.cwd())
+    candidate = here / DEFAULT_CONFIG_FILENAME
+    return candidate if candidate.is_file() else None
+
+
+def load_settings(
+    path: str | os.PathLike[str] | None = None,
+    *,
+    env: Mapping[str, str] | None = None,
+    require_file: bool = True,
+    start: str | os.PathLike[str] | None = None,
+) -> Settings:
+    """Load and validate the config file.
+
+    Refuses to run on silent defaults: a missing or malformed file stops
+    startup with a message naming the file and the fix.
+    """
+    env = os.environ if env is None else env
+    config_path = find_config_file(path, env=env, start=start)
+
+    if config_path is None or not config_path.is_file():
+        if require_file:
+            wanted = config_path or Path(start or Path.cwd()) / DEFAULT_CONFIG_FILENAME
+            raise SettingsError(
+                f"No configuration file was found at {wanted}.",
+                f"Copy {EXAMPLE_CONFIG_FILENAME} to {DEFAULT_CONFIG_FILENAME} and put your "
+                f"API key in it. Run 'python3 -m gw2api init' to do that for you.",
+                path=wanted,
+            )
+        return settings_from_values(_validate({}, "(defaults)"), env=env)
+
+    source = str(config_path)
+    try:
+        text = config_path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise SettingsError(
+            f"The configuration file {source} could not be read ({exc.strerror}).",
+            "Check the file permissions, or the spelling of the path.",
+            path=source,
+        ) from exc
+
+    try:
+        raw = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise SettingsError(
+            f"{source} is not valid JSON: {exc.msg} at line {exc.lineno}, column {exc.colno}.",
+            "The usual causes are a missing or extra comma, a missing quote mark, or a "
+            f"stray comment. Compare the file with {EXAMPLE_CONFIG_FILENAME}.",
+            path=source,
+        ) from exc
+
+    if not isinstance(raw, dict):
+        raise SettingsError(
+            f"{source} must contain a single group of settings in {{ curly braces }}.",
+            f"Compare it with {EXAMPLE_CONFIG_FILENAME}.",
+            path=source,
+        )
+
+    values = _validate(raw, source)
+    return settings_from_values(values, env=env, source=source, config_path=source)
+
+
+def example_config() -> dict[str, Any]:
+    """The contents of ``config.example.json``, built from the option table."""
+    out: dict[str, Any] = {}
+    for option in OPTIONS:
+        default = option.default
+        if option.path == "api_key":
+            default = "PASTE-YOUR-API-KEY-HERE"
+        if option.section:
+            out.setdefault(option.section, {})[option.name] = default
+        else:
+            out[option.name] = default
+    return out
+
+
+def write_example_config(path: str | os.PathLike[str]) -> Path:
+    target = Path(path)
+    target.write_text(json.dumps(example_config(), indent=2) + "\n", encoding="utf-8")
+    return target
+
+
+def options_table() -> list[tuple[str, str, str]]:
+    """(setting, default, plain-English description) for the README."""
+    rows = []
+    for option in OPTIONS:
+        default = option.default
+        shown = "empty" if default is None else (
+            "true" if default is True else "false" if default is False else
+            json.dumps(default) if isinstance(default, (list, dict)) else str(default)
+        )
+        rows.append((option.path, shown, option.description))
+    return rows
+
+
+__all__ = [
+    "Settings", "LoggingSettings", "StorageSettings", "SweepSettings",
+    "SettingsError", "Option", "OPTIONS", "load_settings", "settings_from_values",
+    "find_config_file", "example_config", "write_example_config", "options_table",
+    "redact", "DEFAULT_CONFIG_FILENAME", "EXAMPLE_CONFIG_FILENAME", "DEFAULT_KEY_ENV",
+]

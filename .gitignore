@@ -12,3 +12,13 @@ htmlcov/
 *.sqlite3
 *.db
 .env
+
+# Local configuration - contains the API key, never commit it
+config.local.json
+*.local.json
+
+# Runtime output
+logs/
+data/
+state/
+health.json

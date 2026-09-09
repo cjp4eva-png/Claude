@@ -1,175 +1,469 @@
-# gw2api-client
+# Guild Wars 2 data collector
 
-A Guild Wars 2 API client built to the behaviour spec in
-[`docs/api-client-spec.md`](docs/api-client-spec.md). It is the layer everything
-else sits on, so its failure modes matter more than its features: getting this
-wrong corrupts every number downstream silently rather than loudly.
+This program collects prices and account data from the Guild Wars 2 API and
+saves it to your computer, on a schedule, without ever quietly turning a failed
+request into a wrong number.
 
-Zero runtime dependencies (stdlib `urllib` by default, any HTTP library plugs in
-through the `Transport` protocol). Python 3.9+.
+That last part is the whole point. If it asks for the price of 200 items and
+only 198 come back, it does **not** record the other two as zero — it records
+that it looked and got nothing, so that later on you can tell the difference
+between *"this item is worthless"* and *"we never managed to check"*.
 
-## The four non-negotiables
+There is nothing to install beyond Python itself, and it uses no third-party
+libraries.
 
-| | How it is enforced |
-|---|---|
-| **Pin the schema version** on every request | `?v=` is added in one place, `Config` refuses a pin older than `2022-03-23` (below which recipes with currency ingredients vanish from the index), and a caller passing their own `v=` cannot override it |
-| **Never let a failed fetch look like a zero** | Every hole - including the 206 that *looks* like success - becomes a `Gap` row. `BulkResult.missing_ids` is a first-class part of the result, and `complete` is False whenever it is non-empty |
-| **Only the hub talks to ArenaNet** | One `RateLimiter` per process, priority-ordered, with per-class reserves. The rate limit is per IP, so edges ask the hub rather than holding their own client |
-| **Every stored record carries provenance** | `Record.to_dict()` emits `observed_at`, `game_build`, `schema_version`, `source`, `confidence`, `request_id` alongside the payload |
+---
 
-## Usage
+## Contents
 
-```python
-from gw2api import GW2Client, Endpoints, Priority, SQLiteGapStore
+- [What you need](#what-you-need)
+- [Setting it up](#setting-it-up)
+- [Running it](#running-it)
+- [How to tell whether it's working](#how-to-tell-whether-its-working)
+- [Where your data goes](#where-your-data-goes)
+- [Every setting explained](#every-setting-explained)
+- [When something goes wrong](#when-something-goes-wrong)
+- [Keeping your API key private](#keeping-your-api-key-private)
 
-api = GW2Client(api_key=os.environ["GW2_API_KEY"], gap_store=SQLiteGapStore("gaps.sqlite"))
+---
 
-# Fail at startup, specifically, instead of 403-ing three hours into a sync.
-api.validate_permissions(["account_sync", "trading_post_history"])
+## What you need
 
-gw2 = Endpoints(api)
-prices = gw2.commerce.prices.sweep(item_ids)      # chunked, rate limited, retried
+- **Python 3.9 or newer.** Check by running `python3 --version` in a terminal.
+  (Built and tested on 3.11.) Nothing else needs installing — no libraries, no
+  database, no account with anyone.
+- **A Guild Wars 2 API key**, but only if you want your *own* account's data
+  (bank, characters, trading post history). Prices, items and recipes are public
+  and need no key at all.
 
-for record in prices:                              # payload + provenance
-    store_row(record.to_dict())
-for gap in prices.gaps:                            # holes, recorded as facts
-    store_gap(gap.to_dict())
+Get a key at **https://account.arena.net/applications** → *New Key*. Tick the
+permissions you want; `account` and `tradingpost` are the usual pair.
 
-if not prices.complete:
-    log.warning("%d ids did not come back", len(prices.missing_ids))
-```
+> One important thing about keys: **permissions cannot be added to a key after
+> you make it.** If you forget to tick a box you have to create a new key. This
+> program checks for that at startup and tells you exactly which box was missed.
 
-`examples/hub_sweep.py` runs the whole flow against a fake transport - no key,
-no network:
+---
 
-```console
-$ python3 examples/hub_sweep.py
-sweeping 250 items (~2 requests at 5/s)
-  observed : 248
-  missing  : ['7', '42']  <- gaps, not zeroes
-```
+## Setting it up
 
-## Module shape
+Open a terminal in the folder containing this project, then:
 
-```
-gw2api/
-  client        auth, schema pinning, headers, bulk chunking, 206 handling
-  ratelimit     token bucket, priority queue, budget accounting
-  retry         backoff policy, transient classification, key health
-  gaps          gap recording and query (in-memory + SQLite stores)
-  cache         static data cache, build-change invalidation
-  availability  known-disabled endpoints, weekly re-probe
-  provenance    the envelope every stored record carries
-  enums         unknown-value bucketing
-  permissions   feature -> scope map, startup validation
-  transport     HTTP protocol + stdlib implementation
-  clock         injectable time (real / virtual)
-  testing       FakeTransport and friends, shipped for downstream tests
-  endpoints/    thin typed wrappers per endpoint family
-```
-
-Everything above `endpoints/` is unaware of rate limits and retries. That is the
-deal: get the bottom layers right once and no caller has to think about them.
-
-## Behaviour worth knowing
-
-**206 is the dangerous one.** It looks like success. `get_ids` diffs the
-requested id set against the returned one and records the difference:
-
-```python
-result = api.get_ids("commerce/prices", [1, 2, 3])   # API returns only 1
-result.records        # [Record(id=1, ...)]
-result.missing_ids    # ('2', '3')
-result.complete       # False
-api.gaps.is_gap("commerce/prices", 2)                # True - a hole, not a zero
-```
-
-A 200 that quietly drops ids is treated identically, because the caller cannot
-tell the difference and "missing never means zero" has to hold either way. A 404
-saying *all ids provided are invalid* is the opposite case - the API looked and
-there is nothing there - so those ids land in `invalid_ids`, not in gaps.
-
-**Three states stay distinguishable.** `observed value` (a record), `known gap`
-(a `Gap` row), `never looked` (no row at all). Valuation must treat a gap as
-unknown, never as zero; anything crossing one inherits reduced confidence.
-
-**A gap that later succeeds is resolved, not deleted.** Both records are
-retained, so "we had a hole here between 14:05 and 14:11" stays answerable.
-
-**Keys have health, not a death switch.** A 403 whose body says *invalid key* is
-documented as intermittent, so it is retried and the key becomes `suspect`. It
-only becomes `failed` after repeated failures spread across a long window
-**and** a `/v2/tokeninfo` verification - `mark_failed(verified=False)` raises on
-purpose.
-
-**503 is not a retry case.** `/v2/vendors`, `/v2/gemstore/catalog`, `/v2/events`,
-`/v2/account/mail`, `/v2/pvp/rewardtracks`, `/v2/wvw/rewardtracks`,
-`/v2/adventures`, `/v2/characters/:id/dungeons` and `/v2/achievements/daily` are
-on the known-disabled list and are never called. A 503 seen at runtime adds the
-endpoint to the same registry; it is re-probed weekly rather than retried.
-
-**Unknown enum values never crash and are never dropped.** ArenaNet adds enum
-values without a schema bump, so unknown values parse to `"unknown"` with the
-raw string preserved under `unknown_enums`, and the sighting is counted in
-`client.status()["unknown_enum_values"]`.
-
-**The schema pin is load-bearing, verified against the live API.** Fetching the
-recipe index at both schemas is a two-request experiment anyone can repeat:
+**1. Create your settings file**
 
 ```
-recipe index @2022-03-23 : 13371
-recipe index @2019-12-19 : 13183
-recipes only visible with the pinned schema: 188   # every one has a Currency ingredient
+python3 -m gw2api init
 ```
 
-188 recipes - the legendary-crafting ones - simply do not exist as far as an
-under-pinned client is concerned, and nothing about the response says so. That
-is why the floor is enforced in `Config` rather than left to a comment.
+This creates `config.local.json`, a plain text file holding your settings.
 
-**The build id dates everything.** Static reference data is cached until
-`/v2/build` reports a new build, at which point entries become suspect and are
-revalidated (with `If-Modified-Since` where the API offered a `Last-Modified`).
-If the build cannot be determined at all the cache fails *closed*: entries go
-stale and records minted meanwhile are downgraded from `confirmed` to
-`estimated`. Market data is never cached - the snapshot is the point - except
-that `commerce/transactions` is server-cached for five minutes, and the wrapper
-refuses to re-poll inside that window unless forced.
+**2. Put your API key in it**
 
-**Budget is split by job class.** Strict priority with per-class reserves, so a
-market sweep cannot spend the burst an interactive question will need:
+Open `config.local.json` in any text editor. Near the top you will see:
 
-| Job | Priority | Reserve it must leave |
+```json
+"api_key": "PASTE-YOUR-API-KEY-HERE",
+```
+
+Replace `PASTE-YOUR-API-KEY-HERE` with your key, keeping the quote marks:
+
+```json
+"api_key": "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE",
+```
+
+Save the file. If you only want public price data, delete that whole line
+instead — everything still works, minus account features.
+
+**3. Check everything works**
+
+```
+python3 -m gw2api check
+```
+
+You should see something like this:
+
+```
+Configuration
+  config file            /home/you/gw2/config.local.json
+  API key                ****EEEE (from the config file)
+  features               account_sync
+  schema version         2022-03-23T19:00:00.000Z
+  sweep every            5 minutes
+  items swept            every tradable item
+
+Checks
+  [ ok ] configuration file is valid
+  [ ok ] reached the Guild Wars 2 API (game build 205780)
+  [ ok ] API key works (named "my key", 3 permissions)
+  [ ok ] the key has every permission your features need
+  [ ok ] 0 unfilled gap(s) in stored data
+
+[ ok ] Everything looks healthy. Start collecting with:  python3 -m gw2api run
+```
+
+Note that your key is shown as `****EEEE` — only the last four characters. It is
+never printed in full and never written to the log files.
+
+If any line says `[fail]`, jump to
+[When something goes wrong](#when-something-goes-wrong). Every failure comes
+with a "What to do" line.
+
+---
+
+## Running it
+
+### Collect once
+
+```
+python3 -m gw2api sweep
+```
+
+Takes about a minute for the whole trading post. It prints what it collected:
+
+```
+[ ok ] commerce/prices: finished
+       collected 26983 of 27011 using 136 requests in 41.2s
+       28 item(s) did not come back and were recorded as gaps
+       written to data/commerce-prices/2026-09-09/e3b355d000a0.jsonl
+```
+
+### Collect continuously
+
+```
+python3 -m gw2api run
+```
+
+It collects, waits five minutes, collects again, and keeps going.
+
+**To stop it: press `Ctrl+C`.** It finishes what it is doing and saves its
+place. Nothing is lost or corrupted by stopping it at any moment — if you stop
+it halfway through a collection, the next run *continues* from there rather
+than starting over.
+
+### Leaving it running in the background
+
+On Linux or macOS:
+
+```
+nohup python3 -m gw2api run > /dev/null 2>&1 &
+```
+
+To stop it later: `pkill -f "gw2api run"`.
+
+On Windows, use Task Scheduler to run `python -m gw2api run` at logon. Either
+way, set `"console": false` under `logging` in your settings file — everything
+still goes to the log file.
+
+---
+
+## How to tell whether it's working
+
+Four ways, from quickest to most detailed.
+
+**1. Ask it.**
+
+```
+python3 -m gw2api status
+```
+
+```
+Last run
+  last checked in        2026-09-09T19:42:41+00:00
+  sweeps completed       12
+  requests made          1633
+  unfilled gaps          3
+  API key                healthy
+  game build             205780
+
+  commerce/prices: finished
+    collected            26983 of 27011
+    missing              28
+    requests used        136
+    took                 41.2s
+    written to           data/commerce-prices/2026-09-09/e3b355d000a0.jsonl
+```
+
+`API key: healthy` and a recent `last checked in` mean it is alive and well.
+
+**2. Watch the log.** `logs/gw2api.log` gets a line for every request:
+
+```
+2026-09-09 19:42:38  INFO    sweep start endpoint=commerce/prices items=27011 requests_needed=136
+2026-09-09 19:42:40  INFO    endpoint=commerce/prices status=200 ids=200/200 seconds=0.281
+2026-09-09 19:42:41  INFO    endpoint=commerce/prices status=200 ids=198/200 seconds=0.264
+2026-09-09 19:43:19  WARNING gap endpoint=commerce/prices ids=2 reason=206_partial status=206
+2026-09-09 19:43:19  INFO    sweep done endpoint=commerce/prices items=27011 collected=26983 missing=28
+```
+
+`ids=198/200` means "asked for 200, got 198 back". The `WARNING gap` line
+immediately after is the record of the two that did not arrive. Warnings like
+that are normal and expected — they are the program doing its job, not a fault.
+
+`INFO heartbeat alive=yes ...` appears between collections. If the newest line
+is hours old, it has stopped.
+
+**3. Check what is missing.**
+
+```
+python3 -m gw2api gaps
+```
+
+Lists everything it looked for and did not get, with the reason. Gaps fill
+themselves in automatically when a later collection succeeds.
+
+**4. Read `state/health.json`.** The same information as `status`, in a format
+another program can read, rewritten after every collection.
+
+---
+
+## Where your data goes
+
+Three folders, all created automatically, all next to the settings file:
+
+| Folder | What's in it | Safe to delete? |
 |---|---|---|
-| `INTERACTIVE` (a user asked) | highest, preempts | 0 |
-| `ACCOUNT_SYNC` | medium | 30 |
-| `MARKET_SWEEP` (~135 requests) | low | 60 |
-| `BACKFILL` | lowest | 120 |
+| `data/` | Everything collected, one file per collection | It's your data — no |
+| `logs/` | What happened, one line per request | Yes, anytime |
+| `state/` | Progress and health, so it can resume | Yes, but an interrupted collection then restarts |
 
-A 429 drains the bucket and holds it for `Retry-After`; queued work keeps its
-place and resumes rather than being discarded.
+Data files are **JSONL** — one record per line, readable by Excel (via import),
+Python, or a text editor. Each line carries the observation *and* the story
+behind it:
 
-## Tests
-
-The eight cases the spec asks for first, each in a named test:
-
-| Spec case | Test |
-|---|---|
-| 1. 206 -> gaps recorded, present ids processed | `tests/test_partial_206.py` |
-| 2. 403 "invalid key" -> retried, not failed | `tests/test_key_health.py` |
-| 3. 429 -> backs off, resumes, queue intact | `tests/test_ratelimit.py` |
-| 4. Unknown enum -> `unknown`, raw preserved | `tests/test_enums.py` |
-| 5. Build id change -> static cache invalidated | `tests/test_cache.py` |
-| 6. 201 ids -> split into two requests | `tests/test_request_construction.py` |
-| 7. Missing permission at startup -> actionable error | `tests/test_permissions.py` |
-| 8. Gap then success -> resolved, both retained | `tests/test_gaps.py` |
-
-Time is injected, so the full backoff ladder and the weekly re-probe window run
-in virtual time:
-
-```console
-$ python3 -m unittest discover -s tests -t .
-Ran 95 tests in 0.054s
-OK
+```json
+{"id": 24, "buys": {"unit_price": 121}, "sells": {"unit_price": 195},
+ "observed_at": "2026-09-09T19:42:41+00:00", "game_build": 205780,
+ "schema_version": "2022-03-23T19:00:00.000Z", "source": "gw2_api",
+ "confidence": "confirmed", "request_id": "e3b355d000a0..."}
 ```
 
-`pytest` works too, if you have it.
+The last five fields are what let you trust the number later:
+
+- **`observed_at`** — when this price was true.
+- **`game_build`** — which version of the game was live. Prices from before and
+  after a patch are not really comparable.
+- **`schema_version`** — which version of the API answered.
+- **`confidence`** — `confirmed` normally; `estimated` if something about the
+  circumstances was uncertain. Never a guess dressed up as a fact.
+- **`request_id`** — which collection run this came from, so you can see exactly
+  which items were in a given sweep, and which were missing from it.
+
+**Nothing is ever deleted automatically.** Even with a retention limit set, the
+`prune` command only *lists* old files unless you both turn on
+`storage.allow_delete` and add `--yes`:
+
+```
+python3 -m gw2api prune              # just shows what is old
+python3 -m gw2api prune --delete --yes
+```
+
+---
+
+## Every setting explained
+
+Settings live in `config.local.json`. It is ordinary text — edit it in any
+editor, save, and restart the program. Every setting is optional; anything you
+leave out uses the default below.
+
+Two rules for editing it: keep the quote marks, and put a comma after every
+line except the last one in a group. If you get it wrong the program tells you
+which line to look at and why.
+
+<!-- settings-table:start -->
+
+#### Top level
+
+| Setting | Default | What it does |
+|---|---|---|
+| `api_key` | _empty_ | Your Guild Wars 2 API key. Leave it out and the key is read from the environment variable named by api_key_env instead. |
+| `api_key_env` | `GW2_API_KEY` | Name of the environment variable to read the key from when api_key is not set. |
+| `api_key_file` | _empty_ | Path to a file containing only the key, if you would rather keep it outside this config file entirely. |
+| `features` | `["account_sync"]` | Which features you intend to use. At startup the key is checked against the permissions these need, so a missing permission is reported immediately instead of failing hours later. |
+
+#### `api` — which API and which version of it
+
+| Setting | Default | What it does |
+|---|---|---|
+| `schema_version` | `2022-03-23T19:00:00.000Z` | The API schema version to pin. Do not lower this below 2022-03-23: older versions silently hide every recipe that uses a currency ingredient. Changing it means newly stored data is not directly comparable with older data. |
+| `base_url` | `https://api.guildwars2.com` | The web address of the Guild Wars 2 API. There is no reason to change this unless ArenaNet moves it or you are testing against a stand-in server. |
+| `language` | _empty_ | Language for names and descriptions (en, de, fr, es, zh). Leave empty for the API default. |
+| `timeout_seconds` | `30` | How long to wait for a single request before treating it as a timeout and retrying. Raise it on a slow connection. |
+
+#### `rate_limit` — how fast to ask
+
+| Setting | Default | What it does |
+|---|---|---|
+| `burst` | `300` | How many requests can be made back-to-back before throttling begins. 300 is the published limit; lowering it is polite, raising it will get you rate limited. |
+| `refill_per_second` | `5` | How many requests per second are allowed once the burst above is used up. 5 is the published limit; going higher will get you rate limited. |
+| `max_wait_seconds` | `300` | How long a job will queue for a free request slot before giving up and recording a gap. |
+| `reserves` | `{"interactive": 0, "account_sync": 30, "market_sweep": 60, "backfill": 120}` | How many requests each kind of job must leave unspent for more important jobs. Raising a number makes that job yield sooner; interactive should stay at 0 so your own questions never queue. |
+
+#### `retry` — what to do when a request fails
+
+| Setting | Default | What it does |
+|---|---|---|
+| `max_attempts` | `5` | How many times a failing request is tried before it is recorded as a gap. |
+| `first_delay_seconds` | `1` | How long to wait before trying a failed request again. Each further retry waits longer, up to max_delay_seconds. |
+| `delay_multiplier` | `2` | How much longer each retry waits than the one before (2 gives 1s, 2s, 4s, 8s...). |
+| `max_delay_seconds` | `16` | The longest wait between retries, however many times a request has already failed. |
+| `jitter` | `true` | Adds a little randomness to retry timing so several jobs do not all retry at the same instant. Turn it off only when reproducing a problem. |
+
+#### `key_health` — deciding whether your key is broken
+
+| Setting | Default | What it does |
+|---|---|---|
+| `failures_before_failed` | `3` | How many consecutive failures it takes before the key is considered dead rather than merely flaky. |
+| `window_minutes` | `15` | Those failures must also be spread over at least this long. Together these two stop a brief outage from retiring a perfectly good key. |
+| `recheck_after_seconds` | `60` | How long to wait before re-testing a key that has started failing. |
+
+#### `cache` — reusing data that has not changed
+
+| Setting | Default | What it does |
+|---|---|---|
+| `build_poll_seconds` | `60` | How often to ask which game build is live. A new build is what makes stored item and recipe data suspect, so this is checked regularly. |
+| `transactions_cache_seconds` | `300` | The trading post history endpoint is cached by ArenaNet for five minutes; asking more often spends requests for identical data. |
+| `disabled_reprobe_days` | `7` | How often to re-test endpoints that ArenaNet has switched off. |
+| `enabled` | `true` | Whether to reuse item and recipe data between runs. Turning this off makes everything slower and spends far more requests. |
+
+#### `sweep` — what to collect and how often
+
+| Setting | Default | What it does |
+|---|---|---|
+| `interval_minutes` | `5` | How long to wait between price sweeps when running continuously. |
+| `endpoints` | `["commerce/prices"]` | Which endpoints each sweep collects. commerce/listings is much heavier per item - use a watchlist if you add it. |
+| `watchlist` | `[]` | Item ids to sweep. Leave empty to sweep every tradable item (about 27,000 items, roughly 135 requests, under a minute). |
+| `ids_per_request` | `200` | How many ids go in one request. 200 is the API maximum and there is no reason to lower it. |
+| `resume_interrupted` | `true` | If a sweep is interrupted, continue it on the next run instead of starting over. |
+
+#### `storage` — where data goes and how long it stays
+
+| Setting | Default | What it does |
+|---|---|---|
+| `directory` | `data` | Folder where collected data is written, as one file per sweep. Point this at a drive with room to grow if you sweep the whole market. |
+| `gap_database` | `data/gaps.sqlite` | File recording every hole in the data - what was missing, when, and why. |
+| `state_directory` | `state` | Folder holding progress and health files. Deleting these loses the ability to resume an interrupted sweep, nothing more. |
+| `retention_days` | _empty_ | How many days of collected data to keep. Empty means keep everything forever. Nothing is ever deleted automatically - see allow_delete. |
+| `allow_delete` | `false` | Must be turned on before the 'prune' command will delete anything. Left off, old data is only ever listed, never removed. |
+
+#### `logging` — what gets written down
+
+| Setting | Default | What it does |
+|---|---|---|
+| `directory` | `logs` | Folder where log files are written. This is the first place to look when something has gone wrong overnight. |
+| `level` | `INFO` | How much detail to log: DEBUG, INFO, WARNING or ERROR. INFO records every request; WARNING records only problems. |
+| `console` | `true` | Also print log lines to the screen while running. Turn this off when running in the background; the log file still records everything. |
+| `max_file_size_mb` | `5` | How large one log file grows before a fresh one is started. Older files are kept according to keep_files below. |
+| `keep_files` | `7` | How many older log files to keep before the oldest is discarded. Seven files of five megabytes covers a normal week. |
+| `log_response_bodies` | `false` | Log the full contents of every response. Off by default: the files are enormous and can contain your account data. |
+
+<!-- settings-table:end -->
+
+---
+
+## When something goes wrong
+
+Every failure prints what went wrong and what to do about it. The common ones:
+
+### "No configuration file was found"
+
+You have not run `python3 -m gw2api init` yet, or you are running from a
+different folder than the one holding `config.local.json`. Either `cd` to that
+folder, or point at the file directly:
+
+```
+python3 -m gw2api --config /full/path/to/config.local.json check
+```
+
+### "is not valid JSON: Expecting ',' delimiter at line 7"
+
+A typo in the settings file — almost always a missing comma at the end of a
+line, or a missing quote mark. Go to the line number named. If you get stuck,
+delete `config.local.json`, run `init` again and re-enter your key.
+
+### "is not a setting … Did you mean …?"
+
+A setting name is misspelled. The message names the correct spelling.
+
+### "The Guild Wars 2 API refused the API key"
+
+Check the key in `config.local.json` is the whole thing (they are long, with
+dashes, and paste badly from some websites), and that it still exists at
+https://account.arena.net/applications.
+
+A *single* refusal is not treated as a dead key — ArenaNet's own documentation
+says valid keys occasionally report as invalid, so the program retries and
+carries on. It only gives up after repeated failures spread over 15 minutes,
+and it re-checks the key before saying so.
+
+### "the key is missing permissions"
+
+The message names the feature and the permission, like:
+
+```
+trading post history needs the `tradingpost` scope, this key doesn't have it
+```
+
+Permissions cannot be added to an existing key. Make a new key at
+https://account.arena.net/applications with that box ticked, and paste it into
+`config.local.json`. (Or remove that feature from the `features` list if you do
+not want it.)
+
+### "The Guild Wars 2 API is rate limiting this computer"
+
+The API allows about 300 requests per minute *per internet connection*. This
+program stays under that on its own, so if you see this, something else on your
+network is also calling the API — another copy of this program, a browser
+extension, or an overlay. Run only one copy.
+
+### "Could not reach the Guild Wars 2 API"
+
+Usually your internet connection. If that is fine, the API itself may be down —
+it happens, sometimes for hours. Nothing is lost: the program records the
+attempt as a gap and fills it in on a later run.
+
+### It says an endpoint is "disabled"
+
+ArenaNet has switched some parts of the API off, several of them for years.
+Those are known and skipped without wasting a request. If one you asked for is
+disabled, remove it from `sweep.endpoints`.
+
+### "collected 26983 of 27011"
+
+Not a fault. Some items genuinely do not answer on any given sweep. Those 28 are
+recorded as gaps rather than as zeroes, and the next sweep usually gets them.
+Run `python3 -m gw2api gaps` to see them.
+
+---
+
+## Keeping your API key private
+
+- The key is **never written into the program's code** and never committed to
+  version control. `config.local.json` is excluded from git by name.
+- It is **never written to the log files.** Anywhere it might otherwise appear —
+  a log line, an error message, a crash report — it is replaced with `****` plus
+  its last four characters.
+- If you would rather not keep it in a file at all, delete the `api_key` line
+  and set an environment variable instead:
+
+  ```
+  export GW2_API_KEY="AAAAAAAA-BBBB-..."      # Linux/macOS
+  setx GW2_API_KEY "AAAAAAAA-BBBB-..."        # Windows
+  ```
+
+  Or point `api_key_file` at a file containing just the key.
+- Treat this repository as public even if it is private. If you ever think a key
+  has leaked, delete it at https://account.arena.net/applications and make a new
+  one — that immediately makes the old one useless.
+
+---
+
+## For developers
+
+- [`docs/DESIGN.md`](docs/DESIGN.md) — architecture, behaviour guarantees, and
+  why each piece is shaped the way it is.
+- [`docs/api-client-spec.md`](docs/api-client-spec.md) — the specification this
+  was built to.
+- `python3 -m unittest discover -s tests -t .` — the test suite (166 tests, no
+  network needed).
+- `python3 tools/render_docs.py` — regenerates `config.example.json` and the
+  settings table above from the code, so documentation cannot drift.

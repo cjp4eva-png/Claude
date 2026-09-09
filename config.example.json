@@ -1,0 +1,67 @@
+{
+  "api_key": "PASTE-YOUR-API-KEY-HERE",
+  "api_key_env": "GW2_API_KEY",
+  "api_key_file": null,
+  "features": [
+    "account_sync"
+  ],
+  "api": {
+    "schema_version": "2022-03-23T19:00:00.000Z",
+    "base_url": "https://api.guildwars2.com",
+    "language": null,
+    "timeout_seconds": 30
+  },
+  "rate_limit": {
+    "burst": 300,
+    "refill_per_second": 5,
+    "max_wait_seconds": 300,
+    "reserves": {
+      "interactive": 0,
+      "account_sync": 30,
+      "market_sweep": 60,
+      "backfill": 120
+    }
+  },
+  "retry": {
+    "max_attempts": 5,
+    "first_delay_seconds": 1,
+    "delay_multiplier": 2,
+    "max_delay_seconds": 16,
+    "jitter": true
+  },
+  "key_health": {
+    "failures_before_failed": 3,
+    "window_minutes": 15,
+    "recheck_after_seconds": 60
+  },
+  "cache": {
+    "build_poll_seconds": 60,
+    "transactions_cache_seconds": 300,
+    "disabled_reprobe_days": 7,
+    "enabled": true
+  },
+  "sweep": {
+    "interval_minutes": 5,
+    "endpoints": [
+      "commerce/prices"
+    ],
+    "watchlist": [],
+    "ids_per_request": 200,
+    "resume_interrupted": true
+  },
+  "storage": {
+    "directory": "data",
+    "gap_database": "data/gaps.sqlite",
+    "state_directory": "state",
+    "retention_days": null,
+    "allow_delete": false
+  },
+  "logging": {
+    "directory": "logs",
+    "level": "INFO",
+    "console": true,
+    "max_file_size_mb": 5,
+    "keep_files": 7,
+    "log_response_bodies": false
+  }
+}

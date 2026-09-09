@@ -57,13 +57,25 @@ from .errors import (
     TransportError,
 )
 from .gaps import Gap, GapReason, GapStore, InMemoryGapStore, SQLiteGapStore
+from .observability import configure_logging, get_logger
 from .permissions import FEATURE_SCOPES, missing_scopes
 from .provenance import Confidence, Provenance, Record, Source
 from .ratelimit import Priority, RateLimiter, TokenBucket
 from .retry import BackoffPolicy, Decision, KeyHealth, KeyState, Outcome, classify
+from .settings import (
+    LoggingSettings,
+    Settings,
+    SettingsError,
+    StorageSettings,
+    SweepSettings,
+    load_settings,
+    redact,
+)
+from .storage import ObservationWriter, StateStore, SweepState
+from .sweep import SweepReport, SweepRunner, build_runner
 from .transport import HTTPResponse, Transport, UrllibTransport
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 __all__ = [
     "__version__",
@@ -91,6 +103,11 @@ __all__ = [
     "Transport", "UrllibTransport", "HTTPResponse",
     # clock
     "Clock", "SystemClock", "ManualClock",
+    # configuration and operations
+    "Settings", "SettingsError", "LoggingSettings", "StorageSettings", "SweepSettings",
+    "load_settings", "redact", "configure_logging", "get_logger",
+    "SweepRunner", "SweepReport", "build_runner",
+    "ObservationWriter", "StateStore", "SweepState",
     # errors
     "GW2Error", "ConfigError", "SchemaVersionTooOldError", "TransportError",
     "APIError", "BadRequestError", "AuthError", "MissingPermissionError",

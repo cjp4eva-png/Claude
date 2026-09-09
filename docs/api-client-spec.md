@@ -230,7 +230,69 @@ right once and no caller ever has to think about them.
 
 ---
 
-## 11. Test cases worth writing first
+## 12. Practical requirements
+
+These are assumed defaults for an experienced developer. Stated explicitly because they must not be
+skipped.
+
+### Secrets
+
+- The API key is **never written into the source code** and never committed to the repository.
+- Read it from a config file (e.g. `config.local.json`) or an environment variable.
+- Add that config file to `.gitignore` before the first commit.
+- Ship a `config.example.json` with a placeholder so the required shape is obvious.
+- Never write the key into logs, error messages, or crash dumps — redact it to the last four
+  characters if it must appear at all.
+- The repository is private, but treat it as if it weren't.
+
+### Logging
+
+- Log every request: endpoint, status code, duration, and how many ids were requested vs returned.
+- Log all gaps and retries at a level that stays on in normal operation — these are the records that
+  make failures diagnosable later.
+- Do not log full response bodies by default; they are large and may contain account data.
+- Log to a rotating file, not only to the console, so a failure overnight is still visible in the
+  morning.
+
+### Configuration, not constants
+
+Everything below goes in a config file rather than being written into the code, because these will
+need changing without a developer present:
+
+- API key location, schema version, base URL
+- Rate limit numbers (burst, refill rate)
+- Retry policy (attempt count, backoff timings)
+- Sweep interval and which endpoints are swept
+- Storage location and retention settings
+
+### Documentation for a non-developer
+
+The person operating this is **not a developer**. The build must include:
+
+- A `README` in plain English: what it does, how to set the API key, how to start and stop it, how
+  to tell whether it's working
+- A summary of every config option in ordinary language, with its default and what changing it does
+- A short troubleshooting section covering the common failures: bad key, missing permission, rate
+  limiting, network down
+- Error messages written for a human: state what failed and what to do about it, not a stack trace
+
+### Operational basics
+
+- Fail safely on startup: if config is missing or malformed, say exactly what's wrong and stop —
+  don't run with silent defaults.
+- Make it resumable. A sweep interrupted halfway must be able to continue rather than restart.
+- Provide a visible health signal — a status line or log entry confirming it's alive and working.
+- No unattended destructive operations. Nothing deletes stored data without an explicit instruction.
+
+### Dependencies
+
+- Prefer a small number of well-established libraries over many small ones.
+- Pin versions so a future install produces the same behaviour.
+- Note the runtime version required (e.g. .NET version) in the README.
+
+---
+
+## 13. Test cases worth writing first
 
 1. 206 response → missing ids recorded as gaps, present ids processed
 2. 403 "invalid key" → retried, not marked failed
