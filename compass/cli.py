@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import threading
 from dataclasses import replace
 from pathlib import Path
@@ -436,7 +437,9 @@ def _graph(args: argparse.Namespace) -> tuple[Settings, Graph]:
     research = ForgeResearch.load(settings.reference.directory,
                                   {name: ids[0] for name, ids in reference._by_name.items() if len(ids) == 1})
     drops = DropResearch.load(settings.reference.directory, reference.items, reference.currencies)
-    return settings, Graph(reference, market, account, curated=curated, places=places, research=research, drops=drops)
+    journal = Path(settings.storage.state_directory) / "graph" / "pays-for-itself.jsonl"
+    return settings, Graph(reference, market, account, curated=curated, places=places, research=research, drops=drops,
+                           journal=journal)
 
 
 def _freshness_line(graph: Graph) -> str:
@@ -452,7 +455,7 @@ def _freshness_line(graph: Graph) -> str:
         return f"{minutes / 1440:.1f} days ago"
 
     line = (f"market data: prices {fmt(ages['prices_minutes'])}, full depth {fmt(ages['listings_minutes'])}, "
-            f"fast-lane depth {fmt(ages['watch_minutes'])}"
+            f"fast-lane depth {fmt(ages['watch_minutes'])}, gem rate {fmt(ages.get('exchange_minutes'))}"
             + (f", game build {ages['game_build']}" if ages.get("game_build") else ""))
     if "account_minutes" in ages:
         line += f"\n  account data: holdings {fmt(ages['holdings_minutes'])}, characters and wallet {fmt(ages['account_minutes'])}"
@@ -473,9 +476,9 @@ def _print_steps(steps, indent: int = 0) -> None:  # type: ignore[no-untyped-def
         opp = f" +{format_gold(step.opportunity)} of yours used up" if step.opportunity else ""
         print(f"{pad}{step.kind:12} {step.quantity:>9,}  {step.name:<34} {total:>16}{each}{have}{opp}{flag}")
         if step.owned_opportunity and indent == 0:
-            verb = "vendored" if "if vendored" in (step.note or "") else "sold"
+            found = re.search(r"if (sold|vendored|opened|redeemed at a vendor|used|realised)", step.note or "")
             print(f"{pad}{'':12} {'':>9}  the {step.have:,} already owned: worth about "
-                  f"{format_gold(step.owned_opportunity)} if {verb} instead")
+                  f"{format_gold(step.owned_opportunity)} {found.group(0) if found else 'if sold'} instead")
         if step.note:
             print(f"{pad}{'':12} {'':>9}  {step.note}")
         if step.where:
@@ -566,14 +569,19 @@ def cmd_cost(args: argparse.Namespace) -> int:
     headline = f"{mark} Cheapest known: {labels.get(result.method, result.method)} - {format_gold(result.total)} in gold"
     if result.method == "owned":
         headline = f"{mark} Cheapest known: {labels['owned']}"
+    elif result.pays_for_itself:
+        headline = (f"{mark} Cheapest known: {labels.get(result.method, result.method)} - pays for itself: this route returns "
+                    f"about {format_gold(-(result.economic or 0))} more than it costs, and the {item.name} come with it "
+                    f"({format_gold(result.total)} in gold, {format_gold(result.opportunity)} of yours used up, "
+                    f"{format_gold(result.recovered)} back)")
     elif result.opportunity or result.recovered:
         if result.opportunity:
-            headline += f"; uses up materials worth about {format_gold(result.opportunity)} if sold"
+            headline += f"; uses up things of yours worth about {format_gold(result.opportunity)}"
         if result.recovered:
             headline += f"; gets back materials worth about {format_gold(result.recovered)}"
         headline += f"  (true cost about {format_gold(result.economic)})"
     elif result.opportunity_unknown:
-        headline += "; uses up materials whose sale value is unknown"
+        headline += "; uses up something of yours whose value is unknown"
     if result.per_unit is not None and shortfall > 1 and result.total:
         headline += f"  ({format_gold(result.per_unit)} each in gold)"
     if result.confidence != "confirmed":
@@ -593,8 +601,7 @@ def cmd_cost(args: argparse.Namespace) -> int:
         if result.owned_unsellable:
             owned += " (they cannot be sold, so keeping them gives nothing up)"
         elif result.owned_opportunity:
-            owned += (f" (worth about {format_gold(result.owned_opportunity)} if "
-                      f"{'vendored' if result.owned_vendored else 'sold'} instead)")
+            owned += f" (worth about {format_gold(result.owned_opportunity)} {result.owned_verb} instead)"
         if shortfall:
             owned += f"; the figures above are for obtaining the other {shortfall:,}"
         print(f"       {owned}")

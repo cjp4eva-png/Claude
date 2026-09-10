@@ -302,12 +302,20 @@ class DropResearch:
                     self._sources.setdefault(content.id, []).append((cid, content.expected))
         for lst in self._sources.values():
             lst.sort(key=lambda pair: -pair[1])
+        self._required_by: dict[int, list[int]] = {}
+        for cid, dist in self._by_container.items():
+            for key_id, _ in dist.requires:
+                self._required_by.setdefault(key_id, []).append(cid)
 
     def __len__(self) -> int:
         return len(self._by_container)
 
     def get(self, container_id: int) -> ContainerDistribution | None:
         return self._by_container.get(int(container_id))
+
+    def requiring(self, item_id: int) -> list[ContainerDistribution]:
+        """Containers that need ``item_id`` to open (a key): what the key is for."""
+        return [self._by_container[cid] for cid in self._required_by.get(int(item_id), ())]
 
     def containers_for(self, item_id: int) -> list[tuple[ContainerDistribution, float]]:
         """Containers that give ``item_id``, best expected yield first."""

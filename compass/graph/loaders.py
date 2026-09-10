@@ -227,11 +227,57 @@ def _latest_complete(kind_dir: Path) -> Path | None:
     return candidates[-1] if candidates else None
 
 
+@dataclass(frozen=True)
+class ExchangeRung:
+    quantity_in: int
+    coins_per_gem: int
+    quantity_out: int
+
+
+@dataclass
+class Exchange:
+    """The gem exchange as last recorded: a ladder in each direction, because the
+    rate depends on the amount.  Amounts between rungs use the rung below."""
+
+    coins_to_gems: tuple[ExchangeRung, ...]
+    gems_to_coins: tuple[ExchangeRung, ...]
+    observed_at: str
+
+    @staticmethod
+    def _rung(ladder: tuple[ExchangeRung, ...], amount: int) -> ExchangeRung | None:
+        if not ladder:
+            return None
+        below = [r for r in ladder if r.quantity_in <= amount]
+        return max(below, key=lambda r: r.quantity_in) if below else min(ladder, key=lambda r: r.quantity_in)
+
+    def coins_for_gems(self, gems: int) -> int | None:
+        """Gold received for selling ``gems``."""
+        rung = self._rung(self.gems_to_coins, gems)
+        return None if rung is None else int(gems * rung.coins_per_gem)
+
+    def coins_to_buy_gems(self, gems: int) -> int | None:
+        """Gold it takes to buy ``gems`` (the rung whose purchase covers them)."""
+        if not self.coins_to_gems:
+            return None
+        covering = [r for r in self.coins_to_gems if r.quantity_out >= gems]
+        rung = min(covering, key=lambda r: r.quantity_in) if covering else max(self.coins_to_gems, key=lambda r: r.quantity_in)
+        return int(gems * rung.coins_per_gem)
+
+    def buy_rate(self, gems: int) -> int | None:
+        coins = self.coins_to_buy_gems(gems)
+        return None if coins is None or not gems else coins // gems
+
+    def sell_rate(self, gems: int) -> int | None:
+        rung = self._rung(self.gems_to_coins, gems)
+        return None if rung is None else rung.coins_per_gem
+
+
 @dataclass
 class MarketData:
     """The recorder's latest view of the market, loaded lazily where it is big."""
 
     archive_dir: Path
+    exchange: Exchange | None = None
     prices: dict[int, Price] = field(default_factory=dict)
     price_missing: set[int] = field(default_factory=set)
     tradable: set[int] = field(default_factory=set)
@@ -271,6 +317,7 @@ class MarketData:
         data.prices_at = header.get("started_at")
         data.game_build = header.get("game_build")
         data.prices_file = latest
+        data.exchange = _load_exchange(root / "exchange")
         return data
 
     @property
@@ -336,7 +383,26 @@ class MarketData:
             parsed = parse_time(stamp)
             return (now - parsed).total_seconds() / 60.0 if parsed else None
         return {"prices_minutes": age(self.prices_at), "listings_minutes": age(self.listings_at),
-                "watch_minutes": age(self.watch_at)}
+                "watch_minutes": age(self.watch_at),
+                "exchange_minutes": age(self.exchange.observed_at) if self.exchange else None}
 
 
-__all__ = ["ReferenceData", "MarketData", "Price", "LookupError_"]
+def _load_exchange(kind_dir: Path) -> Exchange | None:
+    latest = _latest_complete(kind_dir)
+    if latest is None:
+        return None
+    header, rows, _ = iter_snapshot(latest)
+    buy: list[ExchangeRung] = []
+    sell: list[ExchangeRung] = []
+    for row in rows:
+        try:
+            rung = ExchangeRung(int(row["quantity_in"]), int(row["coins_per_gem"]), int(row["quantity_out"]))
+        except (KeyError, TypeError, ValueError):
+            continue
+        (buy if row.get("direction") == "coins_to_gems" else sell).append(rung)
+    if not buy and not sell:
+        return None
+    return Exchange(tuple(buy), tuple(sell), str(header.get("started_at") or ""))
+
+
+__all__ = ["ReferenceData", "MarketData", "Price", "Exchange", "ExchangeRung", "LookupError_"]

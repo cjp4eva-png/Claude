@@ -682,3 +682,38 @@ opens chests with owned keys can show a negative true cost (the other
 contents outweigh the route) - reported as it is, for the owner to rule on.
 Wallet currencies among contents are unpriced until the currency step; gear
 until salvage; unlock items until the skins step.
+
+
+### Owner rulings after containers (2026-09-10): gems, opportunity, negative cost
+
+**Gem exchange edge.** `MarketRecorder._record_exchange` runs after every
+successful prices sweep: `commerce/exchange/coins` at 10g / 100g / 1,000g /
+10,000g and `commerce/exchange/gems` at 100 / 1,000 / 10,000 gems, written as
+an `exchange` snapshot (header carries the prices run id; a failure is logged
+and noted on the prices run, never fatal).  `MarketData.exchange` (`Exchange`
+in `loaders.py`) reads the latest ladder: `coins_for_gems(n)` uses the
+sell-side rung at or below `n`; `coins_to_buy_gems(n)` the cheapest buy-side
+rung whose purchase covers `n`.  `Graph._gem_step` (currency id 4) takes the
+wallet first - those gems carry `opportunity = coins_for_gems(covered)` - and
+buys the rest with gold at the recorded rate; no snapshot -> unknown, with the
+remedy.  A vendor step now adds a currency child's gold to its own total.
+
+**Opportunity through every edge.** `_opportunity` phrases by
+`ValueResult.method` (if sold / vendored / opened / redeemed at a vendor /
+used); "cannot be sold, so nothing is given up" only when the method is
+`unsellable` or `unknown` with a zero total; an unknown value is an unknown
+opportunity.  New `use` edge (`_use_value`): for an item that containers
+require (`DropResearch.requiring`), the best of `open value of the containers
+(requirements ignored) - cost of buying them`, only for containers that can
+be bought; fractions of a purchase scale.
+
+**Unknown inputs.** In `_cost`, an owned input whose value is unknown makes
+its step (and so the route above it) `unknown`, so it can never rank on a
+cost that treats that input as free.
+
+**Negative true cost.** Kept and ranked (the owner's rule: honest, and the
+scanner's signal).  `Graph.cost` marks `pays_for_itself` when the top-level
+economic cost is below zero, the route is known and unblocked, and writes a
+JSON line to the journal (`state/graph/pays-for-itself.jsonl`, path passed by
+the CLI) plus a log line.  The CLI headline reads "pays for itself: this route
+returns about X more than it costs, and the <item> come with it".

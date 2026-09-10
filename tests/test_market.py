@@ -54,6 +54,8 @@ class MarketBase(unittest.TestCase):
         self.transport.handle("/v2/account/wallet", lambda c: Stub(body=[{"id": 1, "value": 5000}, {"id": 61, "value": 340}]))
         self.transport.handle("/v2/account/dailycrafting", lambda c: Stub(body=["charged_quartz_crystal"]))
         self.transport.handle("/v2/account/masteries", lambda c: Stub(body=[{"id": 4, "level": 4}, {"id": 8, "level": 5}]))
+        self.transport.handle("/v2/commerce/exchange/coins", lambda c: Stub(body={"coins_per_gem": 3000, "quantity": 33}))
+        self.transport.handle("/v2/commerce/exchange/gems", lambda c: Stub(body={"coins_per_gem": 2500, "quantity": 250000}))
         self.tradable_with_holdings = None
 
     def recorder(self, **overrides: Any) -> MarketRecorder:
@@ -66,6 +68,22 @@ class MarketBase(unittest.TestCase):
 
 
 class SweepTests(MarketBase):
+    def test_the_gem_exchange_ladder_is_recorded_beside_each_prices_sweep(self) -> None:
+        recorder = self.recorder()
+        run = recorder.run_job(recorder.jobs["prices"])
+        self.assertTrue(run.ok, run.error)
+        files = self.snapshots("exchange")
+        self.assertEqual(1, len(files))
+        header, rows, trailer = read_snapshot(files[0])
+        self.assertEqual("commerce/exchange", header["endpoint"])
+        self.assertEqual(run.run_id, header["prices_run"])
+        self.assertEqual(7, len(rows))
+        self.assertEqual({"coins_to_gems": 4, "gems_to_coins": 3},
+                         {d: sum(1 for r in rows if r["direction"] == d) for d in ("coins_to_gems", "gems_to_coins")})
+        self.assertEqual((100000, 3000, 33), (rows[0]["quantity_in"], rows[0]["coins_per_gem"], rows[0]["quantity_out"]))
+        self.assertEqual([], trailer["problems"])
+        self.assertEqual(1 + 3 + 7, len(self.transport.calls_to("commerce/")), "the id list, three price chunks and seven rate lookups")
+
     def test_a_full_price_sweep_writes_one_compressed_snapshot(self) -> None:
         recorder = self.recorder()
         run = recorder.run_job(recorder.jobs["prices"])

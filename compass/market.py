@@ -45,6 +45,12 @@ from .archive import SnapshotWriter, growth_report
 from .holdings import HOLDINGS_FEATURES, fetch_holdings, item_ids
 from .watchlist import Watchlist
 
+#: The gem exchange moves and its rate depends on the amount, so each prices
+#: sweep records a small ladder in both directions: what this much gold buys
+#: in gems, and what this many gems sell for in gold.
+EXCHANGE_COIN_LADDER = (100_000, 1_000_000, 10_000_000, 100_000_000)      # 10g, 100g, 1,000g, 10,000g
+EXCHANGE_GEM_LADDER = (100, 1_000, 10_000)
+
 HEALTH_FILENAME = "market-health.json"
 SCHEDULE_FILENAME = "market-schedule.json"
 #: How long the list of tradable item ids is reused before being re-fetched.
@@ -236,6 +242,8 @@ class MarketRecorder:
             run = self._run_holdings(job)
         else:
             run = self._run_sweep(job, stop=stop)
+            if job.name == "prices" and run.ok:
+                self._record_exchange(run)
         finished = self.clock.now()
         run.finished_at = finished.isoformat()
         run.overran = run.seconds > job.interval_seconds
@@ -297,6 +305,42 @@ class MarketRecorder:
         self.log.info("holdings %s", fields(items=len(rows), distinct=len(self._holdings_ids),
                                              problems=len(problems) or None, seconds=round(run.seconds, 1)))
         return run
+
+    def _record_exchange(self, prices_run: JobRun) -> None:
+        """The gem exchange rate ladder, one small snapshot beside each prices sweep.
+        A failure here is logged and never fails the prices job."""
+        rows: list[dict[str, Any]] = []
+        problems: list[str] = []
+        run_id = new_request_id()
+        for direction, endpoint, ladder in (("coins_to_gems", "commerce/exchange/coins", EXCHANGE_COIN_LADDER),
+                                            ("gems_to_coins", "commerce/exchange/gems", EXCHANGE_GEM_LADDER)):
+            for quantity in ladder:
+                try:
+                    result = self.client.fetch(endpoint, params={"quantity": quantity}, priority=Priority.MARKET_SWEEP,
+                                               request_id=run_id, use_cache=False, record_gaps=False)
+                except GW2Error as exc:
+                    problems.append(f"{endpoint}?quantity={quantity}: {exc}")
+                    continue
+                payload = result.payload if isinstance(result.payload, dict) else {}
+                try:
+                    rows.append({"direction": direction, "quantity_in": quantity,
+                                 "coins_per_gem": int(payload["coins_per_gem"]), "quantity_out": int(payload["quantity"]),
+                                 "observed_at": self.clock.now().isoformat()})
+                except (KeyError, TypeError, ValueError):
+                    problems.append(f"{endpoint}?quantity={quantity}: unexpected answer {str(payload)[:80]}")
+        if not rows:
+            self.log.warning("exchange not recorded %s", fields(problems="; ".join(problems)[:200]))
+            prices_run.problems.append("gem exchange rate not recorded: " + "; ".join(problems)[:200])
+            return
+        writer = SnapshotWriter.start(self.archive_root, "exchange", run_id, self.clock.now(),
+                                      compress=self.settings.market.compress)
+        writer.write_header({"kind": "exchange", "job": "exchange", "endpoint": "commerce/exchange",
+                             "request_id": run_id, "started_at": self.clock.now().isoformat(),
+                             "game_build": self.client.game_build(), "source": "gw2_api", "confidence": "confirmed",
+                             "machine": self.machine, "prices_run": prices_run.run_id})
+        writer.write_rows(rows)
+        final = writer.finish({"finished_at": self.clock.now().isoformat(), "records": len(rows), "problems": problems})
+        self.log.info("exchange recorded %s", fields(rows=len(rows), problems=len(problems) or None, file=final.name))
 
     def _header(self, job: Job, run_id: str, *, ids: Sequence[int] | None) -> dict[str, Any]:
         return {

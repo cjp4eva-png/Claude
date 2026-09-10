@@ -919,6 +919,30 @@ it**, and the higher figure wins:
   netted off as "comes back". Only the six best-yielding obtainable
   containers are considered, and only near the top of the route tree.
 
+### Gems, keys, and routes that pay for themselves
+
+- **Gems have a live gold price.** With every prices sweep the recorder
+  also records the gem exchange in both directions, at several amounts
+  (the rate depends on how much you convert). A Black Lion Chest Key then
+  costs its gem price converted at that rate, and gems you already hold are
+  worth gold - the amount they would sell for - when a route spends them.
+  The freshness line shows how old the recorded rate is ("gem rate 4 min
+  ago").
+- **What you own is valued through every road to gold**, not only the
+  trading post: sold, vendored, opened, redeemed at a vendor, or used (a key
+  is worth what opening a chest with it yields, less the chest's price).
+  "Cannot be sold, so nothing is given up" now appears only for something
+  with no road to gold at all. When the value of something you own is
+  unknown, the route that would use it is unknown too, and it cannot rank
+  first.
+- **A route can cost less than nothing.** When what comes back is worth
+  more than everything that goes in, the headline says so plainly: "pays
+  for itself: this route returns about 12g more than it costs, and the
+  Charged Quartz Crystals come with it". Such routes rank first only when
+  every input, owned ones included, has a known value. Each one is written
+  to `state/graph/pays-for-itself.jsonl` (and the log) so the market scanner
+  can pick them up later.
+
 Still to come: salvage, and valuing currencies you do *not* have enough of.
 
 ---

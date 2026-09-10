@@ -31,9 +31,13 @@ when nothing unblocked exists.  Confidence propagates as the minimum.
 from __future__ import annotations
 
 import datetime as _dt
+import json
 import math
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
+
+from gw2api.observability import get_logger
 
 from ..account import AccountState
 from .curated import COIN, ForgeRecipe, MysticCraftingData, VendorOffer
@@ -48,6 +52,7 @@ from .research import ForgeResearch
 LISTING_FEE = 0.05
 EXCHANGE_FEE = 0.10
 COIN_CURRENCY_ID = 1
+GEM_CURRENCY_ID = 4
 MAX_DEPTH = 8
 #: Containers inside containers inside containers: how far the value walk follows.
 OPEN_DEPTH = 3
@@ -143,6 +148,8 @@ class CostResult:
     gated_by: str | None = None
     fastest: Fastest | None = None
     owned_vendored: bool = False         # the owned units can only be vendored, not sold
+    owned_verb: str = "if sold"          # how the owned units would be realised: if sold / vendored / opened / used
+    pays_for_itself: bool = False        # true cost below zero: the by-products outweigh the inputs
     have: int = 0
     opportunity: int | None = None       # owned materials the route uses up, valued as if sold
     owned_opportunity: int | None = None # the finished units you already have, valued as if sold
@@ -202,7 +209,9 @@ class Graph:
     def __init__(self, reference: ReferenceData, market: MarketData, account: AccountState | None = None,
                  *, curated: MysticCraftingData | None = None, places: Places | None = None,
                  research: ForgeResearch | None = None, drops: DropResearch | None = None,
-                 max_depth: int = MAX_DEPTH) -> None:
+                 max_depth: int = MAX_DEPTH, journal: Path | None = None) -> None:
+        self.journal = journal
+        self.log = get_logger("graph")
         self.reference = reference
         self.market = market
         self.account = account if (account is not None and account.loaded) else None
@@ -271,16 +280,19 @@ class Graph:
             result = ValueResult(item, quantity, total, fallback.confidence, steps, rec, ok, reason,
                                  vendor_total=vendor_total, owned=owned, owned_note=owned_note,
                                  method=fallback.kind, opened=opened)
-            redeemed = self._redeem_value(item, quantity, depth=depth, stack=stack)
-            if redeemed is not None and (result.total is None or (redeemed.total or 0) > result.total):
-                result.alternatives = result.steps
-                result.steps = [redeemed]
-                result.total = redeemed.total
-                result.confidence = redeemed.confidence
-                result.method = "redeem"
-                result.recommendation = f"Not tradable ({reason}). Best use: {redeemed.note}."
-            elif redeemed is not None:
-                result.alternatives = [redeemed]
+            ways = [w for w in (self._redeem_value(item, quantity, depth=depth, stack=stack),
+                                self._use_value(item, quantity, depth=depth, stack=stack)) if w is not None]
+            ways.sort(key=lambda w: -(w.total or 0))
+            if ways and (result.total is None or (ways[0].total or 0) > result.total):
+                best_way = ways[0]
+                result.alternatives = result.steps + ways[1:]
+                result.steps = [best_way]
+                result.total = best_way.total
+                result.confidence = best_way.confidence
+                result.method = best_way.kind
+                result.recommendation = f"Not tradable ({reason}). Best use: {best_way.note}."
+            elif ways:
+                result.alternatives = ways
             return self._prefer_opening(result, opened)
 
         assert book is not None
@@ -353,6 +365,9 @@ class Graph:
                                      f"{self._money(opened.total)}{against}.")
             if opened.unpriced:
                 result.recommendation += " Some contents are not priced (listed below)."
+        elif opened.total is not None and opened.usable and opened.total < 0:
+            result.notes.append(f"opening would lose about {self._money(-opened.total)} once what it needs is paid for "
+                                f"({'; '.join(k.note for k in opened.key_steps)[:160]}), so keep it closed")
         elif opened.total is not None and opened.usable:
             result.notes.append(f"opening instead would give about {self._money(opened.total)} - less than "
                                 f"{self._money(result.total)}, so keep it closed")
@@ -395,9 +410,13 @@ class Graph:
                 for key_id, _ in dist.requires:
                     wanted.add(key_id)
             child = self.reference.items.get(item_id)
-            if child is not None and self.curated is not None and not self.tradable(child)[0]:
-                for offer in self._redemption_offers(item_id):
-                    stack.append((offer.item_id, depth + 1))
+            if child is not None and not self.tradable(child)[0]:
+                if self.curated is not None:
+                    for offer in self._redemption_offers(item_id):
+                        stack.append((offer.item_id, depth + 1))
+                if self.drops is not None:
+                    for opened_by in self.drops.requiring(item_id):
+                        stack.append((opened_by.container_id, depth + 1))
 
     def _redemption_offers(self, item_id: int) -> tuple[VendorOffer, ...]:
         if self.curated is None:
@@ -406,7 +425,8 @@ class Graph:
             self._offers_costing[item_id] = self.curated.offers_costing(item_id)
         return self._offers_costing[item_id]
 
-    def _open_value(self, item: Item, quantity: int, *, depth: int, stack: frozenset[int]) -> OpenValue | None:
+    def _open_value(self, item: Item, quantity: int, *, depth: int, stack: frozenset[int],
+                    ignore_requires: bool = False) -> OpenValue | None:
         """Expected contents of ``quantity`` openings, each content valued at the
         quantity actually expected (walking the book), account-bound ones through
         their redemption path, and everything else listed in kind."""
@@ -473,7 +493,7 @@ class Graph:
         key_steps: list[Step] = []
         blocking: list[str] = []
         usable = priced_any
-        for key_id, per_opening in dist.requires:
+        for key_id, per_opening in (() if ignore_requires else dist.requires):
             key = self.reference.items.get(key_id)
             needed = per_opening * quantity
             if key is None:
@@ -482,6 +502,8 @@ class Graph:
                 usable = False
                 continue
             buy = self._buy_step(key, needed)
+            if buy is None or buy.total is None:
+                buy = self._gem_store_price(key, needed)
             if buy is not None and buy.total is not None:
                 total -= buy.total
                 buy.note = f"needed, {per_opening} per opening: {buy.note}; deducted"
@@ -489,13 +511,82 @@ class Graph:
                 confidence = worst(confidence, buy.confidence)
             else:
                 key_steps.append(Step("unknown", key.id, key.name, needed, None, "unknown",
-                                      f"needed, {per_opening} per opening; no priced route in gold (gem store) - not deducted"))
+                                      f"needed, {per_opening} per opening; no priced route in gold - not deducted"))
                 blocking.append(f"needs {needed:,} {key.name}, which has no priced route - the figure is before keys")
                 usable = False
         return OpenValue(quantity, total if priced_any else None, confidence, lines, in_kind, unpriced, dist.openings,
                          dist.source + (f", {dist.level_note}" if dist.level_note else "")
                          + (f" ({dist.openings:,} recorded openings)" if dist.openings else ""),
                          dist.level_note, key_steps, notes + blocking, usable, blocking)
+
+    def _use_value(self, item: Item, quantity: int, *, depth: int, stack: frozenset[int]) -> Step | None:
+        """A key: what opening the containers it unlocks yields, net of buying those
+        containers.  Only containers that can be bought are followed."""
+        if self.drops is None or item.id in stack or depth >= OPEN_DEPTH:
+            return None
+        best: tuple[int, Step] | None = None
+        for dist in self.drops.requiring(item.id):
+            per = dict(dist.requires).get(item.id, 1)
+            container = self.reference.items.get(dist.container_id)
+            if container is None or container.id in stack:
+                continue
+            openings = quantity // per
+            scale = 1.0
+            if openings == 0:
+                openings, scale = 1, quantity / per
+            buy = self._buy_step(container, openings)
+            if buy is None or buy.total is None:
+                continue
+            opened = self._open_value(container, openings, depth=depth + 1, stack=stack | {item.id}, ignore_requires=True)
+            if opened is None or opened.total is None:
+                continue
+            net = int(round((opened.total - buy.total) * scale))
+            if best is None or net > best[0]:
+                note = (f"opens {openings:,}x {container.name} bought at {self._money(buy.unit_price)} each: contents worth about "
+                        f"{self._money(opened.total)}, less {self._money(buy.total)} for the containers"
+                        + (f" (scaled to {quantity:,} of the {per:,} needed)" if scale < 1 else "")
+                        + (f"; not priced: {'; '.join(u.split(' (')[0] for u in opened.unpriced[:3])}" if opened.unpriced else ""))
+                step = Step("use", item.id, item.name, quantity, net, worst(buy.confidence, opened.confidence), note,
+                            children=[buy] + list(opened.lines)[:8], unit_price=net / quantity if quantity else None)
+                best = (net, step)
+        return best[1] if best else None
+
+    def _gem_store_price(self, item: Item, quantity: int) -> Step | None:
+        """What ``quantity`` of an untradable item costs to buy outright at a vendor
+        paid in gems or coin, gems at the recorded exchange rate (the wallet is not
+        consulted: this is a replacement price, not a route through what you hold)."""
+        if self.curated is None:
+            return None
+        best: tuple[int, Step] | None = None
+        for offer in self.curated.vendor_offers(item.id):
+            if offer.requirement and "festival" in offer.requirement.lower():
+                continue
+            purchases = math.ceil(quantity / offer.quantity)
+            gold = 0
+            parts: list[str] = []
+            ok = True
+            for cost in offer.costs:
+                amount = cost.amount * purchases
+                if cost.kind == "currency" and cost.id == COIN:
+                    gold += amount
+                    parts.append(self._money(amount))
+                elif cost.kind == "currency" and cost.id == GEM_CURRENCY_ID and self.market.exchange is not None:
+                    coins = self.market.exchange.coins_to_buy_gems(amount)
+                    if coins is None:
+                        ok = False
+                        break
+                    gold += coins
+                    parts.append(f"{amount:,} gems = {self._money(coins)} at the recorded rate")
+                else:
+                    ok = False
+                    break
+            if not ok or (offer.total_cap is not None and purchases > offer.total_cap):
+                continue
+            if best is None or gold < best[0]:
+                note = f"{purchases:,} purchase(s) at {offer.vendor_name}: " + " + ".join(parts)
+                best = (gold, Step("vendor_buy", item.id, item.name, quantity, gold, "curated", note,
+                                   unit_price=gold / quantity if quantity else None))
+        return best[1] if best else None
 
     def _redeem_value(self, item: Item, quantity: int, *, depth: int, stack: frozenset[int]) -> Step | None:
         """An account-bound token spent at a vendor: the best thing it buys that
@@ -559,7 +650,28 @@ class Graph:
         self._ledger = _Ledger(self.account)
         result = self._cost(item, quantity, depth=0, stack=frozenset())
         result.gated_days, result.gated_by = self._gated_days()
+        economic = result.economic
+        if economic is not None and economic < 0 and result.confidence != "unknown" and not result.blocked:
+            result.pays_for_itself = True
+            self._journal(item, quantity, result)
         return result
+
+    def _journal(self, item: Item, quantity: int, result: CostResult) -> None:
+        """A route whose by-products outweigh its inputs is what the market scanner
+        will look for later: log it, and append it to the journal file when there is one."""
+        entry = {"at": _dt.datetime.now(tz=_dt.timezone.utc).isoformat(), "item_id": item.id, "name": item.name,
+                 "quantity": quantity, "method": result.method, "gold": result.total, "opportunity": result.opportunity,
+                 "recovered": result.recovered, "economic": result.economic,
+                 "route": result.steps[0].note[:200] if result.steps else ""}
+        self.log.info("pays for itself item=%s qty=%s method=%s economic=%s", item.name, quantity, result.method, result.economic)
+        if self.journal is None:
+            return
+        try:
+            self.journal.parent.mkdir(parents=True, exist_ok=True)
+            with self.journal.open("a", encoding="utf-8") as out:
+                out.write(json.dumps(entry) + "\n")
+        except OSError as exc:
+            self.log.warning("could not write the pays-for-itself journal: %s", exc)
 
     def _gated_days(self, gated: dict[Any, tuple[int, str]] | None = None) -> tuple[int, str | None]:
         """Per account per day: each gate on its own clock; the plan needs the largest."""
@@ -614,12 +726,12 @@ class Graph:
             return 0, ""
         result = self.value(item, quantity)
         if result.total is None:
-            return None, f"uses up {quantity:,} of yours, sale value unknown"
-        if not result.tradable and not result.vendor_total:
+            return None, f"uses up {quantity:,} of yours, value unknown ({result.recommendation.rstrip('.')})"
+        if result.total == 0 and result.method in ("unsellable", "unknown"):
             return 0, f"uses up {quantity:,} of yours (cannot be sold, so nothing is given up)"
-        if not result.tradable:
-            return result.total, f"uses up {quantity:,} of yours, worth about {self._money(result.total)} if vendored"
-        return result.total, f"uses up {quantity:,} of yours, worth about {self._money(result.total)} if sold"
+        verb = {"tp_sell": "if sold", "vendor_sell": "if vendored", "open": "if opened",
+                "redeem": "if redeemed at a vendor", "use": "if used"}.get(result.method, "if realised")
+        return result.total, f"uses up {quantity:,} of yours, worth about {self._money(result.total)} {verb}"
 
     def _cost(self, item: Item, need: int, *, depth: int, stack: frozenset[int]) -> CostResult:
         key = (item.id, need)
@@ -635,11 +747,15 @@ class Graph:
 
         if shortfall == 0:
             note = f"{owned_note}; costs nothing in gold, {phrase}"
-            step = Step("owned", item.id, item.name, need, 0, "confirmed", note, have=have,
+            # An owned input whose value is unknown makes the route unknown: it can
+            # never rank on a cost that pretends that input is free.
+            certainty = "unknown" if opportunity_unknown else "confirmed"
+            step = Step("owned", item.id, item.name, need, 0, certainty, note, have=have,
                         opportunity=0, owned_opportunity=opportunity)
-            return CostResult(item, need, 0, "confirmed", "owned", [step], have=have,
+            return CostResult(item, need, 0, certainty, "owned", [step], have=have,
                               opportunity=0, owned_opportunity=opportunity, owned_unsellable=unsellable,
-                              opportunity_unknown=opportunity_unknown, owned_vendored="if vendored" in phrase)
+                              opportunity_unknown=opportunity_unknown, owned_vendored="if vendored" in phrase,
+                              owned_verb=_owned_verb(phrase))
 
         options: list[tuple[Step, int]] = []      # (step, craft_time_ms)
         states: list[Any] = []
@@ -728,13 +844,15 @@ class Graph:
         if have:
             best.note = f"{owned_note}; {phrase}; obtaining the other {shortfall:,}: {best.note}"
             best.owned_opportunity = opportunity
+        if opportunity_unknown:
+            best.confidence = "unknown"
         alternatives = [o[0] for i, o in enumerate(options) if i != best_index]
         result = CostResult(item, need, best.total, best.confidence, best.kind, [best],
                             alternatives=alternatives, craft_time_ms=time_ms, have=have,
                             opportunity=best.opportunity, owned_opportunity=opportunity if have else None,
                             owned_unsellable=unsellable, opportunity_unknown=opportunity_unknown,
                             recovered=best.recovered, notes=notes, fastest=fastest,
-                            owned_vendored=have > 0 and "if vendored" in phrase)
+                            owned_vendored=have > 0 and "if vendored" in phrase, owned_verb=_owned_verb(phrase))
         if self.account is None:
             self._cost_memo[key] = result
         return result
@@ -1093,6 +1211,8 @@ class Graph:
                 else:
                     child = self._currency_step(cost.id, amount)
                     child.confidence = worst(child.confidence, "curated")
+                    if child.total:
+                        gold += child.total              # gems bought with gold
             else:
                 cost_item = self.reference.items.get(cost.id)
                 if cost_item is None:
@@ -1166,6 +1286,8 @@ class Graph:
     def _currency_step(self, currency_id: int, needed: int) -> Step:
         if currency_id == COIN_CURRENCY_ID:
             return Step("currency", None, "Coin", needed, needed, "confirmed", "paid in gold", opportunity=0)
+        if currency_id == GEM_CURRENCY_ID:
+            return self._gem_step(needed)
         name = self.reference.currencies.get(currency_id, f"currency {currency_id}")
         if self.account is None:
             return Step("currency", None, name, needed, None, "unknown",
@@ -1181,6 +1303,35 @@ class Graph:
         return Step("currency", None, name, needed, None, "unknown",
                     f"needs {needed:,} {name}; you have {covered:,}; how to value the other "
                     f"{needed - covered:,} is not decided yet", have=covered)
+
+    def _gem_step(self, needed: int) -> Step:
+        """Gems: the wallet first (those gems are worth gold - the opportunity), the
+        rest bought with gold at the live exchange rate the recorder last saw."""
+        exchange = self.market.exchange
+        covered = 0
+        notes: list[str] = []
+        if self.account is not None and self.account.area_observed("wallet"):
+            covered = self._ledger.take_currency(GEM_CURRENCY_ID, needed)
+        elif self.account is not None:
+            notes.append(f"{self.account.not_recorded('wallet')}, so none counted from it")
+        shortfall = needed - covered
+        if exchange is None:
+            return Step("currency", None, "Gem", needed, None, "unknown",
+                        f"needs {needed:,} gems; the gem exchange rate has not been recorded yet - start the market recorder",
+                        have=covered)
+        opportunity = exchange.coins_for_gems(covered) if covered else 0
+        gold = exchange.coins_to_buy_gems(shortfall) if shortfall else 0
+        if covered:
+            notes.append(f"{covered:,} from your wallet ({self.account.wallet.get(GEM_CURRENCY_ID, 0):,} there), "
+                         f"worth about {self._money(opportunity)} if sold for gold")
+        if shortfall:
+            notes.append(f"buy {shortfall:,} with gold at {self._money(exchange.buy_rate(shortfall))} per gem "
+                         f"(rate recorded {exchange.observed_at[:16].replace('T', ' ')})")
+        if opportunity is None or gold is None:
+            return Step("currency", None, "Gem", needed, None, "unknown",
+                        f"needs {needed:,} gems; the recorded exchange ladder is incomplete", have=covered)
+        return Step("currency", None, "Gem", needed, gold, "confirmed", "; ".join(notes), have=covered,
+                    opportunity=opportunity, unit_price=gold / shortfall if shortfall else None)
 
     # ---------------------------------------------------------------- misc --
 
@@ -1203,6 +1354,14 @@ class Graph:
         if self.curated is not None:
             out["versions"]["mysticcrafting"] = self.curated.version or "loaded"
         return out
+
+
+def _owned_verb(phrase: str) -> str:
+    """The 'if sold' / 'if used' tail of an opportunity phrase, for the owner-facing lines."""
+    for verb in ("if sold", "if vendored", "if opened", "if redeemed at a vendor", "if used", "if realised"):
+        if phrase.endswith(verb):
+            return verb
+    return "if sold"
 
 
 def _merged_disciplines(group: list[Recipe]) -> tuple[str, ...]:
