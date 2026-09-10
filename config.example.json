@@ -153,6 +153,10 @@
     "compress": true,
     "watchlist_file": "%UserProfile%/GW2Compass/config/watchlist.json"
   },
+  "window": {
+    "browser": null,
+    "port": 0
+  },
   "graph": {
     "currency_values": {}
   }

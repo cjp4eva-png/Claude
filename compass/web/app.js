@@ -1,0 +1,374 @@
+/* The Item screen.  Talks to the local server; every colour comes from tokens.css. */
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var state = { id: null, data: null, tab: "market", qty: null, historySpan: "30d", historyFrom: "", historyTo: "",
+                tradesSpan: "all", tradesFrom: "", tradesTo: "", filter: "all", loadedAt: null };
+
+  // ---------------------------------------------------------------- money --
+  function money(c, opts) {
+    opts = opts || {};
+    if (c === null || c === undefined || isNaN(c)) return '<span class="muted">' + (opts.none || "none") + "</span>";
+    var v = Math.round(Math.abs(c)), sign = c < 0 ? "−" : (opts.plus && c > 0 ? "+" : "");
+    var g = Math.floor(v / 10000), s = Math.floor((v % 10000) / 100), k = v % 100, out = "";
+    if (g) out += '<span class="g">' + g.toLocaleString() + "</span>";
+    if (g || s) out += '<span class="s">' + (g ? String(s).padStart(2, "0") : s) + "</span>";
+    out += '<span class="c">' + ((g || s) ? String(k).padStart(2, "0") : k) + "</span>";
+    return '<span class="money">' + sign + out + "</span>";
+  }
+  function moneyText(c) { // plain text for tooltips and inputs
+    if (c === null || c === undefined) return "none";
+    var v = Math.round(Math.abs(c)), g = Math.floor(v / 10000), s = Math.floor((v % 10000) / 100), k = v % 100;
+    return (c < 0 ? "-" : "") + (g ? g.toLocaleString() + "g " : "") + ((g || s) ? s + "s " : "") + k + "c";
+  }
+  function n(x) { return x === null || x === undefined ? '<span class="muted">none</span>' : Number(x).toLocaleString(); }
+  function pct(x) { return x === null || x === undefined ? "" : (x * 100).toFixed(1) + "%"; }
+  function when(iso) {
+    if (!iso) return '<span class="muted">date unknown</span>';
+    var d = new Date(iso); if (isNaN(d)) return iso;
+    return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0") + " " +
+      String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0");
+  }
+  function token(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+  function api(path) {
+    return fetch(path, { cache: "no-store" }).then(function (r) { return r.json().then(function (j) { j.__status = r.status; return j; }); });
+  }
+
+  // -------------------------------------------------- the shared range bar --
+  // Built here, once; used on the Market tab and the My trades tab.  Same
+  // buttons, same order, same spacing, same from/to boxes.
+  var SPANS = ["1h", "6h", "12h", "1d", "7d", "30d", "1y", "all"];
+  function rangeBar(mount, initial, onChange) {
+    var wrap = document.createElement("div"); wrap.className = "range";
+    SPANS.forEach(function (s) {
+      var b = document.createElement("button"); b.type = "button"; b.textContent = s; b.dataset.span = s;
+      if (s === initial) b.classList.add("on");
+      b.addEventListener("click", function () {
+        wrap.querySelectorAll("button").forEach(function (x) { x.classList.remove("on"); });
+        b.classList.add("on"); from.value = ""; to.value = ""; onChange({ span: s, from: "", to: "" });
+      });
+      wrap.appendChild(b);
+    });
+    var div = document.createElement("span"); div.className = "divider"; wrap.appendChild(div);
+    var lf = document.createElement("label"); lf.textContent = "from "; var from = document.createElement("input"); from.type = "date"; lf.appendChild(from);
+    var lt = document.createElement("label"); lt.textContent = "to "; var to = document.createElement("input"); to.type = "date"; lt.appendChild(to);
+    wrap.appendChild(lf); wrap.appendChild(lt);
+    function custom() {
+      if (!from.value && !to.value) return;
+      wrap.querySelectorAll("button").forEach(function (x) { x.classList.remove("on"); });
+      onChange({ span: "", from: from.value, to: to.value });
+    }
+    from.addEventListener("change", custom); to.addEventListener("change", custom);
+    mount.innerHTML = ""; mount.appendChild(wrap);
+  }
+  function spanQuery(r) { return r.span ? "span=" + r.span : "from=" + encodeURIComponent(r.from) + "&to=" + encodeURIComponent(r.to); }
+
+  // ------------------------------------------------------------- search --
+  var searchTimer = null, results = $("results"), searchBox = $("search"), lastMatches = [];
+  searchBox.addEventListener("input", function () {
+    clearTimeout(searchTimer);
+    var q = searchBox.value.trim();
+    if (q.length < 2) { results.hidden = true; return; }
+    searchTimer = setTimeout(function () {
+      api("/api/search?q=" + encodeURIComponent(q)).then(function (j) {
+        if (j.error) { results.innerHTML = '<li class="pick">' + j.error + "</li>"; results.hidden = false; return; }
+        lastMatches = j.matches || [];
+        var exact = lastMatches.filter(function (m) { return m.exact; });
+        results.innerHTML = "";
+        if (exact.length > 1) {
+          var p = document.createElement("li"); p.className = "pick";
+          p.textContent = exact.length + " items are called exactly that. Pick one:"; results.appendChild(p);
+        }
+        if (!lastMatches.length) { results.innerHTML = '<li class="pick">no item name contains that</li>'; }
+        lastMatches.forEach(function (m) {
+          var li = document.createElement("li"); li.dataset.id = m.id;
+          li.innerHTML = '<img src="' + (m.icon || "") + '" alt="">' +
+            '<div><div class="rarity-' + m.rarity.toLowerCase() + '">' + m.name + '</div><div class="sub">' + m.rarity + " · " + m.type + " · id " + m.id +
+            (m.held ? " · you hold " + m.held.toLocaleString() : "") + "</div></div>";
+          li.addEventListener("mousedown", function (e) { e.preventDefault(); open(m.id); });
+          results.appendChild(li);
+        });
+        results.hidden = false;
+      });
+    }, 160);
+  });
+  searchBox.addEventListener("keydown", function (e) {
+    var items = results.querySelectorAll("li[data-id]"), sel = results.querySelector("li.sel"), idx = Array.prototype.indexOf.call(items, sel);
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault(); if (!items.length) return;
+      idx = e.key === "ArrowDown" ? Math.min(items.length - 1, idx + 1) : Math.max(0, idx - 1);
+      items.forEach(function (x) { x.classList.remove("sel"); }); items[idx].classList.add("sel"); items[idx].scrollIntoView({ block: "nearest" });
+    } else if (e.key === "Enter") {
+      // Enter opens only an unambiguous choice: the highlighted row, or the single exact match.
+      if (sel) { open(parseInt(sel.dataset.id, 10)); return; }
+      var exact = lastMatches.filter(function (m) { return m.exact; });
+      if (exact.length === 1) open(exact[0].id);
+    } else if (e.key === "Escape") { results.hidden = true; }
+  });
+  searchBox.addEventListener("blur", function () { setTimeout(function () { results.hidden = true; }, 150); });
+
+  // --------------------------------------------------------------- open --
+  function open(id, push) {
+    results.hidden = true; searchBox.value = "";
+    state.id = id; state.qty = null;
+    if (push !== false) history.pushState({ id: id }, "", "/item/" + id);
+    loadItem();
+  }
+  window.addEventListener("popstate", function (e) { if (e.state && e.state.id) { state.id = e.state.id; state.qty = null; loadItem(); } });
+
+  function loadItem() {
+    if (!state.id) return;
+    var q = "/api/item/" + state.id + (state.qty !== null ? "?qty=" + state.qty : "");
+    api(q).then(function (j) {
+      if (j.error === "loading") { showLoading(j.stage); setTimeout(loadItem, 1500); return; }
+      if (j.error) { showLoading("could not open item " + state.id + ": " + j.error); return; }
+      state.data = j; render(j);
+      loadHistory(); loadTrades();
+    });
+  }
+  function showLoading(text) { $("loading").hidden = false; $("stage").textContent = text || ""; $("item").hidden = true; $("welcome").hidden = true; }
+
+  // ------------------------------------------------------------- render --
+  function render(d) {
+    $("loading").hidden = true; $("welcome").hidden = true; $("item").hidden = false;
+    var it = d.item, t = d.tiles;
+    document.title = it.name + " — GW2 Compass";
+    $("icon").src = it.icon || ""; $("name").textContent = it.name; $("name").className = "rarity-" + it.rarity.toLowerCase();
+    $("rarity").textContent = it.rarity; $("type").textContent = it.type; $("chat").textContent = it.chat_link || "no chat code";
+    $("prices-age").textContent = "prices " + d.freshness.prices_text;
+
+    if (!it.tradable) {
+      $("t-price").innerHTML = '<span class="muted small">not tradable</span>'; $("t-price-sub").textContent = it.tradable_reason;
+    } else if (t.price) {
+      $("t-price").innerHTML = money(t.price.buy) + ' <span class="muted">/</span> ' + money(t.price.sell);
+      $("t-price-sub").textContent = n(t.price.wanted).replace(/<[^>]+>/g, "") + " wanted, " + n(t.price.listed).replace(/<[^>]+>/g, "") + " listed";
+    } else { $("t-price").innerHTML = '<span class="muted">not recorded</span>'; $("t-price-sub").textContent = "no price snapshot holds this item"; }
+    var held = t.hold;
+    if (held === null || held === undefined) { $("t-hold").innerHTML = '<span class="muted">not recorded</span>'; $("t-hold-sub").textContent = t.hold_note; }
+    else if (held === 0) { $("t-hold").innerHTML = '<span class="muted">none</span>'; $("t-hold-sub").textContent = "account-wide"; }
+    else { $("t-hold").innerHTML = '<span class="num">' + held.toLocaleString() + "</span>"; $("t-hold-sub").textContent = t.hold_note; }
+    var none = !held;
+    $("t-avg").innerHTML = none ? '<span class="muted">none</span>' : money(t.average_cost, { none: "none recorded" });
+    $("t-avg-sub").textContent = none ? "" : t.average_note;
+    $("t-worth").innerHTML = none ? '<span class="muted">none</span>' : money(t.worth, { none: "no buy orders recorded" });
+    $("t-worth-sub").textContent = none ? "" : t.worth_note;
+    if (none || t.up_or_down === null || t.up_or_down === undefined) {
+      $("t-updown").innerHTML = '<span class="muted">none</span>'; $("t-updown-sub").textContent = none ? "" : t.up_or_down_note;
+    } else {
+      var cls = t.up_or_down > 0 ? "up" : (t.up_or_down < 0 ? "down" : "");
+      $("t-updown").innerHTML = '<span class="' + cls + '">' + money(t.up_or_down, { plus: true }) + (t.up_or_down_pct !== null ? ' <span class="num">(' + (t.up_or_down_pct > 0 ? "+" : "") + pct(t.up_or_down_pct) + ")</span>" : "") + "</span>";
+      $("t-updown-sub").textContent = t.up_or_down_note;
+    }
+
+    // buy orders and sell listings
+    var qty = $("qty");
+    if (state.qty === null) { qty.value = held || 0; }
+    renderWalk(d.walk);
+    var b = d.book;
+    $("buy-head").textContent = "Buy orders" + (b.buy_levels ? " · " + b.buy_levels.toLocaleString() + " prices" : "");
+    $("sell-head").textContent = "Sell listings" + (b.sell_levels ? " · " + b.sell_levels.toLocaleString() + " prices" : "");
+    $("buys").innerHTML = bookRows(b.buys, "buys"); $("sells").innerHTML = bookRows(b.sells, "sells");
+    $("book-note").textContent = d.book_note || (b.observed_at ? "depth as recorded " + when(b.observed_at) + ", " + b.lane : "");
+    // trades (the all-time view; the range bar re-fetches)
+    renderTrades(d.trades.summary, d.trades.rows, d.trades.count);
+    $("trades-head").textContent = "Every trade · " + d.trades.count.toLocaleString() + (d.trades.count === 1 ? " on record" : " on record");
+  }
+  function bookRows(rows, side) {
+    if (!rows.length) return '<tr><td colspan="3" class="empty">none recorded</td></tr>';
+    var total = rows[rows.length - 1].running || 1, walk = state.qty !== null ? state.qty : (state.data.tiles.hold || 0);
+    return rows.map(function (r) {
+      var w = Math.min(100, Math.round(r.running / total * 100)), reached = walk && r.running - r.units < walk;
+      return '<tr class="depth' + (reached ? "" : " muted") + '" style="--w:' + w + '%"><td>' + money(r.price) + '</td><td class="n">' + r.units.toLocaleString() +
+        '</td><td class="n">' + r.running.toLocaleString() + "</td></tr>";
+    }).join("");
+  }
+  function renderWalk(w) {
+    if (!w || !w.sell_now) {
+      $("a-sell").innerHTML = '<span class="muted">' + (w && w.quantity === 0 ? "enter a quantity" : "no buy orders recorded") + "</span>"; $("a-sell-sub").textContent = "";
+      $("a-list").innerHTML = '<span class="muted">' + (w && w.quantity === 0 ? "enter a quantity" : "no listings recorded") + "</span>"; $("a-list-sub").textContent = "";
+      return;
+    }
+    var s = w.sell_now;
+    $("a-sell").innerHTML = money(s.net);
+    $("a-sell-sub").textContent = "runs through " + s.tiers + (s.tiers === 1 ? " tier, " : " tiers, ") + moneyText(s.each_net) + " each after fees" +
+      (s.unfilled ? "; " + s.unfilled.toLocaleString() + " find no buy order at all" : "");
+    if (w.list_at) {
+      $("a-list-head").textContent = "List at " + moneyText(w.list_at.price) + ", if it all sells";
+      $("a-list").innerHTML = money(w.list_at.net);
+      $("a-list-sub").textContent = "not guaranteed, " + w.list_at.ahead.toLocaleString() + " ahead of you at that price · " + w.list_at.note;
+    } else { $("a-list").innerHTML = '<span class="muted">nothing listed to price against</span>'; $("a-list-sub").textContent = ""; }
+  }
+  $("qty").addEventListener("change", function () {
+    state.qty = Math.max(0, parseInt($("qty").value || "0", 10));
+    api("/api/item/" + state.id + "/walk?qty=" + state.qty).then(function (w) { renderWalk(w); $("buys").innerHTML = bookRows(state.data.book.buys, "buys"); $("sells").innerHTML = bookRows(state.data.book.sells, "sells"); });
+  });
+  $("copy").addEventListener("click", function () {
+    var code = $("chat").textContent; if (!code || code === "no chat code") return;
+    navigator.clipboard.writeText(code).then(function () { $("copy").textContent = "copied"; setTimeout(function () { $("copy").textContent = "copy"; }, 1500); });
+  });
+
+  // ------------------------------------------------------------ history --
+  function loadHistory() {
+    api("/api/item/" + state.id + "/history?" + spanQuery({ span: state.historySpan, from: state.historyFrom, to: state.historyTo })).then(function (h) {
+      if (h.error) return; drawChart($("chart"), h); legend(h);
+    });
+  }
+  rangeBar($("range-history"), "30d", function (r) { state.historySpan = r.span; state.historyFrom = r.from; state.historyTo = r.to; loadHistory(); });
+  function legend(h) {
+    $("legend").innerHTML =
+      '<span><i style="border-color:' + token("--sell") + '"></i>lowest sell listing</span>' +
+      '<span><i style="border-color:' + token("--buy") + '"></i>highest buy order</span>' +
+      '<span><b style="background:' + token("--sell") + '"></b>quantity listed</span>' +
+      '<span><b style="background:' + token("--buy") + '"></b>quantity wanted</span>' +
+      (h.daily.length ? '<span><i class="dash" style="border-color:' + token("--muted") + '"></i>dashed: gw2.app daily (kept apart from the recorder)</span>' : "") +
+      '<span class="muted">recorder: ' + h.recorder.length + " point(s), gw2.app: " + h.daily.length + " day(s)</span>";
+  }
+  function drawChart(canvas, h) {
+    var dpr = window.devicePixelRatio || 1, W = canvas.clientWidth, H = canvas.clientHeight;
+    canvas.width = W * dpr; canvas.height = H * dpr;
+    var ctx = canvas.getContext("2d"); ctx.scale(dpr, dpr); ctx.clearRect(0, 0, W, H);
+    var series = [{ pts: h.recorder, dash: [] }, { pts: h.daily, dash: [4, 4] }];
+    var all = h.recorder.concat(h.daily);
+    ctx.font = "11px Segoe UI, system-ui, sans-serif"; ctx.fillStyle = token("--muted");
+    if (!all.length) { ctx.fillText("no price history recorded for this range yet", 12, 24); return; }
+    var L = 70, R = 12, T = 12, B = 24, bandH = 60;
+    var t0 = h.from ? Date.parse(h.from) : Math.min.apply(null, all.map(function (p) { return Date.parse(p.t); }));
+    var t1 = h.to ? Date.parse(h.to) : Date.now();
+    var prices = []; all.forEach(function (p) { if (p.buy) prices.push(p.buy); if (p.sell) prices.push(p.sell); });
+    var lo = Math.min.apply(null, prices), hi = Math.max.apply(null, prices); if (hi === lo) { hi = lo + 1; }
+    var pad = (hi - lo) * 0.08; lo -= pad; hi += pad;
+    var qmax = Math.max(1, Math.max.apply(null, all.map(function (p) { return Math.max(p.wanted || 0, p.listed || 0); })));
+    var x = function (t) { return L + (t - t0) / Math.max(1, t1 - t0) * (W - L - R); };
+    var y = function (v) { return T + (hi - v) / (hi - lo) * (H - T - B - bandH); };
+    var yq = function (q) { return H - B - (q / qmax) * bandH; };
+    // grid and price labels
+    ctx.strokeStyle = token("--line"); ctx.lineWidth = 1;
+    for (var i = 0; i <= 4; i++) {
+      var v = lo + (hi - lo) * i / 4, yy = y(v);
+      ctx.beginPath(); ctx.moveTo(L, yy); ctx.lineTo(W - R, yy); ctx.stroke();
+      ctx.fillStyle = token("--muted"); ctx.textAlign = "right"; ctx.fillText(moneyText(Math.round(v)), L - 6, yy + 4);
+    }
+    // time labels
+    ctx.textAlign = "center";
+    for (var k = 0; k <= 4; k++) {
+      var tt = t0 + (t1 - t0) * k / 4, d = new Date(tt), spanMs = t1 - t0;
+      var label = spanMs <= 2 * 86400000 ? String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0")
+        : (d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"));
+      ctx.fillText(label, Math.max(L + 20, Math.min(W - R - 24, x(tt))), H - 6);
+    }
+    // quantity bands (faint), then the two lines, per series - never merged
+    series.forEach(function (s) {
+      if (!s.pts.length) return;
+      [["listed", "--sell"], ["wanted", "--buy"]].forEach(function (b) {
+        ctx.beginPath(); ctx.globalAlpha = s.dash.length ? 0.12 : 0.22; ctx.fillStyle = token(b[1]);
+        ctx.moveTo(x(Date.parse(s.pts[0].t)), yq(0));
+        s.pts.forEach(function (p) { ctx.lineTo(x(Date.parse(p.t)), yq(p[b[0]] || 0)); });
+        ctx.lineTo(x(Date.parse(s.pts[s.pts.length - 1].t)), yq(0)); ctx.closePath(); ctx.fill(); ctx.globalAlpha = 1;
+      });
+      [["sell", "--sell"], ["buy", "--buy"]].forEach(function (l) {
+        ctx.beginPath(); ctx.strokeStyle = token(l[1]); ctx.lineWidth = 1.6; ctx.setLineDash(s.dash);
+        var started = false;
+        s.pts.forEach(function (p) { if (!p[l[0]]) return; var px = x(Date.parse(p.t)), py = y(p[l[0]]); if (!started) { ctx.moveTo(px, py); started = true; } else { ctx.lineTo(px, py); } });
+        ctx.stroke(); ctx.setLineDash([]);
+      });
+    });
+  }
+  window.addEventListener("resize", function () { if (state.data) loadHistory(); });
+
+  // ------------------------------------------------------------- trades --
+  rangeBar($("range-trades"), "all", function (r) { state.tradesSpan = r.span; state.tradesFrom = r.from; state.tradesTo = r.to; loadTrades(); });
+  function loadTrades() {
+    api("/api/item/" + state.id + "/trades?" + spanQuery({ span: state.tradesSpan, from: state.tradesFrom, to: state.tradesTo })).then(function (t) {
+      if (t.error) return; renderTrades(t.summary, t.rows, t.count);
+    });
+  }
+  var lastRows = [];
+  function renderTrades(s, rows, count) {
+    lastRows = rows || [];
+    $("b-bought").innerHTML = s.bought.units ? '<span class="num">' + s.bought.units.toLocaleString() + "</span> for " + money(s.bought.gold) : '<span class="muted">none</span>';
+    $("b-bought-sub").textContent = s.bought.units ? s.bought.count + (s.bought.count === 1 ? " purchase, " : " purchases, ") + moneyText(s.bought.average) + " each" : "no purchase in this range";
+    $("b-sold").innerHTML = s.sold.units ? '<span class="num">' + s.sold.units.toLocaleString() + "</span> for " + money(s.sold.gold) : '<span class="muted">none</span>';
+    $("b-sold-sub").textContent = s.sold.units ? s.sold.count + (s.sold.count === 1 ? " sale, " : " sales, ") + moneyText(s.sold.average) + " each after fees" : "no sale in this range";
+    var made = s.made.gold;
+    $("b-made").innerHTML = made === null ? '<span class="muted">none</span>' : '<span class="' + (made > 0 ? "up" : made < 0 ? "down" : "") + '">' + money(made, { plus: true }) + "</span>";
+    $("b-made-sub").textContent = s.made.note;
+    $("b-fees").innerHTML = s.fees.gold ? money(s.fees.gold) : '<span class="muted">none</span>';
+    $("b-fees-sub").textContent = s.fees.on_waiting ? "includes " + moneyText(s.fees.on_waiting) + " on listings still waiting" : (s.fees.gold ? "the 15% on completed sales" : "");
+    var hd = s.holding;
+    if (!hd.units) { $("b-hold").innerHTML = '<span class="muted">none</span>'; $("b-hold-sub").textContent = ""; }
+    else {
+      $("b-hold").innerHTML = '<span class="num">' + hd.units.toLocaleString() + "</span>" + (hd.worth !== null ? " worth " + money(hd.worth) : "");
+      var ud = hd.up_or_down;
+      $("b-hold-sub").innerHTML = (hd.cost !== null ? "cost " + money(hd.cost) + (hd.priced_units < hd.units ? " for " + hd.priced_units.toLocaleString() + " of them" : "") : "no recorded cost") +
+        (ud !== null ? ' · <span class="' + (ud > 0 ? "up" : ud < 0 ? "down" : "") + '">' + money(ud, { plus: true }) + "</span>" : "");
+    }
+    renderRows();
+  }
+  function renderRows() {
+    var f = state.filter, rows = lastRows.filter(function (r) {
+      if (f === "all") return true;
+      if (f === "buys") return r.what === "Bought" || r.what === "Buy order";
+      if (f === "sells") return r.what === "Sold" || r.what === "Sell listing";
+      if (f === "waiting") return r.kind === "waiting";
+      if (f === "manual") return r.kind === "manual";
+      return true;
+    });
+    $("trades").innerHTML = rows.length ? rows.map(function (r) {
+      return "<tr><td>" + when(r.when) + "</td><td>" + r.what + '</td><td class="n">' + r.units.toLocaleString() + '</td><td class="n">' + money(r.each, { none: "—" }) +
+        '</td><td class="n">' + money(r.total, { none: "—" }) + '</td><td class="muted">' + r.status + "</td></tr>";
+    }).join("") : '<tr><td colspan="6" class="empty">nothing on record for this filter</td></tr>';
+  }
+  $("filters").addEventListener("click", function (e) {
+    var b = e.target.closest("button"); if (!b) return;
+    $("filters").querySelectorAll("button").forEach(function (x) { x.classList.remove("on"); }); b.classList.add("on");
+    state.filter = b.dataset.f; renderRows();
+  });
+
+  // record a trade the API cannot see
+  var dialog = $("record"), form = $("record-form");
+  $("record-btn").addEventListener("click", function () { $("record-err").textContent = ""; form.reset(); dialog.showModal(); });
+  $("record-cancel").addEventListener("click", function () { dialog.close(); });
+  function parseMoney(text) {
+    var raw = (text || "").trim().toLowerCase().replace(/,/g, ""); if (!raw) return null;
+    if (/^\d+$/.test(raw)) return parseInt(raw, 10);
+    var total = 0, m, re = /(\d+(?:\.\d+)?)\s*([gsc])/g, matched = false;
+    while ((m = re.exec(raw))) { matched = true; total += parseFloat(m[1]) * { g: 10000, s: 100, c: 1 }[m[2]]; }
+    if (!matched || raw.replace(/(\d+(?:\.\d+)?)\s*([gsc])\s*/g, "")) throw new Error("write the price like 24s 50c, 1g 2s, or a number of copper");
+    return Math.round(total);
+  }
+  form.addEventListener("submit", function (e) {
+    e.preventDefault();
+    var fd = new FormData(form), body;
+    try { body = { item_id: state.id, kind: fd.get("kind"), quantity: parseInt(fd.get("quantity"), 10), unit_price: parseMoney(fd.get("price")), when: fd.get("when") || "", note: fd.get("note") || "" }; }
+    catch (err) { $("record-err").textContent = err.message; return; }
+    fetch("/api/ledger", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+      .then(function (r) { return r.json(); })
+      .then(function (j) { if (j.error) { $("record-err").textContent = j.error; return; } dialog.close(); loadItem(); });
+  });
+
+  // --------------------------------------------------------------- tabs --
+  $("tabbar").addEventListener("click", function (e) {
+    var b = e.target.closest("button"); if (!b) return;
+    $("tabbar").querySelectorAll("button").forEach(function (x) { x.classList.remove("on"); }); b.classList.add("on");
+    state.tab = b.dataset.tab;
+    document.querySelectorAll(".tab").forEach(function (s) { s.hidden = s.dataset.tab !== state.tab; });
+    if (state.tab === "market" && state.data) loadHistory();
+  });
+
+  // --------------------------------------------- start, and keep updating --
+  function boot() {
+    var m = location.pathname.match(/^\/item\/(\d+)/);
+    api("/api/status").then(function (s) {
+      state.loadedAt = s.loaded_at;
+      if (!s.loaded) { showLoading(s.error || s.stage); setTimeout(boot, 1000); return; }
+      if (m) { state.id = parseInt(m[1], 10); history.replaceState({ id: state.id }, "", location.pathname); loadItem(); }
+      else { $("loading").hidden = true; $("welcome").hidden = false; searchBox.focus(); }
+    }).catch(function () { showLoading("waiting for the local server"); setTimeout(boot, 1000); });
+  }
+  boot();
+  setInterval(function () {
+    api("/api/status").then(function (s) {
+      if (s.loaded && s.loaded_at !== state.loadedAt) { state.loadedAt = s.loaded_at; if (state.id) loadItem(); }
+    }).catch(function () {});
+  }, 30000);
+})();

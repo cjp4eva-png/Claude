@@ -34,6 +34,23 @@ class Lot:
 
 
 @dataclass
+class Sale:
+    """One sell (or manual departure) as the FIFO walk saw it."""
+
+    transaction: Transaction
+    units: int
+    with_basis: int                          # units that had a recorded cost behind them
+    cost: int                                # copper those units cost
+    proceeds: int                            # copper received after fees (0 for a departure)
+    fee: int                                 # copper the trading post took
+    used: bool                               # left the account without a sale (forge, vendor, ...)
+
+    @property
+    def gain(self) -> int:
+        return self.proceeds - self.cost if self.with_basis and not self.used else 0
+
+
+@dataclass
 class CostBasis:
     tracked: int = 0                         # units still held with a recorded origin
     priced: int = 0                          # of those, units with a known price
@@ -48,6 +65,8 @@ class CostBasis:
     bought_total: int = 0
     sold_units: int = 0
     sold_net: int = 0
+    fees: int = 0                            # copper the trading post took on completed sells
+    sales: list[Sale] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
 
     @property
@@ -84,22 +103,32 @@ def fifo(transactions: Iterable[Transaction], *, held_now: int | None = None) ->
         if not t.is_sell:
             continue
         remaining = t.quantity
+        used = t.manual_kind == "left"
         proceeds_each = (net_after_fees(t.unit_price) if t.through_trading_post else t.unit_price) if t.unit_price is not None else None
-        if proceeds_each is not None:
+        fee_each = (t.unit_price - net_after_fees(t.unit_price)) if (t.through_trading_post and t.unit_price is not None) else 0
+        sale = Sale(t, t.quantity, 0, 0, 0, 0, used)
+        if proceeds_each is not None and not used:
             basis.sold_units += t.quantity
             basis.sold_net += t.quantity * proceeds_each
+            basis.fees += t.quantity * fee_each
+            sale.fee = t.quantity * fee_each
         while remaining > 0 and lots:
             lot = lots[0]
             take = min(remaining, lot.quantity)
-            if proceeds_each is not None and lot.unit_price is not None:
-                basis.realised += take * (proceeds_each - lot.unit_price)
-                basis.realised_units += take
+            if lot.unit_price is not None:
+                sale.with_basis += take
+                sale.cost += take * lot.unit_price
+                if proceeds_each is not None and not used:
+                    sale.proceeds += take * proceeds_each
+                    basis.realised += take * (proceeds_each - lot.unit_price)
+                    basis.realised_units += take
             lot.quantity -= take
             remaining -= take
             if lot.quantity == 0:
                 lots.pop(0)
+        basis.sales.append(sale)
         if remaining > 0:
-            if t.manual_kind == "left":
+            if used:
                 basis.left_unattributed += remaining
             else:
                 basis.sold_untracked += remaining
@@ -152,4 +181,4 @@ class Position:
         return max(0, self.owned - self.reserved)
 
 
-__all__ = ["Lot", "CostBasis", "Position", "fifo", "price_for_net"]
+__all__ = ["Lot", "Sale", "CostBasis", "Position", "fifo", "price_for_net"]

@@ -80,7 +80,7 @@ class ItemScreenTests(unittest.TestCase):
         self.assertEqual(50, view.target.clears_now, "the 300 and 250 buy orders are above the required price")
         self.assertEqual(2, view.transactions_total)
         text = "\n".join(item_screen.render(view))
-        self.assertIn("COST BASIS", text)
+        self.assertIn("COST OF WHAT YOU HOLD", text)
         self.assertIn("required listing", text)
         self.assertIn("clears today     50", text)
         self.assertIn("manual: forge", text)
@@ -91,7 +91,7 @@ class ItemScreenTests(unittest.TestCase):
         self.assertIsNone(view.book)
         text = "\n".join(item_screen.render(view))
         self.assertIn("not tradable: account bound", text)
-        self.assertIn("not tradable, so no order book", text)
+        self.assertIn("not tradable, so no buy orders or sell listings", text)
 
     def test_missing_depth_is_named_not_faked(self) -> None:
         ref, market = build_world(self.root, book_missing=[4])

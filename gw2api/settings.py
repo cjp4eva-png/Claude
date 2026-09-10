@@ -370,6 +370,15 @@ OPTIONS: tuple[Option, ...] = (
            "wallet currencies are worth) against the prices just recorded, and redo the route search "
            "when the reference data changed. Turn off to keep the recorder to recording only; "
            "'python -m compass currencies' still works by hand."),
+    Option("window.browser", TEXT_OR_NULL, None,
+           "Leave empty to open the Compass window through the Windows web engine (the "
+           "WebView2 runtime, which Windows keeps updated on its own; the Edge browser is not "
+           "needed). To use an installed browser in app mode instead, put its full path here, "
+           "for example C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe."),
+    Option("window.port", NUMBER, 0,
+           "The port the local server listens on, on this computer only (127.0.0.1). 0 lets "
+           "Windows pick a free one each time; set a number if you want the address to stay "
+           "the same."),
     Option("graph.currency_values", CURRENCY_NUMBER_MAP, {},
            "Manual gold values for wallet currencies, in copper per unit, by currency name "
            "(for example {\"Karma\": 0.02}). Overrides the rate the program derives from the "
@@ -751,6 +760,14 @@ class GraphSettings:
 
 
 @dataclass(frozen=True)
+class WindowSettings:
+    """The Compass window: a local page in the Windows web engine, or a browser in app mode."""
+
+    browser: str = ""
+    port: int = 0
+
+
+@dataclass(frozen=True)
 class Settings:
     """Everything the application needs, already validated."""
 
@@ -762,6 +779,7 @@ class Settings:
     reference: ReferenceSettings = field(default_factory=ReferenceSettings)
     market: MarketSettings = field(default_factory=MarketSettings)
     graph: GraphSettings = field(default_factory=GraphSettings)
+    window: WindowSettings = field(default_factory=WindowSettings)
     #: Never logged, never printed, never included in an error message.
     api_key: str | None = None
     #: Where the key came from, for the status line.  Not the key itself.
@@ -925,6 +943,8 @@ def settings_from_values(
             gw2app_rate_per_second=float(values["market.gw2app_rate_per_second"]),
         ),
         graph=GraphSettings(currency_values=dict(values["graph.currency_values"])),
+        window=WindowSettings(browser=expand_path(str(values["window.browser"]), env) if values["window.browser"] else "",
+                              port=int(values["window.port"])),
         api_key=api_key,
         api_key_source=key_source,
         config_path=config_path,

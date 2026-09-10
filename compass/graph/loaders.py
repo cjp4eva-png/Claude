@@ -399,10 +399,21 @@ class MarketData:
         """True when the last sweep asked for this item's depth and did not get it."""
         return int(item_id) in self._book_missing
 
+    def _depth_stamps(self) -> None:
+        """The depth snapshots' times, from their headers alone (no book need have been read)."""
+        for kind, attr in (("listings", "listings_at"), ("listings-watch", "watch_at")):
+            if getattr(self, attr) is None:
+                latest = _latest_complete(self.archive_dir / kind)
+                if latest is not None:
+                    header, rows, trailer = iter_snapshot(latest)
+                    setattr(self, attr, header.get("started_at"))
+                    rows.close()
+
     def ages(self, now: _dt.datetime) -> dict[str, float | None]:
         def age(stamp: str | None) -> float | None:
             parsed = parse_time(stamp)
             return (now - parsed).total_seconds() / 60.0 if parsed else None
+        self._depth_stamps()
         return {"prices_minutes": age(self.prices_at), "listings_minutes": age(self.listings_at),
                 "watch_minutes": age(self.watch_at),
                 "exchange_minutes": age(self.exchange.observed_at) if self.exchange else None}

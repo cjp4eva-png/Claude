@@ -48,6 +48,8 @@ from .gw2app import read_health as read_gw2app_health
 from .market import InstanceLock, MarketRecorder, RecorderAlreadyRunning, read_health
 from .pipeline import ReferenceStore, RefreshOutcome
 from .screens import item as item_screen
+from .server import AppState, make_server
+from .window import run_window
 from .series import SeriesStore
 from .transactions import Ledger, MANUAL_KINDS, add_manual, read_manual
 from .sources import all_sources
@@ -283,6 +285,8 @@ def cmd_market_run(args: argparse.Namespace) -> int:
     try:
         lock = InstanceLock(recorder.state_dir / "recorder.lock").acquire(note="once" if args.once else "run")
     except RecorderAlreadyRunning as exc:
+        # One line in the log, one line on screen (none when there is no screen), exit 0.
+        recorder.log.info("market recorder not started: another copy is already running on this computer")
         print(f"{INFO} {exc}.")
         return 0
     args._lock = lock          # held until the process exits
@@ -865,6 +869,47 @@ def cmd_ledger_list(args: argparse.Namespace) -> int:
     return 0
 
 
+def _window_path(settings: Settings, text: str | None) -> str:
+    if not text:
+        return "/"
+    item_id, _ = _resolve_item(settings, text)
+    return f"/item/{item_id}"
+
+
+def cmd_window(args: argparse.Namespace) -> int:
+    settings = load_settings(args.config)
+    configure_logging(replace(settings.logging, console=False),
+                      secrets=[settings.api_key] if settings.api_key else [], filename=LOG_FILENAME)
+    path = _window_path(settings, args.item)
+    print(f"{OK} Opening the Compass window" + (f" on {args.item}" if args.item else "") + ". Close the window to stop.")
+    error = run_window(settings, path=path)
+    if error:
+        print(f"{BAD} {error}")
+        return 1
+    print(f"{OK} Window closed.")
+    return 0
+
+
+def cmd_serve(args: argparse.Namespace) -> int:
+    settings = load_settings(args.config)
+    configure_logging(replace(settings.logging, console=False),
+                      secrets=[settings.api_key] if settings.api_key else [], filename=LOG_FILENAME)
+    state = AppState(settings)
+    server = make_server(settings, state, port=args.port)
+    state.start_background()
+    host, port = server.server_address[0], server.server_address[1]
+    print(f"{OK} Serving on http://{host}:{port}/ (this computer only). Ctrl+C to stop.")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        state.stop()
+        server.server_close()
+    print(f"\n{OK} Stopped.")
+    return 0
+
+
 def cmd_account(args: argparse.Namespace) -> int:
     settings = load_settings(args.config)
     state = AccountState.load(settings.storage.directory)
@@ -967,7 +1012,13 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("account", help="characters, crafting levels, wallet and holdings as last recorded")
     p.set_defaults(func=cmd_account)
-    p = sub.add_parser("item", help="the item screen: market now, your position, cost basis, history, the order book walked")
+    p = sub.add_parser("window", help="open the Compass window (the item screen) on the second monitor")
+    p.add_argument("item", nargs="?", default=None, help="item id or exact name to open on")
+    p.set_defaults(func=cmd_window)
+    p = sub.add_parser("serve", help="run the local server without opening a window (for a browser tab)")
+    p.add_argument("--port", type=int, default=None, help="port on 127.0.0.1 (default: the window.port setting)")
+    p.set_defaults(func=cmd_serve)
+    p = sub.add_parser("item", help="the item screen in text: market now, your position, cost basis, history, the book walked")
     p.add_argument("item", help="item id or exact name; with --search, any part of a name")
     p.add_argument("--qty", type=int, default=None, help="units to walk the book for (default: what you can safely sell, else 1)")
     p.add_argument("--roi", type=float, default=10.0, help="target return in percent for the required price (default 10)")

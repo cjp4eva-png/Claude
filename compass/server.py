@@ -1,0 +1,574 @@
+"""The local server behind the Compass window.
+
+Bound to 127.0.0.1 only.  Everything the screens read stays resident here -
+the reference data, the latest prices and depth (indexed), holdings, the
+trade ledger, the price series - so a screen answers from memory and never
+reloads the world per request (scope spec §7.7).  A background thread
+watches the recorder's archive and swaps in fresh data when a new snapshot
+lands; a request never waits for that.
+
+Routes (JSON unless said otherwise):
+
+    GET  /                       the page shell (also /item/<id>)
+    GET  /static/<file>          the page's own script and stylesheet
+    GET  /api/status             loaded? which stage? how fresh?
+    GET  /api/search?q=          items whose name contains q (never guesses)
+    GET  /api/item/<id>?qty=     the item screen's data
+    GET  /api/item/<id>/history?span=30d|1h..|all&from=&to=
+    GET  /api/item/<id>/walk?qty=
+    GET  /api/item/<id>/trades?span=&from=&to=
+    POST /api/ledger             one hand-recorded trade (append-only)
+"""
+
+from __future__ import annotations
+
+import datetime as _dt
+import gzip
+import json
+import mimetypes
+import threading
+import time
+import urllib.parse
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any, Callable
+
+from gw2api.observability import get_logger
+from gw2api.settings import Settings
+
+from .graph.book import competitive_sell, cumulative, sell_now
+from .graph.factory import build_graph, state_path
+from .graph.loaders import SnapshotIndex, _latest_complete
+from .graph.model import Book, Item
+from .graph.valuation import Graph, net_after_fees
+from .manifest import parse_time
+from .position import CostBasis, Sale, fifo
+from .series import SeriesStore
+from .transactions import Ledger, MANUAL_KINDS, Transaction, add_manual
+
+WEB_DIR = Path(__file__).parent / "web"
+SPANS: dict[str, _dt.timedelta | None] = {
+    "1h": _dt.timedelta(hours=1), "6h": _dt.timedelta(hours=6), "12h": _dt.timedelta(hours=12), "1d": _dt.timedelta(days=1),
+    "7d": _dt.timedelta(days=7), "30d": _dt.timedelta(days=30), "1y": _dt.timedelta(days=365), "all": None,
+}
+RARITY_COLOURS = {"Junk": "#AAAAAA", "Basic": "#FFFFFF", "Fine": "#62A4DA", "Masterwork": "#3DBB2C", "Rare": "#FCD00B",
+                  "Exotic": "#FFA405", "Ascended": "#FB3E8D", "Legendary": "#B47CFF"}
+REFRESH_SECONDS = 30.0
+
+
+def _utc(stamp: _dt.datetime | None) -> str | None:
+    return stamp.astimezone(_dt.timezone.utc).isoformat() if stamp else None
+
+
+# ------------------------------------------------------------------ state --
+
+class AppState:
+    """What the screens read: built once, refreshed in the background when the
+    recorder writes something new, swapped whole under a lock."""
+
+    def __init__(self, settings: Settings, *, logger: Any = None) -> None:
+        self.settings = settings
+        self.log = logger or get_logger("window")
+        self.lock = threading.RLock()
+        self.graph: Graph | None = None
+        self.ledger: Ledger | None = None
+        self.series = SeriesStore(state_path(settings, "market", "series"))
+        self.stage = "starting"
+        self.loaded_at: _dt.datetime | None = None
+        self.load_seconds: float | None = None
+        self.error: str | None = None
+        self._marks: dict[str, str] | None = None
+        self._thread: threading.Thread | None = None
+        self._stop = threading.Event()
+
+    # -- what changed -------------------------------------------------------
+
+    @property
+    def manual_path(self) -> Path:
+        return state_path(self.settings, "ledger", "manual.jsonl")
+
+    def marks(self) -> dict[str, str]:
+        archive = Path(self.settings.storage.directory) / "market"
+        out = {}
+        for kind in ("prices", "listings", "listings-watch", "holdings", "account", "transactions", "exchange"):
+            latest = _latest_complete(archive / kind)
+            out[kind] = latest.name if latest else ""
+        try:
+            out["manual"] = str(self.manual_path.stat().st_mtime_ns) if self.manual_path.is_file() else ""
+        except OSError:
+            out["manual"] = ""
+        return out
+
+    @property
+    def loaded(self) -> bool:
+        return self.graph is not None and self.ledger is not None
+
+    # -- loading ------------------------------------------------------------
+
+    def load(self) -> None:
+        started = time.monotonic()
+        marks = self.marks()
+        self.stage = "reading item data and prices"
+        graph = build_graph(self.settings)
+        self.stage = "indexing buy orders and sell listings"
+        index_dir = state_path(self.settings, "market", "index")
+        archive = Path(self.settings.storage.directory) / "market"
+        for kind in ("listings", "listings-watch"):
+            latest = _latest_complete(archive / kind)
+            if latest is None:
+                continue
+            if SnapshotIndex.ensure(latest, index_dir / kind) is not None:
+                graph.market._scanned[str(latest)] = 1        # the next lookup goes through the index
+        self.stage = "reading your trades"
+        ledger = Ledger.load(self.settings.storage.directory, self.manual_path)
+        with self.lock:
+            self.graph, self.ledger = graph, ledger
+            self._marks = marks
+            self.loaded_at = _dt.datetime.now(tz=_dt.timezone.utc)
+            self.load_seconds = time.monotonic() - started
+            self.stage = "ready"
+            self.error = None
+        self.log.info("window data loaded seconds=%.1f", self.load_seconds)
+
+    def reload_ledger(self) -> None:
+        ledger = Ledger.load(self.settings.storage.directory, self.manual_path)
+        with self.lock:
+            self.ledger = ledger
+            if self._marks is not None:
+                self._marks["manual"] = self.marks()["manual"]
+
+    def refresh_if_changed(self) -> bool:
+        if self._marks is None or self.marks() != self._marks:
+            self.load()
+            return True
+        return False
+
+    def start_background(self) -> None:
+        def run() -> None:
+            try:
+                self.load()
+            except Exception as exc:  # noqa: BLE001 - the window must still open and say what failed
+                self.error = f"could not load the data: {exc}"
+                self.stage = "failed"
+                self.log.warning("window data failed to load: %s", exc)
+            while not self._stop.wait(REFRESH_SECONDS):
+                try:
+                    self.refresh_if_changed()
+                except Exception as exc:  # noqa: BLE001
+                    self.log.warning("window data refresh failed: %s", exc)
+        self._thread = threading.Thread(target=run, name="compass-window-data", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    # -- reading ------------------------------------------------------------
+
+    def snapshot(self) -> tuple[Graph, Ledger]:
+        with self.lock:
+            if self.graph is None or self.ledger is None:
+                raise NotReady(self.stage)
+            return self.graph, self.ledger
+
+
+class NotReady(RuntimeError):
+    pass
+
+
+# ------------------------------------------------------------------ views --
+
+def freshness(graph: Graph, now: _dt.datetime) -> dict[str, Any]:
+    ages = graph.freshness(now)
+    return {k: (round(v, 1) if isinstance(v, (int, float)) else v) for k, v in ages.items() if k != "versions"}
+
+
+def _age_text(minutes: float | None) -> str:
+    if minutes is None:
+        return "not recorded"
+    if minutes < 1.5:
+        return "just now"
+    if minutes < 90:
+        return f"{minutes:.0f} min ago"
+    if minutes < 48 * 60:
+        return f"{minutes / 60:.1f} h ago"
+    return f"{minutes / 1440:.1f} days ago"
+
+
+def search(graph: Graph, text: str, limit: int = 30) -> list[dict[str, Any]]:
+    wanted = text.strip().lower()
+    if not wanted:
+        return []
+    matches = [it for it in graph.reference.items.values() if wanted in it.name.lower()]
+    matches.sort(key=lambda it: (it.name.lower() != wanted, not it.name.lower().startswith(wanted), len(it.name), it.name, it.id))
+    out = []
+    for it in matches[:limit]:
+        out.append({"id": it.id, "name": it.name, "rarity": it.rarity, "type": it.type, "icon": it.icon,
+                    "held": graph.account.owned(it.id) if graph.account is not None else None,
+                    "exact": it.name.lower() == wanted})
+    return out
+
+
+def _book_rows(book: Book | None) -> dict[str, Any]:
+    if book is None:
+        return {"buys": [], "sells": [], "buy_levels": 0, "sell_levels": 0, "observed_at": None, "lane": None}
+    return {
+        "buys": [{"price": l.unit_price, "units": l.quantity, "running": l.cumulative} for l in cumulative(book.buys)],
+        "sells": [{"price": l.unit_price, "units": l.quantity, "running": l.cumulative} for l in cumulative(book.sells)],
+        "buy_levels": len(book.buys), "sell_levels": len(book.sells), "observed_at": book.observed_at,
+        "lane": "every 5 min (fast lane)" if book.snapshot == "listings-watch" else "hourly full sweep",
+    }
+
+
+def walk(book: Book | None, quantity: int) -> dict[str, Any]:
+    """The two answers for a quantity: sold into the buy orders now, or listed 1c under."""
+    quantity = max(0, int(quantity))
+    if book is None or quantity == 0:
+        return {"quantity": quantity, "sell_now": None, "list_at": None}
+    sold = sell_now(book, quantity)
+    listing = competitive_sell(book)
+    return {
+        "quantity": quantity,
+        "sell_now": {"net": sold.net, "filled": sold.walk.filled, "unfilled": sold.walk.unfilled,
+                     "tiers": len(sold.walk.fills), "each_net": (sold.net / sold.walk.filled) if sold.walk.filled else None,
+                     "worst_price": sold.walk.worst_price},
+        "list_at": ({"price": listing.price, "net_each": net_after_fees(listing.price),
+                     "net": quantity * net_after_fees(listing.price), "ahead": listing.ahead, "note": listing.note}
+                    if listing else None),
+    }
+
+
+def _ahead(book: Book | None, transaction: Transaction) -> int | None:
+    if book is None or transaction.unit_price is None:
+        return None
+    if transaction.kind == "current_buy":
+        return sum(t.quantity for t in book.buys if t.unit_price >= transaction.unit_price)
+    if transaction.kind == "current_sell":
+        return sum(t.quantity for t in book.sells if t.unit_price <= transaction.unit_price)
+    return None
+
+
+def _within(t: Transaction, since: _dt.datetime | None, until: _dt.datetime | None) -> bool:
+    if t.at is None:
+        return True
+    if since is not None and t.at < since:
+        return False
+    if until is not None and t.at > until:
+        return False
+    return True
+
+
+def trade_rows(ledger: Ledger, book: Book | None, item_id: int, basis: CostBasis) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for t in ledger.transactions(item_id):
+        if t.source == "api":
+            what = "Bought" if t.kind == "history_buy" else "Sold"
+            each = t.unit_price
+            total = (t.quantity * (net_after_fees(each) if what == "Sold" else each)) if each is not None else None
+            rows.append({"when": _utc(t.at), "what": what, "units": t.quantity, "each": each, "total": total,
+                         "status": "done", "source": "trading post", "kind": "api"})
+        else:
+            what = {"bought": "Bought", "sold": "Sold", "left": "Used", "arrived": "Arrived"}[t.manual_kind or "left"]
+            each = t.unit_price
+            total = t.quantity * each if each is not None else None
+            rows.append({"when": _utc(t.at), "what": what, "units": t.quantity, "each": each, "total": total,
+                         "status": (t.note + "; " if t.note else "") + "not seen by the API", "source": "recorded by hand",
+                         "kind": "manual"})
+    for t in ledger.open_buys.get(item_id, []) + ledger.open_sells.get(item_id, []):
+        ahead = _ahead(book, t)
+        rows.append({"when": _utc(t.at), "what": "Buy order" if t.kind == "current_buy" else "Sell listing", "units": t.quantity,
+                     "each": t.unit_price, "total": t.quantity * (t.unit_price or 0),
+                     "status": f"waiting, up to {ahead:,} ahead of you" if ahead is not None else "waiting",
+                     "source": "trading post", "kind": "waiting"})
+    unrecorded = basis.left_unattributed - sum(s.units for s in basis.sales if s.used)
+    if unrecorded > 0:
+        rows.append({"when": None, "what": "Used", "units": unrecorded, "each": None, "total": None,
+                     "status": "left the account with no record (forge, vendor, player trade, or before recording began); not seen by the API",
+                     "source": "worked out from your holdings", "kind": "manual"})
+    rows.sort(key=lambda r: r["when"] or "", reverse=True)
+    return rows
+
+
+def trades_summary(transactions: list[Transaction], basis: CostBasis, *, since: _dt.datetime | None, until: _dt.datetime | None,
+                   held: int, worth_now: int | None, waiting_listings: list[Transaction]) -> dict[str, Any]:
+    buys = [t for t in transactions if t.is_buy and t.unit_price is not None and _within(t, since, until)]
+    bought_units = sum(t.quantity for t in buys)
+    bought_gold = sum(t.quantity * t.unit_price for t in buys)          # type: ignore[operator]
+    sales = [s for s in basis.sales if not s.used and s.transaction.unit_price is not None and _within(s.transaction, since, until)]
+    sold_units = sum(s.units for s in sales)
+    sold_net = sum(s.units * (net_after_fees(s.transaction.unit_price) if s.transaction.through_trading_post else s.transaction.unit_price)
+                   for s in sales)                                          # type: ignore[arg-type]
+    made = sum(s.gain for s in sales)
+    made_units = sum(s.with_basis for s in sales)
+    fees = sum(s.fee for s in sales)
+    listing_fees = sum(t.quantity * max(1, round((t.unit_price or 0) * 0.05)) for t in waiting_listings)
+    cost_held = basis.basis
+    return {
+        "bought": {"units": bought_units, "gold": bought_gold, "count": len(buys),
+                   "average": (bought_gold / bought_units) if bought_units else None},
+        "sold": {"units": sold_units, "gold": sold_net, "count": len(sales), "average": (sold_net / sold_units) if sold_units else None},
+        "made": {"gold": made if made_units else None, "units": made_units,
+                 "note": "no sale with a recorded cost behind it" if not made_units else f"on {made_units:,} sold with a recorded cost"},
+        "fees": {"gold": fees + listing_fees, "on_sales": fees, "on_waiting": listing_fees},
+        "holding": {"units": held, "cost": cost_held if basis.priced else None, "priced_units": basis.priced,
+                    "worth": worth_now, "up_or_down": (worth_now - cost_held) if (worth_now is not None and basis.priced) else None},
+    }
+
+
+def item_payload(graph: Graph, ledger: Ledger, series: SeriesStore, item: Item, *, quantity: int | None,
+                 now: _dt.datetime | None = None) -> dict[str, Any]:
+    now = now or _dt.datetime.now(tz=_dt.timezone.utc)
+    ok, reason = graph.tradable(item)
+    price = graph.market.prices.get(item.id)
+    book = graph.market.book(item.id) if ok else None
+    account = graph.account
+    held = account.owned(item.id) if account is not None else None
+    holdings_note = account.holdings_note(item.id) if account is not None else "holdings not recorded"
+    transactions = ledger.transactions(item.id)
+    held_total = (held or 0) + ledger.listed(item.id) + ledger.in_delivery(item.id) if held is not None else None
+    basis = fifo(transactions, held_now=held_total) if (transactions or held_total) else CostBasis()
+    worth = sell_now(book, held).net if (book is not None and held) else None
+    worth_unfilled = sell_now(book, held).walk.unfilled if (book is not None and held) else 0
+    priced_worth = sell_now(book, basis.priced).net if (book is not None and basis.priced) else None
+    up_down = (priced_worth - basis.basis) if (priced_worth is not None and basis.priced) else None
+    ages = freshness(graph, now)
+    tiles = {
+        "price": ({"buy": price.buy_price, "sell": price.sell_price, "wanted": price.buy_quantity, "listed": price.sell_quantity}
+                  if price is not None else None),
+        "hold": held,
+        "hold_note": holdings_note if (account is None or not account.loaded) else "account-wide",
+        "average_cost": basis.average,
+        "average_note": ("from your trading post history" if basis.priced else
+                         "no purchase on record" if held else "none"),
+        "worth": worth,
+        "worth_note": (f"{worth_unfilled:,} find no buy order at all" if worth_unfilled else "sold into buy orders, after fees"),
+        "up_or_down": up_down,
+        "up_or_down_pct": (up_down / basis.basis) if (up_down is not None and basis.basis) else None,
+        "up_or_down_note": ("against what you paid" if (up_down is not None and (held is None or basis.priced == held)) else
+                            f"against what you paid for {basis.priced:,} of the {held:,}; the rest have no recorded cost"
+                            if (up_down is not None) else "no recorded cost to compare against" if held else "none"),
+    }
+    waiting_sells = ledger.open_sells.get(item.id, [])
+    return {
+        "item": {"id": item.id, "name": item.name, "rarity": item.rarity, "colour": RARITY_COLOURS.get(item.rarity, "#DDD"),
+                 "type": item.type, "chat_link": item.chat_link, "icon": item.icon, "tradable": ok, "tradable_reason": reason},
+        "freshness": {"prices_minutes": ages.get("prices_minutes"), "prices_text": _age_text(ages.get("prices_minutes")),
+                      "depth_text": _age_text(min((a for a in (ages.get("listings_minutes"), ages.get("watch_minutes")) if a is not None), default=None)),
+                      "holdings_text": _age_text(ages.get("holdings_minutes"))},
+        "tiles": tiles,
+        "book": _book_rows(book),
+        "book_note": ("" if book is not None else (reason if not ok else
+                      "the last depth sweep asked for this item and it did not come back" if graph.market.book_missing(item.id)
+                      else "buy orders and sell listings not recorded for this item yet")),
+        "walk": walk(book, quantity if quantity is not None else (held or 0)),
+        "position": {"held": held, "listed": ledger.listed(item.id), "on_order": ledger.on_order(item.id),
+                     "in_delivery": ledger.in_delivery(item.id), "holdings_note": holdings_note,
+                     "ledger_note": ledger.since_text() if ledger.loaded else "trading post history not recorded yet"},
+        "trades": {"rows": trade_rows(ledger, book, item.id, basis), "count": len(transactions),
+                   "summary": trades_summary(transactions, basis, since=None, until=None, held=held or 0, worth_now=worth,
+                                             waiting_listings=waiting_sells),
+                   "since": ledger.since_text()},
+        "basis_notes": basis.notes,
+    }
+
+
+def trades_payload(graph: Graph, ledger: Ledger, item: Item, *, since: _dt.datetime | None, until: _dt.datetime | None) -> dict[str, Any]:
+    ok, _ = graph.tradable(item)
+    book = graph.market.book(item.id) if ok else None
+    account = graph.account
+    held = account.owned(item.id) if account is not None else 0
+    transactions = ledger.transactions(item.id)
+    held_total = held + ledger.listed(item.id) + ledger.in_delivery(item.id)
+    basis = fifo(transactions, held_now=held_total if account is not None else None)
+    worth = sell_now(book, held).net if (book is not None and held) else None
+    return {"summary": trades_summary(transactions, basis, since=since, until=until, held=held, worth_now=worth,
+                                      waiting_listings=ledger.open_sells.get(item.id, [])),
+            "rows": trade_rows(ledger, book, item.id, basis), "count": len(transactions)}
+
+
+def history_payload(series: SeriesStore, reference_dir: Path, item_id: int, *, since: _dt.datetime | None,
+                    until: _dt.datetime | None, now: _dt.datetime) -> dict[str, Any]:
+    points = series.read(item_id, since)
+    if until is not None:
+        points = [p for p in points if p.at <= until]
+    recorder = [{"t": _utc(p.at), "buy": p.buy, "sell": p.sell, "wanted": p.demand, "listed": p.supply} for p in points]
+    daily: list[dict[str, Any]] = []
+    path = Path(reference_dir) / "gw2app" / "prices" / f"{int(item_id)}.json.gz"
+    if path.is_file():
+        try:
+            with gzip.open(path, "rt", encoding="utf-8") as handle:
+                columns = (json.load(handle).get("columns") or {})
+            dates = columns.get("date") or []
+            cols = {k: columns.get(k) or [] for k in ("buy_price", "sell_price", "buy_count", "sell_count")}
+            for index, raw in enumerate(dates):
+                at = _dt.datetime.fromtimestamp(int(raw), tz=_dt.timezone.utc)
+                if (since is not None and at < since) or (until is not None and at > until):
+                    continue
+                get = lambda k: (cols[k][index] if index < len(cols[k]) else None)  # noqa: E731
+                daily.append({"t": _utc(at), "buy": get("buy_price") or None, "sell": get("sell_price") or None,
+                              "wanted": get("buy_count") or 0, "listed": get("sell_count") or 0})
+        except (OSError, EOFError, ValueError, json.JSONDecodeError):
+            daily = []
+    return {"recorder": recorder, "daily": daily, "recorder_days": len(series.days()),
+            "from": _utc(since), "to": _utc(until or now)}
+
+
+def span_bounds(query: dict[str, list[str]], now: _dt.datetime) -> tuple[_dt.datetime | None, _dt.datetime | None]:
+    raw_from, raw_to = (query.get("from") or [""])[0], (query.get("to") or [""])[0]
+    if raw_from or raw_to:
+        since = _parse_day(raw_from) if raw_from else None
+        until = _parse_day(raw_to, end=True) if raw_to else None
+        return since, until
+    span = (query.get("span") or ["30d"])[0]
+    delta = SPANS.get(span, SPANS["30d"])
+    return (now - delta) if delta else None, None
+
+
+def _parse_day(text: str, *, end: bool = False) -> _dt.datetime | None:
+    parsed = parse_time(text)
+    if parsed is None:
+        try:
+            parsed = _dt.datetime.fromisoformat(text)
+        except ValueError:
+            return None
+        if parsed.tzinfo is None:
+            parsed = parsed.astimezone()
+    if end and len(text) <= 10:
+        parsed = parsed + _dt.timedelta(days=1) - _dt.timedelta(microseconds=1)
+    return parsed
+
+
+# ------------------------------------------------------------------- HTTP --
+
+class CompassHandler(BaseHTTPRequestHandler):
+    state: AppState                  # set by make_server
+    server_version = "GW2Compass/1"
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, format: str, *args: Any) -> None:   # noqa: A002 - the base class's name
+        return                                                 # the log file, not stderr
+
+    # -- helpers --------------------------------------------------------------
+
+    def _json(self, payload: Any, status: int = 200) -> None:
+        body = json.dumps(payload, default=str).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _file(self, path: Path) -> None:
+        if not path.is_file():
+            self._json({"error": "not found"}, 404)
+            return
+        body = path.read_bytes()
+        kind = mimetypes.guess_type(str(path))[0] or "application/octet-stream"
+        self.send_response(200)
+        self.send_header("Content-Type", kind + ("; charset=utf-8" if kind.startswith("text/") or kind.endswith("javascript") else ""))
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _item(self, graph: Graph, raw: str) -> Item | None:
+        try:
+            return graph.reference.items.get(int(raw))
+        except ValueError:
+            return None
+
+    # -- routes ---------------------------------------------------------------
+
+    def do_GET(self) -> None:  # noqa: N802
+        parsed = urllib.parse.urlparse(self.path)
+        path, query = parsed.path, urllib.parse.parse_qs(parsed.query)
+        now = _dt.datetime.now(tz=_dt.timezone.utc)
+        state = self.state
+        try:
+            if path == "/" or path.startswith("/item"):
+                self._file(WEB_DIR / "index.html")
+            elif path.startswith("/static/"):
+                name = Path(path[len("/static/"):]).name
+                self._file(WEB_DIR / name)
+            elif path == "/api/status":
+                with state.lock:
+                    payload = {"loaded": state.loaded, "stage": state.stage, "error": state.error,
+                               "loaded_at": _utc(state.loaded_at), "load_seconds": state.load_seconds}
+                if state.loaded:
+                    payload["freshness"] = freshness(state.graph, now)     # type: ignore[arg-type]
+                self._json(payload)
+            elif path == "/api/search":
+                graph, _ = state.snapshot()
+                self._json({"matches": search(graph, (query.get("q") or [""])[0])})
+            elif path.startswith("/api/item/"):
+                graph, ledger = state.snapshot()
+                parts = path[len("/api/item/"):].split("/")
+                item = self._item(graph, parts[0])
+                if item is None:
+                    self._json({"error": f"no item with id {parts[0]}"}, 404)
+                    return
+                sub = parts[1] if len(parts) > 1 else ""
+                if sub == "":
+                    qty = query.get("qty", [None])[0]
+                    self._json(item_payload(graph, ledger, state.series, item, quantity=int(qty) if qty else None, now=now))
+                elif sub == "walk":
+                    qty = int((query.get("qty") or ["0"])[0])
+                    ok, _ = graph.tradable(item)
+                    self._json(walk(graph.market.book(item.id) if ok else None, qty))
+                elif sub == "history":
+                    since, until = span_bounds(query, now)
+                    self._json(history_payload(state.series, Path(state.settings.reference.directory), item.id,
+                                               since=since, until=until, now=now))
+                elif sub == "trades":
+                    since, until = span_bounds({**query, "span": query.get("span") or ["all"]}, now)
+                    self._json(trades_payload(graph, ledger, item, since=since, until=until))
+                else:
+                    self._json({"error": "not found"}, 404)
+            else:
+                self._json({"error": "not found"}, 404)
+        except NotReady as exc:
+            self._json({"error": "loading", "stage": str(exc)}, 503)
+        except Exception as exc:  # noqa: BLE001 - the window shows the message; the log keeps the detail
+            state.log.warning("request failed path=%s error=%s", path, exc, exc_info=True)
+            self._json({"error": str(exc)}, 500)
+
+    def do_POST(self) -> None:  # noqa: N802
+        parsed = urllib.parse.urlparse(self.path)
+        length = int(self.headers.get("Content-Length") or 0)
+        raw = self.rfile.read(length) if length else b""
+        try:
+            body = json.loads(raw.decode("utf-8")) if raw else {}
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            self._json({"error": "the request was not JSON"}, 400)
+            return
+        if parsed.path != "/api/ledger":
+            self._json({"error": "not found"}, 404)
+            return
+        try:
+            kind = str(body.get("kind") or "")
+            if kind not in MANUAL_KINDS:
+                raise ValueError(f"what happened must be one of: {', '.join(MANUAL_KINDS)}")
+            quantity = int(body.get("quantity") or 0)
+            price = body.get("unit_price")
+            price = int(price) if price not in (None, "") else None
+            if kind in ("bought", "sold") and price is None:
+                raise ValueError("a purchase or a sale needs the price per unit")
+            when = _parse_day(str(body.get("when") or "")) or _dt.datetime.now(tz=_dt.timezone.utc)
+            row = add_manual(self.state.manual_path, item_id=int(body["item_id"]), kind=kind, quantity=quantity,
+                             unit_price=price, when=when, note=str(body.get("note") or ""))
+            self.state.reload_ledger()
+            self._json({"ok": True, "entry": {k: row[k] for k in ("kind", "quantity", "unit_price", "when", "note")}})
+        except (KeyError, ValueError, TypeError) as exc:
+            self._json({"error": str(exc)}, 400)
+
+
+def make_server(settings: Settings, state: AppState, *, port: int | None = None) -> ThreadingHTTPServer:
+    handler = type("BoundHandler", (CompassHandler,), {"state": state})
+    server = ThreadingHTTPServer(("127.0.0.1", port if port is not None else settings.window.port), handler)
+    server.daemon_threads = True
+    return server
+
+
+__all__ = ["AppState", "NotReady", "make_server", "item_payload", "history_payload", "trades_payload", "walk", "search",
+           "span_bounds", "SPANS", "RARITY_COLOURS", "WEB_DIR"]

@@ -1,0 +1,28 @@
+/* Every colour the Compass window uses, defined once.  Screens refer to these
+   names and never to a colour literal, so a new scheme from the design session
+   is applied by editing this list alone.  The values below are placeholders. */
+:root {
+  --bg: #15191f;             /* the window background */
+  --surface: #1d232b;        /* panels and tiles */
+  --surface-2: #242c36;      /* a raised surface: inputs, hovered rows, the active tab */
+  --line: #313b47;           /* borders and rules */
+  --text: #e4e8ec;           /* running text and numbers */
+  --muted: #98a4b1;          /* labels, notes, secondary text */
+  --accent: #5fb3c7;         /* the one highlight: active tab, links, focus */
+  --accent-text: #0f1418;    /* text on an accent-filled control */
+  --up: #5cc07f;             /* gains */
+  --down: #e07070;           /* losses */
+  --gold: #e0bc4a;           /* coin marks */
+  --silver: #b7c0c9;
+  --copper: #d0805a;
+  --buy: #5fb3c7;            /* buy orders / highest buy line and band */
+  --sell: #e0a24e;           /* sell listings / lowest sell line and band */
+  --rarity-junk: #aaaaaa;
+  --rarity-basic: #ffffff;
+  --rarity-fine: #62a4da;
+  --rarity-masterwork: #3dbb2c;
+  --rarity-rare: #fcd00b;
+  --rarity-exotic: #ffa405;
+  --rarity-ascended: #fb3e8d;
+  --rarity-legendary: #b47cff;
+}

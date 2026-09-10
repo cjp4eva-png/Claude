@@ -267,7 +267,7 @@ def render(view: ItemView) -> list[str]:
 
     # Cost basis
     basis = view.basis
-    lines.append("COST BASIS (FIFO from your recorded trades)")
+    lines.append("COST OF WHAT YOU HOLD (from your recorded trades)")
     if basis is None or (not basis.tracked and not basis.bought_units and not basis.sold_units):
         lines.append("  no recorded purchases for this item")
     else:
@@ -296,11 +296,11 @@ def render(view: ItemView) -> list[str]:
     lines.append("")
 
     # Order book
-    lines.append(f"ORDER BOOK   walked for {view.quantity:,} unit(s)" + (f"   depth from the {'fast lane' if view.book.snapshot == 'listings-watch' else 'hourly full sweep'}, {_when(view.book.observed_at)}" if view.book else ""))
+    lines.append(f"BUY ORDERS AND SELL LISTINGS   walked for {view.quantity:,} unit(s)" + (f"   depth from the {'fast lane' if view.book.snapshot == 'listings-watch' else 'hourly full sweep'}, {_when(view.book.observed_at)}" if view.book else ""))
     if view.book is None:
-        lines.append(f"  {view.book_note or 'not tradable, so no order book'}")
+        lines.append(f"  {view.book_note or 'not tradable, so no buy orders or sell listings'}")
     else:
-        lines.append(f"  {'BUY ORDERS':>14} {'units':>9} {'cumulative':>11}      {'LISTINGS':>14} {'units':>9} {'cumulative':>11}")
+        lines.append(f"  {'BUY ORDERS':>14} {'units':>9} {'running':>11}      {'SELL LISTINGS':>14} {'units':>9} {'running':>11}")
         for index in range(max(len(view.buys), len(view.sells))):
             left = view.buys[index] if index < len(view.buys) else None
             right = view.sells[index] if index < len(view.sells) else None
@@ -343,7 +343,7 @@ def render(view: ItemView) -> list[str]:
     tg = view.target
     if not view.tradable:
         tg = None
-    lines.append(f"TARGET {view.roi * 100:.0f}% RETURN on the FIFO basis")
+    lines.append(f"TARGET {view.roi * 100:.0f}% RETURN on what you hold")
     if not view.tradable:
         lines.append("  not tradable, so there is no listing price to aim for")
     elif tg is None:

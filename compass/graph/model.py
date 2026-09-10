@@ -53,6 +53,8 @@ class Item:
     level: int
     vendor_value: int
     flags: frozenset[str]
+    icon: str = ""
+    chat_link: str = ""
 
     @property
     def bound(self) -> bool:
@@ -72,6 +74,8 @@ class Item:
             level=int(row.get("level") or 0),
             vendor_value=int(row.get("vendor_value") or 0),
             flags=frozenset(str(f) for f in (row.get("flags") or ())),
+            icon=str(row.get("icon") or ""),
+            chat_link=str(row.get("chat_link") or ""),
         )
 
 

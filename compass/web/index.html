@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GW2 Compass</title>
+<link rel="stylesheet" href="/static/tokens.css">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<nav class="top">
+  <div class="brand">GW2 Compass</div>
+  <div class="nav">
+    <button type="button" disabled>Command Center</button>
+    <button type="button" class="on">Item</button>
+    <button type="button" disabled>Market</button>
+    <button type="button" disabled>Projects</button>
+    <button type="button" disabled>Settings</button>
+  </div>
+  <div class="search">
+    <input id="search" type="search" placeholder="Find an item" autocomplete="off" spellcheck="false">
+    <ul id="results" class="results" hidden></ul>
+  </div>
+</nav>
+
+<main class="page">
+  <div id="loading"><div class="big">Loading your data</div><div id="stage">starting</div></div>
+
+  <section id="item" hidden>
+    <header class="title">
+      <img id="icon" alt="">
+      <div>
+        <h1 id="name"></h1>
+        <div class="meta">
+          <span id="rarity"></span><span id="type"></span>
+          <code id="chat"></code><button type="button" class="copy" id="copy">copy</button>
+          <span id="prices-age"></span>
+        </div>
+      </div>
+    </header>
+
+    <div class="tiles">
+      <div class="tile"><h3>Price now</h3><div class="val" id="t-price"></div><div class="sub" id="t-price-sub"></div></div>
+      <div class="tile"><h3>You hold</h3><div class="val" id="t-hold"></div><div class="sub" id="t-hold-sub"></div></div>
+      <div class="tile"><h3>Average cost</h3><div class="val" id="t-avg"></div><div class="sub" id="t-avg-sub"></div></div>
+      <div class="tile"><h3>Worth now</h3><div class="val" id="t-worth"></div><div class="sub" id="t-worth-sub"></div></div>
+      <div class="tile"><h3>Up or down</h3><div class="val" id="t-updown"></div><div class="sub" id="t-updown-sub"></div></div>
+    </div>
+
+    <div class="tabbar" id="tabbar">
+      <button type="button" data-tab="market" class="on">Market</button>
+      <button type="button" data-tab="trades">My trades</button>
+      <button type="button" data-tab="position">My position</button>
+      <button type="button" data-tab="getmore">Get more, used in</button>
+    </div>
+
+    <section class="tab" data-tab="market">
+      <div class="panel">
+        <div class="panel-head"><h2>Price history</h2><div id="range-history"></div></div>
+        <div class="chart-wrap"><canvas class="chart" id="chart"></canvas></div>
+        <div class="legend" id="legend"></div>
+        <div class="source">our recorder every 5 min, daily history from 2014 via gw2.app</div>
+      </div>
+      <div class="panel">
+        <div class="panel-head">
+          <h2>Buy orders and sell listings</h2>
+          <div class="qty"><input id="qty" type="number" min="0" step="1"><span>pre-filled with what you hold</span></div>
+        </div>
+        <div class="answers">
+          <div class="answer"><h3>Sell now, into the buy orders</h3><div class="val" id="a-sell"></div><div class="sub" id="a-sell-sub"></div></div>
+          <div class="answer"><h3 id="a-list-head">List at 1c under the lowest listing, if it all sells</h3><div class="val" id="a-list"></div><div class="sub" id="a-list-sub"></div></div>
+        </div>
+        <div class="book">
+          <div class="side-buy"><h3 id="buy-head">Buy orders</h3><div class="book-scroll"><table><thead><tr><th>price</th><th>quantity</th><th>running total</th></tr></thead><tbody id="buys"></tbody></table></div></div>
+          <div class="side-sell"><h3 id="sell-head">Sell listings</h3><div class="book-scroll"><table><thead><tr><th>price</th><th>quantity</th><th>running total</th></tr></thead><tbody id="sells"></tbody></table></div></div>
+        </div>
+        <div class="notes" id="book-note"></div>
+      </div>
+    </section>
+
+    <section class="tab" data-tab="trades" hidden>
+      <div class="panel">
+        <div class="panel-head"><h2>How you have done on this item</h2><div id="range-trades"></div>
+          <div class="subline">from your trading post history plus what you recorded by hand</div></div>
+        <div class="boxes">
+          <div class="box"><h3>Bought</h3><div class="val" id="b-bought"></div><div class="sub" id="b-bought-sub"></div></div>
+          <div class="box"><h3>Sold</h3><div class="val" id="b-sold"></div><div class="sub" id="b-sold-sub"></div></div>
+          <div class="box"><h3>Made so far</h3><div class="val" id="b-made"></div><div class="sub" id="b-made-sub"></div></div>
+          <div class="box"><h3>Fees paid</h3><div class="val" id="b-fees"></div><div class="sub" id="b-fees-sub"></div></div>
+          <div class="box"><h3>Still holding</h3><div class="val" id="b-hold"></div><div class="sub" id="b-hold-sub"></div></div>
+        </div>
+      </div>
+      <div class="panel">
+        <div class="panel-head">
+          <h2 id="trades-head">Every trade</h2>
+          <div class="filters" id="filters">
+            <button type="button" data-f="all" class="on">all</button><button type="button" data-f="buys">buys</button>
+            <button type="button" data-f="sells">sells</button><button type="button" data-f="waiting">waiting</button>
+            <button type="button" data-f="manual">recorded by hand</button>
+          </div>
+          <button type="button" class="btn" id="record-btn">Record a trade the API cannot see</button>
+        </div>
+        <div class="trades-scroll"><table><thead><tr><th>when</th><th style="text-align:left">what</th><th>how many</th><th>each</th><th>total</th><th style="text-align:left">status</th></tr></thead><tbody id="trades"></tbody></table></div>
+        <div class="footnote">The trading post only remembers 90 days. Older trades here are the ones Compass recorded while it was running, plus what you entered by hand.</div>
+      </div>
+    </section>
+
+    <section class="tab" data-tab="position" hidden>
+      <div class="panel"><div class="placeholder">Where they are: material storage, bank, each character. Committed to projects, and safe to sell. Cost of what you hold, and the break-even listing price.</div></div>
+    </section>
+    <section class="tab" data-tab="getmore" hidden>
+      <div class="panel"><div class="placeholder">Cheapest way to get more, with the alternatives beneath. Everything this item is used in.</div></div>
+    </section>
+  </section>
+
+  <div id="welcome" hidden class="placeholder">Find an item above to open its screen.</div>
+</main>
+
+<dialog id="record">
+  <form method="dialog" id="record-form">
+    <h2>Record a trade the API cannot see</h2>
+    <div class="muted" style="font-size:12px">Vendor, Mystic Forge, player trade, guild bank. Entries are kept for good; a mistake is cancelled by entering its opposite.</div>
+    <label>What happened
+      <select name="kind"><option value="bought">Bought (outside the trading post)</option><option value="sold">Sold (outside the trading post)</option>
+        <option value="left">Used (forge, vendor, gift, guild bank)</option><option value="arrived">Arrived (drop, craft, forge output)</option></select></label>
+    <label>How many <input name="quantity" type="number" min="1" step="1" required></label>
+    <label>Price each, if any (e.g. 24s 50c) <input name="price" type="text" placeholder="leave empty for used or arrived"></label>
+    <label>When <input name="when" type="date"></label>
+    <label>Where the units went or came from <input name="note" type="text" placeholder="e.g. Mystic Forge, clovers"></label>
+    <div class="err" id="record-err"></div>
+    <div class="row"><button type="button" class="btn quiet" id="record-cancel">Cancel</button><button type="submit" class="btn">Record</button></div>
+  </form>
+</dialog>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

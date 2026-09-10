@@ -28,6 +28,7 @@ libraries.
 - [GW2 Compass market recorder](#gw2-compass-market-recorder)
 - [GW2 Compass: what is it worth, what does it cost](#gw2-compass-what-is-it-worth-what-does-it-cost)
 - [GW2 Compass: the item screen](#gw2-compass-the-item-screen)
+- [GW2 Compass: the window](#gw2-compass-the-window)
 
 ---
 
@@ -404,6 +405,13 @@ which line to look at and why.
 |---|---|---|
 | `currency_values` | `{}` | Manual gold values for wallet currencies, in copper per unit, by currency name (for example {"Karma": 0.02}). Overrides the rate the program derives from the vendors; nothing is pre-filled, so a currency with no derived rate and no entry here stays unknown rather than being guessed. |
 
+#### `window` — the Compass window: which engine opens it, which port the local server uses
+
+| Setting | Default | What it does |
+|---|---|---|
+| `browser` | _empty_ | Leave empty to open the Compass window through the Windows web engine (the WebView2 runtime, which Windows keeps updated on its own; the Edge browser is not needed). To use an installed browser in app mode instead, put its full path here, for example C:\Program Files\Google\Chrome\Application\chrome.exe. |
+| `port` | `0` | The port the local server listens on, on this computer only (127.0.0.1). 0 lets Windows pick a free one each time; set a number if you want the address to stay the same. |
+
 <!-- settings-table:end -->
 
 ---
@@ -740,8 +748,13 @@ python -m compass market run
 ```
 
 Leave the window open. Press Ctrl+C (or close the window) to stop; a sweep
-that was half done continues from where it stopped the next time. To run a
-single pass and exit:
+that was half done continues from where it stopped the next time.
+
+For the logon task use **`Market Recorder (no window).pyw`** instead: Windows
+runs it with `pythonw.exe`, so nothing opens on the desktop, at logon or at a
+remote login. If a copy is already running, the second one exits at once with
+one line in the log ("market recorder not started: another copy is already
+running"). To run a single pass and exit:
 
 ```
 python -m compass market run --once
@@ -1152,6 +1165,47 @@ python -m compass ledger list "Glob of Ectoplasm"
 `--left` do not. Entries are appended to `state\ledger\manual.jsonl` and the
 program never edits or deletes one; a mistake is cancelled by entering its
 opposite.
+
+## GW2 Compass: the window
+
+The screens are pages served by Compass itself, on this computer only
+(127.0.0.1), and opened in an app-style window - no address bar, no tabs -
+through the web engine Windows keeps updated on its own (the WebView2
+runtime). The Edge browser is not needed. Everything the screens read stays
+loaded in the server, so opening an item takes a fraction of a second; the
+first load after the window opens takes a few seconds and says so.
+
+```
+python -m compass window
+python -m compass window "Glob of Ectoplasm"
+```
+
+Close the window to stop. The window remembers where you left it, so it
+stays on the second monitor. Sounds may play without a click, and the page
+keeps updating while the game has focus.
+
+The first time, Compass fetches the small loader library the engine needs
+(from Microsoft's published package, checked against a pinned hash) into
+`reference\webview2\`. If the engine is not installed at all, the command
+says so and where to get it; or set `window.browser` to a browser's full
+path to open the page there in app mode instead (Chrome-like browsers only;
+Firefox gets a plain window).
+
+```
+python -m compass serve
+```
+
+runs the server without a window, for a browser tab of your own.
+
+**Words on the screens are the game's words.** Buy orders and sell listings,
+not an order book; cost of what you hold, not a basis; average cost, worth
+now, up or down. Missing data is said in place ("not recorded since 09:51"),
+never shown as a blank or a zero. Units that left the account for the forge,
+a vendor or another player show as **Used** and never count as a loss.
+
+**Colours** live in one file, `compass\web\tokens.css`, one named value
+each; nothing else names a colour. A new scheme is applied by editing that
+list alone.
 
 ## gw2.app: the slow background copy
 

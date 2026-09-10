@@ -445,6 +445,51 @@ price *chart* (the CLI prints ranges), alerts on a required price (the
 watchlist merge from the tab review).
 
 
+## The window (`compass/server.py`, `window.py`, `webview.py`, `web/`)
+
+**Decided by the owner (2026-09-10):** screens are pages served by Compass,
+opened in an app-style window on the second monitor through the WebView2
+runtime; a setting (`window.browser`) opens them in a chosen browser in app
+mode instead; never a dependency on the Edge browser. Screen *layouts* come
+from the owner's design session, approved piece by piece - never proposed
+from here.
+
+**Server.** `ThreadingHTTPServer` on 127.0.0.1 (`window.port`, 0 = free
+port). `AppState` holds the graph (reference data, prices, depth), the trade
+`Ledger` and the `SeriesStore`, built once in a background thread (the page
+shows the loading stage until then) and rebuilt only when the latest snapshot
+of any kind changes (checked every 30 s, swapped under a lock). The depth
+snapshots are indexed at load, so the first book lookup goes through the
+index (§7.7: nothing recomputes per request). Measured on the real folder:
+load 4 s, first item request 119 ms, later ones ~30 ms, history 9 ms. Routes
+are listed in the module docstring; the item screen's data is
+`item_payload`, all copper integers, formatted by the page.
+
+**Engine host (`webview.py`).** No third-party code: ctypes drives the
+engine's COM interfaces by vtable position, the positions taken from
+`WebView2.h` of the pinned SDK version (a test pins them). The loader DLL
+(`WebView2Loader.dll`, BSD) is fetched once from the published package into
+`reference/webview2/` and checked against a pinned SHA-256; the runtime
+itself is whatever Windows has under `Program Files (x86)\Microsoft\EdgeWebView`.
+Started with `--autoplay-policy=no-user-gesture-required` and the
+background-throttling switches off, so sounds play without a click and the
+page keeps ticking behind the game. Window placement is saved to
+`state/window/placement.json` and restored when that monitor is present.
+
+**The page (`web/`).** One shell, one script, one stylesheet, one token
+file. Rules from the owner: game words on every label (never "order book",
+"FIFO", "basis"); a control used in more than one place is one function
+(`rangeBar`) producing identical DOM; missing data is said in place, never a
+blank or a zero; consumption shows as Used and is outside every gain or loss;
+every colour is a token in `tokens.css` and nothing else names a colour (a
+test greps the stylesheet and script for literals). Tabs not yet designed
+show only their agreed placeholder text.
+
+**Launchers.** `Market Recorder (no window).pyw` runs the recorder under
+`pythonw.exe` with no console for the logon task; a refused second copy
+logs one line and exits 0. `Start Market Recorder.cmd` stays for manual use.
+
+
 ## Market recorder (`compass/market.py`, `archive.py`, `holdings.py`, `watchlist.py`)
 
 Build-order step 2. Four repeating jobs on one `GW2Client`, so the rate
