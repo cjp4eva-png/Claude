@@ -384,6 +384,8 @@ which line to look at and why.
 
 | Setting | Default | What it does |
 |---|---|---|
+| `gw2app_enabled` | `true` | Run the gw2.app puller beside the recorder: a background queue that slowly copies price history back to 2014, every item's acquisition and use lists, and the daily feeds into reference/gw2app. It never blocks the recorder; the graph uses whatever has arrived. |
+| `gw2app_rate_per_second` | `1.5` | How many requests a second the gw2.app puller may make. The site is one person's project: keep this between 1 and 2. It backs off on its own when the site says so. |
 | `currency_reprice` | `true` | After every prices sweep, re-price the saved currency routes (what karma and the other wallet currencies are worth) against the prices just recorded, and redo the route search when the reference data changed. Turn off to keep the recorder to recording only; 'python -m compass currencies' still works by hand. |
 | `prices_interval_minutes` | `5` | How often to snapshot the best buy and sell price of every tradable item (about 27,000 items, 135 requests). Five minutes is comfortable within the rate limit; going below two starts to crowd out the other jobs. |
 | `listings_interval_minutes` | `60` | How often to snapshot the full order book (every buy and sell tier) of every tradable item. Heavier per item than prices, and the biggest use of disk. Hourly was chosen so a year fits comfortably on the NAS; check 'python -m compass market status' after a week and adjust. |

@@ -140,6 +140,8 @@
     "collapse_threshold": 0.8
   },
   "market": {
+    "gw2app_enabled": true,
+    "gw2app_rate_per_second": 1.5,
     "currency_reprice": true,
     "prices_interval_minutes": 5,
     "listings_interval_minutes": 60,

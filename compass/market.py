@@ -46,6 +46,7 @@ from .holdings import HOLDINGS_FEATURES, fetch_holdings, item_ids
 from .watchlist import Watchlist
 from .graph.currencies import find_routes, price_routes, reference_fingerprint
 from .graph.factory import build_graph, rates_path, routes_path
+from .gw2app import Gw2AppPuller
 
 #: The gem exchange moves and its rate depends on the amount, so each prices
 #: sweep records a small ladder in both directions: what this much gold buys
@@ -503,11 +504,28 @@ class MarketRecorder:
         self.write_health()
         return runs
 
+    def start_gw2app(self, stop: threading.Event) -> threading.Thread | None:
+        """The gw2.app puller in its own thread, with its own queue and rate limit."""
+        if not getattr(self.settings.market, "gw2app_enabled", False):
+            return None
+        from .graph.loaders import ReferenceData
+
+        def all_ids() -> list[int]:
+            return sorted(ReferenceData.load(self.settings.reference.directory).items)
+        puller = Gw2AppPuller(self.settings, clock=self.clock, item_ids=all_ids,
+                              tradable_ids=lambda: self.tradable_ids(),
+                              priority_ids=lambda: sorted(self.watchlist.ids() | self._holdings_ids))
+        thread = threading.Thread(target=puller.run, args=(stop,), name="gw2app-puller", daemon=True)
+        thread.start()
+        self.log.info("gw2app puller started in the background %s", fields(rate=self.settings.market.gw2app_rate_per_second))
+        return thread
+
     def run_forever(self, *, stop: threading.Event | None = None, max_cycles: int | None = None) -> int:
         stop = stop or threading.Event()
         self.log.info("market recorder starting %s", fields(
             jobs=",".join(f"{j.name}@{j.interval_minutes:g}min" for j in self.jobs.values()),
             archive=str(self.archive_root)))
+        puller_thread = self.start_gw2app(stop)
         while not stop.is_set():
             self.run_once(stop=stop)
             if max_cycles is not None and self.cycles >= max_cycles:
@@ -517,6 +535,9 @@ class MarketRecorder:
             if self.clock.wait(wait, stop):
                 break
         self.write_health()
+        if puller_thread is not None:
+            stop.set()
+            puller_thread.join(timeout=10)
         self.log.info("market recorder stopped after %d cycle(s)", self.cycles)
         return self.cycles
 

@@ -1,0 +1,425 @@
+"""The gw2.app puller: a background job that copies, slowly, what gw2.app knows
+and the reference store lacks - price history back to 2014, every item's
+acquisition and use lists, and a set of small daily feeds.
+
+gw2.app is one person's project with its own rate limiting and no published
+terms, so everything goes through this one queue: about one to two requests
+a second (``market.gw2app_rate_per_second``), backing off at once on a 429 or
+any 5xx, resuming where it left off, never re-fetching what is cached.  It
+runs beside the market recorder in its own thread and never blocks it; the
+graph uses whatever has arrived and treats the rest as "not pulled yet".
+
+Order of work: items the account holds or watches first, then every tradable
+item, then every remaining item; within a group the price history, then the
+item page (and, for the first group only, a once-off hourly history of the
+last days to check against the recorder).  The small feeds are checked at
+the start of every cycle on their own cadence.  A full pass is sized to
+finish within about a day.
+
+Every record carries ``source: gw2app``, ``confidence: curated``,
+``fetched_at`` and the request id.  Price history is a **third-party-derived
+table** kept apart from the recorder's own snapshots (external-data spec
+§3.9): different files, different envelope, never merged.
+"""
+
+from __future__ import annotations
+
+import datetime as _dt
+import gzip
+import json
+import threading
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Iterable
+
+from gw2api.clock import Clock, SystemClock
+from gw2api.observability import fields, get_logger
+from gw2api.provenance import new_request_id
+from gw2api.settings import Settings
+from gw2api.storage import write_json_atomically
+
+from .http import HttpClient, HttpError
+
+BASE_URL = "https://gw2.app/api/v1"
+HISTORY_START = 1388534400            # 2014-01-01: the earliest day gw2.app's history reaches
+HOURLY_DAYS = 4
+#: The small feeds: name -> (path, cadence in days).
+FEEDS: dict[str, tuple[str, float]] = {
+    "timers": ("/timers?lang=en", 1),
+    "wizards-vault-normal": ("/wizards-vault/listings?type=Normal", 1),
+    "wizards-vault-featured": ("/wizards-vault/listings?type=Featured", 1),
+    "wizards-vault-objectives": ("/wizards-vault/objectives", 1),
+    "daily-fractals": ("/daily-fractals", 1),
+    "daily-raid-bounties": ("/daily-raid-bounties", 1),
+    "daily-map-objectives": ("/daily-map-objectives", 1),
+    "daily-festival-objectives": ("/daily-festival-objectives", 1),
+    "weekly-rift-hunting": ("/weekly-rift-hunting", 1),
+    "daily-crafting": ("/daily-crafting", 1),
+    "daily-psna": ("/daily-psna?lang=en", 7),
+    "masteries": ("/masteries", 7),
+    "currencies": ("/currencies", 7),
+    "story": ("/story", 7),
+    "maps-browse": ("/maps/browse", 7),
+}
+#: Item pages refreshed every day regardless of the cache: the Black Lion Chest, whose
+#: ``usedIn`` names the current Guaranteed Rotating Item.
+DAILY_ITEMS: tuple[int, ...] = (20316,)
+BACKOFF_FIRST = 30.0
+BACKOFF_MAX = 1800.0
+HEALTH_FILENAME = "health.json"
+PROGRESS_FILENAME = "progress.json"
+
+
+@dataclass(frozen=True)
+class Task:
+    kind: str          # feed | prices | hourly | item
+    key: str           # feed name or item id
+    url: str
+    target: Path
+
+
+@dataclass
+class Progress:
+    """Counters and the backoff, saved between runs (the cache itself is the resume point)."""
+
+    requests: int = 0
+    errors: int = 0
+    last_error: str | None = None
+    missing: dict[str, list[int]] = field(default_factory=dict)      # kind -> ids the site has nothing for
+    passes: int = 0
+    started_at: str | None = None
+    last_request_at: str | None = None
+    backoff_seconds: float = 0.0
+    backoff_until: str | None = None
+    recent: list[float] = field(default_factory=list)                 # monotonic stamps of the last requests
+
+    def to_dict(self) -> dict[str, Any]:
+        return {k: v for k, v in self.__dict__.items() if k != "recent"}
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any]) -> "Progress":
+        allowed = {f for f in cls.__dataclass_fields__ if f != "recent"}
+        return cls(**{k: v for k, v in raw.items() if k in allowed})
+
+
+class Gw2AppPuller:
+    def __init__(self, settings: Settings, *, http: HttpClient | None = None, clock: Clock | None = None,
+                 logger: Any = None, item_ids: Callable[[], Iterable[int]] | None = None,
+                 tradable_ids: Callable[[], Iterable[int]] | None = None,
+                 priority_ids: Callable[[], Iterable[int]] | None = None, base_url: str = BASE_URL) -> None:
+        self.settings = settings
+        self.clock = clock or SystemClock()
+        self.log = logger or get_logger("gw2app")
+        rate = max(0.1, float(getattr(settings.market, "gw2app_rate_per_second", 1.5)))
+        self.http = http or HttpClient.from_settings(settings, throttle_seconds=1.0 / rate, max_attempts=1, clock=self.clock)
+        self.base_url = base_url.rstrip("/")
+        self.root = Path(settings.reference.directory) / "gw2app"
+        self.state_dir = Path(settings.storage.state_directory) / "gw2app"
+        self.item_ids = item_ids or (lambda: ())
+        self.tradable_ids = tradable_ids or (lambda: ())
+        self.priority_ids = priority_ids or (lambda: ())
+        self.progress = self._load_progress()
+        self._done: dict[str, set[int]] = {kind: self._scan(kind) for kind in ("prices", "hourly", "items")}
+        self._plan: list[Task] = []
+        self._plan_built_at: float | None = None
+        self._lock = threading.Lock()
+
+    # ------------------------------------------------------------ storage --
+
+    def _dir(self, kind: str) -> Path:
+        return self.root / kind
+
+    def _scan(self, kind: str) -> set[int]:
+        folder = self._dir(kind)
+        if not folder.is_dir():
+            return set()
+        done = set()
+        for path in folder.iterdir():
+            stem = path.name.split(".")[0]
+            if stem.isdigit():
+                done.add(int(stem))
+        return done
+
+    def _load_progress(self) -> Progress:
+        path = self.state_dir / PROGRESS_FILENAME
+        if path.is_file():
+            try:
+                return Progress.from_dict(json.loads(path.read_text(encoding="utf-8")))
+            except (OSError, ValueError, TypeError):
+                pass
+        return Progress()
+
+    def _save_progress(self) -> None:
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        write_json_atomically(self.state_dir / PROGRESS_FILENAME, self.progress.to_dict())
+
+    def _envelope(self, url: str, request_id: str, data: Any, **extra: Any) -> dict[str, Any]:
+        return {"source": "gw2app", "confidence": "curated", "fetched_at": self.clock.now().isoformat(),
+                "request_id": request_id, "url": url, **extra, "data": data}
+
+    @staticmethod
+    def _write(target: Path, document: dict[str, Any]) -> None:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_suffix(target.suffix + ".tmp")
+        if target.suffix == ".gz":
+            with gzip.open(tmp, "wt", encoding="utf-8") as out:
+                json.dump(document, out, separators=(",", ":"))
+        else:
+            tmp.write_text(json.dumps(document, indent=1), encoding="utf-8")
+        tmp.replace(target)
+
+    @staticmethod
+    def read(path: Path) -> dict[str, Any] | None:
+        if not path.is_file():
+            return None
+        try:
+            if path.suffix == ".gz":
+                with gzip.open(path, "rt", encoding="utf-8") as handle:
+                    return json.load(handle)
+            return json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+
+    # --------------------------------------------------------------- plan --
+
+    def feed_path(self, name: str) -> Path:
+        return self._dir("feeds") / f"{name}.json"
+
+    def item_path(self, item_id: int) -> Path:
+        return self._dir("items") / f"{int(item_id)}.json"
+
+    def prices_path(self, item_id: int, hourly: bool = False) -> Path:
+        return self._dir("hourly" if hourly else "prices") / f"{int(item_id)}.json.gz"
+
+    def _feed_due(self, name: str) -> bool:
+        path, cadence = FEEDS[name]
+        document = self.read(self.feed_path(name))
+        if document is None:
+            return True
+        fetched = _parse(document.get("fetched_at"))
+        return fetched is None or (self.clock.now() - fetched).total_seconds() >= cadence * 86400 - 60
+
+    def _item_due(self, item_id: int) -> bool:
+        if item_id in DAILY_ITEMS:
+            document = self.read(self.item_path(item_id))
+            fetched = _parse(document.get("fetched_at")) if document else None
+            return fetched is None or (self.clock.now() - fetched).total_seconds() >= 86400 - 60
+        return item_id not in self._done["items"]
+
+    def _prices_due(self, item_id: int) -> bool:
+        return item_id not in self._done["prices"]
+
+    def build_plan(self) -> list[Task]:
+        """The queue in order of work: held/watched, tradable, the rest; prices then page."""
+        now = int(self.clock.now().timestamp())
+        priority = [int(i) for i in self.priority_ids()]
+        tradable = set(int(i) for i in self.tradable_ids())
+        everything = [int(i) for i in self.item_ids()]
+        seen: set[int] = set()
+        groups: list[tuple[str, list[int], bool]] = [
+            ("held or watched", [i for i in priority if not (i in seen or seen.add(i))], True),
+            ("tradable", [i for i in sorted(tradable) if not (i in seen or seen.add(i))], False),
+            ("remaining", [i for i in everything if not (i in seen or seen.add(i))], False),
+        ]
+        plan: list[Task] = []
+        for _, ids, with_hourly in groups:
+            for item_id in ids:
+                if item_id in tradable and self._prices_due(item_id):
+                    plan.append(Task("prices", str(item_id), f"{self.base_url}/items/{item_id}/prices?from={HISTORY_START}&to={now}",
+                                     self.prices_path(item_id)))
+                if with_hourly and item_id in tradable and item_id not in self._done["hourly"]:
+                    plan.append(Task("hourly", str(item_id),
+                                     f"{self.base_url}/items/{item_id}/prices?from={now - HOURLY_DAYS * 86400}&to={now}&resolution=hourly",
+                                     self.prices_path(item_id, hourly=True)))
+                if self._item_due(item_id):
+                    plan.append(Task("item", str(item_id), f"{self.base_url}/items/{item_id}?lang=en", self.item_path(item_id)))
+        self._plan = plan
+        self._plan_built_at = self.clock.monotonic()
+        return plan
+
+    def next_task(self) -> Task | None:
+        for name in FEEDS:
+            if self._feed_due(name):
+                path, _ = FEEDS[name]
+                return Task("feed", name, f"{self.base_url}{path}", self.feed_path(name))
+        if not self._plan or (self._plan_built_at is not None and self.clock.monotonic() - self._plan_built_at > 3600):
+            self.build_plan()
+        while self._plan:
+            task = self._plan[0]
+            if task.kind == "item" and int(task.key) in self._done["items"] and int(task.key) not in DAILY_ITEMS:
+                self._plan.pop(0)
+                continue
+            if task.kind in ("prices", "hourly") and int(task.key) in self._done[task.kind]:
+                self._plan.pop(0)
+                continue
+            return task
+        return None
+
+    # --------------------------------------------------------------- work --
+
+    def _in_backoff(self) -> float:
+        until = _parse(self.progress.backoff_until)
+        if until is None:
+            return 0.0
+        return max(0.0, (until - self.clock.now()).total_seconds())
+
+    def _backoff(self, reason: str) -> None:
+        self.progress.backoff_seconds = min(BACKOFF_MAX, (self.progress.backoff_seconds or BACKOFF_FIRST / 2) * 2)
+        self.progress.backoff_until = (self.clock.now() + _dt.timedelta(seconds=self.progress.backoff_seconds)).isoformat()
+        self.progress.errors += 1
+        self.progress.last_error = reason
+        self.log.warning("gw2app backing off %s", fields(seconds=round(self.progress.backoff_seconds), reason=reason[:160]))
+        self._save_progress()
+
+    def step(self) -> Task | None:
+        """One request, or nothing when in backoff or idle.  Returns the task done."""
+        if self._in_backoff() > 0:
+            return None
+        task = self.next_task()
+        if task is None:
+            return None
+        request_id = new_request_id()
+        try:
+            data = self.http.get_json(task.url, max_attempts=1)
+        except HttpError as exc:
+            status = exc.status
+            if status in (404, 400, 410):
+                self.progress.missing.setdefault(task.kind, []).append(int(task.key) if task.key.isdigit() else -1)
+                self.progress.errors += 1
+                self.progress.last_error = f"{task.url}: HTTP {status}"
+                self._note_request()
+                self._mark_done(task)
+                self._save_progress()
+                return task
+            self._backoff(f"{task.url}: {exc}")
+            self._note_request()
+            return None
+        except Exception as exc:  # noqa: BLE001 - the site's own faults are backoff, never a crash
+            self._backoff(f"{task.url}: {exc}")
+            self._note_request()
+            return None
+        self.progress.backoff_seconds = 0.0
+        self.progress.backoff_until = None
+        self._store(task, request_id, data)
+        self._note_request()
+        self._mark_done(task)
+        if self.progress.requests % 25 == 0:
+            self._save_progress()
+            self.write_health()
+        return task
+
+    def _note_request(self) -> None:
+        self.progress.requests += 1
+        self.progress.last_request_at = self.clock.now().isoformat()
+        stamp = self.clock.monotonic()
+        self.progress.recent = [s for s in self.progress.recent if stamp - s < 300] + [stamp]
+
+    def _mark_done(self, task: Task) -> None:
+        if task.kind in ("prices", "hourly", "item") and task.key.isdigit():
+            self._done["items" if task.kind == "item" else task.kind].add(int(task.key))
+        if self._plan and self._plan[0] is task:
+            self._plan.pop(0)
+
+    def _store(self, task: Task, request_id: str, data: Any) -> None:
+        if task.kind in ("prices", "hourly"):
+            points = data.get("prices") if isinstance(data, dict) else None
+            columns = {"date": [], "buy_price": [], "buy_count": [], "sell_price": [], "sell_count": []}
+            for point in points or []:
+                if not isinstance(point, dict):
+                    continue
+                for column in columns:
+                    columns[column].append(point.get(column))
+            document = self._envelope(task.url, request_id, None, item_id=int(task.key), resolution=str((data or {}).get("resolution") or "daily"),
+                                      window={"from": (data or {}).get("from"), "to": (data or {}).get("to")},
+                                      table="third-party-derived price history (gw2.app); never merged with the recorder's snapshots",
+                                      points=len(columns["date"]), columns=columns)
+            document.pop("data", None)
+            self._write(task.target, document)
+        elif task.kind == "item":
+            self._write(task.target, self._envelope(task.url, request_id, data, item_id=int(task.key)))
+        else:
+            self._write(task.target, self._envelope(task.url, request_id, data, feed=task.key))
+
+    # --------------------------------------------------------------- loop --
+
+    def run(self, stop: threading.Event | None = None) -> None:
+        stop = stop or threading.Event()
+        if not self.progress.started_at:
+            self.progress.started_at = self.clock.now().isoformat()
+        self.log.info("gw2app puller starting %s", fields(cache=str(self.root)))
+        idle_logged = False
+        while not stop.is_set():
+            wait = self._in_backoff()
+            if wait > 0:
+                self.write_health()
+                if self.clock.wait(min(wait, 60.0), stop):
+                    break
+                continue
+            task = self.step()
+            if task is None:
+                if not idle_logged:
+                    self.progress.passes += 1
+                    self._save_progress()
+                    self.write_health()
+                    self.log.info("gw2app puller idle: everything cached; checking again in an hour")
+                    idle_logged = True
+                if self.clock.wait(3600.0, stop):
+                    break
+                self._plan = []
+                continue
+            idle_logged = False
+        self._save_progress()
+        self.write_health()
+        self.log.info("gw2app puller stopped %s", fields(requests=self.progress.requests, errors=self.progress.errors))
+
+    # ------------------------------------------------------------- health --
+
+    def health_payload(self) -> dict[str, Any]:
+        now = self.clock.monotonic()
+        recent = [s for s in self.progress.recent if now - s < 300]
+        remaining = len(self._plan)
+        rate = len(recent) / 300.0 if recent else 0.0
+        return {
+            "written_at": self.clock.now().isoformat(),
+            "started_at": self.progress.started_at,
+            "requests": self.progress.requests,
+            "errors": self.progress.errors,
+            "last_error": self.progress.last_error,
+            "requests_per_second_last_5_min": round(rate, 3),
+            "backoff_until": self.progress.backoff_until,
+            "cached": {"items": len(self._done["items"]), "prices": len(self._done["prices"]), "hourly": len(self._done["hourly"]),
+                       "feeds": sum(1 for name in FEEDS if self.feed_path(name).is_file())},
+            "missing": {k: len(v) for k, v in self.progress.missing.items()},
+            "queued": remaining,
+            "eta_hours": round(remaining / max(rate, 0.01) / 3600.0, 1) if remaining else 0.0,
+            "passes": self.progress.passes,
+            "cache": str(self.root),
+        }
+
+    def write_health(self) -> Path:
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        return write_json_atomically(self.state_dir / HEALTH_FILENAME, self.health_payload())
+
+
+def read_health(settings: Settings) -> dict[str, Any] | None:
+    path = Path(settings.storage.state_directory) / "gw2app" / HEALTH_FILENAME
+    if not path.is_file():
+        return None
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _parse(stamp: Any) -> _dt.datetime | None:
+    if not stamp:
+        return None
+    try:
+        parsed = _dt.datetime.fromisoformat(str(stamp))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=_dt.timezone.utc)
+
+
+__all__ = ["Gw2AppPuller", "Task", "Progress", "FEEDS", "DAILY_ITEMS", "BASE_URL", "read_health"]

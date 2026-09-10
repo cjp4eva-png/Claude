@@ -358,6 +358,13 @@ OPTIONS: tuple[Option, ...] = (
     Option("reference.web_sources", TEXT_LIST, list(WEB_REFERENCE_SOURCES),
            "Which datasets to download from websites and the wiki. Remove one to skip "
            "it; every name that can go here is already in this list."),
+    Option("market.gw2app_enabled", YESNO, True,
+           "Run the gw2.app puller beside the recorder: a background queue that slowly copies "
+           "price history back to 2014, every item's acquisition and use lists, and the daily feeds "
+           "into reference/gw2app. It never blocks the recorder; the graph uses whatever has arrived."),
+    Option("market.gw2app_rate_per_second", NUMBER, 1.5,
+           "How many requests a second the gw2.app puller may make. The site is one person's "
+           "project: keep this between 1 and 2. It backs off on its own when the site says so."),
     Option("market.currency_reprice", YESNO, True,
            "After every prices sweep, re-price the saved currency routes (what karma and the other "
            "wallet currencies are worth) against the prices just recorded, and redo the route search "
@@ -722,6 +729,8 @@ class MarketSettings:
     compress: bool = True
     watchlist_file: str = DEFAULT_WATCHLIST_FILE
     currency_reprice: bool = True
+    gw2app_enabled: bool = True
+    gw2app_rate_per_second: float = 1.5
 
 
 @dataclass(frozen=True)
@@ -900,6 +909,8 @@ def settings_from_values(
             compress=bool(values["market.compress"]),
             watchlist_file=expand_path(str(values["market.watchlist_file"]), env),
             currency_reprice=bool(values["market.currency_reprice"]),
+            gw2app_enabled=bool(values["market.gw2app_enabled"]),
+            gw2app_rate_per_second=float(values["market.gw2app_rate_per_second"]),
         ),
         graph=GraphSettings(currency_values=dict(values["graph.currency_values"])),
         api_key=api_key,

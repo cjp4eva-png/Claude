@@ -40,9 +40,11 @@ from .graph import (DropResearch, ForgeResearch, Graph, MarketData, MysticCrafti
                     SalvageResearch, format_gold)
 from .graph.currencies import HEADING, derive, describe
 from .graph.factory import build_graph, rates_path, routes_path
+from .gw2app import FEEDS
 from .graph.loaders import LookupError_
 from .http import HttpClient
 from .manifest import parse_time
+from .gw2app import read_health as read_gw2app_health
 from .market import InstanceLock, MarketRecorder, RecorderAlreadyRunning, read_health
 from .pipeline import ReferenceStore, RefreshOutcome
 from .sources import all_sources
@@ -436,6 +438,29 @@ def _graph(args: argparse.Namespace) -> tuple[Settings, Graph]:
     return settings, build_graph(settings)
 
 
+def cmd_gw2app(args: argparse.Namespace) -> int:
+    """How the gw2.app puller is doing: what has arrived, how fast, any errors."""
+    settings = load_settings(args.config)
+    health = read_gw2app_health(settings)
+    if health is None:
+        print(f"{INFO} The gw2.app puller has not reported yet (it runs inside 'python -m compass market run').")
+        return 0
+    cached = health.get("cached", {})
+    print(f"gw2.app puller  (cache: {health.get('cache')})")
+    print(f"  started {_when(health.get('started_at'))}  |  last reported {_when(health.get('written_at'))}")
+    print(f"  arrived: item pages {cached.get('items', 0):,}, price histories {cached.get('prices', 0):,}, "
+          f"hourly overlaps {cached.get('hourly', 0):,}, feeds {cached.get('feeds', 0)} of {len(FEEDS)}")
+    print(f"  requests {health.get('requests', 0):,} in total, {health.get('requests_per_second_last_5_min', 0):.2f} a second over the last 5 minutes")
+    print(f"  queued {health.get('queued', 0):,} request(s), about {health.get('eta_hours', 0):.1f} h at that rate; passes finished {health.get('passes', 0)}")
+    errors = health.get("errors", 0)
+    mark = OK if not errors else INFO
+    print(f"{mark} errors {errors:,}" + (f"; last: {health.get('last_error')}" if health.get("last_error") else "")
+          + (f"; the site has nothing for {sum(health.get('missing', {}).values())} of the requests" if health.get("missing") else ""))
+    if health.get("backoff_until"):
+        print(f"{INFO} backing off until {_when(health.get('backoff_until'))} (the site asked, or failed)")
+    return 0
+
+
 def cmd_currencies(args: argparse.Namespace) -> int:
     """Derive every wallet currency's gold ladder from the vendors, show it, save it."""
     settings, graph = _graph(args)
@@ -791,6 +816,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("item", help="item id or exact name (in quotes)")
     p.add_argument("--qty", type=int, default=1, help="how many (default 1)")
     p.set_defaults(func=cmd_value)
+    p = sub.add_parser("gw2app", help="how the gw2.app puller is doing (what has arrived, how fast, errors)")
+    p.set_defaults(func=cmd_gw2app)
+
     p = sub.add_parser("currencies", help="what each wallet currency is worth in gold, derived from the vendors")
     p.add_argument("--only", help="comma-separated currency names to derive (default: all)")
     p.add_argument("--no-save", action="store_true", help="show the ladders without saving them for cost/value")
