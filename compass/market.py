@@ -213,7 +213,11 @@ class MarketRecorder:
             when = self.next_due(job.name)
             if force or when is None or when <= now:
                 due.append(job)
-        due.sort(key=lambda j: (int(j.priority), self.next_due(j.name) or now))
+        # Priority first, then the registration order (holdings before the watch
+        # sweep it feeds) - never "whichever was due first", which would let
+        # the watch sweep run on stale holdings.
+        order = list(self.jobs)
+        due.sort(key=lambda j: (int(j.priority), order.index(j.name)))
         return due
 
     def seconds_until_next(self, now: _dt.datetime | None = None) -> float:
