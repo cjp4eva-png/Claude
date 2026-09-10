@@ -32,6 +32,7 @@ from gw2api.settings import (
     load_settings,
 )
 
+from .account import AccountState
 from .archive import human_bytes
 from .graph import Graph, MarketData, ReferenceData, format_gold
 from .graph.loaders import LookupError_
@@ -429,7 +430,8 @@ def _graph(args: argparse.Namespace) -> tuple[Settings, Graph]:
                       secrets=[settings.api_key] if settings.api_key else [], filename=LOG_FILENAME)
     reference = ReferenceData.load(settings.reference.directory)
     market = MarketData.load(settings.storage.directory)
-    return settings, Graph(reference, market)
+    account = AccountState.load(settings.storage.directory)
+    return settings, Graph(reference, market, account)
 
 
 def _freshness_line(graph: Graph) -> str:
@@ -444,20 +446,30 @@ def _freshness_line(graph: Graph) -> str:
             return f"{minutes / 60:.1f} h ago"
         return f"{minutes / 1440:.1f} days ago"
 
-    return (f"market data: prices {fmt(ages['prices_minutes'])}, full depth {fmt(ages['listings_minutes'])}, "
+    line = (f"market data: prices {fmt(ages['prices_minutes'])}, full depth {fmt(ages['listings_minutes'])}, "
             f"fast-lane depth {fmt(ages['watch_minutes'])}"
             + (f", game build {ages['game_build']}" if ages.get("game_build") else ""))
+    if "account_minutes" in ages:
+        line += f"\n  account data: holdings {fmt(ages['holdings_minutes'])}, characters and wallet {fmt(ages['account_minutes'])}"
+    else:
+        line += "\n  account data: none recorded (the recorder's holdings job needs a key with account, inventories and characters)"
+    return line
 
 
 def _print_steps(steps, indent: int = 0) -> None:  # type: ignore[no-untyped-def]
     for step in steps:
         pad = "       " + "   " * indent
         total = format_gold(step.total)
-        each = f" ({format_gold(step.unit_price)} each)" if step.unit_price is not None and step.quantity > 1 else ""
+        each = f" ({format_gold(step.unit_price)} each)" if step.unit_price is not None and step.shortfall > 1 else ""
         flag = "" if step.confidence == "confirmed" else f"  [{step.confidence}]"
-        print(f"{pad}{step.kind:12} {step.quantity:>9,}  {step.name:<34} {total:>16}{each}{flag}")
+        if step.blocked:
+            flag += "  [BLOCKED]"
+        have = f" (have {step.have:,})" if step.have else ""
+        print(f"{pad}{step.kind:12} {step.quantity:>9,}  {step.name:<34} {total:>16}{each}{have}{flag}")
         if step.note:
             print(f"{pad}{'':12} {'':>9}  {step.note}")
+        if step.blocked:
+            print(f"{pad}{'':12} {'':>9}  blocked: {step.blocked}")
         if step.children:
             _print_steps(step.children, indent + 1)
 
@@ -478,6 +490,8 @@ def cmd_value(args: argparse.Namespace) -> int:
           + (f"  ({format_gold(result.per_unit)} each)" if result.per_unit is not None and result.quantity > 1 else "")
           + (f"  [{result.confidence}]" if result.confidence != "confirmed" else ""))
     print(f"       {result.recommendation}")
+    if result.owned_note:
+        print(f"       {result.owned_note}")
     print()
     _print_steps(result.steps)
     if result.book is not None:
@@ -501,13 +515,22 @@ def cmd_cost(args: argparse.Namespace) -> int:
     print(f"{item.name} (id {item.id}, {item.rarity} {item.type})  x {result.quantity:,}")
     print(f"  {_freshness_line(graph)}")
     print()
-    labels = {"tp_buy": "Buy on the trading post", "craft": "Craft it", "unknown": "No known route"}
-    mark = OK if result.confidence == "confirmed" else INFO
+    labels = {"tp_buy": "Buy on the trading post", "craft": "Craft it", "unknown": "No known route",
+              "owned": "You already have it"}
+    mark = OK if result.confidence == "confirmed" and not result.blocked else INFO
+    shortfall = result.quantity - result.have
     print(f"{mark} Cheapest known: {labels.get(result.method, result.method)} for {format_gold(result.total)}"
-          + (f"  ({format_gold(result.per_unit)} each)" if result.per_unit is not None and result.quantity > 1 else "")
-          + (f"  [{result.confidence}]" if result.confidence != "confirmed" else ""))
+          + (f"  ({format_gold(result.per_unit)} each)" if result.per_unit is not None and shortfall > 1 else "")
+          + (f"  [{result.confidence}]" if result.confidence != "confirmed" else "")
+          + ("  [BLOCKED]" if result.blocked else ""))
+    if result.have and shortfall:
+        print(f"       you already have {result.have:,} of the {result.quantity:,}; the cost is for the other {shortfall:,}")
     if result.craft_time_ms:
         print(f"       active crafting time about {result.craft_time_ms / 60000:.1f} minutes")
+    if result.gated_days:
+        print(f"       daily-limited crafts along the way: at least {result.gated_days} day(s)")
+    if result.blocked:
+        print(f"       blocked: {result.blocked}")
     print()
     _print_steps(result.steps)
     if result.alternatives:
@@ -519,6 +542,41 @@ def cmd_cost(args: argparse.Namespace) -> int:
     if result.confidence != "confirmed":
         print()
         print(f"{INFO} This route is marked [{result.confidence}] - it is not a recommendation until every step is known.")
+    return 0
+
+
+def cmd_account(args: argparse.Namespace) -> int:
+    settings = load_settings(args.config)
+    state = AccountState.load(settings.storage.directory)
+    reference_currencies: dict[int, str] = {}
+    currencies_file = Path(settings.reference.directory) / "api-currencies" / "currencies.jsonl"
+    if currencies_file.is_file():
+        reference_currencies = {int(r["id"]): str(r.get("name")) for r in read_rows(currencies_file) if r.get("id") is not None}
+    print("Account state (from the recorder's latest snapshots)")
+    if not state.loaded:
+        print(f"{INFO} Nothing recorded yet. The recorder's holdings job needs a key with the account, "
+              f"inventories, characters, unlocks, wallet and progression permissions.")
+        return 0
+    print(f"  holdings as of         {_when(state.holdings_at)}   ({len(state.holdings):,} distinct items)")
+    print(f"  characters as of       {_when(state.account_at)}   ({len(state.characters)} characters)")
+    print(f"  recipes unlocked       {len(state.known_recipes):,}")
+    if state.daily_done:
+        print(f"  dailies done today     {', '.join(sorted(state.daily_done))}")
+    print()
+    print("Crafting")
+    for character in sorted(state.characters, key=lambda c: c.name):
+        crafts = ", ".join(f"{d} {r}" + ("" if d in character.active else " (inactive)")
+                           for d, r in sorted(character.crafting.items(), key=lambda kv: -kv[1]) if r > 0)
+        print(f"  {character.name:<22} {character.profession:<13} lvl {character.level:>3}   {crafts or '-'}")
+    if state.wallet:
+        print()
+        print("Wallet")
+        for currency_id, amount in sorted(state.wallet.items(), key=lambda kv: -kv[1])[:12]:
+            name = reference_currencies.get(currency_id, f"currency {currency_id}")
+            shown = format_gold(amount) if currency_id == 1 else f"{amount:,}"
+            print(f"  {name:<28} {shown:>16}")
+    for problem in state.problems:
+        print(f"{INFO} {problem}")
     return 0
 
 
@@ -572,6 +630,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = market.add_parser("status", help="what it recorded, when it is next due, and disk growth")
     p.set_defaults(func=cmd_market_status)
 
+    p = sub.add_parser("account", help="characters, crafting levels, wallet and holdings as last recorded")
+    p.set_defaults(func=cmd_account)
     p = sub.add_parser("value", help="what a stack is worth if sold right now")
     p.add_argument("item", help="item id or exact name (in quotes)")
     p.add_argument("--qty", type=int, default=1, help="how many (default 1)")

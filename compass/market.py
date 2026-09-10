@@ -40,6 +40,7 @@ from gw2api.ratelimit import Priority
 from gw2api.settings import Settings
 from gw2api.storage import SweepState, StateStore, fingerprint, write_json_atomically
 
+from .account import fetch_account_rows, fetch_characters
 from .archive import SnapshotWriter, growth_report
 from .holdings import HOLDINGS_FEATURES, fetch_holdings, item_ids
 from .watchlist import Watchlist
@@ -120,7 +121,7 @@ class MarketRecorder:
         self.jobs: dict[str, Job] = {j.name: j for j in (
             Job("holdings", "holdings", None, "holdings",
                 market.holdings_interval_minutes, Priority.ACCOUNT_SYNC,
-                "what the account holds; feeds the watchlist"),
+                "what the account holds (feeds the watchlist), plus characters' crafting, known recipes, wallet"),
             Job("listings-watch", "listings-watch", "commerce/listings", "watch",
                 market.watchlist_interval_minutes, Priority.ACCOUNT_SYNC,
                 "order-book depth for the watchlist and everything held"),
@@ -262,8 +263,15 @@ class MarketRecorder:
             run.seconds = self.clock.monotonic() - started
             self.log.warning("holdings skipped %s", fields(reason=reason))
             return run
-        rows, problems = fetch_holdings(self.client, priority=job.priority)
-        run.problems = problems
+        # One characters request feeds both snapshots: holdings (items) and
+        # account (crafting levels, known recipes, wallet, dailies done).
+        try:
+            characters = fetch_characters(self.client, priority=job.priority)
+        except GW2Error as exc:
+            characters = None
+            run.problems.append(f"characters: {exc}")
+        rows, problems = fetch_holdings(self.client, priority=job.priority, characters=characters)
+        run.problems.extend(problems)
         writer = SnapshotWriter.start(self.archive_root, job.kind, run_id, self.clock.now(),
                                       compress=self.settings.market.compress)
         writer.write_header(self._header(job, run_id, ids=None))
@@ -271,6 +279,16 @@ class MarketRecorder:
         run.output = str(writer.finish({"records": len(rows), "problems": problems,
                                         "finished_at": self.clock.now().isoformat()}))
         run.records = len(rows)
+
+        account_rows, account_problems = fetch_account_rows(self.client, characters=characters, priority=job.priority)
+        run.problems.extend(account_problems)
+        account_writer = SnapshotWriter.start(self.archive_root, "account", run_id, self.clock.now(),
+                                              compress=self.settings.market.compress)
+        account_writer.write_header({**self._header(job, run_id, ids=None), "kind": "account"})
+        account_writer.write_rows(account_rows)
+        account_writer.finish({"records": len(account_rows), "problems": account_problems,
+                               "finished_at": self.clock.now().isoformat()})
+        run.records += len(account_rows)
         run.seconds = self.clock.monotonic() - started
         self._holdings_ids = item_ids(rows)
         self.schedule["_holdings"] = {"ids": sorted(self._holdings_ids), "at": self.clock.now().isoformat()}
@@ -505,13 +523,19 @@ class InstanceLock:
                 "scheduled task); a second copy would double the rate-limit usage, so this one is not starting"
             ) from None
         self._handle = handle
+        # The locked file itself cannot be read by anyone else while the lock is
+        # held (Windows byte-range locks are mandatory), so the pid goes in a
+        # sidecar that anything - a status command, a restart - can read.
         try:
-            handle.seek(0, 2)
-            handle.write(f"{platform.node()} pid={__import__('os').getpid()} {note}\n")
-            handle.flush()
+            self.path.with_suffix(".pid").write_text(
+                f"{platform.node()} pid={__import__('os').getpid()} {note}\n", encoding="utf-8")
         except OSError:
             pass
         return self
+
+    @property
+    def pid_path(self) -> Path:
+        return self.path.with_suffix(".pid")
 
     def release(self) -> None:
         if self._handle is None:

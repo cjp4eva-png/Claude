@@ -37,9 +37,14 @@ def _slot_rows(slots: Iterable[Any], location: str, **extra: Any) -> list[dict[s
     return rows
 
 
-def fetch_holdings(client: GW2Client, *, priority: Priority = Priority.ACCOUNT_SYNC) -> tuple[list[dict[str, Any]], list[str]]:
+def fetch_holdings(client: GW2Client, *, priority: Priority = Priority.ACCOUNT_SYNC,
+                   characters: Any = None) -> tuple[list[dict[str, Any]], list[str]]:
     """``(rows, problems)``.  Each area is fetched on its own so one failure
-    does not lose the others; every failure is named in ``problems``."""
+    does not lose the others; every failure is named in ``problems``.
+
+    ``characters`` may be a bulk result already fetched (the account snapshot
+    uses the same request), so the characters are asked for once per cycle.
+    """
     rows: list[dict[str, Any]] = []
     problems: list[str] = []
 
@@ -55,8 +60,11 @@ def fetch_holdings(client: GW2Client, *, priority: Priority = Priority.ACCOUNT_S
     area("shared inventory", "account/inventory", "shared")
 
     try:
-        names = [str(n) for n in client.get_index("characters", priority=priority, use_cache=False)]
-        result = client.get_ids("characters", names, priority=priority, id_field="name", use_cache=False)
+        if characters is None:
+            names = [str(n) for n in client.get_index("characters", priority=priority, use_cache=False)]
+            result = client.get_ids("characters", names, priority=priority, id_field="name", use_cache=False)
+        else:
+            result = characters
         for record in result.records:
             character = str(record.get("name") or record.id)
             for bag in record.get("bags") or ():

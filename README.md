@@ -802,10 +802,31 @@ zero; a recipe that needs a currency (karma, research notes) is **unknown**
 until currency valuation is built; a route marked unknown is never presented
 as the recommendation.
 
+### It knows your account
+
+The recorder's holdings job also records your characters' crafting levels,
+the recipes unlocked on the account, your wallet, and which daily-limited
+crafts are done today. `cost` uses all of it:
+
+- **What you already have comes first.** "Need 250, have 96 (materials 90,
+  bank 6), the other 154 cost X." One ledger for the whole plan, so the same
+  stack is never set against two needs.
+- **Every crafting step names who can do it** - "Babyrasta (Armorsmith 500)
+  can do it" - or says who is closest and how far off: "no character has
+  Weaponsmith 400; closest is Babyrasta (Weaponsmith 300, 100 short)".
+- **A recipe that must be learned** is checked against your unlocks.
+- **Currency ingredients** (research notes, karma) are covered from your
+  wallet where they can be; a shortfall says how many you have.
+- **Daily-limited crafts** say how many days the plan needs.
+
+A blocked step (nobody can craft it, recipe not unlocked) is never the
+recommendation while an unblocked route exists; it is shown underneath,
+marked `[BLOCKED]`, with the remedy. `python -m compass account` shows the
+recorded account state in one screen.
+
 Not yet included, deliberately: vendor purchase prices, Mystic Forge
-recipes, containers, and your own account's crafting levels and inventory.
-Those are the next steps; until then "buy on the trading post" may show for
-an item a vendor sells more cheaply.
+recipes and containers. Until then "buy on the trading post" may show for an
+item a vendor sells more cheaply.
 
 ---
 

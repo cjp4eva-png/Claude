@@ -34,6 +34,8 @@ FEATURE_SCOPES: Mapping[str, frozenset[str]] = {
     "delivery_box": frozenset({"account", "tradingpost"}),
     "unlocks": frozenset({"account", "unlocks"}),
     "skins_unlocked": frozenset({"account", "unlocks"}),
+    "account_recipes": frozenset({"account", "unlocks"}),
+    "daily_crafting": frozenset({"account", "progression"}),
     "achievements": frozenset({"account", "progression"}),
     "masteries": frozenset({"account", "progression"}),
     "guild_vault": frozenset({"account", "guilds"}),
@@ -54,6 +56,8 @@ FEATURE_LABELS: Mapping[str, str] = {
     "pvp_stats": "PvP statistics",
     "wvw_stats": "WvW statistics",
     "account_sync": "account sync",
+    "account_recipes": "recipes unlocked on the account",
+    "daily_crafting": "daily crafting progress",
 }
 
 

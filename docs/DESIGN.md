@@ -474,3 +474,37 @@ age of every snapshot used and the game build, and the commands print it.
 Not built here: constraints from account data (step 4), curated edges
 (step 5), time discounting and velocity (needs history), the full-graph
 opportunity scan (last).
+
+
+## Account state (`compass/account.py`; graph step 4)
+
+The recorder's holdings job makes one characters request and writes two
+snapshots from it: `holdings` (items, as before) and `account` (per
+character: level, profession, crafting disciplines and ratings,
+last_modified; plus `account/recipes`, `account/wallet`,
+`account/dailycrafting`, each area on its own so a missing scope names
+itself without losing the rest). `AccountState.load` reads the latest of
+each; the graph never calls the API.
+
+**One ledger per walk.** `Graph.cost` starts a `_Ledger` from the account's
+holdings and wallet. Every node takes what it can from the ledger before
+costing the shortfall; options (buy, each recipe) are evaluated on a
+snapshot of the ledger and only the chosen option's consumption is kept, so
+evaluating a rejected craft never uses up materials the direct need wanted.
+The memo is disabled when account data is present - a node's cost then
+depends on what earlier branches consumed.
+
+**Constraints never delete an edge.** A craft step with no capable character
+or an unlocked recipe carries `blocked` with the remedy (closest character
+and how far, or "learn it from its recipe sheet"). Selection prefers known
+and unblocked, then known but blocked, then unknown; a blocked route is
+chosen only when nothing else exists, and then labelled.
+
+**Time gates.** `/v2/dailycrafting` ids are slugs of item names
+(`charged_quartz_crystal`); `ReferenceData.daily_gated` matches by slug, the
+ledger counts runs per gated item, and `gated_days` is the largest - two
+different daily crafts can happen on the same day.
+
+Not here: material *reservations* across saved projects (step 7), and the
+`last_modified` gating of detailed character fetches (the bulk summary is a
+single request for 27 characters, so it is not worth it yet).

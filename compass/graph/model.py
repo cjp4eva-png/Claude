@@ -171,12 +171,23 @@ class Step:
     note: str = ""
     unit_price: float | None = None
     children: list["Step"] = field(default_factory=list)
+    #: Units already owned and set against this need (never counted twice).
+    have: int = 0
+    #: Why this step cannot be done as things stand, with the remedy - or None.
+    blocked: str | None = None
+    #: Who can do it, e.g. "Babyrasta (Armorsmith 500)".
+    crafter: str | None = None
+
+    @property
+    def shortfall(self) -> int:
+        return max(0, self.quantity - self.have)
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "kind": self.kind, "item_id": self.item_id, "name": self.name, "quantity": self.quantity,
-            "total": self.total, "unit_price": self.unit_price, "confidence": self.confidence,
-            "note": self.note, "children": [c.to_dict() for c in self.children],
+            "have": self.have, "total": self.total, "unit_price": self.unit_price, "confidence": self.confidence,
+            "note": self.note, "blocked": self.blocked, "crafter": self.crafter,
+            "children": [c.to_dict() for c in self.children],
         }
 
 

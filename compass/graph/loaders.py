@@ -34,8 +34,14 @@ class ReferenceData:
     recipes_by_id: dict[int, Recipe]
     currencies: dict[int, str]
     blacklist: set[int]
+    #: /v2/dailycrafting ids ("charged_quartz_crystal"): items limited to one craft per day.
+    daily_slugs: set[str] = field(default_factory=set)
     versions: dict[str, str] = field(default_factory=dict)
     _by_name: dict[str, list[int]] = field(default_factory=dict)
+
+    def daily_gated(self, item: Item) -> bool:
+        from ..account import slug
+        return slug(item.name) in self.daily_slugs
 
     @classmethod
     def load(cls, reference_dir: str | Path) -> "ReferenceData":
@@ -72,6 +78,11 @@ class ReferenceData:
                 if row.get("id") is not None:
                     currencies[int(row["id"])] = str(row.get("name") or row["id"])
 
+        daily_slugs: set[str] = set()
+        daily_file = root / "api-dailycrafting" / "dailycrafting.jsonl"
+        if daily_file.is_file():
+            daily_slugs = {str(row["id"]) for row in read_rows(daily_file) if row.get("id")}
+
         blacklist: set[int] = set()
         blacklist_file = root / "gw2efficiency-blacklist" / "commerce-blacklist.json"
         if blacklist_file.is_file():
@@ -94,7 +105,7 @@ class ReferenceData:
                 pass
 
         data = cls(items=items, recipes_by_output=recipes_by_output, recipes_by_id=recipes_by_id,
-                   currencies=currencies, blacklist=blacklist, versions=versions)
+                   currencies=currencies, blacklist=blacklist, daily_slugs=daily_slugs, versions=versions)
         for item in items.values():
             data._by_name.setdefault(item.name.lower(), []).append(item.id)
         return data

@@ -47,8 +47,12 @@ class MarketBase(unittest.TestCase):
         self.transport.handle("/v2/account/inventory", lambda c: Stub(body=[{"id": 5, "count": 1}, None]))
         self.transport.handle("/v2/characters?v=", lambda c: Stub(body=["Bearington"]))
         self.transport.handle("/v2/characters?ids=", lambda c: Stub(body=[{
-            "name": "Bearington", "profession": "Warrior", "race": "Norn",
+            "name": "Bearington", "profession": "Warrior", "race": "Norn", "level": 80,
+            "crafting": [{"discipline": "Armorsmith", "rating": 500, "active": True}],
             "bags": [{"id": 8932, "size": 20, "inventory": [{"id": 9, "count": 7}, None, {"id": 19721, "count": 5}]}]}]))
+        self.transport.handle("/v2/account/recipes", lambda c: Stub(body=[101, 102]))
+        self.transport.handle("/v2/account/wallet", lambda c: Stub(body=[{"id": 1, "value": 5000}, {"id": 61, "value": 340}]))
+        self.transport.handle("/v2/account/dailycrafting", lambda c: Stub(body=["charged_quartz_crystal"]))
         self.tradable_with_holdings = None
 
     def recorder(self, **overrides: Any) -> MarketRecorder:
@@ -170,8 +174,18 @@ class HoldingsAndWatchlistTests(MarketBase):
         recorder = self.recorder()
         run = recorder.run_job(recorder.jobs["holdings"])
         self.assertTrue(run.ok, run.error)
-        self.assertEqual(5, run.records)
+        self.assertEqual(5 + 4, run.records, "5 holding rows plus character, recipes, wallet and dailies rows")
+        self.assertEqual([], run.problems)
         self.assertEqual([2, 3, 5, 9], recorder.watch_ids(), "19721 and 99999 are not in the tradable index")
+        # The same cycle wrote the account snapshot the graph reads.
+        from compass.account import AccountState
+        state = AccountState.load(self.settings.storage.directory)
+        self.assertEqual(500, state.characters[0].rating("Armorsmith"))
+        self.assertEqual({101, 102}, state.known_recipes)
+        self.assertEqual(340, state.wallet[61])
+        self.assertEqual({"charged_quartz_crystal"}, state.daily_done)
+        self.assertEqual(255, state.owned(19721), "250 in materials + 5 in a bag")
+        self.assertEqual(1, len(self.transport.calls_to("/v2/characters?ids=")), "characters fetched once per cycle")
         run = recorder.run_job(recorder.jobs["listings-watch"])
         self.assertEqual(4, run.records)
         header, rows, _ = read_snapshot(self.snapshots("listings-watch")[0])
