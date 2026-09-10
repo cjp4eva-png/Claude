@@ -269,6 +269,40 @@ class ScheduleTests(MarketBase):
         self.assertIsNotNone(health["jobs"]["prices"]["next_due"])
 
 
+class InstanceLockTests(unittest.TestCase):
+    def test_a_second_recorder_is_refused_until_the_first_lets_go(self) -> None:
+        from compass.market import InstanceLock, RecorderAlreadyRunning
+        path = temp_root() / "state" / "market" / "recorder.lock"
+        first = InstanceLock(path).acquire(note="test")
+        with self.assertRaises(RecorderAlreadyRunning) as caught:
+            InstanceLock(path).acquire()
+        self.assertIn("already running", str(caught.exception))
+        first.release()
+        second = InstanceLock(path).acquire()
+        second.release()
+
+    def test_the_cli_exits_quietly_when_already_running(self) -> None:
+        import contextlib, io
+        from compass.cli import main
+        from compass.market import InstanceLock
+        root = temp_root()
+        config = root / "config.local.json"
+        config.write_text(json.dumps({
+            "features": [],
+            "storage": {"directory": str(root / "archive"), "gap_database": str(root / "archive" / "gaps.sqlite"),
+                        "state_directory": str(root / "state")},
+            "logging": {"directory": str(root / "logs"), "console": False},
+            "market": {"watchlist_file": str(root / "config" / "watchlist.json")},
+        }), encoding="utf-8")
+        held = InstanceLock(root / "state" / "market" / "recorder.lock").acquire()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = main(["--config", str(config), "market", "run", "--once"])
+        held.release()
+        self.assertEqual(0, code)
+        self.assertIn("already running", out.getvalue())
+
+
 class ArchiveTests(unittest.TestCase):
     def test_growth_report_excludes_today_from_the_average(self) -> None:
         root = temp_root()

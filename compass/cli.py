@@ -35,7 +35,7 @@ from gw2api.settings import (
 from .archive import human_bytes
 from .http import HttpClient
 from .manifest import parse_time
-from .market import MarketRecorder, read_health
+from .market import InstanceLock, MarketRecorder, RecorderAlreadyRunning, read_health
 from .pipeline import ReferenceStore, RefreshOutcome
 from .sources import all_sources
 from .sources.arenanet import read_rows
@@ -267,6 +267,12 @@ def _print_run(run) -> None:  # type: ignore[no-untyped-def]
 
 def cmd_market_run(args: argparse.Namespace) -> int:
     settings, recorder = _recorder(args)
+    try:
+        lock = InstanceLock(recorder.state_dir / "recorder.lock").acquire(note="once" if args.once else "run")
+    except RecorderAlreadyRunning as exc:
+        print(f"{INFO} {exc}.")
+        return 0
+    args._lock = lock          # held until the process exits
     ok, reason = recorder.holdings_available()
     if not ok and reason:
         print(f"{INFO} holdings: {reason}")

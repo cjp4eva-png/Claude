@@ -470,6 +470,66 @@ class MarketRecorder:
         return growth_report(self.archive_root, self.clock.now())
 
 
+class RecorderAlreadyRunning(GW2Error):
+    """A second recorder would double the rate-limit usage and duplicate snapshots."""
+
+
+class InstanceLock:
+    """One recorder per machine.
+
+    An exclusive OS lock on a small file; the OS releases it when the process
+    ends, however it ends, so a crash never leaves a stale lock behind.  (No
+    pid-liveness checks: on Windows ``os.kill(pid, 0)`` would *terminate* the
+    process, which is not a check.)
+    """
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self._handle = None
+
+    def acquire(self, *, note: str = "") -> "InstanceLock":
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        handle = self.path.open("a+", encoding="utf-8")
+        try:
+            try:
+                import msvcrt  # Windows
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            except ImportError:
+                import fcntl  # POSIX
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            handle.close()
+            raise RecorderAlreadyRunning(
+                "the market recorder is already running on this computer (another window, or the "
+                "scheduled task); a second copy would double the rate-limit usage, so this one is not starting"
+            ) from None
+        self._handle = handle
+        try:
+            handle.seek(0, 2)
+            handle.write(f"{platform.node()} pid={__import__('os').getpid()} {note}\n")
+            handle.flush()
+        except OSError:
+            pass
+        return self
+
+    def release(self) -> None:
+        if self._handle is None:
+            return
+        try:
+            try:
+                import msvcrt
+                self._handle.seek(0)
+                msvcrt.locking(self._handle.fileno(), msvcrt.LK_UNLCK, 1)
+            except ImportError:
+                import fcntl
+                fcntl.flock(self._handle.fileno(), fcntl.LOCK_UN)
+        except OSError:
+            pass
+        self._handle.close()
+        self._handle = None
+
+
 def read_health(settings: Settings) -> dict[str, Any] | None:
     path = Path(settings.storage.state_directory) / "market" / HEALTH_FILENAME
     if not path.is_file():
@@ -480,4 +540,5 @@ def read_health(settings: Settings) -> dict[str, Any] | None:
         return None
 
 
-__all__ = ["MarketRecorder", "Job", "JobRun", "read_health", "HEALTH_FILENAME", "SCHEDULE_FILENAME"]
+__all__ = ["MarketRecorder", "Job", "JobRun", "read_health", "InstanceLock", "RecorderAlreadyRunning",
+           "HEALTH_FILENAME", "SCHEDULE_FILENAME"]
