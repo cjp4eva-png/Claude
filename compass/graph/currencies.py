@@ -94,12 +94,19 @@ class CurrencyRate:
     def known(self) -> bool:
         return bool(self.rungs) and any(r.spent for r in self.rungs)
 
+    @property
+    def capacity(self) -> int:
+        """The most of the currency that can be spent today through priced routes."""
+        return max((r.spent for r in self.rungs), default=0)
+
     def value_of(self, amount: int) -> int | None:
-        """What the first ``amount`` units earn, read from the bottom of the ladder up."""
+        """What the first ``amount`` units earn, read from the bottom of the ladder up.
+        Beyond the most that can actually be spent today the marginal value is
+        unknown, not the average: None, never an extrapolation."""
         if amount <= 0:
             return 0
         rungs = [r for r in self.rungs if r.spent]
-        if not rungs:
+        if not rungs or amount > self.capacity:
             return None
         previous_amount, previous_value = 0, 0
         for rung in rungs:
@@ -108,10 +115,12 @@ class CurrencyRate:
                 marginal = (rung.value - previous_value) / span if span else 0.0
                 return int(round(previous_value + marginal * (amount - previous_amount)))
             previous_amount, previous_value = rung.spent, rung.value
-        last = rungs[-1]
-        before = rungs[-2] if len(rungs) > 1 else None
-        marginal = ((last.value - before.value) / (last.spent - before.spent)) if before and last.spent > before.spent else last.rate
-        return int(round(last.value + marginal * (amount - last.spent)))
+        return rungs[-1].value
+
+    def spend(self, amount: int) -> tuple[int, int | None]:
+        """``(units that can be spent today, what they earn)`` for a holding or a plan."""
+        covered = min(int(amount), self.capacity)
+        return covered, (self.value_of(covered) if covered > 0 else 0)
 
     def to_dict(self) -> dict[str, Any]:
         return {"currency_id": self.currency_id, "name": self.name, "source": self.source,
@@ -330,7 +339,11 @@ def _other_costs(graph: "Graph", cid: int, extra: Iterable[Mapping[str, Any]], p
             rate = known.get(int(cost["id"]))
             value = rate.value_of(amount) if rate is not None and rate.known else None
             if value is None:
-                waits.append(f"needs {amount:,} {graph.reference.currencies.get(int(cost['id']), cost['id'])} (unrated)")
+                name = graph.reference.currencies.get(int(cost["id"]), cost["id"])
+                if rate is not None and rate.known:
+                    waits.append(f"needs {amount:,} {name} (beyond the {rate.capacity:,} that can be spent today through priced routes)")
+                else:
+                    waits.append(f"needs {amount:,} {name} (unrated)")
                 continue
             total += value
             parts.append(f"{amount:,} {rate.name} ({format_gold(value)})")
@@ -521,7 +534,7 @@ def _offer_candidate(graph: "Graph", cid: int, route: Route, known: Mapping[int,
             total = None if result.total is None or others is None else result.total - others
             how = HOW.get(result.method, result.method)
             if result.method in ("forge", "craft", "open", "salvage", "redeem", "use") and result.steps:
-                how += f" ({result.steps[0].note.split(';')[0][:140]})"          # say into what, or how
+                how += f" ({result.steps[0].note.split(';')[0]})"          # say into what, or how: the whole clause
             memo[purchases] = (total, how, parts, result.total, result.method)
         return memo[purchases]
 
@@ -724,8 +737,16 @@ def derive(graph: "Graph", *, only: Iterable[int] | None = None, ladder: tuple[i
 
 def describe(rate: CurrencyRate, holding: int | None = None) -> list[str]:
     """Plain lines for one currency: the ladder with routes, or why there is none."""
-    lines = [f"{rate.name}" + (f"  (you hold {holding:,}" + (f", worth about {format_gold(rate.value_of(holding))} spent today" if rate.known and holding else "") + ")"
-                             if holding is not None else "")]
+    head = rate.name
+    if holding is not None:
+        head += f"  (you hold {holding:,}"
+        if rate.known and holding:
+            covered, value = rate.spend(holding)
+            head += f", worth about {format_gold(value)} spent today"
+            if covered < holding:
+                head += f"; only {covered:,} of the {holding:,} can be spent today through priced routes, the rest is unknown"
+        head += ")"
+    lines = [head]
     if rate.source == "override":
         lines.append(f"  manual override from settings: {rate.rungs[0].routes[0] if rate.rungs else ''}")
     if not rate.known:

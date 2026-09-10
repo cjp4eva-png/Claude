@@ -1055,10 +1055,14 @@ class Graph:
         if override is not None:
             return int(round(amount * override)), "manual override in settings"
         if self.currency_rates is not None:
-            value = self.currency_rates.value_of(currency_id, amount)
-            if value is not None:
+            rate = self.currency_rates.get(currency_id)
+            if rate is not None and rate.known:
+                value = rate.value_of(amount)
                 age = self.currency_rates.age_minutes()
-                return value, "derived rate" + (f", {age / 60:.1f} h old" if age is not None and age >= 90 else "")
+                if value is not None:
+                    return value, "derived rate" + (f", {age / 60:.1f} h old" if age is not None and age >= 90 else "")
+                return None, (f"only {rate.capacity:,} can be spent today through priced routes; "
+                              f"the value of {amount:,} is unknown, not extrapolated")
         return None, "no gold value on record"
 
     def preload_for_offers(self, offers: Iterable[VendorOffer]) -> None:
@@ -1941,6 +1945,9 @@ class Graph:
         covered = self._ledger.take_currency(currency_id, needed)
         held = self.account.wallet.get(currency_id, 0)
         if copper is None:
+            if "not extrapolated" in source:
+                return Step("currency", None, name, needed, None, "unknown",
+                            f"needs {needed:,} {name}; you have {held:,}; {source}", have=covered)
             return Step("currency", None, name, needed, None, "unknown",
                         f"needs {needed:,} {name}; you have {held:,}; no gold value on record for {name} "
                         f"- run 'python -m compass currencies' (or set graph.currency_values)", have=covered)

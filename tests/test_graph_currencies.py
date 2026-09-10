@@ -33,8 +33,13 @@ class LadderTests(unittest.TestCase):
         self.assertEqual(2000, rate.value_of(1000))
         self.assertEqual(6500, rate.value_of(5500), "between rungs: the rung's marginal rate")
         self.assertEqual(31000, rate.value_of(50000))
-        self.assertEqual(31000 + 5000, rate.value_of(60000), "beyond the last spent amount: the last marginal rate continues")
+        self.assertIsNone(rate.value_of(60000), "beyond what can be spent today the value is unknown, never extrapolated")
+        self.assertEqual(50000, rate.capacity)
+        self.assertEqual((50000, 31000), rate.spend(60000))
+        self.assertEqual((500, 1000), rate.spend(500))
         self.assertIsNone(CurrencyRate(3, "Laurel", "unknown").value_of(10))
+        line = describe(rate, 60000)[0]
+        self.assertIn("worth about 3g 10s 00c spent today; only 50,000 of the 60,000 can be spent today through priced routes, the rest is unknown", line)
 
     def test_rates_round_trip_through_the_file(self) -> None:
         root = temp_root()
