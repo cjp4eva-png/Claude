@@ -177,7 +177,7 @@ class PersonalCostTests(unittest.TestCase):
         self.assertEqual(0, result.opportunity, "buying uses up nothing of yours")
         self.assertEqual(4 * net_after_fees(300), result.owned_opportunity, "the 4 you already have, valued as if sold")
         self.assertEqual(6 * 400, result.economic, "the true cost of the shortfall route")
-        self.assertIn("you have 4 (materials 4); uses up 4 worth about", result.steps[0].note)
+        self.assertIn("you have 4 (materials 4); uses up 4 of yours, worth about", result.steps[0].note)
         self.assertIn("obtaining the other 6", result.steps[0].note)
 
     def test_unsellable_owned_materials_are_worded_honestly(self) -> None:
@@ -193,7 +193,7 @@ class PersonalCostTests(unittest.TestCase):
         self.assertEqual("owned", result.method)
         self.assertEqual(0, result.total)
         self.assertEqual(10 * net_after_fees(300), result.owned_opportunity)
-        self.assertIn("costs nothing in gold, uses up 10 worth about", result.steps[0].note)
+        self.assertIn("costs nothing in gold, uses up 10 of yours, worth about", result.steps[0].note)
 
     def test_the_recommendation_ranks_on_opportunity_cost(self) -> None:                   # change 3
         # Ingot: the 20-quartz recipe costs no gold when you own 20 quartz, but those quartz would

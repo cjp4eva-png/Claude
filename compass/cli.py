@@ -465,8 +465,11 @@ def _print_steps(steps, indent: int = 0) -> None:  # type: ignore[no-untyped-def
         if step.blocked:
             flag += "  [BLOCKED]"
         have = f" (have {step.have:,})" if step.have else ""
-        opp = f" +{format_gold(step.opportunity)} of yours" if step.opportunity else ""
+        opp = f" +{format_gold(step.opportunity)} of yours used up" if step.opportunity else ""
         print(f"{pad}{step.kind:12} {step.quantity:>9,}  {step.name:<34} {total:>16}{each}{have}{opp}{flag}")
+        if step.owned_opportunity and indent == 0:
+            print(f"{pad}{'':12} {'':>9}  the {step.have:,} already owned: worth about "
+                  f"{format_gold(step.owned_opportunity)} if sold instead")
         if step.note:
             print(f"{pad}{'':12} {'':>9}  {step.note}")
         if step.blocked:
@@ -478,12 +481,14 @@ def _print_steps(steps, indent: int = 0) -> None:  # type: ignore[no-untyped-def
 def cmd_value(args: argparse.Namespace) -> int:
     _, graph = _graph(args)
     try:
-        item = graph.reference.find(args.item)
+        item, chosen = graph.find(args.item)
     except LookupError_ as exc:
         print(f"{BAD} {exc}")
         return 1
     result = graph.value(item, args.qty)
     print(f"{item.name} (id {item.id}, {item.rarity} {item.type})  x {result.quantity:,}")
+    if chosen:
+        print(f"  {chosen}")
     print(f"  {_freshness_line(graph)}")
     print()
     mark = OK if result.confidence == "confirmed" else INFO
@@ -508,12 +513,14 @@ def cmd_value(args: argparse.Namespace) -> int:
 def cmd_cost(args: argparse.Namespace) -> int:
     _, graph = _graph(args)
     try:
-        item = graph.reference.find(args.item)
+        item, chosen = graph.find(args.item)
     except LookupError_ as exc:
         print(f"{BAD} {exc}")
         return 1
     result = graph.cost(item, args.qty)
     print(f"{item.name} (id {item.id}, {item.rarity} {item.type})  x {result.quantity:,}")
+    if chosen:
+        print(f"  {chosen}")
     print(f"  {_freshness_line(graph)}")
     print()
     labels = {"tp_buy": "Buy on the trading post", "craft": "Craft it", "unknown": "No known route",

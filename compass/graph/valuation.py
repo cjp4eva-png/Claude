@@ -303,10 +303,10 @@ class Graph:
             return 0, ""
         result = self.value(item, quantity)
         if result.total is None:
-            return None, f"uses up {quantity:,} whose sale value is unknown"
+            return None, f"uses up {quantity:,} of yours, sale value unknown"
         if not result.tradable and not result.vendor_total:
-            return 0, f"uses up {quantity:,} (cannot be sold, so nothing is given up)"
-        return result.total, f"uses up {quantity:,} worth about {self._money(result.total)} if sold"
+            return 0, f"uses up {quantity:,} of yours (cannot be sold, so nothing is given up)"
+        return result.total, f"uses up {quantity:,} of yours, worth about {self._money(result.total)} if sold"
 
     def _cost(self, item: Item, need: int, *, depth: int, stack: frozenset[int]) -> CostResult:
         key = (item.id, need)
@@ -322,9 +322,10 @@ class Graph:
 
         if shortfall == 0:
             note = f"{owned_note}; costs nothing in gold, {phrase}"
-            step = Step("owned", item.id, item.name, need, 0, "confirmed", note, have=have, opportunity=opportunity)
+            step = Step("owned", item.id, item.name, need, 0, "confirmed", note, have=have,
+                        opportunity=0, owned_opportunity=opportunity)
             return CostResult(item, need, 0, "confirmed", "owned", [step], have=have,
-                              opportunity=opportunity, owned_opportunity=opportunity, owned_unsellable=unsellable,
+                              opportunity=0, owned_opportunity=opportunity, owned_unsellable=unsellable,
                               opportunity_unknown=opportunity_unknown)
 
         options: list[tuple[Step, int]] = []      # (step, craft_time_ms)
@@ -346,9 +347,12 @@ class Graph:
         elif depth >= self.max_depth:
             notes.append(f"recipe tree deeper than {self.max_depth} steps; not followed")
         else:
-            for recipe in self.reference.recipes_by_output.get(item.id, ()):
+            for group in self._recipe_groups(item.id):
                 self._ledger.restore(before)
-                step, time_ms = self._craft_step(item, shortfall, recipe, depth=depth, stack=stack | {item.id})
+                step, time_ms = self._craft_step(item, shortfall, group[0], depth=depth, stack=stack | {item.id},
+                                                 disciplines=_merged_disciplines(group),
+                                                 recipe_ids=[r.id for r in group],
+                                                 learned_from_item=all("LearnedFromItem" in r.flags for r in group))
                 options.append((step, time_ms))
                 states.append(self._ledger.snapshot())
         self._ledger.restore(before)
@@ -371,15 +375,13 @@ class Graph:
         self._ledger.restore(states[best_index])
         best.quantity = need
         best.have = have
-        route_opportunity = best.opportunity
         if have:
-            best.note = f"{owned_note}; {phrase} of yours; obtaining the other {shortfall:,}: {best.note}"
-            # A parent step sees the whole node: what the route uses up plus the owned units themselves.
-            best.opportunity = (best.opportunity or 0) + (opportunity or 0)
+            best.note = f"{owned_note}; {phrase}; obtaining the other {shortfall:,}: {best.note}"
+            best.owned_opportunity = opportunity
         alternatives = [o[0] for i, o in enumerate(options) if i != best_index]
         result = CostResult(item, need, best.total, best.confidence, best.kind, [best],
                             alternatives=alternatives, craft_time_ms=time_ms, have=have,
-                            opportunity=route_opportunity, owned_opportunity=opportunity if have else None,
+                            opportunity=best.opportunity, owned_opportunity=opportunity if have else None,
                             owned_unsellable=unsellable, opportunity_unknown=opportunity_unknown, notes=notes)
         if self.account is None:
             self._cost_memo[key] = result
@@ -419,20 +421,30 @@ class Graph:
                     f"bought up the sell listings, lowest {self._money(book.best_sell)} each",
                     unit_price=spent / bought, opportunity=0)
 
-    def _crafter(self, recipe: Recipe) -> tuple[str | None, str | None]:
+    def _recipe_groups(self, item_id: int) -> list[list[Recipe]]:
+        """Recipes for an item, grouped when they are the same route with different disciplines."""
+        groups: dict[tuple[Any, ...], list[Recipe]] = {}
+        for recipe in self.reference.recipes_by_output.get(item_id, ()):
+            key = (tuple(sorted((i.kind, i.id, i.count) for i in recipe.ingredients)),
+                   recipe.output_count, recipe.min_rating, recipe.type)
+            groups.setdefault(key, []).append(recipe)
+        return list(groups.values())
+
+    def _crafter(self, recipe: Recipe, disciplines: tuple[str, ...] | None = None) -> tuple[str | None, str | None]:
         """``(who, blocked)``: active first, then inactive with a swap note, then the closest."""
-        if self.account is None or not recipe.disciplines:
+        disciplines = disciplines or recipe.disciplines
+        if self.account is None or not disciplines:
             return None, None
-        requirement = f"{'/'.join(recipe.disciplines)} {recipe.min_rating}"
+        requirement = f"{'/'.join(disciplines)} {recipe.min_rating}"
         if not self.account.area_observed("characters"):
             return None, None
-        able = self.account.crafters(recipe.disciplines, recipe.min_rating)
+        able = self.account.crafters(disciplines, recipe.min_rating)
         if able:
             character, discipline, rating, active = able[0]
             if active:
                 return f"{character.name} ({discipline} {rating})", None
             return (f"{character.name} ({discipline} {rating}, not active - swap it in at a crafting station)", None)
-        closest = self.account.closest_crafter(recipe.disciplines)
+        closest = self.account.closest_crafter(disciplines)
         if closest is None:
             return None, f"no character has {requirement}"
         character, discipline, rating = closest
@@ -440,7 +452,11 @@ class Graph:
                       f"({discipline} {rating}, {recipe.min_rating - rating} short)")
 
     def _craft_step(self, item: Item, quantity: int, recipe: Recipe, *, depth: int,
-                    stack: frozenset[int]) -> tuple[Step, int]:
+                    stack: frozenset[int], disciplines: tuple[str, ...] | None = None,
+                    recipe_ids: list[int] | None = None, learned_from_item: bool | None = None) -> tuple[Step, int]:
+        disciplines = disciplines or recipe.disciplines
+        recipe_ids = recipe_ids or [recipe.id]
+        learned_from_item = ("LearnedFromItem" in recipe.flags) if learned_from_item is None else learned_from_item
         runs = math.ceil(quantity / recipe.output_count)
         children: list[Step] = []
         total = 0
@@ -449,20 +465,20 @@ class Graph:
         time_ms = recipe.time_ms * runs
         blocked: list[str] = []
         extra: list[str] = []
-        requirement = f"{'/'.join(recipe.disciplines) or 'any discipline'} {recipe.min_rating}"
+        requirement = f"{'/'.join(disciplines) or 'any discipline'} {recipe.min_rating}"
 
-        crafter, crafter_block = self._crafter(recipe)
+        crafter, crafter_block = self._crafter(recipe, disciplines)
         if crafter_block:
             blocked.append(crafter_block)
-        elif self.account is not None and recipe.disciplines and not self.account.area_observed("characters"):
+        elif self.account is not None and disciplines and not self.account.area_observed("characters"):
             extra.append(self.account.not_recorded("characters", "characters") + ", cannot say who can craft it")
 
-        if "LearnedFromItem" in recipe.flags:
+        if learned_from_item:
             if self.account is None:
                 extra.append("recipe must be learned first")
             elif not self.account.area_observed("recipes"):
                 extra.append(self.account.not_recorded("recipes", "unlocked recipes") + ", cannot say whether it is learned")
-            elif recipe.id not in self.account.known_recipes:
+            elif not any(r in self.account.known_recipes for r in recipe_ids):
                 blocked.append("the recipe is not unlocked on this account - it must be learned from its recipe sheet first")
             else:
                 extra.append("recipe must be learned (it is)")
@@ -481,8 +497,8 @@ class Graph:
                                  first.note if first else "", children=list(first.children) if first else [],
                                  have=sub.have, blocked=first.blocked if first else None,
                                  crafter=first.crafter if first else None,
-                                 # the whole node as the parent sees it: route plus owned units
-                                 opportunity=first.opportunity if first else None)
+                                 # to the parent, both are materials its route uses up
+                                 opportunity=(sub.opportunity or 0) + (sub.owned_opportunity or 0))
                     child.unit_price = sub.per_unit
                     time_ms += sub.craft_time_ms
             elif ingredient.kind == "Currency":
@@ -542,6 +558,11 @@ class Graph:
 
     # ---------------------------------------------------------------- misc --
 
+    def find(self, text: str) -> tuple[Item, str | None]:
+        """An id, or a name.  When a name matches several items, prefer the one that has a
+        recipe or a trading-post listing, then the crafting material; say which was chosen."""
+        return self.reference.find_preferring(text, tradable=self.market.tradable)
+
     @staticmethod
     def _money(copper: int | float | None) -> str:
         from .model import format_gold
@@ -554,6 +575,15 @@ class Graph:
         if self.account is not None:
             out.update(self.account.ages(now))
         return out
+
+
+def _merged_disciplines(group: list[Recipe]) -> tuple[str, ...]:
+    seen: list[str] = []
+    for recipe in group:
+        for discipline in recipe.disciplines:
+            if discipline not in seen:
+                seen.append(discipline)
+    return tuple(seen)
 
 
 __all__ = ["Graph", "ValueResult", "CostResult", "net_after_fees", "LISTING_FEE", "EXCHANGE_FEE"]

@@ -117,6 +117,33 @@ class ReferenceData:
             data._by_name.setdefault(item.name.lower(), []).append(item.id)
         return data
 
+    def find_preferring(self, text: str, *, tradable: set[int] | None = None) -> tuple[Item, str | None]:
+        """Like :meth:`find`, but breaks a name tie in favour of the item that has a recipe
+        or a trading-post listing, then the crafting material.  Returns the choice and a
+        note naming it and the items passed over; refuses only when no tiebreak applies."""
+        text = text.strip()
+        if text.isdigit():
+            return self.find(text), None
+        ids = self._by_name.get(text.lower(), [])
+        if len(ids) <= 1:
+            return self.find(text), None
+        candidates = [self.items[i] for i in ids]
+        for label, keep in (
+            ("has a recipe or is on the trading post",
+             lambda it: it.id in self.recipes_by_output or (tradable is not None and it.id in tradable)),
+            ("is the crafting material", lambda it: it.type == "CraftingMaterial"),
+        ):
+            kept = [it for it in candidates if keep(it)]
+            if len(kept) == 1:
+                chosen = kept[0]
+                others = "; ".join(f"{it.rarity} {it.type} id {it.id}" for it in candidates if it is not chosen)
+                return chosen, (f"'{text}' matches {len(candidates)} items; using the one that {label}: "
+                                f"{chosen.name} (id {chosen.id}, {chosen.rarity} {chosen.type}). Also: {others}. "
+                                f"Give the id to pick another.")
+            if len(kept) > 1:
+                candidates = kept
+        return self.find(text), None     # still ambiguous: find() raises with the candidates
+
     def find(self, text: str) -> Item:
         """An id, or an exact name (case-insensitive).  Ambiguity is an error that lists the candidates."""
         text = text.strip()
