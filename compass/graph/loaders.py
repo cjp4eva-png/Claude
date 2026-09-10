@@ -1,0 +1,253 @@
+"""Loading the graph's inputs from what is already on disk.
+
+Reference data (items, recipes, currencies, the commerce blacklist) comes
+from the reference store; market data (best prices and order books) comes
+from the recorder's latest snapshots.  Nothing here touches the network:
+scope spec §5.1, everything local by default.
+"""
+
+from __future__ import annotations
+
+import datetime as _dt
+import json
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Iterable, Mapping
+
+from ..archive import iter_snapshot
+from ..manifest import Manifest, parse_time
+from ..sources.arenanet import payload_of, read_rows
+from .model import Book, Item, Recipe, Tier
+
+_ROW_ID = re.compile(r'^\{"id":\s*(\d+)\b')
+
+
+class LookupError_(LookupError):
+    """An item name that did not resolve, with what to do about it."""
+
+
+@dataclass
+class ReferenceData:
+    items: dict[int, Item]
+    recipes_by_output: dict[int, list[Recipe]]
+    recipes_by_id: dict[int, Recipe]
+    currencies: dict[int, str]
+    blacklist: set[int]
+    versions: dict[str, str] = field(default_factory=dict)
+    _by_name: dict[str, list[int]] = field(default_factory=dict)
+
+    @classmethod
+    def load(cls, reference_dir: str | Path) -> "ReferenceData":
+        root = Path(reference_dir)
+        items_file = root / "api-items" / "items.jsonl"
+        if not items_file.is_file():
+            raise FileNotFoundError(
+                f"item data is not loaded ({items_file} is missing) - run 'python -m compass refresh api-items'"
+            )
+        items: dict[int, Item] = {}
+        for row in read_rows(items_file):
+            try:
+                item = Item.from_payload(row)
+            except (KeyError, TypeError, ValueError):
+                continue
+            items[item.id] = item
+
+        recipes_by_output: dict[int, list[Recipe]] = {}
+        recipes_by_id: dict[int, Recipe] = {}
+        recipes_file = root / "api-recipes" / "recipes.jsonl"
+        if recipes_file.is_file():
+            for row in read_rows(recipes_file):
+                try:
+                    recipe = Recipe.from_payload(row)
+                except (KeyError, TypeError, ValueError):
+                    continue
+                recipes_by_id[recipe.id] = recipe
+                recipes_by_output.setdefault(recipe.output_item_id, []).append(recipe)
+
+        currencies: dict[int, str] = {}
+        currencies_file = root / "api-currencies" / "currencies.jsonl"
+        if currencies_file.is_file():
+            for row in read_rows(currencies_file):
+                if row.get("id") is not None:
+                    currencies[int(row["id"])] = str(row.get("name") or row["id"])
+
+        blacklist: set[int] = set()
+        blacklist_file = root / "gw2efficiency-blacklist" / "commerce-blacklist.json"
+        if blacklist_file.is_file():
+            try:
+                document = json.loads(blacklist_file.read_text(encoding="utf-8"))
+                blacklist = {int(i["id"]) for i in document.get("items", []) if "id" in i}
+            except (OSError, ValueError, TypeError):
+                blacklist = set()
+
+        versions: dict[str, str] = {}
+        manifest_path = root / "manifest.json"
+        if manifest_path.is_file():
+            try:
+                manifest = Manifest.load(manifest_path)
+                for name in ("api-items", "api-recipes", "api-currencies", "gw2efficiency-blacklist"):
+                    entry = manifest.get(name)
+                    if entry is not None:
+                        versions[name] = f"{entry.upstream_version or '?'} (loaded {str(entry.fetched_at or '')[:10]})"
+            except Exception:  # noqa: BLE001 - versions are a courtesy
+                pass
+
+        data = cls(items=items, recipes_by_output=recipes_by_output, recipes_by_id=recipes_by_id,
+                   currencies=currencies, blacklist=blacklist, versions=versions)
+        for item in items.values():
+            data._by_name.setdefault(item.name.lower(), []).append(item.id)
+        return data
+
+    def find(self, text: str) -> Item:
+        """An id, or an exact name (case-insensitive).  Ambiguity is an error that lists the candidates."""
+        text = text.strip()
+        if text.isdigit():
+            item = self.items.get(int(text))
+            if item is None:
+                raise LookupError_(f"there is no item with id {text}")
+            return item
+        ids = self._by_name.get(text.lower(), [])
+        if not ids:
+            close = [i for name, ids_ in self._by_name.items() if text.lower() in name for i in ids_][:8]
+            hint = ""
+            if close:
+                hint = " Did you mean: " + "; ".join(f"{self.items[i].name} (id {i})" for i in close) + "?"
+            raise LookupError_(f"no item is called '{text}'. Names must match exactly.{hint}")
+        if len(ids) > 1:
+            listing = "; ".join(f"{self.items[i].name} (id {i}, {self.items[i].rarity} {self.items[i].type})" for i in ids[:8])
+            raise LookupError_(f"'{text}' matches {len(ids)} items: {listing}. Use the id instead.")
+        return self.items[ids[0]]
+
+
+@dataclass
+class Price:
+    item_id: int
+    buy_price: int | None
+    buy_quantity: int
+    sell_price: int | None
+    sell_quantity: int
+    observed_at: str
+
+
+def _latest_complete(kind_dir: Path) -> Path | None:
+    if not kind_dir.is_dir():
+        return None
+    candidates = sorted(p for p in kind_dir.rglob("*.jsonl*") if p.is_file() and not p.name.endswith(".part")
+                        and not p.name.endswith(".tmp"))
+    return candidates[-1] if candidates else None
+
+
+@dataclass
+class MarketData:
+    """The recorder's latest view of the market, loaded lazily where it is big."""
+
+    archive_dir: Path
+    prices: dict[int, Price] = field(default_factory=dict)
+    price_missing: set[int] = field(default_factory=set)
+    tradable: set[int] = field(default_factory=set)
+    prices_at: str | None = None
+    prices_file: Path | None = None
+    game_build: int | None = None
+    _books: dict[int, Book] = field(default_factory=dict)
+    _book_missing: set[int] = field(default_factory=set)
+    _book_loaded_for: set[int] = field(default_factory=set)
+    listings_at: str | None = None
+    watch_at: str | None = None
+
+    @classmethod
+    def load(cls, archive_dir: str | Path) -> "MarketData":
+        root = Path(archive_dir) / "market"
+        data = cls(archive_dir=root)
+        latest = _latest_complete(root / "prices")
+        if latest is None:
+            return data
+        header, rows, trailer = iter_snapshot(latest)
+        for row in rows:
+            try:
+                item_id = int(row["id"])
+            except (KeyError, TypeError, ValueError):
+                continue
+            buys, sells = row.get("buys") or {}, row.get("sells") or {}
+            data.prices[item_id] = Price(
+                item_id=item_id,
+                buy_price=int(buys["unit_price"]) if buys.get("quantity") else None,
+                buy_quantity=int(buys.get("quantity") or 0),
+                sell_price=int(sells["unit_price"]) if sells.get("quantity") else None,
+                sell_quantity=int(sells.get("quantity") or 0),
+                observed_at=str(row.get("observed_at") or ""),
+            )
+        data.price_missing = {int(i) for i in trailer.get("missing_ids", []) if str(i).isdigit()}
+        data.tradable = set(data.prices) | data.price_missing
+        data.prices_at = header.get("started_at")
+        data.game_build = header.get("game_build")
+        data.prices_file = latest
+        return data
+
+    @property
+    def has_prices(self) -> bool:
+        return bool(self.prices) or bool(self.price_missing)
+
+    def ensure_books(self, ids: Iterable[int]) -> None:
+        """Load order books for ``ids`` from the latest full and watch-lane sweeps.
+
+        The watch lane is fresher; where an item is in both, the newer
+        observation wins.  Scanning is a line filter, so asking for a hundred
+        items costs one pass over the file, not a hundred.
+        """
+        wanted = {int(i) for i in ids} - self._book_loaded_for
+        if not wanted:
+            return
+        for kind in ("listings", "listings-watch"):
+            latest = _latest_complete(self.archive_dir / kind)
+            if latest is None:
+                continue
+            header, rows, trailer = iter_snapshot(latest)
+            stamp = header.get("started_at")
+            if kind == "listings":
+                self.listings_at = stamp
+            else:
+                self.watch_at = stamp
+            for row in rows:
+                try:
+                    item_id = int(row["id"])
+                except (KeyError, TypeError, ValueError):
+                    continue
+                if item_id not in wanted:
+                    continue
+                book = Book(
+                    item_id=item_id,
+                    buys=tuple(sorted((Tier(int(t["unit_price"]), int(t["quantity"])) for t in row.get("buys") or ()),
+                                      key=lambda t: -t.unit_price)),
+                    sells=tuple(sorted((Tier(int(t["unit_price"]), int(t["quantity"])) for t in row.get("sells") or ()),
+                                       key=lambda t: t.unit_price)),
+                    observed_at=str(row.get("observed_at") or ""),
+                    snapshot=kind,
+                )
+                current = self._books.get(item_id)
+                if current is None or (parse_time(book.observed_at) or _dt.datetime.min.replace(tzinfo=_dt.timezone.utc)) \
+                        >= (parse_time(current.observed_at) or _dt.datetime.min.replace(tzinfo=_dt.timezone.utc)):
+                    self._books[item_id] = book
+                    self._book_missing.discard(item_id)
+            for raw in trailer.get("missing_ids", []):
+                if str(raw).isdigit() and int(raw) in wanted and int(raw) not in self._books:
+                    self._book_missing.add(int(raw))
+        self._book_loaded_for |= wanted
+
+    def book(self, item_id: int) -> Book | None:
+        self.ensure_books([item_id])
+        return self._books.get(int(item_id))
+
+    def book_missing(self, item_id: int) -> bool:
+        """True when the last sweep asked for this item's depth and did not get it."""
+        return int(item_id) in self._book_missing
+
+    def ages(self, now: _dt.datetime) -> dict[str, float | None]:
+        def age(stamp: str | None) -> float | None:
+            parsed = parse_time(stamp)
+            return (now - parsed).total_seconds() / 60.0 if parsed else None
+        return {"prices_minutes": age(self.prices_at), "listings_minutes": age(self.listings_at),
+                "watch_minutes": age(self.watch_at)}
+
+
+__all__ = ["ReferenceData", "MarketData", "Price", "LookupError_"]

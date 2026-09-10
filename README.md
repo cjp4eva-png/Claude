@@ -26,6 +26,7 @@ libraries.
 - [Keeping your API key private](#keeping-your-api-key-private)
 - [GW2 Compass reference data](#gw2-compass-reference-data)
 - [GW2 Compass market recorder](#gw2-compass-market-recorder)
+- [GW2 Compass: what is it worth, what does it cost](#gw2-compass-what-is-it-worth-what-does-it-cost)
 
 ---
 
@@ -770,6 +771,41 @@ API (overlays, browser extensions, a second copy of this program).
 
 **A sweep says "interrupted"** — the recorder was stopped mid-sweep. It
 continues automatically on the next run; nothing is lost.
+
+---
+
+## GW2 Compass: what is it worth, what does it cost
+
+Two questions, answered from the data already on this PC (no network):
+
+```
+python -m compass value "Glob of Ectoplasm" --qty 250
+python -m compass cost  "Deldrimor Steel Ingot"
+```
+
+**`value`** is what a stack is worth *if you sold it right now*: it walks
+down the buy orders in the latest recorded order book, takes the 15%
+trading-post fee off every unit, and sends whatever the buy orders cannot
+absorb to a vendor. That is the honest number - for a large stack it can be
+far below "best buy price times quantity", and the output says exactly
+where the buy orders ran out. It also shows what *listing* at the current
+lowest sell price would net, clearly marked as not guaranteed and slower.
+
+**`cost`** is the cheapest known way to obtain something: buying up the sell
+listings versus crafting it, recursively through the recipe tree, with the
+active crafting time. Every ingredient shows how it would be obtained, and
+the more expensive routes are listed underneath as "instead".
+
+Both print the age of the market data they used. Both mark anything that is
+not fully known: an item the last sweep failed to fetch is **unknown**, not
+zero; a recipe that needs a currency (karma, research notes) is **unknown**
+until currency valuation is built; a route marked unknown is never presented
+as the recommendation.
+
+Not yet included, deliberately: vendor purchase prices, Mystic Forge
+recipes, containers, and your own account's crafting levels and inventory.
+Those are the next steps; until then "buy on the trading post" may show for
+an item a vendor sells more cheaply.
 
 ---
 

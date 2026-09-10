@@ -33,6 +33,8 @@ from gw2api.settings import (
 )
 
 from .archive import human_bytes
+from .graph import Graph, MarketData, ReferenceData, format_gold
+from .graph.loaders import LookupError_
 from .http import HttpClient
 from .manifest import parse_time
 from .market import InstanceLock, MarketRecorder, RecorderAlreadyRunning, read_health
@@ -418,6 +420,109 @@ def cmd_watch_remove(args: argparse.Namespace) -> int:
 
 
 # --------------------------------------------------------------------------- #
+# Value and cost (the conversion graph)                                       #
+# --------------------------------------------------------------------------- #
+
+def _graph(args: argparse.Namespace) -> tuple[Settings, Graph]:
+    settings = load_settings(args.config)
+    configure_logging(replace(settings.logging, console=False),
+                      secrets=[settings.api_key] if settings.api_key else [], filename=LOG_FILENAME)
+    reference = ReferenceData.load(settings.reference.directory)
+    market = MarketData.load(settings.storage.directory)
+    return settings, Graph(reference, market)
+
+
+def _freshness_line(graph: Graph) -> str:
+    ages = graph.freshness()
+
+    def fmt(minutes):  # type: ignore[no-untyped-def]
+        if minutes is None:
+            return "none recorded"
+        if minutes < 90:
+            return f"{minutes:.0f} min ago"
+        if minutes < 48 * 60:
+            return f"{minutes / 60:.1f} h ago"
+        return f"{minutes / 1440:.1f} days ago"
+
+    return (f"market data: prices {fmt(ages['prices_minutes'])}, full depth {fmt(ages['listings_minutes'])}, "
+            f"fast-lane depth {fmt(ages['watch_minutes'])}"
+            + (f", game build {ages['game_build']}" if ages.get("game_build") else ""))
+
+
+def _print_steps(steps, indent: int = 0) -> None:  # type: ignore[no-untyped-def]
+    for step in steps:
+        pad = "       " + "   " * indent
+        total = format_gold(step.total)
+        each = f" ({format_gold(step.unit_price)} each)" if step.unit_price is not None and step.quantity > 1 else ""
+        flag = "" if step.confidence == "confirmed" else f"  [{step.confidence}]"
+        print(f"{pad}{step.kind:12} {step.quantity:>9,}  {step.name:<34} {total:>16}{each}{flag}")
+        if step.note:
+            print(f"{pad}{'':12} {'':>9}  {step.note}")
+        if step.children:
+            _print_steps(step.children, indent + 1)
+
+
+def cmd_value(args: argparse.Namespace) -> int:
+    _, graph = _graph(args)
+    try:
+        item = graph.reference.find(args.item)
+    except LookupError_ as exc:
+        print(f"{BAD} {exc}")
+        return 1
+    result = graph.value(item, args.qty)
+    print(f"{item.name} (id {item.id}, {item.rarity} {item.type})  x {result.quantity:,}")
+    print(f"  {_freshness_line(graph)}")
+    print()
+    mark = OK if result.confidence == "confirmed" else INFO
+    print(f"{mark} Realisable now: {format_gold(result.total)}"
+          + (f"  ({format_gold(result.per_unit)} each)" if result.per_unit is not None and result.quantity > 1 else "")
+          + (f"  [{result.confidence}]" if result.confidence != "confirmed" else ""))
+    print(f"       {result.recommendation}")
+    print()
+    _print_steps(result.steps)
+    if result.book is not None:
+        print()
+        print(f"       order book: best buy {format_gold(result.book.best_buy)} ({result.book.demand:,} wanted), "
+              f"lowest sell {format_gold(result.book.best_sell)} ({result.book.supply:,} listed); "
+              f"depth from the {'fast lane' if result.book.snapshot == 'listings-watch' else 'hourly full sweep'}")
+    for note in result.notes:
+        print(f"       note: {note}")
+    return 0
+
+
+def cmd_cost(args: argparse.Namespace) -> int:
+    _, graph = _graph(args)
+    try:
+        item = graph.reference.find(args.item)
+    except LookupError_ as exc:
+        print(f"{BAD} {exc}")
+        return 1
+    result = graph.cost(item, args.qty)
+    print(f"{item.name} (id {item.id}, {item.rarity} {item.type})  x {result.quantity:,}")
+    print(f"  {_freshness_line(graph)}")
+    print()
+    labels = {"tp_buy": "Buy on the trading post", "craft": "Craft it", "unknown": "No known route"}
+    mark = OK if result.confidence == "confirmed" else INFO
+    print(f"{mark} Cheapest known: {labels.get(result.method, result.method)} for {format_gold(result.total)}"
+          + (f"  ({format_gold(result.per_unit)} each)" if result.per_unit is not None and result.quantity > 1 else "")
+          + (f"  [{result.confidence}]" if result.confidence != "confirmed" else ""))
+    if result.craft_time_ms:
+        print(f"       active crafting time about {result.craft_time_ms / 60000:.1f} minutes")
+    print()
+    _print_steps(result.steps)
+    if result.alternatives:
+        print()
+        print("       instead:")
+        _print_steps(result.alternatives, indent=1)
+    for note in result.notes:
+        print(f"       note: {note}")
+    if result.confidence != "confirmed":
+        print()
+        print(f"{INFO} This route is marked [{result.confidence}] - it is not a recommendation until every step is known.")
+    return 0
+
+
+# --------------------------------------------------------------------------- #
 # Wiring                                                                      #
 # --------------------------------------------------------------------------- #
 
@@ -466,6 +571,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_market_run)
     p = market.add_parser("status", help="what it recorded, when it is next due, and disk growth")
     p.set_defaults(func=cmd_market_status)
+
+    p = sub.add_parser("value", help="what a stack is worth if sold right now")
+    p.add_argument("item", help="item id or exact name (in quotes)")
+    p.add_argument("--qty", type=int, default=1, help="how many (default 1)")
+    p.set_defaults(func=cmd_value)
+    p = sub.add_parser("cost", help="the cheapest known way to obtain an item: buy or craft")
+    p.add_argument("item", help="item id or exact name (in quotes)")
+    p.add_argument("--qty", type=int, default=1, help="how many (default 1)")
+    p.set_defaults(func=cmd_cost)
 
     watch = sub.add_parser("watch", help="the manual watchlist (holdings are watched automatically)").add_subparsers(dest="watch_command")
     p = watch.add_parser("list", help="show the manual watchlist")

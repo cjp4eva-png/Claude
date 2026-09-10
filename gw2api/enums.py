@@ -88,6 +88,17 @@ KNOWN_ENUMS: Mapping[str, frozenset[str]] = {
     # recipes carrying currency ingredients are absent from the index.
     "IngredientType": frozenset({"Item", "Currency", "GuildUpgrade"}),
     "RecipeFlag": frozenset({"AutoLearned", "LearnedFromItem"}),
+    # /v2/recipes "type": what the recipe makes, not the discipline that makes it.
+    "RecipeType": frozenset({
+        "Axe", "Dagger", "Focus", "Greatsword", "Hammer", "Harpoon", "LongBow", "Mace", "Pistol",
+        "Rifle", "Scepter", "Shield", "ShortBow", "Speargun", "Staff", "Sword", "Torch", "Trident",
+        "Warhorn", "Boots", "Coat", "Gloves", "Helm", "Leggings", "Shoulders", "Amulet", "Earring",
+        "Ring", "Backpack", "Bag", "Bulk", "Component", "Consumable", "Dessert", "Dye", "Feast",
+        "Food", "IngredientCooking", "Inscription", "Insignia", "Meal", "Potion", "Refinement",
+        "RefinementEctoplasm", "RefinementObsidian", "Seasoning", "Snack", "Soup", "UpgradeComponent",
+        "GuildConsumable", "GuildDecoration", "GuildConsumableWvw", "LegendaryComponent",
+        "Relic", "Jadetech", "Gizmo", "Trinket",
+    }),
     "EquipmentSlot": frozenset({
         "HelmAquatic", "Backpack", "Coat", "Boots", "Gloves", "Helm", "Leggings",
         "Shoulders", "Accessory1", "Accessory2", "Ring1", "Ring2", "Amulet",
@@ -151,7 +162,7 @@ class EnumRegistry:
 FIELD_ENUMS: Mapping[str, Mapping[str, str]] = {
     "items": {"type": "ItemType", "rarity": "Rarity", "flags": "ItemFlag",
               "game_types": "GameType", "restrictions": "Restriction"},
-    "recipes": {"type": "CraftingDiscipline", "flags": "RecipeFlag",
+    "recipes": {"type": "RecipeType", "flags": "RecipeFlag",
                 "disciplines": "CraftingDiscipline"},
     "characters": {"profession": "Profession", "race": "Race"},
     "professions": {"id": "Profession"},

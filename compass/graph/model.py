@@ -1,0 +1,186 @@
+"""Node and edge shapes for the conversion graph, plus money formatting.
+
+Everything is in copper, as the API reports it: 1 gold = 100 silver =
+10,000 copper.  Formatting happens at the edge of the program, never inside
+the arithmetic.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Mapping, Sequence
+
+GOLD = 10_000
+SILVER = 100
+
+#: Ordered from most to least trustworthy.  A path is as good as its worst edge.
+CONFIDENCE_ORDER: tuple[str, ...] = ("confirmed", "curated", "estimated", "unknown")
+
+#: Flags from /v2/items that mean "cannot be listed on the trading post".
+BOUND_FLAGS: frozenset[str] = frozenset({"AccountBound", "SoulbindOnAcquire", "MonsterOnly"})
+
+
+def worst(*levels: str) -> str:
+    """The lowest confidence among ``levels`` - what a path inherits."""
+    ranked = [CONFIDENCE_ORDER.index(l) if l in CONFIDENCE_ORDER else len(CONFIDENCE_ORDER) for l in levels]
+    return CONFIDENCE_ORDER[min(max(ranked), len(CONFIDENCE_ORDER) - 1)] if ranked else "unknown"
+
+
+def format_gold(copper: float | int | None) -> str:
+    """``1234567`` -> ``123g 45s 67c``; ``None`` -> ``unknown``."""
+    if copper is None:
+        return "unknown"
+    value = int(round(copper))
+    sign = "-" if value < 0 else ""
+    value = abs(value)
+    gold, rest = divmod(value, GOLD)
+    silver, copper_part = divmod(rest, SILVER)
+    parts = []
+    if gold:
+        parts.append(f"{gold:,}g")
+    if silver or gold:
+        parts.append(f"{silver:02d}s" if gold else f"{silver}s")
+    parts.append(f"{copper_part:02d}c" if (gold or silver) else f"{copper_part}c")
+    return sign + " ".join(parts)
+
+
+@dataclass(frozen=True)
+class Item:
+    id: int
+    name: str
+    type: str
+    rarity: str
+    level: int
+    vendor_value: int
+    flags: frozenset[str]
+
+    @property
+    def bound(self) -> bool:
+        return bool(self.flags & BOUND_FLAGS)
+
+    @property
+    def no_sell(self) -> bool:
+        return "NoSell" in self.flags
+
+    @classmethod
+    def from_payload(cls, row: Mapping[str, Any]) -> "Item":
+        return cls(
+            id=int(row["id"]),
+            name=str(row.get("name") or f"item {row['id']}"),
+            type=str(row.get("type") or "unknown"),
+            rarity=str(row.get("rarity") or "unknown"),
+            level=int(row.get("level") or 0),
+            vendor_value=int(row.get("vendor_value") or 0),
+            flags=frozenset(str(f) for f in (row.get("flags") or ())),
+        )
+
+
+@dataclass(frozen=True)
+class Ingredient:
+    kind: str        # Item | Currency | GuildUpgrade
+    id: int
+    count: int
+
+
+@dataclass(frozen=True)
+class Recipe:
+    id: int
+    output_item_id: int
+    output_count: int
+    ingredients: tuple[Ingredient, ...]
+    disciplines: tuple[str, ...]
+    min_rating: int
+    time_ms: int
+    flags: tuple[str, ...]
+    type: str
+
+    @classmethod
+    def from_payload(cls, row: Mapping[str, Any]) -> "Recipe":
+        # The client buckets enum values it does not know as "unknown" and keeps
+        # the raw string beside them; prefer the raw string for display.
+        recipe_type = str(row.get("type") or "unknown")
+        if recipe_type == "unknown":
+            for unknown in row.get("unknown_enums") or ():
+                if isinstance(unknown, Mapping) and unknown.get("field") == "type" and unknown.get("raw"):
+                    recipe_type = str(unknown["raw"])
+                    break
+        ingredients = []
+        for raw in row.get("ingredients") or ():
+            if "type" in raw:                       # 2022 schema
+                ingredients.append(Ingredient(str(raw["type"]), int(raw["id"]), int(raw.get("count") or 0)))
+            elif "item_id" in raw:                  # older schema, items only
+                ingredients.append(Ingredient("Item", int(raw["item_id"]), int(raw.get("count") or 0)))
+        return cls(
+            id=int(row["id"]),
+            output_item_id=int(row["output_item_id"]),
+            output_count=max(1, int(row.get("output_item_count") or 1)),
+            ingredients=tuple(ingredients),
+            disciplines=tuple(str(d) for d in (row.get("disciplines") or ())),
+            min_rating=int(row.get("min_rating") or 0),
+            time_ms=int(row.get("time_to_craft_ms") or 0),
+            flags=tuple(str(f) for f in (row.get("flags") or ())),
+            type=recipe_type,
+        )
+
+
+@dataclass(frozen=True)
+class Tier:
+    """One rung of an order book: ``quantity`` units at ``unit_price``."""
+
+    unit_price: int
+    quantity: int
+
+
+@dataclass(frozen=True)
+class Book:
+    """An item's order book as recorded: buys highest-first, sells lowest-first."""
+
+    item_id: int
+    buys: tuple[Tier, ...]
+    sells: tuple[Tier, ...]
+    observed_at: str
+    snapshot: str            # which sweep it came from (full or watch lane)
+
+    @property
+    def best_buy(self) -> int | None:
+        return self.buys[0].unit_price if self.buys else None
+
+    @property
+    def best_sell(self) -> int | None:
+        return self.sells[0].unit_price if self.sells else None
+
+    @property
+    def demand(self) -> int:
+        return sum(t.quantity for t in self.buys)
+
+    @property
+    def supply(self) -> int:
+        return sum(t.quantity for t in self.sells)
+
+
+@dataclass
+class Step:
+    """One leg of a route, in the words the screen shows."""
+
+    kind: str                 # tp_sell | vendor_sell | unsellable | tp_buy | craft | currency | unknown
+    item_id: int | None
+    name: str
+    quantity: int
+    total: int | None         # copper; None when unknown
+    confidence: str
+    note: str = ""
+    unit_price: float | None = None
+    children: list["Step"] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "kind": self.kind, "item_id": self.item_id, "name": self.name, "quantity": self.quantity,
+            "total": self.total, "unit_price": self.unit_price, "confidence": self.confidence,
+            "note": self.note, "children": [c.to_dict() for c in self.children],
+        }
+
+
+__all__ = [
+    "GOLD", "SILVER", "CONFIDENCE_ORDER", "BOUND_FLAGS", "worst", "format_gold",
+    "Item", "Ingredient", "Recipe", "Tier", "Book", "Step",
+]

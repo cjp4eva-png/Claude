@@ -437,3 +437,40 @@ in it.
 Not addressed: coordinating the per-IP rate limit across machines (scope
 spec open decision #8). One recorder runs, on the dedicated PC; the
 `machine` field in every header keeps merges honest later.
+
+
+## Conversion graph, confirmed edges (`compass/graph/`)
+
+Build-order step 3; document 01 steps 1-3. Nodes are items (from the
+reference store's `api-items`), currencies and gold. Edges built so far:
+`craft` from `api-recipes` (both the 2022 ingredient schema and the older
+item-only one), `tp_buy` / `tp_sell` from the recorder's latest order-book
+snapshots, `vendor_sell` from `vendor_value`. Tradability is corrected
+against the gw2efficiency blacklist and the item's binding flags.
+
+**Loaders.** `ReferenceData.load` reads items (1.5 s for 74k), recipes,
+currencies and the blacklist; `find()` resolves an id or an exact name and
+lists candidates on ambiguity. `MarketData.load` reads the latest complete
+`prices` snapshot in full (small) and loads order books lazily: one line
+filter over the latest full `listings` file and the latest `listings-watch`
+file for the ids a query touches, the newer observation winning per item.
+The trailer's `missing_ids` become "depth unknown" for that item - a gap,
+not a zero.
+
+**Valuation.** `net_after_fees` applies the 5% listing and 10% exchange fee
+(each at least 1c) once, at the edge. `value(item, qty)` walks the buy
+tiers, then vendors the remainder (or reports it unsellable); the marginal
+unit at volume realises the vendor price, which is the quartz answer
+without any special case. A list-price estimate is computed separately and
+never summed in. `cost(item, qty)` compares walking up the sell tiers
+against every recipe for the item, recursing with a depth bound, a cycle
+guard and a `(item, qty)` memo; a currency ingredient other than Coin, a
+book that runs out, or a missing depth makes the route `unknown`, and an
+unknown route is chosen only when no known one exists - and then labelled.
+
+**Confidence** is the minimum along the route. `freshness()` reports the
+age of every snapshot used and the game build, and the commands print it.
+
+Not built here: constraints from account data (step 4), curated edges
+(step 5), time discounting and velocity (needs history), the full-graph
+opportunity scan (last).
