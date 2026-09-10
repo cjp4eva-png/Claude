@@ -68,14 +68,14 @@ DEFAULT_LOCAL_FILES_DIR = "N:/GW2 Compass"
 #: asserts that ``compass.sources`` registers exactly these names.
 KNOWN_REFERENCE_SOURCES: tuple[str, ...] = (
     "mysticcrafting", "estreya", "wardrobe", "wiki-drop-rates", "wiki-salvage-rates",
-    "blacklion-odds", "gemstore", "gw2efficiency-blacklist",
+    "blacklion-odds", "gemstore", "gw2efficiency-blacklist", "gw2app-psna",
 )
 #: The sources above that are downloaded from websites; ``reference.web_sources``
 #: says which of them to load.  Everything else in the list is copied from the
 #: hand-obtained files folder.
 WEB_REFERENCE_SOURCES: tuple[str, ...] = (
     "estreya", "wardrobe", "wiki-drop-rates", "wiki-salvage-rates",
-    "blacklion-odds", "gemstore", "gw2efficiency-blacklist",
+    "blacklion-odds", "gemstore", "gw2efficiency-blacklist", "gw2app-psna",
 )
 DEFAULT_USER_AGENT = "GW2Compass/0.1 (+https://github.com/cjp4eva-png/Claude)"
 DEFAULT_WIKI_API_URL = "https://wiki.guildwars2.com/api.php"
@@ -344,13 +344,13 @@ OPTIONS: tuple[Option, ...] = (
            "the copies already loaded keep serving and the manifest marks them stale."),
     Option("reference.cadence_days", SOURCE_NUMBER_MAP,
            {"mysticcrafting": 30, "estreya": 7, "wardrobe": 30, "wiki-drop-rates": 30,
-            "wiki-salvage-rates": 30, "blacklion-odds": 7, "gemstore": 1,
+            "wiki-salvage-rates": 30, "blacklion-odds": 7, "gemstore": 1, "gw2app-psna": 7,
             "gw2efficiency-blacklist": 0},
            "How many days between automatic refreshes of each data source. 0 means "
            "a source is only refreshed when you run 'refresh --force'."),
     Option("reference.auto_adopt", SOURCE_YESNO_MAP,
            {"mysticcrafting": False, "estreya": True, "wardrobe": True, "wiki-drop-rates": True,
-            "wiki-salvage-rates": True, "blacklion-odds": False, "gemstore": True,
+            "wiki-salvage-rates": True, "blacklion-odds": False, "gemstore": True, "gw2app-psna": True,
             "gw2efficiency-blacklist": False},
            "Whether a changed dataset is put into use automatically. When false, the "
            "new copy is held aside as 'needs review' and nothing changes until you run "
@@ -358,6 +358,11 @@ OPTIONS: tuple[Option, ...] = (
     Option("reference.web_sources", TEXT_LIST, list(WEB_REFERENCE_SOURCES),
            "Which datasets to download from websites and the wiki. Remove one to skip "
            "it; every name that can go here is already in this list."),
+    Option("market.currency_reprice", YESNO, True,
+           "After every prices sweep, re-price the saved currency routes (what karma and the other "
+           "wallet currencies are worth) against the prices just recorded, and redo the route search "
+           "when the reference data changed. Turn off to keep the recorder to recording only; "
+           "'python -m compass currencies' still works by hand."),
     Option("graph.currency_values", CURRENCY_NUMBER_MAP, {},
            "Manual gold values for wallet currencies, in copper per unit, by currency name "
            "(for example {\"Karma\": 0.02}). Overrides the rate the program derives from the "
@@ -367,7 +372,8 @@ OPTIONS: tuple[Option, ...] = (
            {"estreya": "https://files.estreya.de/blish-hud/event-table/v1/events.json",
             "wardrobe": "https://immortius.xyz/wardrobe-unlock-analyser/data/content.json",
             "blacklion-odds": "https://help.guildwars2.com/hc/en-us/articles/26106005230611-Disclosure-of-Odds",
-            "gw2efficiency-blacklist": "https://registry.npmjs.org/@gw2efficiency/game-data/latest"},
+            "gw2efficiency-blacklist": "https://registry.npmjs.org/@gw2efficiency/game-data/latest",
+            "gw2app-psna": "https://gw2.app/api/v1/daily-psna?lang=en"},
            "Where each downloaded dataset comes from. Change one only if the site moves. "
            "Set one to an empty string to stop downloading it; a copy in the hand-obtained "
            "files folder is then used instead, if there is one."),
@@ -715,6 +721,7 @@ class MarketSettings:
     record_holdings: bool = True
     compress: bool = True
     watchlist_file: str = DEFAULT_WATCHLIST_FILE
+    currency_reprice: bool = True
 
 
 @dataclass(frozen=True)
@@ -892,6 +899,7 @@ def settings_from_values(
             record_holdings=bool(values["market.record_holdings"]),
             compress=bool(values["market.compress"]),
             watchlist_file=expand_path(str(values["market.watchlist_file"]), env),
+            currency_reprice=bool(values["market.currency_reprice"]),
         ),
         graph=GraphSettings(currency_values=dict(values["graph.currency_values"])),
         api_key=api_key,

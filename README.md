@@ -369,10 +369,10 @@ which line to look at and why.
 |---|---|---|
 | `directory` | `%UserProfile%/GW2Compass/reference` | Folder holding the local copy of every reference dataset (vendors, Mystic Forge recipes, unlock pools, event schedules) plus the manifest that records which version of each is loaded and when. Replaceable: if it were deleted, a refresh rebuilds it. |
 | `local_files_directory` | `N:/GW2 Compass` | Folder holding the files you obtained by hand - the Mystic Crafting database, the wardrobe unlock file and the event schedule. A refresh copies them from here. If the folder is unreachable (the NAS is off), the copies already loaded keep serving and the manifest marks them stale. |
-| `cadence_days` | `{"mysticcrafting": 30, "estreya": 7, "wardrobe": 30, "wiki-drop-rates": 30, "wiki-salvage-rates": 30, "blacklion-odds": 7, "gemstore": 1, "gw2efficiency-blacklist": 0}` | How many days between automatic refreshes of each data source. 0 means a source is only refreshed when you run 'refresh --force'. |
-| `auto_adopt` | `{"mysticcrafting": false, "estreya": true, "wardrobe": true, "wiki-drop-rates": true, "wiki-salvage-rates": true, "blacklion-odds": false, "gemstore": true, "gw2efficiency-blacklist": false}` | Whether a changed dataset is put into use automatically. When false, the new copy is held aside as 'needs review' and nothing changes until you run 'adopt'. Keep it false for anything whose change would alter valuations. |
-| `web_sources` | `["estreya", "wardrobe", "wiki-drop-rates", "wiki-salvage-rates", "blacklion-odds", "gemstore", "gw2efficiency-blacklist"]` | Which datasets to download from websites and the wiki. Remove one to skip it; every name that can go here is already in this list. |
-| `urls` | `{"estreya": "https://files.estreya.de/blish-hud/event-table/v1/events.json", "wardrobe": "https://immortius.xyz/wardrobe-unlock-analyser/data/content.json", "blacklion-odds": "https://help.guildwars2.com/hc/en-us/articles/26106005230611-Disclosure-of-Odds", "gw2efficiency-blacklist": "https://registry.npmjs.org/@gw2efficiency/game-data/latest"}` | Where each downloaded dataset comes from. Change one only if the site moves. Set one to an empty string to stop downloading it; a copy in the hand-obtained files folder is then used instead, if there is one. |
+| `cadence_days` | `{"mysticcrafting": 30, "estreya": 7, "wardrobe": 30, "wiki-drop-rates": 30, "wiki-salvage-rates": 30, "blacklion-odds": 7, "gemstore": 1, "gw2app-psna": 7, "gw2efficiency-blacklist": 0}` | How many days between automatic refreshes of each data source. 0 means a source is only refreshed when you run 'refresh --force'. |
+| `auto_adopt` | `{"mysticcrafting": false, "estreya": true, "wardrobe": true, "wiki-drop-rates": true, "wiki-salvage-rates": true, "blacklion-odds": false, "gemstore": true, "gw2app-psna": true, "gw2efficiency-blacklist": false}` | Whether a changed dataset is put into use automatically. When false, the new copy is held aside as 'needs review' and nothing changes until you run 'adopt'. Keep it false for anything whose change would alter valuations. |
+| `web_sources` | `["estreya", "wardrobe", "wiki-drop-rates", "wiki-salvage-rates", "blacklion-odds", "gemstore", "gw2efficiency-blacklist", "gw2app-psna"]` | Which datasets to download from websites and the wiki. Remove one to skip it; every name that can go here is already in this list. |
+| `urls` | `{"estreya": "https://files.estreya.de/blish-hud/event-table/v1/events.json", "wardrobe": "https://immortius.xyz/wardrobe-unlock-analyser/data/content.json", "blacklion-odds": "https://help.guildwars2.com/hc/en-us/articles/26106005230611-Disclosure-of-Odds", "gw2efficiency-blacklist": "https://registry.npmjs.org/@gw2efficiency/game-data/latest", "gw2app-psna": "https://gw2.app/api/v1/daily-psna?lang=en"}` | Where each downloaded dataset comes from. Change one only if the site moves. Set one to an empty string to stop downloading it; a copy in the hand-obtained files folder is then used instead, if there is one. |
 | `wiki_api_url` | `https://wiki.guildwars2.com/api.php` | The Guild Wars 2 wiki's API address, used for drop rates, salvage rates and the gem store listing. There is no reason to change this. |
 | `throttle_seconds` | `1` | The minimum gap between two requests to the same website. One second is polite for the wiki; lowering it gains nothing and risks being blocked. |
 | `http_timeout_seconds` | `60` | How long to wait for a website to answer one request before giving up on that attempt. Downloads are retried a few times before failing. |
@@ -384,6 +384,7 @@ which line to look at and why.
 
 | Setting | Default | What it does |
 |---|---|---|
+| `currency_reprice` | `true` | After every prices sweep, re-price the saved currency routes (what karma and the other wallet currencies are worth) against the prices just recorded, and redo the route search when the reference data changed. Turn off to keep the recorder to recording only; 'python -m compass currencies' still works by hand. |
 | `prices_interval_minutes` | `5` | How often to snapshot the best buy and sell price of every tradable item (about 27,000 items, 135 requests). Five minutes is comfortable within the rate limit; going below two starts to crowd out the other jobs. |
 | `listings_interval_minutes` | `60` | How often to snapshot the full order book (every buy and sell tier) of every tradable item. Heavier per item than prices, and the biggest use of disk. Hourly was chosen so a year fits comfortably on the NAS; check 'python -m compass market status' after a week and adjust. |
 | `watchlist_interval_minutes` | `5` | How often to snapshot the full order book for the fast lane: the watchlist plus everything the account currently holds. These go first whenever the rate-limit budget is contested. |
@@ -1028,6 +1029,39 @@ redeemed, used, crafted, forged). The result is a **ladder**, not one number:
   gold.
 - **Override per currency** in settings (`graph.currency_values`, copper per
   unit). Nothing is pre-filled.
+- **Spent today.** Each rung is what that amount is worth spent today: a
+  route limited per day or per account counts once, so a million karma does
+  not pretend the same daily offer can be bought forty times.
+- **Routes are kept apart from prices.** The search for routes runs when you
+  run `currencies` (and again on its own when the reference data changes);
+  the recorder re-prices the kept routes after every prices sweep, so the
+  saved ladders follow the market. `cost` and `value` read the saved file
+  and show its age. `market.currency_reprice` turns the recorder's part off.
+
+### The Pact Supply Network Agents
+
+The vendor database carries no cap and no rotation for the six agents, so
+the program adds what is known:
+
+- **One item per agent per day** (a curated rule on every Pact Supply offer).
+- **Where they stand today and on the coming days**, from gw2.app's
+  seven-day schedule (fetched weekly, kept like the event schedule; they
+  move at 08:00 UTC), each with its waypoint: "Lady Derwena at Altar Brook
+  Trading Post [&BIMAAAA=] (Queensdale)".
+- **What they sell** is drawn daily from the recipe pool gw2.app lists (by
+  rarity, from the item data), one per agent; no source exists for today's
+  draw, so nothing is pulled daily and the six purchases are valued at their
+  expected best - the better of the fixed offers and the day's draws.
+
+### Forge and craft routes for account-bound items
+
+When an account-bound item is valued through the recipes that consume it,
+the candidates are chosen by a cheap estimate of the result (output at its
+price, other ingredients at theirs), and the best few are then run through
+the full model. An ingredient gets only what is left after every other
+ingredient is paid at its own price, never less than nothing. The dead-end
+log tells "no road to gold exists" apart from "a road exists but loses money
+at today's prices", and the second is re-checked on every run.
 
 ---
 

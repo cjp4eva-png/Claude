@@ -1,6 +1,15 @@
 """What a wallet currency is worth in gold, derived from the graph (scope spec
-§5.5): every vendor offer paid in it, valued through the full model - sold,
-opened, salvaged, redeemed, used, forged - quantity- and cap-aware.
+§5.5): every vendor offer paid in it and every recipe that consumes it, valued
+through the full model - sold, opened, salvaged, redeemed, used, crafted,
+forged - quantity- and cap-aware.
+
+**Routes and prices are kept apart.**  :func:`find_routes` searches once: it
+walks the offers and recipes in passes until stable and keeps, per currency,
+the routes that can be priced (the *route file*, stamped with the reference
+data it was found from).  :func:`price_routes` re-prices the kept routes
+against the market - the recorder does this after every prices sweep, so the
+saved ladders follow the market at the recorder's pace; the search is redone
+only when the reference data changes (a build change or an adopted refresh).
 
 **Passes until stable, all in one run.**  Gold is known; gems come from the
 exchange ladder the recorder keeps.  An offer *resolves* a currency when
@@ -9,15 +18,22 @@ price, or a currency already rated.  Offers whose other parts are still
 unrated wait; the passes repeat until one adds nothing.  A mixed offer is
 never split between two unrated currencies by guesswork.  What remains
 unresolved is listed by name with the offers that would have resolved it and
-what each is waiting on - the dead-end log.
+what each is waiting on - the dead-end log - and "a road exists but loses
+money at today's prices" is told apart from "no road to gold at all".
 
 **A ladder, not a number.**  For 1,000 / 10,000 / 100,000 / 1,000,000 units
-the derivation spends that much of the currency across the best-yielding
-offers, best first, each valued at the quantity actually bought (walking the
-book) and limited by the offer's caps, and records the route that produced
-each rung.  When a plan spends N of a currency its cost is what the first N
-would have earned, read from the bottom of the ladder up
-(:meth:`CurrencyRates.value_of`).
+the pricing spends that much of the currency where the *next* purchase earns
+most, each purchase valued at the quantity actually bought (walking the book)
+and limited by the offer's caps, and records the route that produced each
+rung.  A rung is what that amount is worth **spent today**: a route limited
+per day counts once.  When a plan spends N of a currency its cost is what the
+first N would have earned, read from the bottom of the ladder up
+(:meth:`CurrencyRate.value_of`).
+
+**The Pact Supply Network Agents** (curated rules): one item per agent per
+day; the recipe each agent sells is drawn from its rarity pool daily and no
+source records today's draw, so the six purchases are valued at their
+expected best - the better of the fixed offers and the day's draws.
 
 **Unknown, never zero.**  A currency with no priced route has no rate; the
 settings override (``graph.currency_values``) is per currency and nothing is
@@ -28,7 +44,6 @@ from __future__ import annotations
 
 import datetime as _dt
 import json
-import math
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -43,16 +58,23 @@ if TYPE_CHECKING:  # pragma: no cover
 COIN_ID = 1
 GEM_ID = 4
 LADDER = (1_000, 10_000, 100_000, 1_000_000)
-TOP_OFFERS = 30                 # best-yielding offers kept per currency for the ladder
+TOP_OFFERS = 30                 # best-yielding routes priced per rung
+KEPT_ROUTES = 60                # routes kept per currency by the search
 MAX_PASSES = 12
+HOW = {"tp_sell": "sold on the trading post", "vendor_sell": "vendored", "open": "opened", "salvage": "salvaged",
+       "redeem": "redeemed", "use": "used", "forge": "forged", "craft": "crafted"}
 
+
+# ----------------------------------------------------------------------------- #
+# Rates (the priced ladders)                                                     #
+# ----------------------------------------------------------------------------- #
 
 @dataclass(frozen=True)
 class Rung:
     amount: int                 # units of the currency the rung spends
     spent: int                  # units actually spent through priced routes
-    value: int                  # copper those units earn
-    routes: tuple[str, ...]     # the offers that produced it, best first
+    value: int                  # copper those units earn, spent today
+    routes: tuple[str, ...]     # the routes that produced it, best first
 
     @property
     def rate(self) -> float:
@@ -86,7 +108,6 @@ class CurrencyRate:
                 marginal = (rung.value - previous_value) / span if span else 0.0
                 return int(round(previous_value + marginal * (amount - previous_amount)))
             previous_amount, previous_value = rung.spent, rung.value
-        # Beyond the top rung: the last marginal rate continues, honestly labelled by the caller.
         last = rungs[-1]
         before = rungs[-2] if len(rungs) > 1 else None
         marginal = ((last.value - before.value) / (last.spent - before.spent)) if before and last.spent > before.spent else last.rate
@@ -107,7 +128,7 @@ class CurrencyRate:
 
 @dataclass
 class CurrencyRates:
-    """Every currency's ladder (or why it has none), as derived and saved."""
+    """Every currency's ladder (or why it has none), as priced and saved."""
 
     rates: dict[int, CurrencyRate] = field(default_factory=dict)
     computed_at: str = ""
@@ -152,32 +173,87 @@ class CurrencyRates:
 
 
 # ----------------------------------------------------------------------------- #
-# Derivation                                                                     #
+# Routes (found once, priced often)                                              #
 # ----------------------------------------------------------------------------- #
 
 @dataclass
-class _Candidate:
-    offer: VendorOffer
-    output_name: str
-    price: int                  # units of the currency per purchase
-    net_one: int                # copper one purchase nets (after the other costs)
-    cap: int | None             # purchases the offer allows, when capped
-    cap_note: str
+class Route:
+    """One way to turn a currency into gold, without a price attached."""
 
-    @property
-    def rate(self) -> float:
-        return self.net_one / self.price
+    kind: str                              # offer | pact | recipe
+    currency_id: int
+    price: int                             # units of the currency per purchase (pact: typical)
+    output_id: int | None = None           # what a purchase gives (offer, recipe)
+    quantity: int = 1                      # units of output per purchase
+    vendor: str = ""
+    offer_id: int | None = None
+    recipe_id: int | None = None
+    cap: int | None = None                 # purchases allowed today, when capped
+    cap_note: str = ""
+    extra: list[dict[str, Any]] = field(default_factory=list)   # other costs per purchase: {kind, id, amount}
+    pools: dict[str, list[dict[str, Any]]] = field(default_factory=dict)   # pact: rarity -> [{item_id, price, quantity}]
+    fixed: list[dict[str, Any]] = field(default_factory=list)              # pact: [{item_id, price, quantity}]
+    agents: int = 6
+
+    def to_dict(self) -> dict[str, Any]:
+        return dict(self.__dict__)
+
+    @classmethod
+    def from_dict(cls, raw: Mapping[str, Any]) -> "Route":
+        allowed = set(cls.__dataclass_fields__)
+        return cls(**{k: v for k, v in raw.items() if k in allowed})
 
 
-def derive(graph: "Graph", *, only: Iterable[int] | None = None, ladder: tuple[int, ...] = LADDER,
-           top: int = TOP_OFFERS, progress: Callable[[str], None] | None = None) -> CurrencyRates:
-    """Rate every wallet currency the vendors take, in passes until stable."""
-    say = progress or (lambda text: None)
-    currencies = dict(graph.reference.currencies)
-    wanted = set(int(c) for c in only) if only else set(currencies)
-    result = CurrencyRates(computed_at=_dt.datetime.now(tz=_dt.timezone.utc).isoformat())
+@dataclass
+class CurrencyRoutes:
+    routes: dict[int, list[Route]] = field(default_factory=dict)
+    waiting: dict[int, list[str]] = field(default_factory=dict)
+    offers_seen: dict[int, int] = field(default_factory=dict)
+    found_at: str = ""
+    fingerprint: dict[str, Any] = field(default_factory=dict)
+
+    def save(self, path: Path) -> Path:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {"found_at": self.found_at, "fingerprint": self.fingerprint,
+                   "routes": {str(k): [r.to_dict() for r in v] for k, v in self.routes.items()},
+                   "waiting": {str(k): v for k, v in self.waiting.items()},
+                   "offers_seen": {str(k): v for k, v in self.offers_seen.items()}}
+        tmp = path.with_suffix(path.suffix + ".tmp")
+        tmp.write_text(json.dumps(payload, indent=1), encoding="utf-8")
+        tmp.replace(path)
+        return path
+
+    @classmethod
+    def load(cls, path: Path) -> "CurrencyRoutes | None":
+        if not path.is_file():
+            return None
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        return cls({int(k): [Route.from_dict(r) for r in v] for k, v in raw.get("routes", {}).items()},
+                   {int(k): [str(x) for x in v] for k, v in raw.get("waiting", {}).items()},
+                   {int(k): int(v) for k, v in raw.get("offers_seen", {}).items()},
+                   str(raw.get("found_at") or ""), dict(raw.get("fingerprint") or {}))
+
+
+def reference_fingerprint(graph: "Graph") -> dict[str, Any]:
+    """What the route search depended on: the game build and every loaded dataset's version."""
+    fingerprint: dict[str, Any] = {"game_build": graph.market.game_build, "versions": dict(graph.reference.versions)}
+    if graph.curated is not None:
+        fingerprint["mysticcrafting"] = graph.curated.version
+    pact = getattr(graph, "pact", None)
+    if pact is not None and pact.loaded:
+        fingerprint["pact"] = {"agents": len(pact.agents), "pool": len(pact.pool_ids), "fetched": str(pact.fetched_at or "")[:10]}
+    return fingerprint
+
+
+# ----------------------------------------------------------------------------- #
+# Search                                                                         #
+# ----------------------------------------------------------------------------- #
+
+def _known_at_start(graph: "Graph", currencies: Mapping[int, str], ladder: tuple[int, ...]) -> dict[int, CurrencyRate]:
     known: dict[int, CurrencyRate] = {}
-    # Gold and gems are known before the first pass.
     known[COIN_ID] = CurrencyRate(COIN_ID, currencies.get(COIN_ID, "Coin"), "coin",
                                   [Rung(a, a, a, ("gold is gold",)) for a in ladder])
     exchange = graph.market.exchange
@@ -198,72 +274,71 @@ def derive(graph: "Graph", *, only: Iterable[int] | None = None, ladder: tuple[i
             known[cid] = CurrencyRate(cid, currencies[cid], "override",
                                       [Rung(a, a, int(round(a * copper)), (f"manual override: {format_gold(copper)} per unit (settings graph.currency_values)",))
                                        for a in ladder])
-    if graph.curated is None:
-        result.notes.append("vendor offers are not loaded (run 'python -m compass refresh mysticcrafting'); nothing can be derived")
-        result.rates = {c: r for c, r in known.items() if c in wanted}
-        return result
+    return known
 
+
+def find_routes(graph: "Graph", *, only: Iterable[int] | None = None, ladder: tuple[int, ...] = LADDER,
+                progress: Callable[[str], None] | None = None) -> CurrencyRoutes:
+    """Search the offers and recipes for every currency's routes, in passes until stable."""
+    say = progress or (lambda text: None)
+    currencies = dict(graph.reference.currencies)
+    wanted = set(int(c) for c in only) if only else set(currencies)
+    result = CurrencyRoutes(found_at=_dt.datetime.now(tz=_dt.timezone.utc).isoformat(), fingerprint=reference_fingerprint(graph))
+    known = _known_at_start(graph, currencies, ladder)
+    if graph.curated is None:
+        return result
     pending = [c for c in currencies if c not in known and c in wanted]
-    offers_by_currency: dict[int, tuple[VendorOffer, ...]] = {}
-    for cid in pending:
-        offers_by_currency[cid] = graph.curated.offers_paid_in(cid)
+    offers_by_currency = {cid: graph.curated.offers_paid_in(cid) for cid in pending}
+    result.offers_seen = {cid: len(v) for cid, v in offers_by_currency.items()}
     say(f"{len(pending)} currencies to rate from {sum(len(v) for v in offers_by_currency.values()):,} live offers")
     graph.preload_for_offers([o for offers in offers_by_currency.values() for o in offers])
-
-    waiting: dict[int, list[str]] = {}
     for step in range(1, MAX_PASSES + 1):
         added = 0
         for cid in [c for c in pending if c not in known]:
-            offers = offers_by_currency.get(cid, ())
-            candidates, reasons = _candidates(graph, cid, offers, known)
-            if candidates:
-                rate = _ladder(graph, cid, currencies[cid], candidates, ladder, top, known)
-                rate.offers_seen = len(offers)
-                known[cid] = rate
+            routes, reasons = _search_currency(graph, cid, offers_by_currency.get(cid, ()), known)
+            if routes:
+                result.routes[cid] = routes
+                result.waiting.pop(cid, None)
+                known[cid] = _price_currency(graph, cid, currencies[cid], routes, ladder, known)
                 added += 1
-                say(f"pass {step}: {currencies[cid]} rated from {len(candidates)} of {len(offers)} offers")
+                say(f"pass {step}: {currencies[cid]} - {len(routes)} route(s) from {len(offers_by_currency.get(cid, ()))} offers")
             else:
-                waiting[cid] = reasons
+                result.waiting[cid] = reasons
         if not added:
             break
     for cid in pending:
-        if cid not in known:
-            reasons = waiting.get(cid, [])
-            offers = offers_by_currency.get(cid, ())
-            if not offers:
-                reasons = ["no live vendor offer is paid in it"]
-            known[cid] = CurrencyRate(cid, currencies[cid], "unknown", waiting=reasons[:12], offers_seen=len(offers))
-    result.rates = {c: r for c, r in known.items() if c in wanted or c in (COIN_ID, GEM_ID)}
+        if cid not in known and not result.waiting.get(cid):
+            result.waiting[cid] = ["no live vendor offer is paid in it"] if not offers_by_currency.get(cid) else ["nothing it buys could be priced"]
     return result
 
 
-def _other_costs(graph: "Graph", cid: int, offer: VendorOffer, purchases: int,
+def _other_costs(graph: "Graph", cid: int, extra: Iterable[Mapping[str, Any]], purchases: int,
                  known: Mapping[int, CurrencyRate]) -> tuple[int | None, list[str], list[str]]:
-    """Gold-equivalent of everything an offer costs besides ``cid``; what it waits on."""
+    """Gold-equivalent of everything a purchase costs besides ``cid``; what it waits on."""
     total = 0
     parts: list[str] = []
     waits: list[str] = []
-    for cost in offer.costs:
-        amount = cost.amount * purchases
-        if cost.kind == "currency" and cost.id == cid:
-            continue
-        if cost.kind == "currency":
-            if cost.id == COIN:
+    for cost in extra:
+        amount = int(cost["amount"]) * purchases
+        if cost["kind"] == "currency":
+            if int(cost["id"]) == cid:
+                continue
+            if int(cost["id"]) == COIN:
                 total += amount
                 parts.append(format_gold(amount))
                 continue
-            rate = known.get(cost.id)
+            rate = known.get(int(cost["id"]))
             value = rate.value_of(amount) if rate is not None and rate.known else None
             if value is None:
-                waits.append(f"needs {amount:,} {graph.reference.currencies.get(cost.id, cost.id)} (unrated)")
+                waits.append(f"needs {amount:,} {graph.reference.currencies.get(int(cost['id']), cost['id'])} (unrated)")
                 continue
             total += value
             parts.append(f"{amount:,} {rate.name} ({format_gold(value)})")
         else:
-            item = graph.reference.items.get(cost.id)
+            item = graph.reference.items.get(int(cost["id"]))
             price = graph._replacement_price(item, amount) if item is not None else None
             if price is None or price.total is None:
-                waits.append(f"needs {amount:,} {item.name if item else f'item {cost.id}'} (no price)")
+                waits.append(f"needs {amount:,} {item.name if item else 'item ' + str(cost['id'])} (no price)")
                 continue
             total += price.total
             parts.append(f"{amount:,} {item.name} ({format_gold(price.total)})")
@@ -280,15 +355,16 @@ def _cap(offer: VendorOffer) -> tuple[int | None, str]:
         caps.append((offer.weekly_cap, f"{offer.weekly_cap} a week"))
     if not caps:
         return None, ""
-    limit, note = min(caps, key=lambda c: c[0])
-    return limit, note
+    return min(caps, key=lambda c: c[0])
 
 
-def _candidates(graph: "Graph", cid: int, offers: Iterable[VendorOffer],
-                known: Mapping[int, CurrencyRate]) -> tuple[list[_Candidate], list[str]]:
-    found: list[_Candidate] = []
-    grouped: dict[str, list[str]] = {}          # what an offer waits on -> example outputs
+def _search_currency(graph: "Graph", cid: int, offers: Iterable[VendorOffer],
+                     known: Mapping[int, CurrencyRate]) -> tuple[list[Route], list[str]]:
+    scored: list[tuple[float, Route]] = []
+    grouped: dict[str, list[str]] = {}
     worthless = 0
+    losing: list[str] = []
+    pact_offers: list[VendorOffer] = []
     for offer in offers:
         if offer.requirement and "festival" in offer.requirement.lower():
             continue
@@ -298,7 +374,11 @@ def _candidates(graph: "Graph", cid: int, offers: Iterable[VendorOffer],
         output = graph.reference.items.get(offer.item_id)
         if output is None:
             continue
-        others, _, waits = _other_costs(graph, cid, offer, 1, known)
+        if offer.pact_supply:
+            pact_offers.append(offer)
+            continue
+        extra = [{"kind": c.kind, "id": c.id, "amount": c.amount} for c in offer.costs if not (c.kind == "currency" and c.id == cid)]
+        others, _, waits = _other_costs(graph, cid, extra, 1, known)
         if others is None:
             key = "; ".join(re.sub(r"needs [\d,]+ ", "needs ", w) for w in waits)
             grouped.setdefault(key, []).append(f"{output.name} for {price:,}")
@@ -310,50 +390,222 @@ def _candidates(graph: "Graph", cid: int, offers: Iterable[VendorOffer],
             continue
         net = value.total - others
         if net <= 0:
-            worthless += 1
+            if value.losing or value.total > 0:
+                losing.append(f"{output.name} for {price:,}" + (f" ({value.losing})" if value.losing and len(losing) < 4 else ""))
+            else:
+                worthless += 1
             continue
         cap, cap_note = _cap(offer)
-        found.append(_Candidate(offer, output.name, price, net, cap, cap_note))
-    found.sort(key=lambda c: -c.rate)
+        scored.append((net / price, Route("offer", cid, price, output.id, offer.quantity, offer.vendor_name, offer.id, None,
+                                          cap, cap_note, extra)))
+    pact = _pact_route(graph, cid, pact_offers) if pact_offers else None
+    if pact is not None:
+        scored.append((float("inf"), pact))          # always kept; priced like the rest
+    scored.extend(_recipes_paid_in(graph, cid))
+    scored.sort(key=lambda t: -t[0])
+    routes = [route for _, route in scored[:KEPT_ROUTES]]
     reasons = [f"{key}: {len(examples)} offer(s), e.g. {', '.join(examples[:3])}"
                for key, examples in sorted(grouped.items(), key=lambda kv: -len(kv[1]))]
-    if worthless and not found:
-        reasons.append(f"{worthless} offer(s) buy things worth nothing in gold (account-bound with no road to gold)")
-    return found, reasons
+    if losing and not routes:
+        reasons.append(f"a road to gold exists for {len(losing)} offer(s) but loses money at today's prices "
+                       f"(re-checked every run), e.g. {'; '.join(losing[:3])}")
+    if worthless and not routes:
+        reasons.append(f"{worthless} offer(s) buy things with no road to gold at all (account-bound, nothing to make or redeem)")
+    return routes, reasons
 
 
-HOW = {"tp_sell": "sold on the trading post", "vendor_sell": "vendored", "open": "opened", "salvage": "salvaged",
-       "redeem": "redeemed", "use": "used", "forge": "forged", "craft": "crafted"}
+def _recipes_paid_in(graph: "Graph", cid: int) -> list[tuple[float, Route]]:
+    """Crafting recipes that spend the currency directly, their output sold."""
+    found: list[tuple[float, Route]] = []
+    for recipes in graph.reference.recipes_by_output.values():
+        for recipe in recipes:
+            amount = sum(i.count for i in recipe.ingredients if i.kind == "Currency" and i.id == cid)
+            if not amount:
+                continue
+            output = graph.reference.items.get(recipe.output_item_id)
+            if output is None or not graph.tradable(output)[0]:
+                continue
+            if any(i.kind not in ("Item", "Currency") for i in recipe.ingredients):
+                continue
+            extra = [{"kind": "item" if i.kind == "Item" else "currency", "id": i.id, "amount": i.count}
+                     for i in recipe.ingredients if not (i.kind == "Currency" and i.id == cid)]
+            others, _, _ = _other_costs(graph, cid, extra, 1, {})
+            if others is None:
+                continue
+            value = graph.value(output, recipe.output_count)
+            if value.total is None or value.total - others <= 0:
+                continue
+            who, blocked = graph._crafter(recipe)
+            if blocked:
+                continue
+            found.append(((value.total - others) / amount,
+                          Route("recipe", cid, amount, output.id, recipe.output_count, who or "any crafter", None, recipe.id,
+                                None, "", extra)))
+    found.sort(key=lambda t: -t[0])
+    return found[:10]
 
 
-def _ladder(graph: "Graph", cid: int, name: str, candidates: list[_Candidate], ladder: tuple[int, ...],
-            top: int, known: Mapping[int, CurrencyRate] | None = None) -> CurrencyRate:
-    """Spend each rung's amount where the *next* purchase earns most: the offer with
-    the highest marginal rate takes purchases until its marginal falls below the
-    next best offer's, then the next takes over.  Every figure is the value model
-    at the quantity actually bought, so a book that runs out shows up as a falling
-    marginal, not as a flat rate."""
-    rungs: list[Rung] = []
-    shortlist = candidates[:top]
+def _pact_route(graph: "Graph", cid: int, offers: list[VendorOffer]) -> Route | None:
+    """The Pact Supply Network Agents as one route: one purchase per agent per day."""
+    pact = getattr(graph, "pact", None)
+    pools: dict[str, list[dict[str, Any]]] = {}
+    fixed: list[dict[str, Any]] = []
+    pool_ids = set(pact.pool_ids) if pact is not None and pact.loaded else set()
+    for offer in offers:
+        price = sum(c.amount for c in offer.costs if c.kind == "currency" and c.id == cid)
+        if any(not (c.kind == "currency" and c.id == cid) for c in offer.costs):
+            continue                                  # mixed Pact offers are not modelled
+        output = graph.reference.items.get(offer.item_id)
+        if output is None:
+            continue
+        rarity = output.rarity.lower() if output.id in pool_ids else None
+        entry = {"item_id": output.id, "price": price, "quantity": offer.quantity}
+        if rarity:
+            pools.setdefault(rarity, []).append(entry)
+        else:
+            fixed.append(entry)
+    if not pools and not fixed:
+        return None
+    agents = len(pact.agents) if pact is not None and pact.agents else 6
+    prices = [e["price"] for pool in pools.values() for e in pool] + [e["price"] for e in fixed]
+    return Route("pact", cid, int(round(sum(prices) / len(prices))) if prices else 0, None, 1,
+                 "Pact Supply Network Agent", None, None, agents, f"{agents} a day, one per agent", [], pools, fixed, agents)
+
+
+# ----------------------------------------------------------------------------- #
+# Pricing                                                                        #
+# ----------------------------------------------------------------------------- #
+
+@dataclass
+class _Candidate:
+    route: Route
+    price: int
+    cap: int | None
+    net_at: Callable[[int], int | None]           # purchases -> net copper
+    describe: Callable[[int], str]                # purchases -> route text
+
+    def rate_one(self) -> float | None:
+        net = self.net_at(1)
+        return None if net is None or net <= 0 else net / self.price
+
+
+def _offer_candidate(graph: "Graph", cid: int, route: Route, known: Mapping[int, CurrencyRate], name: str) -> _Candidate | None:
+    output = graph.reference.items.get(route.output_id or 0)
+    if output is None:
+        return None
+    memo: dict[int, tuple[int | None, str, list[str], int | None, str]] = {}
+
+    def evaluate(purchases: int) -> tuple[int | None, str, list[str], int | None, str]:
+        if purchases not in memo:
+            result = graph.value(output, purchases * route.quantity)
+            others, parts, _ = _other_costs(graph, cid, route.extra, purchases, known)
+            total = None if result.total is None or others is None else result.total - others
+            how = HOW.get(result.method, result.method)
+            if result.method in ("forge", "craft", "open", "salvage", "redeem", "use") and result.steps:
+                how += f" ({result.steps[0].note.split(';')[0][:140]})"          # say into what, or how
+            memo[purchases] = (total, how, parts, result.total, result.method)
+        return memo[purchases]
+
+    def describe(purchases: int) -> str:
+        _, how, parts, gross, _ = evaluate(purchases)
+        head = (f"{purchases:,}x {output.name}" + (f" ({route.quantity} each)" if route.quantity > 1 else "")
+                + (f" crafted by {route.vendor} for {purchases * route.price:,} {name}" if route.kind == "recipe"
+                   else f" for {purchases * route.price:,} {name} at {route.vendor}"))
+        return (head + (f" plus {', '.join(parts)}" if parts else "") + f", {how} for {format_gold(gross)}"
+                + (f" ({route.cap_note})" if route.cap_note else ""))
+    return _Candidate(route, route.price, route.cap, lambda p: evaluate(p)[0], describe)
+
+
+def _pact_candidate(graph: "Graph", cid: int, route: Route, name: str) -> _Candidate | None:
+    """Six purchases a day.  Each agent's best buy is the better of the fixed offers and
+    the day's draw from each rarity pool; with today's recipes known, those draws are
+    the recorded ones."""
     items = graph.reference.items
-    nets: dict[tuple[int, int], tuple[int | None, Any, list[str]]] = {}
-    known = known or {}
+    pact = getattr(graph, "pact", None)
+    now = _dt.datetime.now(tz=_dt.timezone.utc)
+
+    def net_of(entry: Mapping[str, Any]) -> int | None:
+        output = items.get(int(entry["item_id"]))
+        if output is None:
+            return None
+        result = graph.value(output, int(entry.get("quantity") or 1))
+        return None if result.total is None else max(0, result.total - 0)
+
+    fixed_values = [(net_of(e) or 0, e) for e in route.fixed]
+    fixed_best, fixed_entry = max(fixed_values, key=lambda t: t[0], default=(0, None))
+    fixed_name = items[int(fixed_entry["item_id"])].name if fixed_entry is not None and fixed_best > 0 else None
+    draws: list[list[int]] = []
+    pool_notes: list[str] = []
+    for rarity, pool in route.pools.items():
+        values = [net_of(e) or 0 for e in pool]
+        if values:
+            draws.append(values)
+            pool_notes.append(f"{rarity} pool of {len(values)} (best {format_gold(max(values))}, average {format_gold(sum(values) / len(values))})")
+    expected = _expected_max(fixed_best, draws)
+    per_agent = [(int(round(expected)), "expected")] * route.agents
+    summary = ("the day's draw from each pool or the fixed offers, whichever is better: " + "; ".join(pool_notes)
+               + (f"; fixed best {fixed_name} {format_gold(fixed_best)}" if fixed_name else "")
+               + " - no source exists for today's draw, so this is the expected value")
+    if expected <= 0:
+        return None
+    locations = ""
+    if pact is not None and pact.agents:
+        spots = [f"{agent.name} at {location.describe()}" if location else agent.name for agent, location in pact.locations_on(now)]
+        locations = "; agents today (they move at 08:00 UTC): " + ", ".join(spots)
+
+    def net_at(purchases: int) -> int | None:
+        return int(round(sum(v for v, _ in per_agent[:purchases])))
+
+    def describe(purchases: int) -> str:
+        return (f"{purchases:,}x Pact Supply Network Agent purchase(s) for about {purchases * route.price:,} {name} "
+                f"(one item per agent per day): {summary}, about {format_gold(expected)} each{locations}")
+    return _Candidate(route, max(1, route.price), route.cap, net_at, describe)
+
+
+def _expected_max(floor: int, draws: list[list[int]]) -> float:
+    """E[max(floor, X1, X2, ...)] for independent uniform draws from the given lists."""
+    if not draws:
+        return float(floor)
+    values = sorted({floor, *[v for pool in draws for v in pool]})
+    expected = 0.0
+    previous = 0.0
+    for v in values:
+        below = 1.0 if floor <= v else 0.0
+        for pool in draws:
+            below *= sum(1 for x in pool if x <= v) / len(pool)
+        expected += v * (below - previous)
+        previous = below
+    return expected
+
+
+def _price_currency(graph: "Graph", cid: int, name: str, routes: list[Route], ladder: tuple[int, ...],
+                    known: Mapping[int, CurrencyRate]) -> CurrencyRate:
+    candidates: list[_Candidate] = []
+    for route in routes:
+        candidate = (_pact_candidate(graph, cid, route, name) if route.kind == "pact"
+                     else _offer_candidate(graph, cid, route, known, name))
+        if candidate is not None and candidate.rate_one():
+            candidates.append(candidate)
+    candidates.sort(key=lambda c: -(c.rate_one() or 0))
+    return _ladder(cid, name, candidates[:TOP_OFFERS], ladder)
+
+
+def _ladder(cid: int, name: str, shortlist: list[_Candidate], ladder: tuple[int, ...]) -> CurrencyRate:
+    """Spend each rung's amount where the *next* purchase earns most: the candidate with
+    the highest marginal rate takes purchases until its marginal falls below the next
+    best candidate's, then the next takes over."""
+    rungs: list[Rung] = []
+    nets: dict[tuple[int, int], int | None] = {}
 
     def net(i: int, purchases: int) -> int | None:
         if purchases <= 0:
             return 0
         key = (i, purchases)
         if key not in nets:
-            candidate = shortlist[i]
-            output = items[candidate.offer.item_id]
-            result = graph.value(output, purchases * candidate.offer.quantity)
-            others, parts, _ = _other_costs(graph, cid, candidate.offer, purchases, known)
-            total = None if result.total is None or others is None else result.total - others
-            nets[key] = (total, result, parts)
-        return nets[key][0]
+            nets[key] = shortlist[i].net_at(purchases)
+        return nets[key]
 
     def marginal(i: int, purchases: int) -> float | None:
-        """Rate per unit of currency of the ``purchases``-th purchase of offer i."""
         after, before = net(i, purchases), net(i, purchases - 1)
         if after is None or before is None:
             return None
@@ -374,14 +626,14 @@ def _ladder(graph: "Graph", cid: int, name: str, candidates: list[_Candidate], l
             if not current:
                 break
             current.sort(reverse=True)
-            best_rate, i = current[0]
+            _, i = current[0]
             floor = current[1][0] if len(current) > 1 else 0.0
             candidate = shortlist[i]
             low = taken[i] + 1
             high = taken[i] + remaining // candidate.price
             if candidate.cap is not None:
                 high = min(high, candidate.cap)
-            while low < high:                       # the last purchase whose marginal still beats the runner-up
+            while low < high:
                 mid = (low + high + 1) // 2
                 rate = marginal(i, mid)
                 if rate is not None and rate >= floor:
@@ -395,24 +647,65 @@ def _ladder(graph: "Graph", cid: int, name: str, candidates: list[_Candidate], l
         for i, purchases in enumerate(taken):
             if not purchases:
                 continue
-            total, result, parts = nets[(i, purchases)]
+            total = net(i, purchases)
             if total is None:
                 continue
             value += total
-            candidate = shortlist[i]
-            output = items[candidate.offer.item_id]
-            routes.append((total, f"{purchases:,}x {output.name}" + (f" ({candidate.offer.quantity} each)" if candidate.offer.quantity > 1 else "")
-                           + f" for {purchases * candidate.price:,} {name} at {candidate.offer.vendor_name}"
-                           + (f" plus {', '.join(parts)}" if parts else "") + f", {HOW.get(result.method, result.method)} for {format_gold(result.total)}"
-                           + (f" ({candidate.cap_note})" if candidate.cap_note else "")))
+            routes.append((total, shortlist[i].describe(purchases)))
         routes.sort(key=lambda r: -r[0])
         rungs.append(Rung(amount, amount - remaining, value, tuple(text for _, text in routes)))
     return CurrencyRate(cid, name, "derived", rungs)
 
 
+def price_routes(graph: "Graph", routes: CurrencyRoutes, *, ladder: tuple[int, ...] = LADDER,
+                 progress: Callable[[str], None] | None = None) -> CurrencyRates:
+    """Re-price kept routes against the market, in dependency passes (a route that
+    spends another currency waits until that one is priced)."""
+    say = progress or (lambda text: None)
+    currencies = dict(graph.reference.currencies)
+    result = CurrencyRates(computed_at=_dt.datetime.now(tz=_dt.timezone.utc).isoformat())
+    known = _known_at_start(graph, currencies, ladder)
+    pending = [cid for cid in routes.routes if cid not in known]
+    for _ in range(MAX_PASSES):
+        added = 0
+        for cid in [c for c in pending if c not in known]:
+            needs = {int(e["id"]) for r in routes.routes[cid] for e in r.extra
+                     if e["kind"] == "currency" and int(e["id"]) not in (COIN, cid)}
+            if any(n not in known for n in needs):
+                continue
+            known[cid] = _price_currency(graph, cid, currencies.get(cid, str(cid)), routes.routes[cid], ladder, known)
+            known[cid].offers_seen = routes.offers_seen.get(cid, 0)
+            added += 1
+        if not added:
+            break
+    for cid, reasons in routes.waiting.items():
+        if cid not in known:
+            known[cid] = CurrencyRate(cid, currencies.get(cid, str(cid)), "unknown", waiting=reasons[:12],
+                                      offers_seen=routes.offers_seen.get(cid, 0))
+    for cid in pending:
+        if cid not in known:
+            known[cid] = CurrencyRate(cid, currencies.get(cid, str(cid)), "unknown",
+                                      waiting=["its routes spend a currency that could not be priced"],
+                                      offers_seen=routes.offers_seen.get(cid, 0))
+    result.rates = known
+    say(f"priced {sum(1 for r in known.values() if r.known)} currencies; {sum(1 for r in known.values() if not r.known)} unknown")
+    return result
+
+
+def derive(graph: "Graph", *, only: Iterable[int] | None = None, ladder: tuple[int, ...] = LADDER,
+           progress: Callable[[str], None] | None = None) -> tuple[CurrencyRoutes, CurrencyRates]:
+    """Search, then price: the whole thing in one run."""
+    routes = find_routes(graph, only=only, ladder=ladder, progress=progress)
+    rates = price_routes(graph, routes, ladder=ladder, progress=progress)
+    if only:
+        keep = set(int(c) for c in only) | {COIN_ID, GEM_ID}
+        rates.rates = {c: r for c, r in rates.rates.items() if c in keep}
+    return routes, rates
+
+
 def describe(rate: CurrencyRate, holding: int | None = None) -> list[str]:
     """Plain lines for one currency: the ladder with routes, or why there is none."""
-    lines = [f"{rate.name}" + (f"  (you hold {holding:,}" + (f", worth about {format_gold(rate.value_of(holding))}" if rate.known and holding else "") + ")"
+    lines = [f"{rate.name}" + (f"  (you hold {holding:,}" + (f", worth about {format_gold(rate.value_of(holding))} spent today" if rate.known and holding else "") + ")"
                              if holding is not None else "")]
     if rate.source == "override":
         lines.append(f"  manual override from settings: {rate.rungs[0].routes[0] if rate.rungs else ''}")
@@ -423,16 +716,20 @@ def describe(rate: CurrencyRate, holding: int | None = None) -> list[str]:
         return lines
     for rung in rate.rungs:
         if not rung.spent:
-            lines.append(f"  {rung.amount:>9,}: nothing more can be spent through priced routes")
+            lines.append(f"  {rung.amount:>9,} spent today: nothing can be spent through priced routes")
             continue
         per_thousand = format_gold(rung.value / rung.spent * 1000)
-        head = f"  {rung.amount:>9,}: worth about {format_gold(rung.value)} ({per_thousand} per 1,000)"
+        head = f"  {rung.amount:>9,} spent today: worth about {format_gold(rung.value)} ({per_thousand} per 1,000)"
         if rung.spent < rung.amount:
-            head += f" - only {rung.spent:,} can be spent through priced routes"
+            head += f" - only {rung.spent:,} can be spent today through priced routes"
         lines.append(head)
         for route in rung.routes:
             lines.append(f"      via {route}")
     return lines
 
 
-__all__ = ["CurrencyRates", "CurrencyRate", "Rung", "derive", "describe", "LADDER"]
+HEADING = ("Each rung is what that amount is worth spent today, through the best-paying routes in order; "
+           "a route limited per day or per account counts once.")
+
+__all__ = ["CurrencyRates", "CurrencyRate", "CurrencyRoutes", "Route", "Rung", "derive", "find_routes", "price_routes",
+           "reference_fingerprint", "describe", "HEADING", "LADDER"]

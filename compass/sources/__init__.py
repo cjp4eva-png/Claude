@@ -22,6 +22,7 @@ from ..http import HttpClient
 from ..pipeline import ReferenceSource
 from .arenanet import ENDPOINTS, ArenaNetSource, ClientProvider, arenanet_sources
 from .blacklion import DisclosureOfOddsSource
+from .pact import Gw2AppPsnaSource
 from .estreya import EstreyaEventsSource
 from .gw2efficiency import CommerceBlacklistSource
 from .mysticcrafting import MysticCraftingSource
@@ -30,7 +31,7 @@ from .wiki import DropRatesSource, GemStoreSource, SalvageRatesSource
 
 WEB_SOURCE_CLASSES = (
     EstreyaEventsSource, WardrobeAnalyserSource, DropRatesSource, SalvageRatesSource,
-    DisclosureOfOddsSource, GemStoreSource, CommerceBlacklistSource,
+    DisclosureOfOddsSource, GemStoreSource, CommerceBlacklistSource, Gw2AppPsnaSource,
 )
 
 

@@ -38,7 +38,8 @@ from .account import AccountState
 from .archive import human_bytes
 from .graph import (DropResearch, ForgeResearch, Graph, MarketData, MysticCraftingData, Places, ReferenceData,
                     SalvageResearch, format_gold)
-from .graph.currencies import CurrencyRates, LADDER, derive, describe
+from .graph.currencies import HEADING, derive, describe
+from .graph.factory import build_graph, rates_path, routes_path
 from .graph.loaders import LookupError_
 from .http import HttpClient
 from .manifest import parse_time
@@ -432,24 +433,7 @@ def _graph(args: argparse.Namespace) -> tuple[Settings, Graph]:
     settings = load_settings(args.config)
     configure_logging(replace(settings.logging, console=False),
                       secrets=[settings.api_key] if settings.api_key else [], filename=LOG_FILENAME)
-    reference = ReferenceData.load(settings.reference.directory)
-    market = MarketData.load(settings.storage.directory, Path(settings.storage.state_directory) / "market" / "index")
-    account = AccountState.load(settings.storage.directory)
-    curated = MysticCraftingData.load(settings.reference.directory)
-    places = Places.load(settings.reference.directory)
-    research = ForgeResearch.load(settings.reference.directory,
-                                  {name: ids[0] for name, ids in reference._by_name.items() if len(ids) == 1})
-    drops = DropResearch.load(settings.reference.directory, reference.items, reference.currencies)
-    salvage = SalvageResearch.load(settings.reference.directory, reference.items, reference.currencies)
-    journal = Path(settings.storage.state_directory) / "graph" / "pays-for-itself.jsonl"
-    rates = CurrencyRates.load(_rates_path(settings))
-    return settings, Graph(reference, market, account, curated=curated, places=places, research=research, drops=drops,
-                           salvage=salvage, currency_rates=rates, currency_overrides=settings.graph.currency_values,
-                           journal=journal)
-
-
-def _rates_path(settings: Settings) -> Path:
-    return Path(settings.storage.state_directory) / "graph" / "currency-rates.json"
+    return settings, build_graph(settings)
 
 
 def cmd_currencies(args: argparse.Namespace) -> int:
@@ -464,11 +448,13 @@ def cmd_currencies(args: argparse.Namespace) -> int:
             print(f"{BAD} not a currency on record: {', '.join(missing)}")
             return 1
     print(f"Deriving gold values for {'every currency' if only is None else str(len(only)) + ' currencies'} from the vendors "
-          f"(passes until stable; each offer valued through the full model)")
+          f"and recipes (routes found in passes until stable, then priced against the market)")
     started = _dt.datetime.now()
-    rates = derive(graph, only=only, progress=lambda text: print(f"  {text}"))
+    routes, rates = derive(graph, only=only, progress=lambda text: print(f"  {text}"))
     print(f"  took {(_dt.datetime.now() - started).total_seconds():.0f} s")
     print(f"  {_freshness_line(graph)}")
+    print()
+    print(HEADING)
     print()
     wallet = graph.account.wallet if graph.account is not None and graph.account.area_observed("wallet") else {}
     unresolved = []
@@ -489,10 +475,13 @@ def cmd_currencies(args: argparse.Namespace) -> int:
                 print("  " + line)
         print()
     if not args.no_save:
-        path = rates.save(_rates_path(settings))
+        if only is None:
+            routes.save(routes_path(settings))
+        path = rates.save(rates_path(settings))
         log = path.with_name("currency-dead-ends.txt")
         log.write_text("\n".join(line for rate in unresolved for line in describe(rate)) + "\n", encoding="utf-8")
-        print(f"{OK} Saved to {path} (used by 'cost' and 'value' from now on); dead-end log: {log}")
+        print(f"{OK} Saved to {path} (used by 'cost' and 'value'; the recorder re-prices these routes after every prices sweep)"
+              + ("" if only is None else " - routes not saved for a partial run") + f"; dead-end log: {log}")
     return 0
 
 
@@ -754,8 +743,9 @@ def build_parser() -> argparse.ArgumentParser:
         prog="python -m compass",
         description="GW2 Compass reference data: load, refresh, review.",
     )
-    parser.add_argument("--config", help=f"path to the settings file (default: {DEFAULT_CONFIG_FILENAME} "
-                                          f"in the current folder or in {DEFAULT_CONFIG_DIR})")
+    # argparse reads '%' in help text as a format code; the default folder contains one.
+    parser.add_argument("--config", help=(f"path to the settings file (default: {DEFAULT_CONFIG_FILENAME} "
+                                          f"in the current folder or in {DEFAULT_CONFIG_DIR})").replace("%", "%%"))
     parser.add_argument("--debug", action="store_true", help="show technical detail on failure")
     sub = parser.add_subparsers(dest="command")
 

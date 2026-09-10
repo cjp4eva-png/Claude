@@ -144,6 +144,14 @@ class Places:
                 best = (place, distance)
         return best
 
+    def find_named(self, name: str) -> Place | None:
+        """A waypoint or point of interest by its exact name (first match)."""
+        wanted = name.strip().lower()
+        for place in self.places:
+            if place.name.lower() == wanted:
+                return place
+        return None
+
     def describe(self, locations: Sequence[str], x: float | None, y: float | None) -> str:
         """``nearest waypoint Trader's Forum Waypoint [&BB8OAAA=] (Lion's Arch); closer point of interest ...``"""
         if not self.loaded:

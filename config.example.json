@@ -75,6 +75,7 @@
       "wiki-salvage-rates": 30,
       "blacklion-odds": 7,
       "gemstore": 1,
+      "gw2app-psna": 7,
       "gw2efficiency-blacklist": 0
     },
     "auto_adopt": {
@@ -85,6 +86,7 @@
       "wiki-salvage-rates": true,
       "blacklion-odds": false,
       "gemstore": true,
+      "gw2app-psna": true,
       "gw2efficiency-blacklist": false
     },
     "web_sources": [
@@ -94,13 +96,15 @@
       "wiki-salvage-rates",
       "blacklion-odds",
       "gemstore",
-      "gw2efficiency-blacklist"
+      "gw2efficiency-blacklist",
+      "gw2app-psna"
     ],
     "urls": {
       "estreya": "https://files.estreya.de/blish-hud/event-table/v1/events.json",
       "wardrobe": "https://immortius.xyz/wardrobe-unlock-analyser/data/content.json",
       "blacklion-odds": "https://help.guildwars2.com/hc/en-us/articles/26106005230611-Disclosure-of-Odds",
-      "gw2efficiency-blacklist": "https://registry.npmjs.org/@gw2efficiency/game-data/latest"
+      "gw2efficiency-blacklist": "https://registry.npmjs.org/@gw2efficiency/game-data/latest",
+      "gw2app-psna": "https://gw2.app/api/v1/daily-psna?lang=en"
     },
     "wiki_api_url": "https://wiki.guildwars2.com/api.php",
     "throttle_seconds": 1,
@@ -135,10 +139,8 @@
     ],
     "collapse_threshold": 0.8
   },
-  "graph": {
-    "currency_values": {}
-  },
   "market": {
+    "currency_reprice": true,
     "prices_interval_minutes": 5,
     "listings_interval_minutes": 60,
     "watchlist_interval_minutes": 5,
@@ -146,5 +148,8 @@
     "record_holdings": true,
     "compress": true,
     "watchlist_file": "%UserProfile%/GW2Compass/config/watchlist.json"
+  },
+  "graph": {
+    "currency_values": {}
   }
 }

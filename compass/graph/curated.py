@@ -79,6 +79,7 @@ class VendorOffer:
     x: float | None
     y: float | None
     also_at: int = 0      # other vendors with the identical offer
+    pact_supply: bool = False   # a Pact Supply Network Agent: one item per agent per day (curated rule)
 
     @property
     def gold_per_purchase(self) -> int:
@@ -191,12 +192,14 @@ class MysticCraftingData:
                     x, y = float(coords["X"]), float(coords["Y"])
             except (ValueError, TypeError, KeyError):
                 pass
+            pact = str(row["VendorName"] or "").startswith("Pact Supply Network Agent")
             offer = VendorOffer(
                 id=int(row["Id"]), vendor_id=int(row["VendorId"]), vendor_name=vendor_display_name(str(row["VendorName"] or "")),
                 item_id=int(item_id), quantity=max(1, int(row["ItemQuantity"] or 1)), costs=costs,
-                daily_cap=row["DailyPurchaseCap"], weekly_cap=row["WeeklyPurchaseCap"],
+                # The database carries no cap for the Pact Supply Network Agents; the game allows one item per agent per day.
+                daily_cap=(1 if pact else row["DailyPurchaseCap"]), weekly_cap=row["WeeklyPurchaseCap"],
                 total_cap=row["TotalPurchaseCap"], character_cap=row["CharacterPurchaseCap"],
-                requirement=strip_wiki(str(row["Requirement"] or "")), locations=locations, x=x, y=y,
+                requirement=strip_wiki(str(row["Requirement"] or "")), locations=locations, x=x, y=y, pact_supply=pact,
             )
             key = (offer.quantity, offer.costs, offer.daily_cap, offer.weekly_cap, offer.total_cap,
                    offer.character_cap, offer.requirement)

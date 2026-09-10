@@ -86,7 +86,7 @@ class DeriveTests(unittest.TestCase):
 
     def test_passes_rate_karma_then_badges_and_log_the_dead_ends(self) -> None:
         graph = self.graph()
-        rates = derive(graph, ladder=(1000, 10000, 100000))
+        _, rates = derive(graph, ladder=(1000, 10000, 100000))
         karma = rates.get(2)
         self.assertTrue(karma.known)
         # 1,000 karma: beads crafted into swords net the most per karma; the sword book only takes two,
@@ -111,7 +111,7 @@ class DeriveTests(unittest.TestCase):
         self.assertEqual(1000 * 2600, gem.rungs[0].value)
 
     def test_a_rated_currency_prices_a_vendor_step_and_a_short_wallet_blocks(self) -> None:
-        rates = derive(self.graph(), ladder=(1000, 10000, 100000))
+        _, rates = derive(self.graph(), ladder=(1000, 10000, 100000))
         graph = self.graph(currency_rates=rates)
         quartz = graph.cost(self.ref.find("Quartz Crystal"), 10)
         vendor = next(s for s in [quartz.steps[0], *quartz.alternatives]
@@ -130,7 +130,7 @@ class DeriveTests(unittest.TestCase):
         copper, source = graph._currency_price(2, 1000)
         self.assertEqual((500, "manual override in settings"), (copper, source))
         self.assertEqual((None, "no gold value on record"), graph._currency_price(23, 10))
-        rates = derive(graph, ladder=(1000,))
+        _, rates = derive(graph, ladder=(1000,))
         self.assertEqual("override", rates.get(2).source)
         self.assertEqual(500, rates.get(2).rungs[0].value)
 

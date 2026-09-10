@@ -44,6 +44,7 @@ from ..account import AccountState
 from .curated import COIN, ForgeRecipe, MysticCraftingData, VendorOffer
 from .currencies import CurrencyRates
 from .drops import ContainerDistribution, DropResearch, UNLOCK_NOTE
+from .pact import PactSupply
 from .loaders import MarketData, ReferenceData
 from .model import Book, Item, Recipe, Step, worst
 from .places import Places
@@ -65,6 +66,8 @@ OPEN_COST_DEPTH = 1
 OPEN_CANDIDATES = 6
 #: On the value side, how many recipes that consume an item are tried (best-priced outputs first).
 CRAFT_CANDIDATES = 6
+#: ...and how many recipes are tried at most to find that many that can be priced.
+CRAFT_TRIES = 24
 
 
 def net_after_fees(unit_price: int) -> int:
@@ -117,6 +120,7 @@ class ValueResult:
     opened: OpenValue | None = None      # what opening would give, whether or not it won
     alternatives: list[Step] = field(default_factory=list)
     salvage_held: Step | None = None     # the best salvage result with a kit the account holds, when the best kit is not held
+    losing: str | None = None            # a road to gold exists but loses money at today's prices (its note)
 
     @property
     def per_unit(self) -> float | None:
@@ -219,9 +223,10 @@ class Graph:
                  *, curated: MysticCraftingData | None = None, places: Places | None = None,
                  research: ForgeResearch | None = None, drops: DropResearch | None = None,
                  salvage: SalvageResearch | None = None, currency_rates: CurrencyRates | None = None,
-                 currency_overrides: Mapping[str, float] | None = None,
+                 currency_overrides: Mapping[str, float] | None = None, pact: PactSupply | None = None,
                  max_depth: int = MAX_DEPTH, journal: Path | None = None) -> None:
         self.salvage = salvage
+        self.pact = pact
         self.currency_rates = currency_rates
         self.currency_overrides = dict(currency_overrides or {})
         self._value_memo: dict[tuple[int, int, frozenset[int]], ValueResult] = {}
@@ -309,6 +314,11 @@ class Graph:
                                 self._use_value(item, quantity, depth=depth, stack=stack),
                                 self._craft_value(item, quantity, depth=depth, stack=stack),
                                 self._forge_value(item, quantity, depth=depth, stack=stack)) if w is not None]
+            losing = [w for w in ways if "loses money at today's prices" in (w.note or "")]
+            ways = [w for w in ways if w not in losing]
+            if losing:
+                result.losing = losing[0].note
+                result.notes.append(f"a road to gold exists but loses money at today's prices: {losing[0].note}")
             ways.sort(key=lambda w: (w.blocked is not None, -(w.total or 0)))
             if ways and ways[0].blocked is None and (result.total is None or (ways[0].total or 0) > result.total):
                 best_way = ways[0]
@@ -822,13 +832,22 @@ class Graph:
             need = next((i.count for i in recipe.ingredients if i.kind == "Item" and i.id == item.id), 0)
             if not need or recipe.output_item_id in stack:
                 continue
-            price = self.market.prices.get(recipe.output_item_id)
-            score = ((price.buy_price or 0) * recipe.output_count / need) if price else 0.0
-            ranked.append((score, recipe, need))
+            # Cheap estimate first: what the output fetches less what the other ingredients cost,
+            # from the prices snapshot alone.  The full model then runs on the best few.
+            estimate = self._cheap_estimate(recipe.output_item_id, recipe.output_count,
+                                            [(i.id, i.count) for i in recipe.ingredients if i.kind == "Item" and i.id != item.id],
+                                            [(i.id, i.count) for i in recipe.ingredients if i.kind == "Currency"])
+            if estimate is None:
+                continue
+            ranked.append((estimate / need, recipe, need))
         ranked.sort(key=lambda t: -t[0])
         best: tuple[int, Step] | None = None
         blocked_best: tuple[int, Step] | None = None
-        for _, recipe, need in ranked[:CRAFT_CANDIDATES]:
+        losing_best: tuple[int, Step] | None = None
+        priced = 0
+        for _, recipe, need in ranked[:CRAFT_TRIES]:
+            if priced >= CRAFT_CANDIDATES:
+                break
             output = self.reference.items.get(recipe.output_item_id)
             if output is None:
                 continue
@@ -846,6 +865,9 @@ class Graph:
             if sub.total is None or others is None:
                 continue
             scale = 1.0 if fraction <= 0 else quantity / (crafts * need)
+            priced += 1
+            loses = net < 0
+            net = max(0, net)                      # an ingredient gets what is left after the others are paid, floored at zero
             who, blocked = self._crafter(recipe)
             how = {"tp_sell": "sold on the trading post", "vendor_sell": "vendored", "open": "opened", "salvage": "salvaged",
                    "redeem": "redeemed", "use": "used"}.get(sub.method, sub.method)
@@ -857,26 +879,62 @@ class Graph:
                         blocked=blocked, crafter=who, unit_price=net / quantity if quantity else None,
                         children=[Step("content", output.id, output.name, crafts * recipe.output_count, sub.total, sub.confidence,
                                        sub.steps[0].note if sub.steps else "")])
-            if blocked:
+            if loses:
+                step.note += f"; loses money at today's prices ({self._money(sub.total)} out, {self._money(others)} in)"
+                if losing_best is None or (sub.total - others) > losing_best[0]:
+                    losing_best = (sub.total - others, step)
+            elif blocked:
                 if blocked_best is None or net > blocked_best[0]:
                     blocked_best = (net, step)
             elif best is None or net > best[0]:
                 best = (net, step)
-        return best[1] if best else (blocked_best[1] if blocked_best else None)
+        return best[1] if best else (blocked_best[1] if blocked_best else (losing_best[1] if losing_best else None))
+
+    def _cheap_estimate(self, output_id: int, output_count: int, items: list[tuple[int, int]],
+                        currencies: list[tuple[int, int]]) -> float | None:
+        """Output at its best buy price less every other input at its lowest sell price (or
+        currency rate).  None when the output has no price at all."""
+        price = self.market.prices.get(output_id)
+        if price is None or not price.buy_price:
+            return None
+        total = float(net_after_fees(price.buy_price) * output_count)
+        for item_id, count in items:
+            other = self.market.prices.get(item_id)
+            if other is not None and other.sell_price:
+                total -= other.sell_price * count
+                continue
+            item = self.reference.items.get(item_id)
+            price = self._replacement_price(item, count) if item is not None else None
+            if price is None or price.total is None:
+                return None                       # nothing to pay for it with: the full model would fail too
+            total -= price.total
+        for currency_id, count in currencies:
+            copper, _ = self._currency_price(currency_id, count)
+            if copper is not None:
+                total -= copper
+        return total
 
     def _forge_value(self, item: Item, quantity: int, *, depth: int, stack: frozenset[int]) -> Step | None:
         """What the item is worth put through a deterministic Mystic Forge recipe."""
         if self.curated is None or depth >= OPEN_DEPTH or item.id in stack:
             return None
         best: tuple[int, Step] | None = None
-        recipes = list(self.curated.forge_recipes_using(item.id))
-
-        def promise(forge: ForgeRecipe) -> float:
-            price = self.market.prices.get(forge.output_item_id)
+        losing_best: tuple[int, Step] | None = None
+        ranked_forge: list[tuple[float, ForgeRecipe]] = []
+        for forge in self.curated.forge_recipes_using(item.id):
+            if any(not i.item_id for i in forge.ingredients):
+                continue                          # an ingredient the database could not resolve: never priceable
             need = sum(i.quantity for i in forge.ingredients if i.item_id == item.id) or 1
-            return ((price.buy_price or 0) * forge.output_count / need) if price else 0.0
-        recipes.sort(key=lambda f: -promise(f))
-        for forge in recipes[:CRAFT_CANDIDATES]:
+            estimate = self._cheap_estimate(forge.output_item_id, forge.output_count,
+                                            [(i.item_id, i.quantity) for i in forge.ingredients if i.item_id != item.id], [])
+            if estimate is None:
+                continue
+            ranked_forge.append((estimate / need, forge))
+        ranked_forge.sort(key=lambda t: -t[0])
+        priced = 0
+        for _, forge in ranked_forge[:CRAFT_TRIES]:
+            if priced >= CRAFT_CANDIDATES:
+                break
             need = sum(i.quantity for i in forge.ingredients if i.item_id == item.id)
             output = self.reference.items.get(forge.output_item_id)
             if not need or output is None or output.id in stack:
@@ -909,6 +967,9 @@ class Graph:
             if sub.total is None or others is None:
                 continue
             scale = 1.0 if fraction <= 0 else quantity / (runs * need)
+            priced += 1
+            loses = net < 0
+            net = max(0, net)
             how = {"tp_sell": "sold on the trading post", "vendor_sell": "vendored", "open": "opened", "salvage": "salvaged",
                    "redeem": "redeemed", "use": "used"}.get(sub.method, sub.method)
             note = (f"Mystic Forge {runs:,}x into {output.name}" + (f" with {', '.join(parts)}" if parts else "")
@@ -917,9 +978,13 @@ class Graph:
                         unit_price=net / quantity if quantity else None, where="any Mystic Forge (Lion's Arch, Mystic Plaza)",
                         children=[Step("content", output.id, output.name, runs * forge.output_count, sub.total, sub.confidence,
                                        sub.steps[0].note if sub.steps else "")])
-            if best is None or net > best[0]:
+            if loses:
+                step.note += f"; loses money at today's prices ({self._money(sub.total)} out, {self._money(others)} in)"
+                if losing_best is None or (sub.total - others) > losing_best[0]:
+                    losing_best = (sub.total - others, step)
+            elif best is None or net > best[0]:
                 best = (net, step)
-        return best[1] if best else None
+        return best[1] if best else (losing_best[1] if losing_best else None)
 
     def _other_ingredients(self, ingredients: Iterable[Any], skip_item: int, crafts: int) -> tuple[int | None, list[str]]:
         """Replacement cost of a recipe's other ingredients; None when one cannot be priced."""
@@ -1777,6 +1842,8 @@ class Graph:
             blocked.append(f"only {offer.total_cap} purchase(s) per account at this vendor; {purchases:,} needed")
         if offer.character_cap is not None and purchases > offer.character_cap:
             notes.append(f"{offer.character_cap} purchase(s) per character - needs {math.ceil(purchases / offer.character_cap)} characters")
+        if offer.pact_supply:
+            notes.append("one item per agent per day; which recipe an agent sells is drawn daily and no source records it")
         if offer.daily_cap:
             days = math.ceil(purchases / offer.daily_cap)
             self._ledger.gated[("vendor", offer.id)] = (days, f"{item.name} at {offer.vendor_name}")
@@ -1806,7 +1873,11 @@ class Graph:
         where = f"{offer.vendor_name}" + (f", {offer.locations[0]}" if offer.locations else "")
         if offer.also_at:
             where += f" (and {offer.also_at} other vendor{'s' if offer.also_at > 1 else ''})"
-        if self.places is not None:
+        if offer.pact_supply and self.pact is not None and self.pact.agents:
+            spots = [f"{agent.name} at {location.describe()}" if location else agent.name
+                     for agent, location in self.pact.locations_on()]
+            where += "; today (they move at 08:00 UTC): " + ", ".join(spots)
+        elif self.places is not None:
             where += f"; {self.places.describe(offer.locations, offer.x, offer.y)}"
         note = f"buy {purchases:,}x" + (f" (makes {produced:,})" if produced != quantity else "") + " from the vendor"
         if notes:

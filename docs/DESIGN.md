@@ -842,3 +842,45 @@ single-item scans of the listings file (4.7 s each) and a cost tree of some
   copy is a derived cache, rebuilt from the archive at will; older copies for
   the kind are removed when a newer snapshot is indexed.  With no index
   directory (tests, library use) nothing is written and every request scans.
+
+
+### Owner's five changes after the first ladders (2026-09-10)
+
+**Pact Supply Network Agents.** `compass/sources/pact.py`: `gw2app-psna`
+(`GET https://gw2.app/api/v1/daily-psna?lang=en`, weekly, history kept,
+curated): today's rotation day, the location schedule for every rotation day
+(agent, region, point of interest with map, coordinates and chat link) and
+the recipe pool as item ids.  No live source exists for the recipe an agent
+sells today, so nothing is pulled daily.  `compass/graph/pact.py`: agents
+with a `Location` per rotation day; the rotation day for any date is counted
+from the fetch day (boundary 08:00 UTC) anchored on the rotation day the
+endpoint reported; the pool is split by rarity from the item data.
+`MysticCraftingData.vendor_offers` marks the agents' offers `pact_supply`
+with `daily_cap = 1`.  In the currency search the agents' offers become one
+`pact` route: per purchase the better of the fixed offers and one draw from
+each rarity pool (`_expected_max` over independent uniform draws), `agents`
+purchases a day.  The route text names the pools, the assumption and the
+agents' places today with chat links; a vendor step says the same.
+
+**Forge and craft shortlist.** `_cheap_estimate` ranks the recipes that
+consume an item by output-at-best-buy minus other inputs at lowest sell (or
+currency rate); the best `CRAFT_CANDIDATES` go through the full model.  Net
+is floored at zero; a losing recipe is remembered as `ValueResult.losing`
+and the currency search reports "a road exists but loses money at today's
+prices" separately from "no road to gold at all".
+
+**Routes kept apart from prices.** `find_routes` (search, passes until
+stable, `KEPT_ROUTES` per currency, fingerprinted by game build and dataset
+versions) writes `state/graph/currency-routes.json`; `price_routes` prices
+kept routes in dependency passes and writes `currency-rates.json`.  The
+recorder calls `_reprice_currencies` after every successful prices sweep
+(setting `market.currency_reprice`): a search when the fingerprint changed,
+a re-price otherwise; skipped for an hour when the last run took longer than
+the prices interval.  `compass/graph/factory.py` builds the graph for both
+the command line and the recorder.
+
+**Help text.** The default settings folder contains `%UserProfile%`; argparse
+reads `%` as a format code, so the help string escapes it.
+
+**Ladder heading.** "Each rung is what that amount is worth spent today":
+`describe` says "spent today" on every rung.
