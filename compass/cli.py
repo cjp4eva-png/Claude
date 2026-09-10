@@ -458,6 +458,28 @@ def cmd_gw2app(args: argparse.Namespace) -> int:
           + (f"; the site has nothing for {sum(health.get('missing', {}).values())} of the requests" if health.get("missing") else ""))
     if health.get("backoff_until"):
         print(f"{INFO} backing off until {_when(health.get('backoff_until'))} (the site asked, or failed)")
+    from .graph.gw2app_data import Gw2AppData, compare_timers
+    data = Gw2AppData(settings.reference.directory, settings.storage.state_directory)
+    rotating = data.rotating_item()
+    if rotating:
+        print(f"  Black Lion Chest rotating item today: item {rotating[0]} (page fetched {_when(rotating[1])})")
+    estreya_file = Path(settings.reference.directory) / "estreya" / "events.json"
+    if estreya_file.is_file() and data.feed("timers") is not None:
+        try:
+            differences = compare_timers(data, json.loads(estreya_file.read_text(encoding="utf-8")))
+        except (OSError, ValueError):
+            differences = {}
+        only_theirs, only_ours = differences.get("only_gw2app", []), differences.get("only_estreya", [])
+        log = Path(settings.storage.state_directory) / "gw2app" / "timer-differences.txt"
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.write_text("only in gw2.app timers:\n" + "\n".join(f"  {n}" for n in only_theirs)
+                       + "\n\nonly in the Estreya schedule:\n" + "\n".join(f"  {n}" for n in only_ours) + "\n", encoding="utf-8")
+        print(f"  timers against the Estreya schedule: {len(only_theirs)} name(s) only in gw2.app, {len(only_ours)} only in Estreya; list: {log}")
+    for kind in ("vendor-waypoint", "forge-yield"):
+        path = Path(settings.storage.state_directory) / "gw2app" / f"{kind}-differences.jsonl"
+        if path.is_file():
+            count = sum(1 for line in path.read_text(encoding="utf-8").splitlines() if line.strip())
+            print(f"  {kind} differences logged so far: {count} ({path})")
     return 0
 
 

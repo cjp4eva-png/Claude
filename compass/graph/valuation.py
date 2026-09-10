@@ -45,6 +45,7 @@ from .curated import COIN, ForgeRecipe, MysticCraftingData, VendorOffer
 from .currencies import CurrencyRates
 from .drops import ContainerDistribution, DropResearch, UNLOCK_NOTE
 from .pact import PactSupply
+from .gw2app_data import Gw2AppData
 from .loaders import MarketData, ReferenceData
 from .model import Book, Item, Recipe, Step, worst
 from .places import Places
@@ -224,9 +225,11 @@ class Graph:
                  research: ForgeResearch | None = None, drops: DropResearch | None = None,
                  salvage: SalvageResearch | None = None, currency_rates: CurrencyRates | None = None,
                  currency_overrides: Mapping[str, float] | None = None, pact: PactSupply | None = None,
+                 gw2app: Gw2AppData | None = None,
                  max_depth: int = MAX_DEPTH, journal: Path | None = None) -> None:
         self.salvage = salvage
         self.pact = pact
+        self.gw2app = gw2app
         self.currency_rates = currency_rates
         self.currency_overrides = dict(currency_overrides or {})
         self._value_memo: dict[tuple[int, int, frozenset[int]], ValueResult] = {}
@@ -646,10 +649,17 @@ class Graph:
                                 wanted.add(ingredient.item_id)
 
     def _redemption_offers(self, item_id: int) -> tuple[VendorOffer, ...]:
-        if self.curated is None:
-            return ()
         if item_id not in self._offers_costing:
-            self._offers_costing[item_id] = self.curated.offers_costing(item_id)
+            offers = list(self.curated.offers_costing(item_id)) if self.curated is not None else []
+            if self.gw2app is not None:
+                # gw2.app's catalogue (the Black Lion Chest Merchant's 1,100-odd statuette offers) fills
+                # what the vendor database lacks; identical offers are not counted twice.
+                seen = {(o.item_id, o.quantity, o.costs) for o in offers}
+                for offer in self.gw2app.offers_costing(item_id):
+                    if (offer.item_id, offer.quantity, offer.costs) not in seen:
+                        offers.append(offer)
+                        seen.add((offer.item_id, offer.quantity, offer.costs))
+            self._offers_costing[item_id] = tuple(offers)
         return self._offers_costing[item_id]
 
     def _open_value(self, item: Item, quantity: int, *, depth: int, stack: frozenset[int],
@@ -1755,6 +1765,15 @@ class Graph:
             if child.blocked and not blocked:
                 blocked.append(f"{child.name}: {child.blocked}")
         produced = runs * forge.output_count
+        if distribution is not None and self.gw2app is not None:
+            ours = distribution.success_probability * forge.output_count
+            wanted = frozenset((i.item_id, i.quantity) for i in forge.ingredients if i.item_id)
+            for ingredients, expected in self.gw2app.forge_expected(item.id):
+                if ingredients == wanted and ours > 0 and abs(expected - ours) / ours > 0.10:
+                    chance_note += f"; gw2.app expects about {expected:g} per attempt against our {ours:.2f} - logged, not adopted"
+                    self.gw2app.log_difference("forge-yield", f"{item.id}:{forge.id}",
+                                               {"item_id": item.id, "item": item.name, "recipe": forge.name,
+                                                "ours": round(ours, 3), "gw2app": expected, "recorded_attempts": distribution.attempts})
         note = f"Mystic Forge {runs:,}x" + (f", makes {produced:,}" if produced != quantity else "") + chance_note
         if forge.random:
             if distribution is not None and distribution.success_probability > 0:
@@ -1877,8 +1896,19 @@ class Graph:
             spots = [f"{agent.name} at {location.describe()}" if location else agent.name
                      for agent, location in self.pact.locations_on()]
             where += "; today (they move at 08:00 UTC): " + ", ".join(spots)
-        elif self.places is not None:
-            where += f"; {self.places.describe(offer.locations, offer.x, offer.y)}"
+        else:
+            ours = self.places.describe(offer.locations, offer.x, offer.y) if self.places is not None else ""
+            theirs = self.gw2app.vendor_waypoint(item.id, offer.vendor_name) if self.gw2app is not None else None
+            if theirs is not None:
+                where += f"; waypoint {theirs.describe()} (per gw2.app)"
+                match = re.search(r"nearest waypoint .*?(\[&[^\]]+\])", ours)
+                if match and match.group(1) != theirs.chat_link:
+                    where += f" - the map data pointed at {match.group(1)}"
+                    self.gw2app.log_difference("vendor-waypoint", f"{offer.id}",
+                                               {"item_id": item.id, "item": item.name, "vendor": offer.vendor_name,
+                                                "gw2app": theirs.describe(), "map_data": ours})
+            elif ours:
+                where += f"; {ours}"
         note = f"buy {purchases:,}x" + (f" (makes {produced:,})" if produced != quantity else "") + " from the vendor"
         if notes:
             note += "; " + "; ".join(notes)

@@ -884,3 +884,39 @@ reads `%` as a format code, so the help string escapes it.
 
 **Ladder heading.** "Each rung is what that amount is worth spent today":
 `describe` says "spent today" on every rung.
+
+
+## The gw2.app puller (`compass/gw2app.py`) and its consumers (`compass/graph/gw2app_data.py`)
+
+**Puller.** `Gw2AppPuller` owns one queue: `next_task` serves a due feed
+first (`FEEDS`, cadence per feed), else the next item task from `build_plan`
+(held/watched incl. the chest and the statuette first, then tradable, then
+the rest; per item `prices` -> `hourly` (first group only) -> `item`), skipping
+what the cache already holds (`_done` sets scanned from the folders at start;
+`DAILY_ITEMS` refresh daily).  `step` makes one request through its own
+`HttpClient` (throttle = 1/rate, no internal retries): 404/400/410 are
+recorded as missing and skipped; 429, 5xx and transport faults back off at
+once (30 s doubling to 30 min) and keep the task.  Records: item pages
+compact JSON with the envelope; price history as gzip columns with a
+`table` line naming it third-party-derived; feeds with their name.  Health
+under `state/gw2app/health.json` (requests, rate over the filled window,
+errors, cached counts, queue, ETA); progress in `progress.json`.  The
+recorder starts it as a daemon thread in `run_forever` when
+`market.gw2app_enabled`, and stops it with the same event.
+
+**Consumers.** `Gw2AppData` reads one page at a time (`page(item_id)`),
+never the whole cache: `guaranteed_contents` / `rotating_item` (the chest's
+`usedIn`), `vendor_offers` / `offers_costing` (vendoritem entries as
+`VendorOffer`s, negative ids, vendor name suffixed "(per gw2.app)"),
+`vendor_waypoint`, `forge_expected`, `wizard_vault_listings`, `timer_names`;
+`log_difference` appends one JSON line per distinct key under
+`state/gw2app/<kind>-differences.jsonl`.  `DropResearch.get` folds guaranteed
+contents in lazily (`_with_guaranteed`), replacing the curated chest's
+"Guaranteed Rotating Item" line with the named item.  `Graph._redemption_offers`
+unions the vendor database with gw2.app's catalogue; `_vendor_step` prefers
+gw2.app's waypoint and logs when the map data pointed elsewhere;
+`_forge_step` logs an expected yield that differs by more than a tenth;
+`_wizard_vault_routes` adds astral acclaim routes to the currency search;
+`compare_timers` diffs names with the Estreya schedule (written by the
+`gw2app` command).  The cost side's reverse container index stays wiki-only:
+the cache is per item and is not scanned whole.

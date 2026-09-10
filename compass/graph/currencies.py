@@ -402,6 +402,7 @@ def _search_currency(graph: "Graph", cid: int, offers: Iterable[VendorOffer],
     if pact is not None:
         scored.append((float("inf"), pact))          # always kept; priced like the rest
     scored.extend(_recipes_paid_in(graph, cid))
+    scored.extend(_wizard_vault_routes(graph, cid))
     scored.sort(key=lambda t: -t[0])
     routes = [route for _, route in scored[:KEPT_ROUTES]]
     reasons = [f"{key}: {len(examples)} offer(s), e.g. {', '.join(examples[:3])}"
@@ -412,6 +413,24 @@ def _search_currency(graph: "Graph", cid: int, offers: Iterable[VendorOffer],
     if worthless and not routes:
         reasons.append(f"{worthless} offer(s) buy things with no road to gold at all (account-bound, nothing to make or redeem)")
     return routes, reasons
+
+
+def _wizard_vault_routes(graph: "Graph", cid: int) -> list[tuple[float, Route]]:
+    """Astral acclaim: the Wizard's Vault listings per gw2.app (kept as offers)."""
+    gw2app = getattr(graph, "gw2app", None)
+    if gw2app is None or graph.reference.currencies.get(cid, "").lower() != "astral acclaim":
+        return []
+    found: list[tuple[float, Route]] = []
+    for item_id, count, cost, kind in gw2app.wizard_vault_listings():
+        output = graph.reference.items.get(item_id)
+        if output is None or cost <= 0:
+            continue
+        value = graph.value(output, count)
+        if value.total is None or value.total <= 0:
+            continue
+        found.append((value.total / cost, Route("offer", cid, cost, item_id, count, f"Wizard's Vault ({kind}, per gw2.app)",
+                                                 None, None, None, "purchase limits per season are not in the data", [])))
+    return found
 
 
 def _recipes_paid_in(graph: "Graph", cid: int) -> list[tuple[float, Route]]:

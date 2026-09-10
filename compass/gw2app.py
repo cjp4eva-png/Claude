@@ -65,6 +65,7 @@ FEEDS: dict[str, tuple[str, float]] = {
 #: Item pages refreshed every day regardless of the cache: the Black Lion Chest, whose
 #: ``usedIn`` names the current Guaranteed Rotating Item.
 DAILY_ITEMS: tuple[int, ...] = (20316,)
+BLACK_LION_STATUETTE = 86694
 BACKOFF_FIRST = 30.0
 BACKOFF_MAX = 1800.0
 HEALTH_FILENAME = "health.json"
@@ -166,7 +167,9 @@ class Gw2AppPuller:
             with gzip.open(tmp, "wt", encoding="utf-8") as out:
                 json.dump(document, out, separators=(",", ":"))
         else:
-            tmp.write_text(json.dumps(document, indent=1), encoding="utf-8")
+            compact = target.parent.name == "items"          # tens of thousands of pages: no indentation
+            tmp.write_text(json.dumps(document, indent=None if compact else 1, separators=(",", ":") if compact else None),
+                           encoding="utf-8")
         tmp.replace(target)
 
     @staticmethod
@@ -213,9 +216,12 @@ class Gw2AppPuller:
     def build_plan(self) -> list[Task]:
         """The queue in order of work: held/watched, tradable, the rest; prices then page."""
         now = int(self.clock.now().timestamp())
-        priority = [int(i) for i in self.priority_ids()]
         tradable = set(int(i) for i in self.tradable_ids())
         everything = [int(i) for i in self.item_ids()]
+        # The chest (its page names the rotating item) and the statuette (its page holds the
+        # merchant's catalogue) go first: the graph reads them on every question.
+        special = [i for i in (*DAILY_ITEMS, BLACK_LION_STATUETTE) if i in set(everything)]
+        priority = special + [int(i) for i in self.priority_ids()]
         seen: set[int] = set()
         groups: list[tuple[str, list[int], bool]] = [
             ("held or watched", [i for i in priority if not (i in seen or seen.add(i))], True),
@@ -379,7 +385,8 @@ class Gw2AppPuller:
         now = self.clock.monotonic()
         recent = [s for s in self.progress.recent if now - s < 300]
         remaining = len(self._plan)
-        rate = len(recent) / 300.0 if recent else 0.0
+        window = max(1.0, min(300.0, now - recent[0])) if recent else 300.0
+        rate = len(recent) / window if recent else 0.0
         return {
             "written_at": self.clock.now().isoformat(),
             "started_at": self.progress.started_at,

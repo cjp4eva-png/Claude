@@ -1067,6 +1067,39 @@ at today's prices", and the second is re-checked on every run.
 
 ---
 
+## gw2.app: the slow background copy
+
+gw2.app holds data the reference store lacks: daily prices back to 2014,
+every item's acquisition and use lists (vendors with their own waypoints,
+guaranteed container contents, Mystic Forge expectations, Wizard's Vault
+prices), and a set of small daily feeds. The site is one person's project
+with its own rate limiting and no published terms, so **all pulling goes
+through one background job** inside `python -m compass market run`:
+
+- about one and a half requests a second (`market.gw2app_rate_per_second`),
+  backing off at once on a 429 or any 5xx, resuming where it left off, never
+  re-fetching what is cached; it never blocks the recorder;
+- order of work: the items you hold or watch first, then every tradable
+  item, then the rest - per item the price history, then the page, and for
+  the first group a once-off hourly history to check against the recorder;
+  the fifteen feeds on their own cadence; a full pass is sized for about a day;
+- every record carries source `gw2app`, confidence `curated`, when it was
+  fetched and the request id, under `reference/gw2app/`. The price history is
+  a separate third-party-derived table, never merged with the recorder's own
+  snapshots.
+
+    python -m compass gw2app        what has arrived, the request rate, errors, the backoff
+
+The graph uses whatever has arrived and treats the rest as "not pulled yet":
+the Black Lion Chest's Guaranteed Rotating Item is the item gw2.app names
+today (its page is refreshed daily); statuettes and claim tickets redeem
+through the merchant's full catalogue; a vendor's own waypoint is preferred
+over the nearest-by-coordinates guess, with the difference logged; guaranteed
+container contents are deterministic edges; a Mystic Forge expectation that
+disagrees with the wiki research is logged, never adopted; Wizard's Vault
+listings rate astral acclaim; the timers are compared with the Estreya
+schedule by name. Difference logs live under `state/gw2app/`.
+
 ## For developers
 
 - [`docs/DESIGN.md`](docs/DESIGN.md) — architecture, behaviour guarantees, and

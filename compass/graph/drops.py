@@ -300,9 +300,14 @@ def _prefer(ids: list[int], items: Mapping[int, Any]) -> int:
 
 
 class DropResearch:
-    """Container distributions, from the stored wiki pages and the curated Black Lion table."""
+    """Container distributions, from the stored wiki pages and the curated Black Lion table,
+    with gw2.app's guaranteed contents folded in lazily per container."""
 
-    def __init__(self, distributions: Mapping[int, ContainerDistribution]) -> None:
+    def __init__(self, distributions: Mapping[int, ContainerDistribution], gw2app: Any = None,
+                 items: Mapping[int, Any] | None = None) -> None:
+        self.gw2app = gw2app
+        self._items = items or {}
+        self._merged: dict[int, ContainerDistribution | None] = {}
         self._by_container = dict(distributions)
         self._sources: dict[int, list[tuple[int, float]]] = {}
         for cid, dist in self._by_container.items():
@@ -322,7 +327,38 @@ class DropResearch:
         return len(self._by_container)
 
     def get(self, container_id: int) -> ContainerDistribution | None:
-        return self._by_container.get(int(container_id))
+        container_id = int(container_id)
+        if self.gw2app is None:
+            return self._by_container.get(container_id)
+        if container_id not in self._merged:
+            self._merged[container_id] = self._with_guaranteed(container_id, self._by_container.get(container_id))
+        return self._merged[container_id]
+
+    def _with_guaranteed(self, container_id: int, dist: ContainerDistribution | None) -> ContainerDistribution | None:
+        """gw2.app's guaranteed, fixed-count contents as deterministic edges; the Black Lion
+        Chest's 'Guaranteed Rotating Item' becomes the item its page names today."""
+        guaranteed = self.gw2app.guaranteed_contents(container_id)
+        if not guaranteed:
+            return dist
+        contents = list(dist.contents) if dist is not None else []
+        known_ids = {c.id for c in contents if c.kind == "item"}
+        rotating = None
+        if container_id == 20316:
+            rotating = self.gw2app.rotating_item()
+        for output_id, count, notes in guaranteed:
+            item = self._items.get(output_id)
+            name = item.name if item is not None else f"item {output_id}"
+            if rotating and output_id == rotating[0]:
+                contents = [c for c in contents if not (c.kind == "unknown" and "rotating" in c.name.lower())]
+                contents.append(Content("item", output_id, name, float(count),
+                                        f"the current Guaranteed Rotating Item per gw2.app (page fetched {rotating[1][:16].replace('T', ' ')})"))
+                continue
+            if output_id in known_ids:
+                continue
+            contents.append(Content("item", output_id, name, float(count), "guaranteed per gw2.app" + (f" ({notes})" if notes else "")))
+        if dist is None:
+            return ContainerDistribution(container_id, tuple(contents), 0, "gw2.app (guaranteed contents)", "curated")
+        return ContainerDistribution(**{**dist.__dict__, "contents": tuple(contents)})
 
     def requiring(self, item_id: int) -> list[ContainerDistribution]:
         """Containers that need ``item_id`` to open (a key): what the key is for."""
@@ -336,7 +372,7 @@ class DropResearch:
 
     @classmethod
     def load(cls, reference_dir: str | Path, items: Mapping[int, Any], currencies: Mapping[int, str],
-             curated_path: Path | None = None) -> "DropResearch":
+             curated_path: Path | None = None, gw2app: Any = None) -> "DropResearch":
         root = Path(reference_dir)
         index = NameIndex(items, currencies)
         candidates: dict[int, list[ContainerDistribution]] = {}
@@ -365,7 +401,7 @@ class DropResearch:
                 dist = chosen.get(cid)
                 if dist is not None:
                     chosen[cid] = ContainerDistribution(**{**dist.__dict__, "notes": dist.notes + (note,)})
-        return cls(chosen)
+        return cls(chosen, gw2app, items)
 
 
 def _page_distributions(title: str, text: str, pages: Mapping[str, str], index: NameIndex) -> list[ContainerDistribution]:
