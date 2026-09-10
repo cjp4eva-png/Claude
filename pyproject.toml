@@ -29,7 +29,10 @@ dev = ["pytest>=7,<9"]
 gw2api = "gw2api.cli:main"
 
 [tool.setuptools.packages.find]
-include = ["gw2api*"]
+include = ["gw2api*", "compass*"]
+
+[tool.setuptools.package-data]
+compass = ["curated/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

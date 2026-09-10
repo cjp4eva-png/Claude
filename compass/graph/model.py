@@ -183,6 +183,8 @@ class Step:
     #: The finished units of this item already owned, valued the same way.
     #: Kept apart from ``opportunity``: they are used up whichever route is taken.
     owned_opportunity: int | None = None
+    #: Where this happens, with a chat code: "Abram, Lion's Arch; nearest waypoint ... [&...]".
+    where: str | None = None
 
     @property
     def shortfall(self) -> int:
@@ -192,7 +194,8 @@ class Step:
         return {
             "kind": self.kind, "item_id": self.item_id, "name": self.name, "quantity": self.quantity,
             "have": self.have, "total": self.total, "unit_price": self.unit_price, "confidence": self.confidence,
-            "note": self.note, "blocked": self.blocked, "crafter": self.crafter,
+            "note": self.note, "blocked": self.blocked, "crafter": self.crafter, "where": self.where,
+            "opportunity": self.opportunity, "owned_opportunity": self.owned_opportunity,
             "children": [c.to_dict() for c in self.children],
         }
 

@@ -59,7 +59,7 @@ RECIPES = [
     {"id": 105, "type": "x", "output_item_id": 9, "output_item_count": 1, "time_to_craft_ms": 0, "disciplines": [], "min_rating": 0,
      "flags": [], "ingredients": [{"type": "Item", "id": 8, "count": 1}]},
 ]
-CURRENCIES = [{"id": 1, "name": "Coin"}, {"id": 61, "name": "Research Note"}]
+CURRENCIES = [{"id": 1, "name": "Coin"}, {"id": 2, "name": "Karma"}, {"id": 61, "name": "Research Note"}]
 BLACKLIST = [{"id": 6, "name": "Phantom Chest"}]
 
 PRICES = {

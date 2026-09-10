@@ -836,9 +836,31 @@ recommendation while an unblocked route exists; it is shown underneath,
 marked `[BLOCKED]`, with the remedy. `python -m compass account` shows the
 recorded account state in one screen.
 
-Not yet included, deliberately: vendor purchase prices, Mystic Forge
-recipes and containers. Until then "buy on the trading post" may show for an
-item a vendor sells more cheaply.
+### Vendors and the Mystic Forge
+
+Two more ways to obtain things, both from the Mystic Crafting database on
+the NAS (`python -m compass refresh mysticcrafting` loads it):
+
+- **Buying from a vendor**, in whatever the vendor charges: gold, karma,
+  laurels, map currencies, or other items. Gold is priced as gold; another
+  currency is covered from your wallet when you have enough ("paid from your
+  wallet (1,048,502 Karma there)") and otherwise says how short you are; an
+  item price is costed like any other ingredient. Purchase caps become days
+  ("daily cap 5: 3 day(s)") or a block ("only 2 purchases per account").
+  Every vendor step says **where**: the vendor, the map, and the nearest
+  waypoint's chat code, plus a closer point of interest when there is one.
+  The same offer at many vendors is shown once, with a count.
+- **The Mystic Forge**, from the same database. A recipe the database marks
+  "(random)" is priced as expected attempts using a small curated table of
+  chances that names its source, and marked **estimated**; a random recipe
+  with no known chance is unknown, never guessed.
+
+These routes are **curated** - assembled from the wiki by the addon's
+author, not published by ArenaNet - and the output says so. A route through
+one is never labelled confirmed.
+
+Still to come: containers (what a bag or chest is worth to open) and
+valuing currencies you do *not* have enough of.
 
 ---
 

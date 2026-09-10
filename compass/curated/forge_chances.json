@@ -1,0 +1,9 @@
+{
+  "_note": "Chance per attempt for Mystic Forge recipes the Mystic Crafting database marks '(random)'. The database carries no probability; these come from community research and are 'estimated', never 'confirmed'. Keyed by output item id.",
+  "19675": {
+    "name": "Mystic Clover",
+    "chance": 0.31,
+    "source": "https://wiki.guildwars2.com/wiki/Mystic_Clover/Drop_rate",
+    "note": "Community research on the 1x and 10x recipes converges on roughly 30-33% per attempt; the reference store keeps the page's raw sample rows (wiki-drop-rates) for re-deriving."
+  }
+}

@@ -535,3 +535,42 @@ with a swap note, then the closest character and how far short.
 Not here: material *reservations* across saved projects (step 7), and the
 `last_modified` gating of detailed character fetches (the bulk summary is a
 single request for 27 characters, so it is not worth it yet).
+
+
+## Curated edges, part 1: Mystic Forge and vendors (`compass/graph/curated.py`, `places.py`)
+
+Build-order step 5, first two edge types, from the Mystic Crafting SQLite
+in the reference store, opened read-only and queried per item as the walk
+touches it (`lru_cache`), so nothing is loaded that a question does not
+need.
+
+**Vendor offers.** `VendorSellsItem` joined to `Vendor`, live rows only
+(`IsHistorical = 0` on both, availability `Current` or blank); every
+`VendorSellsItemCost` row of an offer is a *combined* cost (100 karma **and**
+96 copper), currency ids matching `/v2/currencies`. Identical offers at many
+vendors fold into one, represented by a vendor that has coordinates, with a
+count. In the graph, coin costs are gold; other currencies go through the
+same wallet ledger as recipe ingredients (covered -> confirmed-as-curated,
+short -> unknown with the shortfall named); item costs recurse. Caps:
+daily/weekly become gate days on the ledger (named "item at vendor"), a
+total cap below the purchases needed blocks with the remedy, a character
+cap is a note. `Requirement` has its wiki markup stripped.
+
+**Where (scope spec §7.6).** `Places.load` indexes 3,525 waypoints and the
+landmarks from `api-continents` (deduplicated across floors, in continent
+coordinates - the same space the vendor database uses). A vendor with
+coordinates gets the nearest waypoint's name and chat code, and the nearest
+landmark when it is closer; `{0,0}` means "not on record", and the step says
+so rather than pointing somewhere. WvW vendors resolve against the Mists.
+
+**Forge recipes.** `Recipe.IsMysticForgeRecipe = 1` with `Ingredient` rows;
+the database's own "... Average" pseudo-recipes (output 0) are skipped; an
+ingredient with `ItemId = 0` (a "Symbol", a token) is an unknown child, not
+a free one. A recipe named "(random)" is priced as expected attempts from
+`compass/curated/forge_chances.json` (chance, source, note - version
+controlled, as document 01 §8 wants) and marked `estimated`; without an
+entry it is `unknown`. Confidence for the rest is `curated`.
+
+Run for real: the reagent a vendor sells at 1s 50c against a 1s 76c listing,
+Mystic Clovers at ~31% per attempt with Philosopher's Stones bought from
+Miyani for spirit shards from the wallet, obsidian shards for karma.

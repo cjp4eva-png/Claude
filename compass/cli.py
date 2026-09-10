@@ -34,7 +34,7 @@ from gw2api.settings import (
 
 from .account import AccountState
 from .archive import human_bytes
-from .graph import Graph, MarketData, ReferenceData, format_gold
+from .graph import Graph, MarketData, MysticCraftingData, Places, ReferenceData, format_gold
 from .graph.loaders import LookupError_
 from .http import HttpClient
 from .manifest import parse_time
@@ -431,7 +431,9 @@ def _graph(args: argparse.Namespace) -> tuple[Settings, Graph]:
     reference = ReferenceData.load(settings.reference.directory)
     market = MarketData.load(settings.storage.directory)
     account = AccountState.load(settings.storage.directory)
-    return settings, Graph(reference, market, account)
+    curated = MysticCraftingData.load(settings.reference.directory)
+    places = Places.load(settings.reference.directory)
+    return settings, Graph(reference, market, account, curated=curated, places=places)
 
 
 def _freshness_line(graph: Graph) -> str:
@@ -472,6 +474,8 @@ def _print_steps(steps, indent: int = 0) -> None:  # type: ignore[no-untyped-def
                   f"{format_gold(step.owned_opportunity)} if sold instead")
         if step.note:
             print(f"{pad}{'':12} {'':>9}  {step.note}")
+        if step.where:
+            print(f"{pad}{'':12} {'':>9}  where: {step.where}")
         if step.blocked:
             print(f"{pad}{'':12} {'':>9}  blocked: {step.blocked}")
         if step.children:
@@ -524,8 +528,8 @@ def cmd_cost(args: argparse.Namespace) -> int:
     print(f"  {_freshness_line(graph)}")
     print()
     labels = {"tp_buy": "Buy on the trading post", "craft": "Craft it", "unknown": "No known route",
-              "owned": "You already have it"}
-    mark = OK if result.confidence == "confirmed" and not result.blocked else INFO
+              "owned": "You already have it", "forge": "Mystic Forge", "vendor_buy": "Buy from a vendor"}
+    mark = OK if result.confidence in ("confirmed", "curated") and not result.blocked else INFO
     shortfall = result.quantity - result.have
     headline = f"{mark} Cheapest known: {labels.get(result.method, result.method)} - {format_gold(result.total)} in gold"
     if result.method == "owned":
@@ -568,7 +572,13 @@ def cmd_cost(args: argparse.Namespace) -> int:
         _print_steps(result.alternatives, indent=1)
     for note in result.notes:
         print(f"       note: {note}")
-    if result.confidence != "confirmed":
+    if result.confidence == "curated":
+        print()
+        print(f"{INFO} [curated]: this route relies on the vendor/forge database assembled from the wiki, not on ArenaNet's own data.")
+    elif result.confidence == "estimated":
+        print()
+        print(f"{INFO} [estimated]: this route relies on community research (a drop or forge chance), not on published numbers.")
+    elif result.confidence != "confirmed":
         print()
         print(f"{INFO} This route is marked [{result.confidence}] - it is not a recommendation until every step is known.")
     return 0

@@ -36,8 +36,10 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ..account import AccountState
+from .curated import COIN, ForgeRecipe, MysticCraftingData, VendorOffer
 from .loaders import MarketData, ReferenceData
 from .model import Book, Item, Recipe, Step, worst
+from .places import Places
 
 #: The trading post takes 5% on listing and 10% on sale, each at least 1c.
 #: Applied here, once, at the edge definition - never at a call site.
@@ -118,12 +120,13 @@ class _Ledger:
     def __init__(self, account: AccountState | None) -> None:
         self.items: dict[int, int] = {i: h.total for i, h in account.holdings.items()} if account else {}
         self.wallet: dict[int, int] = dict(account.wallet) if account else {}
-        self.gated: dict[int, int] = {}
+        #: key -> (days, label): every time-gated step met on the route.
+        self.gated: dict[Any, tuple[int, str]] = {}
 
-    def snapshot(self) -> tuple[dict[int, int], dict[int, int], dict[int, int]]:
+    def snapshot(self) -> tuple[dict[int, int], dict[int, int], dict[Any, tuple[int, str]]]:
         return dict(self.items), dict(self.wallet), dict(self.gated)
 
-    def restore(self, saved: tuple[dict[int, int], dict[int, int], dict[int, int]]) -> None:
+    def restore(self, saved: tuple[dict[int, int], dict[int, int], dict[Any, tuple[int, str]]]) -> None:
         self.items, self.wallet, self.gated = dict(saved[0]), dict(saved[1]), dict(saved[2])
 
     def take_item(self, item_id: int, need: int) -> int:
@@ -143,10 +146,13 @@ class _Ledger:
 
 class Graph:
     def __init__(self, reference: ReferenceData, market: MarketData, account: AccountState | None = None,
-                 *, max_depth: int = MAX_DEPTH) -> None:
+                 *, curated: MysticCraftingData | None = None, places: Places | None = None,
+                 max_depth: int = MAX_DEPTH) -> None:
         self.reference = reference
         self.market = market
         self.account = account if (account is not None and account.loaded) else None
+        self.curated = curated
+        self.places = places
         self.max_depth = max_depth
         self._cost_memo: dict[tuple[int, int], CostResult] = {}
         self._ledger = _Ledger(None)
@@ -270,18 +276,15 @@ class Graph:
         return result
 
     def _gated_days(self) -> tuple[int, str | None]:
-        """Per account per day: each gated item once a day; the plan needs the largest."""
+        """Per account per day: each gate on its own clock; the plan needs the largest."""
         best, by = 0, None
-        for item_id, runs in self._ledger.gated.items():
-            days = runs
-            if self.account is not None and self.account.daily_done_for(item_id):
-                days += 1
+        for days, label in self._ledger.gated.values():
             if days > best:
-                best, by = days, self.reference.items[item_id].name if item_id in self.reference.items else str(item_id)
+                best, by = days, label
         return best, by
 
     def _preload_books(self, item: Item, quantity: int) -> None:
-        """One pass over the listings for every item the recipe tree can touch."""
+        """One pass over the listings for every item the route tree can touch."""
         wanted: set[int] = set()
         stack = [(item.id, 0)]
         seen: set[int] = set()
@@ -295,6 +298,15 @@ class Graph:
                 for ingredient in recipe.ingredients:
                     if ingredient.kind == "Item":
                         stack.append((ingredient.id, depth + 1))
+            if self.curated is not None:
+                for forge in self.curated.forge_recipes(item_id):
+                    for ingredient in forge.ingredients:
+                        if ingredient.item_id:
+                            stack.append((ingredient.item_id, depth + 1))
+                for offer in self.curated.vendor_offers(item_id):
+                    for cost in offer.costs:
+                        if cost.kind == "item":
+                            stack.append((cost.id, depth + 1))
         self.market.ensure_books(wanted)
 
     def _opportunity(self, item: Item, quantity: int) -> tuple[int | None, str]:
@@ -343,9 +355,9 @@ class Graph:
         self._ledger.restore(before)
 
         if item.id in stack:
-            notes.append("crafting loop detected; not followed")
+            notes.append("loop detected; not followed")
         elif depth >= self.max_depth:
-            notes.append(f"recipe tree deeper than {self.max_depth} steps; not followed")
+            notes.append(f"route tree deeper than {self.max_depth} steps; not followed")
         else:
             for group in self._recipe_groups(item.id):
                 self._ledger.restore(before)
@@ -355,12 +367,25 @@ class Graph:
                                                  learned_from_item=all("LearnedFromItem" in r.flags for r in group))
                 options.append((step, time_ms))
                 states.append(self._ledger.snapshot())
+            if self.curated is not None:
+                for forge in self.curated.forge_recipes(item.id):
+                    self._ledger.restore(before)
+                    options.append((self._forge_step(item, shortfall, forge, depth=depth, stack=stack | {item.id}), 0))
+                    states.append(self._ledger.snapshot())
+                for offer in self.curated.vendor_offers(item.id):
+                    self._ledger.restore(before)
+                    options.append((self._vendor_step(item, shortfall, offer, depth=depth, stack=stack | {item.id}), 0))
+                    states.append(self._ledger.snapshot())
         self._ledger.restore(before)
 
         if not options:
-            step = Step("unknown", item.id, item.name, need, None, "unknown",
-                        "no known way to obtain this (vendor purchases and Mystic Forge recipes are not loaded yet)",
-                        have=have, opportunity=opportunity)
+            if item.id in stack:
+                why = "this route needs the item itself (a loop), so it cannot be followed here"
+            else:
+                hint = ("" if self.curated is not None
+                        else " (vendor purchases and Mystic Forge recipes are not loaded - run 'python -m compass refresh mysticcrafting')")
+                why = f"no known way to obtain this{hint}"
+            step = Step("unknown", item.id, item.name, need, None, "unknown", why, have=have, opportunity=opportunity)
             return CostResult(item, need, None, "unknown", "unknown", [step], have=have,
                               opportunity=opportunity, opportunity_unknown=opportunity_unknown, notes=notes)
 
@@ -523,9 +548,11 @@ class Graph:
         for line in extra:
             note += f"; {line}"
         if self.reference.daily_gated(item):
-            self._ledger.gated[item.id] = self._ledger.gated.get(item.id, 0) + runs
-            note += f"; daily-limited: {runs:,} craft(s), one per day"
+            previous = self._ledger.gated.get(("daily", item.id), (0, item.name))[0]
             done = self.account.daily_done_for(item.id) if self.account is not None else None
+            days = previous + runs + (1 if done is True and previous == 0 else 0)
+            self._ledger.gated[("daily", item.id)] = (days, item.name)
+            note += f"; daily-limited: {runs:,} craft(s), one per day"
             if done is True:
                 note += " (today's is already done)"
             elif done is None and self.account is not None:
@@ -536,6 +563,138 @@ class Graph:
         if step.total is not None and quantity:
             step.unit_price = step.total / quantity
         return step, time_ms
+
+    # ------------------------------------------------------- curated edges --
+
+    def _forge_step(self, item: Item, quantity: int, forge: ForgeRecipe, *, depth: int, stack: frozenset[int]) -> Step:
+        runs = math.ceil(quantity / forge.output_count)
+        attempts = runs
+        chance_note = ""
+        chance: float | None = None
+        if forge.random:
+            chance, why = self.curated.chance(item.id) if self.curated else (None, "chance per attempt not known")
+            if chance:
+                attempts = math.ceil(runs / chance)
+                chance_note = f"; random result, {why}: expect about {attempts:,} attempts for {runs:,} success(es)"
+            else:
+                chance_note = f"; random result and the {why} - cannot price it"
+        children: list[Step] = []
+        total = 0
+        opportunity = 0
+        confidence = "curated"
+        blocked: list[str] = []
+        for ingredient in forge.ingredients:
+            needed = ingredient.quantity * attempts
+            if not ingredient.item_id:
+                child = Step("unknown", None, ingredient.name or "unnamed ingredient", needed, None, "unknown",
+                             "the vendor database could not resolve this ingredient to an item")
+            else:
+                child_item = self.reference.items.get(ingredient.item_id)
+                if child_item is None:
+                    child = Step("unknown", ingredient.item_id, ingredient.name or f"item {ingredient.item_id}", needed,
+                                 None, "unknown", "not in the item data")
+                else:
+                    sub = self._cost(child_item, needed, depth=depth + 1, stack=stack)
+                    first = sub.steps[0] if sub.steps else None
+                    child = Step(sub.method, child_item.id, child_item.name, needed, sub.total, sub.confidence,
+                                 first.note if first else "", children=list(first.children) if first else [],
+                                 have=sub.have, blocked=first.blocked if first else None,
+                                 crafter=first.crafter if first else None, where=first.where if first else None,
+                                 opportunity=(sub.opportunity or 0) + (sub.owned_opportunity or 0))
+                    child.unit_price = sub.per_unit
+            children.append(child)
+            if child.total is None:
+                confidence = "unknown"
+            else:
+                total += child.total
+            opportunity += child.opportunity or 0
+            confidence = worst(confidence, child.confidence)
+            if child.blocked and not blocked:
+                blocked.append(f"{child.name}: {child.blocked}")
+        produced = runs * forge.output_count
+        note = f"Mystic Forge {runs:,}x" + (f", makes {produced:,}" if produced != quantity else "") + chance_note
+        if forge.random:
+            confidence = worst(confidence, "estimated") if chance else "unknown"
+        step = Step("forge", item.id, item.name, quantity, None if confidence == "unknown" else total, confidence,
+                    note, children=children, blocked="; ".join(blocked) or None, opportunity=opportunity,
+                    where="any Mystic Forge (Lion's Arch, Mystic Plaza)")
+        if step.total is not None and quantity:
+            step.unit_price = step.total / quantity
+        return step
+
+    def _vendor_step(self, item: Item, quantity: int, offer: VendorOffer, *, depth: int, stack: frozenset[int]) -> Step:
+        purchases = math.ceil(quantity / offer.quantity)
+        produced = purchases * offer.quantity
+        children: list[Step] = []
+        gold = 0
+        opportunity = 0
+        confidence = "curated"
+        blocked: list[str] = []
+        notes: list[str] = []
+        for cost in offer.costs:
+            amount = cost.amount * purchases
+            if cost.kind == "currency":
+                if cost.id == COIN:
+                    gold += amount
+                    child = Step("currency", None, "Coin", amount, amount, "curated", "paid to the vendor")
+                else:
+                    child = self._currency_step(cost.id, amount)
+                    child.confidence = worst(child.confidence, "curated")
+            else:
+                cost_item = self.reference.items.get(cost.id)
+                if cost_item is None:
+                    child = Step("unknown", cost.id, f"item {cost.id}", amount, None, "unknown", "not in the item data")
+                else:
+                    sub = self._cost(cost_item, amount, depth=depth + 1, stack=stack)
+                    first = sub.steps[0] if sub.steps else None
+                    child = Step(sub.method, cost_item.id, cost_item.name, amount, sub.total, sub.confidence,
+                                 first.note if first else "", children=list(first.children) if first else [],
+                                 have=sub.have, blocked=first.blocked if first else None,
+                                 crafter=first.crafter if first else None, where=first.where if first else None,
+                                 opportunity=(sub.opportunity or 0) + (sub.owned_opportunity or 0))
+                    child.unit_price = sub.per_unit
+                    if sub.total is not None:
+                        gold += sub.total
+            children.append(child)
+            if child.total is None:
+                confidence = "unknown"
+            opportunity += child.opportunity or 0
+            confidence = worst(confidence, child.confidence)
+            if child.blocked and not blocked:
+                blocked.append(f"{child.name}: {child.blocked}")
+
+        if offer.total_cap is not None and purchases > offer.total_cap:
+            blocked.append(f"only {offer.total_cap} purchase(s) per account at this vendor; {purchases:,} needed")
+        if offer.character_cap is not None and purchases > offer.character_cap:
+            notes.append(f"{offer.character_cap} purchase(s) per character - needs {math.ceil(purchases / offer.character_cap)} characters")
+        if offer.daily_cap:
+            days = math.ceil(purchases / offer.daily_cap)
+            self._ledger.gated[("vendor", offer.id)] = (days, f"{item.name} at {offer.vendor_name}")
+            notes.append(f"daily cap {offer.daily_cap}: {days} day(s)")
+        elif offer.weekly_cap:
+            weeks = math.ceil(purchases / offer.weekly_cap)
+            self._ledger.gated[("vendor", offer.id)] = (weeks * 7, f"{item.name} at {offer.vendor_name}")
+            notes.append(f"weekly cap {offer.weekly_cap}: {weeks} week(s)")
+        if offer.requirement:
+            if "festival" in offer.requirement.lower():
+                blocked.append(f"only available during {offer.requirement} - not assumed to be on")
+            else:
+                notes.append(f"requires {offer.requirement} (not checked)")
+
+        where = f"{offer.vendor_name}" + (f", {offer.locations[0]}" if offer.locations else "")
+        if offer.also_at:
+            where += f" (and {offer.also_at} other vendor{'s' if offer.also_at > 1 else ''})"
+        if self.places is not None:
+            found = self.places.describe(offer.x, offer.y, in_the_mists=offer.in_the_mists)
+            where += f"; {found}" if found else "; location not on record"
+        note = f"buy {purchases:,}x" + (f" (makes {produced:,})" if produced != quantity else "") + " from the vendor"
+        if notes:
+            note += "; " + "; ".join(notes)
+        step = Step("vendor_buy", item.id, item.name, quantity, None if confidence == "unknown" else gold, confidence,
+                    note, children=children, blocked="; ".join(blocked) or None, opportunity=opportunity, where=where)
+        if step.total is not None and quantity:
+            step.unit_price = step.total / quantity
+        return step
 
     def _currency_step(self, currency_id: int, needed: int) -> Step:
         if currency_id == COIN_CURRENCY_ID:
@@ -571,9 +730,11 @@ class Graph:
     def freshness(self, now: _dt.datetime | None = None) -> dict[str, Any]:
         now = now or _dt.datetime.now(tz=_dt.timezone.utc)
         out: dict[str, Any] = {**self.market.ages(now), "game_build": self.market.game_build,
-                               "versions": self.reference.versions}
+                               "versions": dict(self.reference.versions)}
         if self.account is not None:
             out.update(self.account.ages(now))
+        if self.curated is not None:
+            out["versions"]["mysticcrafting"] = self.curated.version or "loaded"
         return out
 
 
