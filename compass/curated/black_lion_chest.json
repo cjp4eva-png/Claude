@@ -1,0 +1,56 @@
+{
+  "_note": "The Black Lion Chest's pool structure from ArenaNet's Disclosure of Odds, split into the two common pools as derived in document 02 (each pool sums to 100%). Every 'text' string is checked against the odds page in the reference store when this table is loaded; if any line no longer appears the table is refused and the wiki estimate is used with a note. 'pct' is per chest (the fifth-slot figures are absolute, not conditional on the 10%). The rotating item and the exclusive skins are not on record, so they stay unknown - listed in kind, never guessed.",
+  "item": "Black Lion Chest",
+  "source": "ArenaNet Disclosure of Odds (help.guildwars2.com, article 26106005230611); pool split derived in document 02",
+  "requires": [{"item": "Black Lion Chest Key", "per_opening": 1}],
+  "notes": ["the two common pools are derived from the published percentages (each sums to 100%), not published as pools"],
+  "guaranteed": [
+    {"item": "Black Lion Statuette", "quantity": 1, "expected_per_chest": 1, "text": "Guaranteed Black Lion Statuette 100.00%"},
+    {"name": "Guaranteed Rotating Item", "expected_per_chest": 1, "text": "Guaranteed Rotating Item 100.00%", "note": "changes each chest update - which item is not on record"}
+  ],
+  "pools": {
+    "A": [
+      {"currency": "Transmutation Charge", "quantity": 5, "pct": 15.53, "text": "Transmutation Charge (5) 15.53%"},
+      {"item": "Revive Orb", "quantity": 1, "pct": 15.53, "text": "Revive Orb 15.53%"},
+      {"name": "a rotating Black Lion Dye Kit", "pct": 46.6, "text": "Rotating Dye Kit 11.65% per Dye Kit (46.6% Total)", "note": "which four kits rotate is not on record"},
+      {"item": "Upgrade Extractor", "quantity": 1, "pct": 7.77, "text": "Upgrade Extractor 7.77%"},
+      {"item": "Metabolic Primer", "quantity": 1, "pct": 5.83, "text": "Metabolic Primer 5.83%"},
+      {"item": "Utility Primer", "quantity": 1, "pct": 5.83, "text": "Utility Primer 5.83%"},
+      {"item": "Black Lion Statuette", "quantity": 2, "pct": 2.91, "text": "Black Lion Statuette (2) 2.91%"}
+    ],
+    "B": [
+      {"item": "Black Lion Claim Ticket Scrap", "quantity": 1, "pct": 15.87, "text": "Black Lion Claim Ticket Scrap 15.87%"},
+      {"item": "Teleport to Friend", "quantity": 1, "pct": 12.70, "text": "Teleport to Friend 12.70%"},
+      {"item": "Large Crafting Bag", "quantity": 2, "pct": 11.11, "text": "Large Crafting Bag (2) 11.11%"},
+      {"item": "Heavy Crafting Bag", "quantity": 2, "pct": 11.11, "text": "Heavy Crafting Bag (2) 11.11%"},
+      {"item": "Black Lion Material Bag", "quantity": 1, "pct": 9.52, "text": "Black Lion Material Bag 9.52%"},
+      {"item": "Guaranteed Wardrobe Unlock", "quantity": 1, "pct": 7.94, "text": "Guaranteed Wardrobe Unlock 7.94%"},
+      {"item": "Black Lion Miniature Claim Ticket", "quantity": 1, "pct": 7.94, "text": "Black Lion Miniature Claim Ticket 7.94%"},
+      {"item": "Black Lion Commemorative Coin", "quantity": 1, "pct": 4.76, "text": "Black Lion Commemorative Coin 4.76%"},
+      {"item": "Black Lion Lockbreaker Kit", "quantity": 1, "pct": 4.76, "text": "Black Lion Lockbreaker Kit 4.76%"},
+      {"item": "Tyrian Exchange Voucher", "quantity": 1, "pct": 4.76, "text": "Tyrian Exchange Voucher 4.76%"},
+      {"item": "Guaranteed Weapon Unlock", "quantity": 1, "pct": 4.76, "text": "Guaranteed Weapon Unlock 4.76%"},
+      {"item": "Guaranteed Armor Unlock", "quantity": 1, "pct": 4.76, "text": "Guaranteed Armor Unlock 4.76%"}
+    ]
+  },
+  "fifth_slot": [
+    {"name": "the Returning Exclusive skin", "pct": 1.2, "text": "Returning Exclusive 1.2%", "note": "which skin is not on record; suppressed if already unlocked"},
+    {"name": "the New Exclusive skin", "pct": 1.9, "text": "New Exclusive 1.9%", "note": "which skin is not on record; suppressed if already unlocked"},
+    {"name": "an uncommon Black Lion weapon skin", "pct": 3.74, "text": "Uncommon Black Lion Weapon 0.22% per weapon (3.74% Total)", "note": "which set is not on record"},
+    {"item": "Vintage Black Lion Weapon Box", "quantity": 1, "pct": 0.24, "text": "Vintage Black Lion Weapon Box 0.24%"},
+    {"item": "Black Lion Claim Ticket", "quantity": 1, "pct": 0.99, "text": "Black Lion Claim Ticket 0.99%"},
+    {"name": "a rare Black Lion weapon skin", "pct": 1.02, "text": "Rare Black Lion Weapon 0.06% per weapon (1.02% Total)", "note": "which set is not on record"},
+    {"name": "a Glyph", "pct": 0.16, "text": "Glyph 0.08% per Glyph (0.16% Total)", "note": "which glyphs is not on record"},
+    {"item": "Black Lion Statuette", "quantity": 25, "pct": 0.07, "text": "Black Lion Statuette (25) 0.07%"},
+    {"item": "Unopened Endless Mystery Tonic", "quantity": 1, "pct": 0.09, "text": "Unopened Endless Mystery Tonic 0.09%"},
+    {"item": "Golden Black Lion Chest Key", "quantity": 3, "pct": 0.06, "text": "Golden Black Lion Chest Key (3) 0.06%"},
+    {"name": "a home-instance resource node", "pct": 0.36, "text": "Resource Node 0.09% per Node (0.36% Total)", "note": "which nodes is not on record"},
+    {"item": "Permanent Crafting Station Contract", "quantity": 1, "pct": 0.006, "text": "Permanent Crafting Station Contract 0.006%"},
+    {"item": "Permanent Trading Post Express Contract", "quantity": 1, "pct": 0.006, "text": "Permanent Trading Post Express Contract 0.006%"},
+    {"item": "Endless Upgrade Extractor Contract", "quantity": 1, "pct": 0.006, "text": "Endless Upgrade Extractor Contract 0.006%"},
+    {"item": "Permanent Black Lion Merchant Contract", "quantity": 1, "pct": 0.006, "text": "Permanent Black Lion Merchant Contract 0.006%"},
+    {"item": "Permanent Bank Access Contract", "quantity": 1, "pct": 0.006, "text": "Permanent Bank Access Contract 0.006%"},
+    {"item": "Endless Reinforcing Contract", "quantity": 1, "pct": 0.006, "text": "Endless Reinforcing Contract 0.006%"},
+    {"item": "Permanent Hair Stylist Contract", "quantity": 1, "pct": 0.006, "text": "Permanent Hair Stylist Contract 0.006%"}
+  ]
+}

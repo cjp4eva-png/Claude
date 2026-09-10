@@ -873,8 +873,53 @@ These routes are **curated** - assembled from the wiki by the addon's
 author, not published by ArenaNet - and the output says so. A route through
 one is never labelled confirmed.
 
-Still to come: containers (what a bag or chest is worth to open) and
-valuing currencies you do *not* have enough of.
+### Containers: what a bag or chest is worth opened
+
+`value` on a container now compares selling it unopened with **opening
+it**, and the higher figure wins:
+
+    python -m compass value "Heavy Moldy Bag" --qty 100
+    [ -- ] Realisable now: 2g 00s 07c  (2s 00c each)  (opened)  [estimated]
+           Open them: contents worth about 2g 00s 07c against 1g 73s 55c sold unopened.
+           contents per opening (GW2 Wiki: Heavy Moldy Bag/Drop rate (15,829 recorded openings)):
+                       3c  Silk Scrap  - about 0.363 per opening; sold on the trading post
+                       ...
+
+- **Where the numbers come from.** The wiki's drop-rate research pages
+  (1,150 of them, already in the reference store) give what each container
+  gave across recorded openings; the program divides by the number of
+  openings and shows that number, because 30 recorded openings and 30,000
+  are not the same claim. Where a page records level-80 openings
+  separately, only those are used. Everything from the wiki is **estimated**.
+- **The Black Lion Chest uses ArenaNet's own odds** (the Disclosure of Odds
+  page, **confirmed**), in a curated table that is checked against the page
+  on record every time it loads: if the page changes, the table is refused
+  and the wiki estimate is used with a note. The rotating item, the dye kits
+  and the exclusive skins are not on record, so they are listed as not
+  priced rather than guessed. The key each chest needs has no gold price yet
+  (it comes from the gem store), so the chest's figure says "before keys" and
+  does not replace the selling price.
+- **Each content is valued at the quantity you would actually get**, walking
+  the buy orders, so opening a thousand bags does not pretend the market
+  absorbs a thousand of everything at today's best price.
+- **Account-bound contents go through what they buy.** A claim ticket,
+  statuette or miniature ticket cannot be sold, but the vendor that takes
+  them sells things that can: the program finds the best such purchase and
+  values the token that way, showing the route ("buy 1x ... for 5 Black Lion
+  Statuette ..., sold on the trading post"). These outputs are also listed
+  **in kind** - "0.159 Black Lion Claim Ticket Scrap per opening" - so the
+  gold figure never hides what you would really be holding.
+- **What it will not price** it says so, with the reason: random gear pieces
+  ("valued at the salvage step"), the Guaranteed Weapon / Armor / Wardrobe
+  Unlocks ("valued at the skins step"), wallet currencies ("not decided
+  yet"), and names on a page that match no item.
+- **Opening as a way to obtain something.** `cost` also considers opening a
+  container you can buy, buy from a vendor, or already own - enough openings
+  for the expected yield, with everything else the openings give valued and
+  netted off as "comes back". Only the six best-yielding obtainable
+  containers are considered, and only near the top of the route tree.
+
+Still to come: salvage, and valuing currencies you do *not* have enough of.
 
 ---
 

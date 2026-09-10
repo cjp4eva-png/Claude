@@ -2,15 +2,19 @@
 reference store already holds (``wiki-drop-rates``).
 
 The pages use the wiki's research templates: an ``{{SDRH ...}}`` header that
-names each outcome slot (``s1 = clover | l1 = Mystic Clover``), then one
-``{{SDRL | clover = 3 | bolt = 1 | ... }}`` line per contributor, each field
-being *how many attempts* produced that outcome.  Summing the fields gives
-the outcome distribution and the sample size behind it - which the output
+names each outcome slot (a positional ``Silk Scrap``, optionally with a short
+alias ``s1 = Silk`` used in the data lines and a link ``l1 = ...`` naming the
+exact item), then one ``{{SDRL | Total = 750 | Silk = 233 | ... }}`` line per
+contributor.  Each field is how many of that outcome the contributor
+received; ``Total`` is how many attempts (openings) that took.  Pages for
+one-outcome-per-attempt research (the Mystic Forge) carry no ``Total``:
+there the attempts are the sum of the fields.  Summing across contributors
+gives the distribution and the sample size behind it - which the output
 always shows, because 300 attempts and 30,000 are not the same claim.
 
-How *much* of an outcome one attempt yields is a different fact, stated in
-prose on the page; it lives in ``compass/curated/forge_outcomes.json`` with
-its source.  Everything here is ``estimated``.
+How *much* of an outcome one forge attempt yields is a different fact,
+stated in prose on the page; it lives in ``compass/curated/forge_outcomes.json``
+with its source.  Everything here is ``estimated``.
 """
 
 from __future__ import annotations
@@ -19,29 +23,95 @@ import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Iterator, Mapping
 
 from ..sources.arenanet import read_rows
 
 CURATED_DIR = Path(__file__).resolve().parent.parent / "curated"
-_HEADER = re.compile(r"\{\{SDRH(.*?)\n\s*\}\}|\{\{SDRH(.*?)\}\}", re.S)
-_LINE = re.compile(r"\{\{SDRL(.*?)\}\}", re.S)
-_SLOT = re.compile(r"\|\s*s(\d+)\s*=\s*([\w-]+)")
-_LABEL = re.compile(r"\|\s*l(\d+)\s*=\s*([^|\n]*)")
-_TITLE = re.compile(r"title\s*=\s*([^|\n]+)")
-_FIELD = re.compile(r"([\w-]+)\s*=\s*(\d+)")
+_COMMENT = re.compile(r"<!--.*?-->", re.S)
+_PRE = re.compile(r"<pre\b.*?</pre>|<nowiki>.*?</nowiki>", re.S | re.I)
+_NAMED_KEY = re.compile(r"^[\w .'()/&+-]+$")
+
+
+def strip_markup(wikitext: str) -> str:
+    """Comments and example blocks removed: they hold template lines that are not data."""
+    return _PRE.sub("", _COMMENT.sub("", wikitext))
+
+
+def iter_templates(text: str, name: str) -> Iterator[tuple[int, int, str]]:
+    """``(start, end, body)`` of every ``{{name ...}}`` block, braces balanced."""
+    pattern = re.compile(r"\{\{\s*" + re.escape(name) + r"(?=[\s|}])", re.I)
+    for match in pattern.finditer(text):
+        depth = 0
+        i = match.start()
+        while i < len(text) - 1:
+            pair = text[i:i + 2]
+            if pair == "{{":
+                depth += 1
+                i += 2
+                continue
+            if pair == "}}":
+                depth -= 1
+                i += 2
+                if depth == 0:
+                    yield match.start(), i, text[match.end():i - 2]
+                    break
+                continue
+            i += 1
+
+
+def split_args(body: str) -> tuple[list[str], dict[str, str]]:
+    """A template body into positional and named arguments, honouring nested
+    ``{{ }}`` and ``[[ ]]`` so a signature's pipes and equals signs stay put."""
+    parts: list[str] = []
+    current: list[str] = []
+    depth = 0
+    i = 0
+    while i < len(body):
+        pair = body[i:i + 2]
+        if pair in ("{{", "[["):
+            depth += 1
+            current.append(pair)
+            i += 2
+            continue
+        if pair in ("}}", "]]"):
+            depth = max(0, depth - 1)
+            current.append(pair)
+            i += 2
+            continue
+        if body[i] == "|" and depth == 0:
+            parts.append("".join(current))
+            current = []
+        else:
+            current.append(body[i])
+        i += 1
+    parts.append("".join(current))
+    positional: list[str] = []
+    named: dict[str, str] = {}
+    for part in parts:
+        if "=" in part:
+            key, value = part.split("=", 1)
+            key = key.strip()
+            if key and _NAMED_KEY.match(key):
+                named[key] = value.strip()
+                continue
+        text = part.strip()
+        if text:
+            positional.append(text)
+    return positional, named
 
 
 @dataclass
 class ResearchTable:
     title: str
-    slots: dict[str, str]                 # slug -> item name (as the page names it)
+    slots: dict[str, str]                 # alias used in the data lines -> outcome name as the page names it
     counts: dict[str, int] = field(default_factory=dict)
     rows: int = 0
+    totals: int = 0                       # sum of the lines' Total fields (openings), when given
 
     @property
     def attempts(self) -> int:
-        return sum(self.counts.values())
+        return self.totals if self.totals else sum(self.counts.values())
 
     def probability(self, slug: str) -> float:
         return self.counts.get(slug, 0) / self.attempts if self.attempts else 0.0
@@ -52,28 +122,66 @@ class ResearchTable:
         return int(match.group(1)) if match else None
 
 
-def parse_research_tables(wikitext: str) -> list[ResearchTable]:
-    """Every header with the data lines that follow it, up to the next header."""
-    headers = list(_HEADER.finditer(wikitext))
+def parse_header(body: str, index: int = 0) -> ResearchTable:
+    """The slots a header declares: alias -> the outcome's name (the ``lN`` link
+    when given, else the positional name)."""
+    positional, named = split_args(body)
+    slots: dict[str, str] = {}
+    for number, name in enumerate(positional, 1):
+        alias = named.get(f"s{number}", name).strip()
+        link = named.get(f"l{number}", "").strip()
+        slots[alias] = link or name
+    title = named.get("title") or f"table {index + 1}"
+    return ResearchTable(title=title.strip(), slots=slots)
+
+
+def parse_research_tables(wikitext: str, header_page: str | None = None) -> list[ResearchTable]:
+    """Every ``{{SDRH}}`` header with the ``{{SDRL}}`` lines that follow it, up to
+    the next header.  ``header_page`` supplies the header when the data page
+    only transcludes it (``{{/Header}}``)."""
+    text = strip_markup(wikitext)
+    found = list(iter_templates(text, "SDRH"))
+    if not found and header_page:
+        blocks = list(iter_templates(strip_markup(header_page), "SDRH"))
+        if blocks:
+            table = parse_header(blocks[0][2])
+            _fill_lines(table, text, 0, len(text))
+            return [table]
     tables: list[ResearchTable] = []
-    for index, match in enumerate(headers):
-        body = match.group(1) or match.group(2) or ""
-        slugs = {k: v for k, v in _SLOT.findall(body)}
-        labels = {k: v.strip() for k, v in _LABEL.findall(body)}
-        title = _TITLE.search(body)
-        table = ResearchTable(
-            title=title.group(1).strip() if title else f"table {index + 1}",
-            slots={slugs[k]: labels.get(k, "") for k in sorted(slugs, key=int)},
-        )
-        end = headers[index + 1].start() if index + 1 < len(headers) else len(wikitext)
-        for line in _LINE.finditer(wikitext, match.end(), end):
-            fields = line.group(1).split("--", 1)[0]          # drop the contributor signature
-            for slug, count in _FIELD.findall(fields):
-                if slug in table.slots:
-                    table.counts[slug] = table.counts.get(slug, 0) + int(count)
-            table.rows += 1
+    for index, (start, end, body) in enumerate(found):
+        table = parse_header(body, index)
+        stop = found[index + 1][0] if index + 1 < len(found) else len(text)
+        _fill_lines(table, text, end, stop)
         tables.append(table)
     return tables
+
+
+def _fill_lines(table: ResearchTable, text: str, start: int, stop: int) -> None:
+    region = text[start:stop]
+    lines: list[tuple[int | None, dict[str, int]]] = []
+    for _, _, body in iter_templates(region, "SDRL"):
+        _, named = split_args(body)
+        total: int | None = None
+        counts: dict[str, int] = {}
+        for key, value in named.items():
+            number = re.match(r"^\s*(\d[\d,]*)", value)
+            if number is None:
+                continue
+            amount = int(number.group(1).replace(",", ""))
+            if key.lower() == "total":
+                total = amount
+            elif key in table.slots:
+                counts[key] = counts.get(key, 0) + amount
+        lines.append((total, counts))
+    manual = any(total is not None for total, _ in lines)
+    for total, counts in lines:
+        if manual and total is None:
+            continue                      # a line without its opening count cannot be weighed
+        if manual and total is not None:
+            table.totals += total
+        for key, amount in counts.items():
+            table.counts[key] = table.counts.get(key, 0) + amount
+        table.rows += 1
 
 
 @dataclass(frozen=True)
@@ -166,4 +274,5 @@ def _load_curated(path: Path) -> dict[int, dict[str, Any]]:
     return {int(k): v for k, v in raw.items() if k.isdigit() and isinstance(v, dict) and "outcomes" in v}
 
 
-__all__ = ["ForgeResearch", "ForgeDistribution", "Outcome", "ResearchTable", "parse_research_tables"]
+__all__ = ["ForgeResearch", "ForgeDistribution", "Outcome", "ResearchTable", "parse_research_tables",
+           "parse_header", "split_args", "iter_templates", "strip_markup"]

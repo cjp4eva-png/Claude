@@ -37,6 +37,7 @@ from typing import Any
 
 from ..account import AccountState
 from .curated import COIN, ForgeRecipe, MysticCraftingData, VendorOffer
+from .drops import ContainerDistribution, DropResearch, UNLOCK_NOTE
 from .loaders import MarketData, ReferenceData
 from .model import Book, Item, Recipe, Step, worst
 from .places import Places
@@ -48,6 +49,12 @@ LISTING_FEE = 0.05
 EXCHANGE_FEE = 0.10
 COIN_CURRENCY_ID = 1
 MAX_DEPTH = 8
+#: Containers inside containers inside containers: how far the value walk follows.
+OPEN_DEPTH = 3
+#: On the cost side an "open" route is offered only near the top of the tree,
+#: and only for the few best-yielding obtainable containers.
+OPEN_COST_DEPTH = 1
+OPEN_CANDIDATES = 6
 
 
 def net_after_fees(unit_price: int) -> int:
@@ -55,6 +62,29 @@ def net_after_fees(unit_price: int) -> int:
     listing = max(1, round(unit_price * LISTING_FEE))
     exchange = max(1, round(unit_price * EXCHANGE_FEE))
     return max(0, int(unit_price) - listing - exchange)
+
+
+@dataclass
+class OpenValue:
+    """What opening a container is expected to give, priced through the value model."""
+
+    openings: int
+    total: int | None            # gold from every priced content (keys netted off when priced)
+    confidence: str
+    lines: list[Step]            # one per content, biggest first; an unpriced one has total None
+    in_kind: list[str]           # account-bound outputs, per opening, with their redemption value
+    unpriced: list[str]          # what could not be priced, and why
+    sample: int                  # recorded openings behind the estimate (0 for a published table)
+    source: str
+    level_note: str
+    key_steps: list[Step]
+    notes: list[str]
+    usable: bool                 # can stand as the item's value (nothing required is unpriced)
+    blocking: list[str] = field(default_factory=list)   # why it cannot stand as the value
+
+    @property
+    def per_opening(self) -> float | None:
+        return None if self.total is None or not self.openings else self.total / self.openings
 
 
 @dataclass
@@ -73,6 +103,9 @@ class ValueResult:
     owned: int = 0
     owned_note: str = ""
     notes: list[str] = field(default_factory=list)
+    method: str = "tp_sell"              # tp_sell | vendor_sell | unsellable | open | redeem | unknown
+    opened: OpenValue | None = None      # what opening would give, whether or not it won
+    alternatives: list[Step] = field(default_factory=list)
 
     @property
     def per_unit(self) -> float | None:
@@ -168,16 +201,20 @@ class _Ledger:
 class Graph:
     def __init__(self, reference: ReferenceData, market: MarketData, account: AccountState | None = None,
                  *, curated: MysticCraftingData | None = None, places: Places | None = None,
-                 research: ForgeResearch | None = None, max_depth: int = MAX_DEPTH) -> None:
+                 research: ForgeResearch | None = None, drops: DropResearch | None = None,
+                 max_depth: int = MAX_DEPTH) -> None:
         self.reference = reference
         self.market = market
         self.account = account if (account is not None and account.loaded) else None
         self.curated = curated
         self.places = places
         self.research = research
+        self.drops = drops
         self.max_depth = max_depth
         self._cost_memo: dict[tuple[int, int], CostResult] = {}
         self._ledger = _Ledger(None)
+        self._offers_costing: dict[int, tuple[VendorOffer, ...]] = {}
+        self._value_books_for: set[int] = set()
 
     # ------------------------------------------------------------ legality --
 
@@ -196,14 +233,20 @@ class Graph:
     # --------------------------------------------------------------- value --
 
     def value(self, item: Item, quantity: int) -> ValueResult:
-        """Max net gold for ``quantity`` units realised now."""
-        quantity = max(1, int(quantity))
+        """Max net gold for ``quantity`` units realised now: sold, vendored, opened
+        (a container's expected contents through this same model) or redeemed (an
+        account-bound token spent at a vendor for something that sells)."""
+        self._preload_value_books(item)
+        return self._value(item, max(1, int(quantity)), depth=0, stack=frozenset())
+
+    def _value(self, item: Item, quantity: int, *, depth: int, stack: frozenset[int]) -> ValueResult:
         ok, reason = self.tradable(item)
         steps: list[Step] = []
         notes: list[str] = []
         vendor_total = None if item.no_sell or item.vendor_value <= 0 else item.vendor_value * quantity
         owned, owned_note = self._owned(item)
         book = self.market.book(item.id) if ok else None
+        opened = self._open_value(item, quantity, depth=depth, stack=stack)
 
         if ok and book is None:
             if self.market.book_missing(item.id):
@@ -213,9 +256,11 @@ class Graph:
             steps.append(Step("unknown", item.id, item.name, quantity, None, "unknown", note))
             fallback = self._vendor_or_unsellable(item, quantity)
             steps.append(fallback)
-            return ValueResult(item, quantity, None, "unknown", steps,
-                               f"Unknown until depth is recorded. Vendor floor: {self._money(vendor_total)}.",
-                               ok, reason, vendor_total=vendor_total, owned=owned, owned_note=owned_note, notes=[note])
+            result = ValueResult(item, quantity, None, "unknown", steps,
+                                 f"Unknown until depth is recorded. Vendor floor: {self._money(vendor_total)}.",
+                                 ok, reason, vendor_total=vendor_total, owned=owned, owned_note=owned_note, notes=[note],
+                                 method="unknown", opened=opened)
+            return self._prefer_opening(result, opened)
 
         if not ok:
             fallback = self._vendor_or_unsellable(item, quantity)
@@ -223,8 +268,20 @@ class Graph:
             total = fallback.total
             rec = (f"Not tradable ({reason}). Vendor it for {self._money(total)}." if total
                    else f"Not tradable ({reason}) and it cannot be vendored: no gold value.")
-            return ValueResult(item, quantity, total, fallback.confidence, steps, rec, ok, reason,
-                               vendor_total=vendor_total, owned=owned, owned_note=owned_note)
+            result = ValueResult(item, quantity, total, fallback.confidence, steps, rec, ok, reason,
+                                 vendor_total=vendor_total, owned=owned, owned_note=owned_note,
+                                 method=fallback.kind, opened=opened)
+            redeemed = self._redeem_value(item, quantity, depth=depth, stack=stack)
+            if redeemed is not None and (result.total is None or (redeemed.total or 0) > result.total):
+                result.alternatives = result.steps
+                result.steps = [redeemed]
+                result.total = redeemed.total
+                result.confidence = redeemed.confidence
+                result.method = "redeem"
+                result.recommendation = f"Not tradable ({reason}). Best use: {redeemed.note}."
+            elif redeemed is not None:
+                result.alternatives = [redeemed]
+            return self._prefer_opening(result, opened)
 
         assert book is not None
         remaining = quantity
@@ -270,9 +327,216 @@ class Graph:
         if list_estimate is not None and total is not None and list_estimate > total:
             rec += (f" Listing at {self._money(book.best_sell - 1)} would net about {self._money(list_estimate)} "
                     f"if it sells - not guaranteed, and slower.")
-        return ValueResult(item, quantity, total, confidence, steps, rec, ok, reason,
-                           list_estimate=list_estimate, vendor_total=vendor_total, book=book,
-                           owned=owned, owned_note=owned_note, notes=notes)
+        result = ValueResult(item, quantity, total, confidence, steps, rec, ok, reason,
+                             list_estimate=list_estimate, vendor_total=vendor_total, book=book,
+                             owned=owned, owned_note=owned_note, notes=notes,
+                             method="tp_sell" if sold else steps[-1].kind, opened=opened)
+        return self._prefer_opening(result, opened)
+
+    def _prefer_opening(self, result: ValueResult, opened: OpenValue | None) -> ValueResult:
+        """Opening wins when its priced contents beat selling or vendoring unopened."""
+        if opened is None:
+            return result
+        if opened.total is not None and opened.usable and (result.total is None or opened.total > result.total):
+            sold = result.total
+            step = Step("open", result.item.id, result.item.name, result.quantity, opened.total, opened.confidence,
+                        f"opened: contents worth about {self._money(opened.total)}"
+                        + (f" ({self._money(opened.per_opening)} per opening)" if result.quantity > 1 else "")
+                        + f", {opened.source}", children=list(opened.lines) + list(opened.key_steps))
+            result.alternatives = result.steps + result.alternatives
+            result.steps = [step]
+            result.total = opened.total
+            result.confidence = worst(result.confidence if sold is not None else "confirmed", opened.confidence)
+            result.method = "open"
+            against = (f" against {self._money(sold)} sold unopened" if sold else "")
+            result.recommendation = (f"Open {'it' if result.quantity == 1 else 'them'}: contents worth about "
+                                     f"{self._money(opened.total)}{against}.")
+            if opened.unpriced:
+                result.recommendation += " Some contents are not priced (listed below)."
+        elif opened.total is not None and opened.usable:
+            result.notes.append(f"opening instead would give about {self._money(opened.total)} - less than "
+                                f"{self._money(result.total)}, so keep it closed")
+        elif opened.total is not None:
+            result.notes.append(f"opening would give contents worth about {self._money(opened.total)}, "
+                                f"but {'; '.join(opened.blocking) or 'something it needs is not priced'}")
+        else:
+            result.notes.append("opening it: " + ("; ".join(opened.unpriced[:3]) if opened.unpriced else "nothing could be priced"))
+        return result
+
+    def _preload_value_books(self, item: Item) -> None:
+        """One pass over the listings for the item, everything it can contain, and
+        everything its untradable contents can be redeemed for."""
+        if item.id in self._value_books_for:
+            return
+        wanted: set[int] = set()
+        self._collect_value_ids(item.id, wanted)
+        self._value_books_for |= wanted
+        self.market.ensure_books(wanted)
+
+    def _collect_value_ids(self, root: int, wanted: set[int]) -> None:
+        """Every item the value walk from ``root`` can ask a book for - the same
+        depth bound and the same branching as :meth:`_value`, so the walk never
+        has to go back to the listings file one item at a time."""
+        stack = [(root, 0)]
+        seen: dict[int, int] = {}
+        while stack:
+            item_id, depth = stack.pop()
+            if seen.get(item_id, OPEN_DEPTH + 1) <= depth:
+                continue
+            seen[item_id] = depth
+            wanted.add(item_id)
+            if depth >= OPEN_DEPTH:
+                continue
+            dist = self.drops.get(item_id) if self.drops is not None else None
+            if dist is not None:
+                for content in dist.contents:
+                    if content.kind == "item" and content.id is not None:
+                        stack.append((content.id, depth + 1))
+                for key_id, _ in dist.requires:
+                    wanted.add(key_id)
+            child = self.reference.items.get(item_id)
+            if child is not None and self.curated is not None and not self.tradable(child)[0]:
+                for offer in self._redemption_offers(item_id):
+                    stack.append((offer.item_id, depth + 1))
+
+    def _redemption_offers(self, item_id: int) -> tuple[VendorOffer, ...]:
+        if self.curated is None:
+            return ()
+        if item_id not in self._offers_costing:
+            self._offers_costing[item_id] = self.curated.offers_costing(item_id)
+        return self._offers_costing[item_id]
+
+    def _open_value(self, item: Item, quantity: int, *, depth: int, stack: frozenset[int]) -> OpenValue | None:
+        """Expected contents of ``quantity`` openings, each content valued at the
+        quantity actually expected (walking the book), account-bound ones through
+        their redemption path, and everything else listed in kind."""
+        dist = self.drops.get(item.id) if self.drops is not None else None
+        if dist is None or item.id in stack or depth >= OPEN_DEPTH:
+            return None
+        lines: list[Step] = []
+        in_kind: list[str] = []
+        unpriced: list[str] = []
+        notes = list(dist.notes)
+        total = 0
+        priced_any = False
+        confidence = dist.confidence
+        for content in sorted(dist.contents, key=lambda c: -c.expected):
+            expected_total = content.expected * quantity
+            per = f"about {content.expected:.3g} per opening"
+            if content.kind == "coin":
+                gold = int(round(expected_total))
+                total += gold
+                priced_any = True
+                lines.append(Step("content", None, "coin", gold, gold, dist.confidence,
+                                  f"{self._money(content.expected)} per opening" + (f"; {content.note}" if content.note else "")))
+                continue
+            if content.kind == "item" and content.id in self.reference.items:
+                child = self.reference.items[content.id]
+                units = int(round(expected_total))
+                if content.note == UNLOCK_NOTE:
+                    unpriced.append(f"{content.expected:.3g} {child.name} per opening ({UNLOCK_NOTE})")
+                    lines.append(Step("content", child.id, child.name, units, None, "unknown", f"{per}; {UNLOCK_NOTE}"))
+                    continue
+                scale = 1.0
+                if units < 1:
+                    units, scale = 1, expected_total
+                sub = self._value(child, units, depth=depth + 1, stack=stack | {item.id})
+                if sub.total is None:
+                    unpriced.append(f"{content.expected:.3g} {child.name} per opening ({sub.recommendation.rstrip('.')})")
+                    lines.append(Step("content", child.id, child.name, units, None, "unknown", f"{per}; {sub.recommendation}"))
+                    continue
+                line_total = int(round(sub.total * scale))
+                total += line_total
+                priced_any = True
+                confidence = worst(confidence, sub.confidence)
+                how = {"tp_sell": "sold on the trading post", "vendor_sell": "vendored", "open": "opened",
+                       "redeem": "redeemed at a vendor", "unsellable": "worth nothing"}.get(sub.method, sub.method)
+                note = f"{per}; {how}" + (f" ({self._money(sub.total)} for {units:,}, scaled to the expected {expected_total:.2f})"
+                                          if scale < 1 else "")
+                if sub.method == "redeem" and sub.steps:
+                    note += f": {sub.steps[0].note}"
+                lines.append(Step("content", child.id, child.name, units, line_total, sub.confidence, note,
+                                  unit_price=(sub.total / units) if units else None))
+                if not sub.tradable and sub.method != "unsellable":
+                    in_kind.append(f"{content.expected:.3g} {child.name} per opening, worth about "
+                                   f"{self._money(sub.total / units)} each {how}")
+                continue
+            if content.kind == "currency":
+                unpriced.append(f"{content.expected:.3g} {content.name} per opening (a wallet currency - how to value it is not decided yet)")
+                lines.append(Step("content", None, content.name, int(round(expected_total)), None, "unknown",
+                                  f"{per}; a wallet currency - not valued yet"))
+                continue
+            label = content.name if content.expected else content.name
+            reason = content.note or "not priced"
+            unpriced.append(f"{content.expected:.3g} {label} per opening ({reason})" if content.expected else f"{label}: {reason}")
+            lines.append(Step("content", None, label, int(round(expected_total)), None, "unknown", f"{per}; {reason}"))
+        key_steps: list[Step] = []
+        blocking: list[str] = []
+        usable = priced_any
+        for key_id, per_opening in dist.requires:
+            key = self.reference.items.get(key_id)
+            needed = per_opening * quantity
+            if key is None:
+                key_steps.append(Step("unknown", key_id, f"item {key_id}", needed, None, "unknown", "needed per opening; not in the item data"))
+                blocking.append(f"needs item {key_id} per opening, which is not in the item data")
+                usable = False
+                continue
+            buy = self._buy_step(key, needed)
+            if buy is not None and buy.total is not None:
+                total -= buy.total
+                buy.note = f"needed, {per_opening} per opening: {buy.note}; deducted"
+                key_steps.append(buy)
+                confidence = worst(confidence, buy.confidence)
+            else:
+                key_steps.append(Step("unknown", key.id, key.name, needed, None, "unknown",
+                                      f"needed, {per_opening} per opening; no priced route in gold (gem store) - not deducted"))
+                blocking.append(f"needs {needed:,} {key.name}, which has no priced route - the figure is before keys")
+                usable = False
+        return OpenValue(quantity, total if priced_any else None, confidence, lines, in_kind, unpriced, dist.openings,
+                         dist.source + (f", {dist.level_note}" if dist.level_note else "")
+                         + (f" ({dist.openings:,} recorded openings)" if dist.openings else ""),
+                         dist.level_note, key_steps, notes + blocking, usable, blocking)
+
+    def _redeem_value(self, item: Item, quantity: int, *, depth: int, stack: frozenset[int]) -> Step | None:
+        """An account-bound token spent at a vendor: the best thing it buys that
+        sells, net of any coin the vendor also wants.  Quantity-aware through the
+        output's own value; fewer tokens than one purchase scale that purchase."""
+        if self.curated is None or item.id in stack or depth >= OPEN_DEPTH:
+            return None
+        best: tuple[int, Step] | None = None
+        for offer in self._redemption_offers(item.id):
+            price = sum(c.amount for c in offer.costs if c.kind == "item" and c.id == item.id)
+            if price <= 0:
+                continue
+            others = [c for c in offer.costs if not (c.kind == "item" and c.id == item.id)]
+            if any(c.kind == "item" or c.id != COIN for c in others):
+                continue                                   # mixed currencies: not followed here
+            if offer.requirement and "festival" in offer.requirement.lower():
+                continue
+            output = self.reference.items.get(offer.item_id)
+            if output is None or output.id == item.id or output.id in stack:
+                continue
+            purchases = quantity // price
+            scale = 1.0
+            if purchases == 0:
+                purchases, scale = 1, quantity / price
+            sub = self._value(output, purchases * offer.quantity, depth=depth + 1, stack=stack | {item.id})
+            if sub.total is None:
+                continue
+            extra = sum(c.amount for c in others) * purchases
+            net = int(round((sub.total - extra) * scale))
+            if best is None or net > best[0]:
+                how = {"tp_sell": "sold on the trading post", "vendor_sell": "vendored", "open": "opened",
+                       "redeem": "redeemed again"}.get(sub.method, sub.method)
+                note = (f"buy {purchases:,}x {output.name} for {price * purchases:,} {item.name} at {offer.vendor_name}"
+                        + (f" plus {self._money(extra)}" if extra else "") + f", {how} for {self._money(sub.total)}"
+                        + (f" (scaled to {quantity:,} of the {price:,} needed)" if scale < 1 else ""))
+                step = Step("redeem", item.id, item.name, quantity, net, worst("curated", sub.confidence), note,
+                            children=[Step("content", output.id, output.name, purchases * offer.quantity, sub.total,
+                                           sub.confidence, sub.steps[0].note if sub.steps else "")],
+                            unit_price=net / quantity if quantity else None)
+                best = (net, step)
+        return best[1] if best else None
 
     def _owned(self, item: Item) -> tuple[int, str]:
         if self.account is None:
@@ -329,6 +593,19 @@ class Graph:
                     for cost in offer.costs:
                         if cost.kind == "item":
                             stack.append((cost.id, depth + 1))
+            if self.drops is not None and depth <= OPEN_COST_DEPTH:
+                for dist, _ in self.drops.containers_for(item_id)[:OPEN_CANDIDATES * 2]:
+                    stack.append((dist.container_id, depth + 1))
+                    for key_id, _ in dist.requires:
+                        wanted.add(key_id)
+                    for content in dist.contents:
+                        if content.kind == "item" and content.id is not None:
+                            wanted.add(content.id)
+        # Anything in the cost tree may be owned (its value is the opportunity cost) or
+        # come back from a container; walk the value side for all of it in the same pass.
+        for item_id in list(wanted):
+            self._collect_value_ids(item_id, wanted)
+        self._value_books_for |= wanted
         self.market.ensure_books(wanted)
 
     def _opportunity(self, item: Item, quantity: int) -> tuple[int | None, str]:
@@ -400,6 +677,15 @@ class Graph:
                     self._ledger.restore(before)
                     options.append((self._vendor_step(item, shortfall, offer, depth=depth, stack=stack | {item.id}), 0))
                     states.append(self._ledger.snapshot())
+            if self.drops is not None and depth <= OPEN_COST_DEPTH:
+                candidates, skipped = self._open_candidates(item)
+                for dist, expected in candidates:
+                    self._ledger.restore(before)
+                    options.append((self._open_step(item, shortfall, dist, expected, depth=depth, stack=stack | {item.id}), 0))
+                    states.append(self._ledger.snapshot())
+                if skipped:
+                    notes.append(f"{skipped} other container(s) give this item; only the {OPEN_CANDIDATES} best-yielding "
+                                 f"obtainable ones were considered")
         self._ledger.restore(before)
 
         if not options:
@@ -610,6 +896,96 @@ class Graph:
 
     # ------------------------------------------------------- curated edges --
 
+    def _open_candidates(self, item: Item) -> tuple[list[tuple[ContainerDistribution, float]], int]:
+        """Containers that give the item and can actually be obtained: bought on the
+        trading post, bought from a vendor, or already owned.  Best yield first."""
+        assert self.drops is not None
+        found: list[tuple[ContainerDistribution, float]] = []
+        for dist, expected in self.drops.containers_for(item.id):
+            container = self.reference.items.get(dist.container_id)
+            if container is None or dist.container_id == item.id:
+                continue
+            obtainable = (container.id in self.market.tradable and container.id not in self.reference.blacklist)
+            if not obtainable and self.account is not None and self.account.owned(container.id) > 0:
+                obtainable = True
+            if not obtainable and self.curated is not None and self.curated.vendor_offers(container.id):
+                obtainable = True
+            if obtainable:
+                found.append((dist, expected))
+        return found[:OPEN_CANDIDATES], max(0, len(found) - OPEN_CANDIDATES)
+
+    def _open_step(self, item: Item, quantity: int, dist: ContainerDistribution, expected: float, *,
+                   depth: int, stack: frozenset[int]) -> Step:
+        """Obtain the item by opening containers: enough openings for the expected
+        yield, the containers (and any key) costed through the tree, everything
+        else they give valued and netted off as recovered."""
+        container = self.reference.items[dist.container_id]
+        openings = math.ceil(quantity / expected)
+        children: list[Step] = []
+        total = 0
+        opportunity = 0
+        recovered = 0
+        confidence = worst("curated", dist.confidence)
+        blocked: list[str] = []
+        for needed_item, needed in [(container, openings)] + [
+                (self.reference.items[k], per * openings) for k, per in dist.requires if k in self.reference.items]:
+            sub = self._cost(needed_item, needed, depth=depth + 1, stack=stack)
+            first = sub.steps[0] if sub.steps else None
+            child = Step(sub.method, needed_item.id, needed_item.name, needed, sub.total, sub.confidence,
+                         first.note if first else "", children=list(first.children) if first else [],
+                         have=sub.have, blocked=first.blocked if first else None,
+                         crafter=first.crafter if first else None, where=first.where if first else None,
+                         opportunity=(sub.opportunity or 0) + (sub.owned_opportunity or 0), recovered=sub.recovered)
+            child.unit_price = sub.per_unit
+            children.append(child)
+            if child.total is None:
+                confidence = "unknown"
+            else:
+                total += child.total
+            opportunity += child.opportunity or 0
+            recovered += child.recovered or 0
+            confidence = worst(confidence, child.confidence)
+            if child.blocked and not blocked:
+                blocked.append(f"{child.name}: {child.blocked}")
+        unpriced: list[str] = []
+        back = 0
+        for content in dist.contents:
+            if content.kind == "item" and content.id == item.id:
+                continue
+            expected_total = content.expected * openings
+            if content.kind == "coin":
+                back += int(round(expected_total))
+                continue
+            if content.kind != "item" or content.id not in self.reference.items or expected_total < 0.5:
+                if content.kind != "item" or expected_total >= 0.5:
+                    unpriced.append(content.name)
+                continue
+            other = self.reference.items[content.id]
+            units = int(round(expected_total))
+            value = self._value(other, units, depth=0, stack=frozenset({item.id})).total if content.note != UNLOCK_NOTE else None
+            if value:
+                back += value
+                children.append(Step("recovered", other.id, other.name, units, value, "estimated",
+                                     f"about {content.expected:.3g} per opening: comes back, worth about {self._money(value)}"))
+            elif value is None:
+                unpriced.append(other.name)
+        recovered += back
+        produced = openings * expected
+        note = (f"open {openings:,}x {container.name}: about {expected:.3g} per opening"
+                + (f" ({dist.openings:,} recorded openings" + (f", {dist.level_note}" if dist.level_note else "") + ")"
+                   if dist.openings else f" ({dist.source})")
+                + (f", expect about {produced:,.1f}" if produced > quantity * 1.05 else ""))
+        if back:
+            note += f"; the rest of the contents come back worth about {self._money(back)}, netted off"
+        if unpriced:
+            note += f"; not priced: {', '.join(sorted(set(unpriced))[:6])}"
+        step = Step("open", item.id, item.name, quantity, None if confidence == "unknown" else total, confidence,
+                    note, children=children, blocked="; ".join(blocked) or None, opportunity=opportunity,
+                    recovered=recovered or None)
+        if step.total is not None and quantity:
+            step.unit_price = step.total / quantity
+        return step
+
     def _forge_step(self, item: Item, quantity: int, forge: ForgeRecipe, *, depth: int, stack: frozenset[int]) -> Step:
         runs = math.ceil(quantity / forge.output_count)
         attempts = runs
@@ -728,7 +1104,8 @@ class Graph:
                                  first.note if first else "", children=list(first.children) if first else [],
                                  have=sub.have, blocked=first.blocked if first else None,
                                  crafter=first.crafter if first else None, where=first.where if first else None,
-                                 opportunity=(sub.opportunity or 0) + (sub.owned_opportunity or 0))
+                                 opportunity=(sub.opportunity or 0) + (sub.owned_opportunity or 0),
+                                 recovered=sub.recovered)
                     child.unit_price = sub.per_unit
                     if sub.total is not None:
                         gold += sub.total

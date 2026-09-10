@@ -196,5 +196,25 @@ class MysticCraftingData:
         return tuple(offers.values())
 
 
+    def offers_costing(self, item_id: int) -> tuple[VendorOffer, ...]:
+        """Live offers that are *paid* with ``item_id`` (a claim ticket, a statuette):
+        the redemption path an account-bound token has, folded like vendor_offers."""
+        rows = self._conn.execute(
+            "SELECT DISTINCT vsi.ItemId FROM VendorSellsItemCost c "
+            "JOIN VendorSellsItem vsi ON vsi.Id = c.VendorSellsItemId "
+            "JOIN Vendor v ON v.Id = vsi.VendorId "
+            "WHERE c.ItemId = ? AND vsi.IsHistorical = 0 AND v.IsHistorical = 0 "
+            "AND (vsi.Availability = 'Current' OR vsi.Availability = '') "
+            "AND (v.Availability = 'Current' OR v.Availability = '')",
+            (int(item_id),),
+        ).fetchall()
+        out: list[VendorOffer] = []
+        for row in rows:
+            for offer in self.vendor_offers(int(row["ItemId"])):
+                if any(c.kind == "item" and c.id == int(item_id) for c in offer.costs):
+                    out.append(offer)
+        return tuple(out)
+
+
 __all__ = ["MysticCraftingData", "ForgeRecipe", "ForgeIngredient", "VendorOffer", "VendorCost",
            "strip_wiki", "vendor_display_name", "CURATED_DIR"]

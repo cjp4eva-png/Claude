@@ -16,11 +16,12 @@ Two questions, both quantity-aware:
 """
 
 from .curated import MysticCraftingData
+from .drops import DropResearch
 from .loaders import MarketData, ReferenceData
 from .model import format_gold
 from .places import Places
 from .research import ForgeResearch
 from .valuation import CostResult, Graph, ValueResult, net_after_fees
 
-__all__ = ["Graph", "ReferenceData", "MarketData", "MysticCraftingData", "Places", "ForgeResearch",
+__all__ = ["Graph", "ReferenceData", "MarketData", "MysticCraftingData", "Places", "ForgeResearch", "DropResearch",
            "ValueResult", "CostResult", "format_gold", "net_after_fees"]

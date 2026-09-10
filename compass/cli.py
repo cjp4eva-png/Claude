@@ -34,7 +34,7 @@ from gw2api.settings import (
 
 from .account import AccountState
 from .archive import human_bytes
-from .graph import ForgeResearch, Graph, MarketData, MysticCraftingData, Places, ReferenceData, format_gold
+from .graph import DropResearch, ForgeResearch, Graph, MarketData, MysticCraftingData, Places, ReferenceData, format_gold
 from .graph.loaders import LookupError_
 from .http import HttpClient
 from .manifest import parse_time
@@ -435,7 +435,8 @@ def _graph(args: argparse.Namespace) -> tuple[Settings, Graph]:
     places = Places.load(settings.reference.directory)
     research = ForgeResearch.load(settings.reference.directory,
                                   {name: ids[0] for name, ids in reference._by_name.items() if len(ids) == 1})
-    return settings, Graph(reference, market, account, curated=curated, places=places, research=research)
+    drops = DropResearch.load(settings.reference.directory, reference.items, reference.currencies)
+    return settings, Graph(reference, market, account, curated=curated, places=places, research=research, drops=drops)
 
 
 def _freshness_line(graph: Graph) -> str:
@@ -501,12 +502,39 @@ def cmd_value(args: argparse.Namespace) -> int:
     mark = OK if result.confidence == "confirmed" else INFO
     print(f"{mark} Realisable now: {format_gold(result.total)}"
           + (f"  ({format_gold(result.per_unit)} each)" if result.per_unit is not None and result.quantity > 1 else "")
+          + ("  (opened)" if result.method == "open" else "  (redeemed at a vendor)" if result.method == "redeem" else "")
           + (f"  [{result.confidence}]" if result.confidence != "confirmed" else ""))
     print(f"       {result.recommendation}")
     if result.owned_note:
         print(f"       {result.owned_note}")
+    if result.opened is not None:
+        opened = result.opened
+        print(f"       contents per opening ({opened.source}):")
+        shown = 0
+        for line in opened.lines:
+            if line.total is None:
+                continue
+            each = line.total / opened.openings
+            print(f"         {format_gold(each):>12}  {line.name}  - {line.note}")
+            shown += 1
+            if shown >= 12:
+                rest = sum(1 for l in opened.lines if l.total is not None) - shown
+                if rest > 0:
+                    print(f"         {'':>12}  ... and {rest} more priced line(s)")
+                break
+        for text in opened.in_kind:
+            print(f"         in kind: {text}")
+        for text in opened.unpriced:
+            print(f"         not priced: {text}")
+        for step in opened.key_steps:
+            print(f"         needs: {step.quantity:,} {step.name} - {step.note}")
+        for text in opened.notes:
+            print(f"         note: {text}")
     print()
     _print_steps(result.steps)
+    if result.alternatives:
+        print("       instead:")
+        _print_steps(result.alternatives, 1)
     if result.book is not None:
         print()
         print(f"       order book: best buy {format_gold(result.book.best_buy)} ({result.book.demand:,} wanted), "
@@ -531,7 +559,8 @@ def cmd_cost(args: argparse.Namespace) -> int:
     print(f"  {_freshness_line(graph)}")
     print()
     labels = {"tp_buy": "Buy on the trading post", "craft": "Craft it", "unknown": "No known route",
-              "owned": "You already have it", "forge": "Mystic Forge", "vendor_buy": "Buy from a vendor"}
+              "owned": "You already have it", "forge": "Mystic Forge", "vendor_buy": "Buy from a vendor",
+              "open": "Open containers"}
     mark = OK if result.confidence in ("confirmed", "curated") and not result.blocked else INFO
     shortfall = result.quantity - result.have
     headline = f"{mark} Cheapest known: {labels.get(result.method, result.method)} - {format_gold(result.total)} in gold"
@@ -554,7 +583,7 @@ def cmd_cost(args: argparse.Namespace) -> int:
     print(headline)
     if result.fastest is not None:
         labels_fast = {"tp_buy": "buy on the trading post", "craft": "craft", "forge": "Mystic Forge",
-                       "vendor_buy": "buy from a vendor"}
+                       "vendor_buy": "buy from a vendor", "open": "open containers"}
         extra = (f"about {format_gold(result.fastest.extra)} more" if result.fastest.extra and result.fastest.extra > 0
                  else "no extra cost" if not result.fastest.extra else f"about {format_gold(-result.fastest.extra)} less")
         print(f"       Fastest: {labels_fast.get(result.fastest.step.kind, result.fastest.step.kind)}, "

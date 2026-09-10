@@ -609,3 +609,76 @@ matches a vendor requirement against every mastery level and track name
 from `api-masteries` (longest match wins; a track name plus a roman numeral
 picks that level). Trained -> noted; untrained -> blocked with the remedy;
 masteries not recorded -> "cannot say"; unrecognised text -> "(not checked)".
+
+
+## Curated edges, part 2: containers (`compass/graph/drops.py`)
+
+**Data.** `DropResearch.load` builds one `ContainerDistribution` per container
+item from the stored `wiki-drop-rates` pages (archive, historical and header
+sub-pages skipped): `contents` are `Content(kind, id, name, expected per
+opening, note)` with kinds `item | currency | coin | gear | unknown`, plus the
+sample size, source, level note and any `requires` (a key per opening).  Two
+page formats are parsed:
+
+* research tables (`{{SDRH}}` / `{{SDRL}}`, via `research.py`, whose argument
+  splitter now honours nested braces and spaces in aliases - the earlier
+  regex truncated "Thick Leather" to "Thick"): `count / Total` per slot; a
+  page without `Total` fields is one-outcome-per-attempt (the forge case) and
+  uses the sum of counts, exactly as before;
+* individual-contents tables (`parse_contents_tables`): one wiki-table row per
+  opening; cells parsed for `N {{item icon|X}}`, `{{token|X|N}}`,
+  `{{coin|N}}`, `{{Container research icon|id}}`, a trailing item id, gear
+  prefixes (`mw80` = masterwork, level 80), `X` for an unrecorded amount
+  (counted as 1 and reported).  Summary sections ("Result", "Consolidated")
+  and rows ("Total", "Average") are skipped; a page with research tables does
+  not also have its summary tables parsed.  Where a page has level-80
+  sections only their rows are used.
+
+A page maps to its container through `item #NNN` in the table header (600
+pages), else the title against item names with the rarity in the title or a
+`{{rarity|x}}` tag choosing between same-named variants; when several same-
+named, same-rarity items remain (level-scaling copies) the distribution is
+attached to all of them.  World chests that are not items map to nothing.
+Names resolve through `NameIndex`: exact item name, `(N)` stripped, the
+`{{token}}` aliases (`tc`, `ss`, `Bloodstone Dust`), currencies, "Coin" ->
+gold; equipment-shaped names ("Masterwork equipment", "Rifle (weapon)") ->
+`gear`; anything else stays `unknown` with the page's wording.
+
+**Black Lion Chest.** `compass/curated/black_lion_chest.json` holds the pool
+structure from document 02 (guaranteed, pool A, pool B, fifth slot; fifth-slot
+figures absolute).  At load every line's `text` must appear in the odds page
+in the reference store, else the table is refused and the wiki page's
+estimate carries a note.  Rotating item, dye kits, weapon sets, glyphs and
+nodes are `unknown` contents; the key is a `requires` entry.
+
+**Value side** (`Graph._value`, depth-bounded by `OPEN_DEPTH = 3`, loop-guarded
+by a stack): `_open_value` values each content at `round(expected x quantity)`
+units through `_value` (fractions below one unit value one and scale), coin
+directly, `UNLOCK_NOTE` items and `gear` / `unknown` / `currency` as unpriced
+with the reason; keys through `_buy_step` when tradable, else the result is
+`usable = False` with the reason in `blocking`.  `_prefer_opening` makes
+opening the method when it is usable and beats selling or vendoring; otherwise
+a note says what opening would give and why it did not stand.  Account-bound
+items get `_redeem_value`: over `MysticCraftingData.offers_costing(item)`
+(live offers paid with the item, coin extras only, festival offers skipped)
+the best `value(output, purchases x quantity) - coin` wins, fewer tokens than
+one purchase scaling that purchase; shown as a `redeem` step with the route.
+`ValueResult` gained `method`, `opened` and `alternatives`.
+
+**Cost side:** `_open_candidates` = containers that give the item and are
+obtainable (tradable and not blacklisted, owned, or sold by a live vendor),
+best expected yield first, capped at `OPEN_CANDIDATES = 6` and only at depth
+<= `OPEN_COST_DEPTH = 1`.  `_open_step` costs `ceil(need / expected)` openings
+of the container (and keys) through `_cost`, values every other content at its
+expected quantity and carries it as `recovered`; the `vendor_buy` step now
+passes a child's `recovered` up, which it did not before.  `_preload_books`
+adds the candidates' containers, keys and contents to the one listings pass;
+`_preload_value_books` does the same for the value walk, including redemption
+outputs of bound contents.
+
+**Known gaps, on purpose.** Keys and gems have no gold value until the
+currency step, so an owned key counts as "nothing given up" and a route that
+opens chests with owned keys can show a negative true cost (the other
+contents outweigh the route) - reported as it is, for the owner to rule on.
+Wallet currencies among contents are unpriced until the currency step; gear
+until salvage; unlock items until the skins step.
