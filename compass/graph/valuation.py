@@ -712,6 +712,8 @@ class Graph:
                                           if scale < 1 else "")
                 if sub.method == "redeem" and sub.steps:
                     note += f": {sub.steps[0].note}"
+                if content.note and content.note not in (UNLOCK_NOTE,) and "wallet currency" not in content.note:
+                    note += f"; {content.note}"
                 lines.append(Step("content", child.id, child.name, units, line_total, sub.confidence, note,
                                   unit_price=(sub.total / units) if units else None))
                 if not sub.tradable and sub.method != "unsellable":
