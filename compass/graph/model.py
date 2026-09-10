@@ -185,6 +185,9 @@ class Step:
     owned_opportunity: int | None = None
     #: Where this happens, with a chat code: "Abram, Lion's Arch; nearest waypoint ... [&...]".
     where: str | None = None
+    #: Value that comes back along the way (a forge's failure outputs), netted
+    #: off the true cost.  Always shown as its own number.
+    recovered: int | None = None
 
     @property
     def shortfall(self) -> int:
@@ -195,7 +198,7 @@ class Step:
             "kind": self.kind, "item_id": self.item_id, "name": self.name, "quantity": self.quantity,
             "have": self.have, "total": self.total, "unit_price": self.unit_price, "confidence": self.confidence,
             "note": self.note, "blocked": self.blocked, "crafter": self.crafter, "where": self.where,
-            "opportunity": self.opportunity, "owned_opportunity": self.owned_opportunity,
+            "opportunity": self.opportunity, "owned_opportunity": self.owned_opportunity, "recovered": self.recovered,
             "children": [c.to_dict() for c in self.children],
         }
 

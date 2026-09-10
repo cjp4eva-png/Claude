@@ -32,7 +32,7 @@ from .holdings import area_row
 from .manifest import parse_time
 
 #: Feature names (gw2api.permissions) the account snapshot needs beyond holdings.
-ACCOUNT_FEATURES: tuple[str, ...] = ("account_recipes", "wallet", "daily_crafting")
+ACCOUNT_FEATURES: tuple[str, ...] = ("account_recipes", "wallet", "daily_crafting", "masteries")
 
 #: /v2/dailycrafting ids -> the item they limit.  A fixed table, because the
 #: ids are not derivable from names: the API says ``lump_of_mithrilium`` (one
@@ -102,6 +102,7 @@ def fetch_account_rows(client: GW2Client, *, characters: BulkResult | None = Non
     area("unlocked recipes", "account/recipes", "recipes", "recipes")
     area("wallet", "account/wallet", "wallet", "wallet")
     area("daily crafting done today", "account/dailycrafting", "dailycrafting", "dailycrafting_done")
+    area("masteries", "account/masteries", "masteries", "masteries")
     return rows, problems
 
 
@@ -154,6 +155,8 @@ class AccountState:
     wallet: dict[int, int] = field(default_factory=dict)
     daily_done: set[str] = field(default_factory=set)
     daily_unmapped: list[str] = field(default_factory=list)
+    #: mastery track id -> index of the highest level trained (the API's "level").
+    masteries: dict[int, int] = field(default_factory=dict)
     areas: dict[str, AreaStatus] = field(default_factory=dict)
     holdings_at: str | None = None
     account_at: str | None = None
@@ -238,6 +241,12 @@ class AccountState:
 
     # -- dailies --------------------------------------------------------------
 
+    def mastery_unlocked(self, mastery_id: int, level_index: int) -> bool | None:
+        """True/False when masteries were observed; None when they were not recorded."""
+        if not self.area_observed("masteries"):
+            return None
+        return self.masteries.get(int(mastery_id), -1) >= int(level_index)
+
     def daily_done_for(self, item_id: int) -> bool | None:
         """True/False when today's status is known; None when it was not recorded."""
         if not self.area_observed("dailycrafting"):
@@ -315,6 +324,9 @@ class AccountState:
             elif kind == "dailycrafting_done":
                 self.daily_done = {str(s) for s in (row.get("value") or ())}
                 self.daily_unmapped = sorted(s for s in self.daily_done if s not in DAILY_CRAFT_ITEMS)
+            elif kind == "masteries":
+                self.masteries = {int(m["id"]): int(m.get("level", -1)) for m in (row.get("value") or ())
+                                  if isinstance(m, Mapping) and "id" in m}
         self.account_at = header.get("started_at")
         self.problems.extend(str(p) for p in trailer.get("problems", []) or [])
         self._fill_last_observed(files[:-1])

@@ -36,8 +36,35 @@ class ReferenceData:
     blacklist: set[int]
     #: /v2/dailycrafting ids ("charged_quartz_crystal"): items limited to one craft per day.
     daily_slugs: set[str] = field(default_factory=set)
+    #: (lower-cased name, mastery id, level index, label) for every track and level name.
+    mastery_names: list[tuple[str, int, int, str]] = field(default_factory=list)
     versions: dict[str, str] = field(default_factory=dict)
     _by_name: dict[str, list[int]] = field(default_factory=dict)
+
+    def find_mastery(self, requirement: str) -> tuple[int, int, str] | None:
+        """The mastery a vendor requirement names, as ``(mastery id, level index, label)``.
+
+        A level name ("Wayfinder Mastery") pins the level; a track name alone
+        ("Fishing Mastery track") means any level, and a trailing roman numeral
+        ("Inner Nayos Mastery III") picks that level of the track.
+        """
+        text = (requirement or "").lower()
+        if not text:
+            return None
+        best: tuple[int, int, str] | None = None
+        best_len = 0
+        for name, mastery_id, index, label in self.mastery_names:
+            if name in text and len(name) > best_len:
+                best, best_len = (mastery_id, index, label), len(name)
+        if best is None:
+            return None
+        mastery_id, index, label = best
+        if index < 0:                                   # matched a track name: look for a numeral
+            match = re.search(r"\b(I{1,3}|IV|V|VI{0,3}|IX|X)\b", requirement or "")
+            numerals = {"I": 1, "II": 2, "III": 3, "IV": 4, "V": 5, "VI": 6, "VII": 7, "VIII": 8, "IX": 9, "X": 10}
+            level = numerals.get(match.group(1), 1) if match else 1
+            return mastery_id, level - 1, f"{label} {match.group(1)}" if match else label
+        return best
 
     def daily_gated(self, item: Item) -> bool:
         """Matched through the fixed id table, not by name (the API's ids are not derivable)."""
@@ -90,6 +117,22 @@ class ReferenceData:
         if daily_file.is_file():
             daily_slugs = {str(row["id"]) for row in read_rows(daily_file) if row.get("id")}
 
+        mastery_names: list[tuple[str, int, int, str]] = []
+        masteries_file = root / "api-masteries" / "masteries.jsonl"
+        if masteries_file.is_file():
+            for row in read_rows(masteries_file):
+                try:
+                    mastery_id = int(row["id"])
+                except (KeyError, TypeError, ValueError):
+                    continue
+                track = str(row.get("name") or "")
+                if track:
+                    mastery_names.append((track.lower(), mastery_id, -1, f"{track} mastery track"))
+                for index, level in enumerate(row.get("levels") or ()):
+                    name = str(level.get("name") or "") if isinstance(level, Mapping) else ""
+                    if name:
+                        mastery_names.append((name.lower(), mastery_id, index, f"{name} ({track} track, level {index + 1})"))
+
         blacklist: set[int] = set()
         blacklist_file = root / "gw2efficiency-blacklist" / "commerce-blacklist.json"
         if blacklist_file.is_file():
@@ -112,7 +155,8 @@ class ReferenceData:
                 pass
 
         data = cls(items=items, recipes_by_output=recipes_by_output, recipes_by_id=recipes_by_id,
-                   currencies=currencies, blacklist=blacklist, daily_slugs=daily_slugs, versions=versions)
+                   currencies=currencies, blacklist=blacklist, daily_slugs=daily_slugs,
+                   mastery_names=mastery_names, versions=versions)
         for item in items.values():
             data._by_name.setdefault(item.name.lower(), []).append(item.id)
         return data

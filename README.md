@@ -851,9 +851,23 @@ the NAS (`python -m compass refresh mysticcrafting` loads it):
   waypoint's chat code, plus a closer point of interest when there is one.
   The same offer at many vendors is shown once, with a count.
 - **The Mystic Forge**, from the same database. A recipe the database marks
-  "(random)" is priced as expected attempts using a small curated table of
-  chances that names its source, and marked **estimated**; a random recipe
-  with no known chance is unknown, never guessed.
+  "(random)" carries its **whole outcome distribution** - success and every
+  failure result - read from the wiki's research page already in the
+  reference store (with the number of recorded attempts behind it), and the
+  materials that failed attempts hand back are valued and **netted off** the
+  true cost. Outcomes the page cannot pin to an item (a random lodestone) are
+  listed as not priced, never guessed. Marked **estimated**.
+- **Every vendor step says where**, looked up within the vendor's own map
+  only. A vendor whose area is not in the map data says "map not on record"
+  rather than pointing at a waypoint from somewhere else.
+- **Mastery requirements are checked.** The recorder now snapshots your
+  masteries; a vendor offer that needs one says "(you have it)" or is
+  blocked with "not trained on this account". Requirements the program
+  cannot interpret stay visible as "(not checked)"; festival-only offers are
+  blocked because the festival cannot be verified.
+- **Fastest route.** The cheapest route is on top, ranked on true cost. When
+  a different route is quicker it appears directly beneath: "Fastest: buy on
+  the trading post, under a minute, about 4g more".
 
 These routes are **curated** - assembled from the wiki by the addon's
 author, not published by ArenaNet - and the output says so. A route through

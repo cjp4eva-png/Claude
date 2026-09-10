@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 from compass.account import AccountState
-from compass.graph import Graph, MysticCraftingData, Places, ReferenceData
+from compass.graph import ForgeResearch, Graph, MysticCraftingData, Places, ReferenceData, net_after_fees
 from compass.graph.curated import strip_wiki
 
 from tests.compass_support import temp_root
@@ -49,11 +49,12 @@ def build_mystic_db(path: Path) -> Path:
         (5, 4, 0, "Symbol", 1, 1),                       # unresolved ingredient
     ])
     conn.executemany("INSERT INTO Vendor VALUES (?,?,?,?,?,?)", [
-        (1, "Abram", 0, "Current", '["Lion\'s Arch"]', '{"X":100.0,"Y":100.0}'),
+        (1, "Abram", 0, "Current", '["Trader\'s Forum"]', '{"X":100.0,"Y":100.0}'),      # a sector of Lion's Arch
         (2, "Aggo", 0, "Current", '["Divinity\'s Reach"]', '{"X":0.0,"Y":0.0}'),
         (3, "Old Merchant", 1, "Historical", '["Nowhere"]', '{"X":0.0,"Y":0.0}'),
-        (4, "Karma Trader", 0, "Current", '["Queensdale"]', '{"X":900.0,"Y":900.0}'),
+        (4, "BUY-4373", 0, "Current", '["Beetletun"]', '{"X":900.0,"Y":900.0}'),
         (5, "Token Trader", 0, "", '["Mount Maelstrom"]', '{"X":0.0,"Y":0.0}'),
+        (6, "Karma Trader", 0, "Current", '["Queensdale"]', '{"X":0.0,"Y":0.0}'),
     ])
     conn.executemany("INSERT INTO VendorSellsItem VALUES (?,?,?,?,?,?,?,?,?,?,?)", [
         (1, 20, 10, 1, "", None, None, None, None, 0, "Current"),       # 10 reagents for 1496c at Abram
@@ -61,7 +62,7 @@ def build_mystic_db(path: Path) -> Path:
         (3, 20, 10, 3, "", None, None, None, None, 1, "Historical"),    # historical: excluded
         (4, 23, 1, 4, "the festival [[Wintersday]]", 5, None, None, None, 0, "Current"),   # 100 karma + 96c, 5 a day
         (5, 25, 1, 5, "", None, None, 2, None, 0, ""),                  # 3 tokens each, only 2 per account
-        (6, 1, 250, 4, "", None, None, None, None, 0, "Current"),       # 250 quartz for 40000 karma
+        (6, 1, 250, 6, "", None, None, None, None, 0, "Current"),       # 250 quartz for 40000 karma
     ])
     conn.executemany("INSERT INTO VendorSellsItemCost VALUES (?,?,?,?,?)", [
         (1, 1, 1, 0, 1496), (2, 2, 1, 0, 1496), (3, 3, 1, 0, 1496),
@@ -77,13 +78,21 @@ def build_mystic_db(path: Path) -> Path:
 def write_continents(path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     floor = {"id": 1, "compass_kind": "floor", "continent_id": 1, "regions": {"1": {"name": "Kryta", "maps": {
-        "50": {"name": "Lion's Arch", "points_of_interest": {
+        "50": {"id": 50, "name": "Lion's Arch", "continent_rect": [[0, 0], [6000, 6000]],
+               "sectors": {"1": {"name": "Trader's Forum"}, "2": {"name": "Sanctum Harbor"}},
+               "points_of_interest": {
             "1": {"name": "Trader's Forum Waypoint", "type": "waypoint", "coord": [120.0, 110.0], "chat_link": "[&WP1=]"},
             "2": {"name": "Far Waypoint", "type": "waypoint", "coord": [5000.0, 5000.0], "chat_link": "[&WP2=]"},
             "3": {"name": "Abram's Stall", "type": "landmark", "coord": [101.0, 100.0], "chat_link": "[&LM1=]"},
         }},
-        "15": {"name": "Queensdale", "points_of_interest": {
+        "15": {"id": 15, "name": "Queensdale", "continent_rect": [[0, 0], [2000, 2000]],
+               "sectors": {"3": {"name": "Beetletun"}},
+               "points_of_interest": {
             "4": {"name": "Beetletun Waypoint", "type": "waypoint", "coord": [850.0, 900.0], "chat_link": "[&WP3=]"},
+        }},
+        "934": {"id": 934, "name": "Super Adventure Box", "continent_rect": [[0, 0], [9000, 9000]],
+                "sectors": {}, "points_of_interest": {
+            "9": {"name": "", "type": "waypoint", "coord": [100.0, 100.0], "chat_link": "[&SAB=]"},   # overlaps Lion's Arch
         }},
     }}}}
     with path.open("w", encoding="utf-8") as out:
@@ -102,15 +111,38 @@ class CuratedTests(unittest.TestCase):
         build_mystic_db(self.root / "reference" / "mysticcrafting" / "mysticcrafting-data.db")
         self.ref = ReferenceData.load(self.root / "reference")
         self.curated = MysticCraftingData.load(self.root / "reference")
-        self.curated.chances = {22: {"chance": 0.25, "source": "test"}}
         self.places = Places.load(self.root / "reference")
+        self.research = self.build_research()
+
+    def build_research(self) -> ForgeResearch:
+        """A research page: 8 attempts of the 1x clover recipe, 2 clovers, 6 quartz back."""
+        page = {"title": "Lucky Clover/Drop rate", "wikitext": (
+            "== 1 Clover ==\n{{SDRH | title = 1 Clover | subject = 1 [[Lucky Clover]] recipe\n"
+            "  | Clover | s1 = clover | label1 = Clover | l1 = Lucky Clover\n"
+            "  | Quartz | s2 = quartz | label2 = Quartz | l2 = Quartz Crystal\n}}\n"
+            "{{SDRL | clover = 1 | quartz = 2 | --[[User:A|A]] }}\n"
+            "{{SDRL | quartz = 4 | clover = 1 | --[[User:B|B]] }}\n{{SDRF}}\n")}
+        drop_rates = self.root / "reference" / "wiki-drop-rates" / "drop-rates.jsonl"
+        drop_rates.parent.mkdir(parents=True, exist_ok=True)
+        with drop_rates.open("w", encoding="utf-8") as out:
+            out.write(json.dumps({"_compass": {"endpoint": "Category:Drop rates"}}) + "\n")
+            out.write(json.dumps(page) + "\n")
+        curated = self.root / "forge_outcomes.json"
+        curated.write_text(json.dumps({"22": {
+            "name": "Lucky Clover", "page": "Lucky Clover/Drop rate", "source": "test", "success_slot": "clover",
+            "scale_by_output_count": True,
+            "outcomes": {"clover": {"item": "Lucky Clover", "quantity": 1},
+                         "quartz": {"item": "Quartz Crystal", "quantity": 1},
+                         "mystery": {"item": None, "quantity": 1, "note": "not priced"}}}}), encoding="utf-8")
+        names = {name: ids[0] for name, ids in self.ref._by_name.items() if len(ids) == 1}
+        return ForgeResearch.load(self.root / "reference", names, curated_path=curated)
 
     def graph(self, **account) -> Graph:  # type: ignore[no-untyped-def]
         state = None
         if account:
             write_account(self.root, **account)
             state = AccountState.load(self.root / "archive")
-        return Graph(self.ref, self.market, state, curated=self.curated, places=self.places)
+        return Graph(self.ref, self.market, state, curated=self.curated, places=self.places, research=self.research)
 
     # -- vendors -------------------------------------------------------------------
 
@@ -121,9 +153,24 @@ class CuratedTests(unittest.TestCase):
         self.assertEqual(3 * 1496, result.total, "3 purchases of 10 for 25")
         step = result.steps[0]
         self.assertIn("buy 3x (makes 30) from the vendor", step.note)
-        self.assertIn("Abram, Lion's Arch (and 1 other vendor)", step.where)
-        self.assertIn("nearest waypoint Trader's Forum Waypoint [&WP1=] (Lion's Arch)", step.where)
+        self.assertIn("Abram, Trader's Forum (and 1 other vendor)", step.where)
+        self.assertIn("nearest waypoint Trader's Forum Waypoint [&WP1=] (Lion's Arch)", step.where,
+                      "the sector name resolves to Lion's Arch; the overlapping SAB waypoint is never considered")
         self.assertIn("closer point of interest Abram's Stall [&LM1=]", step.where)
+        self.assertNotIn("SAB", step.where)
+
+    def test_a_placeholder_vendor_name_and_a_known_map_without_coordinates(self) -> None:
+        graph = self.graph(characters=[character("Babyrasta")], wallet={2: 100000})
+        result = graph.cost(self.ref.find("Karma Trinket"), 1)
+        self.assertIn("a vendor (name not on record), Beetletun", result.steps[0].where)
+        self.assertIn("nearest waypoint Beetletun Waypoint [&WP3=] (Queensdale)", result.steps[0].where)
+        quartz = graph.cost(self.ref.find("Quartz Crystal"), 250)
+        self.assertIn("Karma Trader, Queensdale; in Queensdale (exact spot not on record)", quartz.steps[0].where)
+
+    def test_an_unknown_area_says_map_not_on_record(self) -> None:
+        graph = self.graph(holdings={24: {"materials": 9}}, characters=[character("Babyrasta")])
+        result = graph.cost(self.ref.find("Token Trinket"), 1)
+        self.assertIn("Token Trader, Mount Maelstrom; map not on record", result.steps[0].where)
 
     def test_historical_offers_are_not_used(self) -> None:
         offers = self.curated.vendor_offers(20)
@@ -148,7 +195,7 @@ class CuratedTests(unittest.TestCase):
         graph = self.graph(characters=[character("Babyrasta")], wallet={2: 100000})
         result = graph.cost(self.ref.find("Karma Trinket"), 12)
         self.assertEqual(3, result.gated_days, "12 purchases at 5 a day")
-        self.assertEqual("Karma Trinket at Karma Trader", result.gated_by)
+        self.assertEqual("Karma Trinket at a vendor (name not on record)", result.gated_by)
         self.assertIn("daily cap 5: 3 day(s)", result.steps[0].note)
 
     def test_an_item_priced_offer_recurses_and_a_total_cap_blocks(self) -> None:
@@ -178,16 +225,33 @@ class CuratedTests(unittest.TestCase):
         self.assertIn("Mystic Forge 4x", result.steps[0].note)
         self.assertIn("Mystic Forge", result.steps[0].where)
 
-    def test_a_random_forge_recipe_is_priced_as_expected_attempts_and_marked_estimated(self) -> None:
+    def test_a_random_forge_recipe_carries_its_full_outcome_distribution(self) -> None:
+        distribution = self.research.get(22, 1)
+        self.assertIsNotNone(distribution)
+        self.assertEqual(8, distribution.attempts)
+        self.assertAlmostEqual(0.25, distribution.success_probability)
         result = self.graph().cost(self.ref.find("Lucky Clover"), 2)
         self.assertEqual("forge", result.method)
         self.assertEqual("estimated", result.confidence)
-        self.assertEqual(8 * 400, result.total, "8 expected attempts, one quartz each")
-        self.assertIn("about 25% per attempt", result.steps[0].note)
+        self.assertEqual(8 * 400, result.total, "8 expected attempts, one quartz each, bought")
+        self.assertIn("about 25% per attempt (8 recorded attempts)", result.steps[0].note)
         self.assertIn("expect about 8 attempts for 2 success(es)", result.steps[0].note)
-        quartz = result.steps[0].children[0]
-        self.assertEqual(8, quartz.quantity, "ingredients are costed for the expected attempts")
+        quartz_in = result.steps[0].children[0]
+        self.assertEqual(8, quartz_in.quantity, "ingredients are costed for the expected attempts")
+        # 6 of 8 attempts fail and hand back a quartz each: 6 quartz, valued walking the buy orders.
+        self.assertEqual(6 * net_after_fees(300), result.recovered)
+        self.assertEqual(8 * 400 - 6 * net_after_fees(300), result.economic, "true cost nets the failures off")
+        back = next(c for c in result.steps[0].children if c.kind == "recovered")
+        self.assertEqual(("Quartz Crystal", 6), (back.name, back.quantity))
+        self.assertIn("failed attempts return materials worth about", result.steps[0].note)
+        self.assertEqual({"clover", "quartz"}, {o.slug for o in distribution.outcomes},
+                         "an outcome no contributor ever recorded is not part of the distribution")
         self.assertEqual(1, len(self.curated.forge_recipes(22)), "the 'Average' pseudo-recipe is skipped")
+
+    def test_a_recovered_value_can_make_forging_the_cheapest_route(self) -> None:
+        # Buying the clover is impossible (bound); the forge's true cost is what ranks it.
+        result = self.graph().cost(self.ref.find("Lucky Clover"), 2)
+        self.assertLess(result.economic, result.total)
 
     def test_a_festival_only_offer_is_blocked_not_recommended(self) -> None:
         # Karma Trinket's only offer requires the Wintersday festival: blocked, with the requirement.
@@ -203,16 +267,15 @@ class CuratedTests(unittest.TestCase):
         conn.execute("INSERT INTO Ingredient VALUES (9, 9, 21, 'Forged Bar', 1, 1)")
         conn.commit(); conn.close()
         self.curated = MysticCraftingData.load(self.root / "reference")
-        self.curated.chances = {}
         result = self.graph().cost(self.ref.find("Forged Bar"), 1)
         promotion = next(a for a in result.alternatives if "promotion" not in a.note and a.children and a.children[0].name == "Forged Bar")
         self.assertIn("a loop", promotion.children[0].note)
 
-    def test_a_random_forge_recipe_without_a_known_chance_is_unknown(self) -> None:
-        self.curated.chances = {}
+    def test_a_random_forge_recipe_without_research_is_unknown(self) -> None:
+        self.research = ForgeResearch({})
         result = self.graph().cost(self.ref.find("Lucky Clover"), 1)
         self.assertEqual("unknown", result.confidence)
-        self.assertIn("cannot price it", result.steps[0].note)
+        self.assertIn("no research on record - cannot price it", result.steps[0].note)
 
     def test_an_unresolved_forge_ingredient_is_unknown_not_free(self) -> None:
         result = self.graph().cost(self.ref.find("Mystery Box"), 1)

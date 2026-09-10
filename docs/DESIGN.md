@@ -574,3 +574,38 @@ entry it is `unknown`. Confidence for the rest is `curated`.
 Run for real: the reagent a vendor sells at 1s 50c against a 1s 76c listing,
 Mystic Clovers at ~31% per attempt with Philosopher's Stones bought from
 Miyani for spirit shards from the wallet, obsidian shards for karma.
+
+
+### Owner review of part 1 (2026-09-11): what changed
+
+**Maps, not continents.** `Places` indexes maps with their `continent_rect`
+and sector names. A vendor's area name (a sector, occasionally a map name)
+resolves to candidate maps; coordinates disambiguate; several instanced
+copies of an area prefer the largest rect (the open-world one). The nearest
+waypoint and point of interest are searched *within that map only*. No
+candidate map -> "map not on record". This is what stops a Super Adventure
+Box waypoint being offered for a vendor in the Hall of Memories.
+
+**Random forge recipes carry their distribution** (`graph/research.py`).
+The wiki research pages the store already holds use `{{SDRH}}` /
+`{{SDRL}}` tables; each line's fields are *how many attempts* produced each
+outcome, so summing them gives the distribution and the sample size, which
+the output shows. Per-outcome quantities are prose on the page and live in
+`compass/curated/forge_outcomes.json` with the source; ranges use their
+midpoint; outcomes with no item (a random lodestone) are unpriced and named.
+The forge step costs the expected attempts' inputs, values every failure
+outcome at the quantity actually expected (walking the book), and carries it
+as `Step.recovered`; `CostResult.economic = gold + opportunity - recovered`
+and the ranking uses it. The earlier single-chance table is gone.
+
+**Fastest route.** At the top level, among known and unblocked options, the
+quickest by (gate days, crafting time) is reported as `CostResult.fastest`
+with its extra true cost when it differs from the cheapest. No ranking rule
+on time - the owner's decision.
+
+**Masteries.** `account/masteries` is a new area in the account snapshot
+(`level` = index of the highest trained level). `ReferenceData.find_mastery`
+matches a vendor requirement against every mastery level and track name
+from `api-masteries` (longest match wins; a track name plus a roman numeral
+picks that level). Trained -> noted; untrained -> blocked with the remedy;
+masteries not recorded -> "cannot say"; unrecognised text -> "(not checked)".

@@ -40,6 +40,7 @@ from .curated import COIN, ForgeRecipe, MysticCraftingData, VendorOffer
 from .loaders import MarketData, ReferenceData
 from .model import Book, Item, Recipe, Step, worst
 from .places import Places
+from .research import ForgeResearch
 
 #: The trading post takes 5% on listing and 10% on sale, each at least 1c.
 #: Applied here, once, at the edge definition - never at a call site.
@@ -79,6 +80,23 @@ class ValueResult:
 
 
 @dataclass
+class Fastest:
+    """The quickest known route when it is not the cheapest: shown beneath it."""
+
+    step: Step
+    time_ms: int
+    days: int
+    extra: int | None          # true cost above the cheapest route's
+
+    @property
+    def describe_time(self) -> str:
+        if self.days:
+            return f"about {self.days} day(s)"
+        minutes = self.time_ms / 60000
+        return "under a minute" if minutes < 1 else f"about {minutes:.0f} minute(s)"
+
+
+@dataclass
 class CostResult:
     item: Item
     quantity: int
@@ -90,19 +108,22 @@ class CostResult:
     craft_time_ms: int = 0
     gated_days: int = 0
     gated_by: str | None = None
+    fastest: Fastest | None = None
+    owned_vendored: bool = False         # the owned units can only be vendored, not sold
     have: int = 0
     opportunity: int | None = None       # owned materials the route uses up, valued as if sold
     owned_opportunity: int | None = None # the finished units you already have, valued as if sold
     owned_unsellable: bool = False       # ...or that cannot be sold at all
     opportunity_unknown: bool = False    # some used-up materials could not be valued
+    recovered: int | None = None         # value that comes back along the route (forge failures)
     notes: list[str] = field(default_factory=list)
 
     @property
     def economic(self) -> int | None:
-        """Gold plus what the route uses up - the true cost of obtaining the shortfall."""
+        """Gold plus what the route uses up, minus what comes back - the true cost of the shortfall."""
         if self.total is None:
             return None
-        return self.total + (self.opportunity or 0)
+        return self.total + (self.opportunity or 0) - (self.recovered or 0)
 
     @property
     def per_unit(self) -> float | None:
@@ -147,12 +168,13 @@ class _Ledger:
 class Graph:
     def __init__(self, reference: ReferenceData, market: MarketData, account: AccountState | None = None,
                  *, curated: MysticCraftingData | None = None, places: Places | None = None,
-                 max_depth: int = MAX_DEPTH) -> None:
+                 research: ForgeResearch | None = None, max_depth: int = MAX_DEPTH) -> None:
         self.reference = reference
         self.market = market
         self.account = account if (account is not None and account.loaded) else None
         self.curated = curated
         self.places = places
+        self.research = research
         self.max_depth = max_depth
         self._cost_memo: dict[tuple[int, int], CostResult] = {}
         self._ledger = _Ledger(None)
@@ -275,10 +297,10 @@ class Graph:
         result.gated_days, result.gated_by = self._gated_days()
         return result
 
-    def _gated_days(self) -> tuple[int, str | None]:
+    def _gated_days(self, gated: dict[Any, tuple[int, str]] | None = None) -> tuple[int, str | None]:
         """Per account per day: each gate on its own clock; the plan needs the largest."""
         best, by = 0, None
-        for days, label in self._ledger.gated.values():
+        for days, label in (self._ledger.gated if gated is None else gated).values():
             if days > best:
                 best, by = days, label
         return best, by
@@ -318,6 +340,8 @@ class Graph:
             return None, f"uses up {quantity:,} of yours, sale value unknown"
         if not result.tradable and not result.vendor_total:
             return 0, f"uses up {quantity:,} of yours (cannot be sold, so nothing is given up)"
+        if not result.tradable:
+            return result.total, f"uses up {quantity:,} of yours, worth about {self._money(result.total)} if vendored"
         return result.total, f"uses up {quantity:,} of yours, worth about {self._money(result.total)} if sold"
 
     def _cost(self, item: Item, need: int, *, depth: int, stack: frozenset[int]) -> CostResult:
@@ -338,7 +362,7 @@ class Graph:
                         opportunity=0, owned_opportunity=opportunity)
             return CostResult(item, need, 0, "confirmed", "owned", [step], have=have,
                               opportunity=0, owned_opportunity=opportunity, owned_unsellable=unsellable,
-                              opportunity_unknown=opportunity_unknown)
+                              opportunity_unknown=opportunity_unknown, owned_vendored="if vendored" in phrase)
 
         options: list[tuple[Step, int]] = []      # (step, craft_time_ms)
         states: list[Any] = []
@@ -392,11 +416,26 @@ class Graph:
         def rank(option: tuple[Step, int]) -> tuple[int, int, int]:
             step = option[0]
             known = step.total is not None and step.confidence != "unknown"
-            economic = (step.total or 0) + (step.opportunity or 0)
+            economic = (step.total or 0) + (step.opportunity or 0) - (step.recovered or 0)
             return (0 if known and not step.blocked else 1 if known else 2, economic, option[1])
 
         best_index = min(range(len(options)), key=lambda i: rank(options[i]))
         best, time_ms = options[best_index]
+        fastest: Fastest | None = None
+        if depth == 0:
+            # The quickest known, unblocked route - shown beneath the cheapest when it differs.
+            def duration(i: int) -> tuple[int, int]:
+                days, _ = self._gated_days(states[i][2])
+                return days, options[i][1]
+            candidates = [i for i, (step, _) in enumerate(options)
+                          if step.total is not None and step.confidence != "unknown" and not step.blocked]
+            if candidates:
+                quickest = min(candidates, key=duration)
+                if quickest != best_index and duration(quickest) < duration(best_index):
+                    q_step = options[quickest][0]
+                    q_economic = (q_step.total or 0) + (q_step.opportunity or 0) - (q_step.recovered or 0)
+                    b_economic = (best.total or 0) + (best.opportunity or 0) - (best.recovered or 0)
+                    fastest = Fastest(q_step, options[quickest][1], duration(quickest)[0], q_economic - b_economic)
         self._ledger.restore(states[best_index])
         best.quantity = need
         best.have = have
@@ -407,7 +446,9 @@ class Graph:
         result = CostResult(item, need, best.total, best.confidence, best.kind, [best],
                             alternatives=alternatives, craft_time_ms=time_ms, have=have,
                             opportunity=best.opportunity, owned_opportunity=opportunity if have else None,
-                            owned_unsellable=unsellable, opportunity_unknown=opportunity_unknown, notes=notes)
+                            owned_unsellable=unsellable, opportunity_unknown=opportunity_unknown,
+                            recovered=best.recovered, notes=notes, fastest=fastest,
+                            owned_vendored=have > 0 and "if vendored" in phrase)
         if self.account is None:
             self._cost_memo[key] = result
         return result
@@ -486,6 +527,7 @@ class Graph:
         children: list[Step] = []
         total = 0
         opportunity = 0
+        recovered = 0
         confidence = "confirmed"
         time_ms = recipe.time_ms * runs
         blocked: list[str] = []
@@ -521,9 +563,10 @@ class Graph:
                     child = Step(sub.method, child_item.id, child_item.name, needed, sub.total, sub.confidence,
                                  first.note if first else "", children=list(first.children) if first else [],
                                  have=sub.have, blocked=first.blocked if first else None,
-                                 crafter=first.crafter if first else None,
+                                 crafter=first.crafter if first else None, where=first.where if first else None,
                                  # to the parent, both are materials its route uses up
-                                 opportunity=(sub.opportunity or 0) + (sub.owned_opportunity or 0))
+                                 opportunity=(sub.opportunity or 0) + (sub.owned_opportunity or 0),
+                                 recovered=sub.recovered)
                     child.unit_price = sub.per_unit
                     time_ms += sub.craft_time_ms
             elif ingredient.kind == "Currency":
@@ -537,6 +580,7 @@ class Graph:
             else:
                 total += child.total
             opportunity += child.opportunity or 0
+            recovered += child.recovered or 0
             confidence = worst(confidence, child.confidence)
             if child.blocked and not blocked:
                 blocked.append(f"{child.name}: {child.blocked}")
@@ -559,7 +603,7 @@ class Graph:
                 note += f" ({self.account.not_recorded('dailycrafting', 'today''s dailies')}, cannot say if done)"
         step = Step("craft", item.id, item.name, quantity, None if confidence == "unknown" else total, confidence,
                     note, children=children, blocked="; ".join(blocked) or None, crafter=crafter,
-                    opportunity=opportunity)
+                    opportunity=opportunity, recovered=recovered or None)
         if step.total is not None and quantity:
             step.unit_price = step.total / quantity
         return step, time_ms
@@ -570,17 +614,20 @@ class Graph:
         runs = math.ceil(quantity / forge.output_count)
         attempts = runs
         chance_note = ""
-        chance: float | None = None
+        distribution = None
         if forge.random:
-            chance, why = self.curated.chance(item.id) if self.curated else (None, "chance per attempt not known")
-            if chance:
-                attempts = math.ceil(runs / chance)
-                chance_note = f"; random result, {why}: expect about {attempts:,} attempts for {runs:,} success(es)"
+            distribution = self.research.get(item.id, forge.output_count) if self.research is not None else None
+            if distribution is not None and distribution.success_probability > 0:
+                attempts = math.ceil(runs / distribution.success_probability)
+                chance_note = (f"; random result, about {distribution.success_probability:.0%} per attempt "
+                               f"({distribution.attempts:,} recorded attempts): expect about {attempts:,} attempts "
+                               f"for {runs:,} success(es)")
             else:
-                chance_note = f"; random result and the {why} - cannot price it"
+                chance_note = "; random result with no research on record - cannot price it"
         children: list[Step] = []
         total = 0
         opportunity = 0
+        recovered = 0
         confidence = "curated"
         blocked: list[str] = []
         for ingredient in forge.ingredients:
@@ -600,7 +647,8 @@ class Graph:
                                  first.note if first else "", children=list(first.children) if first else [],
                                  have=sub.have, blocked=first.blocked if first else None,
                                  crafter=first.crafter if first else None, where=first.where if first else None,
-                                 opportunity=(sub.opportunity or 0) + (sub.owned_opportunity or 0))
+                                 opportunity=(sub.opportunity or 0) + (sub.owned_opportunity or 0),
+                                 recovered=sub.recovered)
                     child.unit_price = sub.per_unit
             children.append(child)
             if child.total is None:
@@ -608,16 +656,44 @@ class Graph:
             else:
                 total += child.total
             opportunity += child.opportunity or 0
+            recovered += child.recovered or 0
             confidence = worst(confidence, child.confidence)
             if child.blocked and not blocked:
                 blocked.append(f"{child.name}: {child.blocked}")
         produced = runs * forge.output_count
         note = f"Mystic Forge {runs:,}x" + (f", makes {produced:,}" if produced != quantity else "") + chance_note
         if forge.random:
-            confidence = worst(confidence, "estimated") if chance else "unknown"
+            if distribution is not None and distribution.success_probability > 0:
+                confidence = worst(confidence, "estimated")
+                # Failed attempts hand back materials: every outcome, valued at the quantity
+                # actually expected over the attempts, walking the book - not just the success.
+                back = 0
+                unpriced: list[str] = []
+                for outcome in distribution.outcomes:
+                    if outcome.success:
+                        continue
+                    expected = attempts * outcome.probability * outcome.quantity
+                    if expected < 0.5:
+                        continue
+                    if outcome.item_id is None or outcome.item_id not in self.reference.items:
+                        unpriced.append(outcome.name)
+                        continue
+                    value = self.value(self.reference.items[outcome.item_id], int(round(expected))).total
+                    if value:
+                        back += value
+                        children.append(Step("recovered", outcome.item_id, outcome.name, int(round(expected)), value,
+                                             "estimated", f"about {outcome.probability:.1%} of attempts, "
+                                             f"{outcome.quantity:g} each: comes back, worth about {self._money(value)}"))
+                recovered += back
+                if back:
+                    note += f"; failed attempts return materials worth about {self._money(back)}, netted off"
+                if unpriced:
+                    note += f"; not priced: {', '.join(unpriced)}"
+            else:
+                confidence = "unknown"
         step = Step("forge", item.id, item.name, quantity, None if confidence == "unknown" else total, confidence,
                     note, children=children, blocked="; ".join(blocked) or None, opportunity=opportunity,
-                    where="any Mystic Forge (Lion's Arch, Mystic Plaza)")
+                    recovered=recovered or None, where="any Mystic Forge (Lion's Arch, Mystic Plaza)")
         if step.total is not None and quantity:
             step.unit_price = step.total / quantity
         return step
@@ -628,6 +704,7 @@ class Graph:
         children: list[Step] = []
         gold = 0
         opportunity = 0
+        recovered = 0
         confidence = "curated"
         blocked: list[str] = []
         notes: list[str] = []
@@ -659,6 +736,7 @@ class Graph:
             if child.total is None:
                 confidence = "unknown"
             opportunity += child.opportunity or 0
+            recovered += child.recovered or 0
             confidence = worst(confidence, child.confidence)
             if child.blocked and not blocked:
                 blocked.append(f"{child.name}: {child.blocked}")
@@ -676,8 +754,20 @@ class Graph:
             self._ledger.gated[("vendor", offer.id)] = (weeks * 7, f"{item.name} at {offer.vendor_name}")
             notes.append(f"weekly cap {offer.weekly_cap}: {weeks} week(s)")
         if offer.requirement:
+            mastery = self.reference.find_mastery(offer.requirement)
             if "festival" in offer.requirement.lower():
                 blocked.append(f"only available during {offer.requirement} - not assumed to be on")
+            elif mastery is not None:
+                mastery_id, level_index, label = mastery
+                unlocked = self.account.mastery_unlocked(mastery_id, level_index) if self.account is not None else None
+                if unlocked is True:
+                    notes.append(f"requires the {label} (you have it)")
+                elif unlocked is False:
+                    blocked.append(f"needs the {label} - not trained on this account")
+                elif self.account is not None:
+                    notes.append(f"requires the {label} ({self.account.not_recorded('masteries')}, cannot say)")
+                else:
+                    notes.append(f"requires the {label} (not checked)")
             else:
                 notes.append(f"requires {offer.requirement} (not checked)")
 
@@ -685,13 +775,13 @@ class Graph:
         if offer.also_at:
             where += f" (and {offer.also_at} other vendor{'s' if offer.also_at > 1 else ''})"
         if self.places is not None:
-            found = self.places.describe(offer.x, offer.y, in_the_mists=offer.in_the_mists)
-            where += f"; {found}" if found else "; location not on record"
+            where += f"; {self.places.describe(offer.locations, offer.x, offer.y)}"
         note = f"buy {purchases:,}x" + (f" (makes {produced:,})" if produced != quantity else "") + " from the vendor"
         if notes:
             note += "; " + "; ".join(notes)
         step = Step("vendor_buy", item.id, item.name, quantity, None if confidence == "unknown" else gold, confidence,
-                    note, children=children, blocked="; ".join(blocked) or None, opportunity=opportunity, where=where)
+                    note, children=children, blocked="; ".join(blocked) or None, opportunity=opportunity,
+                    recovered=recovered or None, where=where)
         if step.total is not None and quantity:
             step.unit_price = step.total / quantity
         return step

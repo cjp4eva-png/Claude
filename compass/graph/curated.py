@@ -5,8 +5,8 @@ Read straight from the extracted SQLite file in the reference store, opened
 read-only, one query per item as the cost walk touches it.  Confidence is
 ``curated`` throughout - the data was assembled by the addon's author from
 the wiki, not published by ArenaNet - and a forge recipe the database marks
-"(random)" is ``estimated`` at best, with the chance coming from a small
-curated table that names its source.
+"(random)" is ``estimated`` at best, its outcome distribution coming from the
+wiki research page (see ``research.py``).
 """
 
 from __future__ import annotations
@@ -25,7 +25,12 @@ from ..sources.mysticcrafting import open_readonly
 CURATED_DIR = Path(__file__).resolve().parent.parent / "curated"
 COIN = 1
 _WIKI_LINK = re.compile(r"\[\[([^\]|]*)(?:\|([^\]]*))?\]\]")
-MISTS_HINTS = ("Eternal Battlegrounds", "Borderlands", "Edge of the Mists", "Obsidian Sanctum", "Armistice Bastion")
+_PLACEHOLDER_NAME = re.compile(r"^(BUY|SELL|VENDOR)-\d+$", re.IGNORECASE)
+
+
+def vendor_display_name(name: str) -> str:
+    """The database names some vendors by a placeholder; say so instead of showing it."""
+    return "a vendor (name not on record)" if _PLACEHOLDER_NAME.match(name or "") else (name or "a vendor (name not on record)")
 
 
 def strip_wiki(text: str) -> str:
@@ -79,18 +84,13 @@ class VendorOffer:
     def gold_per_purchase(self) -> int:
         return sum(c.amount for c in self.costs if c.kind == "currency" and c.id == COIN)
 
-    @property
-    def in_the_mists(self) -> bool:
-        return any(any(h in loc for h in MISTS_HINTS) for loc in self.locations)
-
 
 class MysticCraftingData:
     """Forge recipes and vendor offers, queried per item from the extracted database."""
 
-    def __init__(self, db_path: Path, *, chances: dict[int, dict[str, Any]] | None = None, version: str = "") -> None:
+    def __init__(self, db_path: Path, *, version: str = "") -> None:
         self.db_path = db_path
         self.version = version
-        self.chances = chances or {}
         self._conn = open_readonly(db_path)
         self._conn.row_factory = sqlite3.Row
 
@@ -109,7 +109,7 @@ class MysticCraftingData:
                     version = f"{entry.upstream_version or '?'} (loaded {str(entry.fetched_at or '')[:10]})"
             except Exception:  # noqa: BLE001 - the version is a courtesy
                 pass
-        return cls(db_path, chances=load_forge_chances(), version=version)
+        return cls(db_path, version=version)
 
     # -- forge -----------------------------------------------------------------
 
@@ -137,12 +137,6 @@ class MysticCraftingData:
                 random="(random)" in name.lower(),
             ))
         return tuple(recipes)
-
-    def chance(self, item_id: int) -> tuple[float | None, str]:
-        entry = self.chances.get(int(item_id))
-        if not entry:
-            return None, "chance per attempt not known"
-        return float(entry["chance"]), f"about {float(entry['chance']):.0%} per attempt (community research)"
 
     # -- vendors ---------------------------------------------------------------
 
@@ -184,7 +178,7 @@ class MysticCraftingData:
             except (ValueError, TypeError, KeyError):
                 pass
             offer = VendorOffer(
-                id=int(row["Id"]), vendor_id=int(row["VendorId"]), vendor_name=str(row["VendorName"] or "?"),
+                id=int(row["Id"]), vendor_id=int(row["VendorId"]), vendor_name=vendor_display_name(str(row["VendorName"] or "")),
                 item_id=int(item_id), quantity=max(1, int(row["ItemQuantity"] or 1)), costs=costs,
                 daily_cap=row["DailyPurchaseCap"], weekly_cap=row["WeeklyPurchaseCap"],
                 total_cap=row["TotalPurchaseCap"], character_cap=row["CharacterPurchaseCap"],
@@ -202,16 +196,5 @@ class MysticCraftingData:
         return tuple(offers.values())
 
 
-def load_forge_chances(path: Path | None = None) -> dict[int, dict[str, Any]]:
-    path = path or CURATED_DIR / "forge_chances.json"
-    if not path.is_file():
-        return {}
-    try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return {int(k): v for k, v in raw.items() if k.isdigit() and isinstance(v, dict) and "chance" in v}
-
-
 __all__ = ["MysticCraftingData", "ForgeRecipe", "ForgeIngredient", "VendorOffer", "VendorCost",
-           "load_forge_chances", "strip_wiki", "CURATED_DIR"]
+           "strip_wiki", "vendor_display_name", "CURATED_DIR"]

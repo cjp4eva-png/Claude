@@ -1,0 +1,32 @@
+{
+  "_note": "Per-outcome quantities for random Mystic Forge recipes, keyed by output item id. The wiki research page gives how OFTEN each outcome happens (parsed live from the page in the reference store); this file gives how MUCH of it one attempt yields, taken from the page's 'Possible drops' section. Ranges use their midpoint. Outcomes with no item (a random lodestone, a random crystal) or no market are marked and left unpriced rather than guessed.",
+  "19675": {
+    "name": "Mystic Clover",
+    "source": "https://wiki.guildwars2.com/wiki/Mystic_Clover/Drop_rate",
+    "page": "Mystic Clover/Drop rate",
+    "success_slot": "clover",
+    "scale_by_output_count": true,
+    "outcomes": {
+      "clover": {"item": "Mystic Clover", "quantity": 1},
+      "blood": {"item": "Vial of Powerful Blood", "quantity": 3, "note": "2-4"},
+      "bone": {"item": "Ancient Bone", "quantity": 3, "note": "2-4"},
+      "claw": {"item": "Vicious Claw", "quantity": 3, "note": "2-4"},
+      "dust": {"item": "Pile of Crystalline Dust", "quantity": 3, "note": "2-4"},
+      "fang": {"item": "Vicious Fang", "quantity": 3, "note": "2-4"},
+      "scale": {"item": "Armored Scale", "quantity": 3, "note": "2-4"},
+      "totem": {"item": "Elaborate Totem", "quantity": 3, "note": "2-4"},
+      "sac": {"item": "Powerful Venom Sac", "quantity": 3, "note": "2-4"},
+      "bolt": {"item": "Bolt of Gossamer", "quantity": 2, "note": "1-3"},
+      "ori": {"item": "Orichalcum Ingot", "quantity": 2, "note": "1-3"},
+      "leather": {"item": "Cured Hardened Leather Square", "quantity": 2, "note": "1-3"},
+      "wood": {"item": "Ancient Wood Plank", "quantity": 2, "note": "1-3"},
+      "ecto": {"item": "Glob of Ectoplasm", "quantity": 2},
+      "lodestone": {"item": null, "quantity": 1, "note": "a random lodestone type - not priced"},
+      "putrid": {"item": "Pile of Putrid Essence", "quantity": 1},
+      "shard": {"item": "Obsidian Shard", "quantity": 2},
+      "crystal": {"item": null, "quantity": 2, "note": "a random crystal type - not priced"},
+      "coin": {"item": "Mystic Coin", "quantity": 5},
+      "treasure": {"item": null, "quantity": 1, "note": "Hidden Treasure, a container - valued at the containers step"}
+    }
+  }
+}

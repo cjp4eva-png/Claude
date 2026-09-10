@@ -53,6 +53,7 @@ class MarketBase(unittest.TestCase):
         self.transport.handle("/v2/account/recipes", lambda c: Stub(body=[101, 102]))
         self.transport.handle("/v2/account/wallet", lambda c: Stub(body=[{"id": 1, "value": 5000}, {"id": 61, "value": 340}]))
         self.transport.handle("/v2/account/dailycrafting", lambda c: Stub(body=["charged_quartz_crystal"]))
+        self.transport.handle("/v2/account/masteries", lambda c: Stub(body=[{"id": 4, "level": 4}, {"id": 8, "level": 5}]))
         self.tradable_with_holdings = None
 
     def recorder(self, **overrides: Any) -> MarketRecorder:
@@ -180,8 +181,8 @@ class HoldingsAndWatchlistTests(MarketBase):
         recorder = self.recorder()
         run = recorder.run_job(recorder.jobs["holdings"])
         self.assertTrue(run.ok, run.error)
-        self.assertEqual(5 + 5 + 8, run.records,
-                         "5 holding rows + 5 area rows; character, recipes, wallet, dailies + 4 area rows")
+        self.assertEqual(5 + 5 + 10, run.records,
+                         "5 holding rows + 5 area rows; character, recipes, wallet, dailies, masteries + 5 area rows")
         self.assertEqual([], run.problems)
         self.assertEqual([2, 3, 5, 9], recorder.watch_ids(), "19721 and 99999 are not in the tradable index")
         # The same cycle wrote the account snapshot the graph reads.
@@ -191,6 +192,8 @@ class HoldingsAndWatchlistTests(MarketBase):
         self.assertEqual({101, 102}, state.known_recipes)
         self.assertEqual(340, state.wallet[61])
         self.assertEqual({"charged_quartz_crystal"}, state.daily_done)
+        self.assertEqual({4: 4, 8: 5}, state.masteries)
+        self.assertTrue(state.mastery_unlocked(4, 4))
         self.assertEqual(255, state.owned(19721), "250 in materials + 5 in a bag")
         self.assertEqual(1, len(self.transport.calls_to("/v2/characters?ids=")), "characters fetched once per cycle")
         run = recorder.run_job(recorder.jobs["listings-watch"])

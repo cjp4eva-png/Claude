@@ -34,7 +34,7 @@ from gw2api.settings import (
 
 from .account import AccountState
 from .archive import human_bytes
-from .graph import Graph, MarketData, MysticCraftingData, Places, ReferenceData, format_gold
+from .graph import ForgeResearch, Graph, MarketData, MysticCraftingData, Places, ReferenceData, format_gold
 from .graph.loaders import LookupError_
 from .http import HttpClient
 from .manifest import parse_time
@@ -433,7 +433,9 @@ def _graph(args: argparse.Namespace) -> tuple[Settings, Graph]:
     account = AccountState.load(settings.storage.directory)
     curated = MysticCraftingData.load(settings.reference.directory)
     places = Places.load(settings.reference.directory)
-    return settings, Graph(reference, market, account, curated=curated, places=places)
+    research = ForgeResearch.load(settings.reference.directory,
+                                  {name: ids[0] for name, ids in reference._by_name.items() if len(ids) == 1})
+    return settings, Graph(reference, market, account, curated=curated, places=places, research=research)
 
 
 def _freshness_line(graph: Graph) -> str:
@@ -470,8 +472,9 @@ def _print_steps(steps, indent: int = 0) -> None:  # type: ignore[no-untyped-def
         opp = f" +{format_gold(step.opportunity)} of yours used up" if step.opportunity else ""
         print(f"{pad}{step.kind:12} {step.quantity:>9,}  {step.name:<34} {total:>16}{each}{have}{opp}{flag}")
         if step.owned_opportunity and indent == 0:
+            verb = "vendored" if "if vendored" in (step.note or "") else "sold"
             print(f"{pad}{'':12} {'':>9}  the {step.have:,} already owned: worth about "
-                  f"{format_gold(step.owned_opportunity)} if sold instead")
+                  f"{format_gold(step.owned_opportunity)} if {verb} instead")
         if step.note:
             print(f"{pad}{'':12} {'':>9}  {step.note}")
         if step.where:
@@ -534,8 +537,11 @@ def cmd_cost(args: argparse.Namespace) -> int:
     headline = f"{mark} Cheapest known: {labels.get(result.method, result.method)} - {format_gold(result.total)} in gold"
     if result.method == "owned":
         headline = f"{mark} Cheapest known: {labels['owned']}"
-    elif result.opportunity:
-        headline += f"; uses up materials worth about {format_gold(result.opportunity)} if sold"
+    elif result.opportunity or result.recovered:
+        if result.opportunity:
+            headline += f"; uses up materials worth about {format_gold(result.opportunity)} if sold"
+        if result.recovered:
+            headline += f"; gets back materials worth about {format_gold(result.recovered)}"
         headline += f"  (true cost about {format_gold(result.economic)})"
     elif result.opportunity_unknown:
         headline += "; uses up materials whose sale value is unknown"
@@ -546,12 +552,20 @@ def cmd_cost(args: argparse.Namespace) -> int:
     if result.blocked:
         headline += "  [BLOCKED]"
     print(headline)
+    if result.fastest is not None:
+        labels_fast = {"tp_buy": "buy on the trading post", "craft": "craft", "forge": "Mystic Forge",
+                       "vendor_buy": "buy from a vendor"}
+        extra = (f"about {format_gold(result.fastest.extra)} more" if result.fastest.extra and result.fastest.extra > 0
+                 else "no extra cost" if not result.fastest.extra else f"about {format_gold(-result.fastest.extra)} less")
+        print(f"       Fastest: {labels_fast.get(result.fastest.step.kind, result.fastest.step.kind)}, "
+              f"{result.fastest.describe_time}, {extra}")
     if result.have:
         owned = f"you already have {result.have:,} of the {result.quantity:,}"
         if result.owned_unsellable:
             owned += " (they cannot be sold, so keeping them gives nothing up)"
         elif result.owned_opportunity:
-            owned += f" (worth about {format_gold(result.owned_opportunity)} if sold instead)"
+            owned += (f" (worth about {format_gold(result.owned_opportunity)} if "
+                      f"{'vendored' if result.owned_vendored else 'sold'} instead)")
         if shortfall:
             owned += f"; the figures above are for obtaining the other {shortfall:,}"
         print(f"       {owned}")
@@ -604,6 +618,8 @@ def cmd_account(args: argparse.Namespace) -> int:
         print(f"  dailies done today     {', '.join(sorted(state.daily_done)) or 'none'}")
     else:
         print(f"  dailies done today     {state.not_recorded('dailycrafting')}")
+    print(f"  mastery tracks         {len(state.masteries)} recorded" if state.area_observed("masteries")
+          else f"  mastery tracks         {state.not_recorded('masteries')}")
     if state.daily_unmapped:
         print(f"{INFO} daily craft ids the fixed table does not know: {', '.join(state.daily_unmapped)} - tell the developer")
     missing = [s for s in state.areas.values() if not s.observed]

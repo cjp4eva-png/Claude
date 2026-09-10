@@ -1,11 +1,18 @@
 """Waypoints and landmarks from ``/v2/continents`` - scope spec §7.6: every
 located step carries a chat code that copies to the clipboard.
 
-The vendor database gives a vendor's continent coordinates; the nearest
-waypoint (and the nearest point of interest, which is often closer to the
-actual spot) come from here.  Resolution fallback per the spec: coordinates
--> nearest waypoint / landmark -> just the map name; the caller can tell
-which it got.
+The vendor database names the *area* a vendor stands in (a sector such as
+"District Promenade" or "Hall of Memories") and gives continent
+coordinates.  Continent coordinates alone are not enough: instanced maps
+(Super Adventure Box, story instances) overlap the open world's coordinate
+space, so a nearest-by-distance search across every map hands back a
+waypoint from the wrong map.  The search is therefore restricted to the
+vendor's own map, found by its area name; when no map can be found the
+answer is "map not on record", never a guess.
+
+Fallback per the spec: coordinates within a known map -> nearest waypoint
+and, when closer, the nearest point of interest; a known map without a
+usable spot -> the map name; otherwise "map not on record".
 """
 
 from __future__ import annotations
@@ -13,30 +20,51 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable
+from typing import Iterable, Sequence
 
 from ..sources.arenanet import read_rows
-
-WVW_CONTINENT = 2
 
 
 @dataclass(frozen=True)
 class Place:
     name: str
-    type: str             # waypoint | landmark | vista | unlock
+    type: str             # waypoint | landmark
     chat_link: str
     x: float
     y: float
-    map_name: str
     continent_id: int
+    map_id: int
+    map_name: str
 
     def distance_to(self, x: float, y: float) -> float:
         return math.hypot(self.x - x, self.y - y)
 
 
+@dataclass(frozen=True)
+class MapInfo:
+    continent_id: int
+    map_id: int
+    name: str
+    rect: tuple[float, float, float, float]      # x0, y0, x1, y1 in continent coordinates
+
+    def contains(self, x: float, y: float) -> bool:
+        x0, y0, x1, y1 = self.rect
+        return x0 <= x <= x1 and y0 <= y <= y1
+
+    @property
+    def area(self) -> float:
+        x0, y0, x1, y1 = self.rect
+        return max(0.0, x1 - x0) * max(0.0, y1 - y0)
+
+
 class Places:
-    def __init__(self, places: Iterable[Place]) -> None:
+    def __init__(self, places: Iterable[Place], maps: Iterable[MapInfo] = (), sectors: dict[str, set[tuple[int, int]]] | None = None) -> None:
         self.places = list(places)
+        self.maps: dict[tuple[int, int], MapInfo] = {(m.continent_id, m.map_id): m for m in maps}
+        self._by_map_name: dict[str, set[tuple[int, int]]] = {}
+        for key, info in self.maps.items():
+            self._by_map_name.setdefault(info.name.lower(), set()).add(key)
+        self._by_sector: dict[str, set[tuple[int, int]]] = sectors or {}
 
     @classmethod
     def load(cls, reference_dir: str | Path) -> "Places":
@@ -45,54 +73,94 @@ class Places:
             return cls([])
         seen: set[tuple[int, str]] = set()
         places: list[Place] = []
+        maps: dict[tuple[int, int], MapInfo] = {}
+        sectors: dict[str, set[tuple[int, int]]] = {}
         for row in read_rows(path):
             if row.get("compass_kind") != "floor":
                 continue
             continent_id = int(row.get("continent_id") or 0)
             for region in (row.get("regions") or {}).values():
-                for map_ in (region.get("maps") or {}).values():
+                for map_key, map_ in (region.get("maps") or {}).items():
+                    try:
+                        map_id = int(map_.get("id") or map_key)
+                    except (TypeError, ValueError):
+                        continue
+                    key = (continent_id, map_id)
+                    rect = map_.get("continent_rect")
+                    if key not in maps and rect and len(rect) == 2:
+                        maps[key] = MapInfo(continent_id, map_id, str(map_.get("name") or "?"),
+                                            (float(rect[0][0]), float(rect[0][1]), float(rect[1][0]), float(rect[1][1])))
+                    for sector in (map_.get("sectors") or {}).values():
+                        if sector.get("name"):
+                            sectors.setdefault(str(sector["name"]).lower(), set()).add(key)
                     for poi in (map_.get("points_of_interest") or {}).values():
                         kind = str(poi.get("type") or "")
                         if kind not in ("waypoint", "landmark") or not poi.get("chat_link") or not poi.get("coord"):
                             continue
-                        key = (continent_id, str(poi["chat_link"]))
-                        if key in seen:
+                        dedupe = (continent_id, str(poi["chat_link"]))
+                        if dedupe in seen:
                             continue                # the same waypoint appears on several floors
-                        seen.add(key)
+                        seen.add(dedupe)
                         places.append(Place(
-                            name=str(poi.get("name") or "?"), type=kind, chat_link=str(poi["chat_link"]),
-                            x=float(poi["coord"][0]), y=float(poi["coord"][1]),
-                            map_name=str(map_.get("name") or "?"), continent_id=continent_id,
+                            name=str(poi.get("name") or "").strip() or "unnamed", type=kind,
+                            chat_link=str(poi["chat_link"]), x=float(poi["coord"][0]), y=float(poi["coord"][1]),
+                            continent_id=continent_id, map_id=map_id, map_name=str(map_.get("name") or "?"),
                         ))
-        return cls(places)
+        return cls(places, maps.values(), sectors)
 
     @property
     def loaded(self) -> bool:
         return bool(self.places)
 
-    def nearest(self, x: float, y: float, *, kind: str = "waypoint", continent_id: int = 1) -> tuple[Place, float] | None:
+    # -- resolving the map -------------------------------------------------
+
+    def resolve_map(self, locations: Sequence[str], x: float | None = None, y: float | None = None) -> MapInfo | None:
+        """The map a vendor's area names point at; coordinates disambiguate when several do."""
+        candidates: set[tuple[int, int]] = set()
+        for name in locations:
+            key = str(name).lower().strip()
+            candidates |= self._by_map_name.get(key, set())
+            candidates |= self._by_sector.get(key, set())
+        if not candidates:
+            return None
+        infos = [self.maps[k] for k in candidates if k in self.maps]
+        if not infos:
+            return None
+        if x is not None and y is not None:
+            inside = [m for m in infos if m.contains(x, y)]
+            if inside:
+                infos = inside
+        # Several instanced copies of an area share its name; the open-world map is the large one.
+        infos.sort(key=lambda m: -m.area)
+        return infos[0]
+
+    def nearest(self, x: float, y: float, *, kind: str, map_info: MapInfo) -> tuple[Place, float] | None:
         best: tuple[Place, float] | None = None
         for place in self.places:
-            if place.type != kind or place.continent_id != continent_id:
+            if place.type != kind or place.continent_id != map_info.continent_id or place.map_id != map_info.map_id:
                 continue
             distance = place.distance_to(x, y)
             if best is None or distance < best[1]:
                 best = (place, distance)
         return best
 
-    def describe(self, x: float | None, y: float | None, *, in_the_mists: bool = False) -> str | None:
-        """``nearest waypoint Trader's Forum Waypoint [&BB8OAAA=] (Lion's Arch); landmark ...``"""
-        if x is None or y is None or not self.loaded:
-            return None
-        continent = WVW_CONTINENT if in_the_mists else 1
+    def describe(self, locations: Sequence[str], x: float | None, y: float | None) -> str:
+        """``nearest waypoint Trader's Forum Waypoint [&BB8OAAA=] (Lion's Arch); closer point of interest ...``"""
+        if not self.loaded:
+            return "map data not loaded"
+        map_info = self.resolve_map(locations, x, y)
+        if map_info is None:
+            return "map not on record"
+        if x is None or y is None:
+            return f"in {map_info.name} (exact spot not on record)"
         parts = []
-        waypoint = self.nearest(x, y, kind="waypoint", continent_id=continent)
+        waypoint = self.nearest(x, y, kind="waypoint", map_info=map_info)
         if waypoint:
-            parts.append(f"nearest waypoint {waypoint[0].name} {waypoint[0].chat_link} ({waypoint[0].map_name})")
-        landmark = self.nearest(x, y, kind="landmark", continent_id=continent)
+            parts.append(f"nearest waypoint {waypoint[0].name} {waypoint[0].chat_link} ({map_info.name})")
+        landmark = self.nearest(x, y, kind="landmark", map_info=map_info)
         if landmark and (not waypoint or landmark[1] < waypoint[1]):
             parts.append(f"closer point of interest {landmark[0].name} {landmark[0].chat_link}")
-        return "; ".join(parts) or None
+        return "; ".join(parts) if parts else f"in {map_info.name} (no waypoint on record for that map)"
 
 
-__all__ = ["Places", "Place"]
+__all__ = ["Places", "Place", "MapInfo"]
