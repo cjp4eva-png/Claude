@@ -764,3 +764,59 @@ other outcomes as `recovered`.  Both preload walks include salvage outcomes.
 
 `GEAR_NOTE` now reads "random gear - no salvage research on record, not
 priced": the pages cover named items, not random drops by rarity.
+
+
+## Currency valuation (`compass/graph/currencies.py`)
+
+**Derivation** (`derive`): gold is rated 1:1 and gems from the exchange
+ladder before the first pass; overrides from `graph.currency_values` are
+rated as flat ladders.  For each unrated currency, `MysticCraftingData.
+offers_paid_in` gives every live folded offer; `_candidates` keeps offers
+whose other costs are all known (`_other_costs`: gold, gems, a rated
+currency's `value_of`, an item's `_replacement_price`), values one purchase
+through `Graph.value` and keeps those with a positive net; the rest are
+grouped by what they wait on.  Passes repeat over the unrated currencies
+until one adds nothing (`MAX_PASSES` as a guard).  Unresolved currencies get
+their grouped reasons as `waiting` - the dead-end log - or "no live vendor
+offer is paid in it".
+
+**Ladder** (`_ladder`): for each rung amount, purchases go to the offer whose
+*next* purchase has the highest marginal rate; a binary search finds the last
+purchase whose marginal still beats the runner-up's (net values are memoised
+per purchase count and monotone, so this is a valid search); then the next
+offer takes over.  Caps bound purchases (`_cap`: the tightest of total, daily,
+weekly, shown as its note).  A rung records what was spent, what it earned and
+the routes with their method and value.  `CurrencyRate.value_of(n)` reads
+the ladder from the bottom up: linear within a rung's span at that rung's
+marginal, the last marginal continuing beyond the top.
+
+**Value side additions** that the derivation needed: `_craft_value` (recipes
+consuming the item, `CRAFT_CANDIDATES` best-priced outputs, other
+ingredients at replacement price, crafter checked - blocked recipes stay
+alternatives) and `_forge_value` (deterministic forge recipes consuming the
+item, ranked the same way); `_batched` values a partial batch at its share of
+the next batch so marginals are smooth (also applied to redeem and use); a
+`_value` memo keyed by (item, quantity, stack); `preload_for_offers` for one
+listings pass.
+
+**Currency step** (`_currency_step` / `_currency_price`): coin 1:1; gems by
+the exchange; override; derived ladder; else unknown with the remedy.  The
+wallet covers what it can and carries `opportunity = value_of(covered)`; a
+shortfall blocks the step ("cannot be bought with gold") rather than pricing
+it, since currencies are earned, not bought.
+
+**Files**: `state/graph/currency-rates.json` (loaded by every command) and
+`currency-dead-ends.txt`.  The `currencies` command derives, prints ladders
+with holdings, prints the dead-end log, and saves both.
+
+### Owner's three fixes (2026-09-10)
+
+Kits: `_kit_holding` checks holdings for the kit item (shared, bank, bags)
+and gives the remedy from `_replacement_price` or the forge recipe; the best
+kit ranks on cost, the best *held* kit rides along as a `salvage_held` child
+and is printed beneath.  `_kit_cost` prices a forge-made kit from its recipe
+(ingredients at replacement price) over its uses.  `ContainerDistribution.
+requires_any` carries every item id that satisfies a requirement;
+`DropResearch.requiring` indexes them all; `_requirement_lots` spends the
+held ids first.  The pays-for-itself journal path is fixed under `state/`
+and passed by every command that builds a graph.

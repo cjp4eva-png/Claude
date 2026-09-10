@@ -142,7 +142,9 @@ class CuratedTests(unittest.TestCase):
         if account:
             write_account(self.root, **account)
             state = AccountState.load(self.root / "archive")
-        return Graph(self.ref, self.market, state, curated=self.curated, places=self.places, research=self.research)
+        # Karma carries a manual value here so wallet-covered offers are priced, not unknown (owner's rule).
+        return Graph(self.ref, self.market, state, curated=self.curated, places=self.places, research=self.research,
+                     currency_overrides={"Karma": 0.02})
 
     # -- vendors -------------------------------------------------------------------
 
@@ -187,9 +189,9 @@ class CuratedTests(unittest.TestCase):
         self.assertIn("paid from your wallet (1,000 Karma there)", karma.note)
         self.assertIn("only available during the festival Wintersday", result.blocked)
         short = self.graph(characters=[character("Babyrasta")], wallet={2: 150}).cost(self.ref.find("Karma Trinket"), 2)
-        self.assertEqual("unknown", short.confidence)
         karma = next(c for c in short.steps[0].children if c.name == "Karma")
         self.assertIn("you have 150", karma.note)
+        self.assertIn("short of Karma: needs 200, you have 150", karma.blocked)
 
     def test_a_daily_cap_counts_days_and_names_the_vendor(self) -> None:
         graph = self.graph(characters=[character("Babyrasta")], wallet={2: 100000})

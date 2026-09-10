@@ -120,6 +120,20 @@ class MysticCraftingData:
             "WHERE IsMysticForgeRecipe = 1 AND OutputItemId = ? AND OutputQuantity > 0 ORDER BY Id",
             (int(item_id),),
         ).fetchall()
+        return self._forge_rows(rows)
+
+    @lru_cache(maxsize=8192)
+    def forge_recipes_using(self, item_id: int) -> tuple[ForgeRecipe, ...]:
+        """Deterministic forge recipes that consume ``item_id``: what it can be turned into."""
+        rows = self._conn.execute(
+            "SELECT DISTINCT r.Id, r.Name, r.OutputItemId, r.OutputQuantity FROM Recipe r "
+            "JOIN Ingredient i ON i.RecipeId = r.Id "
+            "WHERE r.IsMysticForgeRecipe = 1 AND i.ItemId = ? AND r.OutputQuantity > 0 ORDER BY r.Id",
+            (int(item_id),),
+        ).fetchall()
+        return tuple(r for r in self._forge_rows(rows) if not r.random)
+
+    def _forge_rows(self, rows: list[Any]) -> tuple[ForgeRecipe, ...]:
         recipes = []
         for row in rows:
             ingredients = tuple(
@@ -195,6 +209,24 @@ class MysticCraftingData:
                 offers[key] = VendorOffer(**{**keep.__dict__, "also_at": existing.also_at + 1})
         return tuple(offers.values())
 
+
+    def offers_paid_in(self, currency_id: int) -> tuple[VendorOffer, ...]:
+        """Live offers that cost ``currency_id`` (among other things), folded like vendor_offers."""
+        rows = self._conn.execute(
+            "SELECT DISTINCT vsi.ItemId FROM VendorSellsItemCost c "
+            "JOIN VendorSellsItem vsi ON vsi.Id = c.VendorSellsItemId "
+            "JOIN Vendor v ON v.Id = vsi.VendorId "
+            "WHERE c.CurrencyId = ? AND vsi.IsHistorical = 0 AND v.IsHistorical = 0 "
+            "AND (vsi.Availability = 'Current' OR vsi.Availability = '') "
+            "AND (v.Availability = 'Current' OR v.Availability = '')",
+            (int(currency_id),),
+        ).fetchall()
+        out: list[VendorOffer] = []
+        for row in rows:
+            for offer in self.vendor_offers(int(row["ItemId"])):
+                if any(c.kind == "currency" and c.id == int(currency_id) for c in offer.costs):
+                    out.append(offer)
+        return tuple(out)
 
     def offers_costing(self, item_id: int) -> tuple[VendorOffer, ...]:
         """Live offers that are *paid* with ``item_id`` (a claim ticket, a statuette):

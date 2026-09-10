@@ -39,6 +39,7 @@ class ReferenceData:
     #: (lower-cased name, mastery id, level index, label) for every track and level name.
     mastery_names: list[tuple[str, int, int, str]] = field(default_factory=list)
     versions: dict[str, str] = field(default_factory=dict)
+    recipes_by_ingredient: dict[int, list[Recipe]] = field(default_factory=dict)
     _by_name: dict[str, list[int]] = field(default_factory=dict)
 
     def find_mastery(self, requirement: str) -> tuple[int, int, str] | None:
@@ -94,6 +95,7 @@ class ReferenceData:
             items[item.id] = item
 
         recipes_by_output: dict[int, list[Recipe]] = {}
+        recipes_by_ingredient: dict[int, list[Recipe]] = {}
         recipes_by_id: dict[int, Recipe] = {}
         recipes_file = root / "api-recipes" / "recipes.jsonl"
         if recipes_file.is_file():
@@ -104,6 +106,9 @@ class ReferenceData:
                     continue
                 recipes_by_id[recipe.id] = recipe
                 recipes_by_output.setdefault(recipe.output_item_id, []).append(recipe)
+                for ingredient in recipe.ingredients:
+                    if ingredient.kind == "Item":
+                        recipes_by_ingredient.setdefault(ingredient.id, []).append(recipe)
 
         currencies: dict[int, str] = {}
         currencies_file = root / "api-currencies" / "currencies.jsonl"
@@ -155,6 +160,7 @@ class ReferenceData:
                 pass
 
         data = cls(items=items, recipes_by_output=recipes_by_output, recipes_by_id=recipes_by_id,
+                   recipes_by_ingredient=recipes_by_ingredient,
                    currencies=currencies, blacklist=blacklist, daily_slugs=daily_slugs,
                    mastery_names=mastery_names, versions=versions)
         for item in items.values():

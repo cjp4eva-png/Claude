@@ -36,12 +36,13 @@ import math
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable, Mapping
 
 from gw2api.observability import get_logger
 
 from ..account import AccountState
 from .curated import COIN, ForgeRecipe, MysticCraftingData, VendorOffer
+from .currencies import CurrencyRates
 from .drops import ContainerDistribution, DropResearch, UNLOCK_NOTE
 from .loaders import MarketData, ReferenceData
 from .model import Book, Item, Recipe, Step, worst
@@ -62,6 +63,8 @@ OPEN_DEPTH = 3
 #: and only for the few best-yielding obtainable containers.
 OPEN_COST_DEPTH = 1
 OPEN_CANDIDATES = 6
+#: On the value side, how many recipes that consume an item are tried (best-priced outputs first).
+CRAFT_CANDIDATES = 6
 
 
 def net_after_fees(unit_price: int) -> int:
@@ -215,9 +218,13 @@ class Graph:
     def __init__(self, reference: ReferenceData, market: MarketData, account: AccountState | None = None,
                  *, curated: MysticCraftingData | None = None, places: Places | None = None,
                  research: ForgeResearch | None = None, drops: DropResearch | None = None,
-                 salvage: SalvageResearch | None = None,
+                 salvage: SalvageResearch | None = None, currency_rates: CurrencyRates | None = None,
+                 currency_overrides: Mapping[str, float] | None = None,
                  max_depth: int = MAX_DEPTH, journal: Path | None = None) -> None:
         self.salvage = salvage
+        self.currency_rates = currency_rates
+        self.currency_overrides = dict(currency_overrides or {})
+        self._value_memo: dict[tuple[int, int, frozenset[int]], ValueResult] = {}
         self.journal = journal
         self.log = get_logger("graph")
         self.reference = reference
@@ -257,6 +264,15 @@ class Graph:
         return self._value(item, max(1, int(quantity)), depth=0, stack=frozenset())
 
     def _value(self, item: Item, quantity: int, *, depth: int, stack: frozenset[int]) -> ValueResult:
+        key = (item.id, quantity, stack)
+        cached = self._value_memo.get(key)
+        if cached is not None:
+            return cached
+        result = self._value_uncached(item, quantity, depth=depth, stack=stack)
+        self._value_memo[key] = result
+        return result
+
+    def _value_uncached(self, item: Item, quantity: int, *, depth: int, stack: frozenset[int]) -> ValueResult:
         ok, reason = self.tradable(item)
         steps: list[Step] = []
         notes: list[str] = []
@@ -290,9 +306,11 @@ class Graph:
                                  vendor_total=vendor_total, owned=owned, owned_note=owned_note,
                                  method=fallback.kind, opened=opened)
             ways = [w for w in (self._redeem_value(item, quantity, depth=depth, stack=stack),
-                                self._use_value(item, quantity, depth=depth, stack=stack)) if w is not None]
-            ways.sort(key=lambda w: -(w.total or 0))
-            if ways and (result.total is None or (ways[0].total or 0) > result.total):
+                                self._use_value(item, quantity, depth=depth, stack=stack),
+                                self._craft_value(item, quantity, depth=depth, stack=stack),
+                                self._forge_value(item, quantity, depth=depth, stack=stack)) if w is not None]
+            ways.sort(key=lambda w: (w.blocked is not None, -(w.total or 0)))
+            if ways and ways[0].blocked is None and (result.total is None or (ways[0].total or 0) > result.total):
                 best_way = ways[0]
                 result.alternatives = result.steps + ways[1:]
                 result.steps = [best_way]
@@ -600,6 +618,22 @@ class Graph:
                 if self.drops is not None:
                     for opened_by in self.drops.requiring(item_id):
                         stack.append((opened_by.container_id, depth + 1))
+                ranked = []
+                for recipe in self.reference.recipes_by_ingredient.get(item_id, ()):
+                    price = self.market.prices.get(recipe.output_item_id)
+                    ranked.append(((price.buy_price or 0) if price else 0, recipe))
+                ranked.sort(key=lambda t: -t[0])
+                for _, recipe in ranked[:CRAFT_CANDIDATES]:
+                    stack.append((recipe.output_item_id, depth + 1))
+                    for ingredient in recipe.ingredients:
+                        if ingredient.kind == "Item":
+                            wanted.add(ingredient.id)
+                if self.curated is not None:
+                    for forge in self.curated.forge_recipes_using(item_id)[:CRAFT_CANDIDATES]:
+                        stack.append((forge.output_item_id, depth + 1))
+                        for ingredient in forge.ingredients:
+                            if ingredient.item_id:
+                                wanted.add(ingredient.item_id)
 
     def _redemption_offers(self, item_id: int) -> tuple[VendorOffer, ...]:
         if self.curated is None:
@@ -713,21 +747,26 @@ class Graph:
             container = self.reference.items.get(dist.container_id)
             if container is None or container.id in stack:
                 continue
-            openings = quantity // per
-            scale = 1.0
-            if openings == 0:
-                openings, scale = 1, quantity / per
+            batches, fraction = quantity // per, (quantity % per) / per
+
+            def net_at(count: int, container=container) -> int | None:
+                buy = self._buy_step(container, count)
+                opened = self._open_value(container, count, depth=depth + 1, stack=stack | {item.id}, ignore_requires=True)
+                if buy is None or buy.total is None or opened is None or opened.total is None:
+                    return None
+                return opened.total - buy.total
+            net, openings = self._batched(net_at, batches, fraction)
+            if net is None or openings == 0:
+                continue
             buy = self._buy_step(container, openings)
-            if buy is None or buy.total is None:
-                continue
             opened = self._open_value(container, openings, depth=depth + 1, stack=stack | {item.id}, ignore_requires=True)
-            if opened is None or opened.total is None:
+            if buy is None or buy.total is None or opened is None or opened.total is None:
                 continue
-            net = int(round((opened.total - buy.total) * scale))
+            scale = 1.0 if fraction <= 0 else quantity / (openings * per)
             if best is None or net > best[0]:
                 note = (f"opens {openings:,}x {container.name} bought at {self._money(buy.unit_price)} each: contents worth about "
                         f"{self._money(opened.total)}, less {self._money(buy.total)} for the containers"
-                        + (f" (scaled to {quantity:,} of the {per:,} needed)" if scale < 1 else "")
+                        + (f" (scaled to {quantity:,} of the {per * openings:,} needed)" if scale < 1 else "")
                         + (f"; not priced: {'; '.join(u.split(' (')[0] for u in opened.unpriced[:3])}" if opened.unpriced else ""))
                 step = Step("use", item.id, item.name, quantity, net, worst(buy.confidence, opened.confidence), note,
                             children=[buy] + list(opened.lines)[:8], unit_price=net / quantity if quantity else None)
@@ -771,6 +810,191 @@ class Graph:
                                    unit_price=gold / quantity if quantity else None))
         return best[1] if best else None
 
+    def _craft_value(self, item: Item, quantity: int, *, depth: int, stack: frozenset[int]) -> Step | None:
+        """What the item is worth made into something that sells: the recipes that
+        consume it, best-priced outputs first, the other ingredients at their
+        replacement price.  A recipe no character can craft is blocked, not hidden."""
+        recipes = self.reference.recipes_by_ingredient.get(item.id, ())
+        if not recipes or depth >= OPEN_DEPTH or item.id in stack:
+            return None
+        ranked: list[tuple[float, Recipe, int]] = []
+        for recipe in recipes:
+            need = next((i.count for i in recipe.ingredients if i.kind == "Item" and i.id == item.id), 0)
+            if not need or recipe.output_item_id in stack:
+                continue
+            price = self.market.prices.get(recipe.output_item_id)
+            score = ((price.buy_price or 0) * recipe.output_count / need) if price else 0.0
+            ranked.append((score, recipe, need))
+        ranked.sort(key=lambda t: -t[0])
+        best: tuple[int, Step] | None = None
+        blocked_best: tuple[int, Step] | None = None
+        for _, recipe, need in ranked[:CRAFT_CANDIDATES]:
+            output = self.reference.items.get(recipe.output_item_id)
+            if output is None:
+                continue
+            batches, fraction = quantity // need, (quantity % need) / need
+
+            def net_at(count: int, recipe=recipe, output=output) -> int | None:
+                sub = self._value(output, count * recipe.output_count, depth=depth + 1, stack=stack | {item.id})
+                others, _ = self._other_ingredients(recipe.ingredients, item.id, count)
+                return None if sub.total is None or others is None else sub.total - others
+            net, crafts = self._batched(net_at, batches, fraction)
+            if net is None or crafts == 0:
+                continue
+            sub = self._value(output, crafts * recipe.output_count, depth=depth + 1, stack=stack | {item.id})
+            others, parts = self._other_ingredients(recipe.ingredients, item.id, crafts)
+            if sub.total is None or others is None:
+                continue
+            scale = 1.0 if fraction <= 0 else quantity / (crafts * need)
+            who, blocked = self._crafter(recipe)
+            how = {"tp_sell": "sold on the trading post", "vendor_sell": "vendored", "open": "opened", "salvage": "salvaged",
+                   "redeem": "redeemed", "use": "used"}.get(sub.method, sub.method)
+            discipline = "/".join(recipe.disciplines) or "no discipline"
+            note = (f"craft {crafts:,}x {output.name} ({discipline} {recipe.min_rating})"
+                    + (f" with {', '.join(parts)}" if parts else "") + f", {how} for {self._money(sub.total)}"
+                    + (f"; by {who}" if who else "") + (f" ({quantity:,} of the {crafts * need:,} for {crafts:,} craft(s): the partial batch at its share)" if scale < 1 else ""))
+            step = Step("craft", item.id, item.name, quantity, net, worst("estimated", sub.confidence), note,
+                        blocked=blocked, crafter=who, unit_price=net / quantity if quantity else None,
+                        children=[Step("content", output.id, output.name, crafts * recipe.output_count, sub.total, sub.confidence,
+                                       sub.steps[0].note if sub.steps else "")])
+            if blocked:
+                if blocked_best is None or net > blocked_best[0]:
+                    blocked_best = (net, step)
+            elif best is None or net > best[0]:
+                best = (net, step)
+        return best[1] if best else (blocked_best[1] if blocked_best else None)
+
+    def _forge_value(self, item: Item, quantity: int, *, depth: int, stack: frozenset[int]) -> Step | None:
+        """What the item is worth put through a deterministic Mystic Forge recipe."""
+        if self.curated is None or depth >= OPEN_DEPTH or item.id in stack:
+            return None
+        best: tuple[int, Step] | None = None
+        recipes = list(self.curated.forge_recipes_using(item.id))
+
+        def promise(forge: ForgeRecipe) -> float:
+            price = self.market.prices.get(forge.output_item_id)
+            need = sum(i.quantity for i in forge.ingredients if i.item_id == item.id) or 1
+            return ((price.buy_price or 0) * forge.output_count / need) if price else 0.0
+        recipes.sort(key=lambda f: -promise(f))
+        for forge in recipes[:CRAFT_CANDIDATES]:
+            need = sum(i.quantity for i in forge.ingredients if i.item_id == item.id)
+            output = self.reference.items.get(forge.output_item_id)
+            if not need or output is None or output.id in stack:
+                continue
+            batches, fraction = quantity // need, (quantity % need) / need
+
+            def forge_others(count: int, forge=forge) -> tuple[int | None, list[str]]:
+                total = 0
+                parts: list[str] = []
+                for ingredient in forge.ingredients:
+                    if ingredient.item_id == item.id:
+                        continue
+                    other = self.reference.items.get(ingredient.item_id or 0)
+                    price = self._replacement_price(other, ingredient.quantity * count) if other is not None else None
+                    if price is None or price.total is None:
+                        return None, parts
+                    total += price.total
+                    parts.append(f"{ingredient.quantity * count:,} {other.name} {self._money(price.total)}")
+                return total, parts
+
+            def net_at(count: int, forge=forge, output=output) -> int | None:
+                sub = self._value(output, count * forge.output_count, depth=depth + 1, stack=stack | {item.id})
+                others, _ = forge_others(count)
+                return None if sub.total is None or others is None else sub.total - others
+            net, runs = self._batched(net_at, batches, fraction)
+            if net is None or runs == 0:
+                continue
+            sub = self._value(output, runs * forge.output_count, depth=depth + 1, stack=stack | {item.id})
+            others, parts = forge_others(runs)
+            if sub.total is None or others is None:
+                continue
+            scale = 1.0 if fraction <= 0 else quantity / (runs * need)
+            how = {"tp_sell": "sold on the trading post", "vendor_sell": "vendored", "open": "opened", "salvage": "salvaged",
+                   "redeem": "redeemed", "use": "used"}.get(sub.method, sub.method)
+            note = (f"Mystic Forge {runs:,}x into {output.name}" + (f" with {', '.join(parts)}" if parts else "")
+                    + f", {how} for {self._money(sub.total)}" + (f" ({quantity:,} of the {runs * need:,} for {runs:,} run(s): the partial batch at its share)" if scale < 1 else ""))
+            step = Step("forge", item.id, item.name, quantity, net, worst("curated", sub.confidence), note,
+                        unit_price=net / quantity if quantity else None, where="any Mystic Forge (Lion's Arch, Mystic Plaza)",
+                        children=[Step("content", output.id, output.name, runs * forge.output_count, sub.total, sub.confidence,
+                                       sub.steps[0].note if sub.steps else "")])
+            if best is None or net > best[0]:
+                best = (net, step)
+        return best[1] if best else None
+
+    def _other_ingredients(self, ingredients: Iterable[Any], skip_item: int, crafts: int) -> tuple[int | None, list[str]]:
+        """Replacement cost of a recipe's other ingredients; None when one cannot be priced."""
+        total = 0
+        parts: list[str] = []
+        for ingredient in ingredients:
+            if ingredient.kind == "Item" and ingredient.id == skip_item:
+                continue
+            amount = ingredient.count * crafts
+            if ingredient.kind == "Item":
+                other = self.reference.items.get(ingredient.id)
+                price = self._replacement_price(other, amount) if other is not None else None
+                if price is None or price.total is None:
+                    return None, parts
+                total += price.total
+                parts.append(f"{amount:,} {other.name} {self._money(price.total)}")
+            elif ingredient.kind == "Currency":
+                copper, source = self._currency_price(ingredient.id, amount)
+                if copper is None:
+                    return None, parts
+                total += copper
+                parts.append(f"{amount:,} {self.reference.currencies.get(ingredient.id, ingredient.id)} {self._money(copper)} ({source})")
+            else:
+                return None, parts
+        return total, parts
+
+    def _batched(self, net_at: Any, batches: int, fraction: float) -> tuple[int | None, int]:
+        """Value of ``batches`` whole batches plus ``fraction`` of the next: the partial
+        batch is worth its share of what completing it would add, so a stack that is
+        one short of a batch is not worth nothing.  ``(net, batches shown)``."""
+        full = net_at(batches) if batches else 0
+        if full is None:
+            return None, batches
+        if fraction <= 0:
+            return full, batches
+        following = net_at(batches + 1)
+        if following is None:
+            return (full if batches else None), batches
+        return int(round(full + fraction * (following - full))), batches + 1
+
+    def _override_for(self, currency_id: int) -> float | None:
+        name = self.reference.currencies.get(currency_id, "").lower()
+        for key, copper in self.currency_overrides.items():
+            if key.lower() == name:
+                return float(copper)
+        return None
+
+    def _currency_price(self, currency_id: int, amount: int) -> tuple[int | None, str]:
+        """Gold-equivalent of ``amount`` of a currency, and where the figure comes from."""
+        if currency_id == COIN_CURRENCY_ID:
+            return amount, "gold"
+        if currency_id == GEM_CURRENCY_ID:
+            exchange = self.market.exchange
+            return (exchange.coins_to_buy_gems(amount) if exchange is not None else None), "gems at the recorded exchange rate"
+        override = self._override_for(currency_id)
+        if override is not None:
+            return int(round(amount * override)), "manual override in settings"
+        if self.currency_rates is not None:
+            value = self.currency_rates.value_of(currency_id, amount)
+            if value is not None:
+                age = self.currency_rates.age_minutes()
+                return value, "derived rate" + (f", {age / 60:.1f} h old" if age is not None and age >= 90 else "")
+        return None, "no gold value on record"
+
+    def preload_for_offers(self, offers: Iterable[VendorOffer]) -> None:
+        """One listings pass for everything a set of vendor offers can lead to."""
+        wanted: set[int] = set()
+        for offer in offers:
+            self._collect_value_ids(offer.item_id, wanted)
+            for cost in offer.costs:
+                if cost.kind == "item":
+                    wanted.add(cost.id)
+        self._value_books_for |= wanted
+        self.market.ensure_books(wanted)
+
     def _redeem_value(self, item: Item, quantity: int, *, depth: int, stack: frozenset[int]) -> Step | None:
         """An account-bound token spent at a vendor: the best thing it buys that
         sells, net of any coin the vendor also wants.  Quantity-aware through the
@@ -790,21 +1014,26 @@ class Graph:
             output = self.reference.items.get(offer.item_id)
             if output is None or output.id == item.id or output.id in stack:
                 continue
-            purchases = quantity // price
-            scale = 1.0
-            if purchases == 0:
-                purchases, scale = 1, quantity / price
+            batches, fraction = quantity // price, (quantity % price) / price
+            per_extra = sum(c.amount for c in others)
+
+            def net_at(count: int, offer=offer, output=output) -> int | None:
+                sub = self._value(output, count * offer.quantity, depth=depth + 1, stack=stack | {item.id})
+                return None if sub.total is None else sub.total - per_extra * count
+            net, purchases = self._batched(net_at, batches, fraction)
+            if net is None or purchases == 0:
+                continue
             sub = self._value(output, purchases * offer.quantity, depth=depth + 1, stack=stack | {item.id})
             if sub.total is None:
                 continue
-            extra = sum(c.amount for c in others) * purchases
-            net = int(round((sub.total - extra) * scale))
+            extra = per_extra * purchases
+            scale = 1.0 if fraction <= 0 else quantity / (purchases * price)
             if best is None or net > best[0]:
                 how = {"tp_sell": "sold on the trading post", "vendor_sell": "vendored", "open": "opened",
                        "redeem": "redeemed again"}.get(sub.method, sub.method)
                 note = (f"buy {purchases:,}x {output.name} for {price * purchases:,} {item.name} at {offer.vendor_name}"
                         + (f" plus {self._money(extra)}" if extra else "") + f", {how} for {self._money(sub.total)}"
-                        + (f" (scaled to {quantity:,} of the {price:,} needed)" if scale < 1 else ""))
+                        + (f" (scaled to {quantity:,} of the {price * purchases:,} needed)" if scale < 1 else ""))
                 step = Step("redeem", item.id, item.name, quantity, net, worst("curated", sub.confidence), note,
                             children=[Step("content", output.id, output.name, purchases * offer.quantity, sub.total,
                                            sub.confidence, sub.steps[0].note if sub.steps else "")],
@@ -918,8 +1147,9 @@ class Graph:
             return None, f"uses up {quantity:,} of yours, value unknown ({result.recommendation.rstrip('.')})"
         if result.total == 0 and result.method in ("unsellable", "unknown"):
             return 0, f"uses up {quantity:,} of yours (cannot be sold, so nothing is given up)"
-        verb = {"tp_sell": "if sold", "vendor_sell": "if vendored", "open": "if opened",
-                "redeem": "if redeemed at a vendor", "use": "if used", "salvage": "if salvaged"}.get(result.method, "if realised")
+        verb = {"tp_sell": "if sold", "vendor_sell": "if vendored", "open": "if opened", "redeem": "if redeemed at a vendor",
+                "use": "if used", "salvage": "if salvaged", "craft": "if crafted into something that sells",
+                "forge": "if forged into something that sells"}.get(result.method, "if realised")
         return result.total, f"uses up {quantity:,} of yours, worth about {self._money(result.total)} {verb}"
 
     def _cost(self, item: Item, need: int, *, depth: int, stack: frozenset[int]) -> CostResult:
@@ -1591,20 +1821,33 @@ class Graph:
         if currency_id == GEM_CURRENCY_ID:
             return self._gem_step(needed)
         name = self.reference.currencies.get(currency_id, f"currency {currency_id}")
+        copper, source = self._currency_price(currency_id, needed)
         if self.account is None:
-            return Step("currency", None, name, needed, None, "unknown",
-                        f"needs {needed:,} {name}; how to value that currency is not decided yet")
+            if copper is None:
+                return Step("currency", None, name, needed, None, "unknown",
+                            f"needs {needed:,} {name}; no gold value on record for it - run 'python -m compass currencies'")
+            return Step("currency", None, name, needed, 0, "estimated",
+                        f"needs {needed:,} {name} (no account loaded, so none counted from a wallet); "
+                        f"they would have earned about {self._money(copper)} ({source})", opportunity=copper, blocked=f"{needed:,} {name} cannot be bought with gold")
         if not self.account.area_observed("wallet"):
             return Step("currency", None, name, needed, None, "unknown",
                         f"needs {needed:,} {name}; {self.account.not_recorded('wallet')}, cannot say")
         covered = self._ledger.take_currency(currency_id, needed)
+        held = self.account.wallet.get(currency_id, 0)
+        if copper is None:
+            return Step("currency", None, name, needed, None, "unknown",
+                        f"needs {needed:,} {name}; you have {held:,}; no gold value on record for {name} "
+                        f"- run 'python -m compass currencies' (or set graph.currency_values)", have=covered)
+        confidence = "curated" if "override" in source else "estimated"
         if covered == needed:
-            return Step("currency", None, name, needed, 0, "confirmed",
-                        f"paid from your wallet ({self.account.wallet.get(currency_id, 0):,} {name} there)",
-                        have=covered, opportunity=0)
-        return Step("currency", None, name, needed, None, "unknown",
-                    f"needs {needed:,} {name}; you have {covered:,}; how to value the other "
-                    f"{needed - covered:,} is not decided yet", have=covered)
+            return Step("currency", None, name, needed, 0, confidence,
+                        f"paid from your wallet ({held:,} {name} there); those {needed:,} would have earned about "
+                        f"{self._money(copper)} ({source})", have=covered, opportunity=copper)
+        earned, _ = self._currency_price(currency_id, covered)
+        return Step("currency", None, name, needed, 0, confidence,
+                    f"needs {needed:,} {name}; you have {covered:,} (worth about {self._money(earned)}, {source}); "
+                    f"the other {needed - covered:,} cannot be bought with gold", have=covered, opportunity=earned or 0,
+                    blocked=f"short of {name}: needs {needed:,}, you have {covered:,} - earn the rest in game")
 
     def _gem_step(self, needed: int) -> Step:
         """Gems: the wallet first (those gems are worth gold - the opportunity), the
@@ -1660,7 +1903,8 @@ class Graph:
 
 def _owned_verb(phrase: str) -> str:
     """The 'if sold' / 'if used' tail of an opportunity phrase, for the owner-facing lines."""
-    for verb in ("if sold", "if vendored", "if opened", "if redeemed at a vendor", "if used", "if salvaged", "if realised"):
+    for verb in ("if sold", "if vendored", "if opened", "if redeemed at a vendor", "if used", "if salvaged",
+                 "if crafted into something that sells", "if forged into something that sells", "if realised"):
         if phrase.endswith(verb):
             return verb
     return "if sold"

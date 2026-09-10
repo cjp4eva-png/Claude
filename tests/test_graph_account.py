@@ -163,8 +163,9 @@ class PersonalCostTests(unittest.TestCase):
         self.ref = ReferenceData.load(self.root / "reference")
 
     def graph(self, **account: Any) -> Graph:
+        overrides = account.pop("currency_overrides", None)
         write_account(self.root, **account)
-        return Graph(self.ref, self.market, AccountState.load(self.root / "archive"))
+        return Graph(self.ref, self.market, AccountState.load(self.root / "archive"), currency_overrides=overrides)
 
     # -- ownership -------------------------------------------------------------
 
@@ -307,13 +308,20 @@ class PersonalCostTests(unittest.TestCase):
 
     # -- wallet ----------------------------------------------------------------------
 
-    def test_a_currency_ingredient_covered_by_the_wallet_is_confirmed(self) -> None:
+    def test_a_currency_ingredient_covered_by_the_wallet_is_priced_by_its_rate(self) -> None:
+        # Without a gold value for the currency the route is unknown (never zero); with one it is priced.
         graph = self.graph(characters=[character("Babyrasta", Armorsmith=500)], wallet={61: 340})
         result = graph.cost(self.ref.find("Legendary Gift"), 1)
-        self.assertEqual("confirmed", result.confidence)
+        self.assertEqual("unknown", result.confidence)
+        currency = next(c for c in result.steps[0].children if c.kind == "currency")
+        self.assertIn("no gold value on record for Research Note", currency.note)
+        graph = self.graph(characters=[character("Babyrasta", Armorsmith=500)], wallet={61: 340}, currency_overrides={"Research Note": 5})
+        result = graph.cost(self.ref.find("Legendary Gift"), 1)
+        self.assertEqual("curated", result.confidence)
         self.assertEqual(10, result.total)
         currency = next(c for c in result.steps[0].children if c.kind == "currency")
         self.assertEqual(100, currency.have)
+        self.assertEqual(500, currency.opportunity, "what the first 100 notes would have earned")
         self.assertIn("340 Research Note there", currency.note)
 
     def test_a_currency_shortfall_says_how_many_you_have(self) -> None:
@@ -322,7 +330,11 @@ class PersonalCostTests(unittest.TestCase):
         self.assertEqual("unknown", result.confidence)
         currency = next(c for c in result.steps[0].children if c.kind == "currency")
         self.assertIn("you have 40", currency.note)
-        self.assertIn("other 60", currency.note)
+        self.assertIn("no gold value on record", currency.note)
+        short = self.graph(characters=[character("Babyrasta", Armorsmith=500)], wallet={61: 40}, currency_overrides={"Research Note": 5})
+        result = short.cost(self.ref.find("Legendary Gift"), 1)
+        currency = next(c for c in result.steps[0].children if c.kind == "currency")
+        self.assertIn("short of Research Note: needs 100, you have 40", currency.blocked)
 
     # -- daily gates --------------------------------------------------------------------
 

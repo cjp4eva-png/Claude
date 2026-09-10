@@ -180,6 +180,7 @@ RESERVE_MAP = "a group of reserves, one per kind of job"
 SOURCE_NUMBER_MAP = "a group of numbers, one per data source"
 SOURCE_YESNO_MAP = "a group of true/false values, one per data source"
 SOURCE_TEXT_MAP = "a group of web addresses, one per data source"
+CURRENCY_NUMBER_MAP = "a group of numbers, one per currency name (copper per unit)"
 
 
 @dataclass(frozen=True)
@@ -357,6 +358,11 @@ OPTIONS: tuple[Option, ...] = (
     Option("reference.web_sources", TEXT_LIST, list(WEB_REFERENCE_SOURCES),
            "Which datasets to download from websites and the wiki. Remove one to skip "
            "it; every name that can go here is already in this list."),
+    Option("graph.currency_values", CURRENCY_NUMBER_MAP, {},
+           "Manual gold values for wallet currencies, in copper per unit, by currency name "
+           "(for example {\"Karma\": 0.02}). Overrides the rate the program derives from the "
+           "vendors; nothing is pre-filled, so a currency with no derived rate and no entry here "
+           "stays unknown rather than being guessed."),
     Option("reference.urls", SOURCE_TEXT_MAP,
            {"estreya": "https://files.estreya.de/blish-hud/event-table/v1/events.json",
             "wardrobe": "https://immortius.xyz/wardrobe-unlock-analyser/data/content.json",
@@ -531,6 +537,18 @@ def _check(option: Option, value: Any, source: str) -> Any:
         merged = dict(option.default)
         merged.update(value)
         return merged
+    if kind == CURRENCY_NUMBER_MAP:
+        if not isinstance(value, dict):
+            raise SettingsError(problem, remedy, path=source)
+        for name, item in value.items():
+            if not isinstance(name, str) or not name.strip():
+                raise SettingsError(f"{source}: '{option.path}' has an entry with an empty name.", remedy, path=source)
+            if isinstance(item, bool) or not isinstance(item, (int, float)) or item < 0:
+                raise SettingsError(
+                    f"{source}: the value for '{name}' in '{option.path}' must be a number of copper "
+                    f"per unit, but it is {_describe(item)}.", remedy, path=source,
+                )
+        return {str(k): float(v) for k, v in value.items()}
     if kind == SOURCE_TEXT_MAP:
         if not isinstance(value, dict):
             raise SettingsError(problem, remedy, path=source)
@@ -700,6 +718,13 @@ class MarketSettings:
 
 
 @dataclass(frozen=True)
+class GraphSettings:
+    """The conversion graph: what the operator chooses to override."""
+
+    currency_values: dict[str, float] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class Settings:
     """Everything the application needs, already validated."""
 
@@ -710,6 +735,7 @@ class Settings:
     sweep: SweepSettings = field(default_factory=SweepSettings)
     reference: ReferenceSettings = field(default_factory=ReferenceSettings)
     market: MarketSettings = field(default_factory=MarketSettings)
+    graph: GraphSettings = field(default_factory=GraphSettings)
     #: Never logged, never printed, never included in an error message.
     api_key: str | None = None
     #: Where the key came from, for the status line.  Not the key itself.
@@ -867,6 +893,7 @@ def settings_from_values(
             compress=bool(values["market.compress"]),
             watchlist_file=expand_path(str(values["market.watchlist_file"]), env),
         ),
+        graph=GraphSettings(currency_values=dict(values["graph.currency_values"])),
         api_key=api_key,
         api_key_source=key_source,
         config_path=config_path,
@@ -991,7 +1018,7 @@ def options_table() -> list[tuple[str, str, str]]:
 
 
 __all__ = [
-    "Settings", "LoggingSettings", "StorageSettings", "SweepSettings", "ReferenceSettings", "MarketSettings",
+    "Settings", "LoggingSettings", "StorageSettings", "SweepSettings", "ReferenceSettings", "MarketSettings", "GraphSettings",
     "expand_path", "KNOWN_REFERENCE_SOURCES", "ARENANET_REFERENCE_SOURCES", "WEB_REFERENCE_SOURCES",
     "DEFAULT_DATA_ROOT", "DEFAULT_REFERENCE_DIR",
     "DEFAULT_CONFIG_DIR", "DEFAULT_LOCAL_FILES_DIR",

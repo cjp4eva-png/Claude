@@ -392,6 +392,12 @@ which line to look at and why.
 | `compress` | `true` | Compress each finished snapshot (gzip). Roughly a tenth of the size; the cost is a moment of CPU when a sweep ends. There is no reason to turn it off. |
 | `watchlist_file` | `%UserProfile%/GW2Compass/config/watchlist.json` | The file holding the items you added to the watchlist by hand. Edit it with 'python -m compass watch add' and 'watch remove' rather than directly. |
 
+#### `graph` — the conversion graph: what you choose to override
+
+| Setting | Default | What it does |
+|---|---|---|
+| `currency_values` | `{}` | Manual gold values for wallet currencies, in copper per unit, by currency name (for example {"Karma": 0.02}). Overrides the rate the program derives from the vendors; nothing is pre-filled, so a currency with no derived rate and no entry here stays unknown rather than being guessed. |
+
 <!-- settings-table:end -->
 
 ---
@@ -975,7 +981,53 @@ Random gear pieces from containers are still not priced: the wiki's salvage
 research covers named items, not "a masterwork level-80 rifle", and the
 program says so rather than guessing.
 
-Still to come: valuing currencies you do *not* have enough of.
+### Salvage kits you hold
+
+The best kit on true cost is always shown first, with whether you hold it
+(shared slots, bank, bags) and, if not, where to get it and for what.
+Beneath it comes the best result with a kit you do hold: "with a kit you
+hold: ...". Ownership is information, not a filter. A Mystic Salvage Kit is
+priced from its Mystic Forge recipe divided by its 250 uses.
+
+### Currencies: what karma, badges and the rest are worth in gold
+
+    python -m compass currencies
+    python -m compass currencies --only "Karma,Volatile Magic"
+
+Every wallet currency is rated from **every live vendor offer paid in it**,
+valuing what the offer buys through the full model (sold, opened, salvaged,
+redeemed, used, crafted, forged). The result is a **ladder**, not one number:
+
+    Karma  (you hold 1,048,502, worth about 1,035g 50s 75c)
+          1,000: worth about 19s 72c (19s 76c per 1,000)
+          via 2x Branded Mass for 910 Karma at Dredge Supplier Yuliya, crafted for 18s 49c (5 a day)
+          via 3x Sun Bead for 63 Karma at Cuadinti, crafted for 83c
+         10,000: worth about 1g 78s 82c (17s 89c per 1,000)
+          via 1x Zunja's Necklace for 4,669 Karma at Stablemaster Unja, sold on the trading post for 85s 09c
+          ...
+      1,000,000: worth about 989g 29s 61c (98s 93c per 1,000)
+          via 22x Recipe: Bowl of Sweet and Spicy Butternut Squash Soup for 554,400 Karma at Pact Supply Network Agent, sold on the trading post for 580g 71s 47c
+
+- **Each rung spends that amount where the next purchase earns most**, at
+  the quantity actually bought (walking the buy orders), within each offer's
+  caps ("5 a day", "1 per account"), and names the routes. The best route
+  changes with quantity, and the ladder shows it.
+- **Passes until stable, in one run.** Offers paid in one currency give
+  rates; offers mixing a rated currency, gold or a priced item with one
+  unrated currency resolve on the next pass; a mixed offer is never split
+  between two unrated currencies by guesswork.
+- **The dead-end log** lists every currency with no priced route, by name,
+  with what its offers are waiting on ("needs Magnetite Shard (unrated)",
+  "96 offers buy things worth nothing in gold"). Such a currency is
+  **unknown, never zero**.
+- **Once saved** (`state/graph/currency-rates.json`), `cost` and `value`
+  use the ladder: when a plan spends N of a currency, its cost is what the
+  first N would have earned, read from the bottom of the ladder up; a wallet
+  that is short blocks the route ("short of Karma: needs 5,000, you have
+  1,000 - earn the rest in game"), because currencies cannot be bought with
+  gold.
+- **Override per currency** in settings (`graph.currency_values`, copper per
+  unit). Nothing is pre-filled.
 
 ---
 

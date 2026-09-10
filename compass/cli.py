@@ -13,6 +13,7 @@ Every command says plainly whether it worked and, if not, what to do.
 from __future__ import annotations
 
 import argparse
+import datetime as _dt
 import json
 import re
 import threading
@@ -37,6 +38,7 @@ from .account import AccountState
 from .archive import human_bytes
 from .graph import (DropResearch, ForgeResearch, Graph, MarketData, MysticCraftingData, Places, ReferenceData,
                     SalvageResearch, format_gold)
+from .graph.currencies import CurrencyRates, LADDER, derive, describe
 from .graph.loaders import LookupError_
 from .http import HttpClient
 from .manifest import parse_time
@@ -440,8 +442,58 @@ def _graph(args: argparse.Namespace) -> tuple[Settings, Graph]:
     drops = DropResearch.load(settings.reference.directory, reference.items, reference.currencies)
     salvage = SalvageResearch.load(settings.reference.directory, reference.items, reference.currencies)
     journal = Path(settings.storage.state_directory) / "graph" / "pays-for-itself.jsonl"
+    rates = CurrencyRates.load(_rates_path(settings))
     return settings, Graph(reference, market, account, curated=curated, places=places, research=research, drops=drops,
-                           salvage=salvage, journal=journal)
+                           salvage=salvage, currency_rates=rates, currency_overrides=settings.graph.currency_values,
+                           journal=journal)
+
+
+def _rates_path(settings: Settings) -> Path:
+    return Path(settings.storage.state_directory) / "graph" / "currency-rates.json"
+
+
+def cmd_currencies(args: argparse.Namespace) -> int:
+    """Derive every wallet currency's gold ladder from the vendors, show it, save it."""
+    settings, graph = _graph(args)
+    only: list[int] | None = None
+    if args.only:
+        wanted = [w.strip().lower() for w in args.only.split(",") if w.strip()]
+        only = [cid for cid, name in graph.reference.currencies.items() if name.lower() in wanted]
+        missing = [w for w in wanted if w not in {graph.reference.currencies[c].lower() for c in only}]
+        if missing:
+            print(f"{BAD} not a currency on record: {', '.join(missing)}")
+            return 1
+    print(f"Deriving gold values for {'every currency' if only is None else str(len(only)) + ' currencies'} from the vendors "
+          f"(passes until stable; each offer valued through the full model)")
+    started = _dt.datetime.now()
+    rates = derive(graph, only=only, progress=lambda text: print(f"  {text}"))
+    print(f"  took {(_dt.datetime.now() - started).total_seconds():.0f} s")
+    print(f"  {_freshness_line(graph)}")
+    print()
+    wallet = graph.account.wallet if graph.account is not None and graph.account.area_observed("wallet") else {}
+    unresolved = []
+    for cid in sorted(rates.rates, key=lambda c: (not rates.rates[c].known, rates.rates[c].name)):
+        rate = rates.rates[cid]
+        if only is not None and cid not in only and cid not in (1, 4):
+            continue
+        if not rate.known:
+            unresolved.append(rate)
+            continue
+        for line in describe(rate, wallet.get(cid) if wallet else None):
+            print(line)
+        print()
+    if unresolved:
+        print("Dead-end log: currencies with no priced route (unknown, never zero)")
+        for rate in unresolved:
+            for line in describe(rate, wallet.get(rate.currency_id) if wallet else None):
+                print("  " + line)
+        print()
+    if not args.no_save:
+        path = rates.save(_rates_path(settings))
+        log = path.with_name("currency-dead-ends.txt")
+        log.write_text("\n".join(line for rate in unresolved for line in describe(rate)) + "\n", encoding="utf-8")
+        print(f"{OK} Saved to {path} (used by 'cost' and 'value' from now on); dead-end log: {log}")
+    return 0
 
 
 def _freshness_line(graph: Graph) -> str:
@@ -463,6 +515,8 @@ def _freshness_line(graph: Graph) -> str:
         line += f"\n  account data: holdings {fmt(ages['holdings_minutes'])}, characters and wallet {fmt(ages['account_minutes'])}"
     else:
         line += "\n  account data: none recorded (the recorder's holdings job needs a key with account, inventories and characters)"
+    if graph.currency_rates is not None:
+        line += f"\n  currency rates: derived {fmt(graph.currency_rates.age_minutes())}"
     return line
 
 
@@ -478,7 +532,8 @@ def _print_steps(steps, indent: int = 0) -> None:  # type: ignore[no-untyped-def
         opp = f" +{format_gold(step.opportunity)} of yours used up" if step.opportunity else ""
         print(f"{pad}{step.kind:12} {step.quantity:>9,}  {step.name:<34} {total:>16}{each}{have}{opp}{flag}")
         if step.owned_opportunity and indent == 0:
-            found = re.search(r"if (sold|vendored|opened|redeemed at a vendor|used|realised)", step.note or "")
+            found = re.search(r"if (sold|vendored|opened|redeemed at a vendor|used|salvaged|crafted into something that sells"
+                              r"|forged into something that sells|realised)", step.note or "")
             print(f"{pad}{'':12} {'':>9}  the {step.have:,} already owned: worth about "
                   f"{format_gold(step.owned_opportunity)} {found.group(0) if found else 'if sold'} instead")
         if step.note:
@@ -746,6 +801,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("item", help="item id or exact name (in quotes)")
     p.add_argument("--qty", type=int, default=1, help="how many (default 1)")
     p.set_defaults(func=cmd_value)
+    p = sub.add_parser("currencies", help="what each wallet currency is worth in gold, derived from the vendors")
+    p.add_argument("--only", help="comma-separated currency names to derive (default: all)")
+    p.add_argument("--no-save", action="store_true", help="show the ladders without saving them for cost/value")
+    p.set_defaults(func=cmd_currencies)
+
     p = sub.add_parser("cost", help="the cheapest known way to obtain an item: buy or craft")
     p.add_argument("item", help="item id or exact name (in quotes)")
     p.add_argument("--qty", type=int, default=1, help="how many (default 1)")

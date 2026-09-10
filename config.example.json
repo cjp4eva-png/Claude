@@ -135,6 +135,9 @@
     ],
     "collapse_threshold": 0.8
   },
+  "graph": {
+    "currency_values": {}
+  },
   "market": {
     "prices_interval_minutes": 5,
     "listings_interval_minutes": 60,
