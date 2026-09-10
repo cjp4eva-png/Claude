@@ -24,6 +24,7 @@ libraries.
 - [Every setting explained](#every-setting-explained)
 - [When something goes wrong](#when-something-goes-wrong)
 - [Keeping your API key private](#keeping-your-api-key-private)
+- [GW2 Compass reference data](#gw2-compass-reference-data)
 
 ---
 
@@ -358,6 +359,16 @@ which line to look at and why.
 | `keep_files` | `7` | How many older log files to keep before the oldest is discarded. Seven files of five megabytes covers a normal week. |
 | `log_response_bodies` | `false` | Log the full contents of every response. Off by default: the files are enormous and can contain your account data. |
 
+#### `reference` — the curated datasets Compass loads from files and websites
+
+| Setting | Default | What it does |
+|---|---|---|
+| `directory` | `%LocalAppData%/GW2Compass/reference` | Folder holding the local copy of every reference dataset (vendors, Mystic Forge recipes, unlock pools, event schedules) plus the manifest that records which version of each is loaded and when. Replaceable: if it were deleted, a refresh rebuilds it. |
+| `local_files_directory` | `N:/GW2 Compass` | Folder holding the files you obtained by hand - the Mystic Crafting database, the wardrobe unlock file and the event schedule. A refresh copies them from here. If the folder is unreachable (the NAS is off), the copies already loaded keep serving and the manifest marks them stale. |
+| `cadence_days` | `{"mysticcrafting": 30, "estreya": 7, "wardrobe": 30}` | How many days between automatic refreshes of each data source. 0 means a source is only refreshed when you run 'refresh --force'. |
+| `auto_adopt` | `{"mysticcrafting": false, "estreya": true, "wardrobe": true}` | Whether a changed dataset is put into use automatically. When false, the new copy is held aside as 'needs review' and nothing changes until you run 'adopt'. Keep it false for anything whose change would alter valuations. |
+| `collapse_threshold` | `0.8` | A refreshed dataset whose record counts fall below this fraction of the copy already loaded is rejected as broken instead of adopted. 0.8 means a drop of more than a fifth is treated as a failure, not an update. |
+
 <!-- settings-table:end -->
 
 ---
@@ -459,13 +470,128 @@ Run `python3 -m gw2api gaps` to see them.
 
 ---
 
+## GW2 Compass reference data
+
+Compass needs a lot of data that the Guild Wars 2 API does not provide: which
+vendor sells what and for which currency, Mystic Forge recipes, which skins a
+Guaranteed Wardrobe Unlock can hand out, and the meta event timetable. That
+data comes from files and websites maintained by other people. Compass keeps
+its **own local copy** of each one, refreshes it on a schedule, and keeps a
+record (the *manifest*) of which version is loaded and when it was fetched.
+
+Three rules, all enforced by the program rather than by remembering:
+
+- **A failed refresh never removes what is already loaded.** If the NAS is off
+  or a website is down, the copy you have keeps working and is marked *stale*.
+- **A broken download is rejected, not adopted.** If a refreshed dataset has
+  far fewer records than the one already loaded, it is treated as a failure.
+- **Some sources are never adopted automatically.** The Mystic Crafting
+  database changes prices and recipes; a new version is held back until you
+  look at the differences and say yes.
+
+### Where the files come from
+
+The three files you already have live on the NAS at `N:\GW2 Compass`:
+
+| File | What it holds | Refreshed | Adopted automatically? |
+|---|---|---|---|
+| `mysticcrafting-data.db` | 2,212 vendors, their prices in the right currency, purchase caps, 2,117 Mystic Forge recipes | every 30 days | **No** — held for review |
+| `wardrobe-unlock-analyser-content.json` | 13,138 cosmetic unlocks with how to get them; 7,498 obtainable from a Guaranteed Wardrobe Unlock | every 30 days | yes |
+| `gw2-event-schedule-CURRENT-*.json` | 130 meta events with timings, waypoints and map-chest codes | every 7 days | yes |
+
+Change the folder with `reference.local_files_directory` in the settings file.
+The local copies go under `C:\Users\<you>\AppData\Local\GW2Compass\reference\`.
+
+### Commands
+
+**Create the settings file** (once):
+
+```
+python -m compass init
+```
+
+This writes `config.local.json` into `C:\Users\<you>\AppData\Local\GW2Compass\config\`.
+The API key is not needed for reference data, so the file is created without
+one. When account features are added, you will put the key in that same file.
+
+**Load or refresh everything that is due:**
+
+```
+python -m compass refresh
+```
+
+```
+[ ok ] mysticcrafting: adopted - loaded
+       version file dated 2026-09-10
+       Vendor 2,212, VendorSellsItem 64,679, VendorSellsItemCost 82,430, Recipe 9,514, Ingredient 32,795, Item 73,922, ...
+[ ok ] estreya: adopted - loaded
+       version 3.3.0
+       categories 44, events 130, with_waypoint 103, with_api_code 53
+[ ok ] wardrobe: adopted - loaded
+       version file dated 2026-09-10
+       categories 16, records 13,138, gwu 7,498, vendors 887, cost_types 153
+
+[ ok ] Reference data is up to date.
+```
+
+Add `--force` to refresh even the sources that are not yet due, or name one
+source to refresh only that: `python -m compass refresh estreya --force`.
+
+**See what is loaded:**
+
+```
+python -m compass status
+```
+
+Each source shows its status, version, when it was loaded, when it was last
+checked, and its record counts. The last line sums it up: either
+`All 3 reference sources are loaded and current` or how many need attention.
+
+**When an update is held for review:**
+
+```
+python -m compass review mysticcrafting     shows the old and new versions and what changed
+python -m compass adopt mysticcrafting      puts the new copy into use
+python -m compass reject mysticcrafting     discards it; the current copy stays
+```
+
+### How to tell whether it's working
+
+- `python -m compass status` says `[ ok ]` beside every source.
+- `C:\Users\<you>\AppData\Local\GW2Compass\reference\manifest.json` lists every
+  source with `"status": "current"`.
+- `C:\Users\<you>\AppData\Local\GW2Compass\logs\compass.log` has a
+  `refresh adopted` or `refresh unchanged` line for each source, with the time.
+
+### When a refresh goes wrong
+
+**"could not fetch: the folder for hand-loaded files … is not reachable"** —
+the NAS drive is not connected, or `reference.local_files_directory` points at
+the wrong place. The copies already loaded stay in use; `status` shows them as
+*stale* until a refresh succeeds.
+
+**"no file matching … in N:\GW2 Compass"** — the file has been renamed or
+moved. Put it back, or update the setting.
+
+**"rejected as invalid: record count collapsed"** — the new file has far fewer
+records than the one already loaded. It was not adopted. Check the file on the
+NAS; if the smaller count is genuinely right, delete the old copy from the
+reference folder and refresh again.
+
+**"needs review"** — not a fault. A source that is not adopted automatically
+has a new version waiting. Run `review`, then `adopt` or `reject`.
+
+**"'x' is not a data source"** — a spelling mistake in a command or in the
+`reference` section of the settings file. The message lists the real names.
+
+---
+
 ## For developers
 
 - [`docs/DESIGN.md`](docs/DESIGN.md) — architecture, behaviour guarantees, and
   why each piece is shaped the way it is.
 - [`docs/api-client-spec.md`](docs/api-client-spec.md) — the specification this
   was built to.
-- `python3 -m unittest discover -s tests -t .` — the test suite (166 tests, no
-  network needed).
+- `python3 -m unittest discover -s tests -t .` — the test suite (no network needed).
 - `python3 tools/render_docs.py` — regenerates `config.example.json` and the
   settings table above from the code, so documentation cannot drift.

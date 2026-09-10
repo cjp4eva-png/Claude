@@ -30,6 +30,7 @@ SECTION_TITLES = {
     "sweep": "`sweep` — what to collect and how often",
     "storage": "`storage` — where data goes and how long it stays",
     "logging": "`logging` — what gets written down",
+    "reference": "`reference` — the curated datasets Compass loads from files and websites",
 }
 
 

@@ -237,3 +237,59 @@ OK
 ```
 
 `pytest` works too, if you have it.
+
+
+## Reference store (`compass` package)
+
+Build-order step 1 of the scope spec: everything that is *not* the ArenaNet
+API - addon databases, third-party JSON, wiki research - fetched once, stored
+locally, refreshed on a schedule, versioned. Built to
+[`external-data-layer-spec.md`](external-data-layer-spec.md).
+
+```
+compass/
+  manifest      reference/manifest.json: one entry per source, atomic writes
+  pipeline      plan -> fetch -> validate -> stage -> diff -> adopt -> record
+  jsonc         JSON with // comments (the Estreya file, some versions)
+  sources/      one class per dataset: how to fetch, how to validate, how to diff
+    localfile   copies a hand-obtained file from reference.local_files_directory
+    mysticcrafting, wardrobe, estreya
+  cli           init / status / refresh / review / adopt / reject
+```
+
+**The pipeline is written once.** A source contributes `fetch` (put a file in
+staging), `validate` (parse it, return record counts and problems) and an
+optional `diff`. Everything the spec says must never be skipped lives in
+`ReferenceStore.refresh`, not in the sources: the existing copy survives a
+failed fetch and is marked `stale`; record counts that fall below
+`reference.collapse_threshold` of the current copy are rejected; the live file
+is replaced with `os.replace`, never written in place; a source with
+`auto_adopt: false` stops at `needs_review` with the new copy held beside the
+old one until the operator runs `adopt`.
+
+**Settings are the same file, the same option table.** The `reference.*`
+options sit in `gw2api.settings.OPTIONS`, so validation, `config.example.json`
+and the README table stay in step for free. Per-source maps (`cadence_days`,
+`auto_adopt`) are validated against `KNOWN_REFERENCE_SOURCES`, and a test
+asserts the sources the package registers are exactly that list.
+
+**Never verify by writing.** Validation opens the Mystic Crafting database
+read-only through a `file:` URI with `mode=ro`, so it cannot leave a journal
+file beside the operator's copy on the NAS. A test checks the folder is
+untouched.
+
+Spec §7 cases, each in a named test:
+
+| Spec case | Test |
+|---|---|
+| 1. Fetch failure -> copy retained, `stale`, reason logged | `tests/test_reference_pipeline.py` |
+| 2. Record count collapse -> rejected | `tests/test_reference_pipeline.py` |
+| 3. Estreya JSON with `//` comments parses | `tests/test_reference_sources.py` |
+| 4. Mystic Crafting row counts match the manifest | `tests/test_reference_sources.py` |
+| 5. Auto-adopt off -> `needs_review`, live copy untouched | `tests/test_reference_pipeline.py` |
+| 9. Adoption interrupted mid-write -> live copy still valid | `tests/test_reference_pipeline.py` |
+| 10. Every entry carries source, fetched_at, version, confidence | `tests/test_reference_pipeline.py` |
+| 12. Every source unreachable -> still runs from cache | `tests/test_reference_pipeline.py`, `tests/test_compass_cli.py` |
+
+Cases 6, 7, 8 and 11 (Black Lion odds hash, wiki pagination and resume,
+wiki sample sizes) belong to the network sources, which come next.

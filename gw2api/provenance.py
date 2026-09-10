@@ -26,6 +26,14 @@ class Source(str, Enum):
     GW2EFFICIENCY = "gw2efficiency"
     CURATED = "curated"
     USER_OBSERVED = "user_observed"
+    # The scope spec (§7.1) widens the set for the reference store.
+    MYSTICCRAFTING = "mysticcrafting"
+    ESTREYA = "estreya"
+    WARDROBE_ANALYSER = "wardrobe_analyser"
+    WIKI = "wiki"
+    MUMBLELINK = "mumblelink"
+    DRF = "drf"
+    USER_STATED = "user_stated"
 
 
 class Confidence(str, Enum):

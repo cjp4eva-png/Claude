@@ -47,6 +47,18 @@ DEFAULT_ARCHIVE_DIR = f"{DEFAULT_DATA_ROOT}/archive"
 DEFAULT_GAP_DATABASE = f"{DEFAULT_ARCHIVE_DIR}/gaps.sqlite"
 DEFAULT_STATE_DIR = f"{DEFAULT_DATA_ROOT}/state"
 DEFAULT_LOG_DIR = f"{DEFAULT_DATA_ROOT}/logs"
+#: The reference store (curated and static datasets) and the config folder,
+#: laid out as the external-data-layer spec §2.2 asks.
+DEFAULT_REFERENCE_DIR = f"{DEFAULT_DATA_ROOT}/reference"
+DEFAULT_CONFIG_DIR = f"{DEFAULT_DATA_ROOT}/config"
+#: Where the hand-obtained files (Mystic Crafting DB, wardrobe JSON, event
+#: schedule) live.  The operator keeps them on the NAS; note the space.
+DEFAULT_LOCAL_FILES_DIR = "N:/GW2 Compass"
+
+#: Reference-data sources the data layer knows how to load.  The per-source
+#: maps under ``reference.*`` are validated against this list, and a test
+#: asserts that ``compass.sources`` registers exactly these names.
+KNOWN_REFERENCE_SOURCES: tuple[str, ...] = ("mysticcrafting", "estreya", "wardrobe")
 
 
 def expand_path(text: str, env: Mapping[str, str] | None = None) -> str:
@@ -113,6 +125,8 @@ YESNO = "true or false"
 TEXT_LIST = "a list of text in [square brackets]"
 NUMBER_LIST = "a list of whole numbers in [square brackets]"
 RESERVE_MAP = "a group of reserves, one per kind of job"
+SOURCE_NUMBER_MAP = "a group of numbers, one per data source"
+SOURCE_YESNO_MAP = "a group of true/false values, one per data source"
 
 
 @dataclass(frozen=True)
@@ -263,6 +277,30 @@ OPTIONS: tuple[Option, ...] = (
     Option("logging.log_response_bodies", YESNO, False,
            "Log the full contents of every response. Off by default: the files "
            "are enormous and can contain your account data."),
+
+    Option("reference.directory", TEXT, DEFAULT_REFERENCE_DIR,
+           "Folder holding the local copy of every reference dataset (vendors, "
+           "Mystic Forge recipes, unlock pools, event schedules) plus the manifest "
+           "that records which version of each is loaded and when. Replaceable: if "
+           "it were deleted, a refresh rebuilds it."),
+    Option("reference.local_files_directory", TEXT, DEFAULT_LOCAL_FILES_DIR,
+           "Folder holding the files you obtained by hand - the Mystic Crafting "
+           "database, the wardrobe unlock file and the event schedule. A refresh "
+           "copies them from here. If the folder is unreachable (the NAS is off), "
+           "the copies already loaded keep serving and the manifest marks them stale."),
+    Option("reference.cadence_days", SOURCE_NUMBER_MAP,
+           {"mysticcrafting": 30, "estreya": 7, "wardrobe": 30},
+           "How many days between automatic refreshes of each data source. 0 means "
+           "a source is only refreshed when you run 'refresh --force'."),
+    Option("reference.auto_adopt", SOURCE_YESNO_MAP,
+           {"mysticcrafting": False, "estreya": True, "wardrobe": True},
+           "Whether a changed dataset is put into use automatically. When false, the "
+           "new copy is held aside as 'needs review' and nothing changes until you run "
+           "'adopt'. Keep it false for anything whose change would alter valuations."),
+    Option("reference.collapse_threshold", NUMBER, 0.8,
+           "A refreshed dataset whose record counts fall below this fraction of the "
+           "copy already loaded is rejected as broken instead of adopted. 0.8 means "
+           "a drop of more than a fifth is treated as a failure, not an update."),
 )
 
 OPTIONS_BY_PATH: Mapping[str, Option] = {o.path: o for o in OPTIONS}
@@ -352,6 +390,33 @@ def _check(option: Option, value: Any, source: str) -> Any:
                     remedy, path=source,
                 )
         merged = dict(OPTIONS_BY_PATH["rate_limit.reserves"].default)
+        merged.update(value)
+        return merged
+    if kind in (SOURCE_NUMBER_MAP, SOURCE_YESNO_MAP):
+        if not isinstance(value, dict):
+            raise SettingsError(problem, remedy, path=source)
+        for name, item in value.items():
+            if name not in KNOWN_REFERENCE_SOURCES:
+                raise SettingsError(
+                    f"{source}: '{option.path}' has an entry called '{name}', which is not a "
+                    f"data source. The sources are: {', '.join(KNOWN_REFERENCE_SOURCES)}.",
+                    remedy, path=source,
+                )
+            if kind == SOURCE_NUMBER_MAP and (
+                isinstance(item, bool) or not isinstance(item, (int, float)) or item < 0
+            ):
+                raise SettingsError(
+                    f"{source}: the value for '{name}' in '{option.path}' must be a number, "
+                    f"but it is {_describe(item)}.",
+                    remedy, path=source,
+                )
+            if kind == SOURCE_YESNO_MAP and not isinstance(item, bool):
+                raise SettingsError(
+                    f"{source}: the value for '{name}' in '{option.path}' must be true or "
+                    f"false, but it is {_describe(item)}.",
+                    remedy, path=source,
+                )
+        merged = dict(option.default)
         merged.update(value)
         return merged
     raise AssertionError(f"unhandled option kind {kind!r}")  # pragma: no cover
@@ -458,6 +523,21 @@ class SweepSettings:
 
 
 @dataclass(frozen=True)
+class ReferenceSettings:
+    """The reference store: where curated datasets live and how they refresh."""
+
+    directory: str = DEFAULT_REFERENCE_DIR
+    local_files_directory: str = DEFAULT_LOCAL_FILES_DIR
+    cadence_days: Mapping[str, float] = field(
+        default_factory=lambda: dict(OPTIONS_BY_PATH["reference.cadence_days"].default)
+    )
+    auto_adopt: Mapping[str, bool] = field(
+        default_factory=lambda: dict(OPTIONS_BY_PATH["reference.auto_adopt"].default)
+    )
+    collapse_threshold: float = 0.8
+
+
+@dataclass(frozen=True)
 class Settings:
     """Everything the application needs, already validated."""
 
@@ -466,6 +546,7 @@ class Settings:
     logging: LoggingSettings = field(default_factory=LoggingSettings)
     storage: StorageSettings = field(default_factory=StorageSettings)
     sweep: SweepSettings = field(default_factory=SweepSettings)
+    reference: ReferenceSettings = field(default_factory=ReferenceSettings)
     #: Never logged, never printed, never included in an error message.
     api_key: str | None = None
     #: Where the key came from, for the status line.  Not the key itself.
@@ -495,6 +576,8 @@ class Settings:
                            if self.sweep.watchlist else "every tradable item",
             "data folder": self.storage.directory,
             "log folder": self.logging.directory,
+            "reference folder": self.reference.directory,
+            "hand-loaded files": self.reference.local_files_directory,
         }
 
 
@@ -598,6 +681,13 @@ def settings_from_values(
             ids_per_request=values["sweep.ids_per_request"],
             resume_interrupted=values["sweep.resume_interrupted"],
         ),
+        reference=ReferenceSettings(
+            directory=expand_path(str(values["reference.directory"]), env),
+            local_files_directory=expand_path(str(values["reference.local_files_directory"]), env),
+            cadence_days=dict(values["reference.cadence_days"]),
+            auto_adopt=dict(values["reference.auto_adopt"]),
+            collapse_threshold=float(values["reference.collapse_threshold"]),
+        ),
         api_key=api_key,
         api_key_source=key_source,
         config_path=config_path,
@@ -618,7 +708,12 @@ def find_config_file(
         return Path(from_env).expanduser()
     here = Path(start or Path.cwd())
     candidate = here / DEFAULT_CONFIG_FILENAME
-    return candidate if candidate.is_file() else None
+    if candidate.is_file():
+        return candidate
+    # The Compass config folder is where 'python -m compass init' puts the
+    # file, so both programs find the same settings without a --config flag.
+    shared = Path(expand_path(DEFAULT_CONFIG_DIR, env)) / DEFAULT_CONFIG_FILENAME
+    return shared if shared.is_file() else None
 
 
 def load_settings(
@@ -712,7 +807,9 @@ def options_table() -> list[tuple[str, str, str]]:
 
 
 __all__ = [
-    "Settings", "LoggingSettings", "StorageSettings", "SweepSettings",
+    "Settings", "LoggingSettings", "StorageSettings", "SweepSettings", "ReferenceSettings",
+    "expand_path", "KNOWN_REFERENCE_SOURCES", "DEFAULT_DATA_ROOT", "DEFAULT_REFERENCE_DIR",
+    "DEFAULT_CONFIG_DIR", "DEFAULT_LOCAL_FILES_DIR",
     "SettingsError", "Option", "OPTIONS", "load_settings", "settings_from_values",
     "find_config_file", "example_config", "write_example_config", "options_table",
     "redact", "DEFAULT_CONFIG_FILENAME", "EXAMPLE_CONFIG_FILENAME", "DEFAULT_KEY_ENV",

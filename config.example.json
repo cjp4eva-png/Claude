@@ -63,5 +63,20 @@
     "max_file_size_mb": 5,
     "keep_files": 7,
     "log_response_bodies": false
+  },
+  "reference": {
+    "directory": "%LocalAppData%/GW2Compass/reference",
+    "local_files_directory": "N:/GW2 Compass",
+    "cadence_days": {
+      "mysticcrafting": 30,
+      "estreya": 7,
+      "wardrobe": 30
+    },
+    "auto_adopt": {
+      "mysticcrafting": false,
+      "estreya": true,
+      "wardrobe": true
+    },
+    "collapse_threshold": 0.8
   }
 }
