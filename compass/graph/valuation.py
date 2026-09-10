@@ -1154,8 +1154,11 @@ class Graph:
 
     def _cost(self, item: Item, need: int, *, depth: int, stack: frozenset[int]) -> CostResult:
         key = (item.id, need)
-        if self.account is None and key in self._cost_memo:
+        # A subtree that never touched the ledger (nothing owned, no wallet, no gate) is the
+        # same wherever it appears in the tree, so it is computed once.
+        if key in self._cost_memo:
             return self._cost_memo[key]
+        gates_before = len(self._ledger.gated)
 
         have = self._ledger.take_item(item.id, need)
         shortfall = need - have
@@ -1281,7 +1284,7 @@ class Graph:
                             owned_unsellable=unsellable, opportunity_unknown=opportunity_unknown,
                             recovered=best.recovered, notes=notes, fastest=fastest,
                             owned_vendored=have > 0 and "if vendored" in phrase, owned_verb=_owned_verb(phrase))
-        if self.account is None:
+        if self.account is None or (not _uses_ledger(result) and len(self._ledger.gated) == gates_before):
             self._cost_memo[key] = result
         return result
 
@@ -1899,6 +1902,13 @@ class Graph:
         if self.curated is not None:
             out["versions"]["mysticcrafting"] = self.curated.version or "loaded"
         return out
+
+
+def _uses_ledger(result: CostResult) -> bool:
+    """Did this result set anything owned or held against a need?"""
+    def touches(step: Step) -> bool:
+        return bool(step.have) or any(touches(child) for child in step.children)
+    return result.have > 0 or any(touches(step) for step in result.steps + result.alternatives)
 
 
 def _owned_verb(phrase: str) -> str:

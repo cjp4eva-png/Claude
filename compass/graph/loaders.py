@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
-from ..archive import iter_snapshot
+from ..archive import iter_snapshot, open_text
 from ..manifest import Manifest, parse_time
 from ..sources.arenanet import payload_of, read_rows
 from .model import Book, Item, Recipe, Tier
@@ -295,11 +295,15 @@ class MarketData:
     _book_loaded_for: set[int] = field(default_factory=set)
     listings_at: str | None = None
     watch_at: str | None = None
+    #: Where an index of the latest listings snapshots may be kept (a derived cache
+    #: under state/), so a second lookup does not re-read the whole file.  None: scan only.
+    index_dir: Path | None = None
+    _scanned: dict[str, int] = field(default_factory=dict)
 
     @classmethod
-    def load(cls, archive_dir: str | Path) -> "MarketData":
+    def load(cls, archive_dir: str | Path, index_dir: str | Path | None = None) -> "MarketData":
         root = Path(archive_dir) / "market"
-        data = cls(archive_dir=root)
+        data = cls(archive_dir=root, index_dir=Path(index_dir) if index_dir else None)
         latest = _latest_complete(root / "prices")
         if latest is None:
             return data
@@ -344,7 +348,18 @@ class MarketData:
             latest = _latest_complete(self.archive_dir / kind)
             if latest is None:
                 continue
-            header, rows, trailer = iter_snapshot(latest)
+            # The first request scans the file once (the normal case: everything a question
+            # can touch is asked for together).  A second request for the same file means the
+            # walk found something the preload could not foresee; from then on an index of
+            # the file answers each lookup by itself.
+            index = None
+            if self.index_dir is not None and self._scanned.get(str(latest), 0) >= 1:
+                index = SnapshotIndex.ensure(latest, self.index_dir / kind)
+            self._scanned[str(latest)] = self._scanned.get(str(latest), 0) + 1
+            if index is not None:
+                header, rows, trailer = index.header, index.rows(wanted), {"missing_ids": index.missing_ids}
+            else:
+                header, rows, trailer = iter_snapshot(latest)
             stamp = header.get("started_at")
             if kind == "listings":
                 self.listings_at = stamp
@@ -393,6 +408,67 @@ class MarketData:
                 "exchange_minutes": age(self.exchange.observed_at) if self.exchange else None}
 
 
+class SnapshotIndex:
+    """An uncompressed copy of one listings snapshot beside a table of where each item's
+    row starts, kept under ``state/`` (a derived cache: rebuilt from the archive at
+    will, never the other way round).  Older copies for the same kind are removed
+    when a newer snapshot is indexed."""
+
+    def __init__(self, rows_path: Path, table_path: Path) -> None:
+        self.rows_path = rows_path
+        self.table_path = table_path
+        table = json.loads(table_path.read_text(encoding="utf-8"))
+        self.header: dict[str, Any] = table.get("header") or {}
+        self.missing_ids: list[str] = [str(i) for i in table.get("missing_ids") or []]
+        self.offsets: dict[int, tuple[int, int]] = {int(k): (int(v[0]), int(v[1])) for k, v in (table.get("offsets") or {}).items()}
+
+    @classmethod
+    def ensure(cls, snapshot: Path, index_dir: Path) -> "SnapshotIndex | None":
+        stem = snapshot.name.split(".jsonl")[0]
+        rows_path = index_dir / f"{stem}.rows.jsonl"
+        table_path = index_dir / f"{stem}.index.json"
+        try:
+            if rows_path.is_file() and table_path.is_file():
+                return cls(rows_path, table_path)
+            index_dir.mkdir(parents=True, exist_ok=True)
+            header, rows, trailer = iter_snapshot(snapshot)
+            offsets: dict[str, list[int]] = {}
+            tmp_rows = rows_path.with_suffix(".tmp")
+            with tmp_rows.open("wb") as out:
+                position = 0
+                for row in rows:
+                    line = (json.dumps(row, separators=(",", ":")) + "\n").encode("utf-8")
+                    try:
+                        offsets[str(int(row["id"]))] = [position, len(line)]
+                    except (KeyError, TypeError, ValueError):
+                        pass
+                    out.write(line)
+                    position += len(line)
+            tmp_table = table_path.with_suffix(".tmp")
+            tmp_table.write_text(json.dumps({"snapshot": snapshot.name, "header": header,
+                                             "missing_ids": trailer.get("missing_ids", []), "offsets": offsets}), encoding="utf-8")
+            tmp_rows.replace(rows_path)
+            tmp_table.replace(table_path)
+            for old in index_dir.iterdir():
+                if old.is_file() and old not in (rows_path, table_path) and old.suffix != ".tmp":
+                    old.unlink(missing_ok=True)
+            return cls(rows_path, table_path)
+        except (OSError, ValueError):
+            return None                         # a cache that cannot be built is simply not used
+
+    def rows(self, ids: Iterable[int]) -> Iterable[dict[str, Any]]:
+        with self.rows_path.open("rb") as handle:
+            for item_id in ids:
+                place = self.offsets.get(int(item_id))
+                if place is None:
+                    continue
+                handle.seek(place[0])
+                try:
+                    yield json.loads(handle.read(place[1]).decode("utf-8"))
+                except ValueError:
+                    continue
+
+
 def _load_exchange(kind_dir: Path) -> Exchange | None:
     latest = _latest_complete(kind_dir)
     if latest is None:
@@ -411,4 +487,4 @@ def _load_exchange(kind_dir: Path) -> Exchange | None:
     return Exchange(tuple(buy), tuple(sell), str(header.get("started_at") or ""))
 
 
-__all__ = ["ReferenceData", "MarketData", "Price", "Exchange", "ExchangeRung", "LookupError_"]
+__all__ = ["ReferenceData", "MarketData", "Price", "Exchange", "ExchangeRung", "SnapshotIndex", "LookupError_"]

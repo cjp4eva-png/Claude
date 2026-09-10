@@ -820,3 +820,25 @@ requires_any` carries every item id that satisfies a requirement;
 `DropResearch.requiring` indexes them all; `_requirement_lots` spends the
 held ids first.  The pays-for-itself journal path is fixed under `state/`
 and passed by every command that builds a graph.
+
+
+### Keeping questions fast
+
+Two guards, after a 2,000 Silk Scrap question took over seven minutes: 120
+single-item scans of the listings file (4.7 s each) and a cost tree of some
+25,000 calls with the same subtrees recomputed many times.
+
+* **Ledger-free cost memo.** `_cost` keeps a result under `(item, need)`
+  when nothing in it set anything owned or held against a need (`_uses_ledger`
+  walks the steps for `have`) and no time gate was registered while it was
+  built.  Such a result is the same wherever it appears, with or without an
+  account.  Results that used the ledger are never kept.
+* **Snapshot index** (`loaders.SnapshotIndex`).  The first request for books
+  from a snapshot is a plain scan, as before - the preload asks for everything
+  a question can touch in one go.  A *second* request for the same file means
+  the walk found something the preload could not foresee; the file is then
+  copied uncompressed under `state/market/index/<kind>/` with a table of each
+  item's row offset (one more pass), and every later lookup is a seek.  The
+  copy is a derived cache, rebuilt from the archive at will; older copies for
+  the kind are removed when a newer snapshot is indexed.  With no index
+  directory (tests, library use) nothing is written and every request scans.

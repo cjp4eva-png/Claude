@@ -433,7 +433,7 @@ def _graph(args: argparse.Namespace) -> tuple[Settings, Graph]:
     configure_logging(replace(settings.logging, console=False),
                       secrets=[settings.api_key] if settings.api_key else [], filename=LOG_FILENAME)
     reference = ReferenceData.load(settings.reference.directory)
-    market = MarketData.load(settings.storage.directory)
+    market = MarketData.load(settings.storage.directory, Path(settings.storage.state_directory) / "market" / "index")
     account = AccountState.load(settings.storage.directory)
     curated = MysticCraftingData.load(settings.reference.directory)
     places = Places.load(settings.reference.directory)
