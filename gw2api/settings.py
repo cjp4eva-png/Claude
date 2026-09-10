@@ -423,6 +423,14 @@ OPTIONS: tuple[Option, ...] = (
            "slots, every character's bags). The result is snapshotted and folded into "
            "the fast lane. Needs a key with the account, inventories and characters "
            "permissions; without one, the watchlist is the manual list only."),
+    Option("market.transactions_interval_minutes", NUMBER, 10,
+           "How often to read your own trading-post activity: completed buys and sells "
+           "(the API only keeps 90 days of these, so they are recorded from day one), open "
+           "orders, and the delivery box. The server itself caches the answer for five "
+           "minutes, so going below that changes nothing. Needs the tradingpost permission."),
+    Option("market.record_transactions", YESNO, True,
+           "Whether to record your own trading-post transactions at all. They are what the "
+           "cost basis on the item screen is built from; without them it stays empty."),
     Option("market.record_holdings", YESNO, True,
            "Whether to read and snapshot holdings at all. Turn off only if you never "
            "want the recorder touching account data."),
@@ -725,7 +733,9 @@ class MarketSettings:
     listings_interval_minutes: float = 60.0
     watchlist_interval_minutes: float = 5.0
     holdings_interval_minutes: float = 30.0
+    transactions_interval_minutes: float = 10.0
     record_holdings: bool = True
+    record_transactions: bool = True
     compress: bool = True
     watchlist_file: str = DEFAULT_WATCHLIST_FILE
     currency_reprice: bool = True
@@ -906,6 +916,8 @@ def settings_from_values(
             watchlist_interval_minutes=float(values["market.watchlist_interval_minutes"]),
             holdings_interval_minutes=float(values["market.holdings_interval_minutes"]),
             record_holdings=bool(values["market.record_holdings"]),
+            transactions_interval_minutes=float(values["market.transactions_interval_minutes"]),
+            record_transactions=bool(values["market.record_transactions"]),
             compress=bool(values["market.compress"]),
             watchlist_file=expand_path(str(values["market.watchlist_file"]), env),
             currency_reprice=bool(values["market.currency_reprice"]),

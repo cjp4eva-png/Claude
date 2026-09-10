@@ -10,6 +10,10 @@ first:
 | prices           | best buy/sell for the whole market     | ~5 min    | MARKET_SWEEP |
 | listings         | order-book depth for the whole market  | hourly    | MARKET_SWEEP |
 | holdings         | what the account holds (feeds the watchlist) | ~30 min | ACCOUNT_SYNC |
+| transactions     | own buys, sells, open orders, delivery box | ~10 min | ACCOUNT_SYNC |
+
+After every prices sweep the snapshot is folded into the per-item price
+series (``compass.series``), so the item screen never reads the archive.
 
 The owner's decision (2026-09-10): depth for the *full* market, not just a
 watchlist - it cannot be backfilled, and disk is cheap.  Snapshots are
@@ -47,6 +51,8 @@ from .watchlist import Watchlist
 from .graph.currencies import find_routes, price_routes, reference_fingerprint
 from .graph.factory import build_graph, rates_path, routes_path
 from .gw2app import Gw2AppPuller
+from .series import SeriesStore
+from .transactions import TRANSACTION_FEATURES, current_fingerprint, fetch_transactions, prune_known
 
 #: The gem exchange moves and its rate depends on the amount, so each prices
 #: sweep records a small ladder in both directions: what this much gold buys
@@ -56,6 +62,7 @@ EXCHANGE_GEM_LADDER = (100, 1_000, 10_000)
 
 HEALTH_FILENAME = "market-health.json"
 SCHEDULE_FILENAME = "market-schedule.json"
+KNOWN_TRANSACTIONS_FILENAME = "transactions-known.json"
 #: How long the list of tradable item ids is reused before being re-fetched.
 TRADABLE_TTL_SECONDS = 3600.0
 
@@ -131,6 +138,9 @@ class MarketRecorder:
             Job("holdings", "holdings", None, "holdings",
                 market.holdings_interval_minutes, Priority.ACCOUNT_SYNC,
                 "what the account holds (feeds the watchlist), plus characters' crafting, known recipes, wallet"),
+            Job("transactions", "transactions", "commerce/transactions", "transactions",
+                market.transactions_interval_minutes, Priority.ACCOUNT_SYNC,
+                "your own trading-post buys, sells, open orders and delivery box (feeds the cost basis)"),
             Job("listings-watch", "listings-watch", "commerce/listings", "watch",
                 market.watchlist_interval_minutes, Priority.ACCOUNT_SYNC,
                 "order-book depth for the watchlist and everything held"),
@@ -143,6 +153,11 @@ class MarketRecorder:
         )}
         if not market.record_holdings:
             del self.jobs["holdings"]
+        if not market.record_transactions:
+            del self.jobs["transactions"]
+        self.series = SeriesStore(self.state_dir / "series")
+        self._transactions_reason: str | None = None
+        self._transactions_checked = False
         self.schedule: dict[str, dict[str, Any]] = self._load_schedule()
         self.last_runs: dict[str, JobRun] = {}
         self.cycles = 0
@@ -187,6 +202,25 @@ class MarketRecorder:
             # Could not verify (network?).  Try again next time rather than deciding.
             return False, f"could not verify the key yet: {exc}"
         return self._holdings_reason is None, self._holdings_reason
+
+    def transactions_available(self) -> tuple[bool, str | None]:
+        """Whether the account's trading-post transactions can be read with this key."""
+        if "transactions" not in self.jobs:
+            return False, "transactions recording is turned off (market.record_transactions)"
+        if not self.client.has_key:
+            return False, "no API key is set"
+        if self._transactions_checked:
+            return self._transactions_reason is None, self._transactions_reason
+        try:
+            self.client.validate_permissions(TRANSACTION_FEATURES)
+            self._transactions_reason = None
+            self._transactions_checked = True
+        except MissingPermissionError as exc:
+            self._transactions_reason = f"the API key cannot read trading-post transactions: {exc}"
+            self._transactions_checked = True
+        except GW2Error as exc:
+            return False, f"could not verify the key yet: {exc}"
+        return self._transactions_reason is None, self._transactions_reason
 
     # -------------------------------------------------------- schedule ----
 
@@ -243,9 +277,12 @@ class MarketRecorder:
     def run_job(self, job: Job, *, stop: threading.Event | None = None) -> JobRun:
         if job.scope == "holdings":
             run = self._run_holdings(job)
+        elif job.scope == "transactions":
+            run = self._run_transactions(job)
         else:
             run = self._run_sweep(job, stop=stop)
             if job.name == "prices" and run.ok:
+                self._fold_series(run)
                 self._record_exchange(run)
                 if self.settings.market.currency_reprice:
                     self._reprice_currencies(run)
@@ -310,6 +347,73 @@ class MarketRecorder:
         self.log.info("holdings %s", fields(items=len(rows), distinct=len(self._holdings_ids),
                                              problems=len(problems) or None, seconds=round(run.seconds, 1)))
         return run
+
+    def _known_transactions_path(self) -> Path:
+        return self.state_dir / KNOWN_TRANSACTIONS_FILENAME
+
+    def _load_known_transactions(self) -> dict[str, dict[str, str]]:
+        path = self._known_transactions_path()
+        if not path.is_file():
+            return {}
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            return {str(k): {str(i): str(s) for i, s in v.items()} for k, v in data.items() if isinstance(v, dict)}
+        except (OSError, json.JSONDecodeError, AttributeError):
+            return {}
+
+    def _run_transactions(self, job: Job) -> JobRun:
+        """The account's own trades: new history rows, plus the open orders and the
+        delivery box as they stand.  Nothing new and nothing changed: no file."""
+        started = self.clock.monotonic()
+        run_id = new_request_id()
+        run = JobRun(name=job.name, run_id=run_id, started_at=self.clock.now().isoformat())
+        available, reason = self.transactions_available()
+        if not available:
+            run.error = reason
+            run.seconds = self.clock.monotonic() - started
+            self.log.warning("transactions skipped %s", fields(reason=reason))
+            return run
+        known = self._load_known_transactions()
+        rows, newly, problems = fetch_transactions(self.client, known=known, priority=job.priority, request_id=run_id)
+        run.problems.extend(problems)
+        new_history = sum(len(v) for v in newly.values())
+        print_id = current_fingerprint(rows)
+        entry = self.schedule.setdefault(job.name, {})
+        changed = new_history > 0 or entry.get("fingerprint") != print_id or bool(problems)
+        if changed:
+            writer = SnapshotWriter.start(self.archive_root, job.kind, run_id, self.clock.now(),
+                                          compress=self.settings.market.compress)
+            writer.write_header(self._header(job, run_id, ids=None))
+            writer.write_rows(rows)
+            run.output = str(writer.finish({"records": len(rows), "new_history": new_history, "problems": problems,
+                                            "finished_at": self.clock.now().isoformat()}))
+            run.records = len(rows)
+            entry["fingerprint"] = print_id
+            merged = {kind: {**known.get(kind, {}), **ids} for kind, ids in newly.items()}
+            for kind, ids in known.items():
+                merged.setdefault(kind, dict(ids))
+            write_json_atomically(self._known_transactions_path(), prune_known(merged, self.clock.now()))
+        run.seconds = self.clock.monotonic() - started
+        if problems and not rows:
+            run.error = "; ".join(problems)
+        # Counts only: transaction ids never reach the log (scope spec §7.8).
+        self.log.info("transactions %s", fields(new_history=new_history, open_orders=sum(1 for r in rows if str(r.get("kind", "")).startswith("current_")),
+                                                 written="yes" if changed else "nothing new", problems=len(problems) or None,
+                                                 seconds=round(run.seconds, 1)))
+        return run
+
+    def _fold_series(self, prices_run: JobRun) -> None:
+        """Fold every prices snapshot not yet in the per-item series (normally just the one
+        that finished).  A failure is logged and never fails the prices job."""
+        started = self.clock.monotonic()
+        try:
+            folded = self.series.fold(self.archive_root / "prices")
+        except Exception as exc:  # noqa: BLE001 - a derived store must never take the recorder down
+            self.log.warning("price series not updated: %s", exc)
+            prices_run.problems.append(f"price series not updated: {exc}")
+            return
+        if folded:
+            self.log.info("price series %s", fields(folded=len(folded), seconds=round(self.clock.monotonic() - started, 1)))
 
     def _reprice_currencies(self, prices_run: JobRun) -> None:
         """Re-price the saved currency routes against the prices just recorded; redo the
@@ -583,6 +687,7 @@ class MarketRecorder:
                 for name, job in self.jobs.items()
             },
             "archive": str(self.archive_root),
+            "series": self.series.usage(),
         }
 
     def write_health(self) -> Path:

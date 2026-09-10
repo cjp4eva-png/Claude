@@ -263,16 +263,18 @@ class ScheduleTests(MarketBase):
         recorder = self.recorder()
         runs = recorder.run_once()
         first = [r.name for r in runs]
-        self.assertEqual(["holdings", "listings-watch", "prices", "listings"], first,
+        self.assertEqual(["holdings", "transactions", "listings-watch", "prices", "listings"], first,
                          "everything is due on the first pass; holdings feeds the watch sweep, "
                          "and ACCOUNT_SYNC jobs go before MARKET_SWEEP")
-        self.assertEqual(3, runs[1].records, "the first watch sweep already covers what the account holds")
+        self.assertEqual(3, runs[2].records, "the first watch sweep already covers what the account holds")
+        self.assertIn("cannot read trading-post transactions", runs[1].error or "",
+                      "this key lacks tradingpost: the job says so and records nothing")
         self.clock.advance(5 * 60 + 1)
         second = [r.name for r in recorder.run_once()]
         self.assertEqual(["listings-watch", "prices"], second)
         self.clock.advance(25 * 60)
         third = [r.name for r in recorder.run_once()]
-        self.assertEqual(["holdings", "listings-watch", "prices"], third)
+        self.assertEqual(["holdings", "transactions", "listings-watch", "prices"], third)
         self.clock.advance(31 * 60)
         fourth = [r.name for r in recorder.run_once()]
         self.assertIn("listings", fourth)
@@ -307,7 +309,7 @@ class ScheduleTests(MarketBase):
         self.assertEqual(2, cycles)
         health = json.loads((recorder.state_dir / "market-health.json").read_text())
         self.assertTrue(health["alive"])
-        self.assertEqual(4, len(health["jobs"]))
+        self.assertEqual(5, len(health["jobs"]))
         self.assertIsNotNone(health["jobs"]["prices"]["next_due"])
 
 

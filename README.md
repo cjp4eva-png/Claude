@@ -27,6 +27,7 @@ libraries.
 - [GW2 Compass reference data](#gw2-compass-reference-data)
 - [GW2 Compass market recorder](#gw2-compass-market-recorder)
 - [GW2 Compass: what is it worth, what does it cost](#gw2-compass-what-is-it-worth-what-does-it-cost)
+- [GW2 Compass: the item screen](#gw2-compass-the-item-screen)
 
 ---
 
@@ -391,6 +392,8 @@ which line to look at and why.
 | `listings_interval_minutes` | `60` | How often to snapshot the full order book (every buy and sell tier) of every tradable item. Heavier per item than prices, and the biggest use of disk. Hourly was chosen so a year fits comfortably on the NAS; check 'python -m compass market status' after a week and adjust. |
 | `watchlist_interval_minutes` | `5` | How often to snapshot the full order book for the fast lane: the watchlist plus everything the account currently holds. These go first whenever the rate-limit budget is contested. |
 | `holdings_interval_minutes` | `30` | How often to read what the account holds (material storage, bank, shared slots, every character's bags). The result is snapshotted and folded into the fast lane. Needs a key with the account, inventories and characters permissions; without one, the watchlist is the manual list only. |
+| `transactions_interval_minutes` | `10` | How often to read your own trading-post activity: completed buys and sells (the API only keeps 90 days of these, so they are recorded from day one), open orders, and the delivery box. The server itself caches the answer for five minutes, so going below that changes nothing. Needs the tradingpost permission. |
+| `record_transactions` | `true` | Whether to record your own trading-post transactions at all. They are what the cost basis on the item screen is built from; without them it stays empty. |
 | `record_holdings` | `true` | Whether to read and snapshot holdings at all. Turn off only if you never want the recorder touching account data. |
 | `compress` | `true` | Compress each finished snapshot (gzip). Roughly a tenth of the size; the cost is a moment of CPU when a sweep ends. There is no reason to turn it off. |
 | `watchlist_file` | `%UserProfile%/GW2Compass/config/watchlist.json` | The file holding the items you added to the watchlist by hand. Edit it with 'python -m compass watch add' and 'watch remove' rather than directly. |
@@ -697,7 +700,7 @@ There is no history endpoint. Every price chart anyone has ever shown you was
 built by polling and storing, and a day you did not record is gone for good.
 The market recorder is that polling, running continuously.
 
-It records four things, on two speeds, sharing one rate-limit budget:
+It records five things, on two speeds, sharing one rate-limit budget:
 
 | What | Scope | How often | Goes first? |
 |---|---|---|---|
@@ -705,6 +708,22 @@ It records four things, on two speeds, sharing one rate-limit budget:
 | Best buy and sell price | every tradable item (~27,000) | every 5 minutes | |
 | Order-book depth | every tradable item | hourly | |
 | What the account holds (materials, bank, shared slots, every character's bags) | the account | every 30 minutes | yes |
+| Your own trading-post activity: completed buys and sells, open orders, the delivery box | the account | every 10 minutes | yes |
+
+Your own transactions matter more than they look: the API only keeps **90
+days** of them, so a purchase older than that is gone for good - and with it
+the cost basis of whatever is still in the bank. Only *new* completed trades
+are written (each carries the API's transaction id, so nothing is ever
+counted twice, on this PC or when snapshots from several PCs are merged);
+open orders and the delivery box are snapshotted whenever they change. A
+quiet ten minutes writes no file at all. Needs a key with the `tradingpost`
+permission; without it the job says so and everything else still records.
+
+After every prices sweep the snapshot is also folded into a small **price
+series** under `state\market\series\` - one line per five minutes holding
+only the items whose price or depth changed - so the item screen can show a
+day's history without reading 288 archive files. It is derived data: delete
+it and the recorder rebuilds it from the archive.
 
 Depth is recorded for the whole market on purpose: it cannot be backfilled,
 and disk is cheaper than discovering in a year that an item you never thought
@@ -1066,6 +1085,73 @@ log tells "no road to gold exists" apart from "a road exists but loses money
 at today's prices", and the second is re-checked on every run.
 
 ---
+
+## GW2 Compass: the item screen
+
+"What is this, and what's my position in it?" - one screen, from the data on
+this PC, no network:
+
+```
+python -m compass item "Glob of Ectoplasm"
+python -m compass item 19721 --qty 500 --roi 15
+python -m compass item ecto --search
+```
+
+`--search` lists every item whose name contains the text, with ids, and stops
+there: the program never guesses which one you meant. Names must otherwise
+match exactly (capitalisation does not matter), or give the id.
+
+The screen shows, top to bottom:
+
+- **Market now** - best buy order with demand, lowest listing with supply,
+  the spread.
+- **Position** - owned across the whole account (by location), listed for
+  sale, buy orders open, waiting in the delivery box, reserved for projects
+  (none until the projects step), and **safe to sell**.
+- **Cost basis** - FIFO from your recorded trades: units tracked, average
+  cost, the basis, the **break-even listing price** after the 15% fee, and
+  what you have realised so far. It is reconciled against the account: units
+  the ledger tracks that are no longer in the account "left another way";
+  units in the account with no recorded purchase have **no** cost basis -
+  never zero.
+- **History** - the recorder's own five-minute series over 1 h / 6 h / 24 h /
+  7 d / 30 d / 1 y as far back as it has been running, then gw2.app's daily
+  history (30 d / 1 y / all time since 2014), kept apart and labelled
+  third-party-derived.
+- **The order book, walked** - the ten best levels each side with cumulative
+  columns; then, for `--qty` units (default: what you can safely sell):
+  *sell now* into the buy orders (what fills, at what, net after fees, what
+  finds no buyer at all); the **flip** - a buy order one copper over the top
+  bid and a listing one copper under the lowest listing (or "match and queue
+  behind N" when the spread is already one copper) beside **immediate
+  execution** walking both sides; and the **target** - the listing price a
+  chosen return on your FIFO basis needs, whether that is at or above the
+  lowest listing, and how many units the buy orders would take at or above
+  it *today*. Quantity is always a walk down the book, never a multiplier.
+- **Worth realised / cheapest to get** - the value and cost models for the
+  same quantity (`--no-routes` skips them when you only want the book).
+- **How to get it / where it is used** - vendors, forge and crafting recipes,
+  and what gw2.app lists.
+- **Transactions** - the latest trades behind the summary, so a number that
+  looks wrong can be checked.
+- **Caveats** - queue position, fills not guaranteed, the depth is a snapshot.
+
+### Trades the API cannot see
+
+Vendor trades, Mystic Forge inputs, player trades, guild bank movements:
+enter them by hand and they fold into the same cost basis.
+
+```
+python -m compass ledger add "Glob of Ectoplasm" --bought 250 --each "24s 50c" --note "player trade"
+python -m compass ledger add "Glob of Ectoplasm" --left 50 --note "forged into clovers"
+python -m compass ledger add "Glob of Ectoplasm" --arrived 30 --when 2026-09-08
+python -m compass ledger list "Glob of Ectoplasm"
+```
+
+`--bought` / `--sold` need `--each` (the price per unit); `--arrived` /
+`--left` do not. Entries are appended to `state\ledger\manual.jsonl` and the
+program never edits or deletes one; a mistake is cancelled by entering its
+opposite.
 
 ## gw2.app: the slow background copy
 

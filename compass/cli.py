@@ -47,6 +47,9 @@ from .manifest import parse_time
 from .gw2app import read_health as read_gw2app_health
 from .market import InstanceLock, MarketRecorder, RecorderAlreadyRunning, read_health
 from .pipeline import ReferenceStore, RefreshOutcome
+from .screens import item as item_screen
+from .series import SeriesStore
+from .transactions import Ledger, MANUAL_KINDS, add_manual, read_manual
 from .sources import all_sources
 from .sources.arenanet import read_rows
 from .watchlist import Watchlist
@@ -344,6 +347,11 @@ def cmd_market_status(args: argparse.Namespace) -> int:
                 print(f"       problem: {problem}")
     print()
     report = recorder.disk_report()
+    series = recorder.series.usage()
+    if series.get("files"):
+        print(f"Price series (derived from the prices snapshots, read by the item screen): "
+              f"{human_bytes(series['bytes'])} in {series['files']:,} files over {series['days']} day(s)")
+        print()
     if not report["kinds"]:
         print(f"{INFO} No snapshots on disk yet.")
         return 0
@@ -732,6 +740,131 @@ def cmd_cost(args: argparse.Namespace) -> int:
     return 0
 
 
+# --------------------------------------------------------------------------- #
+# The item screen and the manual ledger                                       #
+# --------------------------------------------------------------------------- #
+
+def _manual_ledger_path(settings: Settings) -> Path:
+    return Path(settings.storage.state_directory) / "ledger" / "manual.jsonl"
+
+
+def _ledger(settings: Settings) -> Ledger:
+    return Ledger.load(settings.storage.directory, _manual_ledger_path(settings))
+
+
+def parse_money(text: str) -> int:
+    """``"24s 50c"``, ``"1g 2s 3c"``, ``"1g"`` or a bare number of copper -> copper."""
+    raw = text.strip().lower().replace(",", "")
+    if not raw:
+        raise ValueError("no price given")
+    if raw.isdigit():
+        return int(raw)
+    total = 0
+    matched = False
+    for amount, unit in re.findall(r"(\d+(?:\.\d+)?)\s*([gsc])", raw):
+        matched = True
+        total += float(amount) * {"g": 10_000, "s": 100, "c": 1}[unit]
+    if not matched or re.sub(r"(\d+(?:\.\d+)?)\s*([gsc])\s*", "", raw):
+        raise ValueError(f"'{text}' is not a price - write it like 24s 50c, 1g 2s, or a number of copper")
+    return int(round(total))
+
+
+def cmd_item(args: argparse.Namespace) -> int:
+    settings, graph = _graph(args)
+    if args.search:
+        wanted = args.item.strip().lower()
+        matches = [it for it in graph.reference.items.values() if wanted in it.name.lower()]
+        matches.sort(key=lambda it: (not it.name.lower().startswith(wanted), len(it.name), it.name))
+        if not matches:
+            print(f"{INFO} No item name contains '{args.item}'.")
+            return 0
+        for it in matches[:25]:
+            held = graph.account.owned(it.id) if graph.account is not None else 0
+            print(f"  {it.id:>7}  {it.name:<44} {it.rarity:<10} {it.type:<18}" + (f" you hold {held:,}" if held else ""))
+        if len(matches) > 25:
+            print(f"  ... and {len(matches) - 25} more; narrow the search")
+        print(f"{OK} {len(matches)} match(es). Show one with:  python -m compass item <id>")
+        return 0
+    try:
+        item, chosen = graph.find(args.item)
+    except LookupError_ as exc:
+        print(f"{BAD} {exc}")
+        return 1
+    ledger = _ledger(settings)
+    series = SeriesStore(Path(settings.storage.state_directory) / "market" / "series")
+    view = item_screen.build(graph, item, ledger=ledger, series=series, reference_dir=settings.reference.directory,
+                             quantity=args.qty, roi=args.roi / 100.0, chosen=chosen, freshness=_freshness_line(graph),
+                             with_routes=not args.no_routes)
+    for line in item_screen.render(view):
+        print(line)
+    return 0
+
+
+def cmd_ledger_add(args: argparse.Namespace) -> int:
+    settings = load_settings(args.config)
+    item_id, name = _resolve_item(settings, args.item)
+    kinds = [(k, getattr(args, k)) for k in MANUAL_KINDS if getattr(args, k) is not None]
+    if len(kinds) != 1:
+        print(f"{BAD} Say exactly one of --bought, --sold, --arrived or --left, with the number of units.")
+        return 1
+    kind, quantity = kinds[0]
+    if quantity <= 0:
+        print(f"{BAD} The number of units must be positive.")
+        return 1
+    price = None
+    if args.each is not None:
+        try:
+            price = parse_money(args.each)
+        except ValueError as exc:
+            print(f"{BAD} {exc}")
+            return 1
+    elif kind in ("bought", "sold"):
+        print(f"{BAD} --each is needed for a purchase or a sale (what you paid or received per unit, e.g. --each \"24s 50c\").")
+        return 1
+    when = _dt.datetime.now(tz=_dt.timezone.utc)
+    if args.when:
+        parsed = parse_time(args.when)
+        if parsed is None:
+            try:
+                parsed = _dt.datetime.fromisoformat(args.when)
+                parsed = parsed if parsed.tzinfo else parsed.astimezone()
+            except ValueError:
+                print(f"{BAD} --when must be a date like 2026-09-08 or 2026-09-08T14:30.")
+                return 1
+        when = parsed
+    row = add_manual(_manual_ledger_path(settings), item_id=item_id, kind=kind, quantity=quantity, unit_price=price,
+                     when=when, note=args.note or "")
+    each = f" at {format_gold(price)} each" if price is not None else ""
+    print(f"{OK} Recorded: {quantity:,} x {name or item_id} {kind}{each}, {when.astimezone():%Y-%m-%d %H:%M}. "
+          f"Entries are kept in {_manual_ledger_path(settings)} and never edited by the program; "
+          f"a wrong one is cancelled by entering its opposite.")
+    return 0
+
+
+def cmd_ledger_list(args: argparse.Namespace) -> int:
+    settings = load_settings(args.config)
+    path = _manual_ledger_path(settings)
+    entries = read_manual(path)
+    if args.item:
+        item_id, _ = _resolve_item(settings, args.item)
+        entries = [e for e in entries if e.item_id == item_id]
+    print(f"Manual ledger: {path}")
+    if not entries:
+        print(f"{INFO} No manual entries" + (" for that item." if args.item else ". Add one with:  python -m compass ledger add \"Item\" --bought 10 --each \"24s 50c\""))
+        return 0
+    names = _item_names(settings)
+    lookup: dict[int, str] = {}
+    if names is not None:
+        wanted = {e.item_id for e in entries}
+        lookup = {int(r["id"]): str(r.get("name")) for r in read_rows(names) if r.get("id") in wanted}
+    for e in sorted(entries, key=lambda e: e.at or _dt.datetime.min.replace(tzinfo=_dt.timezone.utc)):
+        each = format_gold(e.unit_price) if e.unit_price is not None else "no price"
+        when = e.at.astimezone().strftime("%Y-%m-%d %H:%M") if e.at else "-"
+        print(f"  {when}  {e.manual_kind:8} {e.quantity:>9,}  {lookup.get(e.item_id, f'item {e.item_id}'):<36} {each:>12} each  {e.note}")
+    print(f"{OK} {len(entries)} entr(y/ies).")
+    return 0
+
+
 def cmd_account(args: argparse.Namespace) -> int:
     settings = load_settings(args.config)
     state = AccountState.load(settings.storage.directory)
@@ -834,6 +967,27 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("account", help="characters, crafting levels, wallet and holdings as last recorded")
     p.set_defaults(func=cmd_account)
+    p = sub.add_parser("item", help="the item screen: market now, your position, cost basis, history, the order book walked")
+    p.add_argument("item", help="item id or exact name; with --search, any part of a name")
+    p.add_argument("--qty", type=int, default=None, help="units to walk the book for (default: what you can safely sell, else 1)")
+    p.add_argument("--roi", type=float, default=10.0, help="target return in percent for the required price (default 10)")
+    p.add_argument("--search", action="store_true", help="list every item whose name contains the text, with ids")
+    p.add_argument("--no-routes", action="store_true", help="skip the worth/cheapest-route walk (faster)")
+    p.set_defaults(func=cmd_item)
+    ledger = sub.add_parser("ledger", help="manual trades the API cannot see: vendor, forge, player, guild bank").add_subparsers(dest="ledger_command")
+    p = ledger.add_parser("add", help="record one manual trade")
+    p.add_argument("item", help="item id or exact name")
+    p.add_argument("--bought", type=int, default=None, metavar="N", help="units bought outside the trading post")
+    p.add_argument("--sold", type=int, default=None, metavar="N", help="units sold outside the trading post")
+    p.add_argument("--arrived", type=int, default=None, metavar="N", help="units that arrived some other way (drop, craft, forge)")
+    p.add_argument("--left", type=int, default=None, metavar="N", help="units that left some other way (forge input, gift, guild bank)")
+    p.add_argument("--each", default=None, help="price per unit, e.g. \"24s 50c\" (needed for bought/sold)")
+    p.add_argument("--when", default=None, help="when it happened, e.g. 2026-09-08 or 2026-09-08T14:30 (default: now)")
+    p.add_argument("--note", default=None, help="a few words, e.g. \"vendor in Lion's Arch\"")
+    p.set_defaults(func=cmd_ledger_add)
+    p = ledger.add_parser("list", help="show the manual entries")
+    p.add_argument("item", nargs="?", default=None, help="only this item (id or exact name)")
+    p.set_defaults(func=cmd_ledger_list)
     p = sub.add_parser("value", help="what a stack is worth if sold right now")
     p.add_argument("item", help="item id or exact name (in quotes)")
     p.add_argument("--qty", type=int, default=1, help="how many (default 1)")

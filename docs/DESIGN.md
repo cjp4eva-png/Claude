@@ -388,6 +388,63 @@ Not built: NPC coordinates from the wiki's semantic properties (scope spec
 §7.6 fallback chain) - deferred to the step that resolves vendor locations.
 
 
+## Item screen (`compass/screens/item.py`, `graph/book.py`, `position.py`, `transactions.py`, `series.py`)
+
+Build-order step 6: "the merged order-book/exit view" (scope spec §8.2; tab
+review: Order Book and Exit Planner are one feature, the Exit Planner's
+quantity-as-multiplier was exactly the wrong answer). The screen is a
+*view* built by `screens.item.build()` from data already on this PC and a
+`render()` that prints it; the command line is the first surface, a
+windowed one renders the same view later (open decision #7: layout mock-ups
+before building it).
+
+**Order-book engine (`graph/book.py`).** Pure functions on `Book`:
+`cumulative` columns; `walk` (fills level by level, reports what is left);
+`sell_now` (nets the fee per level); `buy_now`; `competitive_buy` /
+`competitive_sell` (one copper inside the spread; when the spread is already
+one copper the order matches the top and queues behind N units - it never
+crosses); `flip` (projected: order then listing; immediate: walk both sides;
+immediate profit is not claimed when the book cannot fill it); `target`
+(`price_for_net` finds the smallest listing price whose payout after fees
+reaches the goal; then how many units the buy orders take at or above it
+today). `CAVEATS` are constants and always printed.
+
+**Transactions (`transactions.py`; recorder job `transactions`).** The API
+keeps 90 days of `commerce/transactions/history`, so recording starts from
+day one like the market. History pages are walked newest-first and stop at
+the first page holding nothing new; only new rows are written, keyed by the
+API's transaction id (the dedup key that makes multi-PC merges idempotent,
+§4.1). Open orders and the delivery box are written whenever their
+fingerprint changes; area rows say what was read, so a failure is never
+"no orders". A quiet run writes no file. Known ids live in
+`state/market/transactions-known.json`, pruned past 100 days. Transaction
+ids never reach the log (§7.8). The `Ledger` reads every snapshot, dedups,
+takes the open orders from the latest, and folds in manual entries from
+`state/ledger/manual.jsonl` (append-only; `bought`/`sold`/`arrived`/`left`).
+
+**Cost basis (`position.py`).** FIFO over the ledger, oldest first;
+trading-post sells net the fee, manual sells are taken as entered. Reconciled
+against the account (holdings + listed + delivery): tracked beyond held means
+units *left another way* and the oldest lots go (FIFO); held beyond tracked
+means no basis for those units - never zero. Sells with no purchase behind
+them are counted, not profited. `Position` carries owned by location, listed,
+on order, in delivery, reserved (0 until projects), safe-to-sell.
+
+**Series (`series.py`).** A derived per-item store the recorder fills after
+every prices sweep (`SeriesStore.fold`, idempotent via `folded.json`):
+`state/market/series/<day>/<id % 64>.jsonl`, one line per snapshot holding
+only the items whose best buy/sell/demand/supply changed (~4% per five
+minutes), a full anchor on the first fold of each day, finished days
+gzipped. Measured on the real archive: 161 snapshots folded in 28 s, 6.5 MB
+for a day uncompressed. `local_ranges` summarises 1 h … 1 y as far as the
+recorder has run; `gw2app_ranges` reads gw2.app's daily history from the
+puller's cache, labelled third-party-derived and never merged.
+
+Not in this step: project reservations (step 7), the windowed surface, a
+price *chart* (the CLI prints ranges), alerts on a required price (the
+watchlist merge from the tab review).
+
+
 ## Market recorder (`compass/market.py`, `archive.py`, `holdings.py`, `watchlist.py`)
 
 Build-order step 2. Four repeating jobs on one `GW2Client`, so the rate
