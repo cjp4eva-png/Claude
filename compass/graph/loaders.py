@@ -40,8 +40,15 @@ class ReferenceData:
     _by_name: dict[str, list[int]] = field(default_factory=dict)
 
     def daily_gated(self, item: Item) -> bool:
-        from ..account import slug
-        return slug(item.name) in self.daily_slugs
+        """Matched through the fixed id table, not by name (the API's ids are not derivable)."""
+        from ..account import DAILY_ITEM_SLUGS
+        slug = DAILY_ITEM_SLUGS.get(item.id)
+        return slug is not None and (not self.daily_slugs or slug in self.daily_slugs)
+
+    def daily_unmapped(self) -> list[str]:
+        """API daily ids the fixed table does not know - surface, never guess."""
+        from ..account import DAILY_CRAFT_ITEMS
+        return sorted(s for s in self.daily_slugs if s not in DAILY_CRAFT_ITEMS)
 
     @classmethod
     def load(cls, reference_dir: str | Path) -> "ReferenceData":

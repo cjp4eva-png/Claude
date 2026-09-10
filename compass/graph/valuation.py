@@ -12,15 +12,20 @@ through the recipe tree with a depth bound and a memo.
 With an :class:`AccountState` the graph becomes personal (scope spec §7.5):
 
 * what you already own is set against every need first, through one ledger
-  for the whole walk so the same stack is never counted twice;
-* a crafting step names who can do it, or says who is closest and how far;
+  for the whole walk so the same stack is never counted twice - and it is
+  priced twice: **gold** (nothing) and **opportunity** (what those materials
+  would fetch if sold, from the value model), because the owner asked for
+  both numbers, with the recommendation ranked on the second;
+* a crafting step names who can do it - active discipline first, then one
+  who could swap it in at a crafting station, then who is closest and how far;
 * a recipe that must be learned is checked against the account's unlocks;
 * a currency ingredient is covered from the wallet where it can be;
-* daily-limited crafts say how many days they take.
+* daily-limited crafts say how many days they take and which item sets it.
 
-Constraints that fail never delete an edge - the step stays, marked
-``blocked`` with its remedy, and is chosen only when nothing unblocked exists.
-Confidence propagates as the *minimum* along a route.
+An account area that was not observed is *unknown*, never zero: "wallet not
+recorded since 09:51, cannot say".  Constraints that fail never delete an
+edge - the step stays, marked ``blocked`` with its remedy, and is chosen only
+when nothing unblocked exists.  Confidence propagates as the minimum.
 """
 
 from __future__ import annotations
@@ -30,7 +35,7 @@ import math
 from dataclasses import dataclass, field
 from typing import Any
 
-from ..account import AccountState, slug
+from ..account import AccountState
 from .loaders import MarketData, ReferenceData
 from .model import Book, Item, Recipe, Step, worst
 
@@ -75,15 +80,27 @@ class ValueResult:
 class CostResult:
     item: Item
     quantity: int
-    total: int | None
+    total: int | None                    # gold to pay
     confidence: str
-    method: str                     # tp_buy | craft | owned | unknown
+    method: str                          # tp_buy | craft | owned | unknown
     steps: list[Step]
     alternatives: list[Step] = field(default_factory=list)
     craft_time_ms: int = 0
     gated_days: int = 0
+    gated_by: str | None = None
     have: int = 0
+    opportunity: int | None = None       # owned materials the route uses up, valued as if sold
+    owned_opportunity: int | None = None # the finished units you already have, valued as if sold
+    owned_unsellable: bool = False       # ...or that cannot be sold at all
+    opportunity_unknown: bool = False    # some used-up materials could not be valued
     notes: list[str] = field(default_factory=list)
+
+    @property
+    def economic(self) -> int | None:
+        """Gold plus what the route uses up - the true cost of obtaining the shortfall."""
+        if self.total is None:
+            return None
+        return self.total + (self.opportunity or 0)
 
     @property
     def per_unit(self) -> float | None:
@@ -232,10 +249,7 @@ class Graph:
     def _owned(self, item: Item) -> tuple[int, str]:
         if self.account is None:
             return 0, ""
-        holding = self.account.holdings.get(item.id)
-        if holding is None or holding.total <= 0:
-            return 0, "you hold none"
-        return holding.total, f"you hold {holding.describe()}"
+        return self.account.owned(item.id), self.account.holdings_note(item.id).replace("you have", "you hold", 1)
 
     def _vendor_or_unsellable(self, item: Item, quantity: int) -> Step:
         if item.no_sell or item.vendor_value <= 0:
@@ -252,8 +266,19 @@ class Graph:
         self._preload_books(item, quantity)
         self._ledger = _Ledger(self.account)
         result = self._cost(item, quantity, depth=0, stack=frozenset())
-        result.gated_days = max(self._ledger.gated.values(), default=0)
+        result.gated_days, result.gated_by = self._gated_days()
         return result
+
+    def _gated_days(self) -> tuple[int, str | None]:
+        """Per account per day: each gated item once a day; the plan needs the largest."""
+        best, by = 0, None
+        for item_id, runs in self._ledger.gated.items():
+            days = runs
+            if self.account is not None and self.account.daily_done_for(item_id):
+                days += 1
+            if days > best:
+                best, by = days, self.reference.items[item_id].name if item_id in self.reference.items else str(item_id)
+        return best, by
 
     def _preload_books(self, item: Item, quantity: int) -> None:
         """One pass over the listings for every item the recipe tree can touch."""
@@ -272,6 +297,17 @@ class Graph:
                         stack.append((ingredient.id, depth + 1))
         self.market.ensure_books(wanted)
 
+    def _opportunity(self, item: Item, quantity: int) -> tuple[int | None, str]:
+        """``(value, phrase)``: what ``quantity`` owned units would fetch if sold - the value model."""
+        if quantity <= 0:
+            return 0, ""
+        result = self.value(item, quantity)
+        if result.total is None:
+            return None, f"uses up {quantity:,} whose sale value is unknown"
+        if not result.tradable and not result.vendor_total:
+            return 0, f"uses up {quantity:,} (cannot be sold, so nothing is given up)"
+        return result.total, f"uses up {quantity:,} worth about {self._money(result.total)} if sold"
+
     def _cost(self, item: Item, need: int, *, depth: int, stack: frozenset[int]) -> CostResult:
         key = (item.id, need)
         if self.account is None and key in self._cost_memo:
@@ -279,15 +315,17 @@ class Graph:
 
         have = self._ledger.take_item(item.id, need)
         shortfall = need - have
-        owned_note = ""
-        if self.account is not None:
-            holding = self.account.holdings.get(item.id)
-            owned_note = f"you have {holding.describe()}" if holding and holding.total else "you have none"
+        owned_note = self.account.holdings_note(item.id) if self.account is not None else ""
+        opportunity, phrase = self._opportunity(item, have) if have else (0, "")
+        opportunity_unknown = have > 0 and opportunity is None
+        unsellable = have > 0 and "cannot be sold" in phrase
+
         if shortfall == 0:
-            step = Step("owned", item.id, item.name, need, 0, "confirmed",
-                        f"{owned_note}; nothing to obtain", have=have)
-            result = CostResult(item, need, 0, "confirmed", "owned", [step], have=have)
-            return result
+            note = f"{owned_note}; costs nothing in gold, {phrase}"
+            step = Step("owned", item.id, item.name, need, 0, "confirmed", note, have=have, opportunity=opportunity)
+            return CostResult(item, need, 0, "confirmed", "owned", [step], have=have,
+                              opportunity=opportunity, owned_opportunity=opportunity, owned_unsellable=unsellable,
+                              opportunity_unknown=opportunity_unknown)
 
         options: list[tuple[Step, int]] = []      # (step, craft_time_ms)
         states: list[Any] = []
@@ -318,24 +356,31 @@ class Graph:
         if not options:
             step = Step("unknown", item.id, item.name, need, None, "unknown",
                         "no known way to obtain this (vendor purchases and Mystic Forge recipes are not loaded yet)",
-                        have=have)
-            return CostResult(item, need, None, "unknown", "unknown", [step], have=have, notes=notes)
+                        have=have, opportunity=opportunity)
+            return CostResult(item, need, None, "unknown", "unknown", [step], have=have,
+                              opportunity=opportunity, opportunity_unknown=opportunity_unknown, notes=notes)
 
         def rank(option: tuple[Step, int]) -> tuple[int, int, int]:
             step = option[0]
             known = step.total is not None and step.confidence != "unknown"
-            return (0 if known and not step.blocked else 1 if known else 2, step.total or 0, option[1])
+            economic = (step.total or 0) + (step.opportunity or 0)
+            return (0 if known and not step.blocked else 1 if known else 2, economic, option[1])
 
         best_index = min(range(len(options)), key=lambda i: rank(options[i]))
         best, time_ms = options[best_index]
         self._ledger.restore(states[best_index])
         best.quantity = need
         best.have = have
+        route_opportunity = best.opportunity
         if have:
-            best.note = f"{owned_note}; obtaining the other {shortfall:,}: {best.note}"
+            best.note = f"{owned_note}; {phrase} of yours; obtaining the other {shortfall:,}: {best.note}"
+            # A parent step sees the whole node: what the route uses up plus the owned units themselves.
+            best.opportunity = (best.opportunity or 0) + (opportunity or 0)
         alternatives = [o[0] for i, o in enumerate(options) if i != best_index]
         result = CostResult(item, need, best.total, best.confidence, best.kind, [best],
-                            alternatives=alternatives, craft_time_ms=time_ms, have=have, notes=notes)
+                            alternatives=alternatives, craft_time_ms=time_ms, have=have,
+                            opportunity=route_opportunity, owned_opportunity=opportunity if have else None,
+                            owned_unsellable=unsellable, opportunity_unknown=opportunity_unknown, notes=notes)
         if self.account is None:
             self._cost_memo[key] = result
         return result
@@ -352,7 +397,7 @@ class Graph:
             if price is not None and price.sell_price is not None:
                 return Step("tp_buy", item.id, item.name, quantity, price.sell_price * quantity, "estimated",
                             f"{note}; using the lowest listing price of {self._money(price.sell_price)} "
-                            f"without knowing how many are there", unit_price=float(price.sell_price))
+                            f"without knowing how many are there", unit_price=float(price.sell_price), opportunity=0)
             return Step("unknown", item.id, item.name, quantity, None, "unknown", note)
         remaining = quantity
         spent = 0
@@ -372,38 +417,55 @@ class Graph:
                         f"the other {remaining:,} cannot be bought right now", unit_price=spent / bought)
         return Step("tp_buy", item.id, item.name, quantity, spent, "confirmed",
                     f"bought up the sell listings, lowest {self._money(book.best_sell)} each",
-                    unit_price=spent / bought)
+                    unit_price=spent / bought, opportunity=0)
+
+    def _crafter(self, recipe: Recipe) -> tuple[str | None, str | None]:
+        """``(who, blocked)``: active first, then inactive with a swap note, then the closest."""
+        if self.account is None or not recipe.disciplines:
+            return None, None
+        requirement = f"{'/'.join(recipe.disciplines)} {recipe.min_rating}"
+        if not self.account.area_observed("characters"):
+            return None, None
+        able = self.account.crafters(recipe.disciplines, recipe.min_rating)
+        if able:
+            character, discipline, rating, active = able[0]
+            if active:
+                return f"{character.name} ({discipline} {rating})", None
+            return (f"{character.name} ({discipline} {rating}, not active - swap it in at a crafting station)", None)
+        closest = self.account.closest_crafter(recipe.disciplines)
+        if closest is None:
+            return None, f"no character has {requirement}"
+        character, discipline, rating = closest
+        return None, (f"no character has {requirement}; closest is {character.name} "
+                      f"({discipline} {rating}, {recipe.min_rating - rating} short)")
 
     def _craft_step(self, item: Item, quantity: int, recipe: Recipe, *, depth: int,
                     stack: frozenset[int]) -> tuple[Step, int]:
         runs = math.ceil(quantity / recipe.output_count)
         children: list[Step] = []
         total = 0
+        opportunity = 0
         confidence = "confirmed"
         time_ms = recipe.time_ms * runs
         blocked: list[str] = []
-        crafter: str | None = None
-
-        # Who can craft it - scope spec §7.5: never a requirement without how to meet it.
+        extra: list[str] = []
         requirement = f"{'/'.join(recipe.disciplines) or 'any discipline'} {recipe.min_rating}"
-        if self.account is not None and recipe.disciplines:
-            able = self.account.crafters(recipe.disciplines, recipe.min_rating)
-            if able:
-                character, discipline, rating = able[0]
-                crafter = f"{character.name} ({discipline} {rating})"
-            else:
-                closest = self.account.closest_crafter(recipe.disciplines)
-                if closest is None:
-                    blocked.append(f"no character has {requirement}")
-                else:
-                    character, discipline, rating = closest
-                    blocked.append(f"no character has {requirement}; closest is {character.name} "
-                                   f"({discipline} {rating}, {recipe.min_rating - rating} short)")
+
+        crafter, crafter_block = self._crafter(recipe)
+        if crafter_block:
+            blocked.append(crafter_block)
+        elif self.account is not None and recipe.disciplines and not self.account.area_observed("characters"):
+            extra.append(self.account.not_recorded("characters", "characters") + ", cannot say who can craft it")
+
         if "LearnedFromItem" in recipe.flags:
             if self.account is None:
-                pass
+                extra.append("recipe must be learned first")
+            elif not self.account.area_observed("recipes"):
+                extra.append(self.account.not_recorded("recipes", "unlocked recipes") + ", cannot say whether it is learned")
             elif recipe.id not in self.account.known_recipes:
                 blocked.append("the recipe is not unlocked on this account - it must be learned from its recipe sheet first")
+            else:
+                extra.append("recipe must be learned (it is)")
 
         for ingredient in recipe.ingredients:
             needed = ingredient.count * runs
@@ -418,26 +480,13 @@ class Graph:
                     child = Step(sub.method, child_item.id, child_item.name, needed, sub.total, sub.confidence,
                                  first.note if first else "", children=list(first.children) if first else [],
                                  have=sub.have, blocked=first.blocked if first else None,
-                                 crafter=first.crafter if first else None)
+                                 crafter=first.crafter if first else None,
+                                 # the whole node as the parent sees it: route plus owned units
+                                 opportunity=first.opportunity if first else None)
                     child.unit_price = sub.per_unit
                     time_ms += sub.craft_time_ms
             elif ingredient.kind == "Currency":
-                if ingredient.id == COIN_CURRENCY_ID:
-                    child = Step("currency", None, "Coin", needed, needed, "confirmed", "paid in gold")
-                else:
-                    name = self.reference.currencies.get(ingredient.id, f"currency {ingredient.id}")
-                    covered = self._ledger.take_currency(ingredient.id, needed) if self.account is not None else 0
-                    if covered == needed:
-                        child = Step("currency", None, name, needed, 0, "confirmed",
-                                     f"paid from your wallet ({self.account.wallet.get(ingredient.id, 0):,} {name} there)",
-                                     have=covered)
-                    elif self.account is not None:
-                        child = Step("currency", None, name, needed, None, "unknown",
-                                     f"needs {needed:,} {name}; you have {covered:,}; how to value the other "
-                                     f"{needed - covered:,} is not decided yet", have=covered)
-                    else:
-                        child = Step("currency", None, name, needed, None, "unknown",
-                                     f"needs {needed:,} {name}; how to value that currency is not decided yet")
+                child = self._currency_step(ingredient.id, needed)
             else:
                 child = Step("unknown", ingredient.id, f"{ingredient.kind} {ingredient.id}", needed, None, "unknown",
                              "guild upgrades are not modelled")
@@ -446,6 +495,7 @@ class Graph:
                 confidence = "unknown"
             else:
                 total += child.total
+            opportunity += child.opportunity or 0
             confidence = worst(confidence, child.confidence)
             if child.blocked and not blocked:
                 blocked.append(f"{child.name}: {child.blocked}")
@@ -454,18 +504,41 @@ class Graph:
         note = f"craft {runs:,}x ({recipe.type}, {requirement})" + (f", makes {produced:,}" if produced != quantity else "")
         if crafter:
             note += f"; {crafter} can do it"
-        if "LearnedFromItem" in recipe.flags and not any("not unlocked" in b for b in blocked):
-            note += "; recipe must be learned (it is)" if self.account is not None else "; recipe must be learned first"
+        for line in extra:
+            note += f"; {line}"
         if self.reference.daily_gated(item):
             self._ledger.gated[item.id] = self._ledger.gated.get(item.id, 0) + runs
-            note += f"; daily-limited: {runs:,} day(s)"
-            if self.account is not None and slug(item.name) in self.account.daily_done:
+            note += f"; daily-limited: {runs:,} craft(s), one per day"
+            done = self.account.daily_done_for(item.id) if self.account is not None else None
+            if done is True:
                 note += " (today's is already done)"
+            elif done is None and self.account is not None:
+                note += f" ({self.account.not_recorded('dailycrafting', 'today''s dailies')}, cannot say if done)"
         step = Step("craft", item.id, item.name, quantity, None if confidence == "unknown" else total, confidence,
-                    note, children=children, blocked="; ".join(blocked) or None, crafter=crafter)
+                    note, children=children, blocked="; ".join(blocked) or None, crafter=crafter,
+                    opportunity=opportunity)
         if step.total is not None and quantity:
             step.unit_price = step.total / quantity
         return step, time_ms
+
+    def _currency_step(self, currency_id: int, needed: int) -> Step:
+        if currency_id == COIN_CURRENCY_ID:
+            return Step("currency", None, "Coin", needed, needed, "confirmed", "paid in gold", opportunity=0)
+        name = self.reference.currencies.get(currency_id, f"currency {currency_id}")
+        if self.account is None:
+            return Step("currency", None, name, needed, None, "unknown",
+                        f"needs {needed:,} {name}; how to value that currency is not decided yet")
+        if not self.account.area_observed("wallet"):
+            return Step("currency", None, name, needed, None, "unknown",
+                        f"needs {needed:,} {name}; {self.account.not_recorded('wallet')}, cannot say")
+        covered = self._ledger.take_currency(currency_id, needed)
+        if covered == needed:
+            return Step("currency", None, name, needed, 0, "confirmed",
+                        f"paid from your wallet ({self.account.wallet.get(currency_id, 0):,} {name} there)",
+                        have=covered, opportunity=0)
+        return Step("currency", None, name, needed, None, "unknown",
+                    f"needs {needed:,} {name}; you have {covered:,}; how to value the other "
+                    f"{needed - covered:,} is not decided yet", have=covered)
 
     # ---------------------------------------------------------------- misc --
 

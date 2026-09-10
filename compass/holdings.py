@@ -5,6 +5,9 @@ Used two ways: snapshotted into the archive (a position over time is worth
 having), and folded into the watchlist so anything you own is in the fast
 lane of the market recorder.  Legendary armory and equipped gear are left
 out on purpose - they are not things you would sell.
+
+Every area is recorded as observed or not, so a failed bank read produces
+"bank not recorded" downstream - never "you have nothing in the bank".
 """
 
 from __future__ import annotations
@@ -17,6 +20,14 @@ from gw2api.ratelimit import Priority
 
 #: Feature names from gw2api.permissions that holdings need the key to carry.
 HOLDINGS_FEATURES: tuple[str, ...] = ("materials", "bank", "shared_inventory", "character_inventory")
+
+
+def area_row(area: str, observed: bool, error: str | None = None) -> dict[str, Any]:
+    """The row that says whether an area was seen in this snapshot."""
+    row: dict[str, Any] = {"kind": "area", "area": area, "observed": observed}
+    if error:
+        row["error"] = error
+    return row
 
 
 def _slot_rows(slots: Iterable[Any], location: str, **extra: Any) -> list[dict[str, Any]]:
@@ -40,7 +51,8 @@ def _slot_rows(slots: Iterable[Any], location: str, **extra: Any) -> list[dict[s
 def fetch_holdings(client: GW2Client, *, priority: Priority = Priority.ACCOUNT_SYNC,
                    characters: Any = None) -> tuple[list[dict[str, Any]], list[str]]:
     """``(rows, problems)``.  Each area is fetched on its own so one failure
-    does not lose the others; every failure is named in ``problems``.
+    does not lose the others; every failure is named in ``problems`` and
+    recorded as an unobserved area row.
 
     ``characters`` may be a bulk result already fetched (the account snapshot
     uses the same request), so the characters are asked for once per cycle.
@@ -52,8 +64,10 @@ def fetch_holdings(client: GW2Client, *, priority: Priority = Priority.ACCOUNT_S
         try:
             record = client.get_one(endpoint, priority=priority, use_cache=False)
             rows.extend(_slot_rows(record.get("value") or (), location))
+            rows.append(area_row(location, True))
         except GW2Error as exc:
             problems.append(f"{name}: {exc}")
+            rows.append(area_row(location, False, str(exc)))
 
     area("material storage", "account/materials", "materials")
     area("bank", "account/bank", "bank")
@@ -65,17 +79,21 @@ def fetch_holdings(client: GW2Client, *, priority: Priority = Priority.ACCOUNT_S
             result = client.get_ids("characters", names, priority=priority, id_field="name", use_cache=False)
         else:
             result = characters
+        rows.append(area_row("characters", True))
         for record in result.records:
             character = str(record.get("name") or record.id)
             for bag in record.get("bags") or ():
                 if isinstance(bag, Mapping):
                     rows.extend(_slot_rows(bag.get("inventory") or (), "character", character=character))
+            rows.append(area_row(f"character:{character}", True))
         for name in result.missing_ids:
             problems.append(f"character {name}: did not come back")
+            rows.append(area_row(f"character:{name}", False, "did not come back"))
         for exc in result.errors:
             problems.append(f"characters: {exc}")
     except GW2Error as exc:
         problems.append(f"characters: {exc}")
+        rows.append(area_row("characters", False, str(exc)))
 
     return rows, problems
 
@@ -90,4 +108,4 @@ def item_ids(rows: Iterable[Mapping[str, Any]]) -> set[int]:
     return out
 
 
-__all__ = ["fetch_holdings", "item_ids", "HOLDINGS_FEATURES"]
+__all__ = ["fetch_holdings", "item_ids", "area_row", "HOLDINGS_FEATURES"]

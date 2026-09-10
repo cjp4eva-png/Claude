@@ -808,16 +808,28 @@ The recorder's holdings job also records your characters' crafting levels,
 the recipes unlocked on the account, your wallet, and which daily-limited
 crafts are done today. `cost` uses all of it:
 
-- **What you already have comes first.** "Need 250, have 96 (materials 90,
-  bank 6), the other 154 cost X." One ledger for the whole plan, so the same
-  stack is never set against two needs.
-- **Every crafting step names who can do it** - "Babyrasta (Armorsmith 500)
-  can do it" - or says who is closest and how far off: "no character has
-  Weaponsmith 400; closest is Babyrasta (Weaponsmith 300, 100 short)".
+- **What you already have comes first, priced both ways.** "Need 250, have
+  96 (materials 90, bank 6), the other 154 cost X" - and the 96 you use up
+  are shown at what they would fetch if sold instead. The recommendation
+  ranks on that true cost (gold plus materials used up), so craft-versus-buy
+  agrees with `value`. One ledger for the whole plan, so the same stack is
+  never set against two needs.
+- **Missing never means zero here either.** If the recorder could not read
+  an area (wallet, unlocked recipes, today's dailies, the bank, one
+  character's bags), the answer says so - "wallet not recorded since 09:51,
+  cannot say" - and the areas that *were* read still answer: "you have 96
+  (materials 90, bank 6); character bags not recorded since 09:51".
+- **Every crafting step names who can do it** - a character with the
+  discipline active first; otherwise one who has it inactive, with "swap it
+  in at a crafting station"; otherwise who is closest and how far off: "no
+  character has Weaponsmith 400; closest is Babyrasta (Weaponsmith 300, 100
+  short)".
 - **A recipe that must be learned** is checked against your unlocks.
 - **Currency ingredients** (research notes, karma) are covered from your
   wallet where they can be; a shortfall says how many you have.
-- **Daily-limited crafts** say how many days the plan needs.
+- **Daily-limited crafts** say how many days the plan needs and which item
+  sets that - "at least 4 day(s), set by Lump of Mithrillium" - counting one
+  craft of each such item per day, plus a day if today's is already done.
 
 A blocked step (nobody can craft it, recipe not unlocked) is never the
 recommendation while an unblocked route exists; it is shown underneath,

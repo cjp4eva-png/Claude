@@ -505,6 +505,33 @@ chosen only when nothing else exists, and then labelled.
 ledger counts runs per gated item, and `gated_days` is the largest - two
 different daily crafts can happen on the same day.
 
+**Areas, not just rows (owner review, 2026-09-11).** Every holdings and
+account snapshot carries one `{"kind": "area", "area": ..., "observed":
+bool}` row per area (material storage, bank, shared slots, characters as a
+group, each character's bags; characters, recipes, wallet, dailycrafting).
+`AccountState` keeps three states per area - observed, not observed since T
+(found by looking back through older snapshots), never looked - and the
+graph words itself accordingly: a missing wallet is "cannot say", missing
+recipes never block a step, a missing holdings area is named while the
+observed areas still answer. Nothing pretends an unread area is empty.
+
+**Two prices for owned materials.** Every owned unit set against a need is
+also valued through `value()` (buy-order walk, after fees) as
+`Step.opportunity`; `CostResult.economic` is gold plus opportunity and the
+route ranking uses it, so using up materials you could have sold is never
+free, and craft-versus-buy stays consistent with the value model.
+
+**Daily gates by table.** `/v2/dailycrafting` ids are matched to item ids
+through the fixed `DAILY_CRAFT_ITEMS` table (`lump_of_mithrilium` -> 46742,
+one L versus two, and same-named container items excluded); ids the table
+does not know are surfaced by `compass account`, never guessed. Days are per
+account per day: for each gated item, crafts needed plus one if today's is
+already done (only when the dailies area was observed), and the plan's
+count is the largest, named by its item.
+
+**Crafter choice** is active discipline at the rating first, then inactive
+with a swap note, then the closest character and how far short.
+
 Not here: material *reservations* across saved projects (step 7), and the
 `last_modified` gating of detailed character fetches (the bulk summary is a
 single request for 27 characters, so it is not worth it yet).

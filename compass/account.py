@@ -5,13 +5,20 @@ the wallet, and which daily-limited crafts are already done today.  Fetched
 by the recorder alongside holdings (the characters request is shared), and
 snapshotted like everything else so "as of when?" is always answerable.
 
+Missing never means zero here either.  Every area carries one of three
+states, and the graph words its answers accordingly:
+
+* **observed** - the latest snapshot read it;
+* **not observed since T** - the latest snapshot could not read it, and T is
+  the last snapshot that did ("wallet not recorded since 09:51, cannot say");
+* **never looked** - no snapshot has ever read it.
+
 The graph reads the *latest* snapshot; it never calls the API itself.
 """
 
 from __future__ import annotations
 
 import datetime as _dt
-import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Mapping
@@ -21,10 +28,27 @@ from gw2api.errors import GW2Error
 from gw2api.ratelimit import Priority
 
 from .archive import iter_snapshot
+from .holdings import area_row
 from .manifest import parse_time
 
 #: Feature names (gw2api.permissions) the account snapshot needs beyond holdings.
 ACCOUNT_FEATURES: tuple[str, ...] = ("account_recipes", "wallet", "daily_crafting")
+
+#: /v2/dailycrafting ids -> the item they limit.  A fixed table, because the
+#: ids are not derivable from names: the API says ``lump_of_mithrilium`` (one
+#: L) for "Lump of Mithrillium" (two), and several names also belong to
+#: unrelated container items.
+DAILY_CRAFT_ITEMS: dict[str, int] = {
+    "charged_quartz_crystal": 43772,
+    "glob_of_elder_spirit_residue": 46744,
+    "lump_of_mithrilium": 46742,
+    "spool_of_silk_weaving_thread": 46740,
+    "spool_of_thick_elonian_cord": 46745,
+}
+DAILY_ITEM_SLUGS: dict[int, str] = {item_id: slug for slug, item_id in DAILY_CRAFT_ITEMS.items()}
+
+#: How many older snapshots to look back through for "not recorded since".
+LOOKBACK_SNAPSHOTS = 60
 
 
 def fetch_characters(client: GW2Client, *, priority: Priority = Priority.ACCOUNT_SYNC) -> BulkResult:
@@ -35,12 +59,14 @@ def fetch_characters(client: GW2Client, *, priority: Priority = Priority.ACCOUNT
 
 def fetch_account_rows(client: GW2Client, *, characters: BulkResult | None = None,
                        priority: Priority = Priority.ACCOUNT_SYNC) -> tuple[list[dict[str, Any]], list[str]]:
-    """``(rows, problems)`` for the account snapshot.  Each area on its own."""
+    """``(rows, problems)`` for the account snapshot.  Each area on its own,
+    each recorded as observed or not."""
     rows: list[dict[str, Any]] = []
     problems: list[str] = []
 
     try:
         result = characters if characters is not None else fetch_characters(client, priority=priority)
+        rows.append(area_row("characters", True))
         for record in result.records:
             rows.append({
                 "kind": "character",
@@ -57,27 +83,26 @@ def fetch_account_rows(client: GW2Client, *, characters: BulkResult | None = Non
             })
         for name in result.missing_ids:
             problems.append(f"character {name}: did not come back")
+            rows.append(area_row(f"character:{name}", False, "did not come back"))
         for exc in result.errors:
             problems.append(f"characters: {exc}")
     except GW2Error as exc:
         problems.append(f"characters: {exc}")
+        rows.append(area_row("characters", False, str(exc)))
 
-    def area(name: str, endpoint: str, kind: str) -> None:
+    def area(name: str, endpoint: str, area_name: str, row_kind: str) -> None:
         try:
             record = client.get_one(endpoint, priority=priority, use_cache=False)
-            rows.append({"kind": kind, "value": record.get("value")})
+            rows.append({"kind": row_kind, "value": record.get("value")})
+            rows.append(area_row(area_name, True))
         except GW2Error as exc:
             problems.append(f"{name}: {exc}")
+            rows.append(area_row(area_name, False, str(exc)))
 
-    area("unlocked recipes", "account/recipes", "recipes")
-    area("wallet", "account/wallet", "wallet")
-    area("daily crafting done today", "account/dailycrafting", "dailycrafting_done")
+    area("unlocked recipes", "account/recipes", "recipes", "recipes")
+    area("wallet", "account/wallet", "wallet", "wallet")
+    area("daily crafting done today", "account/dailycrafting", "dailycrafting", "dailycrafting_done")
     return rows, problems
-
-
-def slug(name: str) -> str:
-    """``Charged Quartz Crystal`` -> ``charged_quartz_crystal`` (the /v2/dailycrafting id form)."""
-    return re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
 
 
 @dataclass(frozen=True)
@@ -99,7 +124,24 @@ class Holding:
 
     def describe(self) -> str:
         parts = ", ".join(f"{loc} {n:,}" for loc, n in sorted(self.by_location.items(), key=lambda kv: -kv[1]))
-        return f"{self.total:,} ({parts})" if len(self.by_location) > 1 else f"{self.total:,} ({parts})"
+        return f"{self.total:,} ({parts})"
+
+
+@dataclass
+class AreaStatus:
+    """One area's observation state in the latest snapshot."""
+
+    area: str
+    observed: bool
+    at: str | None = None              # the latest snapshot's time
+    last_observed: str | None = None   # the last snapshot that did read it
+    error: str | None = None
+
+    @property
+    def state(self) -> str:
+        if self.observed:
+            return "observed"
+        return "not observed since" if self.last_observed else "never looked"
 
 
 @dataclass
@@ -111,27 +153,78 @@ class AccountState:
     known_recipes: set[int] = field(default_factory=set)
     wallet: dict[int, int] = field(default_factory=dict)
     daily_done: set[str] = field(default_factory=set)
+    daily_unmapped: list[str] = field(default_factory=list)
+    areas: dict[str, AreaStatus] = field(default_factory=dict)
     holdings_at: str | None = None
     account_at: str | None = None
     problems: list[str] = field(default_factory=list)
 
     @property
     def loaded(self) -> bool:
-        return bool(self.characters) or bool(self.holdings)
+        return bool(self.areas)
+
+    # -- area states ----------------------------------------------------------
+
+    def area_observed(self, area: str) -> bool:
+        status = self.areas.get(area)
+        return bool(status and status.observed)
+
+    def area_since(self, area: str) -> str | None:
+        status = self.areas.get(area)
+        return status.last_observed if status else None
+
+    def not_recorded(self, area: str, label: str | None = None) -> str:
+        """``"wallet not recorded since 09:51"`` / ``"wallet never recorded"``."""
+        label = label or area
+        status = self.areas.get(area)
+        if status is None or (not status.observed and not status.last_observed):
+            return f"{label} never recorded"
+        return f"{label} not recorded since {_when(status.last_observed)}"
+
+    def missing_holdings_areas(self) -> list[str]:
+        """Human phrases for every holdings area the latest snapshot did not read."""
+        out = []
+        characters_missing = "characters" in self.areas and not self.areas["characters"].observed
+        for area, status in sorted(self.areas.items()):
+            if status.observed:
+                continue
+            if area in ("materials", "bank", "shared"):
+                out.append(self.not_recorded(area, {"materials": "material storage", "bank": "bank",
+                                                    "shared": "shared slots"}[area]))
+            elif area == "characters":
+                out.append(self.not_recorded(area, "character bags"))
+            elif area.startswith("character:") and not characters_missing:
+                out.append(self.not_recorded(area, f"bags of {area.split(':', 1)[1]}"))
+        return out
+
+    # -- holdings -------------------------------------------------------------
 
     def owned(self, item_id: int) -> int:
         holding = self.holdings.get(int(item_id))
         return holding.total if holding else 0
 
-    def crafters(self, disciplines: Iterable[str], min_rating: int) -> list[tuple[Character, str, int]]:
-        """Characters able to craft at ``min_rating`` in any of ``disciplines``, best first."""
+    def holdings_note(self, item_id: int) -> str:
+        """``you have 96 (materials 90, bank 6); character bags not recorded since 09:51``."""
+        holding = self.holdings.get(int(item_id))
+        missing = self.missing_holdings_areas()
+        if not any(a in self.areas for a in ("materials", "bank", "shared", "characters")):
+            return "holdings never recorded"
+        text = f"you have {holding.describe()}" if holding and holding.total else "you have none on record"
+        if missing:
+            text += "; " + "; ".join(missing)
+        return text
+
+    # -- characters -----------------------------------------------------------
+
+    def crafters(self, disciplines: Iterable[str], min_rating: int) -> list[tuple[Character, str, int, bool]]:
+        """Characters able to craft at ``min_rating``: active first, then by rating."""
         found = []
         for character in self.characters:
             for discipline in disciplines:
                 rating = character.rating(discipline)
                 if rating >= min_rating and rating > 0:
-                    found.append((character, discipline, rating))
-        found.sort(key=lambda t: (-t[2], t[0].name))
+                    found.append((character, discipline, rating, discipline in character.active))
+        found.sort(key=lambda t: (not t[3], -t[2], t[0].name))
         return found
 
     def closest_crafter(self, disciplines: Iterable[str]) -> tuple[Character, str, int] | None:
@@ -143,62 +236,114 @@ class AccountState:
                     best = (character, discipline, rating)
         return best
 
+    # -- dailies --------------------------------------------------------------
+
+    def daily_done_for(self, item_id: int) -> bool | None:
+        """True/False when today's status is known; None when it was not recorded."""
+        if not self.area_observed("dailycrafting"):
+            return None
+        slug = DAILY_ITEM_SLUGS.get(int(item_id))
+        return bool(slug and slug in self.daily_done)
+
     def ages(self, now: _dt.datetime) -> dict[str, float | None]:
         def age(stamp: str | None) -> float | None:
             parsed = parse_time(stamp)
             return (now - parsed).total_seconds() / 60.0 if parsed else None
         return {"holdings_minutes": age(self.holdings_at), "account_minutes": age(self.account_at)}
 
+    # -- loading --------------------------------------------------------------
+
     @classmethod
     def load(cls, archive_dir: str | Path) -> "AccountState":
         root = Path(archive_dir) / "market"
         state = cls()
-        latest = _latest_complete(root / "holdings")
-        if latest is not None:
-            header, rows, trailer = iter_snapshot(latest)
-            for row in rows:
-                try:
-                    item_id, count = int(row["item_id"]), int(row.get("count") or 0)
-                except (KeyError, TypeError, ValueError):
-                    continue
-                location = str(row.get("location") or "?")
-                if location == "character" and row.get("character"):
-                    location = str(row["character"])
-                holding = state.holdings.setdefault(item_id, Holding())
-                holding.total += count
-                holding.by_location[location] = holding.by_location.get(location, 0) + count
-            state.holdings_at = header.get("started_at")
-            state.problems.extend(str(p) for p in trailer.get("problems", []) or [])
-        latest = _latest_complete(root / "account")
-        if latest is not None:
-            header, rows, trailer = iter_snapshot(latest)
-            for row in rows:
-                kind = row.get("kind")
-                if kind == "character":
-                    crafting = {str(c.get("discipline")): int(c.get("rating") or 0)
-                                for c in row.get("crafting") or () if c.get("discipline")}
-                    active = frozenset(str(c.get("discipline")) for c in row.get("crafting") or () if c.get("active"))
-                    state.characters.append(Character(
-                        name=str(row.get("name")), level=int(row.get("level") or 0),
-                        profession=str(row.get("profession") or "?"), crafting=crafting, active=active))
-                elif kind == "recipes":
-                    state.known_recipes = {int(i) for i in (row.get("value") or ()) if str(i).isdigit()}
-                elif kind == "wallet":
-                    state.wallet = {int(c["id"]): int(c.get("value") or 0) for c in (row.get("value") or ())
-                                    if isinstance(c, Mapping) and "id" in c}
-                elif kind == "dailycrafting_done":
-                    state.daily_done = {str(s) for s in (row.get("value") or ())}
-            state.account_at = header.get("started_at")
-            state.problems.extend(str(p) for p in trailer.get("problems", []) or [])
+        state._load_holdings(root / "holdings")
+        state._load_account(root / "account")
         return state
 
+    def _load_holdings(self, kind_dir: Path) -> None:
+        files = _complete_files(kind_dir)
+        if not files:
+            return
+        latest = files[-1]
+        header, rows, trailer = iter_snapshot(latest)
+        for row in rows:
+            if row.get("kind") == "area":
+                self.areas[str(row["area"])] = AreaStatus(str(row["area"]), bool(row.get("observed")),
+                                                          at=header.get("started_at"), error=row.get("error"))
+                continue
+            try:
+                item_id, count = int(row["item_id"]), int(row.get("count") or 0)
+            except (KeyError, TypeError, ValueError):
+                continue
+            location = str(row.get("location") or "?")
+            if location == "character" and row.get("character"):
+                location = str(row["character"])
+            holding = self.holdings.setdefault(item_id, Holding())
+            holding.total += count
+            holding.by_location[location] = holding.by_location.get(location, 0) + count
+        self.holdings_at = header.get("started_at")
+        self.problems.extend(str(p) for p in trailer.get("problems", []) or [])
+        self._fill_last_observed(files[:-1])
 
-def _latest_complete(kind_dir: Path) -> Path | None:
+    def _load_account(self, kind_dir: Path) -> None:
+        files = _complete_files(kind_dir)
+        if not files:
+            return
+        latest = files[-1]
+        header, rows, trailer = iter_snapshot(latest)
+        for row in rows:
+            kind = row.get("kind")
+            if kind == "area":
+                area = str(row["area"])
+                status = AreaStatus(area, bool(row.get("observed")), at=header.get("started_at"), error=row.get("error"))
+                if area == "characters" and area in self.areas and self.areas[area].observed and not status.observed:
+                    continue  # the holdings half of the same cycle saw them; keep that
+                self.areas[area] = status
+            elif kind == "character":
+                crafting = {str(c.get("discipline")): int(c.get("rating") or 0)
+                            for c in row.get("crafting") or () if c.get("discipline")}
+                active = frozenset(str(c.get("discipline")) for c in row.get("crafting") or () if c.get("active"))
+                self.characters.append(Character(
+                    name=str(row.get("name")), level=int(row.get("level") or 0),
+                    profession=str(row.get("profession") or "?"), crafting=crafting, active=active))
+            elif kind == "recipes":
+                self.known_recipes = {int(i) for i in (row.get("value") or ()) if str(i).isdigit()}
+            elif kind == "wallet":
+                self.wallet = {int(c["id"]): int(c.get("value") or 0) for c in (row.get("value") or ())
+                               if isinstance(c, Mapping) and "id" in c}
+            elif kind == "dailycrafting_done":
+                self.daily_done = {str(s) for s in (row.get("value") or ())}
+                self.daily_unmapped = sorted(s for s in self.daily_done if s not in DAILY_CRAFT_ITEMS)
+        self.account_at = header.get("started_at")
+        self.problems.extend(str(p) for p in trailer.get("problems", []) or [])
+        self._fill_last_observed(files[:-1])
+
+    def _fill_last_observed(self, older: list[Path]) -> None:
+        """For every area the latest snapshot missed, find the last one that had it."""
+        wanted = {a for a, s in self.areas.items() if not s.observed and s.last_observed is None}
+        for path in reversed(older[-LOOKBACK_SNAPSHOTS:]):
+            if not wanted:
+                break
+            header, rows, _ = iter_snapshot(path)
+            seen = {str(r["area"]) for r in rows if r.get("kind") == "area" and r.get("observed")}
+            for area in list(wanted):
+                if area in seen:
+                    self.areas[area].last_observed = header.get("started_at")
+                    wanted.discard(area)
+
+
+def _complete_files(kind_dir: Path) -> list[Path]:
     if not kind_dir.is_dir():
-        return None
-    candidates = sorted(p for p in kind_dir.rglob("*.jsonl*") if p.is_file() and not p.name.endswith(".part")
-                        and not p.name.endswith(".tmp"))
-    return candidates[-1] if candidates else None
+        return []
+    return sorted(p for p in kind_dir.rglob("*.jsonl*") if p.is_file() and not p.name.endswith(".part")
+                  and not p.name.endswith(".tmp"))
 
 
-__all__ = ["AccountState", "Character", "Holding", "fetch_characters", "fetch_account_rows", "slug", "ACCOUNT_FEATURES"]
+def _when(stamp: str | None) -> str:
+    parsed = parse_time(stamp)
+    return parsed.astimezone().strftime("%H:%M") if parsed else "?"
+
+
+__all__ = ["AccountState", "AreaStatus", "Character", "Holding", "fetch_characters", "fetch_account_rows",
+           "DAILY_CRAFT_ITEMS", "DAILY_ITEM_SLUGS", "ACCOUNT_FEATURES"]

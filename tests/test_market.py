@@ -155,10 +155,13 @@ class HoldingsAndWatchlistTests(MarketBase):
     def test_holdings_are_read_from_every_area_and_zero_counts_dropped(self) -> None:
         rows, problems = fetch_holdings(self.client)
         self.assertEqual([], problems)
-        locations = sorted((r["item_id"], r["location"]) for r in rows)
+        areas = {r["area"]: r["observed"] for r in rows if r.get("kind") == "area"}
+        self.assertEqual({"materials": True, "bank": True, "shared": True, "characters": True,
+                          "character:Bearington": True}, areas)
+        locations = sorted((r["item_id"], r["location"]) for r in rows if "item_id" in r)
         self.assertEqual([(2, "bank"), (5, "shared"), (9, "character"), (19721, "character"), (19721, "materials")], locations)
         self.assertEqual({2, 5, 9, 19721}, item_ids(rows))
-        self.assertEqual("Bearington", next(r for r in rows if r["location"] == "character")["character"])
+        self.assertEqual("Bearington", next(r for r in rows if r.get("location") == "character")["character"])
 
     def test_one_area_failing_does_not_lose_the_others(self) -> None:
         self.transport.handle("/v2/account/bank", lambda c: Stub(status=500))
@@ -167,6 +170,9 @@ class HoldingsAndWatchlistTests(MarketBase):
         self.assertEqual(1, len(problems))
         self.assertIn("bank", problems[0])
         self.assertIn(19721, item_ids(rows))
+        bank = next(r for r in rows if r.get("kind") == "area" and r["area"] == "bank")
+        self.assertFalse(bank["observed"], "the failed area is recorded as not observed - never as empty")
+        self.assertIn("500", bank["error"])
 
     def test_the_fast_lane_is_manual_plus_holdings_restricted_to_tradable(self) -> None:
         self.watchlist.add(3, name="Three")
@@ -174,7 +180,8 @@ class HoldingsAndWatchlistTests(MarketBase):
         recorder = self.recorder()
         run = recorder.run_job(recorder.jobs["holdings"])
         self.assertTrue(run.ok, run.error)
-        self.assertEqual(5 + 4, run.records, "5 holding rows plus character, recipes, wallet and dailies rows")
+        self.assertEqual(5 + 5 + 8, run.records,
+                         "5 holding rows + 5 area rows; character, recipes, wallet, dailies + 4 area rows")
         self.assertEqual([], run.problems)
         self.assertEqual([2, 3, 5, 9], recorder.watch_ids(), "19721 and 99999 are not in the tradable index")
         # The same cycle wrote the account snapshot the graph reads.

@@ -465,7 +465,8 @@ def _print_steps(steps, indent: int = 0) -> None:  # type: ignore[no-untyped-def
         if step.blocked:
             flag += "  [BLOCKED]"
         have = f" (have {step.have:,})" if step.have else ""
-        print(f"{pad}{step.kind:12} {step.quantity:>9,}  {step.name:<34} {total:>16}{each}{have}{flag}")
+        opp = f" +{format_gold(step.opportunity)} of yours" if step.opportunity else ""
+        print(f"{pad}{step.kind:12} {step.quantity:>9,}  {step.name:<34} {total:>16}{each}{have}{opp}{flag}")
         if step.note:
             print(f"{pad}{'':12} {'':>9}  {step.note}")
         if step.blocked:
@@ -519,16 +520,37 @@ def cmd_cost(args: argparse.Namespace) -> int:
               "owned": "You already have it"}
     mark = OK if result.confidence == "confirmed" and not result.blocked else INFO
     shortfall = result.quantity - result.have
-    print(f"{mark} Cheapest known: {labels.get(result.method, result.method)} for {format_gold(result.total)}"
-          + (f"  ({format_gold(result.per_unit)} each)" if result.per_unit is not None and shortfall > 1 else "")
-          + (f"  [{result.confidence}]" if result.confidence != "confirmed" else "")
-          + ("  [BLOCKED]" if result.blocked else ""))
-    if result.have and shortfall:
-        print(f"       you already have {result.have:,} of the {result.quantity:,}; the cost is for the other {shortfall:,}")
+    headline = f"{mark} Cheapest known: {labels.get(result.method, result.method)} - {format_gold(result.total)} in gold"
+    if result.method == "owned":
+        headline = f"{mark} Cheapest known: {labels['owned']}"
+    elif result.opportunity:
+        headline += f"; uses up materials worth about {format_gold(result.opportunity)} if sold"
+        headline += f"  (true cost about {format_gold(result.economic)})"
+    elif result.opportunity_unknown:
+        headline += "; uses up materials whose sale value is unknown"
+    if result.per_unit is not None and shortfall > 1 and result.total:
+        headline += f"  ({format_gold(result.per_unit)} each in gold)"
+    if result.confidence != "confirmed":
+        headline += f"  [{result.confidence}]"
+    if result.blocked:
+        headline += "  [BLOCKED]"
+    print(headline)
+    if result.have:
+        owned = f"you already have {result.have:,} of the {result.quantity:,}"
+        if result.owned_unsellable:
+            owned += " (they cannot be sold, so keeping them gives nothing up)"
+        elif result.owned_opportunity:
+            owned += f" (worth about {format_gold(result.owned_opportunity)} if sold instead)"
+        if shortfall:
+            owned += f"; the figures above are for obtaining the other {shortfall:,}"
+        print(f"       {owned}")
+    buy_alt = next((a for a in result.alternatives if a.kind == "tp_buy" and a.total is not None), None)
+    if buy_alt is not None and result.method != "tp_buy":
+        print(f"       buying it outright instead would cost {format_gold(buy_alt.total)}")
     if result.craft_time_ms:
         print(f"       active crafting time about {result.craft_time_ms / 60000:.1f} minutes")
     if result.gated_days:
-        print(f"       daily-limited crafts along the way: at least {result.gated_days} day(s)")
+        print(f"       daily-limited crafts along the way: at least {result.gated_days} day(s), set by {result.gated_by}")
     if result.blocked:
         print(f"       blocked: {result.blocked}")
     print()
@@ -559,9 +581,21 @@ def cmd_account(args: argparse.Namespace) -> int:
         return 0
     print(f"  holdings as of         {_when(state.holdings_at)}   ({len(state.holdings):,} distinct items)")
     print(f"  characters as of       {_when(state.account_at)}   ({len(state.characters)} characters)")
-    print(f"  recipes unlocked       {len(state.known_recipes):,}")
-    if state.daily_done:
-        print(f"  dailies done today     {', '.join(sorted(state.daily_done))}")
+    print(f"  recipes unlocked       {len(state.known_recipes):,}" if state.area_observed("recipes")
+          else f"  recipes unlocked       {state.not_recorded('recipes')}")
+    if state.area_observed("dailycrafting"):
+        print(f"  dailies done today     {', '.join(sorted(state.daily_done)) or 'none'}")
+    else:
+        print(f"  dailies done today     {state.not_recorded('dailycrafting')}")
+    if state.daily_unmapped:
+        print(f"{INFO} daily craft ids the fixed table does not know: {', '.join(state.daily_unmapped)} - tell the developer")
+    missing = [s for s in state.areas.values() if not s.observed]
+    if missing:
+        print()
+        print("Areas not observed in the latest snapshot (missing never means zero)")
+        for status in sorted(missing, key=lambda s: s.area):
+            since = f"last seen {_when(status.last_observed)}" if status.last_observed else "never seen"
+            print(f"  {status.area:<28} {since}   {status.error or ''}")
     print()
     print("Crafting")
     for character in sorted(state.characters, key=lambda c: c.name):

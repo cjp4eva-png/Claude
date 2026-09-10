@@ -177,6 +177,9 @@ class Step:
     blocked: str | None = None
     #: Who can do it, e.g. "Babyrasta (Armorsmith 500)".
     crafter: str | None = None
+    #: What the owned materials this step uses up would fetch if sold instead
+    #: (the value model, after fees).  None when that cannot be known.
+    opportunity: int | None = None
 
     @property
     def shortfall(self) -> int:
