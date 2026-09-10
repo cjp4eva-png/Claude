@@ -32,9 +32,12 @@ class CliTests(unittest.TestCase):
             "logging": {"directory": str(self.root / "logs"), "console": False},
             "reference": {"directory": str(self.root / "reference"),
                           "local_files_directory": str(self.nas),
-                          # The API datasets need a network; the CLI tests cover the
-                          # file-backed ones and leave the API loader to its own tests.
-                          "arenanet_sources": []},
+                          # The API datasets and most web sources need a network; the
+                          # CLI tests cover the file-backed path and leave the rest to
+                          # their own tests with fake transports.
+                          "arenanet_sources": [],
+                          "web_sources": ["estreya", "wardrobe"],
+                          "urls": {"estreya": "", "wardrobe": ""}},
         }), encoding="utf-8")
         self.patches = [mock.patch.object(cls, "floors", {}) for cls in
                         (MysticCraftingSource, EstreyaEventsSource, WardrobeAnalyserSource)]

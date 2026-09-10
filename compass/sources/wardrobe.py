@@ -1,6 +1,10 @@
 """The Wardrobe Unlock Analyser dataset: every cosmetic unlock, its acquisition
 sources, per-vendor costs, and - the field that matters most - the ``gwu``
 tag marking what a Guaranteed Wardrobe Unlock can hand out (spec §3.4).
+
+Downloaded monthly from immortius.xyz; the copy on the NAS is the first-load
+fallback.  The file carries no version of its own, so the server's
+Last-Modified date stands in for one.
 """
 
 from __future__ import annotations
@@ -10,7 +14,7 @@ from pathlib import Path
 from typing import Any, Iterator, Mapping
 
 from ..pipeline import Validation
-from .localfile import LocalFileSource
+from .web import HttpFileSource
 
 
 def walk_records(data: Mapping[str, Any]) -> Iterator[Mapping[str, Any]]:
@@ -30,14 +34,20 @@ def walk_records(data: Mapping[str, Any]) -> Iterator[Mapping[str, Any]]:
             yield from walk(top)
 
 
-class WardrobeAnalyserSource(LocalFileSource):
+class WardrobeAnalyserSource(HttpFileSource):
     name = "wardrobe"
     confidence = "curated"
     description = "unlock pools, cosmetic acquisition sources, vendor costs (Wardrobe Unlock Analyser)"
     live_filename = "wardrobe-unlock-analyser-content.json"
+    default_url = "https://immortius.xyz/wardrobe-unlock-analyser/data/content.json"
     patterns = ("wardrobe-unlock-analyser-content.json", "wardrobe-unlock-analyser*.json", "content.json")
+    default_cadence_days = 30
+    default_auto_adopt = True
 
     floors: dict[str, int] = {"records": 6000, "gwu": 3000, "categories": 8, "vendors": 300}
+
+    def version_of(self, path: Path) -> str | None:
+        return None      # nothing inside the file; the HTTP Last-Modified or file date is used
 
     def validate(self, path: Path) -> Validation:
         result = Validation()

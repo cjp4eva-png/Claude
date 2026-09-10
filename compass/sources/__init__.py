@@ -1,9 +1,15 @@
 """Every reference source the data layer knows how to load.
 
-``all_sources`` is the registry the command line and the store use.  The
-hand-obtained sources must agree with ``gw2api.settings.KNOWN_REFERENCE_SOURCES``
-and the ArenaNet ones with ``ARENANET_REFERENCE_SOURCES`` - tests check both -
-so a source cannot exist without its settings being documented.
+``all_sources`` is the registry the command line and the store use.  Three
+groups:
+
+* ``curated`` - hand-obtained files copied from the NAS (Mystic Crafting)
+* ``web``     - downloaded from websites and the wiki
+* ``api``     - the ArenaNet datasets, when a client is available
+
+The curated and web names must agree with ``gw2api.settings.KNOWN_REFERENCE_SOURCES``
+and the api names with ``ARENANET_REFERENCE_SOURCES`` - tests check both - so
+a source cannot exist without its settings being documented.
 """
 
 from __future__ import annotations
@@ -12,35 +18,58 @@ from typing import Sequence
 
 from gw2api.settings import Settings
 
+from ..http import HttpClient
 from ..pipeline import ReferenceSource
 from .arenanet import ENDPOINTS, ArenaNetSource, ClientProvider, arenanet_sources
+from .blacklion import DisclosureOfOddsSource
 from .estreya import EstreyaEventsSource
+from .gw2efficiency import CommerceBlacklistSource
 from .mysticcrafting import MysticCraftingSource
 from .wardrobe import WardrobeAnalyserSource
+from .wiki import DropRatesSource, GemStoreSource, SalvageRatesSource
+
+WEB_SOURCE_CLASSES = (
+    EstreyaEventsSource, WardrobeAnalyserSource, DropRatesSource, SalvageRatesSource,
+    DisclosureOfOddsSource, GemStoreSource, CommerceBlacklistSource,
+)
 
 
 def curated_sources() -> list[ReferenceSource]:
-    return [MysticCraftingSource(), EstreyaEventsSource(), WardrobeAnalyserSource()]
+    return [MysticCraftingSource()]
+
+
+def web_sources(enabled: Sequence[str] | None = None, http: HttpClient | None = None) -> list[ReferenceSource]:
+    wanted = None if enabled is None else set(enabled)
+    return [cls(http) for cls in WEB_SOURCE_CLASSES if wanted is None or cls.name in wanted]
 
 
 def all_sources(
     settings: Settings | None = None,
     client_provider: ClientProvider | None = None,
+    http: HttpClient | None = None,
     *,
     arenanet: Sequence[str] | None = None,
+    web: Sequence[str] | None = None,
 ) -> list[ReferenceSource]:
-    """Curated sources, plus the enabled ArenaNet datasets when a client is available."""
+    """Curated + enabled web sources + enabled ArenaNet datasets (the latter only with a client)."""
     sources: list[ReferenceSource] = curated_sources()
+    if web is None:
+        web = list(settings.reference.web_sources) if settings is not None else None
+    sources.extend(web_sources(web, http))
     if client_provider is not None:
-        enabled = list(arenanet) if arenanet is not None else (
-            list(settings.reference.arenanet_sources) if settings is not None else [s.name for s in ENDPOINTS]
-        )
-        sources.extend(arenanet_sources(enabled, client_provider))
+        if arenanet is None:
+            arenanet = list(settings.reference.arenanet_sources) if settings is not None else [s.name for s in ENDPOINTS]
+        sources.extend(arenanet_sources(arenanet, client_provider))
     return sources
 
 
 def source_names() -> tuple[str, ...]:
-    return tuple(s.name for s in curated_sources())
+    """Curated and web names - the ones the per-source settings maps accept."""
+    return tuple(s.name for s in curated_sources()) + tuple(cls.name for cls in WEB_SOURCE_CLASSES)
+
+
+def web_source_names() -> tuple[str, ...]:
+    return tuple(cls.name for cls in WEB_SOURCE_CLASSES)
 
 
 def arenanet_source_names() -> tuple[str, ...]:
@@ -48,6 +77,9 @@ def arenanet_source_names() -> tuple[str, ...]:
 
 
 __all__ = [
-    "all_sources", "curated_sources", "source_names", "arenanet_source_names",
+    "all_sources", "curated_sources", "web_sources", "source_names", "web_source_names",
+    "arenanet_source_names", "WEB_SOURCE_CLASSES",
     "MysticCraftingSource", "EstreyaEventsSource", "WardrobeAnalyserSource", "ArenaNetSource",
+    "DropRatesSource", "SalvageRatesSource", "GemStoreSource", "DisclosureOfOddsSource",
+    "CommerceBlacklistSource",
 ]

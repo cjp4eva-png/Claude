@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import hashlib
+import json
 import os
 import shutil
 from abc import ABC, abstractmethod
@@ -36,9 +37,11 @@ from .manifest import MANIFEST_FILENAME, Manifest, SourceEntry, parse_time
 
 STAGING_DIRNAME = "staging"
 PENDING_SUFFIX = ".pending"
+HISTORY_DIRNAME = "history"
+CHANGES_FILENAME = "changes.jsonl"
 #: Names a refresh command accepts in place of a source: every source, the
-#: hand-obtained files, or the ArenaNet datasets.
-GROUPS: tuple[str, ...] = ("all", "curated", "api")
+#: hand-obtained files, the website downloads, or the ArenaNet datasets.
+GROUPS: tuple[str, ...] = ("all", "curated", "web", "api")
 
 
 class RefreshError(GW2Error):
@@ -89,6 +92,12 @@ class ReferenceSource(ABC):
     #: Used when the settings file has no entry for this source.
     default_cadence_days: float = 0
     default_auto_adopt: bool = False
+    #: Keep every adopted version under ``history/`` and append each set of
+    #: changes to ``changes.jsonl`` - for sources whose *changes* are the point.
+    keep_history: bool = False
+    #: Set by the store just before ``fetch``: whether a live copy exists.  A
+    #: source may use it to decide whether a fallback is appropriate.
+    has_live_copy: bool = False
 
     @abstractmethod
     def fetch(self, staging: Path, settings: Settings) -> Fetched:
@@ -285,6 +294,7 @@ class ReferenceStore:
         staging = self.staging_dir(name)
         staging.mkdir(parents=True, exist_ok=True)
         self.log.info("refresh start %s", fields(source=name, reason="forced" if force and not due else why))
+        source.has_live_copy = entry.has_copy
         try:
             fetched = source.fetch(staging, self.settings)
         except Exception as exc:  # noqa: BLE001 - every failure is a recorded outcome
@@ -375,6 +385,8 @@ class ReferenceStore:
 
         try:
             live.parent.mkdir(parents=True, exist_ok=True)
+            if source.keep_history and entry.has_copy and live.is_file():
+                self._archive(source, entry, live)
             os.replace(fetched.path, live)
         except OSError as exc:
             return self._failure(
@@ -383,6 +395,8 @@ class ReferenceStore:
                 now, started,
             )
         previous = dict(entry.record_counts)
+        if source.keep_history and entry.has_copy:
+            self._record_changes(source, now, version, changes)
         self._apply(entry, live, content_hash, size, version, validation.counts, fetched.origin, now,
                     game_build=fetched.game_build, schema_version=fetched.schema_version)
         if entry.pending:
@@ -415,7 +429,11 @@ class ReferenceStore:
         live = self.live_path(source)
         previous = dict(entry.record_counts)
         changes = list(entry.pending.get("changes") or [])
+        if source.keep_history and live.is_file():
+            self._archive(source, entry, live)
         os.replace(pending, live)
+        if source.keep_history:
+            self._record_changes(source, now, entry.pending.get("upstream_version"), changes)
         info = entry.pending
         self._apply(entry, live, info["content_hash"], info.get("bytes"), info.get("upstream_version"),
                     dict(info.get("record_counts") or {}), info.get("origin", entry.origin), now,
@@ -520,6 +538,28 @@ class ReferenceStore:
         return RefreshOutcome(entry.name, "rejected" if rejected else "failed", message,
                               counts=dict(counts or {}), previous_counts=dict(entry.record_counts), seconds=seconds)
 
+    def _archive(self, source: ReferenceSource, entry: SourceEntry, live: Path) -> None:
+        """Copy the outgoing live file under history/, named by when it was adopted."""
+        history = self.source_dir(source.name) / HISTORY_DIRNAME
+        history.mkdir(parents=True, exist_ok=True)
+        stamp = (entry.adopted_at or entry.fetched_at or "unknown").replace(":", "").replace("+0000", "Z")[:20]
+        target = history / f"{stamp}-{live.name}"
+        if not target.exists():
+            shutil.copy2(live, target)
+
+    def _record_changes(self, source: ReferenceSource, now: _dt.datetime, version: str | None,
+                        changes: list[str]) -> None:
+        """Append one line per adoption to changes.jsonl - the change feed."""
+        path = self.source_dir(source.name) / CHANGES_FILENAME
+        with path.open("a", encoding="utf-8") as out:
+            out.write(json.dumps({"adopted_at": now.isoformat(), "version": version, "changes": changes}) + "\n")
+
+    def changes_log(self, name: str) -> list[dict[str, Any]]:
+        path = self.source_dir(name) / CHANGES_FILENAME
+        if not path.is_file():
+            return []
+        return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
     def _discard_pending(self, source: ReferenceSource, entry: SourceEntry, why: str) -> None:
         pending = self.root / entry.pending["file"] if entry.pending else None
         if pending is not None and pending.is_file():
@@ -539,4 +579,5 @@ class ReferenceStore:
 __all__ = [
     "ReferenceSource", "ReferenceStore", "RefreshOutcome", "RefreshError",
     "Fetched", "Validation", "sha256_of", "count_changes", "GROUPS",
+    "HISTORY_DIRNAME", "CHANGES_FILENAME",
 ]

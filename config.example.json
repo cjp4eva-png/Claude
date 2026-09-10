@@ -70,13 +70,42 @@
     "cadence_days": {
       "mysticcrafting": 30,
       "estreya": 7,
-      "wardrobe": 30
+      "wardrobe": 30,
+      "wiki-drop-rates": 30,
+      "wiki-salvage-rates": 30,
+      "blacklion-odds": 7,
+      "gemstore": 1,
+      "gw2efficiency-blacklist": 0
     },
     "auto_adopt": {
       "mysticcrafting": false,
       "estreya": true,
-      "wardrobe": true
+      "wardrobe": true,
+      "wiki-drop-rates": true,
+      "wiki-salvage-rates": true,
+      "blacklion-odds": false,
+      "gemstore": true,
+      "gw2efficiency-blacklist": false
     },
+    "web_sources": [
+      "estreya",
+      "wardrobe",
+      "wiki-drop-rates",
+      "wiki-salvage-rates",
+      "blacklion-odds",
+      "gemstore",
+      "gw2efficiency-blacklist"
+    ],
+    "urls": {
+      "estreya": "https://files.estreya.de/blish-hud/event-table/v1/events.json",
+      "wardrobe": "https://immortius.xyz/wardrobe-unlock-analyser/data/content.json",
+      "blacklion-odds": "https://help.guildwars2.com/hc/en-us/articles/26106005230611-Disclosure-of-Odds",
+      "gw2efficiency-blacklist": "https://registry.npmjs.org/@gw2efficiency/game-data/latest"
+    },
+    "wiki_api_url": "https://wiki.guildwars2.com/api.php",
+    "throttle_seconds": 1,
+    "http_timeout_seconds": 60,
+    "user_agent": "GW2Compass/0.1 (+https://github.com/cjp4eva-png/Claude)",
     "arenanet_sources": [
       "api-items",
       "api-recipes",

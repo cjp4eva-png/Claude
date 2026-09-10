@@ -31,6 +31,7 @@ from gw2api.settings import (
     load_settings,
 )
 
+from .http import HttpClient
 from .manifest import parse_time
 from .pipeline import ReferenceStore, RefreshOutcome
 from .sources import all_sources
@@ -57,7 +58,8 @@ def _load(args: argparse.Namespace) -> tuple[Settings, ReferenceStore]:
             client.append(GW2Client.from_settings(settings))
         return client[0]
 
-    return settings, ReferenceStore(settings, all_sources(settings, client_provider))
+    http = HttpClient.from_settings(settings)
+    return settings, ReferenceStore(settings, all_sources(settings, client_provider, http))
 
 
 def _when(stamp: str | None) -> str:
@@ -131,7 +133,7 @@ def cmd_status(args: argparse.Namespace) -> int:
         if status != "never loaded":
             cadence = (f"refresh every {row['cadence_days']:g} day(s)" if row["cadence_days"] > 0
                        else "refreshes when the game updates" if row["group"] == "api"
-                       else "refreshes only with --force")
+                       else "pinned - refreshes only with --force")
             print(f"       version {row.get('version') or '-'}  |  loaded {_when(row.get('fetched_at'))}"
                   f"  |  checked {_when(row.get('last_verified'))}"
                   f"  |  {cadence}"
@@ -254,7 +256,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("refresh", help="pull every source that is due")
     p.add_argument("sources", nargs="*",
                    help="only these sources, or a group: 'curated' (the hand-obtained files), "
-                        "'api' (the Guild Wars 2 API datasets), 'all' (default)")
+                        "'web' (websites and the wiki), 'api' (the Guild Wars 2 API datasets), "
+                        "'all' (default)")
     p.add_argument("--force", action="store_true", help="refresh even if not due")
     p.set_defaults(func=cmd_refresh)
 

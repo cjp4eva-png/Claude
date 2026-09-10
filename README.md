@@ -367,8 +367,14 @@ which line to look at and why.
 |---|---|---|
 | `directory` | `%UserProfile%/GW2Compass/reference` | Folder holding the local copy of every reference dataset (vendors, Mystic Forge recipes, unlock pools, event schedules) plus the manifest that records which version of each is loaded and when. Replaceable: if it were deleted, a refresh rebuilds it. |
 | `local_files_directory` | `N:/GW2 Compass` | Folder holding the files you obtained by hand - the Mystic Crafting database, the wardrobe unlock file and the event schedule. A refresh copies them from here. If the folder is unreachable (the NAS is off), the copies already loaded keep serving and the manifest marks them stale. |
-| `cadence_days` | `{"mysticcrafting": 30, "estreya": 7, "wardrobe": 30}` | How many days between automatic refreshes of each data source. 0 means a source is only refreshed when you run 'refresh --force'. |
-| `auto_adopt` | `{"mysticcrafting": false, "estreya": true, "wardrobe": true}` | Whether a changed dataset is put into use automatically. When false, the new copy is held aside as 'needs review' and nothing changes until you run 'adopt'. Keep it false for anything whose change would alter valuations. |
+| `cadence_days` | `{"mysticcrafting": 30, "estreya": 7, "wardrobe": 30, "wiki-drop-rates": 30, "wiki-salvage-rates": 30, "blacklion-odds": 7, "gemstore": 1, "gw2efficiency-blacklist": 0}` | How many days between automatic refreshes of each data source. 0 means a source is only refreshed when you run 'refresh --force'. |
+| `auto_adopt` | `{"mysticcrafting": false, "estreya": true, "wardrobe": true, "wiki-drop-rates": true, "wiki-salvage-rates": true, "blacklion-odds": false, "gemstore": true, "gw2efficiency-blacklist": false}` | Whether a changed dataset is put into use automatically. When false, the new copy is held aside as 'needs review' and nothing changes until you run 'adopt'. Keep it false for anything whose change would alter valuations. |
+| `web_sources` | `["estreya", "wardrobe", "wiki-drop-rates", "wiki-salvage-rates", "blacklion-odds", "gemstore", "gw2efficiency-blacklist"]` | Which datasets to download from websites and the wiki. Remove one to skip it; every name that can go here is already in this list. |
+| `urls` | `{"estreya": "https://files.estreya.de/blish-hud/event-table/v1/events.json", "wardrobe": "https://immortius.xyz/wardrobe-unlock-analyser/data/content.json", "blacklion-odds": "https://help.guildwars2.com/hc/en-us/articles/26106005230611-Disclosure-of-Odds", "gw2efficiency-blacklist": "https://registry.npmjs.org/@gw2efficiency/game-data/latest"}` | Where each downloaded dataset comes from. Change one only if the site moves. Set one to an empty string to stop downloading it; a copy in the hand-obtained files folder is then used instead, if there is one. |
+| `wiki_api_url` | `https://wiki.guildwars2.com/api.php` | The Guild Wars 2 wiki's API address, used for drop rates, salvage rates and the gem store listing. There is no reason to change this. |
+| `throttle_seconds` | `1` | The minimum gap between two requests to the same website. One second is polite for the wiki; lowering it gains nothing and risks being blocked. |
+| `http_timeout_seconds` | `60` | How long to wait for a website to answer one request before giving up on that attempt. Downloads are retried a few times before failing. |
+| `user_agent` | `GW2Compass/0.1 (+https://github.com/cjp4eva-png/Claude)` | How this program introduces itself to websites. The wiki asks for a real, identifiable name here rather than a browser's. |
 | `arenanet_sources` | `["api-items", "api-recipes", "api-skins", "api-achievements", "api-achievement-categories", "api-achievement-groups", "api-currencies", "api-continents", "api-maps", "api-professions", "api-specializations", "api-traits", "api-skills", "api-masteries", "api-itemstats", "api-materials", "api-legendaryarmory", "api-quests", "api-stories", "api-story-seasons", "api-dailycrafting", "api-mapchests", "api-worldbosses", "api-wizardsvault-listings", "api-wizardsvault-objectives"]` | Which datasets to load from the Guild Wars 2 API itself (items, recipes, skins, maps and so on). They refresh when the game build changes, not on a calendar. Remove one to skip it; every name that can go here is already in this list. |
 | `collapse_threshold` | `0.8` | A refreshed dataset whose record counts fall below this fraction of the copy already loaded is rejected as broken instead of adopted. 0.8 means a drop of more than a fifth is treated as a failure, not an update. |
 
@@ -492,17 +498,32 @@ Three rules, all enforced by the program rather than by remembering:
   database changes prices and recipes; a new version is held back until you
   look at the differences and say yes.
 
-### Where the files come from
+### Where the data comes from
 
-The three files you already have live on the NAS at `N:\GW2 Compass`:
+**From the NAS** (`N:\GW2 Compass`, changeable with `reference.local_files_directory`):
 
-| File | What it holds | Refreshed | Adopted automatically? |
+| Source | What it holds | Refreshed | Adopted automatically? |
 |---|---|---|---|
-| `mysticcrafting-data.db` | 2,212 vendors, their prices in the right currency, purchase caps, 2,117 Mystic Forge recipes | every 30 days | **No** — held for review |
-| `wardrobe-unlock-analyser-content.json` | 13,138 cosmetic unlocks with how to get them; 7,498 obtainable from a Guaranteed Wardrobe Unlock | every 30 days | yes |
-| `gw2-event-schedule-CURRENT-*.json` | 130 meta events with timings, waypoints and map-chest codes | every 7 days | yes |
+| `mysticcrafting` — `mysticcrafting-data.db` | 2,212 vendors, their prices in the right currency, purchase caps, 2,117 Mystic Forge recipes | every 30 days | **No** — held for review |
 
-Change the folder with `reference.local_files_directory` in the settings file.
+**From websites** (addresses in `reference.urls`; the wiki through its API,
+never by scraping pages):
+
+| Source | What it holds | Refreshed | Adopted automatically? |
+|---|---|---|---|
+| `estreya` | 130 meta events with timings, waypoints and map-chest codes | every 7 days | yes |
+| `wardrobe` | 13,138 cosmetic unlocks with how to get them; 7,498 obtainable from a Guaranteed Wardrobe Unlock | every 30 days | yes |
+| `wiki-drop-rates` | 1,150 community research pages on what containers and loot bags give — **estimates**, with their sample sizes | every 30 days | yes |
+| `wiki-salvage-rates` | 35 pages of salvage research — **estimates** | every 30 days | yes |
+| `blacklion-odds` | ArenaNet's official Disclosure of Odds for Black Lion Chests, dye kits and mount licences | checked weekly | **No** — a changed number is shown to you first |
+| `gemstore` | what the gem store sells right now, with prices and availability; every version is kept, so *changes* (new, returned, price drop) are recorded | daily | yes |
+| `gw2efficiency-blacklist` | items the trading post lists that cannot really be traded | **pinned** — only with `--force` | **No** |
+
+For `estreya` and `wardrobe`, the copy on the NAS is used the first time if
+the download fails, so a fresh install still works offline. After that a
+failed download keeps the copy you have and marks it stale — it never
+quietly falls back to an older file.
+
 The local copies go under `C:\Users\<you>\GW2Compass\reference\`.
 
 ### Game data from the API itself
@@ -526,11 +547,12 @@ No API key is needed for any of them.
   shows a `missing` count. If it leaves out more than 5% the file is
   rejected and the previous copy stays.
 
-Sources are named `api-items`, `api-recipes` and so on. Two shortcuts:
+Sources are named `api-items`, `api-recipes` and so on. Three shortcuts:
 
 ```
 python -m compass refresh api          only the API datasets
-python -m compass refresh curated      only the three hand-obtained files
+python -m compass refresh web          only the websites and the wiki
+python -m compass refresh curated      only the hand-obtained files
 ```
 
 To skip a dataset, remove it from `reference.arenanet_sources` in the
@@ -630,6 +652,18 @@ down for a while. Everything already loaded stays in use.
 **"chunk 12 of 371 failed … the next run resumes from there"** — the
 connection dropped part-way through a large download. Run `refresh` again;
 it continues from chunk 12.
+
+**"could not download … gave up after 5 attempts"** — a website did not
+answer. Check the internet connection, then try again later; sites go down
+for a while. The copy you have stays in use.
+
+**"the site reports it is unavailable (HTTP 503)"** — the website is
+deliberately turned off for maintenance. Nothing to do but wait.
+
+**"blacklion-odds: needs review"** — ArenaNet's odds page changed. Run
+`python -m compass review blacklion-odds` to see exactly which words changed,
+then `adopt` or `reject`. This is the one page whose silent change would
+quietly corrupt every chest valuation, so it is never adopted on its own.
 
 ---
 

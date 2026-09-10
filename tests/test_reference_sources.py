@@ -61,7 +61,7 @@ class RegistryTests(unittest.TestCase):
                 self.assertTrue(source.description)
                 self.assertTrue(source.live_filename)
                 self.assertIn(source.confidence, ("confirmed", "curated", "estimated"))
-                self.assertIn(source.group, ("curated", "api"))
+                self.assertIn(source.group, ("curated", "web", "api"))
 
 
 class LocateTests(unittest.TestCase):

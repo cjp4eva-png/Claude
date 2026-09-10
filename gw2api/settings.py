@@ -65,7 +65,19 @@ DEFAULT_LOCAL_FILES_DIR = "N:/GW2 Compass"
 #: Reference-data sources the data layer knows how to load.  The per-source
 #: maps under ``reference.*`` are validated against this list, and a test
 #: asserts that ``compass.sources`` registers exactly these names.
-KNOWN_REFERENCE_SOURCES: tuple[str, ...] = ("mysticcrafting", "estreya", "wardrobe")
+KNOWN_REFERENCE_SOURCES: tuple[str, ...] = (
+    "mysticcrafting", "estreya", "wardrobe", "wiki-drop-rates", "wiki-salvage-rates",
+    "blacklion-odds", "gemstore", "gw2efficiency-blacklist",
+)
+#: The sources above that are downloaded from websites; ``reference.web_sources``
+#: says which of them to load.  Everything else in the list is copied from the
+#: hand-obtained files folder.
+WEB_REFERENCE_SOURCES: tuple[str, ...] = (
+    "estreya", "wardrobe", "wiki-drop-rates", "wiki-salvage-rates",
+    "blacklion-odds", "gemstore", "gw2efficiency-blacklist",
+)
+DEFAULT_USER_AGENT = "GW2Compass/0.1 (+https://github.com/cjp4eva-png/Claude)"
+DEFAULT_WIKI_API_URL = "https://wiki.guildwars2.com/api.php"
 #: ArenaNet datasets the reference store can load.  Build-triggered rather than
 #: calendar-triggered, so they have no cadence entry; ``reference.arenanet_sources``
 #: says which of them to load at all.
@@ -166,6 +178,7 @@ NUMBER_LIST = "a list of whole numbers in [square brackets]"
 RESERVE_MAP = "a group of reserves, one per kind of job"
 SOURCE_NUMBER_MAP = "a group of numbers, one per data source"
 SOURCE_YESNO_MAP = "a group of true/false values, one per data source"
+SOURCE_TEXT_MAP = "a group of web addresses, one per data source"
 
 
 @dataclass(frozen=True)
@@ -328,14 +341,41 @@ OPTIONS: tuple[Option, ...] = (
            "copies them from here. If the folder is unreachable (the NAS is off), "
            "the copies already loaded keep serving and the manifest marks them stale."),
     Option("reference.cadence_days", SOURCE_NUMBER_MAP,
-           {"mysticcrafting": 30, "estreya": 7, "wardrobe": 30},
+           {"mysticcrafting": 30, "estreya": 7, "wardrobe": 30, "wiki-drop-rates": 30,
+            "wiki-salvage-rates": 30, "blacklion-odds": 7, "gemstore": 1,
+            "gw2efficiency-blacklist": 0},
            "How many days between automatic refreshes of each data source. 0 means "
            "a source is only refreshed when you run 'refresh --force'."),
     Option("reference.auto_adopt", SOURCE_YESNO_MAP,
-           {"mysticcrafting": False, "estreya": True, "wardrobe": True},
+           {"mysticcrafting": False, "estreya": True, "wardrobe": True, "wiki-drop-rates": True,
+            "wiki-salvage-rates": True, "blacklion-odds": False, "gemstore": True,
+            "gw2efficiency-blacklist": False},
            "Whether a changed dataset is put into use automatically. When false, the "
            "new copy is held aside as 'needs review' and nothing changes until you run "
            "'adopt'. Keep it false for anything whose change would alter valuations."),
+    Option("reference.web_sources", TEXT_LIST, list(WEB_REFERENCE_SOURCES),
+           "Which datasets to download from websites and the wiki. Remove one to skip "
+           "it; every name that can go here is already in this list."),
+    Option("reference.urls", SOURCE_TEXT_MAP,
+           {"estreya": "https://files.estreya.de/blish-hud/event-table/v1/events.json",
+            "wardrobe": "https://immortius.xyz/wardrobe-unlock-analyser/data/content.json",
+            "blacklion-odds": "https://help.guildwars2.com/hc/en-us/articles/26106005230611-Disclosure-of-Odds",
+            "gw2efficiency-blacklist": "https://registry.npmjs.org/@gw2efficiency/game-data/latest"},
+           "Where each downloaded dataset comes from. Change one only if the site moves. "
+           "Set one to an empty string to stop downloading it; a copy in the hand-obtained "
+           "files folder is then used instead, if there is one."),
+    Option("reference.wiki_api_url", TEXT, DEFAULT_WIKI_API_URL,
+           "The Guild Wars 2 wiki's API address, used for drop rates, salvage rates and "
+           "the gem store listing. There is no reason to change this."),
+    Option("reference.throttle_seconds", NUMBER, 1,
+           "The minimum gap between two requests to the same website. One second is "
+           "polite for the wiki; lowering it gains nothing and risks being blocked."),
+    Option("reference.http_timeout_seconds", NUMBER, 60,
+           "How long to wait for a website to answer one request before giving up on "
+           "that attempt. Downloads are retried a few times before failing."),
+    Option("reference.user_agent", TEXT, DEFAULT_USER_AGENT,
+           "How this program introduces itself to websites. The wiki asks for a real, "
+           "identifiable name here rather than a browser's."),
     Option("reference.arenanet_sources", TEXT_LIST, list(ARENANET_REFERENCE_SOURCES),
            "Which datasets to load from the Guild Wars 2 API itself (items, recipes, skins, "
            "maps and so on). They refresh when the game build changes, not on a calendar. "
@@ -462,6 +502,25 @@ def _check(option: Option, value: Any, source: str) -> Any:
         merged = dict(option.default)
         merged.update(value)
         return merged
+    if kind == SOURCE_TEXT_MAP:
+        if not isinstance(value, dict):
+            raise SettingsError(problem, remedy, path=source)
+        for name, item in value.items():
+            if name not in KNOWN_REFERENCE_SOURCES:
+                raise SettingsError(
+                    f"{source}: '{option.path}' has an entry called '{name}', which is not a "
+                    f"data source. The sources are: {', '.join(KNOWN_REFERENCE_SOURCES)}.",
+                    remedy, path=source,
+                )
+            if item is not None and not isinstance(item, str):
+                raise SettingsError(
+                    f"{source}: the value for '{name}' in '{option.path}' must be a web address "
+                    f"in quotes (or an empty string), but it is {_describe(item)}.",
+                    remedy, path=source,
+                )
+        merged = dict(option.default)
+        merged.update({k: ("" if v is None else v) for k, v in value.items()})
+        return merged
     raise AssertionError(f"unhandled option kind {kind!r}")  # pragma: no cover
 
 
@@ -524,6 +583,9 @@ def _validate(raw: Mapping[str, Any], source: str) -> dict[str, Any]:
             raise _unknown_setting(
                 name, ARENANET_REFERENCE_SOURCES, source, " in reference.arenanet_sources"
             )
+    for name in values["reference.web_sources"]:
+        if name not in WEB_REFERENCE_SOURCES:
+            raise _unknown_setting(name, WEB_REFERENCE_SOURCES, source, " in reference.web_sources")
     return values
 
 
@@ -584,6 +646,14 @@ class ReferenceSettings:
         default_factory=lambda: dict(OPTIONS_BY_PATH["reference.auto_adopt"].default)
     )
     arenanet_sources: tuple[str, ...] = ARENANET_REFERENCE_SOURCES
+    web_sources: tuple[str, ...] = WEB_REFERENCE_SOURCES
+    urls: Mapping[str, str] = field(
+        default_factory=lambda: dict(OPTIONS_BY_PATH["reference.urls"].default)
+    )
+    wiki_api_url: str = DEFAULT_WIKI_API_URL
+    throttle_seconds: float = 1.0
+    http_timeout_seconds: float = 60.0
+    user_agent: str = DEFAULT_USER_AGENT
     collapse_threshold: float = 0.8
 
 
@@ -737,6 +807,12 @@ def settings_from_values(
             cadence_days=dict(values["reference.cadence_days"]),
             auto_adopt=dict(values["reference.auto_adopt"]),
             arenanet_sources=tuple(values["reference.arenanet_sources"]),
+            web_sources=tuple(values["reference.web_sources"]),
+            urls=dict(values["reference.urls"]),
+            wiki_api_url=str(values["reference.wiki_api_url"]),
+            throttle_seconds=float(values["reference.throttle_seconds"]),
+            http_timeout_seconds=float(values["reference.http_timeout_seconds"]),
+            user_agent=str(values["reference.user_agent"]),
             collapse_threshold=float(values["reference.collapse_threshold"]),
         ),
         api_key=api_key,
@@ -864,7 +940,7 @@ def options_table() -> list[tuple[str, str, str]]:
 
 __all__ = [
     "Settings", "LoggingSettings", "StorageSettings", "SweepSettings", "ReferenceSettings",
-    "expand_path", "KNOWN_REFERENCE_SOURCES", "ARENANET_REFERENCE_SOURCES",
+    "expand_path", "KNOWN_REFERENCE_SOURCES", "ARENANET_REFERENCE_SOURCES", "WEB_REFERENCE_SOURCES",
     "DEFAULT_DATA_ROOT", "DEFAULT_REFERENCE_DIR",
     "DEFAULT_CONFIG_DIR", "DEFAULT_LOCAL_FILES_DIR",
     "SettingsError", "Option", "OPTIONS", "load_settings", "settings_from_values",

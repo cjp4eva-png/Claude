@@ -54,6 +54,8 @@ def make_settings(root: Path, **reference_overrides: Any) -> Settings:
         "reference": {
             "directory": str(root / "reference"),
             "local_files_directory": str(root / "nas"),
+            # No downloads unless a test asks for them: the NAS copy is used.
+            "urls": {"estreya": "", "wardrobe": ""},
             **reference_overrides,
         },
     }

@@ -332,3 +332,57 @@ the manifest; more than 5% missing is rejected.
 **File shape.** JSONL: a `{"_compass": {...}}` header line (endpoint, build,
 schema, request id, requested/returned, missing and invalid ids), then one
 record per line via `Record.to_dict()`. `read_rows()` skips the header.
+
+### Website sources (`compass/http.py`, `compass/sources/web.py`, `wiki.py`, `blacklion.py`, `gw2efficiency.py`)
+
+**One polite downloader.** `HttpClient`: a real User-Agent, a minimum gap
+between requests to the same host (`reference.throttle_seconds`, 1 s), and
+the document-03 retry policy reused verbatim - `classify()` and
+`BackoffPolicy` from `gw2api.retry` - so 429/5xx/timeouts back off, 400/404
+never retry, and a 503 is reported as "the site says it is unavailable"
+rather than hammered. Injectable transport and clock: the whole layer is
+tested against `gw2api.testing.FakeTransport` in virtual time.
+
+**Downloaded files** (`HttpFileSource`): one URL into staging. The URL comes
+from `reference.urls`; an empty string means "do not download" and the
+hand-obtained copy is used. The NAS copy is otherwise a *first-load-only*
+fallback - once a live copy exists, a download failure marks it stale rather
+than silently adopting whatever older file is on the NAS. The store tells the
+source whether a live copy exists (`has_live_copy`) just before `fetch`.
+
+**The wiki, through its API.** `WikiClient` does the two calls the store
+needs: `list=categorymembers` paginated with `cmcontinue`, and
+`prop=revisions` for 50 titles per request (`formatversion=2`, missing pages
+flagged). `WikiCategorySource` walks a category resumably - progress and a
+partial JSONL in staging, keyed by a fingerprint of the title list - and
+stores each page's **raw wikitext** with `source: wiki, confidence:
+estimated`. Parsing the drop-rate tables (rates *and* sample sizes) is left
+to the step that builds container edges, so the stored form is the evidence
+rather than an interpretation of it. `content_hash` is over `(title,
+revid)`: a revision id changes exactly when a page changes.
+
+**The gem store is structured on the wiki.** `Gem Store/data` is a list of
+`{{Gem store entry |item |availability |cost |section |subsection}}`
+templates, parsed with a brace-depth scanner so nested templates and
+`[[links]]` inside values survive. `GemStoreSource` stores the parsed entries
+plus the wikitext; `diff` *is* the change feed - `new`, `removed`, `price
+change`, `availability` lines - and `keep_history` archives every outgoing
+version under `history/` and appends each adoption's changes to
+`changes.jsonl`. Retention: everything, as the spec suggests.
+
+**The Disclosure of Odds is evidence, never adopted alone.** The article
+body is found by walking nested `<div>`s from `class="article-body"`, split
+into headed sections, and stored as text (plus the HTML fragment). The
+content hash covers the text only - a styling change is `unchanged`, a
+changed number is `needs_review` with a word-level `was:`/`now:` diff. The
+structured pool tables the chest EV model needs are curated from this
+snapshot in a later step.
+
+**gw2efficiency's blacklist is an npm package.** The registry's `latest`
+document gives the version and tarball; `commerce/blacklist/index.js` inside
+is parsed for `{ id, name }` pairs. Pinned: cadence 0 and `auto_adopt`
+off, so a new version is fetched only on `--force` and then reviewed.
+
+Spec §7 cases 6, 7, 8 and 11 are covered in `tests/test_reference_web.py`.
+Not built: NPC coordinates from the wiki's semantic properties (scope spec
+§7.6 fallback chain) - deferred to the step that resolves vendor locations.

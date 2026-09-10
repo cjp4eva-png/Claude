@@ -2,9 +2,10 @@
 and the ``apiCode`` that links an event to the account's daily map chests
 (spec §3.3).
 
-The file may contain ``//`` comments in some versions, so it is parsed with
-the comment-tolerant reader.  ``version`` inside the file is the upstream
-version recorded in the manifest.
+Downloaded weekly from files.estreya.de; the copy on the NAS serves as the
+first-load fallback.  The file may contain ``//`` comments in some versions,
+so it is parsed with the comment-tolerant reader.  ``version`` inside the
+file is the upstream version recorded in the manifest.
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ from typing import Any, Iterator, Mapping
 
 from .. import jsonc
 from ..pipeline import Validation
-from .localfile import LocalFileSource
+from .web import HttpFileSource
 
 
 def walk_events(data: Mapping[str, Any]) -> Iterator[tuple[Mapping[str, Any], Mapping[str, Any]]]:
@@ -26,12 +27,15 @@ def walk_events(data: Mapping[str, Any]) -> Iterator[tuple[Mapping[str, Any], Ma
                 yield category, event
 
 
-class EstreyaEventsSource(LocalFileSource):
+class EstreyaEventsSource(HttpFileSource):
     name = "estreya"
     confidence = "curated"
     description = "meta event schedule with waypoints and map-chest codes (Estreya event table)"
     live_filename = "events.json"
+    default_url = "https://files.estreya.de/blish-hud/event-table/v1/events.json"
     patterns = ("gw2-event-schedule-CURRENT*.json", "gw2-event-schedule*.json", "events.json")
+    default_cadence_days = 7
+    default_auto_adopt = True
 
     floors: dict[str, int] = {"categories": 20, "events": 60}
 
@@ -40,7 +44,7 @@ class EstreyaEventsSource(LocalFileSource):
             version = jsonc.load_path(path).get("version")
         except Exception:  # noqa: BLE001 - validate() will report the real problem
             version = None
-        return str(version) if version else super().version_of(path)
+        return str(version) if version else None
 
     def validate(self, path: Path) -> Validation:
         result = Validation()
