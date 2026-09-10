@@ -38,6 +38,50 @@ EXAMPLE_CONFIG_FILENAME = "config.example.json"
 CONFIG_PATH_ENV = "GW2_CONFIG"
 #: Default environment variable holding the key itself.
 DEFAULT_KEY_ENV = "GW2_API_KEY"
+#: Where everything this program writes goes by default.  Deliberately *not*
+#: next to the settings file: the operator asked for that, and it keeps the
+#: program's output out of whatever folder the config happens to live in.
+#: ``%LocalAppData%`` is expanded at load time; see :func:`expand_path`.
+DEFAULT_DATA_ROOT = "%LocalAppData%/GW2Compass"
+DEFAULT_ARCHIVE_DIR = f"{DEFAULT_DATA_ROOT}/archive"
+DEFAULT_GAP_DATABASE = f"{DEFAULT_ARCHIVE_DIR}/gaps.sqlite"
+DEFAULT_STATE_DIR = f"{DEFAULT_DATA_ROOT}/state"
+DEFAULT_LOG_DIR = f"{DEFAULT_DATA_ROOT}/logs"
+
+
+def expand_path(text: str, env: Mapping[str, str] | None = None) -> str:
+    """Expand ``%LocalAppData%``-style and ``$VAR`` references and ``~``.
+
+    ``%LocalAppData%`` is looked up case-insensitively so the default works
+    however Windows happens to spell the variable.  Off Windows, where the
+    variable does not exist, it falls back to ``~/.local/share`` so the
+    defaults still resolve to a sensible per-user folder instead of being
+    left as a literal ``%LocalAppData%`` directory name.
+    """
+    env = os.environ if env is None else env
+    lowered = {k.lower(): v for k, v in env.items()}
+
+    out = []
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if ch == "%":
+            end = text.find("%", i + 1)
+            if end > i + 1:
+                name = text[i + 1:end]
+                value = lowered.get(name.lower())
+                if value is None and name.lower() == "localappdata":
+                    value = str(Path.home() / ".local" / "share")
+                if value is not None:
+                    out.append(value)
+                    i = end + 1
+                    continue
+        out.append(ch)
+        i += 1
+    expanded = "".join(out)
+    if "$" in expanded:
+        expanded = os.path.expandvars(expanded)
+    return str(Path(expanded).expanduser())
 
 
 class SettingsError(ConfigError):
@@ -184,12 +228,14 @@ OPTIONS: tuple[Option, ...] = (
            "If a sweep is interrupted, continue it on the next run instead of "
            "starting over."),
 
-    Option("storage.directory", TEXT, "data",
-           "Folder where collected data is written, as one file per sweep. Point "
-           "this at a drive with room to grow if you sweep the whole market."),
-    Option("storage.gap_database", TEXT, "data/gaps.sqlite",
+    Option("storage.directory", TEXT, DEFAULT_ARCHIVE_DIR,
+           "Folder where collected data is written, as one file per sweep. "
+           "%LocalAppData% is filled in automatically (on Windows it is "
+           "C:/Users/<you>/AppData/Local). Forward slashes are fine in a path. "
+           "Point this at a drive with room to grow if you sweep the whole market."),
+    Option("storage.gap_database", TEXT, DEFAULT_GAP_DATABASE,
            "File recording every hole in the data - what was missing, when, and why."),
-    Option("storage.state_directory", TEXT, "state",
+    Option("storage.state_directory", TEXT, DEFAULT_STATE_DIR,
            "Folder holding progress and health files. Deleting these loses the "
            "ability to resume an interrupted sweep, nothing more."),
     Option("storage.retention_days", WHOLE_OR_NULL, None,
@@ -199,7 +245,7 @@ OPTIONS: tuple[Option, ...] = (
            "Must be turned on before the 'prune' command will delete anything. "
            "Left off, old data is only ever listed, never removed."),
 
-    Option("logging.directory", TEXT, "logs",
+    Option("logging.directory", TEXT, DEFAULT_LOG_DIR,
            "Folder where log files are written. This is the first place to look "
            "when something has gone wrong overnight."),
     Option("logging.level", TEXT, "INFO",
@@ -381,7 +427,7 @@ def redact(secret: str | None) -> str:
 
 @dataclass(frozen=True)
 class LoggingSettings:
-    directory: str = "logs"
+    directory: str = DEFAULT_LOG_DIR
     level: str = "INFO"
     console: bool = True
     max_file_size_mb: float = 5.0
@@ -391,9 +437,9 @@ class LoggingSettings:
 
 @dataclass(frozen=True)
 class StorageSettings:
-    directory: str = "data"
-    gap_database: str = "data/gaps.sqlite"
-    state_directory: str = "state"
+    directory: str = DEFAULT_ARCHIVE_DIR
+    gap_database: str = DEFAULT_GAP_DATABASE
+    state_directory: str = DEFAULT_STATE_DIR
     retention_days: int | None = None
     allow_delete: bool = False
 
@@ -531,7 +577,7 @@ def settings_from_values(
         client=client,
         features=tuple(values["features"]),
         logging=LoggingSettings(
-            directory=values["logging.directory"],
+            directory=expand_path(str(values["logging.directory"]), env),
             level=values["logging.level"],
             console=values["logging.console"],
             max_file_size_mb=values["logging.max_file_size_mb"],
@@ -539,9 +585,9 @@ def settings_from_values(
             log_response_bodies=values["logging.log_response_bodies"],
         ),
         storage=StorageSettings(
-            directory=values["storage.directory"],
-            gap_database=values["storage.gap_database"],
-            state_directory=values["storage.state_directory"],
+            directory=expand_path(str(values["storage.directory"]), env),
+            gap_database=expand_path(str(values["storage.gap_database"]), env),
+            state_directory=expand_path(str(values["storage.state_directory"]), env),
             retention_days=values["storage.retention_days"],
             allow_delete=values["storage.allow_delete"],
         ),

@@ -50,14 +50,14 @@
     "resume_interrupted": true
   },
   "storage": {
-    "directory": "data",
-    "gap_database": "data/gaps.sqlite",
-    "state_directory": "state",
+    "directory": "%LocalAppData%/GW2Compass/archive",
+    "gap_database": "%LocalAppData%/GW2Compass/archive/gaps.sqlite",
+    "state_directory": "%LocalAppData%/GW2Compass/state",
     "retention_days": null,
     "allow_delete": false
   },
   "logging": {
-    "directory": "logs",
+    "directory": "%LocalAppData%/GW2Compass/logs",
     "level": "INFO",
     "console": true,
     "max_file_size_mb": 5,

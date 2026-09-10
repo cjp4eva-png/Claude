@@ -124,7 +124,7 @@ Takes about a minute for the whole trading post. It prints what it collected:
 [ ok ] commerce/prices: finished
        collected 26983 of 27011 using 136 requests in 41.2s
        28 item(s) did not come back and were recorded as gaps
-       written to data/commerce-prices/2026-09-09/e3b355d000a0.jsonl
+       written to C:\Users\you\AppData\Local\GW2Compass\archive\commerce-prices\2026-09-09\e3b355d000a0.jsonl
 ```
 
 ### Collect continuously
@@ -180,12 +180,12 @@ Last run
     missing              28
     requests used        136
     took                 41.2s
-    written to           data/commerce-prices/2026-09-09/e3b355d000a0.jsonl
+    written to           C:\Users\you\AppData\Local\GW2Compass\archive\commerce-prices\2026-09-09\e3b355d000a0.jsonl
 ```
 
 `API key: healthy` and a recent `last checked in` mean it is alive and well.
 
-**2. Watch the log.** `logs/gw2api.log` gets a line for every request:
+**2. Watch the log.** `logs\gw2api.log` inside the GW2Compass folder gets a line for every request:
 
 ```
 2026-09-09 19:42:38  INFO    sweep start endpoint=commerce/prices items=27011 requests_needed=136
@@ -211,20 +211,22 @@ python3 -m gw2api gaps
 Lists everything it looked for and did not get, with the reason. Gaps fill
 themselves in automatically when a later collection succeeds.
 
-**4. Read `state/health.json`.** The same information as `status`, in a format
+**4. Read `state\health.json`** inside the GW2Compass folder. The same information as `status`, in a format
 another program can read, rewritten after every collection.
 
 ---
 
 ## Where your data goes
 
-Three folders, all created automatically, all next to the settings file:
+Three folders, all created automatically, all under
+`C:\Users\<you>\AppData\Local\GW2Compass\` — never next to the settings file,
+so the program's output stays out of whatever folder you keep your config in:
 
 | Folder | What's in it | Safe to delete? |
 |---|---|---|
-| `data/` | Everything collected, one file per collection | It's your data — no |
-| `logs/` | What happened, one line per request | Yes, anytime |
-| `state/` | Progress and health, so it can resume | Yes, but an interrupted collection then restarts |
+| `archive\` | Everything collected, one file per collection, plus the gap database | It's your data — no |
+| `logs\` | What happened, one line per request | Yes, anytime |
+| `state\` | Progress and health, so it can resume | Yes, but an interrupted collection then restarts |
 
 Data files are **JSONL** — one record per line, readable by Excel (via import),
 Python, or a text editor. Each line carries the observation *and* the story
@@ -339,9 +341,9 @@ which line to look at and why.
 
 | Setting | Default | What it does |
 |---|---|---|
-| `directory` | `data` | Folder where collected data is written, as one file per sweep. Point this at a drive with room to grow if you sweep the whole market. |
-| `gap_database` | `data/gaps.sqlite` | File recording every hole in the data - what was missing, when, and why. |
-| `state_directory` | `state` | Folder holding progress and health files. Deleting these loses the ability to resume an interrupted sweep, nothing more. |
+| `directory` | `%LocalAppData%/GW2Compass/archive` | Folder where collected data is written, as one file per sweep. %LocalAppData% is filled in automatically (on Windows it is C:/Users/<you>/AppData/Local). Forward slashes are fine in a path. Point this at a drive with room to grow if you sweep the whole market. |
+| `gap_database` | `%LocalAppData%/GW2Compass/archive/gaps.sqlite` | File recording every hole in the data - what was missing, when, and why. |
+| `state_directory` | `%LocalAppData%/GW2Compass/state` | Folder holding progress and health files. Deleting these loses the ability to resume an interrupted sweep, nothing more. |
 | `retention_days` | _empty_ | How many days of collected data to keep. Empty means keep everything forever. Nothing is ever deleted automatically - see allow_delete. |
 | `allow_delete` | `false` | Must be turned on before the 'prune' command will delete anything. Left off, old data is only ever listed, never removed. |
 
@@ -349,7 +351,7 @@ which line to look at and why.
 
 | Setting | Default | What it does |
 |---|---|---|
-| `directory` | `logs` | Folder where log files are written. This is the first place to look when something has gone wrong overnight. |
+| `directory` | `%LocalAppData%/GW2Compass/logs` | Folder where log files are written. This is the first place to look when something has gone wrong overnight. |
 | `level` | `INFO` | How much detail to log: DEBUG, INFO, WARNING or ERROR. INFO records every request; WARNING records only problems. |
 | `console` | `true` | Also print log lines to the screen while running. Turn this off when running in the background; the log file still records everything. |
 | `max_file_size_mb` | `5` | How large one log file grows before a fresh one is started. Older files are kept according to keep_files below. |
