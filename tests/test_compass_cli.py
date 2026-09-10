@@ -31,7 +31,10 @@ class CliTests(unittest.TestCase):
                         "state_directory": str(self.root / "state")},
             "logging": {"directory": str(self.root / "logs"), "console": False},
             "reference": {"directory": str(self.root / "reference"),
-                          "local_files_directory": str(self.nas)},
+                          "local_files_directory": str(self.nas),
+                          # The API datasets need a network; the CLI tests cover the
+                          # file-backed ones and leave the API loader to its own tests.
+                          "arenanet_sources": []},
         }), encoding="utf-8")
         self.patches = [mock.patch.object(cls, "floors", {}) for cls in
                         (MysticCraftingSource, EstreyaEventsSource, WardrobeAnalyserSource)]
@@ -56,18 +59,18 @@ class CliTests(unittest.TestCase):
     # -- init ------------------------------------------------------------------
 
     def test_init_writes_into_the_compass_config_folder(self) -> None:
-        with mock.patch.dict(os.environ, {"LOCALAPPDATA": str(self.root / "AppData")}):
+        with mock.patch.dict(os.environ, {"USERPROFILE": str(self.root / "home")}):
             out, err = io.StringIO(), io.StringIO()
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                 code = main(["init"])
         self.assertEqual(0, code, err.getvalue())
-        created = self.root / "AppData" / "GW2Compass" / "config" / "config.local.json"
+        created = self.root / "home" / "GW2Compass" / "config" / "config.local.json"
         self.assertTrue(created.is_file(), out.getvalue())
         self.assertIn("refresh", out.getvalue())
         self.assertEqual(None, json.loads(created.read_text())["api_key"],
                          "reference data needs no key, and the loader refuses the placeholder")
         # And the file it made is one the loader accepts as-is.
-        with mock.patch.dict(os.environ, {"LOCALAPPDATA": str(self.root / "AppData")}):
+        with mock.patch.dict(os.environ, {"USERPROFILE": str(self.root / "home")}):
             out = io.StringIO()
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
                 code = main(["--config", str(created), "status"])

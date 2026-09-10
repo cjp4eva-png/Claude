@@ -56,12 +56,12 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(sorted(KNOWN_REFERENCE_SOURCES), sorted(source_names()))
 
     def test_every_source_declares_what_the_status_screen_needs(self) -> None:
-        for source in all_sources():
+        for source in all_sources(client_provider=lambda: None):
             with self.subTest(source=source.name):
                 self.assertTrue(source.description)
                 self.assertTrue(source.live_filename)
                 self.assertIn(source.confidence, ("confirmed", "curated", "estimated"))
-                self.assertTrue(source.patterns)
+                self.assertIn(source.group, ("curated", "api"))
 
 
 class LocateTests(unittest.TestCase):

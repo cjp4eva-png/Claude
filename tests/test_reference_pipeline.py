@@ -251,8 +251,12 @@ class PipelineTests(unittest.TestCase):
         outcome = store.refresh("estreya", force=True)
         self.assertEqual("failed", outcome.action)
         json.loads(self.live(store).read_text())        # still parses
-        self.assertFalse(store.staging_dir("estreya").exists(), "half-written staging is cleared")
         self.assertEqual("stale", store.manifest.get("estreya").status)
+        # Staging is kept so a resumable source can continue; the next good
+        # fetch overwrites it and clears it.
+        self.source.crash_after_partial_write = False
+        self.assertEqual("unchanged", store.refresh("estreya", force=True).action)
+        self.assertFalse(store.staging_dir("estreya").exists())
 
     def test_the_live_copy_is_never_written_in_place(self) -> None:
         store = self.store()

@@ -1,9 +1,9 @@
 """Where the program writes by default.
 
 The operator's rule: nothing is written next to the settings file.  Every
-default output location lives under ``%LocalAppData%\\GW2Compass`` - a folder
+default output location lives under ``%UserProfile%\\GW2Compass`` - a folder
 that is Compass-specific and shared with nothing else - and the
-``%LocalAppData%`` placeholder is filled in at load time so the config file
+``%UserProfile%`` placeholder is filled in at load time so the config file
 can stay readable.
 """
 
@@ -55,16 +55,30 @@ class DefaultLocationTests(unittest.TestCase):
 
 
 class ExpansionTests(unittest.TestCase):
-    def test_localappdata_is_expanded_whatever_its_capitalisation(self) -> None:
-        env = {"LOCALAPPDATA": r"C:\Users\someone\AppData\Local"}
-        expanded = expand_path("%LocalAppData%/GW2Compass/archive", env)
+    def test_userprofile_is_expanded_whatever_its_capitalisation(self) -> None:
+        env = {"USERPROFILE": r"C:\Users\someone"}
+        expanded = expand_path("%UserProfile%/GW2Compass/archive", env)
         self.assertNotIn("%", expanded)
-        self.assertTrue(expanded.replace("\\", "/").endswith("someone/AppData/Local/GW2Compass/archive"))
+        self.assertTrue(expanded.replace("\\", "/").endswith("someone/GW2Compass/archive"))
 
-    def test_missing_localappdata_falls_back_to_a_per_user_folder(self) -> None:
-        expanded = expand_path("%LocalAppData%/GW2Compass", env={})
-        self.assertNotIn("%", expanded)
-        self.assertIn("GW2Compass", expanded)
+    def test_localappdata_still_expands_for_anyone_who_sets_it(self) -> None:
+        env = {"LOCALAPPDATA": r"C:\Users\someone\AppData\Local"}
+        expanded = expand_path("%LocalAppData%/GW2Compass", env)
+        self.assertTrue(expanded.replace("\\", "/").endswith("someone/AppData/Local/GW2Compass"))
+
+    def test_missing_variables_fall_back_to_a_per_user_folder(self) -> None:
+        for text in ("%UserProfile%/GW2Compass", "%LocalAppData%/GW2Compass"):
+            with self.subTest(text=text):
+                expanded = expand_path(text, env={})
+                self.assertNotIn("%", expanded)
+                self.assertIn("GW2Compass", expanded)
+
+    def test_the_default_root_is_not_under_appdata(self) -> None:
+        # The build tooling on the owner's PC runs in a sandbox that redirects
+        # writes under AppData to a private copy of the disk; anything written
+        # there is invisible to the owner.
+        self.assertNotIn("AppData", DEFAULT_DATA_ROOT)
+        self.assertNotIn("LocalAppData", DEFAULT_DATA_ROOT)
 
     def test_an_unknown_placeholder_is_left_alone_rather_than_swallowed(self) -> None:
         self.assertIn("%NoSuchThing%", expand_path("%NoSuchThing%/x", env={}))
@@ -73,7 +87,7 @@ class ExpansionTests(unittest.TestCase):
         directory = Path(tempfile.mkdtemp())
         config = directory / "config.local.json"
         config.write_text(json.dumps({"api_key": "0123-4567-89AB-SECRET"}), encoding="utf-8")
-        env = {"LOCALAPPDATA": str(directory / "AppData" / "Local")}
+        env = {"USERPROFILE": str(directory)}
         settings = load_settings(config, env=env)
         for value in (
             settings.storage.directory,
@@ -95,7 +109,7 @@ class ExpansionTests(unittest.TestCase):
                         "storage": {"directory": str(custom)}}),
             encoding="utf-8",
         )
-        settings = load_settings(config, env={"LOCALAPPDATA": str(directory)})
+        settings = load_settings(config, env={"USERPROFILE": str(directory)})
         self.assertEqual(str(custom), settings.storage.directory)
 
 

@@ -19,7 +19,9 @@ from pathlib import Path
 from typing import Sequence
 
 from gw2api.cli import BAD, INFO, OK, report_failure
+from gw2api.client import GW2Client
 from gw2api.observability import configure_logging
+from gw2api.storage import ensure_directories
 from gw2api.settings import (
     DEFAULT_CONFIG_DIR,
     DEFAULT_CONFIG_FILENAME,
@@ -45,7 +47,17 @@ def _load(args: argparse.Namespace) -> tuple[Settings, ReferenceStore]:
         secrets=[settings.api_key] if settings.api_key else [],
         filename=LOG_FILENAME,
     )
-    return settings, ReferenceStore(settings, all_sources())
+    ensure_directories(settings)
+    client: list[GW2Client] = []
+
+    def client_provider() -> GW2Client:
+        # Built on first use, so 'status' and the file-backed sources never
+        # open the gap database or touch the network for nothing.
+        if not client:
+            client.append(GW2Client.from_settings(settings))
+        return client[0]
+
+    return settings, ReferenceStore(settings, all_sources(settings, client_provider))
 
 
 def _when(stamp: str | None) -> str:
@@ -117,9 +129,12 @@ def cmd_status(args: argparse.Namespace) -> int:
         print(f"{mark} {row['source']}: {headline}")
         print(f"       {row['description']}")
         if status != "never loaded":
+            cadence = (f"refresh every {row['cadence_days']:g} day(s)" if row["cadence_days"] > 0
+                       else "refreshes when the game updates" if row["group"] == "api"
+                       else "refreshes only with --force")
             print(f"       version {row.get('version') or '-'}  |  loaded {_when(row.get('fetched_at'))}"
                   f"  |  checked {_when(row.get('last_verified'))}"
-                  f"  |  refresh every {row['cadence_days']:g} day(s)"
+                  f"  |  {cadence}"
                   f"{'' if row['auto_adopt'] else '  |  changes need review'}")
             print(f"       {_counts(row.get('record_counts') or {})}")
         if row.get("failure_reason"):
@@ -237,7 +252,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_status)
 
     p = sub.add_parser("refresh", help="pull every source that is due")
-    p.add_argument("sources", nargs="*", help="only these sources (default: all)")
+    p.add_argument("sources", nargs="*",
+                   help="only these sources, or a group: 'curated' (the hand-obtained files), "
+                        "'api' (the Guild Wars 2 API datasets), 'all' (default)")
     p.add_argument("--force", action="store_true", help="refresh even if not due")
     p.set_defaults(func=cmd_refresh)
 

@@ -125,7 +125,7 @@ Takes about a minute for the whole trading post. It prints what it collected:
 [ ok ] commerce/prices: finished
        collected 26983 of 27011 using 136 requests in 41.2s
        28 item(s) did not come back and were recorded as gaps
-       written to C:\Users\you\AppData\Local\GW2Compass\archive\commerce-prices\2026-09-09\e3b355d000a0.jsonl
+       written to C:\Users\you\GW2Compass\archive\commerce-prices\2026-09-09\e3b355d000a0.jsonl
 ```
 
 ### Collect continuously
@@ -181,7 +181,7 @@ Last run
     missing              28
     requests used        136
     took                 41.2s
-    written to           C:\Users\you\AppData\Local\GW2Compass\archive\commerce-prices\2026-09-09\e3b355d000a0.jsonl
+    written to           C:\Users\you\GW2Compass\archive\commerce-prices\2026-09-09\e3b355d000a0.jsonl
 ```
 
 `API key: healthy` and a recent `last checked in` mean it is alive and well.
@@ -220,8 +220,10 @@ another program can read, rewritten after every collection.
 ## Where your data goes
 
 Three folders, all created automatically, all under
-`C:\Users\<you>\AppData\Local\GW2Compass\` — never next to the settings file,
-so the program's output stays out of whatever folder you keep your config in:
+`C:\Users\<you>\GW2Compass\` — never next to the settings file,
+so the program's output stays out of whatever folder you keep your config in.
+(Not under AppData on purpose: the tooling used to build and run Compass
+keeps writes under AppData in a private copy of the disk, invisible to you.)
 
 | Folder | What's in it | Safe to delete? |
 |---|---|---|
@@ -342,9 +344,9 @@ which line to look at and why.
 
 | Setting | Default | What it does |
 |---|---|---|
-| `directory` | `%LocalAppData%/GW2Compass/archive` | Folder where collected data is written, as one file per sweep. %LocalAppData% is filled in automatically (on Windows it is C:/Users/<you>/AppData/Local). Forward slashes are fine in a path. Point this at a drive with room to grow if you sweep the whole market. |
-| `gap_database` | `%LocalAppData%/GW2Compass/archive/gaps.sqlite` | File recording every hole in the data - what was missing, when, and why. |
-| `state_directory` | `%LocalAppData%/GW2Compass/state` | Folder holding progress and health files. Deleting these loses the ability to resume an interrupted sweep, nothing more. |
+| `directory` | `%UserProfile%/GW2Compass/archive` | Folder where collected data is written, as one file per sweep. %UserProfile% is filled in automatically (on Windows it is C:/Users/<you>). Forward slashes are fine in a path. Point this at a drive with room to grow if you sweep the whole market. |
+| `gap_database` | `%UserProfile%/GW2Compass/archive/gaps.sqlite` | File recording every hole in the data - what was missing, when, and why. |
+| `state_directory` | `%UserProfile%/GW2Compass/state` | Folder holding progress and health files. Deleting these loses the ability to resume an interrupted sweep, nothing more. |
 | `retention_days` | _empty_ | How many days of collected data to keep. Empty means keep everything forever. Nothing is ever deleted automatically - see allow_delete. |
 | `allow_delete` | `false` | Must be turned on before the 'prune' command will delete anything. Left off, old data is only ever listed, never removed. |
 
@@ -352,7 +354,7 @@ which line to look at and why.
 
 | Setting | Default | What it does |
 |---|---|---|
-| `directory` | `%LocalAppData%/GW2Compass/logs` | Folder where log files are written. This is the first place to look when something has gone wrong overnight. |
+| `directory` | `%UserProfile%/GW2Compass/logs` | Folder where log files are written. This is the first place to look when something has gone wrong overnight. |
 | `level` | `INFO` | How much detail to log: DEBUG, INFO, WARNING or ERROR. INFO records every request; WARNING records only problems. |
 | `console` | `true` | Also print log lines to the screen while running. Turn this off when running in the background; the log file still records everything. |
 | `max_file_size_mb` | `5` | How large one log file grows before a fresh one is started. Older files are kept according to keep_files below. |
@@ -363,10 +365,11 @@ which line to look at and why.
 
 | Setting | Default | What it does |
 |---|---|---|
-| `directory` | `%LocalAppData%/GW2Compass/reference` | Folder holding the local copy of every reference dataset (vendors, Mystic Forge recipes, unlock pools, event schedules) plus the manifest that records which version of each is loaded and when. Replaceable: if it were deleted, a refresh rebuilds it. |
+| `directory` | `%UserProfile%/GW2Compass/reference` | Folder holding the local copy of every reference dataset (vendors, Mystic Forge recipes, unlock pools, event schedules) plus the manifest that records which version of each is loaded and when. Replaceable: if it were deleted, a refresh rebuilds it. |
 | `local_files_directory` | `N:/GW2 Compass` | Folder holding the files you obtained by hand - the Mystic Crafting database, the wardrobe unlock file and the event schedule. A refresh copies them from here. If the folder is unreachable (the NAS is off), the copies already loaded keep serving and the manifest marks them stale. |
 | `cadence_days` | `{"mysticcrafting": 30, "estreya": 7, "wardrobe": 30}` | How many days between automatic refreshes of each data source. 0 means a source is only refreshed when you run 'refresh --force'. |
 | `auto_adopt` | `{"mysticcrafting": false, "estreya": true, "wardrobe": true}` | Whether a changed dataset is put into use automatically. When false, the new copy is held aside as 'needs review' and nothing changes until you run 'adopt'. Keep it false for anything whose change would alter valuations. |
+| `arenanet_sources` | `["api-items", "api-recipes", "api-skins", "api-achievements", "api-achievement-categories", "api-achievement-groups", "api-currencies", "api-continents", "api-maps", "api-professions", "api-specializations", "api-traits", "api-skills", "api-masteries", "api-itemstats", "api-materials", "api-legendaryarmory", "api-quests", "api-stories", "api-story-seasons", "api-dailycrafting", "api-mapchests", "api-worldbosses", "api-wizardsvault-listings", "api-wizardsvault-objectives"]` | Which datasets to load from the Guild Wars 2 API itself (items, recipes, skins, maps and so on). They refresh when the game build changes, not on a calendar. Remove one to skip it; every name that can go here is already in this list. |
 | `collapse_threshold` | `0.8` | A refreshed dataset whose record counts fall below this fraction of the copy already loaded is rejected as broken instead of adopted. 0.8 means a drop of more than a fifth is treated as a failure, not an update. |
 
 <!-- settings-table:end -->
@@ -500,7 +503,38 @@ The three files you already have live on the NAS at `N:\GW2 Compass`:
 | `gw2-event-schedule-CURRENT-*.json` | 130 meta events with timings, waypoints and map-chest codes | every 7 days | yes |
 
 Change the folder with `reference.local_files_directory` in the settings file.
-The local copies go under `C:\Users\<you>\AppData\Local\GW2Compass\reference\`.
+The local copies go under `C:\Users\<you>\GW2Compass\reference\`.
+
+### Game data from the API itself
+
+Items, recipes, skins, achievements, maps and waypoints, professions, traits,
+skills, story chapters, the Wizard's Vault and more — 25 datasets in all —
+are loaded straight from the Guild Wars 2 API into the same reference folder.
+No API key is needed for any of them.
+
+- **The first load takes up to ten minutes** (about 600 requests, mostly
+  the 74,000 items, asked for one at a time because the rate limit is shared
+  with everything else on your connection) and needs internet access.
+- **After that they refresh only when the game updates.** Each refresh asks
+  the API for the current game build; if it matches the build the data came
+  from, nothing is downloaded.
+- **An interrupted load resumes.** Progress is saved every 200 items, so if
+  the connection drops or you press Ctrl+C, the next `refresh` carries on
+  from where it stopped rather than starting over.
+- **Holes are recorded, not hidden.** If the API leaves out a few ids, they
+  are listed in the file's header and in the gap database, and `status`
+  shows a `missing` count. If it leaves out more than 5% the file is
+  rejected and the previous copy stays.
+
+Sources are named `api-items`, `api-recipes` and so on. Two shortcuts:
+
+```
+python -m compass refresh api          only the API datasets
+python -m compass refresh curated      only the three hand-obtained files
+```
+
+To skip a dataset, remove it from `reference.arenanet_sources` in the
+settings file.
 
 ### Commands
 
@@ -510,7 +544,7 @@ The local copies go under `C:\Users\<you>\AppData\Local\GW2Compass\reference\`.
 python -m compass init
 ```
 
-This writes `config.local.json` into `C:\Users\<you>\AppData\Local\GW2Compass\config\`.
+This writes `config.local.json` into `C:\Users\<you>\GW2Compass\config\`.
 The API key is not needed for reference data, so the file is created without
 one. When account features are added, you will put the key in that same file.
 
@@ -530,6 +564,11 @@ python -m compass refresh
 [ ok ] wardrobe: adopted - loaded
        version file dated 2026-09-10
        categories 16, records 13,138, gwu 7,498, vendors 887, cost_types 153
+
+[ ok ] api-items: adopted - loaded
+       version build 205780
+       records 74,112, missing 0, invalid 0
+...
 
 [ ok ] Reference data is up to date.
 ```
@@ -558,9 +597,9 @@ python -m compass reject mysticcrafting     discards it; the current copy stays
 ### How to tell whether it's working
 
 - `python -m compass status` says `[ ok ]` beside every source.
-- `C:\Users\<you>\AppData\Local\GW2Compass\reference\manifest.json` lists every
+- `C:\Users\<you>\GW2Compass\reference\manifest.json` lists every
   source with `"status": "current"`.
-- `C:\Users\<you>\AppData\Local\GW2Compass\logs\compass.log` has a
+- `C:\Users\<you>\GW2Compass\logs\compass.log` has a
   `refresh adopted` or `refresh unchanged` line for each source, with the time.
 
 ### When a refresh goes wrong
@@ -583,6 +622,14 @@ has a new version waiting. Run `review`, then `adopt` or `reject`.
 
 **"'x' is not a data source"** — a spelling mistake in a command or in the
 `reference` section of the settings file. The message lists the real names.
+
+**"could not determine the current game build"** — the Guild Wars 2 API could
+not be reached. Check the internet connection; the API itself is occasionally
+down for a while. Everything already loaded stays in use.
+
+**"chunk 12 of 371 failed … the next run resumes from there"** — the
+connection dropped part-way through a large download. Run `refresh` again;
+it continues from chunk 12.
 
 ---
 

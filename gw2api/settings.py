@@ -41,8 +41,15 @@ DEFAULT_KEY_ENV = "GW2_API_KEY"
 #: Where everything this program writes goes by default.  Deliberately *not*
 #: next to the settings file: the operator asked for that, and it keeps the
 #: program's output out of whatever folder the config happens to live in.
-#: ``%LocalAppData%`` is expanded at load time; see :func:`expand_path`.
-DEFAULT_DATA_ROOT = "%LocalAppData%/GW2Compass"
+#: ``%UserProfile%`` is expanded at load time; see :func:`expand_path`.
+#:
+#: Why the user profile and not ``%LocalAppData%``: on the operator's machine
+#: the tooling that builds and runs Compass executes inside a sandbox that
+#: redirects writes under AppData to a private copy of the disk, so files
+#: written there are invisible outside it.  ``C:\Users\<you>\GW2Compass`` is
+#: not redirected, is visible in Explorer, and is still Compass-specific and
+#: shared with nothing else - which is what the scope spec actually requires.
+DEFAULT_DATA_ROOT = "%UserProfile%/GW2Compass"
 DEFAULT_ARCHIVE_DIR = f"{DEFAULT_DATA_ROOT}/archive"
 DEFAULT_GAP_DATABASE = f"{DEFAULT_ARCHIVE_DIR}/gaps.sqlite"
 DEFAULT_STATE_DIR = f"{DEFAULT_DATA_ROOT}/state"
@@ -59,16 +66,46 @@ DEFAULT_LOCAL_FILES_DIR = "N:/GW2 Compass"
 #: maps under ``reference.*`` are validated against this list, and a test
 #: asserts that ``compass.sources`` registers exactly these names.
 KNOWN_REFERENCE_SOURCES: tuple[str, ...] = ("mysticcrafting", "estreya", "wardrobe")
+#: ArenaNet datasets the reference store can load.  Build-triggered rather than
+#: calendar-triggered, so they have no cadence entry; ``reference.arenanet_sources``
+#: says which of them to load at all.
+ARENANET_REFERENCE_SOURCES: tuple[str, ...] = (
+    "api-items",
+    "api-recipes",
+    "api-skins",
+    "api-achievements",
+    "api-achievement-categories",
+    "api-achievement-groups",
+    "api-currencies",
+    "api-continents",
+    "api-maps",
+    "api-professions",
+    "api-specializations",
+    "api-traits",
+    "api-skills",
+    "api-masteries",
+    "api-itemstats",
+    "api-materials",
+    "api-legendaryarmory",
+    "api-quests",
+    "api-stories",
+    "api-story-seasons",
+    "api-dailycrafting",
+    "api-mapchests",
+    "api-worldbosses",
+    "api-wizardsvault-listings",
+    "api-wizardsvault-objectives",
+)
 
 
 def expand_path(text: str, env: Mapping[str, str] | None = None) -> str:
-    """Expand ``%LocalAppData%``-style and ``$VAR`` references and ``~``.
+    """Expand ``%UserProfile%``-style and ``$VAR`` references and ``~``.
 
-    ``%LocalAppData%`` is looked up case-insensitively so the default works
-    however Windows happens to spell the variable.  Off Windows, where the
-    variable does not exist, it falls back to ``~/.local/share`` so the
-    defaults still resolve to a sensible per-user folder instead of being
-    left as a literal ``%LocalAppData%`` directory name.
+    Variables are looked up case-insensitively so the default works however
+    Windows happens to spell them.  Off Windows, where ``%UserProfile%`` and
+    ``%LocalAppData%`` do not exist, they fall back to the home folder and
+    ``~/.local/share`` so the defaults still resolve to a sensible per-user
+    folder instead of being left as a literal ``%UserProfile%`` directory name.
     """
     env = os.environ if env is None else env
     lowered = {k.lower(): v for k, v in env.items()}
@@ -82,6 +119,8 @@ def expand_path(text: str, env: Mapping[str, str] | None = None) -> str:
             if end > i + 1:
                 name = text[i + 1:end]
                 value = lowered.get(name.lower())
+                if value is None and name.lower() == "userprofile":
+                    value = str(Path.home())
                 if value is None and name.lower() == "localappdata":
                     value = str(Path.home() / ".local" / "share")
                 if value is not None:
@@ -244,8 +283,8 @@ OPTIONS: tuple[Option, ...] = (
 
     Option("storage.directory", TEXT, DEFAULT_ARCHIVE_DIR,
            "Folder where collected data is written, as one file per sweep. "
-           "%LocalAppData% is filled in automatically (on Windows it is "
-           "C:/Users/<you>/AppData/Local). Forward slashes are fine in a path. "
+           "%UserProfile% is filled in automatically (on Windows it is "
+           "C:/Users/<you>). Forward slashes are fine in a path. "
            "Point this at a drive with room to grow if you sweep the whole market."),
     Option("storage.gap_database", TEXT, DEFAULT_GAP_DATABASE,
            "File recording every hole in the data - what was missing, when, and why."),
@@ -297,6 +336,10 @@ OPTIONS: tuple[Option, ...] = (
            "Whether a changed dataset is put into use automatically. When false, the "
            "new copy is held aside as 'needs review' and nothing changes until you run "
            "'adopt'. Keep it false for anything whose change would alter valuations."),
+    Option("reference.arenanet_sources", TEXT_LIST, list(ARENANET_REFERENCE_SOURCES),
+           "Which datasets to load from the Guild Wars 2 API itself (items, recipes, skins, "
+           "maps and so on). They refresh when the game build changes, not on a calendar. "
+           "Remove one to skip it; every name that can go here is already in this list."),
     Option("reference.collapse_threshold", NUMBER, 0.8,
            "A refreshed dataset whose record counts fall below this fraction of the "
            "copy already loaded is rejected as broken instead of adopted. 0.8 means "
@@ -475,6 +518,12 @@ def _validate(raw: Mapping[str, Any], source: str) -> dict[str, Any]:
             path=source,
         )
     values["logging.level"] = level
+
+    for name in values["reference.arenanet_sources"]:
+        if name not in ARENANET_REFERENCE_SOURCES:
+            raise _unknown_setting(
+                name, ARENANET_REFERENCE_SOURCES, source, " in reference.arenanet_sources"
+            )
     return values
 
 
@@ -534,6 +583,7 @@ class ReferenceSettings:
     auto_adopt: Mapping[str, bool] = field(
         default_factory=lambda: dict(OPTIONS_BY_PATH["reference.auto_adopt"].default)
     )
+    arenanet_sources: tuple[str, ...] = ARENANET_REFERENCE_SOURCES
     collapse_threshold: float = 0.8
 
 
@@ -686,6 +736,7 @@ def settings_from_values(
             local_files_directory=expand_path(str(values["reference.local_files_directory"]), env),
             cadence_days=dict(values["reference.cadence_days"]),
             auto_adopt=dict(values["reference.auto_adopt"]),
+            arenanet_sources=tuple(values["reference.arenanet_sources"]),
             collapse_threshold=float(values["reference.collapse_threshold"]),
         ),
         api_key=api_key,
@@ -712,8 +763,13 @@ def find_config_file(
         return candidate
     # The Compass config folder is where 'python -m compass init' puts the
     # file, so both programs find the same settings without a --config flag.
-    shared = Path(expand_path(DEFAULT_CONFIG_DIR, env)) / DEFAULT_CONFIG_FILENAME
-    return shared if shared.is_file() else None
+    # Only when the environment actually names a profile folder: an empty
+    # environment (tests, unusual launchers) must not wander into the real one.
+    if any(key.lower() in ("userprofile", "home") for key in env):
+        shared = Path(expand_path(DEFAULT_CONFIG_DIR, env)) / DEFAULT_CONFIG_FILENAME
+        if shared.is_file():
+            return shared
+    return None
 
 
 def load_settings(
@@ -808,7 +864,8 @@ def options_table() -> list[tuple[str, str, str]]:
 
 __all__ = [
     "Settings", "LoggingSettings", "StorageSettings", "SweepSettings", "ReferenceSettings",
-    "expand_path", "KNOWN_REFERENCE_SOURCES", "DEFAULT_DATA_ROOT", "DEFAULT_REFERENCE_DIR",
+    "expand_path", "KNOWN_REFERENCE_SOURCES", "ARENANET_REFERENCE_SOURCES",
+    "DEFAULT_DATA_ROOT", "DEFAULT_REFERENCE_DIR",
     "DEFAULT_CONFIG_DIR", "DEFAULT_LOCAL_FILES_DIR",
     "SettingsError", "Option", "OPTIONS", "load_settings", "settings_from_values",
     "find_config_file", "example_config", "write_example_config", "options_table",

@@ -50,14 +50,14 @@
     "resume_interrupted": true
   },
   "storage": {
-    "directory": "%LocalAppData%/GW2Compass/archive",
-    "gap_database": "%LocalAppData%/GW2Compass/archive/gaps.sqlite",
-    "state_directory": "%LocalAppData%/GW2Compass/state",
+    "directory": "%UserProfile%/GW2Compass/archive",
+    "gap_database": "%UserProfile%/GW2Compass/archive/gaps.sqlite",
+    "state_directory": "%UserProfile%/GW2Compass/state",
     "retention_days": null,
     "allow_delete": false
   },
   "logging": {
-    "directory": "%LocalAppData%/GW2Compass/logs",
+    "directory": "%UserProfile%/GW2Compass/logs",
     "level": "INFO",
     "console": true,
     "max_file_size_mb": 5,
@@ -65,7 +65,7 @@
     "log_response_bodies": false
   },
   "reference": {
-    "directory": "%LocalAppData%/GW2Compass/reference",
+    "directory": "%UserProfile%/GW2Compass/reference",
     "local_files_directory": "N:/GW2 Compass",
     "cadence_days": {
       "mysticcrafting": 30,
@@ -77,6 +77,33 @@
       "estreya": true,
       "wardrobe": true
     },
+    "arenanet_sources": [
+      "api-items",
+      "api-recipes",
+      "api-skins",
+      "api-achievements",
+      "api-achievement-categories",
+      "api-achievement-groups",
+      "api-currencies",
+      "api-continents",
+      "api-maps",
+      "api-professions",
+      "api-specializations",
+      "api-traits",
+      "api-skills",
+      "api-masteries",
+      "api-itemstats",
+      "api-materials",
+      "api-legendaryarmory",
+      "api-quests",
+      "api-stories",
+      "api-story-seasons",
+      "api-dailycrafting",
+      "api-mapchests",
+      "api-worldbosses",
+      "api-wizardsvault-listings",
+      "api-wizardsvault-objectives"
+    ],
     "collapse_threshold": 0.8
   }
 }

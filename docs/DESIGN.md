@@ -291,5 +291,44 @@ Spec §7 cases, each in a named test:
 | 10. Every entry carries source, fetched_at, version, confidence | `tests/test_reference_pipeline.py` |
 | 12. Every source unreachable -> still runs from cache | `tests/test_reference_pipeline.py`, `tests/test_compass_cli.py` |
 
-Cases 6, 7, 8 and 11 (Black Lion odds hash, wiki pagination and resume,
-wiki sample sizes) belong to the network sources, which come next.
+Cases 6, 7 and 11 (Black Lion odds hash, wiki pagination, wiki sample sizes)
+belong to the network sources, which come next. Case 8 (an interrupted pull
+resumes) is covered for the ArenaNet loads in `tests/test_reference_arenanet.py`.
+
+### ArenaNet datasets (`compass/sources/arenanet.py`)
+
+Twenty-five `/v2` families, each a `ReferenceSource` built from an
+`EndpointSpec` (endpoint, walk mode, first-load floor). They ride on the
+document-03 client at `Priority.BACKFILL`, so a running market sweep or an
+interactive question always wins the rate-limit budget.
+
+**Walk modes.** `chunks` (items, recipes, skins, achievements): index, then
+200 ids per request, progress saved after every chunk in the staging folder
+under a fingerprint of endpoint + schema + build + id list - a changed build
+starts over, an unchanged one resumes. `all`: `?ids=all` with the client's
+own fallback to index + chunks. `index`: id-only endpoints (dailycrafting,
+mapchests, worldbosses). `continents`: each continent plus every floor,
+which is where waypoints and points of interest live.
+
+**Freshness is the game build, not the calendar.** `is_due` asks the client
+for `/v2/build` (poll-limited to once a minute) and compares it to the build
+recorded in the manifest. If the build cannot be read the source is *due* and
+the fetch then fails properly - "could not determine the current game build" -
+rather than a quiet "not due" hiding an outage.
+
+**"Unchanged" means the game data, not the bytes.** Every row carries the
+provenance envelope (`observed_at`, `request_id`, ...), which differs on every
+refetch, so `content_hash` strips the envelope and hashes the payloads in id
+order. A rebuild that changed nothing reads as `unchanged`; one that changed
+twelve items reports `records changed: 12 (e.g. ...)`.
+
+**A whole chunk failing every retry is a failed fetch, not a hole.** The
+client's `get_ids` records gaps and carries on; for a reference dataset that
+would quietly adopt a file with 200-item holes. The loader raises instead,
+keeps its progress, and the manifest says which chunk failed. Genuine 206
+partials (a few ids) are accepted and counted as `missing` in the header and
+the manifest; more than 5% missing is rejected.
+
+**File shape.** JSONL: a `{"_compass": {...}}` header line (endpoint, build,
+schema, request id, requested/returned, missing and invalid ids), then one
+record per line via `Record.to_dict()`. `read_rows()` skips the header.

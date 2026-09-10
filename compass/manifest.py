@@ -61,6 +61,9 @@ class SourceEntry:
     origin: str = ""                     # where the live copy was fetched from
     file: str | None = None              # live copy, relative to the reference folder
     upstream_version: str | None = None
+    #: For ArenaNet datasets: the game build and schema that produced the copy.
+    game_build: int | None = None
+    schema_version: str | None = None
     content_hash: str | None = None
     bytes: int | None = None
     fetched_at: str | None = None        # when the live copy was fetched

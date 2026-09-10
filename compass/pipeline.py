@@ -10,6 +10,10 @@ parts that must never be skipped:
 * sources marked ``auto_adopt: false`` stop at ``needs_review`` and change
   nothing until a person says so;
 * every outcome lands in the manifest and in the log.
+
+Staging survives a failed fetch on purpose: a source that saves progress
+(the chunked ArenaNet loads) resumes from it on the next run.  It is cleared
+once a fetch has been adopted, held for review, or found unchanged.
 """
 
 from __future__ import annotations
@@ -32,6 +36,9 @@ from .manifest import MANIFEST_FILENAME, Manifest, SourceEntry, parse_time
 
 STAGING_DIRNAME = "staging"
 PENDING_SUFFIX = ".pending"
+#: Names a refresh command accepts in place of a source: every source, the
+#: hand-obtained files, or the ArenaNet datasets.
+GROUPS: tuple[str, ...] = ("all", "curated", "api")
 
 
 class RefreshError(GW2Error):
@@ -45,6 +52,8 @@ class Fetched:
     path: Path
     origin: str
     upstream_version: str | None = None
+    game_build: int | None = None
+    schema_version: str | None = None
 
 
 @dataclass
@@ -63,16 +72,23 @@ class Validation:
 class ReferenceSource(ABC):
     """One dataset.  Subclasses say how to fetch and how to validate."""
 
-    #: Must match an entry in ``gw2api.settings.KNOWN_REFERENCE_SOURCES``.
+    #: Unique; the hand-obtained sources must appear in
+    #: ``gw2api.settings.KNOWN_REFERENCE_SOURCES``, the ArenaNet ones in
+    #: ``ARENANET_REFERENCE_SOURCES``.
     name: str = ""
-    #: local_file | http | wiki ...
+    #: local_file | arenanet | http | wiki ...
     kind: str = ""
+    #: curated | api - what ``refresh curated`` / ``refresh api`` select.
+    group: str = "curated"
     #: confirmed | curated | estimated - the provenance stamped on every record.
     confidence: str = "curated"
     #: One line, for the status screen.
     description: str = ""
     #: Name of the live copy inside ``reference/<name>/``.
     live_filename: str = ""
+    #: Used when the settings file has no entry for this source.
+    default_cadence_days: float = 0
+    default_auto_adopt: bool = False
 
     @abstractmethod
     def fetch(self, staging: Path, settings: Settings) -> Fetched:
@@ -85,6 +101,14 @@ class ReferenceSource(ABC):
     def diff(self, old: Path, new: Path) -> list[str]:
         """A short, human-readable sample of what changed.  Optional."""
         return []
+
+    def content_hash(self, path: Path) -> str:
+        """What 'unchanged' means for this source.  Default: the bytes."""
+        return sha256_of(path)
+
+    def is_due(self, entry: SourceEntry | None, now: _dt.datetime, store: "ReferenceStore") -> tuple[bool, str] | None:
+        """Override the calendar rule.  ``None`` means 'use the generic rule'."""
+        return None
 
 
 @dataclass
@@ -165,21 +189,50 @@ class ReferenceStore:
             return self.sources[name]
         except KeyError:
             raise RefreshError(
-                f"'{name}' is not a data source. The sources are: {', '.join(sorted(self.sources))}."
+                f"'{name}' is not a data source. The sources are: {', '.join(sorted(self.sources))}"
+                f" (or a group: {', '.join(GROUPS)})."
             ) from None
+
+    def select(self, names: Sequence[str] = ()) -> list[ReferenceSource]:
+        """Sources by name or group name, in registration order, no duplicates."""
+        if not names:
+            return list(self.sources.values())
+        chosen: dict[str, ReferenceSource] = {}
+        for name in names:
+            if name in GROUPS:
+                for source in self.sources.values():
+                    if name == "all" or source.group == name:
+                        chosen[source.name] = source
+            else:
+                source = self.source_named(name)
+                chosen[source.name] = source
+        return list(chosen.values())
 
     # --------------------------------------------------------------- plan --
 
     def cadence_days(self, name: str) -> float:
-        return float(self.settings.reference.cadence_days.get(name, 0))
+        configured = self.settings.reference.cadence_days.get(name)
+        if configured is None:
+            source = self.sources.get(name)
+            return float(source.default_cadence_days) if source else 0.0
+        return float(configured)
 
     def auto_adopt(self, name: str) -> bool:
-        return bool(self.settings.reference.auto_adopt.get(name, False))
+        configured = self.settings.reference.auto_adopt.get(name)
+        if configured is None:
+            source = self.sources.get(name)
+            return bool(source.default_auto_adopt) if source else False
+        return bool(configured)
 
     def is_due(self, name: str, now: _dt.datetime | None = None) -> tuple[bool, str]:
         """Should this source be refreshed now, and why / why not."""
         now = now or self.clock.now()
         entry = self.manifest.get(name)
+        source = self.sources.get(name)
+        if source is not None:
+            override = source.is_due(entry, now, self)
+            if override is not None:
+                return override
         if entry is None or not entry.has_copy:
             return True, "never loaded"
         if entry.status in ("stale", "failed"):
@@ -194,8 +247,10 @@ class ReferenceStore:
         if cadence <= 0:
             return False, "refreshes only with --force"
         age = entry.age_days(now)
-        if age is None or age >= cadence:
-            return True, f"{age:.0f} days old, refreshed every {cadence:g}" if age is not None else "age unknown"
+        if age is None:
+            return True, "age unknown"
+        if age >= cadence:
+            return True, f"{age:.0f} days old, refreshed every {cadence:g}"
         return False, f"{age:.0f} days old, refreshed every {cadence:g}"
 
     def overdue(self, entry: SourceEntry, now: _dt.datetime) -> bool:
@@ -206,8 +261,7 @@ class ReferenceStore:
     # ------------------------------------------------------------ refresh --
 
     def refresh_all(self, names: Sequence[str] = (), *, force: bool = False) -> list[RefreshOutcome]:
-        chosen = [self.source_named(n) for n in names] if names else list(self.sources.values())
-        return [self.refresh(source, force=force) for source in chosen]
+        return [self.refresh(source, force=force) for source in self.select(names)]
 
     def refresh(self, source: ReferenceSource | str, *, force: bool = False) -> RefreshOutcome:
         if isinstance(source, str):
@@ -229,7 +283,7 @@ class ReferenceStore:
 
         # 2. fetch - into staging, never anywhere near the live copy
         staging = self.staging_dir(name)
-        self._reset_staging(staging)
+        staging.mkdir(parents=True, exist_ok=True)
         self.log.info("refresh start %s", fields(source=name, reason="forced" if force and not due else why))
         try:
             fetched = source.fetch(staging, self.settings)
@@ -258,7 +312,7 @@ class ReferenceStore:
             )
 
         # 4/5. stage + diff
-        content_hash = sha256_of(fetched.path)
+        content_hash = source.content_hash(fetched.path)
         size = fetched.path.stat().st_size
         version = fetched.upstream_version or validation.version
         live = self.live_path(source)
@@ -269,10 +323,12 @@ class ReferenceStore:
             entry.status = "current"
             entry.failure_reason = None
             entry.failed_at = None
+            if fetched.game_build is not None:
+                entry.game_build = fetched.game_build
             if entry.pending:
                 # Upstream now matches what we already serve: nothing to review.
                 self._discard_pending(source, entry, "upstream matches the live copy again")
-            self._reset_staging(staging, remove=True)
+            self._clear_staging(staging)
             self._save()
             self.log.info("refresh unchanged %s", fields(source=name, version=version, seconds=round(seconds, 1)))
             return RefreshOutcome(name, "unchanged", "already current", counts=dict(entry.record_counts),
@@ -299,12 +355,14 @@ class ReferenceStore:
                 "record_counts": dict(validation.counts),
                 "fetched_at": now.isoformat(),
                 "origin": fetched.origin,
+                "game_build": fetched.game_build,
+                "schema_version": fetched.schema_version,
                 "changes": changes,
             }
             entry.status = "needs_review"
             entry.failure_reason = None
             entry.failed_at = None
-            self._reset_staging(staging, remove=True)
+            self._clear_staging(staging)
             self._save()
             self.log.warning(
                 "refresh needs review %s",
@@ -325,10 +383,11 @@ class ReferenceStore:
                 now, started,
             )
         previous = dict(entry.record_counts)
-        self._apply(entry, live, content_hash, size, version, validation.counts, fetched.origin, now)
+        self._apply(entry, live, content_hash, size, version, validation.counts, fetched.origin, now,
+                    game_build=fetched.game_build, schema_version=fetched.schema_version)
         if entry.pending:
             self._discard_pending(source, entry, "a newer copy was adopted")
-        self._reset_staging(staging, remove=True)
+        self._clear_staging(staging)
         self._save()
         self.log.info(
             "refresh adopted %s",
@@ -359,7 +418,8 @@ class ReferenceStore:
         os.replace(pending, live)
         info = entry.pending
         self._apply(entry, live, info["content_hash"], info.get("bytes"), info.get("upstream_version"),
-                    dict(info.get("record_counts") or {}), info.get("origin", entry.origin), now)
+                    dict(info.get("record_counts") or {}), info.get("origin", entry.origin), now,
+                    game_build=info.get("game_build"), schema_version=info.get("schema_version"))
         entry.pending = None
         self._save()
         self.log.info("adopted %s", fields(source=name, version=entry.upstream_version, by="operator"))
@@ -384,11 +444,12 @@ class ReferenceStore:
         """One row per known source, whether or not it has ever been loaded."""
         now = now or self.clock.now()
         rows = []
-        for name, source in sorted(self.sources.items()):
+        for name, source in self.sources.items():
             entry = self.manifest.get(name)
             live = self.live_path(source)
             row: dict[str, Any] = {
                 "source": name,
+                "group": source.group,
                 "description": source.description,
                 "confidence": source.confidence,
                 "cadence_days": self.cadence_days(name),
@@ -404,6 +465,7 @@ class ReferenceStore:
                 overdue=self.overdue(entry, now),
                 file_present=live.is_file(),
                 version=entry.upstream_version,
+                game_build=entry.game_build,
                 fetched_at=entry.fetched_at,
                 last_verified=entry.last_verified,
                 age_days=entry.age_days(now),
@@ -418,13 +480,16 @@ class ReferenceStore:
     # ----------------------------------------------------------- internals --
 
     def _apply(self, entry: SourceEntry, live: Path, content_hash: str, size: int | None,
-               version: str | None, counts: dict[str, int], origin: str, now: _dt.datetime) -> None:
+               version: str | None, counts: dict[str, int], origin: str, now: _dt.datetime, *,
+               game_build: int | None = None, schema_version: str | None = None) -> None:
         entry.file = str(live.relative_to(self.root))
         entry.content_hash = content_hash
         entry.bytes = size
         entry.upstream_version = version
         entry.record_counts = dict(counts)
         entry.origin = origin
+        entry.game_build = game_build
+        entry.schema_version = schema_version
         entry.fetched_at = now.isoformat()
         entry.last_verified = now.isoformat()
         entry.adopted_at = now.isoformat()
@@ -434,14 +499,18 @@ class ReferenceStore:
 
     def _failure(self, entry: SourceEntry, staging: Path, reason: str, now: _dt.datetime,
                  started: float, *, rejected: bool = False, counts: dict[str, int] | None = None) -> RefreshOutcome:
-        """Keep the existing copy, say why the new one was not used, carry on."""
+        """Keep the existing copy, say why the new one was not used, carry on.
+
+        Staging is left alone so a source that saved progress can resume.
+        """
         entry.failure_reason = reason
         entry.failed_at = now.isoformat()
         if entry.has_copy:
             entry.status = "needs_review" if entry.pending else "stale"
         else:
             entry.status = "failed"
-        self._reset_staging(staging, remove=True)
+        if rejected:
+            self._clear_staging(staging)      # nothing worth resuming in a rejected file
         self._save()
         seconds = self.clock.monotonic() - started
         note = "existing copy kept" if entry.has_copy else "nothing loaded"
@@ -459,11 +528,9 @@ class ReferenceStore:
         self.log.info("pending copy discarded %s", fields(source=source.name, reason=why))
 
     @staticmethod
-    def _reset_staging(staging: Path, *, remove: bool = False) -> None:
+    def _clear_staging(staging: Path) -> None:
         if staging.exists():
             shutil.rmtree(staging, ignore_errors=True)
-        if not remove:
-            staging.mkdir(parents=True, exist_ok=True)
 
     def _save(self) -> None:
         self.manifest.save(self.clock.now())
@@ -471,5 +538,5 @@ class ReferenceStore:
 
 __all__ = [
     "ReferenceSource", "ReferenceStore", "RefreshOutcome", "RefreshError",
-    "Fetched", "Validation", "sha256_of", "count_changes",
+    "Fetched", "Validation", "sha256_of", "count_changes", "GROUPS",
 ]
