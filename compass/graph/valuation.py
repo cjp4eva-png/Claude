@@ -33,6 +33,7 @@ from __future__ import annotations
 import datetime as _dt
 import json
 import math
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -112,6 +113,7 @@ class ValueResult:
     method: str = "tp_sell"              # tp_sell | vendor_sell | unsellable | open | redeem | unknown
     opened: OpenValue | None = None      # what opening would give, whether or not it won
     alternatives: list[Step] = field(default_factory=list)
+    salvage_held: Step | None = None     # the best salvage result with a kit the account holds, when the best kit is not held
 
     @property
     def per_unit(self) -> float | None:
@@ -190,6 +192,9 @@ class _Ledger:
 
     def restore(self, saved: tuple[dict[int, int], dict[int, int], dict[Any, tuple[int, str]]]) -> None:
         self.items, self.wallet, self.gated = dict(saved[0]), dict(saved[1]), dict(saved[2])
+
+    def available(self, item_id: int) -> int:
+        return self.items.get(int(item_id), 0)
 
     def take_item(self, item_id: int, need: int) -> int:
         available = self.items.get(item_id, 0)
@@ -386,6 +391,10 @@ class Graph:
     def _prefer_salvaging(self, result: ValueResult, salvaged: Step | None) -> ValueResult:
         if salvaged is None:
             return result
+        held_step = next((c for c in salvaged.children if c.kind == "salvage_held"), None)
+        if held_step is not None:
+            salvaged.children = [c for c in salvaged.children if c.kind != "salvage_held"]
+            result.salvage_held = held_step
         if salvaged.total is not None and (result.total is None or salvaged.total > result.total):
             sold = result.total
             result.alternatives = result.steps + result.alternatives
@@ -405,7 +414,8 @@ class Graph:
         return result
 
     def _kit_cost(self, kit_name: str | None, uses: int) -> tuple[int | None, str]:
-        """What ``uses`` salvages cost in kit, from the curated kit table and the vendors."""
+        """What ``uses`` salvages cost in kit, from the curated kit table, the vendors,
+        or the kit's own Mystic Forge recipe (a Mystic Salvage Kit)."""
         if self.salvage is None:
             return None, "no salvage data loaded"
         if not kit_name:
@@ -415,14 +425,64 @@ class Graph:
             return None, f"{kit_name} is not in the kit table - its use is not priced"
         if kit.per_use_copper is not None:
             return kit.per_use_copper * uses, f"{kit.name} at {self._money(kit.per_use_copper)} a use"
+        ids = self.reference._by_name.get(kit.item.lower(), [])
         if kit.charges and self.curated is not None:
-            ids = self.reference._by_name.get(kit.item.lower(), [])
             for kit_id in ids:
                 for offer in self.curated.vendor_offers(kit_id):
                     if all(c.kind == "currency" and c.id == COIN for c in offer.costs):
                         per_use = offer.gold_per_purchase / (kit.charges * offer.quantity)
                         return int(round(per_use * uses)), f"{kit.name} at {self._money(per_use)} a use ({self._money(offer.gold_per_purchase)} for {kit.charges} uses)"
+            for kit_id in ids:
+                for forge in self.curated.forge_recipes(kit_id):
+                    if forge.random or not forge.output_count:
+                        continue
+                    total = 0
+                    parts: list[str] = []
+                    priced = True
+                    for ingredient in forge.ingredients:
+                        part = self.reference.items.get(ingredient.item_id or 0)
+                        price = self._replacement_price(part, ingredient.quantity) if part is not None else None
+                        if price is None or price.total is None:
+                            priced = False
+                            break
+                        total += price.total
+                        parts.append(f"{ingredient.quantity}x {part.name} {self._money(price.total)}")
+                    if priced:
+                        per_use = total / (kit.charges * forge.output_count)
+                        return int(round(per_use * uses)), (f"{kit.name} at {self._money(per_use)} a use (made in the Mystic Forge: "
+                                                            + ", ".join(parts) + f" = {self._money(total)} for {kit.charges} uses)")
         return None, f"{kit.name}: {kit.note or 'no coin price on record'} - its use is not priced"
+
+    def _replacement_price(self, item: Item, quantity: int) -> Step | None:
+        """What it costs to buy ``quantity`` outright: the trading post, else a vendor
+        paid in coin or gems.  No account, no ledger: a replacement price."""
+        step = self._buy_step(item, quantity)
+        if step is not None and step.total is not None:
+            return step
+        return self._gem_store_price(item, quantity)
+
+    def _kit_holding(self, kit_name: str | None) -> tuple[bool | None, str]:
+        """Whether the account holds the kit, and if not where to get it and for what."""
+        if self.salvage is None or not kit_name:
+            return None, ""
+        kit = self.salvage.kit(kit_name)
+        if kit is None or self.account is None:
+            return None, ""
+        ids = self.reference._by_name.get(kit.item.lower(), [])
+        for kit_id in ids:
+            if self.account.owned(kit_id) > 0:
+                detail = re.search(r"\((.*)\)", self.account.holdings_note(kit_id))
+                return True, f"held ({detail.group(1) if detail else self.account.owned(kit_id)})"
+        if not self.account.area_observed("bank") and not self.account.area_observed("materials"):
+            return None, f"holdings not recorded, cannot say whether you hold a {kit.name}"
+        for kit_id in ids:
+            price = self._replacement_price(self.reference.items[kit_id], 1)
+            if price is not None and price.total is not None:
+                return False, f"not held - {kit.name} costs {self._money(price.total)}: {price.note}"
+            for forge in self.curated.forge_recipes(kit_id) if self.curated is not None else ():
+                return False, (f"not held - {kit.name} is made in the Mystic Forge from "
+                               + ", ".join(f"{i.quantity}x {i.name}" for i in forge.ingredients))
+        return False, f"not held - no priced way to get a {kit.name} on record"
 
     def _salvage_value(self, item: Item, quantity: int, *, depth: int, stack: frozenset[int]) -> Step | None:
         """Expected salvage output of ``quantity`` units through the value model, the
@@ -431,9 +491,11 @@ class Graph:
         if self.salvage is None or "NoSalvage" in item.flags or item.id in stack or depth >= OPEN_DEPTH:
             return None
         best: tuple[int, Step] | None = None
+        best_held: tuple[int, Step] | None = None
         unpriced_kit: Step | None = None
         for dist in self.salvage.get(item.id):
             kit_cost, kit_note = self._kit_cost(dist.kit, quantity)
+            held, held_note = self._kit_holding(dist.kit)
             lines: list[Step] = []
             unpriced: list[str] = []
             total = 0
@@ -477,11 +539,20 @@ class Graph:
             children = lines[:10]
             if kit_cost:
                 children.append(Step("currency", None, "kit use", quantity, kit_cost, "curated", kit_note))
+            if held_note:
+                note += f"; kit {held_note}"
             step = Step("salvage", item.id, item.name, quantity, net, confidence, note, children=children,
                         unit_price=net / quantity if quantity else None)
             if best is None or net > best[0]:
                 best = (net, step)
+            if held and (best_held is None or net > best_held[0]):
+                best_held = (net, step)
         if best is not None:
+            if best_held is not None and best_held[1] is not best[1]:
+                best[1].children = list(best[1].children) + [Step("salvage_held", item.id, item.name, quantity, best_held[1].total,
+                                                                  best_held[1].confidence, best_held[1].note,
+                                                                  children=list(best_held[1].children),
+                                                                  unit_price=best_held[1].unit_price)]
             return best[1]
         return unpriced_kit
 
@@ -638,7 +709,7 @@ class Graph:
             return None
         best: tuple[int, Step] | None = None
         for dist in self.drops.requiring(item.id):
-            per = dict(dist.requires).get(item.id, 1)
+            per = dist.satisfies(item.id) or 1
             container = self.reference.items.get(dist.container_id)
             if container is None or container.id in stack:
                 continue
@@ -1241,6 +1312,29 @@ class Graph:
             step.unit_price = step.total / quantity
         return step
 
+    def _requirement_lots(self, dist: ContainerDistribution, openings: int) -> list[tuple[Item, int]]:
+        """What ``openings`` need beyond the container, split across equivalent items
+        (two ids of the same key): the ones the account holds first, the rest on the
+        canonical id."""
+        lots: list[tuple[Item, int]] = []
+        for index, (key_id, per) in enumerate(dist.requires):
+            needed = per * openings
+            ids = list(dist.requires_any[index]) if index < len(dist.requires_any) else [key_id]
+            if self.account is not None:
+                ids.sort(key=lambda i: -self.account.owned(i))
+                for any_id in ids:
+                    item = self.reference.items.get(any_id)
+                    if item is None or needed <= 0:
+                        continue
+                    take = min(needed, self._ledger.available(any_id))
+                    if take > 0 and any_id != key_id:
+                        lots.append((item, take))
+                        needed -= take
+            canonical = self.reference.items.get(key_id)
+            if canonical is not None and needed > 0:
+                lots.append((canonical, needed))
+        return lots
+
     def _open_step(self, item: Item, quantity: int, dist: ContainerDistribution, expected: float, *,
                    depth: int, stack: frozenset[int]) -> Step:
         """Obtain the item by opening containers: enough openings for the expected
@@ -1254,8 +1348,7 @@ class Graph:
         recovered = 0
         confidence = worst("curated", dist.confidence)
         blocked: list[str] = []
-        for needed_item, needed in [(container, openings)] + [
-                (self.reference.items[k], per * openings) for k, per in dist.requires if k in self.reference.items]:
+        for needed_item, needed in [(container, openings)] + self._requirement_lots(dist, openings):
             sub = self._cost(needed_item, needed, depth=depth + 1, stack=stack)
             first = sub.steps[0] if sub.steps else None
             child = Step(sub.method, needed_item.id, needed_item.name, needed, sub.total, sub.confidence,

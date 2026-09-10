@@ -538,6 +538,10 @@ def cmd_value(args: argparse.Namespace) -> int:
             print(f"         note: {text}")
     print()
     _print_steps(result.steps)
+    if result.salvage_held is not None:
+        print(f"       with a kit you hold: {format_gold(result.salvage_held.total)}"
+              + (f" ({format_gold(result.salvage_held.unit_price)} each)" if result.salvage_held.unit_price and result.quantity > 1 else "")
+              + f" - {result.salvage_held.note}")
     if result.alternatives:
         print("       instead:")
         _print_steps(result.alternatives, 1)

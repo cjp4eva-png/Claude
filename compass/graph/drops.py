@@ -99,6 +99,15 @@ class ContainerDistribution:
     level_note: str = ""
     requires: tuple[tuple[int, int], ...] = ()     # (item id, units per opening), e.g. a key
     notes: tuple[str, ...] = ()
+    requires_any: tuple[tuple[int, ...], ...] = () # per requires entry: every item id that satisfies it
+
+    def satisfies(self, item_id: int) -> int | None:
+        """Units per opening ``item_id`` covers, when it is (an equivalent of) a requirement."""
+        for index, (key_id, per) in enumerate(self.requires):
+            ids = self.requires_any[index] if index < len(self.requires_any) else (key_id,)
+            if item_id == key_id or item_id in ids:
+                return per
+        return None
 
     def expected(self, item_id: int) -> float:
         return sum(c.expected for c in self.contents if c.kind == "item" and c.id == item_id)
@@ -304,8 +313,10 @@ class DropResearch:
             lst.sort(key=lambda pair: -pair[1])
         self._required_by: dict[int, list[int]] = {}
         for cid, dist in self._by_container.items():
-            for key_id, _ in dist.requires:
-                self._required_by.setdefault(key_id, []).append(cid)
+            for index, (key_id, _) in enumerate(dist.requires):
+                ids = dist.requires_any[index] if index < len(dist.requires_any) else (key_id,)
+                for any_id in set(ids) | {key_id}:
+                    self._required_by.setdefault(any_id, []).append(cid)
 
     def __len__(self) -> int:
         return len(self._by_container)
@@ -516,13 +527,15 @@ def load_black_lion_chest(reference_dir: Path, index: NameIndex, curated_path: P
         if content is not None:
             contents.append(content)
     requires = []
+    requires_any = []
     for req in spec.get("requires", []):
         req_ids = index.item_ids(str(req.get("item")))
         if req_ids:
             requires.append((_prefer(req_ids, index.items), int(req.get("per_opening") or 1)))
+            requires_any.append(tuple(sorted(req_ids)))          # same name, several ids: all open it
     dist = ContainerDistribution(_prefer(ids, index.items), tuple(contents), 0, str(spec.get("source") or "Disclosure of Odds"),
                                  "confirmed", level_note="", requires=tuple(requires),
-                                 notes=tuple(str(n) for n in spec.get("notes", [])))
+                                 notes=tuple(str(n) for n in spec.get("notes", [])), requires_any=tuple(requires_any))
     return dist, None, ids
 
 
