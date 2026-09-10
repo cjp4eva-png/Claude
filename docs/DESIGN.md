@@ -386,3 +386,54 @@ off, so a new version is fetched only on `--force` and then reviewed.
 Spec §7 cases 6, 7, 8 and 11 are covered in `tests/test_reference_web.py`.
 Not built: NPC coordinates from the wiki's semantic properties (scope spec
 §7.6 fallback chain) - deferred to the step that resolves vendor locations.
+
+
+## Market recorder (`compass/market.py`, `archive.py`, `holdings.py`, `watchlist.py`)
+
+Build-order step 2. Four repeating jobs on one `GW2Client`, so the rate
+limiter's priority queue is the arbiter: the fast lane (`listings-watch`,
+`holdings`) runs at `ACCOUNT_SYNC`, the full-market sweeps (`prices`,
+`listings`) at `MARKET_SWEEP`. Within a cycle, due jobs run fast lane first;
+each job's next run is measured from its *finish*, so an overrun delays the
+next snapshot rather than queueing a burst. The overrun itself is logged and
+written to `state/market/market-health.json` - scope spec §4.4: a silent
+slowdown must never look like fresh data.
+
+**Owner's decisions (2026-09-10):** depth for the full market, not a
+watchlist (cannot be backfilled; disk is cheap); two speeds; watchlist
+auto-populated from holdings plus manual additions; compressed; report
+disk growth after a week.
+
+**Snapshot files.** `archive/market/<kind>/<day>/<HHMMSS>-<run>.jsonl.gz`.
+A header line carries what every row shares (request id, game build, schema,
+source, confidence, scope, machine, ids requested); rows carry the payload
+plus their own `observed_at`; a trailer line says how the sweep ended -
+`missing_ids`, requests spent, whether it resumed. A `.jsonl.part` is the
+plain file while a sweep runs; `finish()` compresses it in one piece and
+swaps it in. `iter_snapshot` reads either, flags a `.part` as incomplete,
+and flags a truncated `.gz` rather than raising.
+
+**Resume.** `SweepState` from `gw2api.storage`, keyed by a fingerprint of
+the id list and chunk size, saved after every chunk alongside the in-flight
+missing ids. A restart with the same id list continues the same part file
+and run id. The watchlist changes often, so a watch sweep more usually
+starts over - it is three requests.
+
+**Holdings** are read from `account/materials`, `account/bank`,
+`account/inventory` and every character's bags via the bulk characters
+endpoint, each area on its own so one failure names itself without losing
+the others. Zero counts are dropped. The permission check runs once against
+`/v2/tokeninfo`; a key without `inventories`/`characters` disables holdings
+with the scope named, and the fast lane is the manual list. Holdings ids
+persist in the schedule file so the fast lane is right immediately after a
+restart.
+
+**Disk accounting.** `growth_report` sums per kind and per day folder,
+excludes today (still filling) from the per-day average, and projects a
+year. `market status` prints it. The manual watchlist is
+`config/watchlist.json`; holdings are folded in at run time, never stored
+in it.
+
+Not addressed: coordinating the per-IP rate limit across machines (scope
+spec open decision #8). One recorder runs, on the dedicated PC; the
+`machine` field in every header keeps merges honest later.

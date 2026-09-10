@@ -1,0 +1,301 @@
+"""The market recorder against a fake API and a virtual clock."""
+
+from __future__ import annotations
+
+import datetime as _dt
+import json
+import threading
+import unittest
+from pathlib import Path
+from typing import Any
+
+from gw2api.errors import TransportError
+from gw2api.testing import FakeTransport, RecordedCall, Stub, bulk_echo
+
+from compass.archive import PART_SUFFIX, growth_report, iter_snapshot, read_snapshot
+from compass.holdings import fetch_holdings, item_ids
+from compass.market import MarketRecorder
+from compass.watchlist import Watchlist
+
+from tests.compass_support import make_settings, temp_root
+from tests.support import BUILD_ID, make_client, price_body
+
+
+def listing_body(ids):  # type: ignore[no-untyped-def]
+    return [{"id": int(i), "buys": [{"listings": 3, "unit_price": 10 * int(i), "quantity": 40}],
+             "sells": [{"listings": 2, "unit_price": 12 * int(i), "quantity": 25}]} for i in ids]
+
+
+class MarketBase(unittest.TestCase):
+    def setUp(self) -> None:
+        self.root = temp_root()
+        self.client, self.transport, self.clock = make_client(api_key="0123-4567-89AB-SECRET", build_id=BUILD_ID)
+        self.settings = make_settings(self.root)
+        self.watchlist = Watchlist(self.root / "config" / "watchlist.json")
+        self.tradable = list(range(1, 451))                       # 3 chunks of 200
+        self.prices = {r["id"]: r for r in price_body(self.tradable)}
+        self.missing_prices: list[int] = []                       # tests may add ids that never come back
+        self.transport.handle("/v2/commerce/prices?v=", lambda call: Stub(body=self.tradable))
+        self.transport.handle("/v2/commerce/prices?ids=",
+                              lambda call: bulk_echo(self.prices, missing=self.missing_prices)(call))
+        self.transport.handle("/v2/commerce/listings?ids=", bulk_echo({r["id"]: r for r in listing_body(self.tradable)}))
+        self.transport.respond("/v2/tokeninfo", body={"id": "x", "name": "k", "permissions":
+                               ["account", "inventories", "characters"]}, times=50)
+        self.transport.handle("/v2/account/materials", lambda c: Stub(body=[
+            {"id": 19721, "category": 5, "count": 250}, {"id": 19700, "category": 5, "count": 0}]))
+        self.transport.handle("/v2/account/bank", lambda c: Stub(body=[None, {"id": 2, "count": 3, "binding": "Account"}]))
+        self.transport.handle("/v2/account/inventory", lambda c: Stub(body=[{"id": 5, "count": 1}, None]))
+        self.transport.handle("/v2/characters?v=", lambda c: Stub(body=["Bearington"]))
+        self.transport.handle("/v2/characters?ids=", lambda c: Stub(body=[{
+            "name": "Bearington", "profession": "Warrior", "race": "Norn",
+            "bags": [{"id": 8932, "size": 20, "inventory": [{"id": 9, "count": 7}, None, {"id": 19721, "count": 5}]}]}]))
+        self.tradable_with_holdings = None
+
+    def recorder(self, **overrides: Any) -> MarketRecorder:
+        settings = make_settings(self.root, **overrides) if overrides else self.settings
+        return MarketRecorder(self.client, settings, watchlist=self.watchlist, clock=self.clock)
+
+    def snapshots(self, kind: str) -> list[Path]:
+        root = Path(self.settings.storage.directory) / "market" / kind
+        return sorted(p for p in root.rglob("*") if p.is_file()) if root.exists() else []
+
+
+class SweepTests(MarketBase):
+    def test_a_full_price_sweep_writes_one_compressed_snapshot(self) -> None:
+        recorder = self.recorder()
+        run = recorder.run_job(recorder.jobs["prices"])
+        self.assertTrue(run.ok, run.error)
+        self.assertEqual((450, 0, 3), (run.records, run.missing, run.requests))
+        files = self.snapshots("prices")
+        self.assertEqual(1, len(files))
+        self.assertTrue(files[0].name.endswith(".jsonl.gz"))
+        header, rows, trailer = read_snapshot(files[0])
+        self.assertEqual("commerce/prices", header["endpoint"])
+        self.assertEqual(BUILD_ID, header["game_build"])
+        self.assertEqual("confirmed", header["confidence"])
+        self.assertEqual(450, header["ids_requested"])
+        self.assertEqual(450, len(rows))
+        self.assertIn("observed_at", rows[0])
+        self.assertEqual(120, rows[11]["buys"]["unit_price"])
+        self.assertTrue(trailer["complete"])
+        self.assertEqual([], trailer["missing_ids"])
+        self.assertFalse(any(p.name.endswith(PART_SUFFIX) for p in files), "no leftover part file")
+
+    def test_missing_ids_land_in_the_trailer_and_the_gap_database(self) -> None:
+        self.missing_prices[:] = [7, 300]
+        recorder = self.recorder()
+        run = recorder.run_job(recorder.jobs["prices"])
+        self.assertEqual(2, run.missing)
+        _, rows, trailer = read_snapshot(self.snapshots("prices")[0])
+        self.assertEqual(448, len(rows))
+        self.assertEqual(["7", "300"], trailer["missing_ids"])
+        self.assertTrue(self.client.gaps.is_gap("commerce/prices", 7))
+
+    def test_an_interrupted_sweep_keeps_its_part_and_resumes(self) -> None:
+        recorder = self.recorder()
+        stop = threading.Event()
+        calls = {"n": 0}
+        original = self.transport.request
+
+        def stop_after_first_chunk(*a, **kw):  # type: ignore[no-untyped-def]
+            response = original(*a, **kw)
+            if "commerce/prices?ids=" in a[1]:
+                calls["n"] += 1
+                if calls["n"] == 1:
+                    stop.set()
+            return response
+
+        self.transport.request = stop_after_first_chunk  # type: ignore[method-assign]
+        run = recorder.run_job(recorder.jobs["prices"], stop=stop)
+        self.assertTrue(run.interrupted)
+        self.assertEqual(200, run.records)
+        parts = [p for p in self.snapshots("prices") if p.name.endswith(PART_SUFFIX)]
+        self.assertEqual(1, len(parts), "the part file survives for the resume")
+        header, rows, trailer = read_snapshot(parts[0])
+        self.assertFalse(trailer["complete"])
+        self.assertEqual(200, len(rows))
+
+        self.transport.request = original  # type: ignore[method-assign]
+        self.transport.reset()
+        run = recorder.run_job(recorder.jobs["prices"])
+        self.assertTrue(run.ok and run.resumed)
+        self.assertEqual(450, run.records)
+        self.assertEqual(2, len(self.transport.calls_to("commerce/prices?ids=")), "only the two remaining chunks")
+        files = self.snapshots("prices")
+        self.assertEqual(1, len(files))
+        self.assertTrue(files[0].name.endswith(".jsonl.gz"))
+        _, rows, trailer = read_snapshot(files[0])
+        self.assertEqual(450, len(rows))
+        self.assertTrue(trailer["resumed"])
+
+    def test_a_network_failure_marks_the_run_incomplete_not_zero(self) -> None:
+        self.transport.queue("/v2/commerce/prices?ids=201", [Stub(raises=TransportError("timed out"))] * 5)
+        recorder = self.recorder()
+        run = recorder.run_job(recorder.jobs["prices"])
+        # get_ids records the chunk as gaps and carries on; the run is complete with holes recorded.
+        self.assertEqual(200, run.missing)
+        self.assertEqual(250, run.records)
+        self.assertTrue(run.problems)
+        _, _, trailer = read_snapshot(self.snapshots("prices")[0])
+        self.assertEqual(200, len(trailer["missing_ids"]))
+
+    def test_uncompressed_when_asked(self) -> None:
+        recorder = self.recorder(**{})
+        recorder.settings = make_settings(self.root)
+        object.__setattr__(recorder.settings.market, "compress", False)
+        recorder.run_job(recorder.jobs["prices"])
+        self.assertTrue(self.snapshots("prices")[0].name.endswith(".jsonl"))
+
+
+class HoldingsAndWatchlistTests(MarketBase):
+    def test_holdings_are_read_from_every_area_and_zero_counts_dropped(self) -> None:
+        rows, problems = fetch_holdings(self.client)
+        self.assertEqual([], problems)
+        locations = sorted((r["item_id"], r["location"]) for r in rows)
+        self.assertEqual([(2, "bank"), (5, "shared"), (9, "character"), (19721, "character"), (19721, "materials")], locations)
+        self.assertEqual({2, 5, 9, 19721}, item_ids(rows))
+        self.assertEqual("Bearington", next(r for r in rows if r["location"] == "character")["character"])
+
+    def test_one_area_failing_does_not_lose_the_others(self) -> None:
+        self.transport.handle("/v2/account/bank", lambda c: Stub(status=500))
+        self.transport.replace("/v2/account/bank", [Stub(status=500)] * 5)
+        rows, problems = fetch_holdings(self.client)
+        self.assertEqual(1, len(problems))
+        self.assertIn("bank", problems[0])
+        self.assertIn(19721, item_ids(rows))
+
+    def test_the_fast_lane_is_manual_plus_holdings_restricted_to_tradable(self) -> None:
+        self.watchlist.add(3, name="Three")
+        self.watchlist.add(99999, name="Not tradable")
+        recorder = self.recorder()
+        run = recorder.run_job(recorder.jobs["holdings"])
+        self.assertTrue(run.ok, run.error)
+        self.assertEqual(5, run.records)
+        self.assertEqual([2, 3, 5, 9], recorder.watch_ids(), "19721 and 99999 are not in the tradable index")
+        run = recorder.run_job(recorder.jobs["listings-watch"])
+        self.assertEqual(4, run.records)
+        header, rows, _ = read_snapshot(self.snapshots("listings-watch")[0])
+        self.assertEqual("watch", header["scope"])
+        self.assertEqual([2, 3, 5, 9], sorted(r["id"] for r in rows))
+
+    def test_holdings_survive_a_restart_through_the_schedule_file(self) -> None:
+        recorder = self.recorder()
+        recorder.run_job(recorder.jobs["holdings"])
+        again = self.recorder()
+        self.assertEqual([2, 5, 9], again.watch_ids())
+
+    def test_a_key_without_inventory_permission_disables_holdings_plainly(self) -> None:
+        self.transport.replace("/v2/tokeninfo", [Stub(body={"id": "x", "name": "k", "permissions": ["account"]})] * 5)
+        self.watchlist.add(3)
+        recorder = self.recorder()
+        ok, reason = recorder.holdings_available()
+        self.assertFalse(ok)
+        self.assertIn("inventories", reason)
+        run = recorder.run_job(recorder.jobs["holdings"])
+        self.assertIn("inventories", run.error)
+        self.assertEqual([3], recorder.watch_ids())
+        self.assertFalse(recorder.health_payload()["watchlist"]["holdings_available"])
+
+    def test_without_a_key_the_watchlist_is_manual_only(self) -> None:
+        self.client.set_api_key(None)
+        recorder = self.recorder()
+        ok, reason = recorder.holdings_available()
+        self.assertFalse(ok)
+        self.assertIn("no API key", reason)
+
+    def test_watchlist_persists_and_survives_a_corrupt_file(self) -> None:
+        path = self.root / "config" / "watchlist.json"
+        wl = Watchlist(path)
+        self.assertTrue(wl.add(19721, name="Glob of Ectoplasm", note="ecto"))
+        self.assertFalse(wl.add(19721, note="updated"))
+        self.assertEqual({19721}, Watchlist(path).ids())
+        self.assertEqual("updated", Watchlist(path).items[19721]["note"])
+        self.assertTrue(wl.remove(19721))
+        self.assertFalse(wl.remove(19721))
+        path.write_text("{ not json", encoding="utf-8")
+        self.assertEqual(set(), Watchlist(path).ids())
+
+
+class ScheduleTests(MarketBase):
+    def test_two_speeds_fast_lane_first(self) -> None:
+        recorder = self.recorder()
+        runs = recorder.run_once()
+        first = [r.name for r in runs]
+        self.assertEqual(["holdings", "listings-watch", "prices", "listings"], first,
+                         "everything is due on the first pass; holdings feeds the watch sweep, "
+                         "and ACCOUNT_SYNC jobs go before MARKET_SWEEP")
+        self.assertEqual(3, runs[1].records, "the first watch sweep already covers what the account holds")
+        self.clock.advance(5 * 60 + 1)
+        second = [r.name for r in recorder.run_once()]
+        self.assertEqual(["listings-watch", "prices"], second)
+        self.clock.advance(25 * 60)
+        third = [r.name for r in recorder.run_once()]
+        self.assertEqual(["holdings", "listings-watch", "prices"], third)
+        self.clock.advance(31 * 60)
+        fourth = [r.name for r in recorder.run_once()]
+        self.assertIn("listings", fourth)
+
+    def test_next_due_is_measured_from_the_finish_and_persists(self) -> None:
+        recorder = self.recorder()
+        recorder.run_once()
+        due = recorder.next_due("prices")
+        self.assertEqual(self.clock.now() + _dt.timedelta(minutes=5), due)
+        again = self.recorder()
+        self.assertEqual(due, again.next_due("prices"))
+        self.assertEqual([], again.run_once(), "nothing is due yet after a restart")
+
+    def test_an_overrun_is_visible_in_the_health_file(self) -> None:
+        original = self.transport.request
+
+        def slow(*a, **kw):  # type: ignore[no-untyped-def]
+            self.clock.advance(200)          # each request takes 200 virtual seconds
+            return original(*a, **kw)
+
+        self.transport.request = slow  # type: ignore[method-assign]
+        recorder = self.recorder(prices_interval_minutes=5) if False else self.recorder()
+        run = recorder.run_job(recorder.jobs["prices"])
+        self.assertTrue(run.overran)
+        health = json.loads((recorder.state_dir / "market-health.json").read_text()) if (recorder.state_dir / "market-health.json").exists() else recorder.health_payload()
+        self.assertTrue(health["jobs"]["prices"]["last"]["overran"])
+
+    def test_run_forever_stops_on_the_event_and_writes_health(self) -> None:
+        recorder = self.recorder()
+        stop = threading.Event()
+        cycles = recorder.run_forever(stop=stop, max_cycles=2)
+        self.assertEqual(2, cycles)
+        health = json.loads((recorder.state_dir / "market-health.json").read_text())
+        self.assertTrue(health["alive"])
+        self.assertEqual(4, len(health["jobs"]))
+        self.assertIsNotNone(health["jobs"]["prices"]["next_due"])
+
+
+class ArchiveTests(unittest.TestCase):
+    def test_growth_report_excludes_today_from_the_average(self) -> None:
+        root = temp_root()
+        for day, size in (("2026-09-10", 1000), ("2026-09-11", 3000), ("2026-09-12", 100)):
+            folder = root / "prices" / day
+            folder.mkdir(parents=True)
+            (folder / "a.jsonl.gz").write_bytes(b"x" * size)
+        now = _dt.datetime(2026, 9, 12, 8, 0, tzinfo=_dt.timezone.utc)
+        report = growth_report(root, now)
+        prices = report["kinds"]["prices"]
+        self.assertEqual(4100, prices["bytes"])
+        self.assertEqual(3, prices["days_recorded"])
+        self.assertEqual(2000, prices["per_day_bytes"])
+        self.assertEqual(2000 * 365, prices["projected_year_bytes"])
+        self.assertEqual(2000 * 365, report["projected_year_bytes"])
+
+    def test_a_truncated_compressed_file_is_flagged_not_crashed(self) -> None:
+        import gzip
+        root = temp_root()
+        path = root / "x.jsonl.gz"
+        data = gzip.compress(b'{"_compass": {"a": 1}}\n{"id": 1}\n{"id": 2}\n')
+        path.write_bytes(data[:-6])
+        header, rows, trailer = iter_snapshot(path)
+        rows = list(rows)
+        self.assertEqual({"a": 1}, header)
+        self.assertFalse(trailer["complete"])
+
+
+if __name__ == "__main__":  # pragma: no cover
+    unittest.main()

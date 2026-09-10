@@ -1,0 +1,479 @@
+"""The market recorder: build-order step 2.
+
+Runs continuously from day one, because an unrecorded day is gone forever.
+Four repeating jobs share one rate-limit budget, and the fast lane goes
+first:
+
+| job              | what                                   | how often | priority     |
+|------------------|----------------------------------------|-----------|--------------|
+| listings-watch   | order-book depth for watchlist+holdings| ~5 min    | ACCOUNT_SYNC |
+| prices           | best buy/sell for the whole market     | ~5 min    | MARKET_SWEEP |
+| listings         | order-book depth for the whole market  | hourly    | MARKET_SWEEP |
+| holdings         | what the account holds (feeds the watchlist) | ~30 min | ACCOUNT_SYNC |
+
+The owner's decision (2026-09-10): depth for the *full* market, not just a
+watchlist - it cannot be backfilled, and disk is cheap.  Snapshots are
+compressed.  After a week the growth report says what it actually costs.
+
+Every sweep is resumable (progress saved per chunk), every hole is recorded
+(the trailer's ``missing_ids`` and the gap database), and a sweep that
+overruns its interval says so in the health file - a silent slowdown must
+never look like fresh data.
+"""
+
+from __future__ import annotations
+
+import datetime as _dt
+import json
+import platform
+import threading
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Sequence
+
+from gw2api.client import GW2Client, chunked
+from gw2api.clock import Clock, SystemClock
+from gw2api.errors import GW2Error, MissingPermissionError
+from gw2api.observability import fields, get_logger
+from gw2api.provenance import new_request_id
+from gw2api.ratelimit import Priority
+from gw2api.settings import Settings
+from gw2api.storage import SweepState, StateStore, fingerprint, write_json_atomically
+
+from .archive import SnapshotWriter, growth_report
+from .holdings import HOLDINGS_FEATURES, fetch_holdings, item_ids
+from .watchlist import Watchlist
+
+HEALTH_FILENAME = "market-health.json"
+SCHEDULE_FILENAME = "market-schedule.json"
+#: How long the list of tradable item ids is reused before being re-fetched.
+TRADABLE_TTL_SECONDS = 3600.0
+
+
+@dataclass(frozen=True)
+class Job:
+    name: str
+    kind: str                 # archive folder
+    endpoint: str | None      # None for holdings
+    scope: str                # full | watch | holdings
+    interval_minutes: float
+    priority: Priority
+    description: str
+
+    @property
+    def interval_seconds(self) -> float:
+        return self.interval_minutes * 60.0
+
+
+@dataclass
+class JobRun:
+    """What one run of a job did, in the words the health file needs."""
+
+    name: str
+    run_id: str
+    started_at: str
+    finished_at: str | None = None
+    seconds: float = 0.0
+    ids: int = 0
+    records: int = 0
+    missing: int = 0
+    requests: int = 0
+    resumed: bool = False
+    interrupted: bool = False
+    overran: bool = False
+    output: str | None = None
+    error: str | None = None
+    problems: list[str] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        return self.error is None and not self.interrupted
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+class MarketRecorder:
+    def __init__(
+        self,
+        client: GW2Client,
+        settings: Settings,
+        *,
+        watchlist: Watchlist,
+        clock: Clock | None = None,
+        logger: Any = None,
+    ) -> None:
+        self.client = client
+        self.settings = settings
+        self.watchlist = watchlist
+        self.clock = clock or client.clock or SystemClock()
+        self.log = logger or get_logger("market")
+        self.archive_root = Path(settings.storage.directory) / "market"
+        self.state_dir = Path(settings.storage.state_directory) / "market"
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        self.progress = StateStore(self.state_dir)
+        self.machine = platform.node()
+        market = settings.market
+        # Order matters when several jobs are due at once: holdings feeds the
+        # watchlist, so it runs before the watch sweep; the fast lane runs
+        # before the full-market sweeps.
+        self.jobs: dict[str, Job] = {j.name: j for j in (
+            Job("holdings", "holdings", None, "holdings",
+                market.holdings_interval_minutes, Priority.ACCOUNT_SYNC,
+                "what the account holds; feeds the watchlist"),
+            Job("listings-watch", "listings-watch", "commerce/listings", "watch",
+                market.watchlist_interval_minutes, Priority.ACCOUNT_SYNC,
+                "order-book depth for the watchlist and everything held"),
+            Job("prices", "prices", "commerce/prices", "full",
+                market.prices_interval_minutes, Priority.MARKET_SWEEP,
+                "best buy and sell for every tradable item"),
+            Job("listings", "listings", "commerce/listings", "full",
+                market.listings_interval_minutes, Priority.MARKET_SWEEP,
+                "order-book depth for every tradable item"),
+        )}
+        if not market.record_holdings:
+            del self.jobs["holdings"]
+        self.schedule: dict[str, dict[str, Any]] = self._load_schedule()
+        self.last_runs: dict[str, JobRun] = {}
+        self.cycles = 0
+        self._tradable: tuple[list[int], float] | None = None
+        self._holdings_ids: set[int] = set(self.schedule.get("_holdings", {}).get("ids", []))
+        self._holdings_reason: str | None = None
+        self._holdings_checked = False
+
+    # ------------------------------------------------------------- ids ----
+
+    def tradable_ids(self) -> list[int]:
+        """Every id ``commerce/prices`` lists, re-fetched at most hourly."""
+        now = self.clock.monotonic()
+        if self._tradable is not None and now - self._tradable[1] < TRADABLE_TTL_SECONDS:
+            return self._tradable[0]
+        ids = sorted(int(i) for i in self.client.get_index("commerce/prices", priority=Priority.MARKET_SWEEP,
+                                                           use_cache=False))
+        self._tradable = (ids, now)
+        return ids
+
+    def watch_ids(self) -> list[int]:
+        """Manual watchlist plus current holdings, restricted to tradable items."""
+        tradable = set(self.tradable_ids())
+        return sorted((self.watchlist.ids() | self._holdings_ids) & tradable)
+
+    def holdings_available(self) -> tuple[bool, str | None]:
+        """Whether holdings can be read with this key, checked once against /v2/tokeninfo."""
+        if "holdings" not in self.jobs:
+            return False, "holdings recording is turned off (market.record_holdings)"
+        if not self.client.has_key:
+            return False, "no API key is set - the watchlist is the manual list only"
+        if self._holdings_checked:
+            return self._holdings_reason is None, self._holdings_reason
+        try:
+            self.client.validate_permissions(HOLDINGS_FEATURES)
+            self._holdings_reason = None
+            self._holdings_checked = True
+        except MissingPermissionError as exc:
+            self._holdings_reason = f"the API key cannot read holdings: {exc}"
+            self._holdings_checked = True
+        except GW2Error as exc:
+            # Could not verify (network?).  Try again next time rather than deciding.
+            return False, f"could not verify the key yet: {exc}"
+        return self._holdings_reason is None, self._holdings_reason
+
+    # -------------------------------------------------------- schedule ----
+
+    def _schedule_path(self) -> Path:
+        return self.state_dir / SCHEDULE_FILENAME
+
+    def _load_schedule(self) -> dict[str, dict[str, Any]]:
+        path = self._schedule_path()
+        if not path.is_file():
+            return {}
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except (OSError, json.JSONDecodeError):
+            return {}
+
+    def _save_schedule(self) -> None:
+        write_json_atomically(self._schedule_path(), self.schedule)
+
+    def next_due(self, name: str) -> _dt.datetime | None:
+        raw = self.schedule.get(name, {}).get("next_due")
+        if not raw:
+            return None
+        try:
+            return _dt.datetime.fromisoformat(raw)
+        except ValueError:
+            return None
+
+    def due_jobs(self, now: _dt.datetime | None = None, *, force: bool = False) -> list[Job]:
+        """Jobs whose time has come, fast lane first."""
+        now = now or self.clock.now()
+        due = []
+        for job in self.jobs.values():
+            when = self.next_due(job.name)
+            if force or when is None or when <= now:
+                due.append(job)
+        due.sort(key=lambda j: (int(j.priority), self.next_due(j.name) or now))
+        return due
+
+    def seconds_until_next(self, now: _dt.datetime | None = None) -> float:
+        now = now or self.clock.now()
+        waits = []
+        for job in self.jobs.values():
+            when = self.next_due(job.name)
+            waits.append(0.0 if when is None else max(0.0, (when - now).total_seconds()))
+        return min(waits) if waits else 60.0
+
+    # ------------------------------------------------------------ runs ----
+
+    def run_job(self, job: Job, *, stop: threading.Event | None = None) -> JobRun:
+        if job.scope == "holdings":
+            run = self._run_holdings(job)
+        else:
+            run = self._run_sweep(job, stop=stop)
+        finished = self.clock.now()
+        run.finished_at = finished.isoformat()
+        run.overran = run.seconds > job.interval_seconds
+        if run.overran:
+            self.log.warning(
+                "job overran %s",
+                fields(job=job.name, seconds=round(run.seconds, 1), interval=job.interval_seconds,
+                       note="took longer than its interval; the next snapshot is later than planned"),
+            )
+        entry = self.schedule.setdefault(job.name, {})
+        entry["last"] = run.to_dict()
+        # Next run is measured from the finish so an overrun never queues a burst.
+        entry["next_due"] = (finished + _dt.timedelta(seconds=job.interval_seconds)).isoformat()
+        self._save_schedule()
+        self.last_runs[job.name] = run
+        return run
+
+    def _run_holdings(self, job: Job) -> JobRun:
+        started = self.clock.monotonic()
+        run_id = new_request_id()
+        run = JobRun(name=job.name, run_id=run_id, started_at=self.clock.now().isoformat())
+        available, reason = self.holdings_available()
+        if not available:
+            run.error = reason
+            run.seconds = self.clock.monotonic() - started
+            self.log.warning("holdings skipped %s", fields(reason=reason))
+            return run
+        rows, problems = fetch_holdings(self.client, priority=job.priority)
+        run.problems = problems
+        writer = SnapshotWriter.start(self.archive_root, job.kind, run_id, self.clock.now(),
+                                      compress=self.settings.market.compress)
+        writer.write_header(self._header(job, run_id, ids=None))
+        writer.write_rows(rows)
+        run.output = str(writer.finish({"records": len(rows), "problems": problems,
+                                        "finished_at": self.clock.now().isoformat()}))
+        run.records = len(rows)
+        run.seconds = self.clock.monotonic() - started
+        self._holdings_ids = item_ids(rows)
+        self.schedule["_holdings"] = {"ids": sorted(self._holdings_ids), "at": self.clock.now().isoformat()}
+        if problems:
+            run.error = "; ".join(problems) if not rows else None
+        self.log.info("holdings %s", fields(items=len(rows), distinct=len(self._holdings_ids),
+                                             problems=len(problems) or None, seconds=round(run.seconds, 1)))
+        return run
+
+    def _header(self, job: Job, run_id: str, *, ids: Sequence[int] | None) -> dict[str, Any]:
+        return {
+            "kind": job.kind,
+            "job": job.name,
+            "endpoint": job.endpoint,
+            "scope": job.scope,
+            "request_id": run_id,
+            "started_at": self.clock.now().isoformat(),
+            "game_build": self.client.game_build(),
+            "schema_version": self.client.config.schema_version,
+            "source": "gw2_api",
+            "confidence": "confirmed",
+            "machine": self.machine,
+            "ids_requested": len(ids) if ids is not None else None,
+        }
+
+    def _run_sweep(self, job: Job, *, stop: threading.Event | None) -> JobRun:
+        started = self.clock.monotonic()
+        assert job.endpoint is not None
+        ids = self.tradable_ids() if job.scope == "full" else self.watch_ids()
+        size = self.client.config.max_ids_per_request
+        chunks = list(chunked(ids, size))
+        print_id = fingerprint(ids, size)
+
+        state = self.progress.load(job.name)
+        part = Path(state.output_file) if state and state.output_file else None
+        resumed = bool(state and not state.complete and state.fingerprint == print_id
+                       and state.completed_chunks and part and part.is_file())
+        if resumed:
+            assert state is not None and part is not None
+            writer = SnapshotWriter(part, compress=self.settings.market.compress)
+        else:
+            state = SweepState(endpoint=job.name, run_id=new_request_id(),
+                               started_at=self.clock.now().isoformat(), fingerprint=print_id,
+                               chunk_size=size, total_chunks=len(chunks), total_ids=len(ids))
+            writer = SnapshotWriter.start(self.archive_root, job.kind, state.run_id, self.clock.now(),
+                                          compress=self.settings.market.compress)
+            state.output_file = str(writer.part)
+            writer.write_header(self._header(job, state.run_id, ids=ids))
+        assert state is not None
+        run = JobRun(name=job.name, run_id=state.run_id, started_at=state.started_at, ids=len(ids),
+                     resumed=resumed, records=state.records_written, missing=state.missing_ids,
+                     requests=state.requests_spent)
+        missing: list[str] = list(self.schedule.get(job.name, {}).get("in_flight_missing", [])) if resumed else []
+        self.log.info("sweep start %s", fields(job=job.name, items=len(ids), chunks=len(chunks) - len(state.completed_chunks),
+                                               resumed="yes" if resumed else None, run=state.run_id[:8]))
+        done = set(state.completed_chunks)
+        try:
+            for index, chunk in enumerate(chunks):
+                if index in done:
+                    continue
+                if stop is not None and stop.is_set():
+                    run.interrupted = True
+                    break
+                result = self.client.get_ids(job.endpoint, chunk, priority=job.priority,
+                                             request_id=state.run_id, use_cache=False)
+                rows = []
+                for record in result.records:
+                    row = dict(record.payload)
+                    row["observed_at"] = record.provenance.observed_at.isoformat()
+                    rows.append(row)
+                writer.write_rows(rows)
+                missing.extend(result.missing_ids)
+                state.completed_chunks.append(index)
+                state.records_written += len(rows)
+                state.missing_ids += len(result.missing_ids)
+                state.requests_spent += result.requests_made
+                self.progress.save(state)
+                # The ids that fell out so far travel with the progress, so a
+                # resumed sweep still reports every hole in its trailer.
+                self.schedule.setdefault(job.name, {})["in_flight_missing"] = missing
+                self._save_schedule()
+                run.records, run.missing, run.requests = state.records_written, state.missing_ids, state.requests_spent
+                if result.errors:
+                    run.problems.extend(str(e) for e in result.errors)
+        except KeyboardInterrupt:
+            run.interrupted = True
+            self.progress.save(state)
+            self.log.warning("sweep interrupted %s", fields(job=job.name, done=f"{len(state.completed_chunks)}/{len(chunks)}",
+                                                            note="progress saved; the next run continues from here"))
+            raise
+        except GW2Error as exc:
+            run.error = str(exc)
+            run.interrupted = True
+            self.log.error("sweep stopped job=%s error=%s", job.name, exc)
+
+        run.seconds = self.clock.monotonic() - started
+        if not run.interrupted and len(state.completed_chunks) == len(chunks):
+            final = writer.finish({
+                "finished_at": self.clock.now().isoformat(),
+                "records": state.records_written,
+                "missing_ids": missing,
+                "requests_made": state.requests_spent,
+                "resumed": resumed,
+            })
+            state.finished_at = self.clock.now().isoformat()
+            self.progress.save(state)
+            self.schedule.setdefault(job.name, {}).pop("in_flight_missing", None)
+            run.output = str(final)
+            self.log.info("sweep done %s", fields(job=job.name, items=len(ids), collected=run.records,
+                                                  missing=run.missing or None, requests=run.requests,
+                                                  seconds=round(run.seconds, 1), file=final.name))
+        else:
+            run.output = str(writer.part)
+            self.log.warning("sweep incomplete %s", fields(job=job.name, done=f"{len(state.completed_chunks)}/{len(chunks)}",
+                                                           error=run.error))
+        return run
+
+    # ----------------------------------------------------------- loop ----
+
+    def run_once(self, *, stop: threading.Event | None = None, force: bool = False) -> list[JobRun]:
+        """Run every job that is due, fast lane first, then update the health file."""
+        runs = []
+        for job in self.due_jobs(force=force):
+            if stop is not None and stop.is_set():
+                break
+            runs.append(self.run_job(job, stop=stop))
+            self.write_health()
+        self.cycles += 1
+        self.write_health()
+        return runs
+
+    def run_forever(self, *, stop: threading.Event | None = None, max_cycles: int | None = None) -> int:
+        stop = stop or threading.Event()
+        self.log.info("market recorder starting %s", fields(
+            jobs=",".join(f"{j.name}@{j.interval_minutes:g}min" for j in self.jobs.values()),
+            archive=str(self.archive_root)))
+        while not stop.is_set():
+            self.run_once(stop=stop)
+            if max_cycles is not None and self.cycles >= max_cycles:
+                break
+            wait = min(max(1.0, self.seconds_until_next()), 60.0)
+            self.log.info("heartbeat %s", self.heartbeat())
+            if self.clock.wait(wait, stop):
+                break
+        self.write_health()
+        self.log.info("market recorder stopped after %d cycle(s)", self.cycles)
+        return self.cycles
+
+    # --------------------------------------------------------- health ----
+
+    def heartbeat(self) -> str:
+        limiter = self.client.limiter.snapshot()
+        return fields(alive="yes", cycles=self.cycles, requests=self.client.requests_made,
+                      budget=f"{limiter['level']:.0f}/{limiter['capacity']:.0f}",
+                      rate_limited=limiter["rate_limit_hits"] or None,
+                      watch=len(self.watch_ids()) if self._tradable else None,
+                      next_in=f"{self.seconds_until_next():.0f}s")
+
+    def health_payload(self) -> dict[str, Any]:
+        now = self.clock.now()
+        holdings_ok, holdings_reason = (True, None)
+        if "holdings" in self.jobs:
+            holdings_ok = self._holdings_checked and self._holdings_reason is None
+            holdings_reason = self._holdings_reason
+        return {
+            "alive": True,
+            "checked_at": now.isoformat(),
+            "machine": self.machine,
+            "cycles": self.cycles,
+            "requests_made": self.client.requests_made,
+            "rate_limit": self.client.limiter.snapshot(),
+            "api_key": self.client.key_health.state.value if self.client.has_key else "not set",
+            "game_build": self.client.cache.game_build,
+            "watchlist": {
+                "manual": len(self.watchlist.ids()),
+                "holdings": len(self._holdings_ids),
+                "holdings_available": holdings_ok,
+                "holdings_reason": holdings_reason,
+            },
+            "jobs": {
+                name: {
+                    "description": job.description,
+                    "interval_minutes": job.interval_minutes,
+                    "priority": job.priority.name,
+                    "next_due": self.schedule.get(name, {}).get("next_due"),
+                    "last": self.schedule.get(name, {}).get("last"),
+                }
+                for name, job in self.jobs.items()
+            },
+            "archive": str(self.archive_root),
+        }
+
+    def write_health(self) -> Path:
+        return write_json_atomically(self.state_dir / HEALTH_FILENAME, self.health_payload())
+
+    def disk_report(self) -> dict[str, Any]:
+        return growth_report(self.archive_root, self.clock.now())
+
+
+def read_health(settings: Settings) -> dict[str, Any] | None:
+    path = Path(settings.storage.state_directory) / "market" / HEALTH_FILENAME
+    if not path.is_file():
+        return None
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+__all__ = ["MarketRecorder", "Job", "JobRun", "read_health", "HEALTH_FILENAME", "SCHEDULE_FILENAME"]

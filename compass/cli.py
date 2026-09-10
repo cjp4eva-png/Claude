@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import threading
 from dataclasses import replace
 from pathlib import Path
 from typing import Sequence
@@ -31,10 +32,14 @@ from gw2api.settings import (
     load_settings,
 )
 
+from .archive import human_bytes
 from .http import HttpClient
 from .manifest import parse_time
+from .market import MarketRecorder, read_health
 from .pipeline import ReferenceStore, RefreshOutcome
 from .sources import all_sources
+from .sources.arenanet import read_rows
+from .watchlist import Watchlist
 
 LOG_FILENAME = "compass.log"
 
@@ -233,6 +238,180 @@ def cmd_reject(args: argparse.Namespace) -> int:
 
 
 # --------------------------------------------------------------------------- #
+# Market recorder                                                             #
+# --------------------------------------------------------------------------- #
+
+def _recorder(args: argparse.Namespace) -> tuple[Settings, MarketRecorder]:
+    settings = load_settings(args.config)
+    configure_logging(replace(settings.logging, console=False),
+                      secrets=[settings.api_key] if settings.api_key else [], filename=LOG_FILENAME)
+    ensure_directories(settings)
+    client = GW2Client.from_settings(settings)
+    watchlist = Watchlist(settings.market.watchlist_file)
+    return settings, MarketRecorder(client, settings, watchlist=watchlist)
+
+
+def _print_run(run) -> None:  # type: ignore[no-untyped-def]
+    if run.error and not run.records:
+        print(f"{BAD} {run.name}: {run.error}")
+        return
+    mark = INFO if run.interrupted else OK
+    detail = (f"{run.records:,} records" + (f", {run.missing} missing" if run.missing else "")
+              + (f", {run.requests} requests" if run.requests else "") + f", {run.seconds:.1f}s")
+    note = " (interrupted - resumes next run)" if run.interrupted else ""
+    note += " (OVERRAN its interval)" if run.overran else ""
+    print(f"{mark} {run.name}: {detail}{note}")
+    for problem in run.problems[:3]:
+        print(f"       note: {problem}")
+
+
+def cmd_market_run(args: argparse.Namespace) -> int:
+    settings, recorder = _recorder(args)
+    ok, reason = recorder.holdings_available()
+    if not ok and reason:
+        print(f"{INFO} holdings: {reason}")
+    if args.once:
+        for run in recorder.run_once(force=args.force):
+            _print_run(run)
+        print(f"\n{OK} Done. Health: {recorder.state_dir / 'market-health.json'}")
+        return 0
+    m = settings.market
+    print(f"{OK} Recording: watchlist depth every {m.watchlist_interval_minutes:g} min, prices every "
+          f"{m.prices_interval_minutes:g} min, full depth every {m.listings_interval_minutes:g} min, "
+          f"holdings every {m.holdings_interval_minutes:g} min. Press Ctrl+C to stop.")
+    print(f"       Archive: {recorder.archive_root}")
+    print(f"       Log:     {Path(settings.logging.directory) / LOG_FILENAME}")
+    stop = threading.Event()
+    try:
+        recorder.run_forever(stop=stop, max_cycles=args.cycles)
+    except KeyboardInterrupt:
+        stop.set()
+        recorder.write_health()
+        print(f"\n{OK} Stopped. Progress was saved - the next run continues where this left off.")
+        return 0
+    print(f"\n{OK} Finished after {recorder.cycles} cycle(s).")
+    return 0
+
+
+def cmd_market_status(args: argparse.Namespace) -> int:
+    settings, recorder = _recorder(args)
+    health = read_health(settings)
+    print("Market recorder")
+    print(f"  archive                {recorder.archive_root}")
+    if health is None:
+        print(f"{INFO} It has not run yet. Start it with:  python -m compass market run")
+    else:
+        print(f"  last checked in        {_when(health.get('checked_at'))}")
+        limiter = health.get("rate_limit") or {}
+        print(f"  requests made          {health.get('requests_made', 0):,}"
+              f"   rate limited {limiter.get('rate_limit_hits', 0)} time(s)")
+        wl = health.get("watchlist") or {}
+        line = f"  fast lane              {wl.get('manual', 0)} manual + {wl.get('holdings', 0)} held"
+        if wl.get("holdings_reason"):
+            line += f"   ({wl['holdings_reason']})"
+        print(line)
+        print()
+        for name, info in (health.get("jobs") or {}).items():
+            last = info.get("last") or {}
+            if not last:
+                print(f"{INFO} {name}: never run   (every {info.get('interval_minutes'):g} min)")
+                continue
+            problem = last.get("error")
+            mark = BAD if (problem and not last.get("records")) else (INFO if last.get("interrupted") or last.get("overran") else OK)
+            print(f"{mark} {name}: {last.get('records', 0):,} records"
+                  + (f", {last['missing']} missing" if last.get("missing") else "")
+                  + f", {last.get('seconds', 0):.0f}s   last {_when(last.get('finished_at'))}, next {_when(info.get('next_due'))}"
+                  + ("   OVERRAN its interval" if last.get("overran") else "")
+                  + ("   interrupted" if last.get("interrupted") else ""))
+            print(f"       {info.get('description')}   (every {info.get('interval_minutes'):g} min)")
+            if problem:
+                print(f"       problem: {problem}")
+    print()
+    report = recorder.disk_report()
+    if not report["kinds"]:
+        print(f"{INFO} No snapshots on disk yet.")
+        return 0
+    print("Disk")
+    for kind, info in report["kinds"].items():
+        print(f"  {kind:16} {human_bytes(info['bytes']):>10} in {info['files']:,} files over {info['days_recorded']} day(s)"
+              f"   ~{human_bytes(info['per_day_bytes'])}/day   ~{human_bytes(info['projected_year_bytes'])}/year")
+    print(f"  {'total':16} {human_bytes(report['total_bytes']):>10}"
+          f"   ~{human_bytes(report['per_day_bytes'])}/day   ~{human_bytes(report['projected_year_bytes'])}/year")
+    return 0
+
+
+# --------------------------------------------------------------------------- #
+# Watchlist                                                                   #
+# --------------------------------------------------------------------------- #
+
+def _item_names(settings: Settings) -> Path | None:
+    path = Path(settings.reference.directory) / "api-items" / "items.jsonl"
+    return path if path.is_file() else None
+
+
+def _resolve_item(settings: Settings, text: str) -> tuple[int, str | None]:
+    """An id, or an exact (case-insensitive) item name looked up in the reference data."""
+    if text.strip().isdigit():
+        item_id = int(text)
+        names = _item_names(settings)
+        if names is not None:
+            for row in read_rows(names):
+                if row.get("id") == item_id:
+                    return item_id, str(row.get("name"))
+        return item_id, None
+    names = _item_names(settings)
+    if names is None:
+        raise SystemExit(f"{BAD} Item names are not loaded yet - run 'python -m compass refresh api-items' "
+                         f"first, or give the item id instead of its name.")
+    wanted = text.strip().lower()
+    matches = [(row.get("id"), row.get("name")) for row in read_rows(names)
+               if str(row.get("name", "")).lower() == wanted]
+    if not matches:
+        raise SystemExit(f"{BAD} No item is called '{text}'. Names must match exactly (capitalisation does not matter).")
+    if len(matches) > 1:
+        listing = ", ".join(f"{name} (id {item_id})" for item_id, name in matches[:8])
+        raise SystemExit(f"{INFO} '{text}' matches {len(matches)} items: {listing}. Use the id instead.")
+    return int(matches[0][0]), str(matches[0][1])
+
+
+def cmd_watch_list(args: argparse.Namespace) -> int:
+    settings = load_settings(args.config)
+    watchlist = Watchlist(settings.market.watchlist_file)
+    entries = watchlist.entries()
+    print(f"Watchlist file: {watchlist.path}")
+    if not entries:
+        print(f"{INFO} No manual items. Everything the account holds is watched automatically; "
+              f"add more with:  python -m compass watch add \"Item Name\"")
+        return 0
+    for item_id, entry in entries:
+        note = f"   {entry['note']}" if entry.get("note") else ""
+        print(f"  {item_id:>7}  {entry.get('name') or '(name unknown)'}{note}")
+    print(f"{OK} {len(entries)} manual item(s), plus everything the account holds.")
+    return 0
+
+
+def cmd_watch_add(args: argparse.Namespace) -> int:
+    settings = load_settings(args.config)
+    watchlist = Watchlist(settings.market.watchlist_file)
+    item_id, name = _resolve_item(settings, args.item)
+    added = watchlist.add(item_id, name=name, note=args.note)
+    print(f"{OK} {'Added' if added else 'Updated'} {name or item_id} (id {item_id}). "
+          f"It is snapshotted every {settings.market.watchlist_interval_minutes:g} minutes from the next cycle.")
+    return 0
+
+
+def cmd_watch_remove(args: argparse.Namespace) -> int:
+    settings = load_settings(args.config)
+    watchlist = Watchlist(settings.market.watchlist_file)
+    item_id, name = _resolve_item(settings, args.item)
+    if watchlist.remove(item_id):
+        print(f"{OK} Removed {name or item_id} (id {item_id}). If the account holds it, it stays in the fast lane anyway.")
+        return 0
+    print(f"{INFO} {name or item_id} (id {item_id}) was not on the manual watchlist.")
+    return 0
+
+
+# --------------------------------------------------------------------------- #
 # Wiring                                                                      #
 # --------------------------------------------------------------------------- #
 
@@ -272,6 +451,26 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("reject", help="discard a held-back update")
     p.add_argument("source")
     p.set_defaults(func=cmd_reject)
+
+    market = sub.add_parser("market", help="the market recorder: prices, order books, holdings").add_subparsers(dest="market_command")
+    p = market.add_parser("run", help="record continuously (Ctrl+C to stop)")
+    p.add_argument("--once", action="store_true", help="run whatever is due once, then exit")
+    p.add_argument("--force", action="store_true", help="with --once: run every job, due or not")
+    p.add_argument("--cycles", type=int, default=None, help=argparse.SUPPRESS)
+    p.set_defaults(func=cmd_market_run)
+    p = market.add_parser("status", help="what it recorded, when it is next due, and disk growth")
+    p.set_defaults(func=cmd_market_status)
+
+    watch = sub.add_parser("watch", help="the manual watchlist (holdings are watched automatically)").add_subparsers(dest="watch_command")
+    p = watch.add_parser("list", help="show the manual watchlist")
+    p.set_defaults(func=cmd_watch_list)
+    p = watch.add_parser("add", help="add an item by id or exact name")
+    p.add_argument("item")
+    p.add_argument("--note", default=None, help="why you are watching it")
+    p.set_defaults(func=cmd_watch_add)
+    p = watch.add_parser("remove", help="remove an item by id or exact name")
+    p.add_argument("item")
+    p.set_defaults(func=cmd_watch_remove)
     return parser
 
 

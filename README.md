@@ -25,6 +25,7 @@ libraries.
 - [When something goes wrong](#when-something-goes-wrong)
 - [Keeping your API key private](#keeping-your-api-key-private)
 - [GW2 Compass reference data](#gw2-compass-reference-data)
+- [GW2 Compass market recorder](#gw2-compass-market-recorder)
 
 ---
 
@@ -378,6 +379,18 @@ which line to look at and why.
 | `arenanet_sources` | `["api-items", "api-recipes", "api-skins", "api-achievements", "api-achievement-categories", "api-achievement-groups", "api-currencies", "api-continents", "api-maps", "api-professions", "api-specializations", "api-traits", "api-skills", "api-masteries", "api-itemstats", "api-materials", "api-legendaryarmory", "api-quests", "api-stories", "api-story-seasons", "api-dailycrafting", "api-mapchests", "api-worldbosses", "api-wizardsvault-listings", "api-wizardsvault-objectives"]` | Which datasets to load from the Guild Wars 2 API itself (items, recipes, skins, maps and so on). They refresh when the game build changes, not on a calendar. Remove one to skip it; every name that can go here is already in this list. |
 | `collapse_threshold` | `0.8` | A refreshed dataset whose record counts fall below this fraction of the copy already loaded is rejected as broken instead of adopted. 0.8 means a drop of more than a fifth is treated as a failure, not an update. |
 
+#### `market` — the market recorder: how often to snapshot prices, order books and holdings
+
+| Setting | Default | What it does |
+|---|---|---|
+| `prices_interval_minutes` | `5` | How often to snapshot the best buy and sell price of every tradable item (about 27,000 items, 135 requests). Five minutes is comfortable within the rate limit; going below two starts to crowd out the other jobs. |
+| `listings_interval_minutes` | `60` | How often to snapshot the full order book (every buy and sell tier) of every tradable item. Heavier per item than prices, and the biggest use of disk. Hourly was chosen so a year fits comfortably on the NAS; check 'python -m compass market status' after a week and adjust. |
+| `watchlist_interval_minutes` | `5` | How often to snapshot the full order book for the fast lane: the watchlist plus everything the account currently holds. These go first whenever the rate-limit budget is contested. |
+| `holdings_interval_minutes` | `30` | How often to read what the account holds (material storage, bank, shared slots, every character's bags). The result is snapshotted and folded into the fast lane. Needs a key with the account, inventories and characters permissions; without one, the watchlist is the manual list only. |
+| `record_holdings` | `true` | Whether to read and snapshot holdings at all. Turn off only if you never want the recorder touching account data. |
+| `compress` | `true` | Compress each finished snapshot (gzip). Roughly a tenth of the size; the cost is a moment of CPU when a sweep ends. There is no reason to turn it off. |
+| `watchlist_file` | `%UserProfile%/GW2Compass/config/watchlist.json` | The file holding the items you added to the watchlist by hand. Edit it with 'python -m compass watch add' and 'watch remove' rather than directly. |
+
 <!-- settings-table:end -->
 
 ---
@@ -664,6 +677,99 @@ deliberately turned off for maintenance. Nothing to do but wait.
 `python -m compass review blacklion-odds` to see exactly which words changed,
 then `adopt` or `reject`. This is the one page whose silent change would
 quietly corrupt every chest valuation, so it is never adopted on its own.
+
+---
+
+## GW2 Compass market recorder
+
+The trading post API only ever answers "what is the market *right now*".
+There is no history endpoint. Every price chart anyone has ever shown you was
+built by polling and storing, and a day you did not record is gone for good.
+The market recorder is that polling, running continuously.
+
+It records four things, on two speeds, sharing one rate-limit budget:
+
+| What | Scope | How often | Goes first? |
+|---|---|---|---|
+| Order-book depth (every buy and sell tier) | the **fast lane**: your watchlist plus everything the account holds | every 5 minutes | **yes** |
+| Best buy and sell price | every tradable item (~27,000) | every 5 minutes | |
+| Order-book depth | every tradable item | hourly | |
+| What the account holds (materials, bank, shared slots, every character's bags) | the account | every 30 minutes | yes |
+
+Depth is recorded for the whole market on purpose: it cannot be backfilled,
+and disk is cheaper than discovering in a year that an item you never thought
+to watch has no history. Snapshots are compressed. Everything lands under
+`C:\Users\<you>\GW2Compass\archive\market\`, one file per sweep, in a folder
+per day.
+
+### Running it
+
+Double-click **`Start Market Recorder.cmd`** in the project folder, or run:
+
+```
+python -m compass market run
+```
+
+Leave the window open. Press Ctrl+C (or close the window) to stop; a sweep
+that was half done continues from where it stopped the next time. To run a
+single pass and exit:
+
+```
+python -m compass market run --once
+```
+
+The recorder needs the API key for the holdings part (the `account`,
+`inventories` and `characters` permissions). Without it, everything else
+still records and the fast lane is just your manual watchlist.
+
+### The watchlist
+
+Everything the account holds is in the fast lane automatically. To add items
+you do not hold yet:
+
+```
+python -m compass watch add "Glob of Ectoplasm"
+python -m compass watch add 19721 --note "watching for a dip"
+python -m compass watch remove "Glob of Ectoplasm"
+python -m compass watch list
+```
+
+Names must match exactly (capitalisation does not matter) and need the item
+data to be loaded (`python -m compass refresh api-items`). Additions take
+effect from the next cycle. Project-driven additions come later.
+
+### How to tell whether it's working
+
+```
+python -m compass market status
+```
+
+Shows, for each of the four jobs, what the last run recorded, how long it
+took, when the next one is due, and two warnings that must never be silent:
+**OVERRAN its interval** (a sweep took longer than the gap between sweeps,
+so snapshots are further apart than planned) and **rate limited** (the API
+pushed back - usually something else on the network is also calling it).
+
+It also shows disk use per kind of snapshot, per day, and what a year would
+cost at that rate. **Check it after the first week** and adjust the intervals
+in the settings file if the estimates were off.
+
+### When something goes wrong
+
+**"holdings: the API key cannot read holdings"** — the key lacks the
+`inventories` or `characters` permission. Everything else records; the fast
+lane is the manual list only. Make a new key with those boxes ticked.
+
+**"OVERRAN its interval"** — normal once in a while (the API was slow). If it
+is every time, the interval is too short for your connection: raise
+`market.prices_interval_minutes` or `market.listings_interval_minutes`.
+
+**"rate limited N time(s)"** — the API's limit is shared by everything on your
+connection. Run only one recorder, and check for other tools polling the
+API (overlays, browser extensions, a second copy of this program).
+
+**A sweep says "interrupted"** — the recorder was stopped mid-sweep. It
+continues automatically on the next run; nothing is lost.
 
 ---
 

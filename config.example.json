@@ -134,5 +134,14 @@
       "api-wizardsvault-objectives"
     ],
     "collapse_threshold": 0.8
+  },
+  "market": {
+    "prices_interval_minutes": 5,
+    "listings_interval_minutes": 60,
+    "watchlist_interval_minutes": 5,
+    "holdings_interval_minutes": 30,
+    "record_holdings": true,
+    "compress": true,
+    "watchlist_file": "%UserProfile%/GW2Compass/config/watchlist.json"
   }
 }

@@ -58,6 +58,7 @@ DEFAULT_LOG_DIR = f"{DEFAULT_DATA_ROOT}/logs"
 #: laid out as the external-data-layer spec §2.2 asks.
 DEFAULT_REFERENCE_DIR = f"{DEFAULT_DATA_ROOT}/reference"
 DEFAULT_CONFIG_DIR = f"{DEFAULT_DATA_ROOT}/config"
+DEFAULT_WATCHLIST_FILE = f"{DEFAULT_CONFIG_DIR}/watchlist.json"
 #: Where the hand-obtained files (Mystic Crafting DB, wardrobe JSON, event
 #: schedule) live.  The operator keeps them on the NAS; note the space.
 DEFAULT_LOCAL_FILES_DIR = "N:/GW2 Compass"
@@ -384,6 +385,34 @@ OPTIONS: tuple[Option, ...] = (
            "A refreshed dataset whose record counts fall below this fraction of the "
            "copy already loaded is rejected as broken instead of adopted. 0.8 means "
            "a drop of more than a fifth is treated as a failure, not an update."),
+
+    Option("market.prices_interval_minutes", NUMBER, 5,
+           "How often to snapshot the best buy and sell price of every tradable item "
+           "(about 27,000 items, 135 requests). Five minutes is comfortable within the "
+           "rate limit; going below two starts to crowd out the other jobs."),
+    Option("market.listings_interval_minutes", NUMBER, 60,
+           "How often to snapshot the full order book (every buy and sell tier) of every "
+           "tradable item. Heavier per item than prices, and the biggest use of disk. "
+           "Hourly was chosen so a year fits comfortably on the NAS; check "
+           "'python -m compass market status' after a week and adjust."),
+    Option("market.watchlist_interval_minutes", NUMBER, 5,
+           "How often to snapshot the full order book for the fast lane: the watchlist "
+           "plus everything the account currently holds. These go first whenever the "
+           "rate-limit budget is contested."),
+    Option("market.holdings_interval_minutes", NUMBER, 30,
+           "How often to read what the account holds (material storage, bank, shared "
+           "slots, every character's bags). The result is snapshotted and folded into "
+           "the fast lane. Needs a key with the account, inventories and characters "
+           "permissions; without one, the watchlist is the manual list only."),
+    Option("market.record_holdings", YESNO, True,
+           "Whether to read and snapshot holdings at all. Turn off only if you never "
+           "want the recorder touching account data."),
+    Option("market.compress", YESNO, True,
+           "Compress each finished snapshot (gzip). Roughly a tenth of the size; the "
+           "cost is a moment of CPU when a sweep ends. There is no reason to turn it off."),
+    Option("market.watchlist_file", TEXT, DEFAULT_WATCHLIST_FILE,
+           "The file holding the items you added to the watchlist by hand. Edit it "
+           "with 'python -m compass watch add' and 'watch remove' rather than directly."),
 )
 
 OPTIONS_BY_PATH: Mapping[str, Option] = {o.path: o for o in OPTIONS}
@@ -658,6 +687,19 @@ class ReferenceSettings:
 
 
 @dataclass(frozen=True)
+class MarketSettings:
+    """The market recorder: two speeds sharing one rate-limit budget."""
+
+    prices_interval_minutes: float = 5.0
+    listings_interval_minutes: float = 60.0
+    watchlist_interval_minutes: float = 5.0
+    holdings_interval_minutes: float = 30.0
+    record_holdings: bool = True
+    compress: bool = True
+    watchlist_file: str = DEFAULT_WATCHLIST_FILE
+
+
+@dataclass(frozen=True)
 class Settings:
     """Everything the application needs, already validated."""
 
@@ -667,6 +709,7 @@ class Settings:
     storage: StorageSettings = field(default_factory=StorageSettings)
     sweep: SweepSettings = field(default_factory=SweepSettings)
     reference: ReferenceSettings = field(default_factory=ReferenceSettings)
+    market: MarketSettings = field(default_factory=MarketSettings)
     #: Never logged, never printed, never included in an error message.
     api_key: str | None = None
     #: Where the key came from, for the status line.  Not the key itself.
@@ -815,6 +858,15 @@ def settings_from_values(
             user_agent=str(values["reference.user_agent"]),
             collapse_threshold=float(values["reference.collapse_threshold"]),
         ),
+        market=MarketSettings(
+            prices_interval_minutes=float(values["market.prices_interval_minutes"]),
+            listings_interval_minutes=float(values["market.listings_interval_minutes"]),
+            watchlist_interval_minutes=float(values["market.watchlist_interval_minutes"]),
+            holdings_interval_minutes=float(values["market.holdings_interval_minutes"]),
+            record_holdings=bool(values["market.record_holdings"]),
+            compress=bool(values["market.compress"]),
+            watchlist_file=expand_path(str(values["market.watchlist_file"]), env),
+        ),
         api_key=api_key,
         api_key_source=key_source,
         config_path=config_path,
@@ -939,7 +991,7 @@ def options_table() -> list[tuple[str, str, str]]:
 
 
 __all__ = [
-    "Settings", "LoggingSettings", "StorageSettings", "SweepSettings", "ReferenceSettings",
+    "Settings", "LoggingSettings", "StorageSettings", "SweepSettings", "ReferenceSettings", "MarketSettings",
     "expand_path", "KNOWN_REFERENCE_SOURCES", "ARENANET_REFERENCE_SOURCES", "WEB_REFERENCE_SOURCES",
     "DEFAULT_DATA_ROOT", "DEFAULT_REFERENCE_DIR",
     "DEFAULT_CONFIG_DIR", "DEFAULT_LOCAL_FILES_DIR",
