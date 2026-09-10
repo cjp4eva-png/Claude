@@ -1,0 +1,17 @@
+{
+  "_note": "Salvage kits: how many uses a kit has and, for the endless ones, the fee each use costs. A kit bought from a vendor is priced from its vendor offer divided by its charges; an endless kit uses per_use_copper. A kit with neither (Black Lion, Mystic, ascended kits) keeps its distributions but its use is 'not priced'. Source: GW2 Wiki, 'Salvage kit' (uses and fees as of 2026-09).",
+  "kits": {
+    "Crude Salvage Kit": {"charges": 15, "item": "Crude Salvage Kit"},
+    "Basic Salvage Kit": {"charges": 25, "item": "Basic Salvage Kit"},
+    "Fine Salvage Kit": {"charges": 25, "item": "Fine Salvage Kit"},
+    "Journeyman's Salvage Kit": {"charges": 25, "item": "Journeyman's Salvage Kit"},
+    "Master's Salvage Kit": {"charges": 25, "item": "Master's Salvage Kit"},
+    "Copper-Fed Salvage-o-Matic": {"per_use_copper": 3, "item": "Copper-Fed Salvage-o-Matic", "aliases": ["Copper-Fed", "CopperFed", "Copper Fed Salvage-o-Matic"]},
+    "Silver-Fed Salvage-o-Matic": {"per_use_copper": 60, "item": "Silver-Fed Salvage-o-Matic", "aliases": ["Silver-Fed", "SilverFed", "Silver Fed Salvage-o-Matic"]},
+    "Runecrafter's Salvage-o-Matic": {"per_use_copper": 30, "item": "Runecrafter's Salvage-o-Matic", "aliases": ["Runecrafter's", "Runecraft", "Rune-crafter's Salvage-o-Matic"]},
+    "Black Lion Salvage Kit": {"charges": 25, "item": "Black Lion Salvage Kit", "note": "bought with statuettes or from the gem store - its use is not priced here"},
+    "Mystic Salvage Kit": {"charges": 250, "item": "Mystic Salvage Kit", "note": "made in the Mystic Forge - its use is not priced here"},
+    "Ascended Salvage Kit": {"charges": 20, "item": "Ascended Salvage Kit", "note": "bought with fractal currency - its use is not priced here"},
+    "Ascended Salvage Tool": {"charges": 1, "item": "Ascended Salvage Tool", "note": "bought with fractal currency - its use is not priced here"}
+  }
+}

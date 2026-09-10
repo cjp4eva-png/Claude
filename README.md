@@ -943,7 +943,39 @@ it**, and the higher figure wins:
   to `state/graph/pays-for-itself.jsonl` (and the log) so the market scanner
   can pick them up later.
 
-Still to come: salvage, and valuing currencies you do *not* have enough of.
+### Salvage: what a drop is worth taken apart
+
+`value` now also compares **salvaging** with selling, vendoring or opening:
+
+    python -m compass value "Piece of Rare Unidentified Gear" --qty 100
+    [ -- ] Realisable now: ...  (salvaged)  [estimated]
+           Salvage them: salvage with Silver-Fed Salvage-o-Matic (Silver-Fed Salvage-o-Matic at 60c a use), worth about ... against ... sold as it is.
+
+- **Where the numbers come from.** The wiki's salvage-research pages (35
+  of them, already in the reference store): globs of ectoplasm by kit, both
+  unidentified-gear pieces by kit and whether they were identified first,
+  every rune, sigil and relic, ascended gear, and the Research Note tables.
+  Each figure shows the recorded salvages behind it. Everything is
+  **estimated**.
+- **The kit is part of the price.** A curated table
+  (`compass/curated/salvage_kits.json`) gives each kit's uses and the fee
+  of the endless ones; vendor kits are priced from their vendor offer. The
+  best priced kit wins. A kit whose use cannot be priced (Black Lion,
+  Mystic, ascended kits) is never chosen over a priced one, and if it is
+  the only one on record the result is honest "unknown".
+- **Salvaging as a way to obtain something.** `cost` considers salvaging an
+  item you can buy, buy from a vendor, or already own - the six best-yielding
+  ones - with the kit's use added and everything else that comes out netted
+  off. "Lucent Motes by salvaging cheap runes" falls out of this.
+- **What it will not price** it says so: the random charm or symbol a rune
+  gives (one of three kinds), wallet currencies such as Research Notes
+  (until the currency step), and gear the pages only count.
+
+Random gear pieces from containers are still not priced: the wiki's salvage
+research covers named items, not "a masterwork level-80 rifle", and the
+program says so rather than guessing.
+
+Still to come: valuing currencies you do *not* have enough of.
 
 ---
 

@@ -717,3 +717,50 @@ economic cost is below zero, the route is known and unblocked, and writes a
 JSON line to the journal (`state/graph/pays-for-itself.jsonl`, path passed by
 the CLI) plus a log line.  The CLI headline reads "pays for itself: this route
 returns about X more than it costs, and the <item> come with it".
+
+
+## Curated edges, part 3: salvage (`compass/graph/salvage.py`)
+
+**Data.** `SalvageResearch.load` reads `wiki-salvage-rates` (user pages,
+footers and pre-patch archives skipped) into `SalvageDistribution(subject,
+kit, method, outcomes, samples, source)` per item, with a reverse index
+`sources_for(item)`.  Four shapes:
+
+* `{{Salvage research header}}` (`icon links` = columns, the first is the
+  subject) + `{{Salvage research line|group|count|out...}}`; lines are
+  summed per `group`.  A group that names a kit (`Salvage Kit` /
+  `Salvage-o-Matic` / `Salvage Tool`) is the kit, the subject is the page's
+  item; otherwise the group is the subject's shape: `Superior` on the rune
+  page -> every `UpgradeComponent` named `Superior Rune of ...`, `Amulet` on
+  the dark-energy page -> ascended trinkets, an amulet's name on the
+  Salvaged Excellence page -> that item.
+* research tables per section (the unidentified-gear pages): the tool slot
+  with the largest count is the kit, a heading mentioning identifying (but
+  not "no identify") sets `method = "after identifying"`, `Exotic
+  equipment` becomes a `gear` outcome.
+* the relic table: rows `[[Relic]] | qty | kit | motes | charms...` summed
+  per relic.
+* the Research Note tables: rows `Rarity Level | {{item icon}} | ... |
+  Average`, the average notes per salvage as a `currency` outcome; `Asc` /
+  `Master` / `MW` abbreviations and `#itemct` suffixes understood; zero-note
+  and unsalvageable sections skipped.
+
+**Kits.** `compass/curated/salvage_kits.json`: uses per kit and the fee of
+the endless ones (with aliases as the pages abbreviate them).  `Graph._kit_cost`
+prices a use from `per_use_copper`, else from the cheapest all-coin vendor
+offer for the kit item divided by its uses, else "not priced".
+
+**Value side.** `_salvage_value` runs for every item (unless `NoSalvage`,
+depth-bounded, loop-guarded): each outcome valued at the expected quantity
+through `_value`, the kit's use deducted, the best priced kit chosen; a kit
+with no priced use is kept only when nothing priced exists, as an unknown.
+`_prefer_salvaging` (inside `_prefer_opening`) makes `salvage` the method
+when it beats the current figure, else notes what salvaging would give.
+
+**Cost side.** `_salvage_candidates` (obtainable sources, one per source,
+`OPEN_CANDIDATES`, depth <= `OPEN_COST_DEPTH`) and `_salvage_step`: sources
+through `_cost`, kit use as a `currency` child (unknown when unpriced),
+other outcomes as `recovered`.  Both preload walks include salvage outcomes.
+
+`GEAR_NOTE` now reads "random gear - no salvage research on record, not
+priced": the pages cover named items, not random drops by rarity.

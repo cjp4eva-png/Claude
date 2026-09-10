@@ -46,6 +46,7 @@ from .loaders import MarketData, ReferenceData
 from .model import Book, Item, Recipe, Step, worst
 from .places import Places
 from .research import ForgeResearch
+from .salvage import SalvageDistribution, SalvageResearch
 
 #: The trading post takes 5% on listing and 10% on sale, each at least 1c.
 #: Applied here, once, at the edge definition - never at a call site.
@@ -209,7 +210,9 @@ class Graph:
     def __init__(self, reference: ReferenceData, market: MarketData, account: AccountState | None = None,
                  *, curated: MysticCraftingData | None = None, places: Places | None = None,
                  research: ForgeResearch | None = None, drops: DropResearch | None = None,
+                 salvage: SalvageResearch | None = None,
                  max_depth: int = MAX_DEPTH, journal: Path | None = None) -> None:
+        self.salvage = salvage
         self.journal = journal
         self.log = get_logger("graph")
         self.reference = reference
@@ -256,6 +259,7 @@ class Graph:
         owned, owned_note = self._owned(item)
         book = self.market.book(item.id) if ok else None
         opened = self._open_value(item, quantity, depth=depth, stack=stack)
+        salvaged = self._salvage_value(item, quantity, depth=depth, stack=stack)
 
         if ok and book is None:
             if self.market.book_missing(item.id):
@@ -269,7 +273,7 @@ class Graph:
                                  f"Unknown until depth is recorded. Vendor floor: {self._money(vendor_total)}.",
                                  ok, reason, vendor_total=vendor_total, owned=owned, owned_note=owned_note, notes=[note],
                                  method="unknown", opened=opened)
-            return self._prefer_opening(result, opened)
+            return self._prefer_opening(result, opened, salvaged)
 
         if not ok:
             fallback = self._vendor_or_unsellable(item, quantity)
@@ -293,7 +297,7 @@ class Graph:
                 result.recommendation = f"Not tradable ({reason}). Best use: {best_way.note}."
             elif ways:
                 result.alternatives = ways
-            return self._prefer_opening(result, opened)
+            return self._prefer_opening(result, opened, salvaged)
 
         assert book is not None
         remaining = quantity
@@ -343,10 +347,11 @@ class Graph:
                              list_estimate=list_estimate, vendor_total=vendor_total, book=book,
                              owned=owned, owned_note=owned_note, notes=notes,
                              method="tp_sell" if sold else steps[-1].kind, opened=opened)
-        return self._prefer_opening(result, opened)
+        return self._prefer_opening(result, opened, salvaged)
 
-    def _prefer_opening(self, result: ValueResult, opened: OpenValue | None) -> ValueResult:
-        """Opening wins when its priced contents beat selling or vendoring unopened."""
+    def _prefer_opening(self, result: ValueResult, opened: OpenValue | None, salvaged: Step | None = None) -> ValueResult:
+        """Opening or salvaging wins when what comes out beats selling or vendoring as is."""
+        result = self._prefer_salvaging(result, salvaged)
         if opened is None:
             return result
         if opened.total is not None and opened.usable and (result.total is None or opened.total > result.total):
@@ -377,6 +382,108 @@ class Graph:
         else:
             result.notes.append("opening it: " + ("; ".join(opened.unpriced[:3]) if opened.unpriced else "nothing could be priced"))
         return result
+
+    def _prefer_salvaging(self, result: ValueResult, salvaged: Step | None) -> ValueResult:
+        if salvaged is None:
+            return result
+        if salvaged.total is not None and (result.total is None or salvaged.total > result.total):
+            sold = result.total
+            result.alternatives = result.steps + result.alternatives
+            result.steps = [salvaged]
+            result.total = salvaged.total
+            result.confidence = worst(result.confidence if sold is not None else "confirmed", salvaged.confidence)
+            result.method = "salvage"
+            against = f" against {self._money(sold)} {'sold' if result.tradable else 'vendored'} as it is" if sold else ""
+            result.recommendation = (f"Salvage {'it' if result.quantity == 1 else 'them'}: "
+                                     f"{salvaged.note.split(';')[0]}, worth about {self._money(salvaged.total)}{against}.")
+        elif salvaged.total is not None:
+            result.notes.append(f"salvaging instead ({salvaged.note.split(';')[0]}) would give about "
+                                f"{self._money(salvaged.total)} - less than {self._money(result.total)}")
+            result.alternatives.append(salvaged)
+        else:
+            result.notes.append(f"salvage research exists but cannot be priced: {salvaged.note}")
+        return result
+
+    def _kit_cost(self, kit_name: str | None, uses: int) -> tuple[int | None, str]:
+        """What ``uses`` salvages cost in kit, from the curated kit table and the vendors."""
+        if self.salvage is None:
+            return None, "no salvage data loaded"
+        if not kit_name:
+            return 0, "kit not recorded, its cost not counted"
+        kit = self.salvage.kit(kit_name)
+        if kit is None:
+            return None, f"{kit_name} is not in the kit table - its use is not priced"
+        if kit.per_use_copper is not None:
+            return kit.per_use_copper * uses, f"{kit.name} at {self._money(kit.per_use_copper)} a use"
+        if kit.charges and self.curated is not None:
+            ids = self.reference._by_name.get(kit.item.lower(), [])
+            for kit_id in ids:
+                for offer in self.curated.vendor_offers(kit_id):
+                    if all(c.kind == "currency" and c.id == COIN for c in offer.costs):
+                        per_use = offer.gold_per_purchase / (kit.charges * offer.quantity)
+                        return int(round(per_use * uses)), f"{kit.name} at {self._money(per_use)} a use ({self._money(offer.gold_per_purchase)} for {kit.charges} uses)"
+        return None, f"{kit.name}: {kit.note or 'no coin price on record'} - its use is not priced"
+
+    def _salvage_value(self, item: Item, quantity: int, *, depth: int, stack: frozenset[int]) -> Step | None:
+        """Expected salvage output of ``quantity`` units through the value model, the
+        best priced kit's use deducted.  Kits with no priced use are followed only
+        when nothing else is on record, and then the result is unknown."""
+        if self.salvage is None or "NoSalvage" in item.flags or item.id in stack or depth >= OPEN_DEPTH:
+            return None
+        best: tuple[int, Step] | None = None
+        unpriced_kit: Step | None = None
+        for dist in self.salvage.get(item.id):
+            kit_cost, kit_note = self._kit_cost(dist.kit, quantity)
+            lines: list[Step] = []
+            unpriced: list[str] = []
+            total = 0
+            priced = False
+            confidence = "estimated"
+            for outcome in sorted(dist.outcomes, key=lambda o: -o.expected):
+                expected_total = outcome.expected * quantity
+                per = f"about {outcome.expected:.3g} per salvage"
+                if outcome.kind == "item" and outcome.id in self.reference.items:
+                    child = self.reference.items[outcome.id]
+                    units = int(round(expected_total))
+                    scale = 1.0
+                    if units < 1:
+                        units, scale = 1, expected_total
+                    sub = self._value(child, units, depth=depth + 1, stack=stack | {item.id})
+                    if sub.total is None:
+                        unpriced.append(f"{outcome.expected:.3g} {child.name} ({sub.recommendation.rstrip('.')})")
+                        continue
+                    line_total = int(round(sub.total * scale))
+                    total += line_total
+                    priced = True
+                    confidence = worst(confidence, sub.confidence)
+                    how = {"tp_sell": "sold", "vendor_sell": "vendored", "open": "opened", "redeem": "redeemed",
+                           "use": "used", "salvage": "salvaged again", "unsellable": "worth nothing"}.get(sub.method, sub.method)
+                    lines.append(Step("content", child.id, child.name, units, line_total, sub.confidence, f"{per}; {how}",
+                                      unit_price=sub.total / units if units else None))
+                else:
+                    unpriced.append(f"{outcome.expected:.3g} {outcome.name}" + (f" ({outcome.note})" if outcome.note else ""))
+            if not priced:
+                continue
+            where = (f"salvage with {dist.kit}" if dist.kit else "salvage (the page does not say which kit)") + (f" {dist.method}" if dist.method else "")
+            note = where + (f"; {kit_note}" if dist.kit else "; kit cost not counted") + (f"; {dist.samples:,} recorded salvages" if dist.samples else "")
+            if unpriced:
+                note += "; not priced: " + "; ".join(unpriced[:4])
+            if kit_cost is None:
+                step = Step("salvage", item.id, item.name, quantity, None, "unknown", note, children=lines[:10])
+                if unpriced_kit is None:
+                    unpriced_kit = step
+                continue
+            net = total - kit_cost
+            children = lines[:10]
+            if kit_cost:
+                children.append(Step("currency", None, "kit use", quantity, kit_cost, "curated", kit_note))
+            step = Step("salvage", item.id, item.name, quantity, net, confidence, note, children=children,
+                        unit_price=net / quantity if quantity else None)
+            if best is None or net > best[0]:
+                best = (net, step)
+        if best is not None:
+            return best[1]
+        return unpriced_kit
 
     def _preload_value_books(self, item: Item) -> None:
         """One pass over the listings for the item, everything it can contain, and
@@ -409,6 +516,11 @@ class Graph:
                         stack.append((content.id, depth + 1))
                 for key_id, _ in dist.requires:
                     wanted.add(key_id)
+            if self.salvage is not None:
+                for sdist in self.salvage.get(item_id):
+                    for outcome in sdist.outcomes:
+                        if outcome.kind == "item" and outcome.id is not None:
+                            stack.append((outcome.id, depth + 1))
             child = self.reference.items.get(item_id)
             if child is not None and not self.tradable(child)[0]:
                 if self.curated is not None:
@@ -713,6 +825,12 @@ class Graph:
                     for content in dist.contents:
                         if content.kind == "item" and content.id is not None:
                             wanted.add(content.id)
+            if self.salvage is not None and depth <= OPEN_COST_DEPTH:
+                for source_id, sdist, _ in self.salvage.sources_for(item_id)[:OPEN_CANDIDATES * 3]:
+                    stack.append((source_id, depth + 1))
+                    for outcome in sdist.outcomes:
+                        if outcome.kind == "item" and outcome.id is not None:
+                            wanted.add(outcome.id)
         # Anything in the cost tree may be owned (its value is the opportunity cost) or
         # come back from a container; walk the value side for all of it in the same pass.
         for item_id in list(wanted):
@@ -730,7 +848,7 @@ class Graph:
         if result.total == 0 and result.method in ("unsellable", "unknown"):
             return 0, f"uses up {quantity:,} of yours (cannot be sold, so nothing is given up)"
         verb = {"tp_sell": "if sold", "vendor_sell": "if vendored", "open": "if opened",
-                "redeem": "if redeemed at a vendor", "use": "if used"}.get(result.method, "if realised")
+                "redeem": "if redeemed at a vendor", "use": "if used", "salvage": "if salvaged"}.get(result.method, "if realised")
         return result.total, f"uses up {quantity:,} of yours, worth about {self._money(result.total)} {verb}"
 
     def _cost(self, item: Item, need: int, *, depth: int, stack: frozenset[int]) -> CostResult:
@@ -801,6 +919,15 @@ class Graph:
                     states.append(self._ledger.snapshot())
                 if skipped:
                     notes.append(f"{skipped} other container(s) give this item; only the {OPEN_CANDIDATES} best-yielding "
+                                 f"obtainable ones were considered")
+            if self.salvage is not None and depth <= OPEN_COST_DEPTH:
+                candidates, skipped = self._salvage_candidates(item)
+                for source, dist, expected in candidates:
+                    self._ledger.restore(before)
+                    options.append((self._salvage_step(item, shortfall, source, dist, expected, depth=depth, stack=stack | {item.id}), 0))
+                    states.append(self._ledger.snapshot())
+                if skipped:
+                    notes.append(f"{skipped} other salvageable item(s) give this; only the {OPEN_CANDIDATES} best-yielding "
                                  f"obtainable ones were considered")
         self._ledger.restore(before)
 
@@ -1031,6 +1158,88 @@ class Graph:
             if obtainable:
                 found.append((dist, expected))
         return found[:OPEN_CANDIDATES], max(0, len(found) - OPEN_CANDIDATES)
+
+    def _salvage_candidates(self, item: Item) -> tuple[list[tuple[Item, SalvageDistribution, float]], int]:
+        """Salvageable items that give the item and can be obtained, every recorded
+        kit and method of each, best expected yield first."""
+        assert self.salvage is not None
+        seen: set[int] = set()
+        found: list[tuple[Item, SalvageDistribution, float]] = []
+        for source_id, dist, expected in self.salvage.sources_for(item.id):
+            if source_id == item.id:
+                continue                          # every kit and method stays a candidate: the cheapest wins on cost
+            source = self.reference.items.get(source_id)
+            if source is None:
+                continue
+            obtainable = (source.id in self.market.tradable and source.id not in self.reference.blacklist)
+            if not obtainable and self.account is not None and self.account.owned(source.id) > 0:
+                obtainable = True
+            if not obtainable and self.curated is not None and self.curated.vendor_offers(source.id):
+                obtainable = True
+            if obtainable:
+                seen.add(source_id)
+                found.append((source, dist, expected))
+        return found[:OPEN_CANDIDATES * 2], max(0, len(found) - OPEN_CANDIDATES * 2)
+
+    def _salvage_step(self, item: Item, quantity: int, source: Item, dist: SalvageDistribution, expected: float, *,
+                      depth: int, stack: frozenset[int]) -> Step:
+        """Obtain the item by salvaging ``source``: enough salvages for the expected
+        yield, the sources costed through the tree, the kit's use added, and
+        everything else the salvages give valued and netted off as recovered."""
+        salvages = math.ceil(quantity / expected)
+        sub = self._cost(source, salvages, depth=depth + 1, stack=stack)
+        first = sub.steps[0] if sub.steps else None
+        child = Step(sub.method, source.id, source.name, salvages, sub.total, sub.confidence,
+                     first.note if first else "", children=list(first.children) if first else [],
+                     have=sub.have, blocked=first.blocked if first else None,
+                     crafter=first.crafter if first else None, where=first.where if first else None,
+                     opportunity=(sub.opportunity or 0) + (sub.owned_opportunity or 0), recovered=sub.recovered)
+        child.unit_price = sub.per_unit
+        children = [child]
+        confidence = worst("estimated", sub.confidence)
+        total = sub.total or 0
+        if sub.total is None:
+            confidence = "unknown"
+        kit_cost, kit_note = self._kit_cost(dist.kit, salvages)
+        if kit_cost is None:
+            confidence = "unknown"
+            children.append(Step("unknown", None, "kit use", salvages, None, "unknown", kit_note))
+        elif kit_cost:
+            total += kit_cost
+            children.append(Step("currency", None, "kit use", salvages, kit_cost, "curated", kit_note))
+        back = 0
+        unpriced: list[str] = []
+        for outcome in dist.outcomes:
+            if outcome.kind == "item" and outcome.id == item.id:
+                continue
+            expected_total = outcome.expected * salvages
+            if outcome.kind != "item" or outcome.id not in self.reference.items or expected_total < 0.5:
+                if outcome.kind != "item" or expected_total >= 0.5:
+                    unpriced.append(outcome.name)
+                continue
+            other = self.reference.items[outcome.id]
+            units = int(round(expected_total))
+            value = self._value(other, units, depth=0, stack=frozenset({item.id})).total
+            if value:
+                back += value
+                children.append(Step("recovered", other.id, other.name, units, value, "estimated",
+                                     f"about {outcome.expected:.3g} per salvage: comes back, worth about {self._money(value)}"))
+            elif value is None:
+                unpriced.append(other.name)
+        recovered = (child.recovered or 0) + back
+        note = (f"salvage {salvages:,}x {source.name} with {dist.kit or 'any kit'}" + (f" {dist.method}" if dist.method else "")
+                + f": about {expected:.3g} per salvage" + (f" ({dist.samples:,} recorded salvages)" if dist.samples else "")
+                + f"; {kit_note}")
+        if back:
+            note += f"; the rest of what comes out is worth about {self._money(back)}, netted off"
+        if unpriced:
+            note += f"; not priced: {', '.join(sorted(set(unpriced))[:6])}"
+        step = Step("salvage", item.id, item.name, quantity, None if confidence == "unknown" else total, confidence,
+                    note, children=children, blocked=child.blocked, opportunity=child.opportunity,
+                    recovered=recovered or None)
+        if step.total is not None and quantity:
+            step.unit_price = step.total / quantity
+        return step
 
     def _open_step(self, item: Item, quantity: int, dist: ContainerDistribution, expected: float, *,
                    depth: int, stack: frozenset[int]) -> Step:
@@ -1358,7 +1567,7 @@ class Graph:
 
 def _owned_verb(phrase: str) -> str:
     """The 'if sold' / 'if used' tail of an opportunity phrase, for the owner-facing lines."""
-    for verb in ("if sold", "if vendored", "if opened", "if redeemed at a vendor", "if used", "if realised"):
+    for verb in ("if sold", "if vendored", "if opened", "if redeemed at a vendor", "if used", "if salvaged", "if realised"):
         if phrase.endswith(verb):
             return verb
     return "if sold"

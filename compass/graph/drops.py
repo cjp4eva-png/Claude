@@ -56,7 +56,7 @@ TOKEN_ALIASES: dict[str, tuple[str, str]] = {
 }
 RARITY_CODES = {"b": "basic", "f": "fine", "mw": "masterwork", "m": "masterwork", "r": "rare", "e": "exotic", "a": "ascended"}
 UNLOCK_NOTE = "valued at the skins step"
-GEAR_NOTE = "valued at the salvage step"
+GEAR_NOTE = "random gear - no salvage research on record, not priced"
 ARCHIVE_TITLE = re.compile(r"archive|historical|\(20\d\d\)|/20\d\d\b|/header$|bugged", re.I)
 ARCHIVE_TEMPLATES = re.compile(r"\{\{\s*(archived|outdated|archive-box)\b", re.I)
 _ITEM_ID = re.compile(r"item\s*#\s*(\d+)")
@@ -339,6 +339,8 @@ class DropResearch:
             for title, text in pages.items():
                 if ARCHIVE_TITLE.search(title) or ARCHIVE_TEMPLATES.search(text[:400]):
                     continue
+                if "salvage" in title.lower():
+                    continue                      # a salvage page in the drop-rate category: the salvage edge's data
                 for dist in _page_distributions(title, text, pages, index):
                     candidates.setdefault(dist.container_id, []).append(dist)
         chosen: dict[int, ContainerDistribution] = {}
