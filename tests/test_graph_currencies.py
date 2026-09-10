@@ -81,6 +81,9 @@ class DeriveTests(unittest.TestCase):
             (65, 44, 23, 0, 10),
             (66, 45, 45, 0, 100), (67, 45, 0, 7, 1),
         ])
+        # an offer whose item the database could not resolve (NULL item): paid in karma, must be skipped
+        conn.execute("INSERT INTO VendorSellsItem VALUES (?,?,?,?,?,?,?,?,?,?,?)", (46, None, 1, 9, "", None, None, None, None, 0, "Current"))
+        conn.execute("INSERT INTO VendorSellsItemCost VALUES (?,?,?,?,?)", (68, 46, 2, 0, 10))
         conn.commit(); conn.close()
         self.ref = ReferenceData.load(self.root / "reference")
         self.curated = MysticCraftingData.load(self.root / "reference")

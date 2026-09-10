@@ -219,13 +219,15 @@ class MysticCraftingData:
             "SELECT DISTINCT vsi.ItemId FROM VendorSellsItemCost c "
             "JOIN VendorSellsItem vsi ON vsi.Id = c.VendorSellsItemId "
             "JOIN Vendor v ON v.Id = vsi.VendorId "
-            "WHERE c.CurrencyId = ? AND vsi.IsHistorical = 0 AND v.IsHistorical = 0 "
+            "WHERE c.CurrencyId = ? AND vsi.ItemId IS NOT NULL AND vsi.IsHistorical = 0 AND v.IsHistorical = 0 "
             "AND (vsi.Availability = 'Current' OR vsi.Availability = '') "
             "AND (v.Availability = 'Current' OR v.Availability = '')",
             (int(currency_id),),
         ).fetchall()
         out: list[VendorOffer] = []
         for row in rows:
+            if row["ItemId"] is None:
+                continue                          # an offer whose item the database could not resolve
             for offer in self.vendor_offers(int(row["ItemId"])):
                 if any(c.kind == "currency" and c.id == int(currency_id) for c in offer.costs):
                     out.append(offer)
@@ -238,13 +240,15 @@ class MysticCraftingData:
             "SELECT DISTINCT vsi.ItemId FROM VendorSellsItemCost c "
             "JOIN VendorSellsItem vsi ON vsi.Id = c.VendorSellsItemId "
             "JOIN Vendor v ON v.Id = vsi.VendorId "
-            "WHERE c.ItemId = ? AND vsi.IsHistorical = 0 AND v.IsHistorical = 0 "
+            "WHERE c.ItemId = ? AND vsi.ItemId IS NOT NULL AND vsi.IsHistorical = 0 AND v.IsHistorical = 0 "
             "AND (vsi.Availability = 'Current' OR vsi.Availability = '') "
             "AND (v.Availability = 'Current' OR v.Availability = '')",
             (int(item_id),),
         ).fetchall()
         out: list[VendorOffer] = []
         for row in rows:
+            if row["ItemId"] is None:
+                continue
             for offer in self.vendor_offers(int(row["ItemId"])):
                 if any(c.kind == "item" and c.id == int(item_id) for c in offer.costs):
                     out.append(offer)
