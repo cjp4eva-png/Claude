@@ -132,3 +132,39 @@ class StaleSourceGuardTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TheWikiFillsTheBlanksTests(unittest.TestCase):
+    """A row nobody has filled in should not be blank when the wiki can speak.
+
+    The walk adds a row when nothing structured says where a thing comes from.
+    The wiki often says so in prose, and that sentence belongs on the row, so
+    that opening the file to confirm one shows the wiki's own answer rather than
+    an empty line.
+    """
+
+    def test_a_plan_line_shows_the_sentence_instead_of_a_bare_check_in_game(self) -> None:
+        from compass.graph.model import Step
+        from compass.projects import Earned, EarnedTable, PlanBuilder, Plan, Project
+        from tests.test_projects_review import a_graph
+        builder = PlanBuilder(graph=a_graph(),
+                              earned=EarnedTable([Earned(item="Mordrem Bloom", from_walk=True)]),
+                              acquisition_text={"Mordrem Bloom": "Rewards for successful event completion"})
+        step = Step("unknown", 99, "Mordrem Bloom", 1, None, "unknown", "nothing says where this comes from")
+        line = builder._line(step, Plan(project=Project(name="x")))
+        self.assertIn("the wiki says:", line.how)
+        self.assertIn("successful event completion", line.how)
+
+    def test_a_row_the_owner_filled_in_keeps_his_words(self) -> None:
+        from compass.graph.model import Step
+        from compass.projects import Earned, EarnedTable, PlanBuilder, Plan, Project
+        from tests.test_projects_review import a_graph
+        builder = PlanBuilder(graph=a_graph(),
+                              earned=EarnedTable([Earned(item="Gift of Battle",
+                                                         activity="the WvW reward track",
+                                                         confirmed=True)]),
+                              acquisition_text={"Gift of Battle": "something the wiki says"})
+        step = Step("unknown", 99, "Gift of Battle", 1, None, "unknown", "nothing says where this comes from")
+        line = builder._line(step, Plan(project=Project(name="x")))
+        self.assertIn("the WvW reward track", line.how)
+        self.assertNotIn("something the wiki says", line.how)

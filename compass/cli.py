@@ -1133,7 +1133,20 @@ def _report_earned(settings: Settings, earned: "EarnedTable", dead: list) -> Non
     """
     still_missing = [d.what for d in dead if d.kind == "item" and d.weight >= 3]
     added, dropped = earned.refresh_from_walk(still_missing)
+    # Whatever the wiki says in prose goes into the note of a row nobody has
+    # filled in, so that when he opens the file to confirm one, the wiki's own
+    # answer is already sitting there.
+    said = load_acquisition_text(settings.reference.directory)
+    filled = 0
+    for row in earned.rows:
+        sentence = said.get(row.item)
+        if sentence and not row.activity and sentence not in (row.note or ""):
+            row.note = f"The wiki's Acquisition section says: {sentence}"
+            filled += 1
     path = earned.save(settings.storage.state_directory)
+    if filled:
+        print(f"{INFO} earned-by-playing: the wiki's own sentence added to {filled} row(s) "
+              f"nobody has filled in yet.")
     if added or dropped:
         print(f"{INFO} earned-by-playing: {added} row(s) added, {dropped} no longer needed and removed.")
     unconfirmed = [r for r in earned.rows if not r.confirmed]
@@ -1145,7 +1158,7 @@ def _report_earned(settings: Settings, earned: "EarnedTable", dead: list) -> Non
         if row.where or row.hours:
             print(f"             {row.where}" + (f"  about {row.hours:g} h" if row.hours else ""))
         if row.note:
-            print(f"             {row.note[:96]}")
+            print(f"             {row.note[:130]}")
     if unconfirmed:
         print(f"  Edit {path} to confirm these and fill in the blanks.")
 

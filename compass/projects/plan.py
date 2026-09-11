@@ -1039,7 +1039,14 @@ class PlanBuilder:
 
     def _from_earned(self, line: Line, row: Earned, plan: Plan) -> None:
         line.kind = EARN
-        line.how = row.describe()
+        # A row the walk added itself has no activity yet: nobody has said what
+        # earns this.  The wiki often has, in prose, so its sentence goes on the
+        # line rather than a bare "check in game".
+        said = self.acquisition_text.get(row.item) or self.acquisition_text.get(line.step)
+        if not row.activity and said:
+            line.how = f"the wiki says: {said}"
+        else:
+            line.how = row.describe()
         if line.source == "unknown":
             # The cost model said it knew no way to get this.  That is exactly
             # what this table is for: his own knowledge is the route, so the
