@@ -175,3 +175,110 @@ class FreshnessTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ProjectRoutesTests(ServerTests):
+    """Adding, ordering, pinning, ticking and choosing, over the wire.
+
+    Everything the Projects screen does goes through these, and every one of
+    them writes the projects file and then drops the cached plans, so the next
+    read is worked out from what he just changed.
+    """
+
+    def a_project(self, name: str = "Quartz Crystal", **extra) -> dict:
+        body = {"name": name, "kind": "item", "item_id": 1, "quantity": 5}
+        body.update(extra)
+        status, answer = self.post("/api/projects", body)
+        self.assertEqual(200, status, answer)
+        return answer
+
+    def test_nothing_saved_yet_says_what_to_do_rather_than_showing_a_blank(self) -> None:
+        status, body = self.get("/api/projects")
+        self.assertEqual(200, status)
+        self.assertIn("New project", body["empty"])
+        self.assertEqual([], body["lines"])
+
+    def test_a_project_can_be_added_and_comes_back_with_its_plan(self) -> None:
+        self.a_project()
+        status, body = self.get("/api/projects")
+        self.assertEqual(200, status)
+        self.assertEqual("Quartz Crystal", body["open"])
+        self.assertEqual(["Quartz Crystal"], [t["label"] for t in body["tabs"]])
+        self.assertEqual("Medium", body["header"]["priority"], "a new project starts at Medium")
+        self.assertTrue(body["columns"], "the shared column list comes down with it")
+
+    def test_the_priority_is_a_plain_order_and_can_be_changed(self) -> None:
+        self.a_project()
+        status, answer = self.post("/api/projects/priority", {"name": "Quartz Crystal", "priority": "High"})
+        self.assertEqual(200, status, answer)
+        _, body = self.get("/api/projects")
+        self.assertEqual("High", body["header"]["priority"])
+        self.assertEqual("HIGH", body["header"]["chip"])
+
+    def test_a_priority_that_is_not_one_is_refused_by_name(self) -> None:
+        self.a_project()
+        status, answer = self.post("/api/projects/priority", {"name": "Quartz Crystal", "priority": "Urgent"})
+        self.assertEqual(400, status)
+        self.assertIn("High, Medium or Low", answer["error"])
+
+    def test_removing_takes_it_off_and_opens_whatever_is_next(self) -> None:
+        self.a_project()
+        self.a_project(name="Dusty Ingot", item_id=4)
+        status, answer = self.post("/api/projects/remove", {"name": "Quartz Crystal"})
+        self.assertEqual(200, status, answer)
+        self.assertEqual("Dusty Ingot", answer["open"])
+        _, body = self.get("/api/projects")
+        self.assertEqual(["Dusty Ingot"], [t["label"] for t in body["tabs"]])
+
+    def test_removing_something_that_is_not_a_project_says_so(self) -> None:
+        status, answer = self.post("/api/projects/remove", {"name": "Nothing"})
+        self.assertEqual(400, status)
+        self.assertIn("no project called", answer["error"])
+
+    def test_a_step_he_did_in_game_is_recorded_with_when_he_said_so(self) -> None:
+        self.a_project()
+        status, answer = self.post("/api/projects/done",
+                                   {"name": "Quartz Crystal", "step": "Pile of Dust", "done": True})
+        self.assertEqual(200, status, answer)
+        self.assertTrue(answer["said_done_at"], "it records when he said it, not only that he did")
+        status, answer = self.post("/api/projects/done",
+                                   {"name": "Quartz Crystal", "step": "Pile of Dust", "done": False})
+        self.assertEqual("", answer["said_done_at"])
+
+    def test_a_stack_can_be_pinned_and_unpinned(self) -> None:
+        self.a_project()
+        _, answer = self.post("/api/projects/pin",
+                              {"name": "Quartz Crystal", "step": "Pile of Dust", "units": 12})
+        self.assertEqual({"Pile of Dust": 12}, answer["pinned"])
+        _, answer = self.post("/api/projects/pin",
+                              {"name": "Quartz Crystal", "step": "Pile of Dust", "units": 0})
+        self.assertEqual({}, answer["pinned"])
+
+    def test_the_way_he_picked_on_the_item_screen_comes_back_here(self) -> None:
+        self.a_project()
+        route = {"key": "Vendor|Dugan", "kind": "buy", "text": "Dugan, World vs. World",
+                 "cost": "530 Badges", "time": "1 week"}
+        _, answer = self.post("/api/projects/chose",
+                              {"name": "Quartz Crystal", "step": "Pile of Dust", "route": route})
+        self.assertEqual("Vendor|Dugan", answer["chosen"]["key"])
+        _, answer = self.post("/api/projects/chose",
+                              {"name": "Quartz Crystal", "step": "Pile of Dust", "route": None})
+        self.assertIsNone(answer["chosen"])
+
+    def test_the_search_lists_everything_that_matches_and_never_guesses(self) -> None:
+        status, body = self.get("/api/projects/search?q=" + urllib.parse.quote("Twin"))
+        self.assertEqual(200, status)
+        names = [m["name"] for m in body["matches"]]
+        self.assertEqual(["Twin", "Twin"], names, "two things share the name, and both come back")
+        self.assertEqual({10, 11}, {m["item_id"] for m in body["matches"]})
+
+    def test_a_project_needs_a_name(self) -> None:
+        status, answer = self.post("/api/projects", {"quantity": 1})
+        self.assertEqual(400, status)
+        self.assertIn("needs a name", answer["error"])
+
+    def test_an_unknown_project_route_is_refused_rather_than_ignored(self) -> None:
+        self.a_project()
+        status, answer = self.post("/api/projects/nonsense", {"name": "Quartz Crystal"})
+        self.assertEqual(400, status)
+        self.assertIn("not found", answer["error"])
