@@ -575,6 +575,8 @@ class PlanBuilder:
         #: person sees in the game, its cost, and the region that pays for it.
         self.masteries = dict(masteries or {})
         self.index = index
+        #: Set while a plan is being built; nothing outside one uses it.
+        self.goal_name = ""
         #: The wiki's Acquisition section in words, for the things no structured
         #: road explains.  Empty until that dataset is loaded.
         self.acquisition_text = dict(acquisition_text or {})
@@ -639,6 +641,9 @@ class PlanBuilder:
 
     def _build(self, project: Project, item: Item | None, plan: Plan,
                seen: set[tuple[int | None, str]]) -> None:
+        #: The goal's own name, so its line is never quietly turned into a
+        #: purchase: a project says he means to make the thing.
+        self.goal_name = project.name if item is None else item.name
         result: CostResult | None = None
         bought: Step | None = None
         if item is not None:
@@ -1530,7 +1535,13 @@ class PlanBuilder:
             # Before calling it blocked: is there a road that is open today?  The
             # cost model only knows the roads it can price, and the one it picked
             # is shut.  The blocked road stays reachable behind "other ways".
-            open_road = self._open_road(step.name)
+            #
+            # Never for the goal itself.  A project is a statement of intent to
+            # make the thing, so a vendor who sells it is a comparison and not
+            # the plan - Conflux is blocked behind seventy-seven Pristine
+            # Fractal Relics, and saying "buy it from Hobbs" instead answers a
+            # question nobody asked.
+            open_road = None if step.name == self.goal_name else self._open_road(step.name)
             if open_road is not None:
                 line.kind, line.how = open_road[0], open_road[1]
                 line.get, line.get_copper = ("not priced", None) if open_road[0] == EARN                     else (line.get, line.get_copper)
@@ -1542,7 +1553,9 @@ class PlanBuilder:
                 line.marked = SEEN_BY_THE_API
                 return line
             line.state, line.unblock = BLOCKED, step.blocked
-            shut = self._closed_road(step.name)
+            # Not for the goal: the plan is making it, so a vendor who stopped
+            # selling it years ago is beside the point.
+            shut = "" if step.name == self.goal_name else self._closed_road(step.name)
             if shut:
                 # Every road on record has closed.  Say which, and stay blocked.
                 line.unblock = f"{step.blocked}; the only road on record: {shut}"
