@@ -392,7 +392,7 @@ which line to look at and why.
 | `listings_interval_minutes` | `60` | How often to snapshot the full order book (every buy and sell tier) of every tradable item. Heavier per item than prices, and the biggest use of disk. Hourly was chosen so a year fits comfortably on the NAS; check 'python -m compass market status' after a week and adjust. |
 | `watchlist_interval_minutes` | `5` | How often to snapshot the full order book for the fast lane: the watchlist plus everything the account currently holds. These go first whenever the rate-limit budget is contested. |
 | `holdings_interval_minutes` | `30` | How often to read what the account holds (material storage, bank, shared slots, every character's bags). The result is snapshotted and folded into the fast lane. Needs a key with the account, inventories and characters permissions; without one, the watchlist is the manual list only. |
-| `transactions_interval_minutes` | `10` | How often to read your own trading-post activity: completed buys and sells (the API only keeps 90 days of these, so they are recorded from day one), open orders, and the delivery box. The server itself caches the answer for five minutes, so going below that changes nothing. Needs the tradingpost permission. |
+| `transactions_interval_minutes` | `6` | How often to read your own trading-post activity: completed buys and sells (the API only keeps 90 days of these, so they are recorded from day one), open orders, and the delivery box. The server refreshes these every five minutes, so six means every fetch lands after a refresh and none is wasted; below five changes nothing. Needs the tradingpost permission. |
 | `record_transactions` | `true` | Whether to record your own trading-post transactions at all. They are what the cost basis on the item screen is built from; without them it stays empty. |
 | `record_holdings` | `true` | Whether to read and snapshot holdings at all. Turn off only if you never want the recorder touching account data. |
 | `compress` | `true` | Compress each finished snapshot (gzip). Roughly a tenth of the size; the cost is a moment of CPU when a sweep ends. There is no reason to turn it off. |
@@ -715,7 +715,7 @@ It records five things, on two speeds, sharing one rate-limit budget:
 | Best buy and sell price | every tradable item (~27,000) | every 5 minutes | |
 | Order-book depth | every tradable item | hourly | |
 | What the account holds (materials, bank, shared slots, every character's bags) | the account | every 30 minutes | yes |
-| Your own trading-post activity: completed buys and sells, open orders, the delivery box | the account | every 10 minutes | yes |
+| Your own trading-post activity: completed buys and sells, open orders, the delivery box | the account | every 6 minutes | yes |
 
 Your own transactions matter more than they look: the API only keeps **90
 days** of them, so a purchase older than that is gone for good - and with it

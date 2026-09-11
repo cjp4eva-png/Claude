@@ -427,11 +427,12 @@ OPTIONS: tuple[Option, ...] = (
            "slots, every character's bags). The result is snapshotted and folded into "
            "the fast lane. Needs a key with the account, inventories and characters "
            "permissions; without one, the watchlist is the manual list only."),
-    Option("market.transactions_interval_minutes", NUMBER, 10,
+    Option("market.transactions_interval_minutes", NUMBER, 6,
            "How often to read your own trading-post activity: completed buys and sells "
            "(the API only keeps 90 days of these, so they are recorded from day one), open "
-           "orders, and the delivery box. The server itself caches the answer for five "
-           "minutes, so going below that changes nothing. Needs the tradingpost permission."),
+           "orders, and the delivery box. The server refreshes these every five minutes, so "
+           "six means every fetch lands after a refresh and none is wasted; below five "
+           "changes nothing. Needs the tradingpost permission."),
     Option("market.record_transactions", YESNO, True,
            "Whether to record your own trading-post transactions at all. They are what the "
            "cost basis on the item screen is built from; without them it stays empty."),
@@ -737,7 +738,7 @@ class MarketSettings:
     listings_interval_minutes: float = 60.0
     watchlist_interval_minutes: float = 5.0
     holdings_interval_minutes: float = 30.0
-    transactions_interval_minutes: float = 10.0
+    transactions_interval_minutes: float = 6.0
     record_holdings: bool = True
     record_transactions: bool = True
     compress: bool = True

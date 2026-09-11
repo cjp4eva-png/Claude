@@ -10,7 +10,7 @@ first:
 | prices           | best buy/sell for the whole market     | ~5 min    | MARKET_SWEEP |
 | listings         | order-book depth for the whole market  | hourly    | MARKET_SWEEP |
 | holdings         | what the account holds (feeds the watchlist) | ~30 min | ACCOUNT_SYNC |
-| transactions     | own buys, sells, open orders, delivery box | ~10 min | ACCOUNT_SYNC |
+| transactions     | own buys, sells, open orders, delivery box | ~6 min  | ACCOUNT_SYNC |
 
 After every prices sweep the snapshot is folded into the per-item price
 series (``compass.series``), so the item screen never reads the archive.
