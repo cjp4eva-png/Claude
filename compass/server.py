@@ -53,7 +53,7 @@ from .manifest import parse_time
 from .position import CostBasis, Sale, fifo
 from .projects import (EarnedTable, Index as ProjectIndex, Project, ProjectStore, RequirementData,
                        load_gw2app_sources, load_minis, load_wardrobe_sources, load_wiki_item_ids,
-                       matches as project_matches, overlaps as project_overlaps,
+                       matches as project_matches, overlaps as project_overlaps, what_he_holds,
                        pin as pin_stack, plan_all)
 from .screens import projects as projects_screen
 from .series import SeriesStore
@@ -235,7 +235,7 @@ class AppState:
                                            index=self.project_index(earned),
                                            acquisition_text=self.acquisition_text(),
                                            masteries=self.masteries())
-        shared = project_overlaps(plans, reservations)
+        shared = project_overlaps(plans, reservations, owned=what_he_holds(self.graph))
         # A goal that turned out to be in the account is finished, and plan_all
         # has just said so; the file has to hear about it too.
         if any(p.done_at for p in store.projects) and store.finished:

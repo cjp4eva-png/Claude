@@ -35,7 +35,8 @@ from .plan import (
     WAITING,
     build_plan,
 )
-from .sharing import Claim, Overlap, Reservations, RULE, overlaps, pin, plan_all
+from .sharing import (Claim, Overlap, Reservations, RULE, overlaps, pin, plan_all,
+                      what_he_holds)
 from .walk import (
     Index,
     MAX_DEPTH,
@@ -60,4 +61,5 @@ __all__ = [
     "Line", "Plan", "PlanBuilder", "Summary", "build_plan", "COLUMNS", "Column", "SHOWN",
     "READY", "WAITING", "BLOCKED", "DONE", "BUY", "CRAFT", "EARN", "FORGE",
     "Claim", "Overlap", "Reservations", "RULE", "overlaps", "pin", "plan_all",
+    "what_he_holds",
 ]

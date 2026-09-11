@@ -55,7 +55,7 @@ from .projects import (Earned, EarnedTable, Index as ProjectIndex, Project, Proj
                        RequirementData, collection_goals,
                        legendary_goals, load_gw2app_sources, load_minis, load_wardrobe_sources,
                        load_wiki_item_ids, matches as project_matches, overlaps, plan_all,
-                       rank_dead_ends, walk_all, PRIORITIES, RULE)
+                       rank_dead_ends, walk_all, what_he_holds, PRIORITIES, RULE)
 from .sources.gw2efficiency_legendaries import load_legendaries
 from .screens import item as item_screen
 from .screens.projects import print_plan
@@ -1319,7 +1319,7 @@ def cmd_projects_list(args: argparse.Namespace) -> int:
             print(f"       pinned: " + ", ".join(f"{n} x {c:,}" for n, c in project.pinned.items()))
     for project in store.finished:
         print(f"  Done: {project.name}  (finished {project.done_at[:10]})")
-    shared = overlaps(plans, reservations)
+    shared = overlaps(plans, reservations, owned=what_he_holds(world.graph))
     if shared:
         print()
         print("Shared work")

@@ -189,8 +189,15 @@ class CostResult:
 class _Ledger:
     """What is still available to set against needs during one walk."""
 
-    def __init__(self, account: AccountState | None) -> None:
-        self.items: dict[int, int] = {i: h.total for i, h in account.holdings.items()} if account else {}
+    def __init__(self, account: AccountState | None,
+                 spoken_for: Mapping[int, int] | None = None) -> None:
+        held = {i: h.total for i, h in account.holdings.items()} if account else {}
+        if spoken_for:
+            # Units another project is already holding are not on this project's
+            # shelf.  Without this the same 1,396 Large Bones are promised twice
+            # and both plans call the step done.
+            held = {i: max(0, n - int(spoken_for.get(i, 0))) for i, n in held.items()}
+        self.items: dict[int, int] = held
         self.wallet: dict[int, int] = dict(account.wallet) if account else {}
         #: key -> (days, label): every time-gated step met on the route.
         self.gated: dict[Any, tuple[int, str]] = {}
@@ -243,6 +250,10 @@ class Graph:
         self.research = research
         self.drops = drops
         self.max_depth = max_depth
+        #: Units already claimed by a project served before this one.  Set by
+        #: whoever is planning, cleared when it is done.  Only results that never
+        #: touched the ledger are memoised, so this cannot leak between plans.
+        self.spoken_for: dict[int, int] = {}
         self._cost_memo: dict[tuple[int, int], CostResult] = {}
         self._ledger = _Ledger(None)
         self._offers_costing: dict[int, tuple[VendorOffer, ...]] = {}
@@ -1146,7 +1157,7 @@ class Graph:
         """
         quantity = max(1, int(quantity))
         self._preload_books(item, quantity)
-        self._ledger = _Ledger(self.account)
+        self._ledger = _Ledger(self.account, self.spoken_for)
         if not count_owned:
             self._ledger.items.pop(item.id, None)
         result = self._cost(item, quantity, depth=0, stack=frozenset())
@@ -1171,7 +1182,7 @@ class Graph:
         quantity = max(1, int(quantity))
         self._preload_books(item, quantity)
         if self._ledger is None:
-            self._ledger = _Ledger(self.account)
+            self._ledger = _Ledger(self.account, self.spoken_for)
         result = self._cost(item, quantity, depth=0, stack=frozenset())
         result.gated_days, result.gated_by = self._gated_days()
         return result

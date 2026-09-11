@@ -267,14 +267,24 @@ def overlaps(plans: Mapping[str, Plan], reservations: Reservations, *,
     wanted: dict[int, list[tuple[str, Line]]] = {}
     for name, plan in plans.items():
         for line in plan.lines:
-            if line.item_id is not None and line.state != DONE:
-                wanted.setdefault(line.item_id, []).append((name, line))
+            # A finished line is still a claim when it is finished because he
+            # holds them: a hundred of his Pulsing Brandspark are this project's.
+            # The two that claim nothing are a step he ticked off himself and a
+            # goal he already owns.
+            if line.item_id is None or line.said_done_at or line.source == "the goal itself":
+                continue
+            wanted.setdefault(line.item_id, []).append((name, line))
     found: list[Overlap] = []
     for item_id, entries in wanted.items():
         if len({name for name, _ in entries}) < 2:
             continue
         total = sum(line.need for _, line in entries)
-        held = (owned or {}).get(item_id, max((line.have for _, line in entries), default=0))
+        # What he holds is an account fact.  A line's "have" is what was left to
+        # that project after the ones above it took theirs, so the largest of
+        # them under-counts as soon as anything is reserved.
+        held = (owned or {}).get(item_id)
+        if held is None:
+            held = max((line.have for _, line in entries), default=0)
         claims = list(reservations.claims.get(item_id) or ())
         overlap = Overlap(item=entries[0][1].step, item_id=item_id, wanted=total, held=held,
                           claims=claims, wanters=list(dict.fromkeys(name for name, _ in entries)))
@@ -290,6 +300,15 @@ def overlaps(plans: Mapping[str, Plan], reservations: Reservations, *,
         found.append(overlap)
     found.sort(key=lambda o: (-len(o.projects), -o.wanted, o.item))
     return found
+
+
+def what_he_holds(graph: Any) -> dict[int, int]:
+    """Every holding, account-wide, for the sentences that say "you hold N"."""
+    account = getattr(graph, "account", None)
+    if account is None:
+        return {}
+    return {int(item_id): int(getattr(holding, "total", 0))
+            for item_id, holding in (getattr(account, "holdings", {}) or {}).items()}
 
 
 def _item_id_for(graph: Any, name: str) -> int | None:
@@ -308,4 +327,5 @@ def pin(project: Project, item: str, units: int) -> None:
         project.pinned.pop(item, None)
 
 
-__all__ = ["Claim", "Overlap", "Reservations", "RULE", "overlaps", "pin", "plan_all"]
+__all__ = ["Claim", "Overlap", "Reservations", "RULE", "overlaps", "pin", "plan_all",
+           "what_he_holds"]

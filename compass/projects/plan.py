@@ -611,8 +611,6 @@ class PlanBuilder:
         plan = Plan(project=project)
         item = self._item(project)
         seen: set[tuple[int | None, str]] = set()
-        result: CostResult | None = None
-        bought: Step | None = None
 
         if item is not None:
             why = self._gone(item.name)
@@ -629,6 +627,20 @@ class PlanBuilder:
                 return plan
         if item is not None and self._already_owned(item, project, plan):
             return plan
+        # What the projects above have taken is not on this project's shelf, and
+        # the cost model is the thing that decides whether a step is done.
+        was_spoken_for = getattr(self.graph, "spoken_for", {})
+        self.graph.spoken_for = dict(self.reserved)
+        try:
+            self._build(project, item, plan, seen)
+        finally:
+            self.graph.spoken_for = was_spoken_for
+        return plan
+
+    def _build(self, project: Project, item: Item | None, plan: Plan,
+               seen: set[tuple[int | None, str]]) -> None:
+        result: CostResult | None = None
+        bought: Step | None = None
         if item is not None:
             result = self.graph.cost(item, max(1, project.quantity))
             self.gates = self.graph.gates()
@@ -647,7 +659,7 @@ class PlanBuilder:
         if not plan.lines:
             plan.notes.append(
                 f"nothing on record says what {project.name} needs, so there is no plan to show yet")
-            return plan
+            return
 
         self._pass_on_waiting(plan)
         self._chain(plan)
@@ -658,7 +670,6 @@ class PlanBuilder:
         # Last, so "making it" quotes the same gold and the same days the boxes
         # do rather than working them out a second way.
         plan.comparison = self._compare(plan, result, bought)
-        return plan
 
     def _item(self, project: Project) -> Item | None:
         if project.item_id is not None:
@@ -1417,7 +1428,11 @@ class PlanBuilder:
                              for name, units, pinned_there in who]
             said = ", ".join(f"{units:,} to {name}" + (" (pinned)" if pin else "")
                              for name, units, pin in who) or f"{reserved:,} to a project above this one"
-            line.how = _join(line.how, f"{reserved:,} of the {held:,} you hold are held elsewhere: {said}")
+            account = self.graph.account
+            all_of_them = (account.owned_anywhere(step.item_id)
+                           if account is not None and step.item_id is not None else held)
+            line.how = _join(line.how,
+                             f"{reserved:,} of the {all_of_them:,} you hold are held elsewhere: {said}")
 
         if pinned:
             # The padlock, from this side of it.  The other project's line names
