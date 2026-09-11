@@ -31,6 +31,25 @@ PLAN_SUBTITLE = ("every requirement resolved to a step you can do; longest lead 
 PLAN_FOOTNOTE = ("Blocked steps say what unblocks them.  Time gates count days across the whole "
                  "plan.")
 
+def footnote(plan: Plan) -> str:
+    """The line under the plan, finished with what is true of this plan.
+
+    The board's own sentence ends by naming the wait: "16 days left, set by
+    Druid Stone fragments, one per day, which is why that step is marked start
+    now".  A plan with nothing to wait for stops at the general part.
+    """
+    summary = plan.summary
+    if not summary.days_left:
+        return PLAN_FOOTNOTE
+    said = (f"{PLAN_FOOTNOTE[:-1]}: {summary.days_left:,} day"
+            f"{'' if summary.days_left == 1 else 's'} left")
+    if summary.days_set_by:
+        said += f", set by {summary.days_set_by}"
+    starts = next((line for line in plan.lines if line.start_now_days), None)
+    if starts is not None:
+        said += f", which is why {starts.step} is marked start now"
+    return said + "."
+
 
 @dataclass
 class ProjectsView:
@@ -258,7 +277,7 @@ def print_plan(plan: Plan, *, width: int = 118) -> str:
         lines.append("Unconfirmed, so their lines say check in game: "
                      + ", ".join(plan.unconfirmed))
     lines.append("")
-    lines.append(PLAN_FOOTNOTE)
+    lines.append(footnote(plan))
     return "\n".join(lines)
 
 
@@ -273,5 +292,5 @@ def _cell(line: Line, key: str) -> str:
     return text
 
 
-__all__ = ["ProjectsView", "build", "print_plan", "subtitle", "TABS",
+__all__ = ["ProjectsView", "build", "print_plan", "subtitle", "footnote", "TABS",
            "PLAN_SUBTITLE", "PLAN_FOOTNOTE", "UNDER_PROGRESS", "UNDER_SPEND"]

@@ -252,6 +252,32 @@ class WikiAcquisitionSource(ReferenceSource):
         return result
 
 
+#: Column headings from the recipe and vendor tables the section renders.  They
+#: are headings, not sentences, and flattened they read as stutter.
+_TABLE_LABELS = re.compile(
+    r"\b(Source|Output qty|Ingredients|Type|Rarity|Req\. level|Discipline|Rating)\.?\s+", re.I)
+
+
+def tidy(text: str) -> str:
+    """The stored sentence, read out for a person.
+
+    The section is stored as the wiki rendered it - record raw, interpret at
+    read time - so this can be improved without asking the wiki again.  Mostly
+    it is turning a flattened table back into a sentence: the column headings
+    ("Source", "Output qty", "Ingredients") are headings, not words anyone says,
+    and the same recipe listed once per variant is one recipe to a reader.
+    """
+    said = _TABLE_LABELS.sub('', text or '')
+    said = re.sub(r'\s*\.\s*\.', '.', said)
+    said = re.sub(r'\s{2,}', ' ', said)
+    seen: list[str] = []
+    for part in said.split('. '):
+        part = part.strip()
+        if part and part not in seen:
+            seen.append(part)
+    return '. '.join(seen).strip(' .;')
+
+
 def load_acquisition_text(reference_dir: str | Path) -> dict[str, str]:
     """Page name -> the wiki's sentence, for the plan to read."""
     path = Path(reference_dir) / WikiAcquisitionSource.name / FILENAME
@@ -259,12 +285,12 @@ def load_acquisition_text(reference_dir: str | Path) -> dict[str, str]:
         return {}
     found: dict[str, str] = {}
     for row in read_rows(path):
-        page, text = str(row.get("page") or ""), str(row.get("text") or "")
+        page, text = str(row.get("page") or ""), tidy(str(row.get("text") or ""))
         if page and text:
             found[page] = text
     return found
 
 
-__all__ = ["WikiAcquisitionSource", "flatten_html", "load_acquisition_text", "FILENAME",
+__all__ = ["WikiAcquisitionSource", "flatten_html", "tidy", "load_acquisition_text", "FILENAME",
            "UNRESOLVED_FILENAME",
            "WANTED_SECTIONS", "MAX_CHARS"]

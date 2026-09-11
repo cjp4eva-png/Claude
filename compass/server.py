@@ -1024,7 +1024,8 @@ class CompassHandler(BaseHTTPRequestHandler):
                 payload = view.to_dict()
                 plan = built["plans"].get(view.open_project)
                 payload["subtitle"] = projects_screen.subtitle(plan) if plan else ""
-                payload["footnote"] = projects_screen.PLAN_FOOTNOTE
+                payload["footnote"] = (projects_screen.footnote(plan) if plan
+                                       else projects_screen.PLAN_FOOTNOTE)
                 self._json(payload)
             elif path == "/api/projects/search":
                 graph, _ = state.snapshot()
