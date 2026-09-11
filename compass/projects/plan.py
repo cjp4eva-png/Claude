@@ -861,6 +861,7 @@ class PlanBuilder:
             part_of = f"a part of {heading.step}"
             position = 0
             parts: list[Line] = []
+            roots: list[Line] = []
             for step in walked.steps:
                 if not str(step.source or "").startswith(part_of):
                     continue
@@ -877,9 +878,14 @@ class PlanBuilder:
                     line.get, line.time, line.have = "nothing", "done", max(line.need, 1)
                     line.group = heading.step
                     parts.append(line)
+                    roots.append(line)
                     continue
                 for line in self._part_lines(step, plan, seen):
                     line.group = heading.step
+                    if line.step == step.what:
+                        # The part itself.  What it is made of is beneath it and
+                        # belongs to it, not to the collection.
+                        roots.append(line)
                     parts.append(line)
             if not parts:
                 continue
@@ -889,7 +895,7 @@ class PlanBuilder:
             heading.how = heading.how.split("; next: ")[0]
             # The collection is finished when its parts are, so it waits on them
             # rather than standing beside them as one more thing to do.
-            heading.needs = sorted({part.step for part in parts if part.state != DONE}
+            heading.needs = sorted({part.step for part in roots if part.state != DONE}
                                    | set(heading.needs))
             plan.lines.extend(parts)
             added.extend(parts)
