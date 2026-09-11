@@ -54,7 +54,9 @@ RESET_AT = 5_000
 #: fix here re-runs every query rather than leaving the old answers in place.
 #: 1 - title-initial slices, overflow found by the offset resetting.
 #: 2 - a slice whose last page reaches the cap is an overflow too (2026-09-11).
-WALK_VERSION = "2"
+#: 3 - the finer cut is spelled in lower case as well, so it matches anything
+#:     (2026-09-11).  With only capitals every cut came back empty.
+WALK_VERSION = "3"
 
 #: First characters a title can start with.  Letters and digits cover almost
 #: everything; the punctuation is what sampling actually found in front of wiki
@@ -73,6 +75,23 @@ ACCENTED_CAPITALS: tuple[str, ...] = tuple("ÁÂÄÀÆÇÊÉËÈÏÍÎÑŒÔÖÓ
 SLICE_PREFIXES: tuple[str, ...] = (
     tuple(string.ascii_uppercase) + ACCENTED_CAPITALS + tuple(string.digits)
     + ('"', "(", "+", "'", "-", ".")
+)
+
+#: What a *second* character can be, for cutting a slice that overflowed.
+#: MediaWiki capitalises the first letter of every title, so [[~a*]] and [[~A*]]
+#: are the same question and a first-character alphabet of capitals is enough.
+#: From the second character on the wiki's ~ is case-sensitive: [[~AB*]] matches
+#: nothing at all while [[~Ab*]] matches two hundred and fourteen pages.  Cutting
+#: with capitals therefore found nothing, every time, and the overflowing slice
+#: quietly kept the five thousand the cap had left it.  Measured 2026-09-11
+#: across every title in the pull: sixty-seven distinct second characters, all
+#: of them in this list.
+FINER_PREFIXES: tuple[str, ...] = (
+    tuple(string.ascii_lowercase) + tuple(string.ascii_uppercase)
+    + tuple("áâäàæçêéëèïíîñœôöóúüûù") + ACCENTED_CAPITALS + tuple(string.digits)
+    # "*" and "?" are the ~ pattern's own wildcards, so they cannot be asked for
+    # literally; one page title in the whole pull contains a "?" and none a "*".
+    + (" ", '"', "(", ")", "+", "'", "-", ".", ",", ":", "/", "%", "!", "&")
 )
 
 
@@ -397,7 +416,7 @@ class WikiRequirementsSource(ReferenceSource):
             raise RefreshError(
                 f"'{query.name}' slice '{prefix}' still holds {RESET_AT:,}+ pages after three cuts; "
                 f"the wiki's ask API cannot be paged past that and this slice would be silently truncated")
-        for character in SLICE_PREFIXES:
+        for character in FINER_PREFIXES:
             results.update(self._walk(asker, query, prefix + character, depth + 1))
         return results
 
@@ -643,5 +662,5 @@ class WikiRequirementsSource(ReferenceSource):
 
 
 __all__ = ["WikiRequirementsSource", "SemanticAsk", "Query", "_rows_from", "ACCENTED_CAPITALS", "SUBJECT_QUERIES", "ACQUISITION_QUERIES",
-           "ALL_QUERIES", "RECIPE_QUERIES", "SLICE_PREFIXES", "ASK_LIMIT", "RESET_AT",
-           "WALK_VERSION", "flatten"]
+           "ALL_QUERIES", "RECIPE_QUERIES", "SLICE_PREFIXES", "FINER_PREFIXES",
+           "ASK_LIMIT", "RESET_AT", "WALK_VERSION", "flatten"]

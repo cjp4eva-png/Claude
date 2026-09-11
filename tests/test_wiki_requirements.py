@@ -9,6 +9,7 @@ from compass.pipeline import RefreshError
 from compass.sources.wiki_requirements import (
     ACQUISITION_QUERIES,
     ALL_QUERIES,
+    FINER_PREFIXES,
     RESET_AT,
     SLICE_PREFIXES,
     SemanticAsk,
@@ -124,6 +125,23 @@ class SilentCapTests(unittest.TestCase):
         self.assertIn("Slumbering Conflux", found,
                       "the item past the cap is exactly the one the plan needs")
         self.assertGreater(len(found), RESET_AT)
+
+    def test_the_finer_cut_is_spelled_the_way_the_wiki_spells_titles(self) -> None:
+        # MediaWiki capitalises the first letter, so the first cut can be all
+        # capitals.  From the second character on the wiki's ~ is case-sensitive:
+        # [[~AB*]] matches nothing while [[~Ab*]] matches two hundred pages.  A
+        # cut made of capitals therefore finds nothing, every time, and the
+        # overflowing slice quietly keeps the five thousand the cap left it.
+        self.assertIn("b", FINER_PREFIXES)
+        self.assertIn(" ", FINER_PREFIXES, "\"A (Pipe Organ)\" has a space second")
+        for wildcard in ("*", "?"):
+            self.assertNotIn(wildcard, FINER_PREFIXES,
+                             "the ~ pattern's own wildcards cannot be asked for literally")
+
+    def test_a_cut_made_only_of_capitals_would_find_nothing(self) -> None:
+        titles = ["S" + "abcdefghij"[i % 10] + f"{i:05d}" for i in range(6_000)]
+        found = WikiRequirementsSource()._walk(self.Capped(titles), ALL_QUERIES[0], "S")
+        self.assertGreater(len(found), RESET_AT, "lower-case second characters are reachable")
 
 
 class RecipesFromTheWikiTests(unittest.TestCase):
