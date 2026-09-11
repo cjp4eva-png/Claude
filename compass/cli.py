@@ -1119,8 +1119,12 @@ def _earn_only_steps(walks: list) -> set:
             # A collection part the game gives no instruction for.  The plan
             # opens every collection into its parts, so each one needs a road of
             # its own, and for these the wiki's Acquisition section is the only
-            # place one is written down.
-            elif str(step.source or "").startswith("a part of") and not step.note:
+            # place one is written down.  Only the parts that name a real item:
+            # a part written in prose ("Acquired a Dragonsblood axe.") is an
+            # instruction, not a page, and asking the wiki for it asks for
+            # nothing.
+            elif (str(step.source or "").startswith("a part of")
+                  and not step.note and step.item_id is not None):
                 found.add(step.what)
     return found
 
