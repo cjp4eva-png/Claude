@@ -63,6 +63,21 @@
   }
   function spanQuery(r) { return r.span ? "span=" + r.span : "from=" + encodeURIComponent(r.from) + "&to=" + encodeURIComponent(r.to); }
 
+  // --------------------------------------------------- the shared fold --
+  // No list scrolls inside a panel: rows past the cap collapse into one line
+  // with a "show" control that expands them in place.  Built once, used for the
+  // buy orders, the sell listings, the trades and the characters.
+  function fold(tbody, rows, cap, summary, columns) {
+    if (rows.length <= cap) { tbody.innerHTML = rows.join(""); return; }
+    var shown = rows.slice(0, cap), rest = rows.slice(cap);
+    var line = '<tr class="fold"><td colspan="' + columns + '">' + summary(rest.length) + ' <button type="button">show</button></td></tr>';
+    tbody.innerHTML = shown.join("") + line;
+    tbody.querySelector("tr.fold button").addEventListener("click", function () {
+      tbody.innerHTML = shown.join("") + rest.join("") + '<tr class="fold"><td colspan="' + columns + '">showing all ' + rows.length.toLocaleString() + ' <button type="button">fold</button></td></tr>';
+      tbody.querySelector("tr.fold button").addEventListener("click", function () { fold(tbody, rows, cap, summary, columns); });
+    });
+  }
+
   // ------------------------------------------------------------- search --
   var searchTimer = null, results = $("results"), searchBox = $("search"), lastMatches = [];
   searchBox.addEventListener("input", function () {
@@ -162,25 +177,82 @@
 
     // buy orders and sell listings
     var qty = $("qty");
-    if (state.qty === null) { qty.value = held || 0; }
+    if (state.qty === null) { qty.value = d.safe_to_sell || 0; }
     renderWalk(d.walk);
     var b = d.book;
     $("buy-head").textContent = "Buy orders" + (b.buy_levels ? " · " + b.buy_levels.toLocaleString() + " prices" : "");
     $("sell-head").textContent = "Sell listings" + (b.sell_levels ? " · " + b.sell_levels.toLocaleString() + " prices" : "");
-    $("buys").innerHTML = bookRows(b.buys, "buys"); $("sells").innerHTML = bookRows(b.sells, "sells");
+    bookRows($("buys"), b.buys); bookRows($("sells"), b.sells);
     $("book-note").textContent = d.book_note || (b.observed_at ? "depth as recorded " + when(b.observed_at) + ", " + b.lane : "");
     // trades (the all-time view; the range bar re-fetches)
     renderTrades(d.trades.summary, d.trades.rows, d.trades.count);
     $("trades-head").textContent = "Every trade · " + d.trades.count.toLocaleString() + (d.trades.count === 1 ? " on record" : " on record");
+    renderPosition(d.position_tab);
   }
-  function bookRows(rows, side) {
-    if (!rows.length) return '<tr><td colspan="3" class="empty">none recorded</td></tr>';
-    var total = rows[rows.length - 1].running || 1, walk = state.qty !== null ? state.qty : (state.data.tiles.hold || 0);
-    return rows.map(function (r) {
+  var BOOK_CAP = 10, TRADES_CAP = 10, CHARACTERS_CAP = 5;
+  function bookRows(tbody, rows) {
+    if (!rows.length) { tbody.innerHTML = '<tr><td colspan="3" class="empty">none recorded</td></tr>'; return; }
+    var total = rows[rows.length - 1].running || 1, walk = state.qty !== null ? state.qty : (state.data.safe_to_sell || 0);
+    var html = rows.map(function (r) {
       var w = Math.min(100, Math.round(r.running / total * 100)), reached = walk && r.running - r.units < walk;
       return '<tr class="depth' + (reached ? "" : " muted") + '" style="--w:' + w + '%"><td>' + money(r.price) + '</td><td class="n">' + r.units.toLocaleString() +
         '</td><td class="n">' + r.running.toLocaleString() + "</td></tr>";
-    }).join("");
+    });
+    var last = rows[rows.length - 1], shownUnits = rows.length > BOOK_CAP ? rows[BOOK_CAP - 1].running : last.running;
+    fold(tbody, html, BOOK_CAP, function (n) { return n.toLocaleString() + " more prices: " + (last.running - shownUnits).toLocaleString() + " units"; }, 3);
+  }
+
+  // ----------------------------------------------------------- position --
+  function renderPosition(p) {
+    if (!p) return;
+    var c = p.cost, held = c.held;
+    if (held === null || held === undefined) {
+      $("p-tracked").innerHTML = '<span class="muted">not recorded</span>'; $("p-tracked-sub").textContent = "holdings never recorded";
+    } else {
+      $("p-tracked").innerHTML = '<span class="num">' + c.tracked.toLocaleString() + " of " + held.toLocaleString() + "</span>";
+      $("p-tracked-sub").textContent = held === 0 ? "none held" : (c.unpriced ? c.unpriced.toLocaleString() + " have no recorded cost" : "every unit held has a recorded cost");
+    }
+    $("p-avg").innerHTML = money(c.average, { none: "none recorded" });
+    $("p-paid").innerHTML = money(c.total_paid, { none: "none recorded" });
+    $("p-even").innerHTML = money(c.break_even, { none: "none recorded" });
+    $("p-cost-note").textContent = (c.recorded_since ? "Recorded since " + c.recorded_since + ". " : "Trading post history not recorded yet. ") +
+      "Units that left the account for the forge, vendors or player trades are counted as used, never as sold, and never as a loss.";
+    $("p-where-sub").textContent = "as of the last account snapshot, " + p.holdings_age;
+    // characters are shown five at a time, largest first; the rest fold into one line
+    var characters = [], out = [], done = false;
+    function placeRow(pl) {
+      var count = pl.count === null || pl.count === undefined ? '<span class="muted">' + pl.note + "</span>" : pl.count.toLocaleString();
+      return "<tr" + (pl.count === null ? ' class="missing"' : "") + "><td>" + pl.place + '</td><td class="n num">' + count + '</td><td class="note">' + (pl.count === null ? "" : pl.note) + "</td></tr>";
+    }
+    p.places.forEach(function (pl) {
+      if (pl.kind === "character") { characters.push({ html: placeRow(pl), count: pl.count }); if (!done) { done = true; out.push("__CHARS__"); } return; }
+      out.push(placeRow(pl));
+    });
+    var charHtml = characters.map(function (ch) { return ch.html; });
+    var body = $("p-places");
+    var total = '<tr class="total"><td>Total</td><td class="n num">' + p.total.toLocaleString() + '</td><td class="note"></td></tr>';
+    if (charHtml.length <= CHARACTERS_CAP) {
+      body.innerHTML = out.join("").replace("__CHARS__", charHtml.join("")) + total;
+    } else {
+      var rest = characters.slice(CHARACTERS_CAP), restUnits = rest.reduce(function (a, ch) { return a + (ch.count || 0); }, 0);
+      var summary = rest.length + " other characters: " + restUnits.toLocaleString();
+      var foldLine = '<tr class="fold"><td colspan="3">' + summary + ' <button type="button">show</button></td></tr>';
+      body.innerHTML = out.join("").replace("__CHARS__", charHtml.slice(0, CHARACTERS_CAP).join("") + foldLine) + total;
+      body.querySelector("tr.fold button").addEventListener("click", function () {
+        body.innerHTML = out.join("").replace("__CHARS__", charHtml.join("") + '<tr class="fold"><td colspan="3">showing all ' + characters.length + ' characters <button type="button">fold</button></td></tr>') + total;
+        body.querySelector("tr.fold button").addEventListener("click", function () { renderPosition(p); });
+      });
+    }
+    var cm = p.committed;
+    $("p-committed").innerHTML =
+      "<tr><td>Reserved by projects</td><td class=\"n num\">" + cm.reserved.toLocaleString() + '</td><td class="note">' + (cm.reserved_names.length ? cm.reserved_names.join(", ") : cm.reserved_note) + "</td></tr>" +
+      "<tr><td>Held back by you</td><td class=\"n num\">" + cm.held_back.toLocaleString() + '</td><td class="note"><span class="holdback"><input id="holdback-units" type="number" min="0" step="1" value="' + cm.held_back + '"> <input id="holdback-note" type="text" placeholder="why (optional)" value="' + (cm.held_back_note || "").replace(/"/g, "&quot;") + '" style="width:200px"> <button type="button" id="holdback-save">hold back</button></span></td></tr>' +
+      '<tr class="total"><td>Safe to sell</td><td class="n num">' + cm.safe_to_sell.toLocaleString() + '</td><td class="note">held ' + (held === null ? "not recorded" : held.toLocaleString()) + " − reserved − held back</td></tr>";
+    $("holdback-save").addEventListener("click", function () {
+      var units = parseInt($("holdback-units").value || "0", 10), note = $("holdback-note").value || "";
+      fetch("/api/holdback", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ item_id: state.id, units: units, note: note }) })
+        .then(function (r) { return r.json(); }).then(function (j) { if (!j.error) { state.qty = null; loadItem(); } });
+    });
   }
   function renderWalk(w) {
     if (!w || !w.sell_now) {
@@ -200,7 +272,7 @@
   }
   $("qty").addEventListener("change", function () {
     state.qty = Math.max(0, parseInt($("qty").value || "0", 10));
-    api("/api/item/" + state.id + "/walk?qty=" + state.qty).then(function (w) { renderWalk(w); $("buys").innerHTML = bookRows(state.data.book.buys, "buys"); $("sells").innerHTML = bookRows(state.data.book.sells, "sells"); });
+    api("/api/item/" + state.id + "/walk?qty=" + state.qty).then(function (w) { renderWalk(w); bookRows($("buys"), state.data.book.buys); bookRows($("sells"), state.data.book.sells); });
   });
   $("copy").addEventListener("click", function () {
     var code = $("chat").textContent; if (!code || code === "no chat code") return;
@@ -313,10 +385,11 @@
       if (f === "manual") return r.kind === "manual";
       return true;
     });
-    $("trades").innerHTML = rows.length ? rows.map(function (r) {
+    if (!rows.length) { $("trades").innerHTML = '<tr><td colspan="6" class="empty">nothing on record for this filter</td></tr>'; return; }
+    fold($("trades"), rows.map(function (r) {
       return "<tr><td>" + when(r.when) + "</td><td>" + r.what + '</td><td class="n">' + r.units.toLocaleString() + '</td><td class="n">' + money(r.each, { none: "—" }) +
         '</td><td class="n">' + money(r.total, { none: "—" }) + '</td><td class="muted">' + r.status + "</td></tr>";
-    }).join("") : '<tr><td colspan="6" class="empty">nothing on record for this filter</td></tr>';
+    }), TRADES_CAP, function (n) { return n.toLocaleString() + " more trades"; }, 6);
   }
   $("filters").addEventListener("click", function (e) {
     var b = e.target.closest("button"); if (!b) return;

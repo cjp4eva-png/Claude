@@ -18,6 +18,7 @@ Routes (JSON unless said otherwise):
     GET  /api/item/<id>/walk?qty=
     GET  /api/item/<id>/trades?span=&from=&to=
     POST /api/ledger             one hand-recorded trade (append-only)
+    POST /api/holdback           units of an item the owner holds back from selling
 """
 
 from __future__ import annotations
@@ -37,7 +38,7 @@ from typing import Any, Callable
 from gw2api.observability import get_logger
 from gw2api.settings import Settings
 
-from .graph.book import competitive_sell, cumulative, sell_now
+from .graph.book import competitive_sell, cumulative, price_for_net, sell_now
 from .graph.factory import build_graph, state_path
 from .graph.loaders import SnapshotIndex, _latest_complete
 from .graph.model import Book, Item
@@ -45,15 +46,15 @@ from .graph.valuation import Graph, net_after_fees
 from .manifest import parse_time
 from .position import CostBasis, Sale, fifo
 from .series import SeriesStore
+from .sources.arenanet import read_rows
 from .transactions import Ledger, MANUAL_KINDS, Transaction, add_manual
+from gw2api.storage import write_json_atomically
 
 WEB_DIR = Path(__file__).parent / "web"
 SPANS: dict[str, _dt.timedelta | None] = {
     "1h": _dt.timedelta(hours=1), "6h": _dt.timedelta(hours=6), "12h": _dt.timedelta(hours=12), "1d": _dt.timedelta(days=1),
     "7d": _dt.timedelta(days=7), "30d": _dt.timedelta(days=30), "1y": _dt.timedelta(days=365), "all": None,
 }
-RARITY_COLOURS = {"Junk": "#AAAAAA", "Basic": "#FFFFFF", "Fine": "#62A4DA", "Masterwork": "#3DBB2C", "Rare": "#FCD00B",
-                  "Exotic": "#FFA405", "Ascended": "#FB3E8D", "Legendary": "#B47CFF"}
 REFRESH_SECONDS = 30.0
 
 
@@ -74,6 +75,7 @@ class AppState:
         self.graph: Graph | None = None
         self.ledger: Ledger | None = None
         self.series = SeriesStore(state_path(settings, "market", "series"))
+        self.material_ids: set[int] = set()
         self.stage = "starting"
         self.loaded_at: _dt.datetime | None = None
         self.load_seconds: float | None = None
@@ -87,6 +89,42 @@ class AppState:
     @property
     def manual_path(self) -> Path:
         return state_path(self.settings, "ledger", "manual.jsonl")
+
+    @property
+    def holdbacks_path(self) -> Path:
+        return state_path(self.settings, "ledger", "holdbacks.json")
+
+    def holdbacks(self) -> dict[str, dict[str, Any]]:
+        path = self.holdbacks_path
+        if not path.is_file():
+            return {}
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except (OSError, json.JSONDecodeError):
+            return {}
+
+    def set_holdback(self, item_id: int, units: int, note: str) -> dict[str, Any]:
+        data = self.holdbacks()
+        if units <= 0:
+            data.pop(str(int(item_id)), None)
+        else:
+            data[str(int(item_id))] = {"units": int(units), "note": note, "set_at": _dt.datetime.now(tz=_dt.timezone.utc).isoformat()}
+        write_json_atomically(self.holdbacks_path, data)
+        return data.get(str(int(item_id)), {"units": 0, "note": ""})
+
+    def _load_materials(self) -> set[int]:
+        path = Path(self.settings.reference.directory) / "api-materials" / "materials.jsonl"
+        if not path.is_file():
+            return set()
+        ids: set[int] = set()
+        for row in read_rows(path):
+            for raw in row.get("items") or ():
+                try:
+                    ids.add(int(raw))
+                except (TypeError, ValueError):
+                    continue
+        return ids
 
     def marks(self) -> dict[str, str]:
         archive = Path(self.settings.storage.directory) / "market"
@@ -122,8 +160,10 @@ class AppState:
                 graph.market._scanned[str(latest)] = 1        # the next lookup goes through the index
         self.stage = "reading your trades"
         ledger = Ledger.load(self.settings.storage.directory, self.manual_path)
+        material_ids = self._load_materials()
         with self.lock:
             self.graph, self.ledger = graph, ledger
+            self.material_ids = material_ids
             self._marks = marks
             self.loaded_at = _dt.datetime.now(tz=_dt.timezone.utc)
             self.load_seconds = time.monotonic() - started
@@ -315,8 +355,92 @@ def trades_summary(transactions: list[Transaction], basis: CostBasis, *, since: 
     }
 
 
+def _since(stamp: str | None) -> str:
+    parsed = parse_time(stamp)
+    return parsed.astimezone().strftime("%Y-%m-%d %H:%M") if parsed else "an unknown time"
+
+
+def position_payload(graph: Graph, ledger: Ledger, item: Item, basis: CostBasis, *, holdback: dict[str, Any] | None,
+                     material_ids: set[int], now: _dt.datetime) -> dict[str, Any]:
+    """The My position tab: cost of what you hold, where they are, committed and free."""
+    ok, _ = graph.tradable(item)
+    account = graph.account
+    held = account.owned(item.id) if account is not None else None
+    holding = account.holdings.get(item.id) if account is not None else None
+    by_location = dict(holding.by_location) if holding else {}
+    cost = {
+        "tracked": basis.tracked, "held": held, "priced": basis.priced,
+        "unpriced": (max(0, held - basis.priced) if held is not None else None),
+        "average": basis.average, "total_paid": basis.basis if basis.priced else None,
+        "break_even": price_for_net(basis.average) if basis.average else None,
+        "recorded_since": ledger.recorded_since[:10] if ledger.recorded_since else None,
+    }
+    places: list[dict[str, Any]] = []
+    folded: dict[str, Any] | None = None
+    if account is not None and account.loaded:
+        def area_line(area: str, name: str, count: int | None) -> dict[str, Any]:
+            status = account.areas.get(area)
+            if status is None or not status.observed:
+                since = status.last_observed if status else None
+                return {"place": name, "count": None, "note": f"not recorded since {_since(since)}" if since else "never recorded"}
+            return {"place": name, "count": count or 0, "note": ""}
+        if item.id in material_ids:
+            places.append(area_line("materials", "material storage", by_location.get("materials")))
+        characters = sorted(account.characters, key=lambda c: c.name)
+        holders = sorted(((c, by_location.get(c.name, 0)) for c in characters if by_location.get(c.name, 0) > 0),
+                         key=lambda pair: -pair[1])
+        character_lines = []
+        for character, count in holders:
+            status = account.areas.get(f"character:{character.name}")
+            character_lines.append({"place": character.name, "count": count, "kind": "character",
+                                    "note": f"{character.profession} {character.level}" + ("" if status is None or status.observed else ", bags not re-read")})
+        checked = [c for c in characters if by_location.get(c.name, 0) == 0
+                   and (account.areas.get(f"character:{c.name}") is None or account.areas[f"character:{c.name}"].observed)]
+        unread = [c for c in characters if by_location.get(c.name, 0) == 0
+                  and account.areas.get(f"character:{c.name}") is not None and not account.areas[f"character:{c.name}"].observed]
+        places.extend(character_lines)
+        places.append(area_line("bank", "bank", by_location.get("bank")))
+        places.append(area_line("shared", "shared inventory slots", by_location.get("shared")))
+        if not account.area_observed("characters"):
+            places.append(area_line("characters", "character bags", None))
+        else:
+            places.append({"place": f"{len(checked)} other character{'s' if len(checked) != 1 else ''} checked, none holding any",
+                           "count": 0, "note": ""})
+            for c in unread:
+                status = account.areas[f"character:{c.name}"]
+                places.append({"place": c.name, "count": None,
+                               "note": f"not recorded since {_since(status.last_observed)}" if status.last_observed else "never recorded"})
+        folded = {"characters_shown": 5, "characters_total": len(character_lines)}
+    else:
+        places.append({"place": "the account", "count": None, "note": "holdings never recorded"})
+    if ok:
+        for area, name, count in (("current_sell", "on the trading post, listed to sell", ledger.listed(item.id)),
+                                  ("delivery", "in the delivery box", ledger.in_delivery(item.id))):
+            observed = ledger.area_observed(area)
+            if observed is None and not ledger.loaded:
+                places.append({"place": name, "count": None, "note": "trading post history not recorded yet"})
+            elif observed is False:
+                places.append({"place": name, "count": None, "note": f"not recorded since {_since(ledger.current_at)}"})
+            else:
+                places.append({"place": name, "count": count, "note": ""})
+    total = sum(p["count"] for p in places if p["count"] is not None)
+    held_back = int((holdback or {}).get("units") or 0)
+    reserved = 0
+    safe = max(0, (held or 0) - reserved - held_back)
+    ages = graph.freshness(now)
+    return {
+        "cost": cost,
+        "places": places, "total": total, "folded": folded,
+        "holdings_age": _age_text(ages.get("holdings_minutes")),
+        "committed": {"reserved": reserved, "reserved_names": [], "reserved_note": "no projects saved yet",
+                      "held_back": held_back, "held_back_note": str((holdback or {}).get("note") or ""),
+                      "safe_to_sell": safe},
+    }
+
+
 def item_payload(graph: Graph, ledger: Ledger, series: SeriesStore, item: Item, *, quantity: int | None,
-                 now: _dt.datetime | None = None) -> dict[str, Any]:
+                 now: _dt.datetime | None = None, holdback: dict[str, Any] | None = None,
+                 material_ids: set[int] | None = None) -> dict[str, Any]:
     now = now or _dt.datetime.now(tz=_dt.timezone.utc)
     ok, reason = graph.tradable(item)
     price = graph.market.prices.get(item.id)
@@ -349,9 +473,11 @@ def item_payload(graph: Graph, ledger: Ledger, series: SeriesStore, item: Item, 
                             if (up_down is not None) else "no recorded cost to compare against" if held else "none"),
     }
     waiting_sells = ledger.open_sells.get(item.id, [])
+    position_tab = position_payload(graph, ledger, item, basis, holdback=holdback, material_ids=material_ids or set(), now=now)
+    safe_to_sell = position_tab["committed"]["safe_to_sell"]
     return {
-        "item": {"id": item.id, "name": item.name, "rarity": item.rarity, "colour": RARITY_COLOURS.get(item.rarity, "#DDD"),
-                 "type": item.type, "chat_link": item.chat_link, "icon": item.icon, "tradable": ok, "tradable_reason": reason},
+        "position_tab": position_tab,
+        "item": {"id": item.id, "name": item.name, "rarity": item.rarity, "type": item.type, "chat_link": item.chat_link, "icon": item.icon, "tradable": ok, "tradable_reason": reason},
         "freshness": {"prices_minutes": ages.get("prices_minutes"), "prices_text": _age_text(ages.get("prices_minutes")),
                       "depth_text": _age_text(min((a for a in (ages.get("listings_minutes"), ages.get("watch_minutes")) if a is not None), default=None)),
                       "holdings_text": _age_text(ages.get("holdings_minutes"))},
@@ -360,7 +486,8 @@ def item_payload(graph: Graph, ledger: Ledger, series: SeriesStore, item: Item, 
         "book_note": ("" if book is not None else (reason if not ok else
                       "the last depth sweep asked for this item and it did not come back" if graph.market.book_missing(item.id)
                       else "buy orders and sell listings not recorded for this item yet")),
-        "walk": walk(book, quantity if quantity is not None else (held or 0)),
+        "walk": walk(book, quantity if quantity is not None else safe_to_sell),
+        "safe_to_sell": safe_to_sell,
         "position": {"held": held, "listed": ledger.listed(item.id), "on_order": ledger.on_order(item.id),
                      "in_delivery": ledger.in_delivery(item.id), "holdings_note": holdings_note,
                      "ledger_note": ledger.since_text() if ledger.loaded else "trading post history not recorded yet"},
@@ -511,7 +638,8 @@ class CompassHandler(BaseHTTPRequestHandler):
                 sub = parts[1] if len(parts) > 1 else ""
                 if sub == "":
                     qty = query.get("qty", [None])[0]
-                    self._json(item_payload(graph, ledger, state.series, item, quantity=int(qty) if qty else None, now=now))
+                    self._json(item_payload(graph, ledger, state.series, item, quantity=int(qty) if qty else None, now=now,
+                                            holdback=state.holdbacks().get(str(item.id)), material_ids=state.material_ids))
                 elif sub == "walk":
                     qty = int((query.get("qty") or ["0"])[0])
                     ok, _ = graph.tradable(item)
@@ -542,6 +670,13 @@ class CompassHandler(BaseHTTPRequestHandler):
         except (UnicodeDecodeError, json.JSONDecodeError):
             self._json({"error": "the request was not JSON"}, 400)
             return
+        if parsed.path == "/api/holdback":
+            try:
+                entry = self.state.set_holdback(int(body["item_id"]), int(body.get("units") or 0), str(body.get("note") or ""))
+                self._json({"ok": True, "holdback": entry})
+            except (KeyError, ValueError, TypeError) as exc:
+                self._json({"error": str(exc)}, 400)
+            return
         if parsed.path != "/api/ledger":
             self._json({"error": "not found"}, 404)
             return
@@ -570,5 +705,5 @@ def make_server(settings: Settings, state: AppState, *, port: int | None = None)
     return server
 
 
-__all__ = ["AppState", "NotReady", "make_server", "item_payload", "history_payload", "trades_payload", "walk", "search",
-           "span_bounds", "SPANS", "RARITY_COLOURS", "WEB_DIR"]
+__all__ = ["AppState", "NotReady", "make_server", "item_payload", "position_payload", "history_payload", "trades_payload", "walk", "search",
+           "span_bounds", "SPANS", "WEB_DIR"]

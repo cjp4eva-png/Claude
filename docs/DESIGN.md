@@ -482,8 +482,25 @@ file. Rules from the owner: game words on every label (never "order book",
 (`rangeBar`) producing identical DOM; missing data is said in place, never a
 blank or a zero; consumption shows as Used and is outside every gain or loss;
 every colour is a token in `tokens.css` and nothing else names a colour (a
-test greps the stylesheet and script for literals). Tabs not yet designed
+test greps the stylesheet and script for literals); no list scrolls inside a
+panel - `fold()` (one function) caps a list at five to ten rows sorted by
+what matters and collapses the rest into one line with a show control
+(buy orders, sell listings, trades, characters). Tabs not yet designed
 show only their agreed placeholder text.
+
+**My position** (`position_payload`): cost of what you hold from the FIFO
+walk (tracked of held, unpriced units named, average, total paid,
+`price_for_net(average)` as the break-even listing, recorded-since); where
+they are, one line per place that can hold the item (material storage only
+for ids in `api-materials`; characters holding some largest first, tagged
+`kind: character` so the page folds past five; bank; shared slots; the other
+characters checked; characters whose bags were not re-read as "not recorded
+since"; listed to sell and the delivery box for tradable items from the
+ledger, or "not recorded since" when that area failed) and a total;
+committed and free: reserved by projects (0 until step 7), held back by the
+owner (`state/ledger/holdbacks.json`, set through `POST /api/holdback`,
+zero removes it), safe to sell = held - reserved - held back, which is the
+Market tab's quantity default.
 
 **Launchers.** `Market Recorder (no window).pyw` runs the recorder under
 `pythonw.exe` with no console for the logon task; a refused second copy

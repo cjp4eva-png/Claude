@@ -1207,6 +1207,22 @@ a vendor or another player show as **Used** and never count as a loss.
 each; nothing else names a colour. A new scheme is applied by editing that
 list alone.
 
+**No list scrolls inside a panel.** A panel is read at a glance: its lists
+show the rows that matter first (largest holdings, best prices, latest
+trades), five to ten of them, and everything past that folds into one line
+such as "5 other characters: 1,240" with a *show* control that expands it in
+place. A long list you went to read, such as every trade, grows the page
+instead.
+
+**My position** (the third tab) shows the cost of what you hold (units
+tracked of units held, average cost, total paid, break-even listing), where
+the units are (material storage, each character holding some, bank, shared
+slots, the other characters checked, listed to sell, the delivery box, and a
+total - a place that cannot be read says "not recorded since", never 0),
+and what is committed: reserved by projects (none until Projects exists),
+**held back by you** (a number you set on the item, with a note), and
+**safe to sell**, which is where the Market tab's quantity box starts.
+
 ## gw2.app: the slow background copy
 
 gw2.app holds data the reference store lacks: daily prices back to 2014,

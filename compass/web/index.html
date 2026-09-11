@@ -71,8 +71,8 @@
           <div class="answer"><h3 id="a-list-head">List at 1c under the lowest listing, if it all sells</h3><div class="val" id="a-list"></div><div class="sub" id="a-list-sub"></div></div>
         </div>
         <div class="book">
-          <div class="side-buy"><h3 id="buy-head">Buy orders</h3><div class="book-scroll"><table><thead><tr><th>price</th><th>quantity</th><th>running total</th></tr></thead><tbody id="buys"></tbody></table></div></div>
-          <div class="side-sell"><h3 id="sell-head">Sell listings</h3><div class="book-scroll"><table><thead><tr><th>price</th><th>quantity</th><th>running total</th></tr></thead><tbody id="sells"></tbody></table></div></div>
+          <div class="side-buy"><h3 id="buy-head">Buy orders</h3><table><thead><tr><th>price</th><th>quantity</th><th>running total</th></tr></thead><tbody id="buys"></tbody></table></div>
+          <div class="side-sell"><h3 id="sell-head">Sell listings</h3><table><thead><tr><th>price</th><th>quantity</th><th>running total</th></tr></thead><tbody id="sells"></tbody></table></div>
         </div>
         <div class="notes" id="book-note"></div>
       </div>
@@ -100,13 +100,33 @@
           </div>
           <button type="button" class="btn" id="record-btn">Record a trade the API cannot see</button>
         </div>
-        <div class="trades-scroll"><table><thead><tr><th>when</th><th style="text-align:left">what</th><th>how many</th><th>each</th><th>total</th><th style="text-align:left">status</th></tr></thead><tbody id="trades"></tbody></table></div>
+        <table><thead><tr><th>when</th><th style="text-align:left">what</th><th>how many</th><th>each</th><th>total</th><th style="text-align:left">status</th></tr></thead><tbody id="trades"></tbody></table>
         <div class="footnote">The trading post only remembers 90 days. Older trades here are the ones Compass recorded while it was running, plus what you entered by hand.</div>
       </div>
     </section>
 
     <section class="tab" data-tab="position" hidden>
-      <div class="panel"><div class="placeholder">Where they are: material storage, bank, each character. Committed to projects, and safe to sell. Cost of what you hold, and the break-even listing price.</div></div>
+      <div class="panel">
+        <div class="panel-head"><h2>Cost of what you hold</h2>
+          <div class="subline">from your recorded trades, oldest lots counted as used first</div></div>
+        <div class="boxes four">
+          <div class="box"><h3>Units tracked</h3><div class="val" id="p-tracked"></div><div class="sub" id="p-tracked-sub"></div></div>
+          <div class="box"><h3>Average cost</h3><div class="val" id="p-avg"></div><div class="sub">per unit</div></div>
+          <div class="box"><h3>Total paid</h3><div class="val" id="p-paid"></div><div class="sub">for the units still held</div></div>
+          <div class="box"><h3>Break-even listing</h3><div class="val" id="p-even"></div><div class="sub">returns the average cost after the 15% fee</div></div>
+        </div>
+        <div class="footnote" id="p-cost-note"></div>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><h2>Where they are</h2><div class="subline" id="p-where-sub"></div></div>
+        <table class="places"><tbody id="p-places"></tbody></table>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><h2>Committed and free</h2>
+          <div class="subline">what your saved projects have claimed, and what is left to sell</div></div>
+        <table class="places"><tbody id="p-committed"></tbody></table>
+        <div class="footnote">Safe to sell is the number the quantity box on the Market tab starts from.</div>
+      </div>
     </section>
     <section class="tab" data-tab="getmore" hidden>
       <div class="panel"><div class="placeholder">Cheapest way to get more, with the alternatives beneath. Everything this item is used in.</div></div>

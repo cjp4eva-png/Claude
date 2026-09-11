@@ -92,7 +92,18 @@ td.n{text-align:right}
 tr.depth td{background-image:linear-gradient(to left,var(--bar) var(--w),transparent var(--w));background-repeat:no-repeat}
 .side-buy tr.depth{--bar:color-mix(in srgb,var(--buy) 18%,transparent)} .side-sell tr.depth{--bar:color-mix(in srgb,var(--sell) 18%,transparent)}
 .more{font-size:12px;color:var(--muted);padding:6px 8px}
-.book-scroll{max-height:420px;overflow:auto}
+/* the shared fold: everything past a panel's cap collapses to one line with a show control */
+tr.fold td{color:var(--muted);font-size:12px;padding:6px 8px}
+tr.fold button{background:none;border:1px solid var(--line);border-radius:3px;color:var(--accent);padding:1px 8px;margin-left:8px;cursor:pointer;font-size:12px}
+.places td{padding:5px 8px}
+.places td.n{width:140px}
+.places td.note{color:var(--muted);font-size:12px}
+.places tr.total td{font-weight:600;border-top:1px solid var(--line-strong,var(--line));border-bottom:0}
+.places tr.missing td.n{color:var(--muted);font-size:12px;text-align:right}
+.boxes.four{grid-template-columns:repeat(4,1fr)}
+.holdback{display:inline-flex;align-items:center;gap:6px}
+.holdback input{width:90px;background:var(--surface-2);border:1px solid var(--line);border-radius:3px;padding:2px 6px;color:var(--text);text-align:right}
+.holdback button{background:none;border:1px solid var(--line);border-radius:3px;color:var(--accent);padding:1px 8px;cursor:pointer;font-size:12px}
 
 .boxes{display:grid;grid-template-columns:repeat(5,1fr);gap:12px}
 .box{background:var(--surface-2);border:1px solid var(--line);border-radius:6px;padding:10px 12px;min-height:110px}
@@ -104,7 +115,6 @@ tr.depth td{background-image:linear-gradient(to left,var(--bar) var(--w),transpa
 .filters button.on{background:var(--accent);border-color:var(--accent);color:var(--accent-text)}
 .btn{background:var(--accent);border:1px solid var(--accent);border-radius:4px;padding:5px 12px;color:var(--accent-text);cursor:pointer;font-weight:600}
 .btn.quiet{background:none;color:var(--accent)}
-.trades-scroll{max-height:520px;overflow:auto}
 .footnote{font-size:12px;color:var(--muted);margin-top:10px}
 .notes{font-size:12px;color:var(--muted);margin-top:8px}
 
