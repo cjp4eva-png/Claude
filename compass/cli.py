@@ -952,7 +952,54 @@ def cmd_projects_dead_ends(args: argparse.Namespace) -> int:
             f"{d.weight}\t{d.kind}\t{d.what}\t{d.why}\t{'; '.join(sorted(d.goals)[:20])}" for d in dead
         ) + "\n", encoding="utf-8")
         print(f"{OK} The whole list, most-blocking first: {path}")
+    if args.report:
+        written = _write_dead_end_report(Path(args.report), walks, dead, earned)
+        print(f"{OK} The list to curate, grouped and readable: {written}")
     return 0
+
+
+def _write_dead_end_report(path: Path, walks: list, dead: list, earned: "EarnedTable") -> Path:
+    """The list in the shape the owner reads it: grouped by how much it blocks."""
+    complete = sum(1 for w in walks if w.complete)
+    lines = [
+        "GW2 COMPASS - DEPENDENCY DEAD ENDS",
+        "=" * 78,
+        "",
+        "Every legendary of every kind and every collection walked to the bottom of its",
+        f"tree: {len(walks):,} goals. {complete:,} resolve end to end. {len(walks) - complete:,} run into one of the",
+        f"{len(dead):,} gaps below.",
+        "",
+        "A gap is something no source could turn into a step: not the wiki, not gw2.app,",
+        "not the wardrobe data, not the curated forge and vendor tables, and not the",
+        "earned-by-playing table. These are yours to curate.",
+        "",
+    ]
+    for title, chosen, note in (
+        ("A. BLOCKING SEVERAL GOALS", [d for d in dead if d.weight >= 3], "The ones worth your time first."),
+        ("B. BLOCKING ONE OR TWO GOALS", [d for d in dead if d.weight < 3], "The long tail, same shape."),
+    ):
+        lines += ["", title, "-" * 78, note, f"({len(chosen)} gap(s))", ""]
+        for entry in chosen[:60]:
+            lines.append(f"  {entry.weight:>3} goal(s)  [{entry.kind}] {entry.what[:56]}")
+            lines.append(f"             why: {entry.why[:70]}")
+            lines.append(f"             wanted by: {', '.join(sorted(entry.goals)[:3])[:64]}")
+        if len(chosen) > 60:
+            lines.append(f"  ... and {len(chosen) - 60:,} more, in the tab-separated file beside this one")
+    lines += ["", "EARNED BY PLAYING - CONFIRM AND EXTEND", "-" * 78,
+              "Things no item database records because they are earned, not obtained.",
+              "Edit the JSON file: set confirmed to true, and fill in the blanks.", ""]
+    for row in earned.rows:
+        lines.append(f"  [{'confirmed' if row.confirmed else 'NEEDS YOU'}] {row.item}")
+        lines.append(f"      activity: {row.activity or '(what earns it?)'}")
+        if row.where:
+            lines.append(f"      where:    {row.where}")
+        if row.hours:
+            lines.append(f"      time:     about {row.hours:g} h")
+        if row.note:
+            lines.append(f"      note:     {row.note}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
 
 
 def _legendary_cross_check(settings: Settings, walks: list) -> None:
