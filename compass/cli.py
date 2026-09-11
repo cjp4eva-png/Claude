@@ -23,7 +23,7 @@ from typing import Sequence
 
 from gw2api.cli import BAD, INFO, OK, report_failure
 from gw2api.client import GW2Client
-from gw2api.observability import configure_logging
+from gw2api.observability import configure_logging, get_logger
 from gw2api.storage import ensure_directories
 from gw2api.settings import (
     DEFAULT_CONFIG_DIR,
@@ -47,6 +47,7 @@ from .manifest import parse_time
 from .gw2app import read_health as read_gw2app_health
 from .market import InstanceLock, MarketRecorder, RecorderAlreadyRunning, read_health
 from .pipeline import ReferenceStore, RefreshOutcome
+from .gw2app import Gw2AppPuller
 from .screens import item as item_screen
 from .server import AppState, make_server
 from .window import run_window
@@ -314,6 +315,70 @@ def cmd_market_run(args: argparse.Namespace) -> int:
         return 0
     print(f"\n{OK} Finished after {recorder.cycles} cycle(s).")
     return 0
+
+
+def cmd_gw2app_run(args: argparse.Namespace) -> int:
+    """The gw2.app puller, in its own process: its own lock, its own rate limit, its
+    own cache.  Nothing about it touches the ArenaNet recorder, which is why it was
+    moved out of it."""
+    settings = load_settings(args.config)
+    configure_logging(replace(settings.logging, console=not args.quiet),
+                      secrets=[settings.api_key] if settings.api_key else [], filename=LOG_FILENAME)
+    ensure_directories(settings)
+    log = get_logger("gw2app")
+    lock_path = Path(settings.storage.state_directory) / "gw2app" / "puller.lock"
+    try:
+        lock = InstanceLock(lock_path).acquire(note="run")
+    except RecorderAlreadyRunning as exc:
+        log.info("gw2app puller not started: another copy is already running on this computer")
+        print(f"{INFO} {exc}.")
+        return 0
+    args._lock = lock                            # held until the process exits
+    from .graph.loaders import ReferenceData
+
+    puller = Gw2AppPuller(
+        settings,
+        item_ids=lambda: sorted(ReferenceData.load(settings.reference.directory).items),
+        tradable_ids=lambda: sorted(_tradable_ids(settings)),
+        priority_ids=lambda: sorted(_priority_ids(settings)),
+    )
+    print(f"{OK} Pulling gw2.app into {puller.root} at up to "
+          f"{settings.market.gw2app_rate_per_second:g} requests a second. Press Ctrl+C to stop.")
+    stop = threading.Event()
+    try:
+        puller.run(stop)
+    except KeyboardInterrupt:
+        stop.set()
+        puller.write_health()
+        print(f"\n{OK} Stopped. The cache is the resume point - the next run carries on where this left off.")
+    return 0
+
+
+def _tradable_ids(settings: Settings) -> set[int]:
+    """What the recorder last saw as tradable, read from its own files - the puller
+    never asks ArenaNet for anything."""
+    try:
+        from .graph.loaders import MarketData
+        market = MarketData.load(settings.storage.directory)
+        return set(market.prices)
+    except Exception:  # noqa: BLE001 - an empty set just means "no priority order yet"
+        return set()
+
+
+def _priority_ids(settings: Settings) -> set[int]:
+    """The watchlist and what the account holds: pulled first, so the items the owner
+    actually looks at get their history before the long tail."""
+    ids: set[int] = set()
+    try:
+        ids |= Watchlist(settings.market.watchlist_file).ids()
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        account = AccountState.load(settings.storage.directory)
+        ids |= set(account.holdings)
+    except Exception:  # noqa: BLE001
+        pass
+    return ids
 
 
 def cmd_market_status(args: argparse.Namespace) -> int:
@@ -1044,7 +1109,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("item", help="item id or exact name (in quotes)")
     p.add_argument("--qty", type=int, default=1, help="how many (default 1)")
     p.set_defaults(func=cmd_value)
-    p = sub.add_parser("gw2app", help="how the gw2.app puller is doing (what has arrived, how fast, errors)")
+    # Its own process since 2026-09-11: the recorder does ArenaNet fetches and the
+    # price series, nothing else.  Bare "gw2app" still reports, as it always did.
+    gw2app = sub.add_parser("gw2app", help="the gw2.app puller: its own process for price history and item facts")
+    gw2app.set_defaults(func=cmd_gw2app)
+    gw2app_sub = gw2app.add_subparsers(dest="gw2app_command")
+    p = gw2app_sub.add_parser("run", help="pull continuously (Ctrl+C to stop); resumes where it left off")
+    p.add_argument("--quiet", action="store_true", help="no console output (what the windowless launcher uses)")
+    p.set_defaults(func=cmd_gw2app_run)
+    p = gw2app_sub.add_parser("status", help="what has arrived, how fast, and anything it could not fetch")
     p.set_defaults(func=cmd_gw2app)
 
     p = sub.add_parser("currencies", help="what each wallet currency is worth in gold, derived from the vendors")

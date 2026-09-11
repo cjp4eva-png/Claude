@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable
 
 from gw2api.clock import Clock, SystemClock
-from gw2api.observability import fields, get_logger
+from gw2api.observability import fields, get_logger, working_set_mb
 from gw2api.provenance import new_request_id
 from gw2api.settings import Settings
 from gw2api.storage import write_json_atomically
@@ -394,6 +394,7 @@ class Gw2AppPuller:
             "errors": self.progress.errors,
             "last_error": self.progress.last_error,
             "requests_per_second_last_5_min": round(rate, 3),
+            "memory_mb": round(working_set_mb() or 0.0, 1) or None,
             "backoff_until": self.progress.backoff_until,
             "cached": {"items": len(self._done["items"]), "prices": len(self._done["prices"]), "hourly": len(self._done["hourly"]),
                        "feeds": sum(1 for name in FEEDS if self.feed_path(name).is_file())},
