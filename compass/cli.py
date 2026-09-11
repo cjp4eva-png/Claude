@@ -587,7 +587,8 @@ def cmd_gw2app(args: argparse.Namespace) -> int:
     print(f"  started {_when(health.get('started_at'))}  |  last reported {_when(health.get('written_at'))}")
     print(f"  arrived: item pages {cached.get('items', 0):,}, price histories {cached.get('prices', 0):,}, "
           f"hourly overlaps {cached.get('hourly', 0):,}, feeds {cached.get('feeds', 0)} of {len(FEEDS)}")
-    print(f"  requests {health.get('requests', 0):,} in total, {health.get('requests_per_second_last_5_min', 0):.2f} a second over the last 5 minutes")
+    print(f"  requests {health.get('requests', 0):,} in total, {health.get('requests_per_second_last_5_min', 0):.2f} a second over the last 5 minutes"
+          + (f", using {health['memory_mb']:,.0f} MB" if health.get("memory_mb") else ""))
     print(f"  queued {health.get('queued', 0):,} request(s), about {health.get('eta_hours', 0):.1f} h at that rate; passes finished {health.get('passes', 0)}")
     errors = health.get("errors", 0)
     mark = OK if not errors else INFO
