@@ -60,6 +60,19 @@ change.
    gets what, then the muted rule: priority, then closest to finishing, then the
    older project; the padlock on a plan line pins a material and overrules it.
 
+## Changes since the design session
+
+Written down so that a later change can be seen as a change, as above.
+
+* **2026-09-11 - a collection opens up into its parts.**  Asked for by the owner
+  after running the acceptance projects: a collection the goal needs never stops
+  at "finish the collection, N of M; next: X", which is a fact about a collection
+  and nothing anyone can go and do.  The collection line becomes the heading of
+  its own group and its parts sit beneath it, indented in the step column,
+  each planned exactly as a goal item is.  The parts travel with the heading
+  through the ordering; the start-now line stays at the very top, which is the
+  one exception.  The fold still keeps the panel at ten rows.
+
 ## The hand-off to the Item screen
 
 `other ways` opens the Item screen on its **Get more** tab with a t2 banner:
