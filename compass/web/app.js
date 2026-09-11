@@ -153,7 +153,11 @@
     results.hidden = true; searchBox.value = "";
     state.id = id; state.qty = null; state.getQty = null;
     working("Working out the routes. This walks every way the game offers, so it can take a few seconds.");
-    if (push !== false) history.pushState({ id: id }, "", "/item/" + id);
+    // Keep the plan context in the address.  Without it the "use for <project>"
+    // buttons vanish the moment the address is rewritten, which is the moment
+    // the item loads.
+    var keep = /[?&]for=/.test(location.search) ? location.search : "";
+    if (push !== false) history.pushState({ id: id }, "", "/item/" + id + keep);
     loadItem();
   }
   window.addEventListener("popstate", function (e) { if (e.state && e.state.id) { state.id = e.state.id; state.qty = null; loadItem(); } });
@@ -560,8 +564,18 @@
   function fromPlan() {
     var params = new URLSearchParams(location.search);
     var project = params.get("for");
+    var step = params.get("step") || "";
+    var need = params.get("need") || "";
+    if (!project) {
+      // The plan also leaves its context behind when it sends him here, so a
+      // rewritten address is not the only thing holding it.
+      try {
+        var saved = JSON.parse(sessionStorage.getItem("compass.fromPlan") || "null");
+        if (saved && saved.project) { project = saved.project; step = saved.step || ""; need = saved.need || ""; }
+      } catch (e) { /* a private window keeps nothing */ }
+    }
     if (!project) return null;
-    return { project: project, step: params.get("step") || "", need: params.get("need") || "", chosenKey: state.chosenKey };
+    return { project: project, step: step, need: need, chosenKey: state.chosenKey };
   }
   document.addEventListener("click", function (e) {
     var b = e.target.closest ? e.target.closest("button.use-for") : null;

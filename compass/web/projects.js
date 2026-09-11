@@ -404,6 +404,10 @@
     var need = params.get("need") || "";
     var step = params.get("step") || "";
     $("fromplan").hidden = false;
+    // He came to pick a way of getting the thing, so open on the tab that lists
+    // them rather than on the price history.
+    var getmore = document.querySelector('#tabbar button[data-tab="getmore"]');
+    if (getmore && !getmore.classList.contains("on")) getmore.click();
     $("back-to-plan").textContent = "← Back to " + forName + "'s plan";
     $("fromplan-note").textContent = "You came here from the plan.  Pick a way to get the " +
       (need ? Number(need).toLocaleString() + " " : "") + step + " " + forName + " still needs, " +

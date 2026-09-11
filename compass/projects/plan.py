@@ -1042,7 +1042,10 @@ class PlanBuilder:
             line.get_copper = picked.get("copper") if isinstance(picked.get("copper"), int) else None
         if picked.get("time"):
             line.time = str(picked["time"])
-        note = str(picked.get("note") or picked.get("text") or "")
+        # What the route is, not where the figure came from: "trading post,
+        # walking up the listings" tells him something, "confirmed, from
+        # ArenaNet's own data" tells him about the data.
+        note = str(picked.get("text") or picked.get("note") or "")
         line.how = _join(note, "you picked this way") if note else line.how
 
     def _time(self, line: Line, step: Step) -> None:
