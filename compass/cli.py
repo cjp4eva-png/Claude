@@ -1278,6 +1278,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = projects_sub.add_parser("dead-ends", help="walk every legendary and collection; list where the data runs out")
     p.add_argument("--top", type=int, default=25, help="how many of the worst to print (default 25)")
     p.add_argument("--out", default=None, help="write the whole ranked list to this file")
+    p.add_argument("--report", default=None, help="write the grouped, readable list to this file")
     p.set_defaults(func=cmd_projects_dead_ends)
 
     p = sub.add_parser("account", help="characters, crafting levels, wallet and holdings as last recorded")
