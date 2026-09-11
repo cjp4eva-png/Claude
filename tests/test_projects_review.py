@@ -345,3 +345,74 @@ class ACollectionProjectTests(unittest.TestCase):
         from compass.projects.plan import Summary
         self.assertEqual("nothing", Summary(left_to_spend=0).spend_text())
         self.assertEqual("not priced", Summary(left_to_spend=None).spend_text())
+
+
+class OwnershipTests(unittest.TestCase):
+    """The Legendary Armory counts, and an owned goal is a finished project."""
+
+    def an_account(self, *, armory=(), equipped=()) -> AccountState:
+        account = AccountState()
+        account.areas["holdings"] = AreaStatus("holdings", True)
+        account.areas["armory"] = AreaStatus("armory", True)
+        for item_id, count in armory:
+            account.armory[item_id] = count
+        for item_id, who in equipped:
+            account.equipped.setdefault(item_id, []).append((who, "Back"))
+        return account
+
+    def test_one_in_the_armory_is_one_however_many_characters_wear_it(self) -> None:
+        # The armory lets every character equip the same item at once, so
+        # counting the wearers said he had twenty Auroras.
+        account = self.an_account(armory=[(5, 1)],
+                                  equipped=[(5, f"Character {n}") for n in range(20)])
+        self.assertEqual(1, account.owned_anywhere(5))
+        self.assertIn("Legendary Armory", account.owned_where(5))
+        self.assertIn("20 characters", account.owned_where(5))
+
+    def test_something_worn_but_not_in_the_armory_counts_per_wearer(self) -> None:
+        account = self.an_account(equipped=[(5, "Ana"), (5, "Bo")])
+        self.assertEqual(2, account.owned_anywhere(5))
+
+    def test_what_he_could_sell_is_unchanged_by_any_of_it(self) -> None:
+        # Safe-to-sell must not count things that cannot be sold.
+        account = self.an_account(armory=[(5, 1)], equipped=[(5, "Ana")])
+        self.assertEqual(0, account.owned(5), "the armory is not stock")
+
+    def test_owning_the_goal_finishes_the_project_in_one_line(self) -> None:
+        account = self.an_account(armory=[(5, 1)])
+        plan = PlanBuilder(graph=a_graph(account)).build(Project(name="Aurora", item_id=5))
+        self.assertTrue(plan.goal_owned)
+        self.assertEqual(1, len(plan.lines))
+        self.assertEqual(DONE, plan.lines[0].state)
+        self.assertIn("you own this", plan.lines[0].how)
+        self.assertIn("Legendary Armory", plan.lines[0].how)
+        self.assertEqual(1, plan.summary.steps_done)
+
+    def test_not_owning_it_plans_it_as_before(self) -> None:
+        plan = PlanBuilder(graph=a_graph(self.an_account())).build(Project(name="Aurora", item_id=5))
+        self.assertFalse(plan.goal_owned)
+        self.assertGreater(len(plan.lines), 1)
+
+
+class WhatIsPaidForTests(unittest.TestCase):
+    """A craft's price already contains its ingredients."""
+
+    def test_a_price_is_counted_once_and_not_at_every_level(self) -> None:
+        from compass.projects.plan import Line, Plan, PlanBuilder
+        builder = PlanBuilder(graph=a_graph())
+        plan = Plan(project=Project(name="x"))
+        plan.lines = [
+            Line(state=READY, kind="buy", step="Crystal", need=3, have=0, get_copper=75),
+            Line(state=READY, kind="craft", step="Orb", need=1, have=0, get_copper=75,
+                 needs=["Crystal"]),
+        ]
+        paid = builder._paid_for(plan)
+        self.assertEqual(["Crystal"], [l.step for l in paid],
+                         "the orb's price is the crystals; charging for both charges twice")
+
+    def test_something_finished_is_not_paid_for_again(self) -> None:
+        from compass.projects.plan import Line, Plan, PlanBuilder
+        builder = PlanBuilder(graph=a_graph())
+        plan = Plan(project=Project(name="x"))
+        plan.lines = [Line(state=DONE, kind="buy", step="Crystal", need=3, have=3, get_copper=0)]
+        self.assertEqual([], builder._paid_for(plan))
