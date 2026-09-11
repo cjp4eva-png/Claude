@@ -35,7 +35,8 @@ class TheQuestionsAreWrittenDownTests(unittest.TestCase):
 
     def test_the_ones_needing_the_pending_load_say_so(self) -> None:
         pending = {q.id for q in load_questions() if q.after_adoption}
-        self.assertEqual({"gift-of-battle-reward-track", "mystic-clover-magnetite-vendor"}, pending)
+        self.assertEqual({"gift-of-battle-reward-track", "mystic-clover-magnetite-vendor",
+                          "battle-master-offer-is-historical"}, pending)
 
 
 class AskingThemTests(unittest.TestCase):
@@ -105,6 +106,25 @@ class AskingThemTests(unittest.TestCase):
         mis_keyed = RequirementData([Fact(page="Scholar Glenna#vendor1", property="Has vendor",
                                           value="Scholar Glenna", group="acquisition", pulled_at="t")])
         self.assertFalse(ask_all({"requirements": mis_keyed}, questions=question, include_pending=True)[0].ok)
+
+    def test_a_historical_offer_is_answered_as_closed_and_a_live_one_fails(self) -> None:
+        from compass.projects import Fact, RequirementData
+        question = [q for q in load_questions() if q.id == "battle-master-offer-is-historical"]
+        closed = RequirementData([Fact(page="Gift of Battle", property="Sells item", value="Gift of Battle",
+                                       group="acquisition", pulled_at="t",
+                                       extra={"Has vendor": ["Battle Master"],
+                                              "Has availability": ["Historical"], "Is historical": ["t"]})])
+        answer = ask_all({"requirements": closed}, questions=question, include_pending=True)[0]
+        self.assertTrue(answer.ok, answer.got)
+        self.assertIn("historical", answer.got)
+
+        # The same offer without the marking is the bug this question exists for.
+        live = RequirementData([Fact(page="Gift of Battle", property="Sells item", value="Gift of Battle",
+                                     group="acquisition", pulled_at="t",
+                                     extra={"Has vendor": ["Battle Master"]})])
+        bad = ask_all({"requirements": live}, questions=question, include_pending=True)[0]
+        self.assertFalse(bad.ok)
+        self.assertIn("removed in 2016", bad.got)
 
     def test_a_question_waiting_on_a_load_is_reported_not_hidden(self) -> None:
         answers = ask_all({}, questions=[q for q in load_questions() if q.after_adoption])

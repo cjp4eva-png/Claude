@@ -140,23 +140,32 @@ SUBJECT_QUERIES: tuple[Query, ...] = (
     Query("Has game id", "identity", "[[Has game id::+]]", ("Has game id",)),
 )
 
+#: Whether an offer is still in the game.  Without these, a vendor removed in
+#: 2016 reads exactly like one standing in Lion's Arch today: about 4,500 of the
+#: 75,514 vendor offers are marked historical, and the Battle Master's Gift of
+#: Battle for Badges of Honor - gone since 2016 - is the clearest of them.
+#: Asked of every sub-object, because every road can be a closed one.
+AVAILABILITY: tuple[str, ...] = ("Has availability", "Is historical")
+
 #: Where a thing comes from, asked from the thing's own side so it can be looked
 #: up by the item rather than by whoever provides it.
 ACQUISITION_QUERIES: tuple[Query, ...] = (
     Query("Sells item", "acquisition", "[[Sells item::+]]",
-          ("Sells item", "Has vendor", "Has item cost", "Has item quantity", "Located in"), key_printout="Sells item"),
+          ("Sells item", "Has vendor", "Has item cost", "Has item quantity", "Located in") + AVAILABILITY,
+          key_printout="Sells item"),
     Query("Drops item", "acquisition", "[[Drops item::+]]",
-          ("Drops item", "Dropped by", "Has dropped item chance"), key_printout="Drops item"),
+          ("Drops item", "Dropped by", "Has dropped item chance") + AVAILABILITY, key_printout="Drops item"),
     Query("Contains item", "acquisition", "[[Contains item::+]]",
-          ("Contains item", "Contained in", "Has contained item chance"), key_printout="Contains item"),
+          ("Contains item", "Contained in", "Has contained item chance") + AVAILABILITY,
+          key_printout="Contains item"),
     Query("Gathered item", "acquisition", "[[Gathered item::+]]",
-          ("Gathered item", "Gathered from"), key_printout="Gathered item"),
+          ("Gathered item", "Gathered from") + AVAILABILITY, key_printout="Gathered item"),
     Query("Rewards item", "acquisition", "[[Rewards item::+]]",
-          ("Rewards item", "Rewarded by", "Has rewarded item chance", "Has reward track item"),
+          ("Rewards item", "Rewarded by", "Has rewarded item chance", "Has reward track item") + AVAILABILITY,
           key_printout="Rewards item"),
     #: "X salvages into Y" is written on X, so filing it under Y is what makes it
     #: answer the question a plan asks: where does Y come from?
-    Query("Salvages into", "acquisition", "[[Salvages into::+]]", ("Salvages into",),
+    Query("Salvages into", "acquisition", "[[Salvages into::+]]", ("Salvages into",) + AVAILABILITY,
           key_printout="Salvages into"),
     #: Reward tracks.  A track's entries carry no "Rewards item" of their own, so
     #: asking that query for them reaches nothing; the way in is through the
@@ -164,7 +173,7 @@ ACQUISITION_QUERIES: tuple[Query, ...] = (
     #: 40 of its own track.
     Query("Contains item in reward track", "acquisition",
           "[[Contains item in reward track.Has reward track item::+]]",
-          ("Contains item in reward track",),
+          ("Contains item in reward track",) + AVAILABILITY,
           key_printout="Contains item in reward track",
           record_item_field="Has reward track item"),
 )

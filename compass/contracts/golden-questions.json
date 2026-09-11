@@ -7,7 +7,9 @@
       "asks": "Where does Gift of Battle come from?",
       "answer": "reward 40 of 40 of the Gift of Battle Item Reward Track, in WvW",
       "source": "wiki",
-      "needs": ["wiki-requirements"],
+      "needs": [
+        "wiki-requirements"
+      ],
       "after_adoption": true,
       "note": "Only reachable through the reward-track sub-object; the Rewards item query never sees it. Verified against the wiki directly on 2026-09-11; it cannot pass until the pull carrying that query is adopted."
     },
@@ -16,7 +18,9 @@
       "asks": "How many Gifts of Exploration does one Central Tyria world completion give?",
       "answer": "two, which is what a first-generation legendary needs",
       "source": "curated",
-      "needs": ["earned-by-playing"],
+      "needs": [
+        "earned-by-playing"
+      ],
       "after_adoption": false
     },
     {
@@ -24,7 +28,9 @@
       "asks": "Is there a vendor who sells Mystic Clover for Magnetite Shards?",
       "answer": "yes, at least one",
       "source": "wiki",
-      "needs": ["wiki-requirements"],
+      "needs": [
+        "wiki-requirements"
+      ],
       "after_adoption": true,
       "note": "Needs acquisition filed under the item. The old pull filed it under the vendor and could not answer this at all."
     },
@@ -33,7 +39,9 @@
       "asks": "Which tier of Pact Commander is Advanced Logistics, in which region, and does the account have it?",
       "answer": "the fifth tier of Pact Commander, region Tyria; the API's level 4 means the fifth tier is trained, so the account has it",
       "source": "api",
-      "needs": ["api-masteries"],
+      "needs": [
+        "api-masteries"
+      ],
       "after_adoption": false,
       "note": "The API's level is the zero-based index of the highest trained tier. On screen the tier is always the 1-based number."
     },
@@ -42,7 +50,9 @@
       "asks": "What does Aurora's recipe need?",
       "answer": "Spark of Sentience, Mystic Tribute, Gift of Sentience and Gift of Draconic Mastery, in the Mystic Forge",
       "source": "curated",
-      "needs": ["mysticcrafting"],
+      "needs": [
+        "mysticcrafting"
+      ],
       "after_adoption": false,
       "disagrees_with_the_brief": "The brief said Aurora's recipe needs a Gift of Aurora. No item of that name exists in the game data, and Aurora has no crafting recipe at all: it is made in the Mystic Forge from the four above. Recorded as measured, and raised at checkpoint A for the owner to settle."
     },
@@ -63,6 +73,14 @@
       "needs": [],
       "after_adoption": false,
       "note": "A known ArenaNet defect since End of Dragons. The training endpoint is empty too."
+    },
+    {
+      "id": "battle-master-offer-is-historical",
+      "asks": "Is Gift of Battle sold by the Battle Master?",
+      "answer": "no, that offer is historical: the wiki marks it Has availability Historical and Is historical true, and it was removed in 2016",
+      "source": "measured against the wiki on 2026-09-11: [[Sells item::Gift of Battle]] returns Battle Master#vendor1 with Has availability = Historical",
+      "after_adoption": true,
+      "note": "About 4,500 of the 75,514 vendor offers are marked historical. Without the availability fields a vendor removed ten years ago reads exactly like one standing in Lion's Arch today."
     }
   ]
 }

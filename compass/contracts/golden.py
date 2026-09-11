@@ -183,7 +183,31 @@ def _plain(value: Any) -> str:
     return str(value)
 
 
+def _battle_master_historical(ctx: Mapping[str, Any]) -> tuple[bool, str]:
+    """The Battle Master's Gift of Battle went in 2016 and is still written down.
+
+    Two things have to be true: the offer is on record at all - so the pull is
+    still reaching sub-objects - and it is marked historical, so a plan will not
+    send him to a vendor who has not been there for ten years.
+    """
+    data = ctx.get("requirements")
+    if data is None or not data.loaded:
+        return False, "the wiki facts are not loaded"
+    closed = [f for f in data.historical_for("Gift of Battle", group="acquisition")
+              if "Battle Master" in " ".join((f.extra or {}).get("Has vendor") or ())]
+    if not closed:
+        live = [f for f in data.for_page("Gift of Battle", group="acquisition")
+                if "Battle Master" in " ".join((f.extra or {}).get("Has vendor") or ())]
+        if live:
+            return False, ("the Battle Master's offer is on record but is NOT marked historical - "
+                           "a plan would send him to a vendor removed in 2016")
+        return False, "the Battle Master's offer is not on record at all, so its availability cannot be read"
+    return True, (f"no: {closed[0].availability.lower()}, "
+                  f"{len(closed)} Battle Master offer(s) on record and every one marked so")
+
+
 ASKERS: dict[str, Callable[[Mapping[str, Any]], tuple[bool, str]]] = {
+    "battle-master-offer-is-historical": _battle_master_historical,
     "gift-of-exploration-gives-two": _gift_of_exploration,
     "advanced-logistics-tier": _advanced_logistics,
     "aurora-recipe-ingredients": _aurora_recipe,

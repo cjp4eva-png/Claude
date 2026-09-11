@@ -114,6 +114,28 @@ class Index:
                 return f"{fact.property.lower()}: {where or fact.value}"
         return None
 
+    def closed_road(self, page: str) -> str | None:
+        """A road the wiki marks historical, for when it is the only one left.
+
+        Naming it beats silence - "the Battle Master sold this, and has not since
+        2016" tells him something - but it is never a way to get the thing, so
+        whatever asks this must keep the step blocked.
+        """
+        if self.requirements is None:
+            return None
+        for fact in self.requirements.historical_for(page, group="acquisition"):
+            if not fact.value:
+                continue
+            where = ""
+            for field in ("Has vendor", "Dropped by", "Contained in", "Gathered from", "Rewarded by"):
+                said = (fact.extra or {}).get(field)
+                if said:
+                    where = f"{field.lower().removeprefix('has ').removeprefix('is ')} {said[0]}"
+                    break
+            what = f"{fact.property.lower()}: {where or fact.value}"
+            return f"{what} - historical, no longer available"
+        return None
+
     def item_id_for_page(self, page: str) -> int | None:
         """The API id the wiki records for a page, which is how a collection part
         that names an item the item endpoint refuses is still identified."""
@@ -280,9 +302,14 @@ def obtainable(graph: Graph, item_id: int, index: "Index | None" = None) -> tupl
         earned = index.earned_by_playing(item.name, item.id)
         if earned is not None:
             return True, f"earned by playing: {earned.describe()}"
+    closed = index.closed_road(item.name) if index is not None else None
     ok, reason = graph.tradable(item)
     if not ok:
+        if closed:
+            return False, f"the only road on record is closed: {closed}"
         return False, f"nothing says where it comes from, and it cannot be bought: {reason}"
+    if closed:
+        return False, f"the only road on record is closed: {closed}; it can still be bought"
     return False, "nothing says where it comes from: no recipe, no vendor, no container, no salvage, not listed"
 
 
