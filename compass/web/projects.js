@@ -98,7 +98,10 @@
     d.tabs.forEach(function (t) {
       var b = el("button", "tab-btn" + (t.open ? " on" : ""), t.label);
       b.type = "button";
-      b.title = t.note;
+      // The tooltip says the priority and how far on it is; the tab's own name
+      // has to come first, or the button is called "Medium, 0%" by anything
+      // that reads the page rather than looks at it.
+      b.title = t.label + " - " + t.note;
       b.addEventListener("click", function () { openProject(t.name); });
       row.appendChild(b);
     });
