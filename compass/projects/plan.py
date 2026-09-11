@@ -936,6 +936,7 @@ class PlanBuilder:
         if self.data is None:
             return None
         best: tuple[tuple[int, int], str, str] | None = None
+        roads = 0
         for fact in self.data.for_page(name, group="acquisition"):
             road = self.ROADS.get(fact.property)
             if road is None:
@@ -944,6 +945,7 @@ class PlanBuilder:
             where = ((fact.extra or {}).get(field) or [""])[0]
             if not where:
                 continue
+            roads += 1
             odds = " ".join((fact.extra or {}).get("Has contained item chance")
                             or (fact.extra or {}).get("Has dropped item chance")
                             or (fact.extra or {}).get("Has rewarded item chance") or ())
@@ -954,7 +956,12 @@ class PlanBuilder:
                 said += f" ({odds.strip().lower()})"
             if best is None or rank < best[0]:
                 best = (rank, kind, said)
-        return (best[1], best[2]) if best else None
+        if best is None:
+            return None
+        # Naming one of six chests and saying nothing about the other five reads
+        # as though there is only one place to go.
+        said = best[2] + (f", or {roads - 1} other places" if roads > 1 else "")
+        return best[1], said
 
     # -- what to do about a blocked line --------------------------------------
 
