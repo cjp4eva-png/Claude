@@ -102,7 +102,8 @@ def _summary_boxes(plan: Plan) -> list[dict[str, Any]]:
     if summary.play_seconds:
         time_sub += "; play time is the sum of the steps"
     if summary.play_unmeasured:
-        time_sub += (f"; {_steps(summary.play_unmeasured)} are open-ended and your pace "
+        time_sub += (f"; {_steps(summary.play_unmeasured)} "
+                     f"{'is' if summary.play_unmeasured == 1 else 'are'} open-ended and your pace "
                      f"has not been measured yet")
 
     blocked_sub = summary.blocked_first or "nothing is blocked"

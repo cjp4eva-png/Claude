@@ -25,6 +25,7 @@ from typing import Any, Sequence
 from gw2api.cli import BAD, INFO, OK, report_failure
 from gw2api.client import GW2Client
 from gw2api.observability import configure_logging, get_logger
+from gw2api.storage import write_json_atomically
 from gw2api.storage import ensure_directories
 from gw2api.settings import (
     DEFAULT_CONFIG_DIR,

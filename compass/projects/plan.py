@@ -615,10 +615,11 @@ class PlanBuilder:
 
         self._pass_on_waiting(plan)
         self._chain(plan)
-        # After the chain, so "making it" can say how long as well as how much.
-        plan.comparison = self._compare(plan, result, bought)
         self._order(plan)
         self._summarise(plan, result)
+        # Last, so "making it" quotes the same gold and the same days the boxes
+        # do rather than working them out a second way.
+        plan.comparison = self._compare(plan, result, bought)
         return plan
 
     def _item(self, project: Project) -> Item | None:
@@ -695,10 +696,10 @@ class PlanBuilder:
         comparison.buying_gold = bought.total if bought is not None else None
         comparison.only_making = bought is None
         comparison.only_buying = bool(getattr(self, "only_buying", False))
-        priced = [l.get_copper for l in plan.lines if l.state != DONE and l.get_copper]
-        comparison.making_gold = sum(priced) if priced else (result.total if result else None)
-        comparison.making_unpriced = sum(1 for l in plan.lines
-                                         if l.state != DONE and l.get_copper is None and l.get != "nothing")
+        comparison.making_gold = plan.summary.left_to_spend
+        comparison.making_unpriced = plan.summary.left_to_spend_unknown
+        if comparison.making_gold is None and result is not None:
+            comparison.making_gold = result.total
         comparison.making_days = max((l.chain_days for l in plan.lines if l.state != DONE), default=0)
         return comparison
 
@@ -1329,14 +1330,31 @@ class PlanBuilder:
                                        STATE_ORDER.get(l.state, 9),
                                        -l.chain_days, -l.lead_days, -l.play_seconds, l.step))
 
+    def _paid_for(self, plan: Plan) -> list[Line]:
+        """The lines whose price is actually paid, each counted once.
+
+        The cost engine prices a craft at what the whole thing costs, ingredients
+        included, and those ingredients are lines of their own.  Adding the lines
+        up therefore counts the same gold at every level of the tree.  A line is
+        paid for when nothing else on this plan is made out of it.
+        """
+        here = {line.step for line in plan.lines}
+        return [line for line in plan.lines
+                if line.state != DONE and not any(name in here for name in line.needs)]
+
     def _summarise(self, plan: Plan, result: CostResult | None) -> None:
         summary = plan.summary
         summary.steps_total = len(plan.lines)
         summary.steps_done = sum(1 for l in plan.lines if l.state == DONE)
-        priced = [l.get_copper for l in plan.lines
-                  if l.state not in (DONE,) and l.get_copper is not None]
+        # Only what he actually pays for.  A craft's price already contains its
+        # ingredients, and those ingredients are lines of their own, so adding
+        # every line up counts the same gold two or three times over.  What is
+        # paid is what is paid at the bottom: the lines nothing else on this plan
+        # stands on.
+        spends = self._paid_for(plan)
+        priced = [l.get_copper for l in spends if l.get_copper is not None]
         summary.left_to_spend_unknown = sum(
-            1 for l in plan.lines if l.state != DONE and l.get_copper is None and l.get != "nothing")
+            1 for l in spends if l.get_copper is None and l.get != "nothing")
         summary.left_to_spend = sum(priced) if priced else (None if summary.left_to_spend_unknown else 0)
 
         chains = [l for l in plan.lines if l.chain_days > 0 and l.state != DONE]
@@ -1371,7 +1389,8 @@ class PlanBuilder:
                 f"{summary.play_unmeasured:,} step"
                 f"{'' if summary.play_unmeasured == 1 else 's'} "
                 f"{'is' if summary.play_unmeasured == 1 else 'are'} open-ended earning and your own pace has "
-                f"not been measured yet, so no time is shown for them")
+                f"not been measured yet, so no time is shown for "
+                f"{'it' if summary.play_unmeasured == 1 else 'them'}")
 
 
 def _join(existing: str, extra: str) -> str:
