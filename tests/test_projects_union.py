@@ -163,6 +163,23 @@ class AchievementTextIsTheStepTests(unittest.TestCase):
         self.assertIn("the part's own words", walk.steps[0].what)
 
 
+class CollectionHintTests(unittest.TestCase):
+    def test_the_wikis_hint_is_used_when_the_game_gives_no_instruction(self) -> None:
+        root = temp_root()
+        ref, market = build_world(root)
+        graph = Graph(ref, market)
+        lost = next(i for i in ref.items.values() if not obtainable(graph, i.id)[0])
+        data = facts((lost.name, "Has collection hint",
+                      "Read the book in the Durmand Priory in Lornar's Pass.", "collection"))
+        index = Index(graph, requirements=data)
+        achievements = {13: {"id": 13, "name": "Book Set", "type": "ItemSet",
+                             "bits": [{"type": "Item", "id": lost.id, "text": ""}]}}
+        walk = walk_goal(Goal("collection", "Book Set", achievement_id=13),
+                         graph=graph, data=data, achievements=achievements, index=index)
+        self.assertEqual([], walk.dead_ends)
+        self.assertIn("Durmand Priory", walk.steps[0].what)
+
+
 class WikiIdentityTests(unittest.TestCase):
     def test_the_wiki_gives_the_api_id_of_a_page(self) -> None:
         data = facts(("Reinforced Lens", "Has game id", "105601", "identity"),

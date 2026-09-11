@@ -119,6 +119,15 @@ class Index:
     def gw2app_says(self, item_id: int) -> str | None:
         return self.gw2app_sources.get(int(item_id))
 
+    def collection_hint(self, page: str) -> str | None:
+        """The in-game instruction the wiki records for a collection part."""
+        if self.requirements is None:
+            return None
+        for fact in self.requirements.for_page(page, group="collection"):
+            if fact.property == "Has collection hint" and fact.value:
+                return str(fact.value)
+        return None
+
     def earned_by_playing(self, name: str, item_id: int | None = None) -> Any:
         if self.earned is None:
             return None
@@ -364,6 +373,10 @@ def _bit_step(graph: Graph, bit: Mapping[str, Any], source: str, index: "Index |
                     name = page
                     break
         ok, why = obtainable(graph, int(bit_id), index)
+        if not ok and not text and index is not None:
+            hint = index.collection_hint(name)
+            if hint:
+                text = hint
         if not ok and text:
             return told_in_game(f"{name} - {text}")
         return Step(what=name, kind="item", resolved=ok, why="" if ok else why,
