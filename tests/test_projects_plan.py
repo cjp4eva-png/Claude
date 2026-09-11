@@ -313,10 +313,26 @@ class ThePlanTests(unittest.TestCase):
         for line in plan.lines:
             self.assertNotEqual("Coin", line.step, "gold is not a step in a plan")
 
-    def test_ready_comes_before_waiting_which_comes_before_blocked(self) -> None:
+    def test_blocked_comes_first_then_waiting_then_ready_then_done(self) -> None:
+        # The owner's order, decided 2026-09-11: what stops the plan is what he
+        # wants to see, and what is finished is what he wants to see least.
         from compass.projects.plan import STATE_ORDER
-        self.assertLess(STATE_ORDER[READY], STATE_ORDER[WAITING])
-        self.assertLess(STATE_ORDER[WAITING], STATE_ORDER[BLOCKED])
+        self.assertEqual([BLOCKED, WAITING, READY, DONE],
+                         sorted(STATE_ORDER, key=lambda state: STATE_ORDER[state]))
+
+    def test_the_start_now_line_is_the_one_exception_and_sits_above_everything(self) -> None:
+        from compass.projects.plan import Line, Plan, PlanBuilder
+        builder = PlanBuilder(graph=self.graph())
+        plan = Plan(project=Project(name="x"))
+        plan.lines = [
+            Line(state=BLOCKED, kind="buy", step="Stopped", need=1, have=0),
+            Line(state=READY, kind="earn", step="The long one", need=1, have=0, lead_days=16),
+        ]
+        builder._chain(plan)
+        builder._order(plan)
+        self.assertEqual("The long one", plan.lines[0].step,
+                         "start now sits above even a blocked line")
+        self.assertEqual("Stopped", plan.lines[1].step)
 
     def test_a_blocked_line_says_how_to_unblock_it(self) -> None:
         plan = PlanBuilder(graph=self.graph()).build(Project(name="Aurora", item_id=5))

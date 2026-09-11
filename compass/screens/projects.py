@@ -27,7 +27,7 @@ UNDER_PROGRESS = "work done, out of work to do"
 UNDER_SPEND = "cheapest routes, after what you hold"
 
 PLAN_SUBTITLE = ("every requirement resolved to a step you can do; longest lead time first, "
-                 "then ready before waiting before blocked")
+                 "then blocked before waiting before ready")
 PLAN_FOOTNOTE = ("Blocked steps say what unblocks them.  Time gates count days across the whole "
                  "plan.")
 

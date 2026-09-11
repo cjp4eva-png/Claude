@@ -78,10 +78,11 @@ WALK_KIND_OF: Mapping[str, str] = {
 #: the panel: the rest fold.
 SHOWN = 10
 
-#: What a line is worth in the order: lowest first.  Work he can do comes before
-#: work he cannot, and finished work sits with the ready work rather than being
-#: pushed under the blocked work, where it would read as a problem.
-STATE_ORDER: Mapping[str, int] = {READY: 1, DONE: 2, WAITING: 3, BLOCKED: 4}
+#: What a line is worth in the order: lowest first.  The owner's order, decided
+#: 2026-09-11: what stops the plan comes first, then what is waiting on
+#: something, then what he can do today, then what is finished.  The start-now
+#: line sits above all of it as the single exception.
+STATE_ORDER: Mapping[str, int] = {BLOCKED: 1, WAITING: 2, READY: 3, DONE: 4}
 
 
 @dataclass(frozen=True)
@@ -686,7 +687,9 @@ class PlanBuilder:
             line = self._walk_line(step, plan)
             if line is None:
                 continue
-            if step.source == part_of:
+            if step.source.startswith(part_of):
+                # The walk adds its own tail to the source ("...: the collection
+                # says how"), so this matches on the front of it.
                 if position in ticked:
                     line.state, line.marked = DONE, "done"
                     line.get, line.time, line.have = "nothing", "done", max(line.need, 1)
@@ -768,6 +771,7 @@ class PlanBuilder:
                     how=f"the collection that rewards {because}")
         if done:
             line.marked, line.get, line.time = "done", "nothing", "done"
+            line.can_tick = False
             return line
         if progress is None:
             line.state = BLOCKED
@@ -809,13 +813,18 @@ class PlanBuilder:
         line.kind = COLLECT
         line.can_tick = True                  # the API cannot see him claiming it
         if progress is not None and getattr(progress, "done", False):
-            # Finished.  Whatever else the data says, the thing to do is claim
-            # the reward, and no plan should call that blocked.
-            line.state = READY
+            # Finished.  The requirement is met and that is the end of it: the
+            # reward was collected when he finished it, most likely years ago,
+            # and was spent on whatever he was making at the time.  Calling this
+            # "ready, claim the reward" would put work on the plan that does not
+            # exist.
+            line.state = DONE
             line.unblock = ""
-            line.how = f"the collection {name} is finished - claim the reward in game"
-            line.time = line.time or "instant"
-            line.marked = ""
+            line.how = f"the collection {name} is finished"
+            line.get, line.get_copper, line.time = "nothing", 0, "done"
+            line.have = max(line.have, line.need)
+            line.marked = "done"
+            line.can_tick = False
             return
         line.state = BLOCKED if line.state != WAITING else line.state
         line.unblock = f"finish the collection {name}" + (f", {current:,} of {total:,} done" if total else "")

@@ -151,13 +151,18 @@ class RemediesTests(unittest.TestCase):
         account.achievements[3522] = AchievementProgress(achievement_id=3522, current=current, maximum=total, done=done)
         return PlanBuilder(graph=a_graph(account), achievements={3522: self.AWAKENING})
 
-    def test_a_finished_collection_is_claim_it_not_blocked(self) -> None:
+    def test_a_met_prerequisite_is_done_not_work_still_to_do(self) -> None:
+        # The collection is finished, so its reward was collected when he
+        # finished it - years ago - and spent on whatever he was making then.
+        # Putting "claim the reward" on the plan invents work that is not there.
         builder = self.a_builder(current=7, total=7, done=True)
         line = Line(state=BLOCKED, kind="earn", step="Gift of Valor", need=1, have=0, item_id=4)
         builder._reward_remedy(line, self.AWAKENING)
-        self.assertEqual(READY, line.state)
-        self.assertIn("claim the reward in game", line.how)
+        self.assertEqual(DONE, line.state)
+        self.assertEqual("the collection Aurora: Awakening is finished", line.how)
         self.assertEqual("", line.unblock)
+        self.assertEqual("done", line.marked)
+        self.assertFalse(line.can_tick, "nothing for him to tick: it is already done")
 
     def test_an_unfinished_collection_says_which_one_and_how_far_along(self) -> None:
         builder = self.a_builder(current=3, total=7, done=False)
