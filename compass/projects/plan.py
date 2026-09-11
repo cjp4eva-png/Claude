@@ -291,6 +291,8 @@ class Plan:
     notes: list[str] = field(default_factory=list)
     #: Sources this plan leaned on that are not confirmed.
     unconfirmed: list[str] = field(default_factory=list)
+    #: True when he already owns the goal, so the project is finished.
+    goal_owned: bool = False
 
     @property
     def shown(self) -> list[Line]:
@@ -522,6 +524,8 @@ class PlanBuilder:
         result: CostResult | None = None
         bought: Step | None = None
 
+        if item is not None and self._already_owned(item, project, plan):
+            return plan
         if item is not None:
             result = self.graph.cost(item, max(1, project.quantity))
             self.gates = self.graph.gates()
@@ -567,6 +571,32 @@ class PlanBuilder:
                     get=format_gold(result.total) if result.total is not None else "not priced",
                     get_copper=result.total, how="the goal itself",
                     marked=SEEN_BY_THE_API, source="the goal itself")
+
+    def _already_owned(self, item: Item, project: Project, plan: Plan) -> bool:
+        """He already has it, so there is nothing to plan.
+
+        Holdings leave the Legendary Armory and equipped gear out, because they
+        are not for sale.  That is right for safe-to-sell and wrong here: a plan
+        that offers to make him a second Aurora because the first is in the
+        armory is worse than no plan at all.
+        """
+        account = self.graph.account
+        if account is None:
+            return False
+        held = account.owned_anywhere(item.id)
+        if held < max(1, project.quantity):
+            return False
+        where = account.owned_where(item.id) or "in your account"
+        plan.goal_owned = True
+        plan.lines.append(Line(
+            state=DONE, kind=COLLECT if account.in_armory(item.id) else EARN, step=item.name,
+            need=max(1, project.quantity), have=held, item_id=item.id,
+            get="nothing", get_copper=0, time="done", marked="done",
+            how=f"you own this; it is {where}", source="the goal itself"))
+        plan.summary.steps_total = 1
+        plan.summary.steps_done = 1
+        plan.summary.left_to_spend = 0
+        return True
 
     # -- making it, rather than buying it -------------------------------------
 
@@ -705,7 +735,7 @@ class PlanBuilder:
         account = self.graph.account
         have = 0
         if step.item_id is not None and account is not None:
-            have = account.owned(step.item_id)
+            have = account.owned_anywhere(step.item_id)
         need = 1
         line = Line(state=READY if step.resolved else BLOCKED, kind=kind, step=step.what,
                     need=need, have=have, item_id=step.item_id,
@@ -956,8 +986,21 @@ class PlanBuilder:
             seen.add(nxt.step)
             current = nxt
 
+    def _held(self, item_id: int | None, from_the_engine: int) -> int:
+        """How many he has, counting the armory and what is worn.
+
+        The cost engine counts only what could be sold, because that is what a
+        route may consume.  A plan line answers "do you have this", and a
+        precursor on a character's back is a yes.
+        """
+        account = self.graph.account
+        if account is None or item_id is None:
+            return from_the_engine
+        armory = account.in_armory(item_id)
+        return from_the_engine + (armory if armory else len(account.equipped_by(item_id)))
+
     def _line(self, step: Step, plan: Plan) -> Line:
-        held = step.have
+        held = self._held(step.item_id, step.have)
         reserved = self.reserved.get(step.item_id or -1, 0)
         available = max(0, held - reserved)
         pinned = self.pinned.get(step.name, 0)

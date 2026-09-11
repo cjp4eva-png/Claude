@@ -81,6 +81,15 @@ def fetch_account_rows(client: GW2Client, *, characters: BulkResult | None = Non
                     for c in (record.get("crafting") or ()) if isinstance(c, Mapping)
                 ],
             })
+            # What this character is wearing.  Not a holding - it is not for
+            # sale - but very much something he owns, and a plan that offers to
+            # buy him a precursor he is carrying is wrong.
+            for slot in record.get("equipment") or ():
+                if isinstance(slot, Mapping) and slot.get("id") is not None:
+                    rows.append({"kind": "equipped", "item_id": int(slot["id"]),
+                                 "count": int(slot.get("count") or 1),
+                                 "character": str(record.get("name") or record.id),
+                                 "slot": str(slot.get("slot") or "")})
         for name in result.missing_ids:
             problems.append(f"character {name}: did not come back")
             rows.append(area_row(f"character:{name}", False, "did not come back"))
@@ -106,9 +115,32 @@ def fetch_account_rows(client: GW2Client, *, characters: BulkResult | None = Non
     # What a plan needs to know before it can call a step done or blocked.  Each
     # on its own, so one refusal never costs the others.
     area("achievement progress", "account/achievements", "achievements", "achievements")
+    _legendary_armory(client, rows, problems, priority)
     _mastery_points(client, rows, problems, priority)
     _story_and_hero_points(client, rows, problems, priority)
     return rows, problems
+
+
+def _legendary_armory(client: GW2Client, rows: list[dict[str, Any]], problems: list[str],
+                      priority: Priority) -> None:
+    """What is in the Legendary Armory.
+
+    Holdings leave the armory and equipped gear out on purpose: they are not
+    things he would sell, and counting them would make safe-to-sell wrong.  But
+    they are things he *owns*, and a plan that offers to make him a second
+    Aurora because the first one is in the armory is worse than useless.  So
+    they are recorded here, apart, and the plan reads both.
+    """
+    try:
+        record = client.get_one("account/legendaryarmory", priority=priority, use_cache=False)
+        for entry in record.get("value") or ():
+            if isinstance(entry, Mapping) and entry.get("id") is not None:
+                rows.append({"kind": "armory", "item_id": int(entry["id"]),
+                             "count": int(entry.get("count") or 1)})
+        rows.append(area_row("armory", True))
+    except GW2Error as exc:
+        problems.append(f"legendary armory: {exc}")
+        rows.append(area_row("armory", False, str(exc)))
 
 
 def _mastery_points(client: GW2Client, rows: list[dict[str, Any]], problems: list[str],
@@ -221,6 +253,11 @@ class AccountState:
     """The latest snapshots, in the shape the graph asks questions of."""
 
     holdings: dict[int, Holding] = field(default_factory=dict)
+    #: The Legendary Armory: item id -> how many.  Kept apart from holdings
+    #: because these are not for sale, but they are very much owned.
+    armory: dict[int, int] = field(default_factory=dict)
+    #: What characters are wearing: item id -> [(character, slot), ...].
+    equipped: dict[int, list[tuple[str, str]]] = field(default_factory=dict)
     characters: list[Character] = field(default_factory=list)
     known_recipes: set[int] = field(default_factory=set)
     wallet: dict[int, int] = field(default_factory=dict)
@@ -280,6 +317,45 @@ class AccountState:
         return out
 
     # -- holdings -------------------------------------------------------------
+
+    def in_armory(self, item_id: int) -> int:
+        return int(self.armory.get(int(item_id), 0))
+
+    def equipped_by(self, item_id: int) -> list[tuple[str, str]]:
+        return list(self.equipped.get(int(item_id)) or ())
+
+    def owned_anywhere(self, item_id: int) -> int:
+        """How many he has, counting the ones he cannot sell.
+
+        ``owned`` answers "how many could I sell", which is what safe-to-sell
+        needs.  A plan asks a different question - "do I have this" - and an
+        Aurora in the Legendary Armory or a precursor on a character's back is
+        an answer to that one.
+
+        A legendary in the armory is *one* item that every character can equip
+        at once, so it appears in twenty characters' equipment.  Counting the
+        wearers would say he has twenty Auroras, so where the armory has it, the
+        armory's own count is the count.
+        """
+        item_id = int(item_id)
+        armory = self.in_armory(item_id)
+        return self.owned(item_id) + (armory if armory else len(self.equipped_by(item_id)))
+
+    def owned_where(self, item_id: int) -> str:
+        """Where the ones he cannot sell are, in words."""
+        parts = []
+        worn = self.equipped_by(item_id)
+        if self.in_armory(item_id):
+            parts.append("in the Legendary Armory")
+            if worn:
+                who = {character for character, _ in worn}
+                parts.append(f"equipped by {len(who)} character" + ("s" if len(who) != 1 else ""))
+            return ", ".join(parts)
+        for character, slot in worn[:2]:
+            parts.append(f"equipped by {character}" + (f" ({slot})" if slot else ""))
+        if len(worn) > 2:
+            parts.append(f"and {len(worn) - 2} more")
+        return ", ".join(parts)
 
     def owned(self, item_id: int) -> int:
         holding = self.holdings.get(int(item_id))
@@ -446,6 +522,13 @@ class AccountState:
                 self.characters.append(Character(
                     name=str(row.get("name")), level=int(row.get("level") or 0),
                     profession=str(row.get("profession") or "?"), crafting=crafting, active=active))
+            elif kind == "armory":
+                item_id = int(row["item_id"])
+                self.armory[item_id] = self.armory.get(item_id, 0) + int(row.get("count") or 1)
+            elif kind == "equipped":
+                item_id = int(row["item_id"])
+                self.equipped.setdefault(item_id, []).append(
+                    (str(row.get("character") or ""), str(row.get("slot") or "")))
             elif kind == "recipes":
                 self.known_recipes = {int(i) for i in (row.get("value") or ()) if str(i).isdigit()}
             elif kind == "wallet":

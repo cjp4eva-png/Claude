@@ -23,6 +23,7 @@ What comes out of this is also what the Item screen means by "committed" and
 
 from __future__ import annotations
 
+import datetime as _dt
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Mapping, Sequence
 
@@ -172,13 +173,28 @@ def plan_all(store: ProjectStore, *, graph: Any, earned: EarnedTable | None = No
                            achievements=achievements, index=index, masteries=masteries,
                            acquisition_text=acquisition_text, max_lines=max_lines).build(project)
 
+    # Every project is planned, finished ones included: the screen opens a
+    # finished project from the "+N more" menu and should say why it is
+    # finished.  A finished goal costs nothing to plan - it is one line.
     active = store.active
-    if not active:
+    everything = list(active) + list(store.finished)
+    if not everything:
         return {}, Reservations()
 
     # First pass: how far along each one is, with nothing reserved yet.
-    first = {p.name: make(p, {}) for p in active}
-    progress = {name: plan.summary.fraction for name, plan in first.items()}
+    first = {p.name: make(p, {}) for p in everything}
+    # A project is done when its goal is in the account as the API sees it, and
+    # the armory counts.  Recorded here, saved by whoever owns the store.
+    now = _dt.datetime.now(tz=_dt.timezone.utc).isoformat()
+    finished = [p for p in everything if first[p.name].goal_owned and not p.done_at]
+    for project in finished:
+        project.done_at = now
+    if finished:
+        # They keep their plans - the screen still opens a finished project from
+        # the "+N more" menu, and it should show why it is finished - but they
+        # take no share of the pile and no place in the order.
+        active = store.active
+    progress = {p.name: first[p.name].summary.fraction for p in active if p.name in first}
     ordered = serving_order(active, progress)
 
     reservations = Reservations()
@@ -189,7 +205,7 @@ def plan_all(store: ProjectStore, *, graph: Any, earned: EarnedTable | None = No
             item_id = _item_id_for(graph, name)
             reservations.add(Claim(project.name, item_id, name, int(units), pinned=True))
 
-    plans: dict[str, Plan] = {}
+    plans: dict[str, Plan] = {name: plan for name, plan in first.items()}
     for project in ordered:
         taken = {item_id: reservations.taken_before(item_id, project.name)
                  for item_id in reservations.claims}

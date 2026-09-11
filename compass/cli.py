@@ -1237,9 +1237,14 @@ class ProjectWorld:
     masteries: dict
 
     def plans(self):
-        return plan_all(self.store, graph=self.graph, earned=self.earned, data=self.data,
-                        achievements=self.achievements, index=self.index,
-                        acquisition_text=self.acquisition_text, masteries=self.masteries)
+        found = plan_all(self.store, graph=self.graph, earned=self.earned, data=self.data,
+                         achievements=self.achievements, index=self.index,
+                         acquisition_text=self.acquisition_text, masteries=self.masteries)
+        # A goal already in the account finishes its project, and that belongs in
+        # the file rather than only in this run.
+        if self.store.finished:
+            self.store.save(self.settings.storage.state_directory)
+        return found
 
 
 def cmd_projects_list(args: argparse.Namespace) -> int:

@@ -236,6 +236,10 @@ class AppState:
                                            acquisition_text=self.acquisition_text(),
                                            masteries=self.masteries())
         shared = project_overlaps(plans, reservations)
+        # A goal that turned out to be in the account is finished, and plan_all
+        # has just said so; the file has to hear about it too.
+        if any(p.done_at for p in store.projects) and store.finished:
+            store.save(self.settings.storage.state_directory)
         built = {"plans": plans, "reservations": reservations, "overlaps": shared}
         with self.lock:
             self._plans, self._plans_mark = built, mark

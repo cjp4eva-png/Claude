@@ -57,6 +57,8 @@ class MarketBase(unittest.TestCase):
         self.transport.handle("/v2/account/achievements", lambda c: Stub(body=[
             {"id": 1, "current": 3, "max": 10, "done": False, "bits": [0, 2]},
             {"id": 2, "current": 1, "max": 1, "done": True}]))
+        self.transport.handle("/v2/account/legendaryarmory",
+                              lambda c: Stub(body=[{"id": 30699, "count": 1}]))
         self.transport.handle("/v2/account/mastery/points", lambda c: Stub(body={
             "totals": [{"region": "Central Tyria", "spent": 49, "earned": 51}], "unlocked": [1, 2]}))
         self.transport.handle("/v2/characters/Bearington/quests", lambda c: Stub(body=[154, 155, 156]))
@@ -206,7 +208,7 @@ class HoldingsAndWatchlistTests(MarketBase):
         recorder = self.recorder()
         run = recorder.run_job(recorder.jobs["holdings"])
         self.assertTrue(run.ok, run.error)
-        self.assertEqual(5 + 5 + 10 + 8, run.records,
+        self.assertEqual(5 + 5 + 10 + 8 + 2, run.records,
                          "5 holding rows + 5 area rows; character, recipes, wallet, dailies, masteries + 5 area rows; "
                          "achievements, mastery points and one story and hero-point row for the one character, "
                          "with an area row each for achievements, mastery points, story and hero points")
