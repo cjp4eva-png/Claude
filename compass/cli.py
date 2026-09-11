@@ -1441,9 +1441,18 @@ def cmd_check(args: argparse.Namespace) -> int:
     path = Path(settings.reference.directory) / "api-masteries" / "masteries.jsonl"
     if path.is_file():
         masteries = {int(r["id"]): r for r in read_reference_rows(path) if r.get("id") is not None}
+    # A question about a plan needs what a plan is built from, not only the facts.
+    achievements = {int(r["id"]): r for r in _achievement_rows(settings) if r.get("id") is not None}
+    earned = EarnedTable.load(settings.storage.state_directory)
     world = {"requirements": data, "graph": graph, "masteries": masteries,
              "account": AccountState.load(settings.storage.directory),
-             "earned": EarnedTable.load(settings.storage.state_directory)}
+             "achievements": achievements, "earned": earned,
+             "index": ProjectIndex(graph, minis=load_minis(settings.reference.directory),
+                                   requirements=data,
+                                   wardrobe=load_wardrobe_sources(settings.reference.directory),
+                                   gw2app=load_gw2app_sources(settings.reference.directory),
+                                   earned=earned,
+                                   wiki_ids=load_wiki_item_ids(data))}
     answers = ask_all(world, include_pending=True)
     passed = 0
     for answer in answers:

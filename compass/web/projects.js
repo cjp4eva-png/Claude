@@ -232,6 +232,10 @@
 
   function planRow(d, line) {
     var row = el("div", "planrow");
+    // A collection opens up into its parts: the collection is the heading and
+    // its parts sit under it, so the group reads as one thing on the screen.
+    if (line.heading) row.classList.add("heading");
+    if (line.group) row.classList.add("part");
     d.columns.forEach(function (c) {
       var cell = el("div", "cell");
       cellStyle(cell, c);
@@ -241,6 +245,7 @@
         cell.classList.add("kind");
         cell.textContent = line.kind;
       } else if (c.key === "step") {
+        if (line.group) cell.classList.add("under");
         cell.appendChild(el("span", null, line.step));
         if (line.start_now) {
           var chip = el("span", "chip startnow",

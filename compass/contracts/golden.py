@@ -206,7 +206,41 @@ def _battle_master_historical(ctx: Mapping[str, Any]) -> tuple[bool, str]:
                   f"{len(closed)} Battle Master offer(s) on record and every one marked so")
 
 
+def _conflux_recipe(ctx: Mapping[str, Any]) -> tuple[bool, str]:
+    """Conflux: four things in the Mystic Forge, and nothing gone anywhere near it.
+
+    Grandmaster Craftsman Hobbs used to exchange a Slumbering Conflux for one.
+    That road closed with the Legendary Armory in 2021, and the wiki marks the
+    Slumbering Conflux *itself* Discontinued - there is no vendor offer to mark,
+    so offer-level availability never sees it.  A plan that still offers the
+    exchange is telling him to make something that cannot be made, so this asks
+    the whole plan and not only the recipe.
+    """
+    graph, data = ctx.get("graph"), ctx.get("requirements")
+    if graph is None or data is None or not getattr(data, "loaded", False):
+        return False, "the wiki facts are not loaded"
+    from ..projects import PlanBuilder, Project
+
+    plan = PlanBuilder(graph=graph, data=data, achievements=ctx.get("achievements") or {},
+                       index=ctx.get("index"), masteries=ctx.get("masteries") or {},
+                       ).build(Project(name="Conflux", kind="item"))
+    steps = {line.step for line in plan.lines}
+    gone = sorted({f"{line.step} ({data.gone(line.step)})" for line in plan.lines
+                   if data.gone(line.step)})
+    if gone:
+        return False, f"the plan still names {'; '.join(gone)}"
+    wanted = ("Gift of the World", "Mist Band (Infused)", "Mystic Tribute", "Gift of Conquering")
+    missing = [name for name in wanted if name not in steps]
+    if missing:
+        return False, f"the plan does not reach {', '.join(missing)}"
+    forge = next((l for l in plan.lines if l.step == "Conflux"), None)
+    if forge is None or forge.kind != "forge":
+        return False, f"the goal is planned as {getattr(forge, 'kind', 'nothing')}, not the forge"
+    return True, "in the Mystic Forge, from " + ", ".join(wanted)
+
+
 ASKERS: dict[str, Callable[[Mapping[str, Any]], tuple[bool, str]]] = {
+    "conflux-is-made-in-the-forge": _conflux_recipe,
     "battle-master-offer-is-historical": _battle_master_historical,
     "gift-of-exploration-gives-two": _gift_of_exploration,
     "advanced-logistics-tier": _advanced_logistics,

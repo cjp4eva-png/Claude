@@ -147,6 +147,7 @@ def _line_row(line: Line) -> dict[str, Any]:
         "unblock": line.unblock, "chain_days": line.chain_days, "chain_from": line.chain_from,
         "other_ways": line.other_ways, "pinned": line.pinned, "taken_by": line.taken_by,
         "waypoints": line.waypoints,
+        "group": line.group, "heading": line.heading,
         "achievement_id": line.achievement_id,
         "marked": line.marked, "can_tick": line.can_tick, "said_done_at": line.said_done_at,
         "unconfirmed": line.unconfirmed,
@@ -285,6 +286,9 @@ def _cell(line: Line, key: str) -> str:
     text = line.cells()[key]
     if key == "how" and line.waypoints:
         text = f"{text}  {' '.join(line.waypoints)}".strip()
+    if key == "step" and line.group:
+        # Beneath its collection, in a table that has no other way to say so.
+        text = f"  {text}"
     if key == "step" and line.start_now_days:
         text += f"  [START NOW - {line.start_now_days} DAYS]"
     if key == "step" and line.pinned:

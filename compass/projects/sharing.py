@@ -124,13 +124,17 @@ class Overlap:
     claims: list[Claim] = field(default_factory=list)
     #: Which part of the rule gave it to the first project named.
     reason: str = "highest priority"
+    #: Everyone whose plan wants it.  A project short of it entirely holds none
+    #: and so has no reservation to read its name off; it still wants it, and
+    #: that is what makes this an overlap in the first place.
+    wanters: list[str] = field(default_factory=list)
 
     @property
     def projects(self) -> list[str]:
         seen: list[str] = []
-        for claim in self.claims:
-            if claim.project not in seen:
-                seen.append(claim.project)
+        for name in [c.project for c in self.claims] + list(self.wanters):
+            if name not in seen:
+                seen.append(name)
         return seen
 
     def sentence(self) -> str:
@@ -138,9 +142,8 @@ class Overlap:
         who = (" and ".join([", ".join(names[:-1]), names[-1]]) if len(names) > 2
                else " and ".join(names))
         first = self.claims[0] if self.claims else None
-        line = (f"{who} all need {self.item}s: {self.wanted:,} in total, you hold {self.held:,}."
-                if len(names) > 2 else
-                f"{who} both need {self.item}s: {self.wanted:,} in total, you hold {self.held:,}.")
+        verb = {1: "needs"}.get(len(names), "both need" if len(names) == 2 else "all need")
+        line = f"{who} {verb} {self.item}s: {self.wanted:,} in total, you hold {self.held:,}."
         if first is not None and self.held:
             line += f"  Reserved to {first.project} first: {self._because(first)}."
         return line
@@ -267,7 +270,7 @@ def overlaps(plans: Mapping[str, Plan], reservations: Reservations, *,
         held = (owned or {}).get(item_id, max((line.have for _, line in entries), default=0))
         claims = list(reservations.claims.get(item_id) or ())
         overlap = Overlap(item=entries[0][1].step, item_id=item_id, wanted=total, held=held,
-                          claims=claims)
+                          claims=claims, wanters=list(dict.fromkeys(name for name, _ in entries)))
         others = [c.project for c in claims[1:] if c.project != claims[0].project] if claims else []
         if claims and others:
             overlap.reason = reservations.reason_between(claims[0].project, others[0])

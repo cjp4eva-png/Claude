@@ -963,7 +963,7 @@ class PlanBuilder:
         progress = account.achievement(int(record["id"])) if account is not None and record.get("id") else None
         done = getattr(progress, "done", False)
         current = int(getattr(progress, "current", 0) or 0)
-        total = int(getattr(progress, "max", 0) or len(bits) or 0)
+        total = int(getattr(progress, "maximum", 0) or len(bits) or 0)
         line = Line(state=DONE if done else READY, kind=COLLECT, step=name,
                     need=max(1, total), have=current if not done else max(1, total),
                     achievement_id=int(record["id"]) if record.get("id") else None,
@@ -1009,7 +1009,7 @@ class PlanBuilder:
         account = self.graph.account
         progress = account.achievement(int(record["id"])) if account is not None and record.get("id") else None
         current = int(getattr(progress, "current", 0) or 0)
-        total = int(getattr(progress, "max", 0) or len(record.get("bits") or ()) or 0)
+        total = int(getattr(progress, "maximum", 0) or len(record.get("bits") or ()) or 0)
         line.kind = COLLECT
         line.can_tick = True                  # the API cannot see him claiming it
         if progress is not None and getattr(progress, "done", False):

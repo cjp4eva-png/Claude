@@ -36,7 +36,8 @@ class TheQuestionsAreWrittenDownTests(unittest.TestCase):
     def test_the_ones_needing_the_pending_load_say_so(self) -> None:
         pending = {q.id for q in load_questions() if q.after_adoption}
         self.assertEqual({"gift-of-battle-reward-track", "mystic-clover-magnetite-vendor",
-                          "battle-master-offer-is-historical"}, pending)
+                          "battle-master-offer-is-historical",
+                          "conflux-is-made-in-the-forge"}, pending)
 
 
 class AskingThemTests(unittest.TestCase):

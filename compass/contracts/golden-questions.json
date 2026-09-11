@@ -81,6 +81,17 @@
       "source": "measured against the wiki on 2026-09-11: [[Sells item::Gift of Battle]] returns Battle Master#vendor1 with Has availability = Historical",
       "after_adoption": true,
       "note": "About 4,500 of the 75,514 vendor offers are marked historical. Without the availability fields a vendor removed ten years ago reads exactly like one standing in Lion's Arch today."
+    },
+    {
+      "id": "conflux-is-made-in-the-forge",
+      "asks": "How is Conflux made?",
+      "answer": "in the Mystic Forge, from a Gift of the World, a Mist Band (Infused), a Mystic Tribute and a Gift of Conquering; and nothing discontinued anywhere in the plan",
+      "source": "wiki",
+      "needs": [
+        "wiki-requirements"
+      ],
+      "after_adoption": true,
+      "note": "Grandmaster Craftsman Hobbs used to exchange a Slumbering Conflux for it. That road closed with the Legendary Armory in 2021, and the wiki marks the Slumbering Conflux itself Discontinued - no vendor offer involved, so offer-level availability never sees it. A plan that still offers the exchange sends him to make something that cannot be made."
     }
   ]
 }

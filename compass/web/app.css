@@ -229,3 +229,13 @@ dialog .err{color:var(--down);font-size:12px}
 .newproj{display:flex;align-items:center;gap:8px}
 .newproj-box{background:var(--surface-2);border:1px solid var(--line);border-radius:5px;padding:5px 10px;width:260px}
 .newproj-said{font-size:12px}
+
+/* A collection opens up into its parts.  The collection is the heading; its
+   parts are indented under it, so ten rows of a group read as one thing. */
+.planrow.heading .cell:nth-child(3) { font-weight: 600; }
+.planrow.part { background: var(--row-under, transparent); }
+.planrow .cell.under { padding-left: 18px; position: relative; }
+.planrow .cell.under::before {
+  content: ""; position: absolute; left: 6px; top: 0; bottom: 0;
+  border-left: 2px solid var(--t2-line, rgba(128, 128, 128, 0.35));
+}
