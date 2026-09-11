@@ -71,6 +71,23 @@ from .watchlist import Watchlist
 LOG_FILENAME = "compass.log"
 
 
+def log_file_for(args: "argparse.Namespace | None" = None, role: str = "") -> str:
+    """The log file this process writes to: one per kind of process.
+
+    Every Compass process used to write to compass.log.  At its five-megabyte
+    cap the rollover tried to rename a file the recorder, the puller, a wiki
+    refresh and two servers all held open; Windows refuses that, and every one
+    of them went quiet for five hours with nothing to say so.  A file per kind
+    of process means the rename only ever touches a file one process holds.
+
+    The name comes from the command, so a command added later gets its own file
+    without anyone remembering to arrange it.
+    """
+    said = role or (getattr(args, "command", "") or "")
+    said = "".join(c if c.isalnum() or c == "-" else "-" for c in str(said)).strip("-").lower()
+    return f"compass-{said}.log" if said else LOG_FILENAME
+
+
 def _load(args: argparse.Namespace) -> tuple[Settings, ReferenceStore]:
     settings = load_settings(args.config)
     # These commands print their own plain-English summary; the log file keeps
@@ -78,7 +95,7 @@ def _load(args: argparse.Namespace) -> tuple[Settings, ReferenceStore]:
     configure_logging(
         replace(settings.logging, console=False),
         secrets=[settings.api_key] if settings.api_key else [],
-        filename=LOG_FILENAME,
+        filename=log_file_for(args),
     )
     ensure_directories(settings)
     client: list[GW2Client] = []
@@ -209,11 +226,55 @@ def cmd_status(args: argparse.Namespace) -> int:
             print(f"       waiting for review: version {pending.get('upstream_version') or '-'} fetched "
                   f"{_when(pending.get('fetched_at'))} - run 'python -m compass review {row['source']}'")
     print()
+    attention += _print_logs(settings)
     if attention == 0:
         print(f"{OK} All {len(rows)} reference sources are loaded and current.")
     else:
         print(f"{INFO} {attention} of {len(rows)} sources need attention (see above).")
     return 0
+
+
+#: A log older than this, for a process that should still be running, is not
+#: quiet - it has stopped saying anything, and that is what went unnoticed for
+#: five hours.
+LOG_STALE_MINUTES = 30
+
+
+def _print_logs(settings: Settings) -> int:
+    """Every log file, how old it is, and whether that is a problem.
+
+    Silence is the one failure a log cannot report itself, so something has to
+    look at the logs rather than only read them.  A rollover that Windows
+    refused - which is what happened - leaves a file frozen at exactly its cap
+    with nobody the wiser.
+    """
+    directory = Path(settings.logging.directory)
+    files = sorted(directory.glob("compass*.log")) if directory.is_dir() else []
+    print("Logs")
+    print(f"  log folder             {directory}")
+    if not files:
+        print(f"{INFO} no log files yet")
+        return 0
+    cap = int(settings.logging.max_file_size_mb * 1024 * 1024)
+    problems = 0
+    now = _dt.datetime.now(tz=_dt.timezone.utc)
+    for path in files:
+        stat = path.stat()
+        written = _dt.datetime.fromtimestamp(stat.st_mtime, tz=_dt.timezone.utc)
+        minutes = (now - written).total_seconds() / 60
+        size = f"{stat.st_size / (1024 * 1024):.1f} MB"
+        said = f"{path.name}: last written {_when(written.isoformat())}, {size}"
+        if stat.st_size >= cap and minutes > LOG_STALE_MINUTES:
+            problems += 1
+            print(f"{BAD} {said} - sitting on its {settings.logging.max_file_size_mb:g} MB cap and not "
+                  f"growing: the rollover was refused and this log has stopped")
+        elif minutes > LOG_STALE_MINUTES:
+            print(f"{INFO} {said} - nothing for {minutes / 60:.1f} h; fine if that process is not "
+                  f"running, a problem if it is")
+        else:
+            print(f"{OK} {said}")
+    print()
+    return problems
 
 
 def _print_outcome(outcome: RefreshOutcome) -> None:
@@ -302,7 +363,8 @@ def cmd_reject(args: argparse.Namespace) -> int:
 def _recorder(args: argparse.Namespace) -> tuple[Settings, MarketRecorder]:
     settings = load_settings(args.config)
     configure_logging(replace(settings.logging, console=False),
-                      secrets=[settings.api_key] if settings.api_key else [], filename=LOG_FILENAME)
+                      secrets=[settings.api_key] if settings.api_key else [],
+                      filename=log_file_for(role="recorder"))
     ensure_directories(settings)
     client = GW2Client.from_settings(settings)
     watchlist = Watchlist(settings.market.watchlist_file)
@@ -424,7 +486,8 @@ def cmd_gw2app_run(args: argparse.Namespace) -> int:
     moved out of it."""
     settings = load_settings(args.config)
     configure_logging(replace(settings.logging, console=not args.quiet),
-                      secrets=[settings.api_key] if settings.api_key else [], filename=LOG_FILENAME)
+                      secrets=[settings.api_key] if settings.api_key else [],
+                      filename=log_file_for(role="gw2app"))
     ensure_directories(settings)
     log = get_logger("gw2app")
     lock_path = Path(settings.storage.state_directory) / "gw2app" / "puller.lock"
@@ -612,7 +675,8 @@ def cmd_watch_remove(args: argparse.Namespace) -> int:
 def _graph(args: argparse.Namespace) -> tuple[Settings, Graph]:
     settings = load_settings(args.config)
     configure_logging(replace(settings.logging, console=False),
-                      secrets=[settings.api_key] if settings.api_key else [], filename=LOG_FILENAME)
+                      secrets=[settings.api_key] if settings.api_key else [],
+                      filename=log_file_for(args))
     return settings, build_graph(settings)
 
 
@@ -1607,7 +1671,8 @@ def _window_path(settings: Settings, text: str | None) -> str:
 def cmd_window(args: argparse.Namespace) -> int:
     settings = load_settings(args.config)
     configure_logging(replace(settings.logging, console=False),
-                      secrets=[settings.api_key] if settings.api_key else [], filename=LOG_FILENAME)
+                      secrets=[settings.api_key] if settings.api_key else [],
+                      filename=log_file_for(role="window"))
     path = _window_path(settings, args.item)
     print(f"{OK} Opening the Compass window" + (f" on {args.item}" if args.item else "") + ". Close the window to stop.")
     error = run_window(settings, path=path)
@@ -1620,8 +1685,11 @@ def cmd_window(args: argparse.Namespace) -> int:
 
 def cmd_serve(args: argparse.Namespace) -> int:
     settings = load_settings(args.config)
+    # One server per port, so the port is part of the name: two servers on one
+    # machine must not share a file that either of them may try to rename.
     configure_logging(replace(settings.logging, console=False),
-                      secrets=[settings.api_key] if settings.api_key else [], filename=LOG_FILENAME)
+                      secrets=[settings.api_key] if settings.api_key else [],
+                      filename=log_file_for(role=f"serve-{args.port}"))
     state = AppState(settings)
     server = make_server(settings, state, port=args.port)
     state.start_background()

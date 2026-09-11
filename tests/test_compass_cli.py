@@ -104,11 +104,15 @@ class CliTests(unittest.TestCase):
         self.assertIn("up to date", out)
         code, out, _ = self.run_cli("status")
         self.assertEqual(0, code)
-        self.assertEqual(3, out.count("[ ok ]") - 1)          # three sources + the summary line
+        # Three sources, the summary line, and the log lines status now prints.
+        self.assertEqual(3, out.count("[ ok ]") - 1 - out.count(".log:"))
         self.assertIn("All 3 reference sources are loaded and current", out)
         self.assertTrue((self.root / "reference" / "manifest.json").is_file())
         self.assertTrue((self.root / "reference" / "mysticcrafting" / "mysticcrafting-data.db").is_file())
-        self.assertTrue((self.root / "logs" / "compass.log").is_file())
+        # One log file per kind of process, named for the command: sharing one
+        # file is what stopped every log on the machine for five hours.
+        self.assertTrue((self.root / "logs" / "compass-refresh.log").is_file())
+        self.assertTrue((self.root / "logs" / "compass-status.log").is_file())
 
     def test_refresh_with_the_nas_unplugged_fails_plainly_and_keeps_the_copies(self) -> None:
         self.populate_nas()

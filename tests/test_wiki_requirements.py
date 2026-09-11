@@ -170,8 +170,15 @@ class TheCapLeavesAMarkInTheFileTests(unittest.TestCase):
     def test_a_slice_sitting_on_the_cap_is_a_problem(self) -> None:
         from compass.sources.wiki_requirements import RESET_AT, WikiRequirementsSource
         found = WikiRequirementsSource().validate(self.a_file(temp_root(), RESET_AT))
-        self.assertTrue(any("which is the wiki's cap for one slice" in p for p in found.problems),
+        self.assertTrue(any("that is the cap, not the end of the data" in p for p in found.problems),
                         found.problems)
+
+    def test_a_slice_above_the_cap_is_the_finer_cut_working(self) -> None:
+        # 14,111 pages under "S" is not a truncation; it is what the cut brought
+        # back from behind the cap.
+        from compass.sources.wiki_requirements import RESET_AT, WikiRequirementsSource
+        found = WikiRequirementsSource().validate(self.a_file(temp_root(), RESET_AT * 3))
+        self.assertEqual([], [p for p in found.problems if "cap" in p])
 
     def test_a_slice_below_the_cap_is_not(self) -> None:
         from compass.sources.wiki_requirements import WikiRequirementsSource

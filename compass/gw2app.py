@@ -349,6 +349,23 @@ class Gw2AppPuller:
 
     # --------------------------------------------------------------- loop --
 
+    #: How often the health file is written while nothing is happening.  It
+    #: says "still here", not "something happened", so an hour of quiet must not
+    #: make it look like a dead process.
+    HEARTBEAT_SECONDS = 60.0
+
+    def _heartbeat_wait(self, seconds: float, stop: threading.Event) -> bool:
+        """Wait, writing the health file as it goes.  True when asked to stop."""
+        left = float(seconds)
+        while left > 0:
+            self.write_health()
+            slice_seconds = min(self.HEARTBEAT_SECONDS, left)
+            if self.clock.wait(slice_seconds, stop):
+                return True
+            left -= slice_seconds
+        self.write_health()
+        return False
+
     def run(self, stop: threading.Event | None = None) -> None:
         stop = stop or threading.Event()
         if not self.progress.started_at:
@@ -367,10 +384,9 @@ class Gw2AppPuller:
                 if not idle_logged:
                     self.progress.passes += 1
                     self._save_progress()
-                    self.write_health()
                     self.log.info("gw2app puller idle: everything cached; checking again in an hour")
                     idle_logged = True
-                if self.clock.wait(3600.0, stop):
+                if self._heartbeat_wait(3600.0, stop):
                     break
                 self._plan = []
                 continue

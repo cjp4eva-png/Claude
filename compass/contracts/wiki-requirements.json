@@ -3,201 +3,217 @@
   "what": "What needs what, and where things come from, as structured wiki facts. Every property the pull must ask for is named here. This file is the specification: if the code's query list and this list differ by one name, a test fails. Four properties vanished from the pull in a rewrite and a fifth was still missing after that, which is why the list lives here rather than only in the code.",
   "unit": "property",
   "measured_at": "2026-09-11",
-  "minimum_total": 200000,
+  "minimum_total": 481639,
   "requires": [
     {
       "name": "Has requirement",
-      "minimum": 10000,
+      "minimum": 10770,
       "keyed_on": "subject",
-      "note": "Truncated at 5,500 pages before the offset reset was fixed; the true count is 11,967."
+      "note": "Truncated at 5,500 pages before the offset reset was fixed; the true count is 11,967. Measured 2026-09-11: 11,967 pages."
     },
     {
       "name": "Requires discipline",
-      "minimum": 18000,
+      "minimum": 18359,
       "keyed_on": "subject",
-      "note": "Truncated at 5,500; true count 20,399."
+      "note": "Truncated at 5,500; true count 20,399. Measured 2026-09-11: 20,399 pages."
     },
     {
       "name": "Requires rating",
-      "minimum": 20000,
+      "minimum": 20677,
       "keyed_on": "subject",
-      "note": "Truncated at 5,500; true count 22,975."
+      "note": "Truncated at 5,500; true count 22,975. Measured 2026-09-11: 22,975 pages."
     },
     {
       "name": "Requires minimum rating",
-      "minimum": 2600,
-      "keyed_on": "subject"
+      "minimum": 2676,
+      "keyed_on": "subject",
+      "note": "Measured 2026-09-11: 2,974 pages."
     },
     {
       "name": "Has mastery requirement",
       "minimum": 20,
-      "keyed_on": "subject"
+      "keyed_on": "subject",
+      "note": "Measured 2026-09-11: 22 pages."
     },
     {
       "name": "Has training hero point cost",
-      "minimum": 1600,
-      "keyed_on": "subject"
+      "minimum": 1684,
+      "keyed_on": "subject",
+      "note": "Measured 2026-09-11: 1,872 pages."
     },
     {
       "name": "Has tool requirement",
-      "minimum": 270,
-      "keyed_on": "subject"
+      "minimum": 272,
+      "keyed_on": "subject",
+      "note": "Measured 2026-09-11: 303 pages."
     },
     {
       "name": "Requires guild level",
-      "minimum": 160,
-      "keyed_on": "subject"
+      "minimum": 162,
+      "keyed_on": "subject",
+      "note": "Measured 2026-09-11: 181 pages."
     },
     {
       "name": "Requires guild upgrade",
-      "minimum": 160,
-      "keyed_on": "subject"
+      "minimum": 161,
+      "keyed_on": "subject",
+      "note": "Measured 2026-09-11: 179 pages."
     },
     {
       "name": "Has prerequisite",
-      "minimum": 690,
-      "keyed_on": "subject"
+      "minimum": 693,
+      "keyed_on": "subject",
+      "note": "Measured 2026-09-11: 770 pages."
     },
     {
       "name": "Has personal story choice requirement",
-      "minimum": 180,
-      "keyed_on": "subject"
+      "minimum": 187,
+      "keyed_on": "subject",
+      "note": "Measured 2026-09-11: 208 pages."
     },
     {
       "name": "Has personal story order requirement",
       "minimum": 40,
-      "keyed_on": "subject"
+      "keyed_on": "subject",
+      "note": "Measured 2026-09-11: 45 pages."
     },
     {
       "name": "Has story chapter",
-      "minimum": 570,
-      "keyed_on": "subject"
+      "minimum": 574,
+      "keyed_on": "subject",
+      "note": "Measured 2026-09-11: 638 pages."
     },
     {
       "name": "Has story step number",
-      "minimum": 570,
+      "minimum": 572,
       "keyed_on": "subject",
-      "note": "Lost in the rewrite. Its absence is what collapsed the prerequisite count and got the pull rejected."
+      "note": "Lost in the rewrite. Its absence is what collapsed the prerequisite count and got the pull rejected. Measured 2026-09-11: 636 pages."
     },
     {
       "name": "Has unlock item",
       "minimum": 220,
-      "keyed_on": "subject"
+      "keyed_on": "subject",
+      "note": "Measured 2026-09-11: 245 pages."
     },
     {
       "name": "Unlocks skin",
-      "minimum": 5,
-      "keyed_on": "subject"
+      "minimum": 6,
+      "keyed_on": "subject",
+      "note": "Measured 2026-09-11: 7 pages."
     },
     {
       "name": "Learned from recipe sheet",
       "minimum": 5501,
       "keyed_on": "subject",
-      "note": "Truncated at exactly 5,500 before the fix, so the floor sits above that on purpose."
+      "note": "Truncated at exactly 5,500 before the fix, so the floor sits above that on purpose. Measured 2026-09-11: 5,628 pages."
     },
     {
       "name": "Learned from guild upgrade",
-      "minimum": 35,
-      "keyed_on": "subject"
+      "minimum": 36,
+      "keyed_on": "subject",
+      "note": "Measured 2026-09-11: 41 pages."
     },
     {
       "name": "Is part of collection",
       "minimum": 12000,
       "keyed_on": "subject",
-      "note": "Truncated at 5,500; true count 13,259."
+      "note": "Truncated at 5,500; true count 13,259. Measured 2026-09-11: 13,259 pages."
     },
     {
       "name": "Has achievement collection",
       "minimum": 700,
-      "keyed_on": "subject"
+      "keyed_on": "subject",
+      "note": "Measured 2026-09-11: 744 pages."
     },
     {
       "name": "Is dropped during collection",
-      "minimum": 450,
-      "keyed_on": "subject"
+      "minimum": 458,
+      "keyed_on": "subject",
+      "note": "Measured 2026-09-11: 509 pages."
     },
     {
       "name": "Is purchasable during collection",
-      "minimum": 340,
-      "keyed_on": "subject"
+      "minimum": 348,
+      "keyed_on": "subject",
+      "note": "Measured 2026-09-11: 387 pages."
     },
     {
       "name": "Has achievement objectives",
-      "minimum": 880,
+      "minimum": 889,
       "keyed_on": "subject",
-      "note": "Lost in the rewrite."
+      "note": "Lost in the rewrite. Measured 2026-09-11: 988 pages."
     },
     {
       "name": "Has collection hint",
-      "minimum": 3500,
+      "minimum": 3583,
       "keyed_on": "subject",
-      "note": "The in-game instruction printed on a collection part."
+      "note": "The in-game instruction printed on a collection part. Measured 2026-09-11: 3,982 pages."
     },
     {
       "name": "Has game id",
-      "minimum": 75000,
+      "minimum": 98001,
       "keyed_on": "subject",
-      "note": "Maps a wiki page to its API item id. This is what names the items the item endpoint refuses."
+      "note": "Maps a wiki page to its API item id. This is what names the items the item endpoint refuses. Measured 2026-09-11: 108,891 pages."
     },
     {
       "name": "Sells item",
-      "minimum": 1000,
+      "minimum": 76869,
       "keyed_on": "item",
-      "note": "Provisional floor: asked from the item's side for the first time in this pull. Raise it to this pull's real count."
+      "note": "Provisional floor: asked from the item's side for the first time in this pull. Raise it to this pull's real count. Measured 2026-09-11: 85,411 pages."
     },
     {
       "name": "Drops item",
-      "minimum": 1000,
+      "minimum": 9655,
       "keyed_on": "item",
-      "note": "Provisional floor, as above."
+      "note": "Provisional floor, as above. Measured 2026-09-11: 10,728 pages."
     },
     {
       "name": "Contains item",
-      "minimum": 1000,
+      "minimum": 53179,
       "keyed_on": "item",
-      "note": "Provisional floor, as above."
+      "note": "Provisional floor, as above. Measured 2026-09-11: 59,088 pages."
     },
     {
       "name": "Gathered item",
-      "minimum": 100,
+      "minimum": 8918,
       "keyed_on": "item",
-      "note": "Provisional floor, as above."
+      "note": "Provisional floor, as above. Measured 2026-09-11: 9,909 pages."
     },
     {
       "name": "Rewards item",
-      "minimum": 500,
+      "minimum": 6394,
       "keyed_on": "item",
-      "note": "Provisional floor, as above."
+      "note": "Provisional floor, as above. Measured 2026-09-11: 7,105 pages."
     },
     {
       "name": "Salvages into",
       "minimum": 2000,
       "keyed_on": "item",
-      "note": "Lost in the rewrite. Filed under what it produces, not what is salvaged."
+      "note": "Lost in the rewrite. Filed under what it produces, not what is salvaged. Measured 2026-09-11: 2,207 pages."
     },
     {
       "name": "Has recipe source",
-      "minimum": 5501,
+      "minimum": 15336,
       "keyed_on": "subject",
-      "note": "Lost in the rewrite. Truncated at exactly 5,500 before, so the floor sits above that."
+      "note": "Lost in the rewrite. Truncated at exactly 5,500 before, so the floor sits above that. Measured 2026-09-11: 17,041 pages."
     },
     {
       "name": "Contains item in reward track",
-      "minimum": 2800,
+      "minimum": 2808,
       "keyed_on": "item",
-      "note": "The fifth missing property. Reward-track entries carry no 'Rewards item' of their own, so they are only reachable through the sub-object itself. This is how Gift of Battle is known to be reward 40 of 40 of its track."
+      "note": "The fifth missing property. Reward-track entries carry no 'Rewards item' of their own, so they are only reachable through the sub-object itself. This is how Gift of Battle is known to be reward 40 of 40 of its track. Measured 2026-09-11: 3,120 pages."
     },
     {
       "name": "Has availability",
-      "minimum": 78000,
+      "minimum": 88734,
       "keyed_on": "subject",
-      "note": "Whether the thing itself is still in the game: Current, Historical, Discontinued, Unimplemented or Future. Offer-level availability says a vendor stopped selling something; this says the item is gone. Slumbering Conflux is Discontinued with no offer involved, and without this a plan offers a road to something that cannot be obtained. The pull of 2026-09-11 returned 80,403."
+      "note": "Whether the thing itself is still in the game: Current, Historical, Discontinued, Unimplemented or Future. Offer-level availability says a vendor stopped selling something; this says the item is gone. Slumbering Conflux is Discontinued with no offer involved, and without this a plan offers a road to something that cannot be obtained. The pull of 2026-09-11 returned 80,403. Measured 2026-09-11: 98,594 pages."
     },
     {
       "name": "Has ingredient",
-      "minimum": 15000,
+      "minimum": 15336,
       "keyed_on": "item",
-      "note": "Recipes as the wiki writes them, the Mystic Forge included. The game's API publishes crafting recipes and not one forge recipe, so a forge recipe could only come from the addon database and nothing checked it. A recipe hangs off the page of the thing it makes as <page>#recipeN and its ingredients are records under it, each with a name, a quantity and its place in the list. Provisional floor: four sampled letters returned 5,825 sub-objects on 2026-09-11; raise it to this pull's real count."
+      "note": "Recipes as the wiki writes them, the Mystic Forge included. The game's API publishes crafting recipes and not one forge recipe, so a forge recipe could only come from the addon database and nothing checked it. A recipe hangs off the page of the thing it makes as <page>#recipeN and its ingredients are records under it, each with a name, a quantity and its place in the list. Provisional floor: four sampled letters returned 5,825 sub-objects on 2026-09-11; raise it to this pull's real count. Measured 2026-09-11: 17,041 pages."
     }
   ]
 }

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import logging
 import logging.handlers
+import time
 import os
 import sys
 from pathlib import Path
@@ -65,6 +66,51 @@ class SecretFilter(logging.Filter):
         return True
 
 
+#: How long to wait before trying a rollover again after one was refused.
+ROLLOVER_RETRY_SECONDS = 60.0
+
+
+class SharedRotatingFileHandler(logging.handlers.RotatingFileHandler):
+    """A rollover that would rather keep writing than go silent.
+
+    Windows will not rename a file another process holds open.  The logging
+    module's own handler closes the stream, tries the rename, and lets the error
+    out; nothing catches it, the message goes to a stderr that a windowless
+    process does not have, and because the stream is already closed every record
+    after that is lost.  Silently, and for as long as nobody looks.
+
+    So: if the rename is refused, re-open the same file and carry on, and do not
+    try again for a minute.  The file grows past its cap until whoever holds it
+    lets go, which is a nuisance.  Going quiet is how five hours of a market
+    recorder's heartbeat went missing without anyone noticing.
+    """
+
+    def __init__(self, *args: Any, **kw: Any) -> None:
+        super().__init__(*args, **kw)
+        self._retry_rollover_at = 0.0
+        #: Set when a rollover was refused, so the status command can say so.
+        self.rollover_refused = ""
+
+    def shouldRollover(self, record: logging.LogRecord) -> int:      # noqa: N802 - stdlib name
+        if not super().shouldRollover(record):
+            return 0
+        if self._retry_rollover_at and time.monotonic() < self._retry_rollover_at:
+            return 0
+        return 1
+
+    def doRollover(self) -> None:                                    # noqa: N802 - stdlib name
+        try:
+            super().doRollover()
+            self._retry_rollover_at = 0.0
+            self.rollover_refused = ""
+        except OSError as exc:
+            # Another process is holding the file.  Keep writing to it.
+            self._retry_rollover_at = time.monotonic() + ROLLOVER_RETRY_SECONDS
+            self.rollover_refused = str(exc)
+            if self.stream is None:
+                self.stream = self._open()
+
+
 class _PlainFormatter(logging.Formatter):
     """Timestamped, aligned, no jargon in the prefix."""
 
@@ -96,7 +142,7 @@ def configure_logging(
 
     directory = Path(settings.directory)
     directory.mkdir(parents=True, exist_ok=True)
-    file_handler = logging.handlers.RotatingFileHandler(
+    file_handler = SharedRotatingFileHandler(
         directory / filename,
         maxBytes=int(settings.max_file_size_mb * 1024 * 1024),
         backupCount=settings.keep_files,

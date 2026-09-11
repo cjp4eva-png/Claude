@@ -629,10 +629,16 @@ class WikiRequirementsSource(ReferenceSource):
         # slices stopping dead on 5,000 leaves a whole-query total nowhere near
         # the cap, and that is how this got through twice.
         for (name, letter), pages in sorted(by_slice.items()):
-            if len(pages) >= RESET_AT:
+            # Landing *on* the cap and stopping is the mark, give or take the
+            # handful of titles the prefix filter drops - the truncated pull
+            # showed 4,997, 4,998 and 5,000.  Being over it is the opposite:
+            # that slice overflowed, was cut finer, and the cut brought back
+            # what the cap had hidden.  Being comfortably under it is simply a
+            # slice that fits.
+            if RESET_AT - 10 <= len(pages) <= RESET_AT:
                 result.problems.append(
-                    f"'{name}' has {len(pages):,} pages under '{letter}', which is the wiki's cap "
-                    f"for one slice, not the end of the data")
+                    f"'{name}' stops at {len(pages):,} pages under '{letter}', against the wiki's "
+                    f"cap of {RESET_AT:,} for one slice; that is the cap, not the end of the data")
         empty = header.get("missing_ids") or []
         if empty:
             result.notes.append(f"{len(empty)} query(ies) returned nothing: {', '.join(str(e) for e in empty[:6])}")

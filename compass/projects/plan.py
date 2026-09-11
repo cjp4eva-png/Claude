@@ -644,7 +644,7 @@ class PlanBuilder:
         if item is not None:
             result = self.graph.cost(item, max(1, project.quantity))
             self.gates = self.graph.gates()
-            roots, bought = self._making_route(result)
+            roots, bought = self._making_route(result, plan)
             self._walk(roots, plan, seen, depth=0)
             if not plan.lines:
                 plan.lines.append(self._goal_line(item, project, result))
@@ -717,23 +717,63 @@ class PlanBuilder:
 
     # -- making it, rather than buying it -------------------------------------
 
-    def _making_route(self, result: CostResult) -> tuple[list[Step], Step | None]:
+    def _through_something_gone(self, step: Step) -> str:
+        """What this route depends on that is out of the game, if anything."""
+        seen: set[int] = set()
+        stack = [step]
+        while stack:
+            here = stack.pop()
+            if id(here) in seen:
+                continue
+            seen.add(id(here))
+            why = self._gone(here.name)
+            if why:
+                return f"{here.name} is {why}"
+            stack.extend(here.children or ())
+        return ""
+
+    def _open_routes(self, steps: Any) -> list[Step]:
+        """Only the routes that do not run through something out of the game."""
+        return [step for step in steps if not self._through_something_gone(step)]
+
+    def _making_route(self, result: CostResult,
+                      plan: Plan | None = None) -> tuple[list[Step], Step | None]:
         """The route that makes the goal, and the price of buying it instead.
 
         The cost model answers "cheapest", and for a legendary that is often the
         trading post: Bolt is 1,400 gold and one click.  That is the right answer
         to a different question.  A project says he means to make the thing, so
         the plan is the making route and the outright price is a comparison.
+
+        Before any of that: a route through something out of the game is not a
+        route.  Hobbs will still exchange a Slumbering Conflux for a Conflux, and
+        a Slumbering Conflux has not been obtainable since 2021.
         """
         self.only_buying = False
         steps = list(result.steps)
+        alternatives = list(result.alternatives)
+        shut = self._through_something_gone(steps[0]) if steps else ""
+        if shut:
+            open_now = self._open_routes(alternatives)
+            if open_now:
+                if plan is not None:
+                    plan.notes.append(
+                        f"the cheapest route runs through something out of the game "
+                        f"({shut}), so the next one is planned instead")
+                steps = [open_now[0]]
+                alternatives = [a for a in alternatives if a is not open_now[0]]
+                result.steps = steps
+                result.alternatives = alternatives
+            elif plan is not None:
+                plan.notes.append(
+                    f"every route on record runs through something out of the game ({shut})")
         if not steps:
             return steps, None
         head = steps[0]
         if head.kind not in BUYING_IT_OUTRIGHT:
-            bought = next((a for a in result.alternatives if a.kind in BUYING_IT_OUTRIGHT), None)
+            bought = next((a for a in alternatives if a.kind in BUYING_IT_OUTRIGHT), None)
             return steps, bought
-        making = [a for a in result.alternatives if a.kind not in BUYING_IT_OUTRIGHT]
+        making = [a for a in alternatives if a.kind not in BUYING_IT_OUTRIGHT]
         if not making:
             self.only_buying = True       # nothing makes it; buying is the plan
             return steps, head

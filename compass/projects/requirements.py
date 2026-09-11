@@ -64,6 +64,13 @@ class Fact:
         Unimplemented (319).  Most facts carry no marking, and those are taken
         as open: assuming the worst would empty the plan.
         """
+        # Of the thing itself, the fact *is* the availability: one row whose
+        # property is "Has availability" and whose value is the word.  Of an
+        # offer it rides along beside the offer in extra.  Reading only the
+        # second one left every Discontinued item looking current, which is how
+        # a plan kept offering the Hobbs exchange for a Slumbering Conflux.
+        if self.property == "Has availability" and self.value:
+            return str(self.value).strip()
         for value in (self.extra or {}).get("Has availability") or ():
             text = str(value).strip()
             if text:

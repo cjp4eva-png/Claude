@@ -106,7 +106,7 @@ class LogFileTests(unittest.TestCase):
                     handler.flush()
             self.assertIn("hello from the test", said.getvalue(), "it really did reach the console")
             handlers = {type(h).__name__ for h in logger.handlers}
-            self.assertIn("RotatingFileHandler", handlers,
+            self.assertIn("SharedRotatingFileHandler", handlers,
                           "an overnight failure must still be readable in the morning")
             self.assertIn("StreamHandler", handlers)
             self.assertIn("hello from the test", (directory / "gw2api.log").read_text())

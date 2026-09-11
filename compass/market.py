@@ -584,6 +584,9 @@ class MarketRecorder:
             if max_cycles is not None and self.cycles >= max_cycles:
                 break
             wait = min(max(1.0, self.seconds_until_next()), 60.0)
+            # Beside the heartbeat in the log, and for the same reason: the
+            # health file says the recorder is alive, not that it did work.
+            self.write_health()
             self.log.info("heartbeat %s", self.heartbeat())
             if self.clock.wait(wait, stop):
                 break
