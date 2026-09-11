@@ -68,13 +68,13 @@ DEFAULT_LOCAL_FILES_DIR = "N:/GW2 Compass"
 #: asserts that ``compass.sources`` registers exactly these names.
 KNOWN_REFERENCE_SOURCES: tuple[str, ...] = (
     "mysticcrafting", "estreya", "wardrobe", "wiki-drop-rates", "wiki-salvage-rates",
-    "blacklion-odds", "gemstore", "gw2efficiency-blacklist", "gw2app-psna",
+    "wiki-requirements", "blacklion-odds", "gemstore", "gw2efficiency-blacklist", "gw2app-psna",
 )
 #: The sources above that are downloaded from websites; ``reference.web_sources``
 #: says which of them to load.  Everything else in the list is copied from the
 #: hand-obtained files folder.
 WEB_REFERENCE_SOURCES: tuple[str, ...] = (
-    "estreya", "wardrobe", "wiki-drop-rates", "wiki-salvage-rates",
+    "estreya", "wardrobe", "wiki-drop-rates", "wiki-salvage-rates", "wiki-requirements",
     "blacklion-odds", "gemstore", "gw2efficiency-blacklist", "gw2app-psna",
 )
 DEFAULT_USER_AGENT = "GW2Compass/0.1 (+https://github.com/cjp4eva-png/Claude)"
@@ -86,6 +86,7 @@ ARENANET_REFERENCE_SOURCES: tuple[str, ...] = (
     "api-items",
     "api-recipes",
     "api-skins",
+    "api-minis",
     "api-achievements",
     "api-achievement-categories",
     "api-achievement-groups",

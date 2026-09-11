@@ -62,6 +62,7 @@ ENDPOINTS: tuple[EndpointSpec, ...] = (
     EndpointSpec("api-items", "items", "chunks", 60000, "every item in the game"),
     EndpointSpec("api-recipes", "recipes", "chunks", 10000, "crafting recipes, incl. currency ingredients"),
     EndpointSpec("api-skins", "skins", "chunks", 5000, "every skin"),
+    EndpointSpec("api-minis", "minis", "chunks", 500, "every miniature and the item that gives it"),
     EndpointSpec("api-achievements", "achievements", "chunks", 5000, "achievements, incl. collections and their bits"),
     EndpointSpec("api-achievement-categories", "achievements/categories", "all", 50, "achievement categories"),
     EndpointSpec("api-achievement-groups", "achievements/groups", "all", 5, "achievement groups"),
