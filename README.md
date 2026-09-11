@@ -753,7 +753,25 @@ For the logon task use **`Market Recorder (no window).pyw`** instead: Windows
 runs it with `pythonw.exe`, so nothing opens on the desktop, at logon or at a
 remote login. If a copy is already running, the second one exits at once with
 one line in the log ("market recorder not started: another copy is already
-running"). To run a single pass and exit:
+running").
+
+To start it by hand without a window, and without tying it to the window you
+typed in:
+
+```
+python -m compass market start
+```
+
+That launches the windowless launcher detached, in its own process group and
+out of the calling program's job object. It matters: on 2026-09-10 the
+recorder had been started from inside another program, and when that program
+updated itself the recorder was closed with it. Started this way, or by the
+scheduled task, it belongs to nobody.
+
+The recorder does ArenaNet fetches and folds the price series. Nothing else
+runs in it - no currency pricing, no gw2.app.
+
+To run a single pass and exit:
 
 ```
 python -m compass market run --once
@@ -1240,6 +1258,21 @@ window works it out in the background and the tab says so; the answer is
 kept until new prices arrive, and is then quietly worked out again.
 
 ## gw2.app: the slow background copy
+
+It runs in **its own process** (since 2026-09-11), so a slow or stuck puller
+can never hold the recorder up and neither can take the other down:
+
+```
+python -m compass gw2app start
+python -m compass gw2app
+```
+
+The first starts it with no window, detached; the second reports what has
+arrived, how fast, its memory, and anything the site had nothing for. There is
+a windowless launcher beside the recorder's, `gw2app Puller (no window).pyw`,
+for a scheduled task. A second copy exits at once with one line in the log.
+The cache is the resume point: stopping and starting costs only the time it
+was not running.
 
 gw2.app holds data the reference store lacks: daily prices back to 2014,
 every item's acquisition and use lists (vendors with their own waypoints,
