@@ -200,6 +200,17 @@ class AppState:
             self._project_index = index
         return index
 
+    def reservations(self) -> Any:
+        """Who is holding what, for the Item screen's committed-and-free.
+
+        Only if the plans are already worked out: opening an item must not wait
+        on a cost walk of every project.  When they are not, the screen says so
+        rather than showing a zero that would make a sale look safe.
+        """
+        with self.lock:
+            built = self._plans
+        return (built or {}).get("reservations")
+
     def plans(self) -> dict[str, Any]:
         """Every project's plan, worked out once and kept until something changes.
 
@@ -736,6 +747,7 @@ def _since(stamp: str | None) -> str:
 
 
 def position_payload(graph: Graph, ledger: Ledger, item: Item, basis: CostBasis, *, holdback: dict[str, Any] | None,
+                     reservations: Any = None,
                      material_ids: set[int], now: _dt.datetime) -> dict[str, Any]:
     """The My position tab: cost of what you hold, where they are, committed and free."""
     ok, _ = graph.tradable(item)
@@ -800,14 +812,24 @@ def position_payload(graph: Graph, ledger: Ledger, item: Item, basis: CostBasis,
                 places.append({"place": name, "count": count, "note": ""})
     total = sum(p["count"] for p in places if p["count"] is not None)
     held_back = int((holdback or {}).get("units") or 0)
-    reserved = 0
+    # What the saved projects are holding.  Free is what no plan wants, and that
+    # is the number a sale is safe against.
+    claims = list((reservations.claims.get(item.id) if reservations is not None else None) or ())
+    reserved = sum(c.units for c in claims)
+    names = [{"project": c.project, "units": c.units, "pinned": c.pinned} for c in claims]
+    if reservations is None:
+        note = "your projects have not been planned yet"
+    elif not claims:
+        note = "no project needs this"
+    else:
+        note = "; ".join(c.describe() for c in claims)
     safe = max(0, (held or 0) - reserved - held_back)
     ages = graph.freshness(now)
     return {
         "cost": cost,
         "places": places, "total": total, "folded": folded,
         "holdings_age": _age_text(ages.get("holdings_minutes")),
-        "committed": {"reserved": reserved, "reserved_names": [], "reserved_note": "no projects saved yet",
+        "committed": {"reserved": reserved, "reserved_names": names, "reserved_note": note,
                       "held_back": held_back, "held_back_note": str((holdback or {}).get("note") or ""),
                       "safe_to_sell": safe},
     }
@@ -815,7 +837,7 @@ def position_payload(graph: Graph, ledger: Ledger, item: Item, basis: CostBasis,
 
 def item_payload(graph: Graph, ledger: Ledger, series: SeriesStore, item: Item, *, quantity: int | None,
                  now: _dt.datetime | None = None, holdback: dict[str, Any] | None = None,
-                 material_ids: set[int] | None = None) -> dict[str, Any]:
+                 material_ids: set[int] | None = None, reservations: Any = None) -> dict[str, Any]:
     now = now or _dt.datetime.now(tz=_dt.timezone.utc)
     ok, reason = graph.tradable(item)
     price = graph.market.prices.get(item.id)
@@ -848,7 +870,8 @@ def item_payload(graph: Graph, ledger: Ledger, series: SeriesStore, item: Item, 
                             if (up_down is not None) else "no recorded cost to compare against" if held else "none"),
     }
     waiting_sells = ledger.open_sells.get(item.id, [])
-    position_tab = position_payload(graph, ledger, item, basis, holdback=holdback, material_ids=material_ids or set(), now=now)
+    position_tab = position_payload(graph, ledger, item, basis, holdback=holdback, reservations=reservations,
+                                    material_ids=material_ids or set(), now=now)
     safe_to_sell = position_tab["committed"]["safe_to_sell"]
     return {
         "position_tab": position_tab,
@@ -1028,7 +1051,9 @@ class CompassHandler(BaseHTTPRequestHandler):
                 if sub == "":
                     qty = query.get("qty", [None])[0]
                     self._json(item_payload(graph, ledger, state.series, item, quantity=int(qty) if qty else None, now=now,
-                                            holdback=state.holdbacks().get(str(item.id)), material_ids=state.material_ids))
+                                            holdback=state.holdbacks().get(str(item.id)),
+                                            material_ids=state.material_ids,
+                                            reservations=state.reservations()))
                 elif sub == "walk":
                     qty = int((query.get("qty") or ["0"])[0])
                     ok, _ = graph.tradable(item)

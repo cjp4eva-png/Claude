@@ -63,8 +63,39 @@ class PositionTabTests(unittest.TestCase):
         self.assertEqual(("on the trading post, listed to sell", None), places[12], "no trading post history yet: said in place")
         self.assertEqual(463, p["total"])
         self.assertEqual(463, p["committed"]["safe_to_sell"])
-        self.assertEqual("no projects saved yet", p["committed"]["reserved_note"])
+        self.assertEqual("your projects have not been planned yet", p["committed"]["reserved_note"],
+                         "with no plans worked out, the screen says so rather than showing a zero "
+                         "that would make a sale look safe")
         self.assertTrue(all(pl.get("kind") == "character" for pl in p["places"][1:8]))
+
+    def a_world(self):
+        """One item, held in a few places, with nothing reserved yet."""
+        account = account_with({"materials": 250, "bank": 100}, characters=["Char1"])
+        graph = Graph(self.ref, self.market, account=account)
+        item = self.ref.items[1]
+        return graph, Ledger(), item, fifo([], held_now=350)
+
+    def test_what_the_projects_hold_is_named_and_taken_off_safe_to_sell(self) -> None:
+        from compass.projects import Claim, Reservations
+        graph, ledger, item, basis = self.a_world()
+        reservations = Reservations(order=["Aurora"])
+        reservations.add(Claim("Aurora", item.id, item.name, 40))
+        p = position_payload(graph, ledger, item, basis, holdback=None,
+                             reservations=reservations, material_ids=set(), now=NOW)
+        committed = p["committed"]
+        self.assertEqual(40, committed["reserved"])
+        self.assertEqual([{"project": "Aurora", "units": 40, "pinned": False}], committed["reserved_names"])
+        self.assertIn("40 to Aurora", committed["reserved_note"])
+        self.assertEqual(310, committed["safe_to_sell"], "what a plan is holding is not safe to sell")
+
+    def test_nothing_wanting_it_says_so_rather_than_leaving_a_blank(self) -> None:
+        from compass.projects import Reservations
+        graph, ledger, item, basis = self.a_world()
+        p = position_payload(graph, ledger, item, basis, holdback=None,
+                             reservations=Reservations(), material_ids=set(), now=NOW)
+        self.assertEqual("no project needs this", p["committed"]["reserved_note"])
+        self.assertEqual(0, p["committed"]["reserved"])
+        self.assertEqual(350, p["committed"]["safe_to_sell"])
 
     def test_a_non_material_has_no_material_storage_line_and_zero_places_still_show(self) -> None:
         account = account_with({"bank": 3}, characters=["Solo"])
