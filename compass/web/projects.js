@@ -145,6 +145,16 @@
     head.appendChild(slot);
   }
 
+  // ------------------------------------------- making it, or buying it ----
+  // A project is a statement of intent to make the thing, so the plan is the
+  // making route.  He is still owed the other number, on one line above.
+  function renderCompare(d) {
+    var box = $("proj-compare");
+    var text = (d.comparison || {}).text || "";
+    box.textContent = text;
+    box.hidden = !text;
+  }
+
   // --------------------------------------------------------- the summary --
   function renderBoxes(d) {
     var row = $("proj-boxes");
@@ -214,8 +224,10 @@
       } else if (c.key === "step") {
         cell.appendChild(el("span", null, line.step));
         if (line.start_now) {
-          cell.appendChild(el("span", "chip startnow",
-                              "START NOW · " + line.start_now + " DAY" + (line.start_now === 1 ? "" : "S")));
+          var chip = el("span", "chip startnow",
+                        "START NOW · " + line.start_now + " DAY" + (line.start_now === 1 ? "" : "S"));
+          if (line.start_now_because) chip.title = line.start_now_because;
+          cell.appendChild(chip);
         }
         if (line.other_ways) {
           cell.appendChild(clicky("linkish", "other ways ↗", function () { otherWays(d, line); },
@@ -244,6 +256,17 @@
             post("/api/projects/pin", { name: d.header.name, step: line.step, units: line.have }).then(reload);
           }, "reserve these to this project, whatever the priority order says"));
         }
+        // What another project is holding, named, with the unpin on it.  A line
+        // that says "reserved to a project above this one" gives him nothing
+        // to act on.
+        (line.taken_by || []).forEach(function (held) {
+          if (!held.pinned) return;
+          cell.appendChild(clicky("wp", "🔒 " + held.units.toLocaleString() + " to " + held.project,
+            function () {
+              post("/api/projects/pin", { name: held.project, step: line.step, units: 0 }).then(reload);
+            },
+            "pinned to " + held.project + "; click to unpin and give them back"));
+        });
       } else if (c.key === "marked") {
         if (line.can_tick) {
           cell.appendChild(clicky("wp" + (line.said_done_at ? " done" : ""),
@@ -347,6 +370,7 @@
       renderTabs(d);
       $("proj-head").innerHTML = "";
       $("proj-head").appendChild(el("div", "muted", d.empty));
+      $("proj-compare").hidden = true;
       $("proj-boxes").innerHTML = "";
       $("plan-rows").innerHTML = "";
       $("plan-sub").textContent = "";
@@ -357,6 +381,7 @@
     }
     renderTabs(d);
     renderHeader(d);
+    renderCompare(d);
     renderBoxes(d);
     renderPlan(d);
     renderShared(d);

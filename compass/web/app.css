@@ -220,3 +220,7 @@ dialog .err{color:var(--down);font-size:12px}
 .fromplan{display:flex;align-items:center;gap:14px;padding:10px 16px;background:var(--t2);border:1px solid var(--t2-line);
           border-radius:6px;margin-bottom:14px;font-size:13px}
 .fromplan .spacer{flex:1}
+
+/* Making it against buying it, one line above the summary boxes. */
+.compare{padding:10px 14px;margin-bottom:12px;border:1px solid var(--t3-line);background:var(--t3);
+         border-radius:6px;font-size:13px;color:var(--text)}

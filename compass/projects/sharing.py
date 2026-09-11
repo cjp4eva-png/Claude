@@ -153,6 +153,7 @@ def plan_all(store: ProjectStore, *, graph: Any, earned: EarnedTable | None = No
              pace: Mapping[str, float] | None = None,
              data: Any = None, achievements: Mapping[int, Mapping[str, Any]] | None = None,
              index: Any = None, acquisition_text: Mapping[str, str] | None = None,
+             masteries: Mapping[int, Mapping[str, Any]] | None = None,
              max_lines: int = 400) -> tuple[dict[str, Plan], Reservations]:
     """Every active project's plan, built in the order they are served.
 
@@ -168,7 +169,7 @@ def plan_all(store: ProjectStore, *, graph: Any, earned: EarnedTable | None = No
         return PlanBuilder(graph=graph, earned=earned, pinned=project.pinned,
                            said_done=project.said_done, reserved=taken, reserved_to=holders,
                            pace=pace, chosen=project.chosen, data=data,
-                           achievements=achievements, index=index,
+                           achievements=achievements, index=index, masteries=masteries,
                            acquisition_text=acquisition_text, max_lines=max_lines).build(project)
 
     active = store.active

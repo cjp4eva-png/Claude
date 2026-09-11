@@ -118,8 +118,10 @@ def _line_row(line: Line) -> dict[str, Any]:
         "state": line.state, "kind": line.kind, "step": line.step, "item_id": line.item_id,
         "need": line.need, "have": line.have, "short": line.short,
         "get": line.get, "time": line.time, "how": line.how,
-        "start_now": line.start_now_days, "unblock": line.unblock,
-        "other_ways": line.other_ways, "pinned": line.pinned,
+        "start_now": line.start_now_days, "start_now_because": line.start_now_because,
+        "unblock": line.unblock, "chain_days": line.chain_days, "chain_from": line.chain_from,
+        "other_ways": line.other_ways, "pinned": line.pinned, "taken_by": line.taken_by,
+        "achievement_id": line.achievement_id,
         "marked": line.marked, "can_tick": line.can_tick, "said_done_at": line.said_done_at,
         "unconfirmed": line.unconfirmed,
     }
