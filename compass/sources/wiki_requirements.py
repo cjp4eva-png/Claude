@@ -601,6 +601,7 @@ class WikiRequirementsSource(ReferenceSource):
         facts = 0
         by_group: dict[str, int] = {}
         by_property: dict[str, set[str]] = {}
+        by_slice: dict[tuple[str, str], set[str]] = {}
         keys: set[str] = set()
         for row in read_rows(path):
             if not row.get("key"):
@@ -610,8 +611,9 @@ class WikiRequirementsSource(ReferenceSource):
             # Per property, counted in pages rather than facts, because that is
             # what the contract's floors are measured in and what the wiki's
             # truncation showed up in.
-            by_property.setdefault(str(row.get("property")), set()).add(
-                str(row.get("source_page") or row.get("key")))
+            page = str(row.get("source_page") or row.get("key"))
+            by_property.setdefault(str(row.get("property")), set()).add(page)
+            by_slice.setdefault((str(row.get("property")), page[:1].upper()), set()).add(page)
             keys.add(str(row.get("key")))
         result.counts = {"facts": facts, "things": len(keys),
                          **{f"{g} facts": n for g, n in sorted(by_group.items())},
@@ -622,6 +624,15 @@ class WikiRequirementsSource(ReferenceSource):
             if pages in (5_000, 5_500):
                 result.problems.append(f"'{name}' stopped at exactly {pages:,} pages, which is the wiki's cap, "
                                        f"not the end of the data")
+        # And the same mark one level down, which is where it really shows.  A
+        # query is asked in sixty-four slices by title initial; nine of those
+        # slices stopping dead on 5,000 leaves a whole-query total nowhere near
+        # the cap, and that is how this got through twice.
+        for (name, letter), pages in sorted(by_slice.items()):
+            if len(pages) >= RESET_AT:
+                result.problems.append(
+                    f"'{name}' has {len(pages):,} pages under '{letter}', which is the wiki's cap "
+                    f"for one slice, not the end of the data")
         empty = header.get("missing_ids") or []
         if empty:
             result.notes.append(f"{len(empty)} query(ies) returned nothing: {', '.join(str(e) for e in empty[:6])}")

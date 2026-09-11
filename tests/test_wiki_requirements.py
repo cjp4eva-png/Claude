@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from compass.pipeline import RefreshError
+from tests.compass_support import temp_root
 from compass.sources.wiki_requirements import (
     ACQUISITION_QUERIES,
     ALL_QUERIES,
@@ -142,6 +145,38 @@ class SilentCapTests(unittest.TestCase):
         titles = ["S" + "abcdefghij"[i % 10] + f"{i:05d}" for i in range(6_000)]
         found = WikiRequirementsSource()._walk(self.Capped(titles), ALL_QUERIES[0], "S")
         self.assertGreater(len(found), RESET_AT, "lower-case second characters are reachable")
+
+
+class TheCapLeavesAMarkInTheFileTests(unittest.TestCase):
+    """The finished file is checked for the cap as well as the walk.
+
+    The whole-query check watches for a page count of exactly 5,000.  A query
+    asked in sixty-four slices, nine of which stopped dead on the cap, has a
+    total nowhere near 5,000 - which is how this got through twice.
+    """
+
+    def a_file(self, tmp, pages: int) -> Path:
+        path = Path(tmp) / "requirements.jsonl"
+        lines = [json.dumps({"_compass": {
+            "kind": "wiki-requirements", "endpoint": "ask",
+            "fetched_at": "2026-09-11T00:00:00+00:00", "source": "gw2_wiki",
+            "confidence": "estimated", "request_id": "r" * 32}})]
+        lines += [json.dumps({"key": f"A{i:06d}", "property": "Sells item", "value": "x",
+                              "group": "acquisition", "source_page": f"A{i:06d}#vendor1"})
+                  for i in range(pages)]
+        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return path
+
+    def test_a_slice_sitting_on_the_cap_is_a_problem(self) -> None:
+        from compass.sources.wiki_requirements import RESET_AT, WikiRequirementsSource
+        found = WikiRequirementsSource().validate(self.a_file(temp_root(), RESET_AT))
+        self.assertTrue(any("which is the wiki's cap for one slice" in p for p in found.problems),
+                        found.problems)
+
+    def test_a_slice_below_the_cap_is_not(self) -> None:
+        from compass.sources.wiki_requirements import WikiRequirementsSource
+        found = WikiRequirementsSource().validate(self.a_file(temp_root(), 120))
+        self.assertEqual([], [p for p in found.problems if "cap" in p])
 
 
 class RecipesFromTheWikiTests(unittest.TestCase):
