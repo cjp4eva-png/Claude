@@ -291,3 +291,52 @@ class ClosedRoadsTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ACollectionProjectTests(unittest.TestCase):
+    """A collection has no cost tree at all; its parts are the plan."""
+
+    RECORD = {"id": 3522, "name": "Aurora: Awakening", "type": "ItemSet",
+              "bits": [{"type": "Text", "text": f"Part {n}"} for n in range(1, 8)],
+              "rewards": [{"type": "Item", "id": 4}]}
+
+    def a_builder(self, ticked=(), done=False) -> PlanBuilder:
+        account = AccountState()
+        account.areas["achievements"] = AreaStatus("achievements", True)
+        account.achievements[3522] = AchievementProgress(
+            achievement_id=3522, current=len(ticked), maximum=7, done=done,
+            bits=frozenset(ticked))
+        return PlanBuilder(graph=a_graph(account), achievements={3522: self.RECORD},
+                           data=RequirementData())
+
+    def test_its_parts_become_the_plan(self) -> None:
+        plan = self.a_builder().build(Project(name="Aurora: Awakening", kind="collection",
+                                              achievement_id=3522))
+        self.assertEqual(7, len(plan.lines))
+        self.assertEqual(["Part 1", "Part 2", "Part 3", "Part 4", "Part 5", "Part 6", "Part 7"],
+                         sorted(l.step for l in plan.lines))
+        for line in plan.lines:
+            self.assertIn("a part of Aurora: Awakening", line.how)
+
+    def test_the_parts_he_already_has_are_done(self) -> None:
+        plan = self.a_builder(ticked=(0, 2, 4)).build(
+            Project(name="Aurora: Awakening", kind="collection", achievement_id=3522))
+        self.assertEqual(3, plan.summary.steps_done)
+        self.assertEqual(7, plan.summary.steps_total)
+
+    def test_a_finished_collection_counts_every_part(self) -> None:
+        plan = self.a_builder(ticked=(), done=True).build(
+            Project(name="Aurora: Awakening", kind="collection", achievement_id=3522))
+        self.assertEqual(7, plan.summary.steps_done,
+                         "the API stops listing the bits once it is finished")
+
+    def test_it_does_not_pretend_to_be_made_or_bought(self) -> None:
+        plan = self.a_builder().build(Project(name="Aurora: Awakening", kind="collection",
+                                              achievement_id=3522))
+        self.assertEqual("", plan.comparison.text(),
+                         "a collection is not made of gold and is not for sale")
+
+    def test_nothing_to_spend_says_nothing_rather_than_a_price_of_zero(self) -> None:
+        from compass.projects.plan import Summary
+        self.assertEqual("nothing", Summary(left_to_spend=0).spend_text())
+        self.assertEqual("not priced", Summary(left_to_spend=None).spend_text())

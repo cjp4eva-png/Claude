@@ -221,6 +221,8 @@ class Summary:
     def spend_text(self) -> str:
         if self.left_to_spend is None:
             return "not priced"
+        if not self.left_to_spend:
+            return "nothing"          # "0c" reads as a price; this is no price
         return format_gold(self.left_to_spend)
 
     def time_text(self) -> str:
@@ -256,6 +258,10 @@ class Comparison:
     only_making: bool = False
 
     def text(self) -> str:
+        if self.making_gold is None and self.buying_gold is None and not self.making_days:
+            # A collection is not made of gold and is not for sale.  Saying
+            # "Making it: about not priced" is worse than saying nothing.
+            return ""
         if self.only_buying:
             return ("Nothing on record makes this, so the plan is to buy it: "
                     + (format_gold(self.buying_gold) if self.buying_gold is not None else "not priced"))
@@ -634,6 +640,12 @@ class PlanBuilder:
         # repeating it here turned Aurora's plan into 192 lines of things it
         # cannot say anything about.  Only real requirements are taken.
         made_of = f"{project.name} is made of it"
+        # A collection knows which of its parts he has already ticked off, and
+        # the walk does not carry that, so its parts are read straight from the
+        # achievement data against his own progress.
+        part_of = f"a part of {project.name}"
+        ticked = self._ticked_parts(project)
+        position = 0
         for step in walked.steps:
             if step.source in ("the goal itself", made_of):
                 continue
@@ -642,8 +654,14 @@ class PlanBuilder:
                 continue
             seen.add(key)
             line = self._walk_line(step, plan)
-            if line is not None:
-                plan.lines.append(line)
+            if line is None:
+                continue
+            if step.source == part_of:
+                if position in ticked:
+                    line.state, line.marked = DONE, "done"
+                    line.get, line.time, line.have = "nothing", "done", max(line.need, 1)
+                position += 1
+            plan.lines.append(line)
 
         # Anything on the plan with no hard route, that a collection rewards.  A
         # collection with a name and a count is a better answer than "nothing on
@@ -663,6 +681,23 @@ class PlanBuilder:
                 if name:
                     line.needs = sorted(set(line.needs) | {name})
                 break
+
+    def _ticked_parts(self, project: Project) -> frozenset[int]:
+        """Which parts of a collection project he has already got.
+
+        The API calls them bits and numbers them from zero in the same order the
+        achievement lists them, so the position in the walk is the bit.
+        """
+        account = self.graph.account
+        if project.achievement_id is None or account is None:
+            return frozenset()
+        progress = account.achievement(int(project.achievement_id))
+        if progress is None:
+            return frozenset()
+        if getattr(progress, "done", False):
+            record = self.achievements.get(int(project.achievement_id)) or {}
+            return frozenset(range(len(record.get("bits") or ())))
+        return frozenset(getattr(progress, "bits", ()) or ())
 
     def _walk_line(self, step: Any, plan: Plan) -> Line | None:
         """One requirement from the walk, as a plan line."""

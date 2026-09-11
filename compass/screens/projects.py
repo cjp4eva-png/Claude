@@ -216,8 +216,9 @@ def print_plan(plan: Plan, *, width: int = 118) -> str:
     lines.append("=" * min(width, len(plan.title())))
     lines.append(subtitle(plan))
     lines.append("")
-    lines.append(f"  {plan.comparison.text()}")
-    lines.append("")
+    if plan.comparison.text():
+        lines.append(f"  {plan.comparison.text()}")
+        lines.append("")
     lines.append(f"  Progress        {summary.progress_text()}   ({UNDER_PROGRESS})")
     lines.append(f"  Left to spend   {summary.spend_text()}   ({UNDER_SPEND})")
     time_box = next((b for b in _summary_boxes(plan) if b["key"] == "time"), None)
