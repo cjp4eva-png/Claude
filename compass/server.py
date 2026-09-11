@@ -43,7 +43,7 @@ from gw2api.settings import Settings
 from .graph.book import competitive_sell, cumulative, price_for_net, sell_now
 from .graph.factory import build_graph, state_path
 from .graph.loaders import SnapshotIndex, _latest_complete
-from .graph.model import Book, Item, Step
+from .graph.model import Book, Item, Step, format_gold
 from .graph.valuation import Graph, net_after_fees
 from .manifest import parse_time
 from .position import CostBasis, Sale, fifo
@@ -442,17 +442,33 @@ def _step_node(step: Step) -> dict[str, Any]:
     return node
 
 
+def _loses_against_its_inputs(step: Step, yields: int | None) -> bool:
+    """Does this road destroy value - is what it eats of yours worth more than what
+    it hands back?
+
+    Both sides are valued the same way, as if sold, so the 15% fee cancels out and
+    only a genuinely bad conversion shows.  Gold paid is not "its own inputs":
+    buying on the trading post is never this, which is why it is excluded outright.
+    A forge promotion that swallows materials worth more than what it makes is.
+    """
+    if step.kind == "tp_buy" or yields is None:
+        return False
+    consumed = step.opportunity or 0
+    return consumed > 0 and (yields + (step.recovered or 0)) < consumed
+
+
 def _route_row(step: Step, *, yields: int | None) -> dict[str, Any]:
     """One row of 'Other ways': what it is, where, what it truly costs, and the note
-    that says how well it is known, why it is blocked, or that it loses money."""
+    that says how well it is known, why it is blocked, or that it destroys value."""
     cost = _true_cost(step)
-    losing = cost is not None and yields is not None and cost > yields
+    losing = _loses_against_its_inputs(step, yields)
     if step.blocked:
         note = step.blocked
     elif step.total is None:
         note = CONFIDENCE_SOURCE["unknown"]
     elif losing:
-        note = "a road exists but costs more than it yields today"
+        note = (f"loses money against what it uses up: {format_gold(step.opportunity or 0)} of yours in, "
+                f"{format_gold((yields or 0) + (step.recovered or 0))} out")
     else:
         note = _route_source(step)
     return {"kind": step.kind, "label": ROUTE_LABELS.get(step.kind, step.kind), "name": step.name,

@@ -40,13 +40,33 @@ class RouteRowTests(unittest.TestCase):
         row = _route_row(step, yields=500000)
         self.assertEqual("Vendor", row["label"])
         self.assertEqual("only available during the festival Halloween", row["note"])
-        self.assertFalse(row["losing"], "blocked wins over losing: one reason, the real one")
+        self.assertFalse(row["losing"], "blocked wins: one reason, the real one")
 
-    def test_a_route_that_costs_more_than_it_yields_says_so(self) -> None:
+    def test_buying_on_the_trading_post_is_never_red(self) -> None:
+        # The 15% fee puts nearly every buy above what the same units fetch back.
+        # That is the fee, not a bad road, and it must not colour the row.
         step = Step("tp_buy", 1, "Quartz Crystal", 250, 569796, "confirmed", "bought up the sell listings")
-        self.assertEqual("a road exists but costs more than it yields today", _route_row(step, yields=483545)["note"])
-        self.assertTrue(_route_row(step, yields=483545)["losing"])
-        self.assertEqual("confirmed, from ArenaNet's own data", _route_row(step, yields=900000)["note"])
+        row = _route_row(step, yields=483545)
+        self.assertFalse(row["losing"])
+        self.assertEqual("confirmed, from ArenaNet's own data", row["note"])
+
+    def test_a_route_that_eats_more_than_it_gives_back_is_red(self) -> None:
+        # A forge promotion swallowing materials worth 10g to make something worth 6g.
+        step = Step("forge", 1, "Quartz Crystal", 1, 0, "curated", "Mystic Forge 1x", opportunity=100000)
+        row = _route_row(step, yields=60000)
+        self.assertTrue(row["losing"])
+        self.assertIn("loses money against what it uses up", row["note"])
+        self.assertIn("of yours in", row["note"])
+
+    def test_a_route_that_gives_back_more_than_it_eats_is_not_red(self) -> None:
+        step = Step("salvage", 1, "Quartz Crystal", 250, 525822, "estimated", "salvage it", opportunity=2313,
+                    recovered=45763)
+        self.assertFalse(_route_row(step, yields=483545)["losing"],
+                         "gold spent is not one of the route's own inputs")
+
+    def test_gold_alone_never_makes_a_route_red(self) -> None:
+        step = Step("open", 1, "Quartz Crystal", 250, 9999999, "estimated", "open containers")
+        self.assertFalse(_route_row(step, yields=1)["losing"], "nothing of the owner's is used up")
 
     def test_the_note_carries_the_confidence_and_its_source(self) -> None:
         step = Step("salvage", 1, "Piece of Rare Unidentified Gear", 284, 525822, "estimated",
