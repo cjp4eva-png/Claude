@@ -272,6 +272,7 @@ class MarketRecorder:
     # ------------------------------------------------------------ runs ----
 
     def run_job(self, job: Job, *, stop: threading.Event | None = None) -> JobRun:
+        _started_at = self.clock.now()
         if job.scope == "holdings":
             run = self._run_holdings(job)
         elif job.scope == "transactions":
@@ -292,8 +293,13 @@ class MarketRecorder:
             )
         entry = self.schedule.setdefault(job.name, {})
         entry["last"] = run.to_dict()
-        # Next run is measured from the finish so an overrun never queues a burst.
-        entry["next_due"] = (finished + _dt.timedelta(seconds=job.interval_seconds)).isoformat()
+        # Measured from the start, so "every 5 minutes" is the spacing between
+        # snapshots rather than 5 minutes plus however long the sweep took - a
+        # prices sweep of 27,987 items takes about a minute, which was turning a
+        # 5-minute job into a 6-minute one.  Never earlier than now, so a run that
+        # overran its own interval is followed by one run, not a burst of them.
+        due = _started_at + _dt.timedelta(seconds=job.interval_seconds)
+        entry["next_due"] = max(due, finished).isoformat()
         self._save_schedule()
         self.last_runs[job.name] = run
         return run
