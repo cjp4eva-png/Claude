@@ -192,6 +192,12 @@
       "minimum": 78000,
       "keyed_on": "subject",
       "note": "Whether the thing itself is still in the game: Current, Historical, Discontinued, Unimplemented or Future. Offer-level availability says a vendor stopped selling something; this says the item is gone. Slumbering Conflux is Discontinued with no offer involved, and without this a plan offers a road to something that cannot be obtained. The pull of 2026-09-11 returned 80,403."
+    },
+    {
+      "name": "Has ingredient",
+      "minimum": 15000,
+      "keyed_on": "item",
+      "note": "Recipes as the wiki writes them, the Mystic Forge included. The game's API publishes crafting recipes and not one forge recipe, so a forge recipe could only come from the addon database and nothing checked it. A recipe hangs off the page of the thing it makes as <page>#recipeN and its ingredients are records under it, each with a name, a quantity and its place in the list. Provisional floor: four sampled letters returned 5,825 sub-objects on 2026-09-11; raise it to this pull's real count."
     }
   ]
 }

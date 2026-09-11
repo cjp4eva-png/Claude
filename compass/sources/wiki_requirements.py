@@ -95,6 +95,12 @@ class Query:
     #: entry is one record holding the item, its number in the track, how many and
     #: which game mode.
     record_item_field: str | None = None
+    #: When the printout answers with a *list* of records that belong together -
+    #: a recipe's ingredients, each with its own name, quantity and position -
+    #: the field holding them.  They stay on one row, because a recipe is its
+    #: whole ingredient list and not four unrelated facts, and the row is filed
+    #: under what the recipe makes: the page the sub-object hangs off.
+    records_field: str | None = None
 
     def ask(self, prefix: str, offset: int) -> str:
         wants = "".join(f"|?{p}" for p in self.printouts)
@@ -109,7 +115,8 @@ class Query:
         disk was gathered by the old walk and cannot be trusted after the fix.
         """
         parts = [self.name, self.group, self.condition, "|".join(self.printouts),
-                 self.key_printout or "", self.record_item_field or "", WALK_VERSION]
+                 self.key_printout or "", self.record_item_field or "",
+                 self.records_field or "", WALK_VERSION]
         return hashlib.sha256("\x00".join(parts).encode()).hexdigest()[:16]
 
 
@@ -199,7 +206,16 @@ ACQUISITION_QUERIES: tuple[Query, ...] = (
           record_item_field="Has reward track item"),
 )
 
-ALL_QUERIES: tuple[Query, ...] = SUBJECT_QUERIES + ACQUISITION_QUERIES
+#: Recipes as the wiki writes them down, the Mystic Forge included.  The game's
+#: API publishes crafting recipes and not one forge recipe, so until now a forge
+#: recipe could only come from the addon database and nothing checked it.  With
+#: these the addon database becomes the cross-check it should be.
+RECIPE_QUERIES: tuple[Query, ...] = (
+    Query("Has ingredient", "recipe", "[[Has ingredient::+]]",
+          ("Has ingredient",) + AVAILABILITY, records_field="Has ingredient"),
+)
+
+ALL_QUERIES: tuple[Query, ...] = SUBJECT_QUERIES + ACQUISITION_QUERIES + RECIPE_QUERIES
 
 
 def flatten(value: Any) -> str:
@@ -287,6 +303,31 @@ def _rows_from(results: Mapping[str, Any], query: Query, *, observed: str, reque
     """Results turned into rows, filed under whatever the fact is *about*."""
     for page, row in results.items():
         printouts = (row.get("printouts") or {})
+        if query.records_field:
+            # A recipe: one row for the whole ingredient list, filed under the
+            # thing it makes, which is the page the sub-object hangs off.
+            records = printouts.get(query.records_field) or ()
+            made = page.split("#", 1)[0]
+            extra: dict[str, list[str]] = {}
+            for record in records:
+                if not isinstance(record, Mapping):
+                    continue
+                for field, value in record.items():
+                    values = value.get("item") if isinstance(value, Mapping) else value
+                    if not isinstance(values, list):
+                        values = [values]
+                    extra.setdefault(field, []).append(
+                        "; ".join(flatten(v) for v in values if v not in (None, "")))
+            for name in query.printouts:
+                if name != query.records_field and printouts.get(name):
+                    extra[name] = [flatten(v) for v in printouts[name]]
+            if not extra:
+                continue
+            yield {"key": made, "property": query.name, "value": made, "group": query.group,
+                   "source_page": page, "extra": {k: v for k, v in extra.items() if any(v)},
+                   "pulled_at": observed, "api_url": api_url, "request_id": request_id,
+                   "source": "gw2_wiki", "confidence": confidence}
+            continue
         if query.key_printout:
             # An acquisition fact: file it under the item it produces, with the
             # source and the odds or cost kept beside it.
@@ -602,4 +643,5 @@ class WikiRequirementsSource(ReferenceSource):
 
 
 __all__ = ["WikiRequirementsSource", "SemanticAsk", "Query", "_rows_from", "ACCENTED_CAPITALS", "SUBJECT_QUERIES", "ACQUISITION_QUERIES",
-           "ALL_QUERIES", "SLICE_PREFIXES", "ASK_LIMIT", "RESET_AT", "flatten"]
+           "ALL_QUERIES", "RECIPE_QUERIES", "SLICE_PREFIXES", "ASK_LIMIT", "RESET_AT",
+           "WALK_VERSION", "flatten"]

@@ -92,6 +92,18 @@
       ],
       "after_adoption": true,
       "note": "Grandmaster Craftsman Hobbs used to exchange a Slumbering Conflux for it. That road closed with the Legendary Armory in 2021, and the wiki marks the Slumbering Conflux itself Discontinued - no vendor offer involved, so offer-level availability never sees it. A plan that still offers the exchange sends him to make something that cannot be made."
+    },
+    {
+      "id": "meditation-logbook-forge-recipe",
+      "asks": "How is the Meditation Logbook made?",
+      "answer": "in the Mystic Forge, from a Transcendental Ink, a Transcendental Binding, a Transcendental Parchment and 100 Pulsing Brandspark",
+      "source": "wiki",
+      "needs": [
+        "wiki-requirements",
+        "mysticcrafting"
+      ],
+      "after_adoption": true,
+      "note": "The game's API publishes crafting recipes and not one Mystic Forge recipe, so until the wiki's own recipe records were pulled the addon database was the only source and nothing checked it. This asks both and expects them to agree."
     }
   ]
 }

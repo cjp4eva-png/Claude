@@ -62,7 +62,7 @@ class TheWikiPullMatchesItsContractTests(unittest.TestCase):
         by_name = {q.name: q for q in ALL_QUERIES}
         for requirement in self.contract.requires:
             query = by_name[requirement.name]
-            expected = "item" if query.key_printout else "subject"
+            expected = "item" if (query.key_printout or query.records_field) else "subject"
             self.assertEqual(expected, requirement.keyed_on,
                              f"{requirement.name} is keyed on {expected} but the contract says "
                              f"{requirement.keyed_on or '(nothing)'}")

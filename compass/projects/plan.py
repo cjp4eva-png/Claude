@@ -788,10 +788,24 @@ class PlanBuilder:
                 position += 1
             plan.lines.append(line)
 
-        # Anything on the plan with no hard route, that a collection rewards.  A
-        # collection with a name and a count is a better answer than "nothing on
-        # record says where this comes from", and a better one than an
-        # unconfirmed row in the earned-by-playing table, so it wins over both.
+        # A collection rewards a thing; one of that collection's parts can be
+        # rewarded by another collection, and a precursor is exactly that.  So
+        # the remedies and the opening-up run until nothing new turns up.
+        for _ in range(4):
+            fresh = self._collections_that_reward(plan, seen)
+            fresh += self._expand_collections(plan, seen)
+            if not fresh:
+                break
+
+    def _collections_that_reward(self, plan: Plan,
+                                 seen: set[tuple[int | None, str]]) -> list[Line]:
+        """Anything on the plan with no hard route, that a collection rewards.
+
+        A collection with a name and a count is a better answer than "nothing on
+        record says where this comes from", and a better one than an unconfirmed
+        row in the earned-by-playing table, so it wins over both.
+        """
+        added: list[Line] = []
         for line in list(plan.lines):
             if line.item_id is None or line.state == DONE:
                 continue
@@ -802,14 +816,15 @@ class PlanBuilder:
                 name = str(record.get("name") or "")
                 if name and (None, name) not in seen:
                     seen.add((None, name))
-                    plan.lines.append(self._collection_line(record, because=line.step))
+                    added.append(self._collection_line(record, because=line.step))
+                    plan.lines.append(added[-1])
                 if name:
                     line.needs = sorted(set(line.needs) | {name})
                 break
+        return added
 
-        self._expand_collections(plan, seen)
-
-    def _expand_collections(self, plan: Plan, seen: set[tuple[int | None, str]]) -> None:
+    def _expand_collections(self, plan: Plan,
+                            seen: set[tuple[int | None, str]]) -> list[Line]:
         """A collection the goal needs is not one step; its parts are the steps.
 
         "Finish the collection Coalescence I: Unbridled, 0 of 10" says what is
@@ -824,9 +839,10 @@ class PlanBuilder:
         from .requirements import Goal
         from .walk import walk_goal
 
+        added: list[Line] = []
         headings = [line for line in plan.lines
                     if line.kind == COLLECT and line.achievement_id is not None
-                    and line.item_id is None and line.state != DONE]
+                    and line.item_id is None and line.state != DONE and not line.heading]
         for heading in headings:
             record = self.achievements.get(int(heading.achievement_id)) or {}
             if not record.get("bits"):
@@ -839,6 +855,8 @@ class PlanBuilder:
             except Exception as exc:              # noqa: BLE001 - a gap is an answer
                 plan.notes.append(f"{heading.step} could not be opened up: {exc}")
                 continue
+            if self.data is None:
+                continue
             ticked = self._ticked(int(heading.achievement_id))
             part_of = f"a part of {heading.step}"
             position = 0
@@ -850,15 +868,19 @@ class PlanBuilder:
                 key = (step.item_id, step.what)
                 if key in seen or len(plan.lines) + len(parts) >= self.max_lines:
                     continue
-                seen.add(key)
-                line = self._walk_line(step, plan)
-                if line is None:
-                    continue
-                line.group = heading.step
                 if here in ticked:
+                    seen.add(key)
+                    line = self._walk_line(step, plan)
+                    if line is None:
+                        continue
                     line.state, line.marked = DONE, "done"
                     line.get, line.time, line.have = "nothing", "done", max(line.need, 1)
-                parts.append(line)
+                    line.group = heading.step
+                    parts.append(line)
+                    continue
+                for line in self._part_lines(step, plan, seen):
+                    line.group = heading.step
+                    parts.append(line)
             if not parts:
                 continue
             heading.heading = True
@@ -870,6 +892,52 @@ class PlanBuilder:
             heading.needs = sorted({part.step for part in parts if part.state != DONE}
                                    | set(heading.needs))
             plan.lines.extend(parts)
+            added.extend(parts)
+        return added
+
+    def _part_lines(self, step: Any, plan: Plan,
+                    seen: set[tuple[int | None, str]]) -> list[Line]:
+        """One part of a collection, planned exactly as a goal item is.
+
+        A part that names an item goes through the cost model like everything
+        else on the plan: a recipe or a forge with its inputs beneath it, a
+        vendor with its place, an earn with where.  Naming it and stopping -
+        "Meditation Logbook: earn, a part of Coalescence I: Unbridled" - is not
+        a step anybody can do, and the requirement walk's road check is all that
+        line ever went through.
+
+        The shelf is handed out once across the whole plan, so this prices
+        against what the goal's own route has left rather than starting again
+        with a full shelf.
+        """
+        item = (self.graph.reference.items.get(int(step.item_id))
+                if step.item_id is not None else None)
+        result = None
+        if item is not None:
+            try:
+                result = self.graph.cost_more(item, 1)
+            except Exception:                    # noqa: BLE001 - a gap is an answer
+                result = None
+        if result is None or not result.steps:
+            seen.add((step.item_id, step.what))
+            line = self._walk_line(step, plan)
+            return [line] if line is not None else []
+        # _walk appends straight onto the plan; the lines have to be gathered so
+        # they can be put back underneath their collection.
+        before = len(plan.lines)
+        self._walk(result.steps, plan, seen, depth=0)
+        fresh = plan.lines[before:]
+        del plan.lines[before:]
+        note = getattr(step, "note", "")
+        if note:
+            root = next((l for l in fresh if l.step == step.what), None)
+            # Only where the cost model found nothing better: a vendor with a
+            # place beats the collection's own sentence about it.
+            if root is not None and (root.state == BLOCKED or root.source == "unknown"):
+                root.how = note
+                if root.unblock:
+                    root.unblock = note
+        return fresh
 
     def _ticked_parts(self, project: Project) -> frozenset[int]:
         """Which parts of a collection project he has already got."""
@@ -951,9 +1019,16 @@ class PlanBuilder:
             return
         prose = self.acquisition_text.get(step.what)
         if prose:
-            said(f"the wiki says: {prose}")
+            # Prose is not a measurement, so it says so on the line rather than
+            # being presented as a road with a price and a place.
+            said(_join(f"the wiki says: {prose}", CHECK_IN_GAME))
             line.unconfirmed = True
-            line.marked = CHECK_IN_GAME
+            return
+        if a_part:
+            # Never a bare name.  Nothing on record is an answer too, and saying
+            # it is better than repeating which collection this belongs to.
+            said(_join("nothing on record says where this comes from", CHECK_IN_GAME))
+            line.unconfirmed = True
 
     def _collection_line(self, record: Mapping[str, Any], *, because: str) -> Line:
         """A collection the plan needs, with how far along it is."""

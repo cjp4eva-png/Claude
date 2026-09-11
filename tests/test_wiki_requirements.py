@@ -126,6 +126,49 @@ class SilentCapTests(unittest.TestCase):
         self.assertGreater(len(found), RESET_AT)
 
 
+class RecipesFromTheWikiTests(unittest.TestCase):
+    """The game's API publishes crafting recipes and not one Mystic Forge recipe.
+
+    The wiki writes both down: a recipe hangs off the page of the thing it makes
+    as <page>#recipeN, and its ingredients are records under it.  A recipe is its
+    whole ingredient list, so the list stays on one row rather than becoming four
+    unrelated facts.
+    """
+
+    def a_logbook(self) -> dict:
+        def record(index: int, quantity: int, name: str) -> dict:
+            return {"Has ingredient index": {"item": [index]},
+                    "Has ingredient quantity": {"item": [quantity]},
+                    "Has ingredient name": {"item": [{"fulltext": name}]}}
+        return {"Meditation Logbook#recipe1": {"printouts": {"Has ingredient": [
+            record(1, 1, "Transcendental Ink"), record(2, 1, "Transcendental Binding"),
+            record(3, 1, "Transcendental Parchment"), record(4, 100, "Pulsing Brandspark")]}}}
+
+    def rows(self) -> list[dict]:
+        query = next(q for q in ALL_QUERIES if q.name == "Has ingredient")
+        return list(_rows_from(self.a_logbook(), query, observed="t", request_id="r",
+                               api_url="u", confidence="estimated"))
+
+    def test_the_whole_recipe_is_one_row_filed_under_what_it_makes(self) -> None:
+        rows = self.rows()
+        self.assertEqual(1, len(rows), "a recipe is one recipe, not four facts")
+        self.assertEqual("Meditation Logbook", rows[0]["key"])
+        self.assertEqual("Meditation Logbook#recipe1", rows[0]["source_page"])
+
+    def test_the_ingredients_keep_their_quantities_and_their_order(self) -> None:
+        extra = self.rows()[0]["extra"]
+        self.assertEqual(["Transcendental Ink", "Transcendental Binding",
+                          "Transcendental Parchment", "Pulsing Brandspark"],
+                         extra["Has ingredient name"])
+        self.assertEqual(["1", "1", "1", "100"], extra["Has ingredient quantity"])
+
+    def test_a_sub_object_with_no_ingredients_is_not_a_recipe(self) -> None:
+        query = next(q for q in ALL_QUERIES if q.name == "Has ingredient")
+        self.assertEqual([], list(_rows_from({"Thing#recipe1": {"printouts": {}}}, query,
+                                             observed="t", request_id="r", api_url="u",
+                                             confidence="estimated")))
+
+
 class WalkVersionTests(unittest.TestCase):
     def test_how_the_walk_cuts_its_slices_is_part_of_every_fingerprint(self) -> None:
         # A fix to the cutting changes what comes back just as surely as changing

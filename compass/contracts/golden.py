@@ -239,7 +239,55 @@ def _conflux_recipe(ctx: Mapping[str, Any]) -> tuple[bool, str]:
     return True, "in the Mystic Forge, from " + ", ".join(wanted)
 
 
+#: What the Meditation Logbook is made of, which is a Mystic Forge recipe and so
+#: is published by nobody: not by the game's API, which has no forge recipe at
+#: all, and not by any single source that can be checked against another.
+LOGBOOK: dict[str, int] = {"Transcendental Ink": 1, "Transcendental Binding": 1,
+                           "Transcendental Parchment": 1, "Pulsing Brandspark": 100}
+
+
+def _meditation_logbook(ctx: Mapping[str, Any]) -> tuple[bool, str]:
+    """A forge recipe, asked of the addon database and of the wiki, expecting both.
+
+    A collection part is planned like any other item, which means this recipe is
+    what stands between "Meditation Logbook: earn, a part of Coalescence I:
+    Unbridled" and four things he can go and get.
+    """
+    graph, data = ctx.get("graph"), ctx.get("requirements")
+    if graph is None:
+        return False, "the item and recipe data are not loaded"
+    try:
+        item, _ = graph.find("Meditation Logbook")
+    except Exception:                            # noqa: BLE001 - not found is an answer
+        item = None
+    if item is None:
+        return False, "there is no Meditation Logbook in the item data"
+    result = graph.cost(item, 1)
+    root = result.steps[0] if result.steps else None
+    if root is None or root.kind != "forge":
+        return False, f"it is planned as {getattr(root, 'kind', 'nothing')}, not the forge"
+    said = {child.name: child.quantity for child in root.children}
+    if said != LOGBOOK:
+        return False, f"the forge recipe in use reads {said}"
+    if data is None or not getattr(data, "loaded", False):
+        return False, "the wiki facts are not loaded, so nothing checks the addon database"
+    written = data.for_page("Meditation Logbook", group="recipe")
+    if not written:
+        return False, ("in the Mystic Forge from the four, but only the addon database says so - "
+                       "the wiki's own recipe records are not pulled yet")
+    extra = written[0].extra or {}
+    names = list(extra.get("Has ingredient name") or ())
+    amounts = [int(str(q) or 0) for q in extra.get("Has ingredient quantity") or ()]
+    theirs = dict(zip(names, amounts))
+    if theirs != LOGBOOK:
+        return False, f"the addon database and the wiki disagree: {said} against {theirs}"
+    return True, ("in the Mystic Forge, from "
+                  + ", ".join(f"{n}" if q == 1 else f"{q} {n}" for n, q in LOGBOOK.items())
+                  + "; the addon database and the wiki agree")
+
+
 ASKERS: dict[str, Callable[[Mapping[str, Any]], tuple[bool, str]]] = {
+    "meditation-logbook-forge-recipe": _meditation_logbook,
     "conflux-is-made-in-the-forge": _conflux_recipe,
     "battle-master-offer-is-historical": _battle_master_historical,
     "gift-of-exploration-gives-two": _gift_of_exploration,

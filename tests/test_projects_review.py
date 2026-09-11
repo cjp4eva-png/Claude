@@ -321,7 +321,11 @@ class ACollectionProjectTests(unittest.TestCase):
         self.assertEqual(["Part 1", "Part 2", "Part 3", "Part 4", "Part 5", "Part 6", "Part 7"],
                          sorted(l.step for l in plan.lines))
         for line in plan.lines:
-            self.assertIn("a part of Aurora: Awakening", line.how)
+            # Never where the step came from: the project's own name already
+            # says which collection this is, and a part with nothing on record
+            # says that plainly rather than repeating it.
+            self.assertNotIn("a part of Aurora: Awakening", line.how)
+            self.assertIn("check in game", line.how)
 
     def test_the_parts_he_already_has_are_done(self) -> None:
         plan = self.a_builder(ticked=(0, 2, 4)).build(

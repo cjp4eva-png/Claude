@@ -1157,6 +1157,25 @@ class Graph:
             self._journal(item, quantity, result)
         return result
 
+    def cost_more(self, item: Item, quantity: int) -> CostResult:
+        """Another thing the same plan needs, priced against what is left.
+
+        ``cost`` opens a fresh ledger every time, because on its own it answers
+        "what does this cost" and the whole shelf is available to it.  A plan
+        asks the question over and over - the goal, then every part of every
+        collection the goal needs - and the shelf is handed out once across all
+        of them: the fifty Mystic Clovers spent on the goal are not there again
+        for a collection part.  So these share the ledger the first call opened,
+        and the gates found here join the gates already found.
+        """
+        quantity = max(1, int(quantity))
+        self._preload_books(item, quantity)
+        if self._ledger is None:
+            self._ledger = _Ledger(self.account)
+        result = self._cost(item, quantity, depth=0, stack=frozenset())
+        result.gated_days, result.gated_by = self._gated_days()
+        return result
+
     def _journal(self, item: Item, quantity: int, result: CostResult) -> None:
         """A route whose by-products outweigh its inputs is what the market scanner
         will look for later: log it, and append it to the journal file when there is one."""
