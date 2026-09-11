@@ -16,6 +16,7 @@ import argparse
 import datetime as _dt
 import json
 import re
+import sys
 import threading
 from dataclasses import replace
 from pathlib import Path
@@ -315,6 +316,65 @@ def cmd_market_run(args: argparse.Namespace) -> int:
         return 0
     print(f"\n{OK} Finished after {recorder.cycles} cycle(s).")
     return 0
+
+
+#: What a detached start needs on Windows.  DETACHED_PROCESS: no console, ever.
+#: CREATE_NEW_PROCESS_GROUP: a Ctrl+C in the launching window is not passed on.
+#: CREATE_BREAKAWAY_FROM_JOB: leave the launcher's job object, so a program that
+#: tears its own process tree down on exit or update cannot take this with it.
+DETACHED_PROCESS = 0x00000008
+CREATE_NEW_PROCESS_GROUP = 0x00000200
+CREATE_BREAKAWAY_FROM_JOB = 0x01000000
+
+LAUNCHERS = {"market": "Market Recorder (no window).pyw", "gw2app": "gw2app Puller (no window).pyw"}
+
+
+def _start_detached(which: str) -> int:
+    """Start a background process so that nothing about who asked can reach it.
+
+    Why this exists: on 2026-09-10 the recorder was started from inside another
+    program's process tree, and when that program updated itself at 20:47 the
+    recorder went with it - Windows reported a cross-process hang and closed it,
+    because pythonw.exe is a windowed program with no message loop and cannot
+    answer a shutdown request.  Started this way it is in no one's tree.
+    """
+    import subprocess
+
+    launcher = Path(__file__).resolve().parent.parent / LAUNCHERS[which]
+    if not launcher.is_file():
+        print(f"{BAD} Cannot find {launcher.name} beside the program.")
+        return 1
+    runtime = Path(sys.executable)
+    pythonw = runtime.with_name("pythonw.exe")
+    if not pythonw.is_file():
+        pythonw = runtime                      # no windowless runtime here: the console one still works
+    flags = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB
+    command = [str(pythonw), str(launcher)]
+    for attempt_flags in (flags, flags & ~CREATE_BREAKAWAY_FROM_JOB):
+        try:
+            process = subprocess.Popen(command, creationflags=attempt_flags, close_fds=True,
+                                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                       cwd=str(launcher.parent))
+        except OSError as exc:
+            if attempt_flags is flags:
+                continue                       # this job forbids breakaway; take what we can get
+            print(f"{BAD} Could not start it: {exc}")
+            return 1
+        broke_away = attempt_flags & CREATE_BREAKAWAY_FROM_JOB
+        print(f"{OK} Started, no window, pid {process.pid}."
+              + ("" if broke_away else "  (It could not leave the launching program's process group,"
+                                       " so close that program's window rather than ending it abruptly.)"))
+        print("       It writes to the log; a second copy would exit at once, so this is safe to repeat.")
+        return 0
+    return 1
+
+
+def cmd_market_start(args: argparse.Namespace) -> int:
+    return _start_detached("market")
+
+
+def cmd_gw2app_start(args: argparse.Namespace) -> int:
+    return _start_detached("gw2app")
 
 
 def cmd_gw2app_run(args: argparse.Namespace) -> int:
@@ -1073,6 +1133,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--force", action="store_true", help="with --once: run every job, due or not")
     p.add_argument("--cycles", type=int, default=None, help=argparse.SUPPRESS)
     p.set_defaults(func=cmd_market_run)
+    p = market.add_parser("start", help="start it in the background with no window, detached from this shell")
+    p.set_defaults(func=cmd_market_start)
     p = market.add_parser("status", help="what it recorded, when it is next due, and disk growth")
     p.set_defaults(func=cmd_market_status)
 
@@ -1117,6 +1179,8 @@ def build_parser() -> argparse.ArgumentParser:
     p = gw2app_sub.add_parser("run", help="pull continuously (Ctrl+C to stop); resumes where it left off")
     p.add_argument("--quiet", action="store_true", help="no console output (what the windowless launcher uses)")
     p.set_defaults(func=cmd_gw2app_run)
+    p = gw2app_sub.add_parser("start", help="start it in the background with no window, detached from this shell")
+    p.set_defaults(func=cmd_gw2app_start)
     p = gw2app_sub.add_parser("status", help="what has arrived, how fast, and anything it could not fetch")
     p.set_defaults(func=cmd_gw2app)
 
