@@ -38,7 +38,8 @@ class TheQuestionsAreWrittenDownTests(unittest.TestCase):
         self.assertEqual({"gift-of-battle-reward-track", "mystic-clover-magnetite-vendor",
                           "battle-master-offer-is-historical",
                           "conflux-is-made-in-the-forge",
-                          "meditation-logbook-forge-recipe"}, pending)
+                          "meditation-logbook-forge-recipe",
+                          "held-inputs-stay-on-the-plan"}, pending)
 
 
 class AskingThemTests(unittest.TestCase):

@@ -286,7 +286,44 @@ def _meditation_logbook(ctx: Mapping[str, Any]) -> tuple[bool, str]:
                   + "; the addon database and the wiki agree")
 
 
+def _held_inputs(ctx: Mapping[str, Any]) -> tuple[bool, str]:
+    """A thing he already holds enough of still belongs on the plan.
+
+    It is not work, and it is a claim: the hundred Pulsing Brandspark the
+    Meditation Logbook needs are his, and they are this project's until he says
+    otherwise.  Dropping the line took them off the screen while safe-to-sell on
+    the Item screen moved anyway.
+    """
+    graph, data = ctx.get("graph"), ctx.get("requirements")
+    if graph is None or data is None or not getattr(data, "loaded", False):
+        return False, "the item data and the wiki facts are not both loaded"
+    from ..projects import PlanBuilder, Project
+
+    plan = PlanBuilder(graph=graph, data=data, achievements=ctx.get("achievements") or {},
+                       index=ctx.get("index"), masteries=ctx.get("masteries") or {},
+                       ).build(Project(name="Coalescence", kind="item"))
+    logbook = next((l for l in plan.lines if l.step == "Meditation Logbook"), None)
+    if logbook is None:
+        return False, "the Meditation Logbook is not on the Coalescence plan at all"
+    beneath = set(logbook.needs)
+    missing = [name for name in LOGBOOK if name not in beneath]
+    if missing:
+        return False, f"it does not list {', '.join(missing)} beneath it"
+    on_the_plan = {line.step: line for line in plan.lines}
+    absent = [name for name in LOGBOOK if name not in on_the_plan]
+    if absent:
+        return False, f"{', '.join(absent)} is named but has no line of its own"
+    spark = on_the_plan["Pulsing Brandspark"]
+    if spark.state != "DONE":
+        return False, f"Pulsing Brandspark reads {spark.state}, not done, though he holds enough"
+    if "reserved to this project" not in spark.how:
+        return False, "the Pulsing Brandspark line does not say they are reserved to the project"
+    return True, (f"four inputs beneath it; Pulsing Brandspark {spark.need:,} of {spark.need:,}, "
+                  f"done and reserved to the project")
+
+
 ASKERS: dict[str, Callable[[Mapping[str, Any]], tuple[bool, str]]] = {
+    "held-inputs-stay-on-the-plan": _held_inputs,
     "meditation-logbook-forge-recipe": _meditation_logbook,
     "conflux-is-made-in-the-forge": _conflux_recipe,
     "battle-master-offer-is-historical": _battle_master_historical,

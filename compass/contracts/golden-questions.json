@@ -104,6 +104,19 @@
       ],
       "after_adoption": true,
       "note": "The game's API publishes crafting recipes and not one Mystic Forge recipe, so until the wiki's own recipe records were pulled the addon database was the only source and nothing checked it. This asks both and expects them to agree."
+    },
+    {
+      "id": "held-inputs-stay-on-the-plan",
+      "asks": "On the Coalescence plan, what does the Meditation Logbook need?",
+      "answer": "four inputs beneath it - Transcendental Ink, Transcendental Binding, Transcendental Parchment and 100 Pulsing Brandspark - with the Brandspark marked done and reserved to the project",
+      "source": "api",
+      "needs": [
+        "wiki-requirements",
+        "mysticcrafting",
+        "api-items"
+      ],
+      "after_adoption": true,
+      "note": "An input he already holds enough of was dropped from the plan entirely. A hundred of his hundred and seventy-five Pulsing Brandspark are spoken for by Coalescence the moment he commits to it, and safe-to-sell on the Item screen moved for a reason nothing on the screen said."
     }
   ]
 }

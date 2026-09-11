@@ -73,6 +73,15 @@ Written down so that a later change can be seen as a change, as above.
   through the ordering; the start-now line stays at the very top, which is the
   one exception.  The fold still keeps the panel at ten rows.
 
+* **2026-09-11 - `have` joins the kind column.**  An input he already holds
+  enough of used to vanish from the plan, while a hundred of his hundred and
+  seventy-five Pulsing Brandspark were spoken for by the project and
+  safe-to-sell on the Item screen moved for a reason nothing on the screen said.
+  Such a line is now shown, `DONE`, with its need, what it uses and "you already
+  hold them, reserved to this project".  Its kind is `have`: not work, and not a
+  purchase either.  Gold and wallet currencies he has plenty of still stay off
+  the plan, as before.
+
 ## The hand-off to the Item screen
 
 `other ways` opens the Item screen on its **Get more** tab with a t2 banner:

@@ -236,8 +236,15 @@ def plan_all(store: ProjectStore, *, graph: Any, earned: EarnedTable | None = No
         plan = make(project, taken, holders) if taken else first[project.name]
         plans[project.name] = plan
         for line in plan.lines:
-            if line.item_id is None or line.state == DONE:
+            if line.item_id is None:
                 continue
+            if line.said_done_at or line.source == "the goal itself":
+                # He says he has already done this step, or he owns the goal
+                # outright: nothing is being held back for either.
+                continue
+            # A line whose need is already met is not work and is still a claim:
+            # the hundred Pulsing Brandspark this project needs are his, and they
+            # are this project's until he says otherwise.
             already = reservations.committed_to(line.item_id, project.name)
             # Only what is left after the projects above it, and the pins, have
             # taken theirs.  A line's "have" is account-wide on purpose, so

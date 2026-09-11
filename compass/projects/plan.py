@@ -47,6 +47,9 @@ READY, WAITING, BLOCKED, DONE = "READY", "WAITING", "BLOCKED", "DONE"
 #: so its own line is always one of the making kinds; buying belongs to the
 #: sub-steps, where it is often the sensible way to get an ingredient.
 BUY, CRAFT, EARN, FORGE, COLLECT = "buy", "craft", "earn", "forge", "collect"
+#: An input he already holds enough of.  Not work, and not a purchase either:
+#: the units are simply his, and this project has them.
+HAVE = "have"
 
 #: Steps whose inputs are themselves steps.  A vendor's price is walked as well
 #: as a recipe's: 250 Orrian Pearls is a thing he has to get.
@@ -61,6 +64,7 @@ BUYING_IT_OUTRIGHT: frozenset[str] = frozenset({"tp_buy"})
 
 #: The cost model's own kinds, mapped onto the kinds the screen shows.
 KIND_OF: Mapping[str, str] = {
+    "owned": HAVE,
     "tp_buy": BUY, "vendor_buy": BUY, "currency": BUY, "redeem": BUY, "gem": BUY,
     "craft": CRAFT,
     "forge": FORGE,
@@ -516,9 +520,18 @@ def _guide_for(blocked: str) -> str:
 
 
 def _act_on(step: Step) -> bool:
-    """Whether this node is a thing he does, rather than a thing he is told."""
-    if step.kind in ("content", "recovered", "owned"):
+    """Whether this node belongs on the plan.
+
+    Mostly that means "a thing he does".  One thing that is not work still
+    belongs: an input he already holds enough of.  A hundred of his hundred and
+    seventy-five Pulsing Brandspark are spoken for by this project the moment he
+    commits to it, and a plan that leaves them out moves safe-to-sell on the Item
+    screen for a reason nothing on the screen says.
+    """
+    if step.kind in ("content", "recovered"):
         return False
+    if step.kind == "owned":
+        return step.item_id is not None and step.quantity > 0
     if step.kind == "currency" and step.name == "Coin":
         # Gold is not a step.  It is the "to get the rest" column, and a line
         # saying "buy 107,672 Coin" is the plan talking to itself.
@@ -1392,6 +1405,8 @@ class PlanBuilder:
                     pinned=pinned,
                     other_ways=step.item_id is not None, source=step.kind)
         line.how, line.waypoints = _where_and_who(step)
+        if step.kind == "owned":
+            line.how = _join("you already hold them, reserved to this project", line.how)
 
         if reserved and available < step.quantity:
             # Name the project that has them and let him take them back in one
