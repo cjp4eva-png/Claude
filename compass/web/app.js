@@ -3,7 +3,7 @@
   "use strict";
   var $ = function (id) { return document.getElementById(id); };
   var state = { id: null, data: null, tab: "market", qty: null, historySpan: "30d", historyFrom: "", historyTo: "",
-                tradesSpan: "all", tradesFrom: "", tradesTo: "", filter: "all", loadedAt: null };
+                tradesSpan: "all", tradesFrom: "", tradesTo: "", filter: "all", loadedAt: null, getQty: null };
 
   // ---------------------------------------------------------------- money --
   function money(c, opts) {
@@ -62,6 +62,32 @@
     mount.innerHTML = ""; mount.appendChild(wrap);
   }
   function spanQuery(r) { return r.span ? "span=" + r.span : "from=" + encodeURIComponent(r.from) + "&to=" + encodeURIComponent(r.to); }
+
+  // --------------------------------------------- the shared copy control --
+  // Used by the chat code and by every waypoint code.  The clipboard can refuse
+  // (an unfocused window does), so there is a fallback and the button always says
+  // what happened rather than going quiet.
+  function copyText(button, text) {
+    var was = button.dataset.was || button.textContent;
+    button.dataset.was = was;
+    function done(ok) {
+      button.textContent = ok ? "copied" : "press Ctrl+C";
+      setTimeout(function () { button.textContent = was; }, ok ? 1200 : 2500);
+    }
+    function fallback() {
+      var box = document.createElement("textarea");
+      box.value = text; box.setAttribute("readonly", "");
+      box.style.position = "fixed"; box.style.top = "-1000px";
+      document.body.appendChild(box); box.select();
+      var ok = false;
+      try { ok = document.execCommand("copy"); } catch (err) { ok = false; }
+      document.body.removeChild(box);
+      done(ok);
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () { done(true); }, fallback);
+    } else { fallback(); }
+  }
 
   // --------------------------------------------------- the shared fold --
   // No list scrolls inside a panel: rows past the cap collapse into one line
@@ -125,7 +151,8 @@
   // --------------------------------------------------------------- open --
   function open(id, push) {
     results.hidden = true; searchBox.value = "";
-    state.id = id; state.qty = null;
+    state.id = id; state.qty = null; state.getQty = null;
+    working("Working out the routes. This walks every way the game offers, so it can take a few seconds.");
     if (push !== false) history.pushState({ id: id }, "", "/item/" + id);
     loadItem();
   }
@@ -139,6 +166,7 @@
       if (j.error) { showLoading("could not open item " + state.id + ": " + j.error); return; }
       state.data = j; render(j);
       loadHistory(); loadTrades();
+      if (state.tab === "getmore") loadGetMore();
     });
   }
   function showLoading(text) { $("loading").hidden = false; $("stage").textContent = text || ""; $("item").hidden = true; $("welcome").hidden = true; }
@@ -275,8 +303,8 @@
     api("/api/item/" + state.id + "/walk?qty=" + state.qty).then(function (w) { renderWalk(w); bookRows($("buys"), state.data.book.buys); bookRows($("sells"), state.data.book.sells); });
   });
   $("copy").addEventListener("click", function () {
-    var code = $("chat").textContent; if (!code || code === "no chat code") return;
-    navigator.clipboard.writeText(code).then(function () { $("copy").textContent = "copied"; setTimeout(function () { $("copy").textContent = "copy"; }, 1500); });
+    var code = $("chat").textContent;
+    if (code && code !== "no chat code") copyText($("copy"), code);
   });
 
   // ------------------------------------------------------------ history --
@@ -419,6 +447,102 @@
       .then(function (j) { if (j.error) { $("record-err").textContent = j.error; return; } dialog.close(); loadItem(); });
   });
 
+  // ------------------------------------------------------------ get more --
+  // The cost engine walks every road the game offers, so the server works it out
+  // on its own thread; this asks again until it lands.
+  var ROUTES_CAP = 5;
+  function stepTree(nodes) {
+    return "<ul>" + nodes.map(function (nd) {
+      var amount = nd.total === null || nd.total === undefined ? '<span class="muted">cost not known</span>' : money(nd.total);
+      var have = nd.have ? ' <span class="muted">(have ' + nd.have.toLocaleString() + ")</span>" : "";
+      var detail = [];
+      if (nd.note) detail.push(nd.note);
+      if (nd.crafter) detail.push("who can do it: " + nd.crafter);
+      if (nd.where) detail.push("where: " + nd.where);
+      if (nd.opportunity) detail.push("uses up things of yours worth about " + moneyText(nd.opportunity));
+      if (nd.recovered) detail.push("gets back about " + moneyText(nd.recovered));
+      var wp = nd.waypoint ? ' <button type="button" class="wp" data-wp="' + nd.waypoint.replace(/"/g, "&quot;") + '">copy ' + nd.waypoint + "</button>" : "";
+      var legs = nd.children && nd.children.length ? stepTree(nd.children) : "";
+      return "<li><div class='leg'><span class='kind'>" + nd.label + "</span><span>" + nd.quantity.toLocaleString() + " \u00d7 " + nd.name + have +
+        "</span><span class='amount'>" + amount + "</span></div>" +
+        (detail.length ? "<div class='detail'>" + detail.join(" \u00b7 ") + wp + "</div>" : (wp ? "<div class='detail'>" + wp + "</div>" : "")) +
+        (nd.blocked ? "<div class='detail blocked'>blocked: " + nd.blocked + "</div>" : "") + legs + "</li>";
+    }).join("") + "</ul>";
+  }
+  // One listener for every waypoint code on the page, now and after any re-draw:
+  // folds and step trees replace their own rows, which would lose per-button ones.
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest && e.target.closest("button.wp");
+    if (b) copyText(b, b.dataset.wp);
+  });
+  function toggleSteps(button, holder, nodes) {
+    button.hidden = !nodes || !nodes.length;
+    holder.hidden = true; button.textContent = "show the steps";
+    button.onclick = function () {
+      if (holder.hidden) { holder.innerHTML = stepTree(nodes); holder.hidden = false; button.textContent = "hide the steps"; }
+      else { holder.hidden = true; button.textContent = "show the steps"; }
+    };
+  }
+  function working(text) {
+    $("g-working").hidden = false; $("g-answers").hidden = true; $("g-working").textContent = text;
+  }
+  function loadGetMore() {
+    if (!state.id) return;
+    api("/api/item/" + state.id + "/getmore" + (state.getQty === null ? "" : "?qty=" + state.getQty)).then(function (g) {
+      if (g.error === "loading") { setTimeout(loadGetMore, 1200); return; }
+      if (g.error) { working(g.error); return; }
+      if (g.working) {
+        if ($("g-answers").hidden) working($("g-working").textContent ||
+          "Working out the routes. This walks every way the game offers, so it can take a few seconds.");
+        setTimeout(loadGetMore, 1200); return;
+      }
+      renderGetMore(g);
+    });
+  }
+  function renderGetMore(g) {
+    $("g-working").hidden = true; $("g-answers").hidden = false;
+    state.getQty = g.quantity;
+    if (document.activeElement !== $("g-qty")) $("g-qty").value = g.quantity;
+    var c = g.cheapest;
+    $("g-cheap").innerHTML = (c.true_cost === null || c.true_cost === undefined) ? '<span class="muted">no known way</span>' :
+      (c.pays_for_itself ? '<span class="up">' + money(c.true_cost) + "</span>" : money(c.true_cost));
+    var sub = c.label + (c.describe ? " \u2014 " + c.describe : "");
+    if (c.gold !== null && c.gold !== undefined && c.gold !== c.true_cost) sub += " \u00b7 " + moneyText(c.gold) + " in gold";
+    if (c.opportunity) sub += ", " + moneyText(c.opportunity) + " of yours used up";
+    if (c.recovered) sub += ", " + moneyText(c.recovered) + " back";
+    if (c.craft_minutes) sub += " \u00b7 about " + c.craft_minutes + " minutes of crafting";
+    if (c.gated_days) sub += " \u00b7 daily limits make it at least " + c.gated_days + " day(s), set by " + c.gated_by;
+    sub += " \u00b7 " + c.source;
+    if (c.blocked) sub += " \u00b7 blocked: " + c.blocked;
+    $("g-cheap-sub").textContent = sub;
+    toggleSteps($("g-cheap-steps"), $("g-cheap-tree"), c.steps);
+    var f = g.fastest;
+    if (f.same) {
+      $("g-fast").innerHTML = '<span class="muted">same route</span>';
+      $("g-fast-sub").textContent = "nothing known beats the cheapest on time";
+      $("g-fast-steps").hidden = true; $("g-fast-tree").hidden = true;
+    } else {
+      var extra = !f.extra ? "no extra cost" : (f.extra > 0 ? moneyText(f.extra) + " more" : moneyText(-f.extra) + " less");
+      $("g-fast").innerHTML = f.label + ' <span class="muted">\u00b7</span> ' + f.time;
+      $("g-fast-sub").textContent = extra + (f.describe ? " \u2014 " + f.describe : "");
+      toggleSteps($("g-fast-steps"), $("g-fast-tree"), f.steps);
+    }
+    $("g-others-head").textContent = "Other ways, for " + g.quantity.toLocaleString();
+    var rows = g.others.map(function (r) {
+      var cost = (r.true_cost === null || r.true_cost === undefined) ? '<span class="muted">cost not known</span>' : money(r.true_cost);
+      var wp = r.waypoint ? ' <button type="button" class="wp" data-wp="' + r.waypoint.replace(/"/g, "&quot;") + '">copy ' + r.waypoint + "</button>" : "";
+      return "<tr" + (r.blocked || r.losing ? " class='stopped'" : "") + "><td class='what'>" + r.label + "</td><td><div class='describe'>" +
+        (r.describe || r.name) + wp + "</div><div class='rnote'>" + r.note + "</div></td><td class='n'>" + cost + "</td></tr>";
+    });
+    if (!rows.length) { $("g-others").innerHTML = "<tr><td class='empty'>no other way is known</td></tr>"; return; }
+    fold($("g-others"), rows, ROUTES_CAP, function (n) { return n.toLocaleString() + " more ways"; }, 3);
+  }
+  $("g-qty").addEventListener("change", function () {
+    state.getQty = Math.max(1, parseInt($("g-qty").value || "1", 10));
+    working("Working out the routes for " + state.getQty.toLocaleString() + ". This walks every way the game offers, so it can take a few seconds.");
+    loadGetMore();
+  });
+
   // --------------------------------------------------------------- tabs --
   $("tabbar").addEventListener("click", function (e) {
     var b = e.target.closest("button"); if (!b) return;
@@ -426,6 +550,7 @@
     state.tab = b.dataset.tab;
     document.querySelectorAll(".tab").forEach(function (s) { s.hidden = s.dataset.tab !== state.tab; });
     if (state.tab === "market" && state.data) loadHistory();
+    if (state.tab === "getmore" && state.data) loadGetMore();
   });
 
   // --------------------------------------------- start, and keep updating --

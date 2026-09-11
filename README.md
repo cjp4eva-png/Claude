@@ -1223,6 +1223,23 @@ and what is committed: reserved by projects (none until Projects exists),
 **held back by you** (a number you set on the item, with a note), and
 **safe to sell**, which is where the Market tab's quantity box starts.
 
+**Get more** (the fourth tab) is the `cost` command on the screen. It asks
+how to obtain a quantity *more*, so what you already hold is not counted
+against the need - though materials you own that a route would eat still
+count, because the route really does use them up. **Cheapest** shows the
+true cost (gold, plus what would be used up, less what comes back) with the
+route in one line; **Fastest** shows a quicker route with its time and what
+it costs extra, or says *same route*. *Show the steps* opens the whole tree
+in place, each leg carrying its waypoint code to copy and the character who
+can do it. **Other ways** lists every other route the engine knows, best
+first: blocked ones (a festival vendor out of season) and ones that cost
+more than the item yields today stay on the list with their reason, never
+hidden. Five are shown and the rest fold behind a *show*.
+
+Walking every road can take half a minute on a heavily-sourced item, so the
+window works it out in the background and the tab says so; the answer is
+kept until new prices arrive, and is then quietly worked out again.
+
 ## gw2.app: the slow background copy
 
 gw2.app holds data the reference store lacks: daily prices back to 2014,

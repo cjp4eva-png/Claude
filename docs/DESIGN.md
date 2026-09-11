@@ -488,6 +488,28 @@ what matters and collapses the rest into one line with a show control
 (buy orders, sell listings, trades, characters). Tabs not yet designed
 show only their agreed placeholder text.
 
+**Get more** (`getmore_payload`, `/api/item/<id>/getmore`): the cost
+engine's answer, called with `count_owned=False` so the finished units held
+are not set against the need - the tab's question is how to get *more* -
+while every other holding still counts as opportunity cost. The quantity
+box starts at 1 when none is held, otherwise at safe-to-sell. Rows carry the
+true cost (`total + opportunity - recovered`), the confidence with its
+source pulled from the step note (`estimated, from 52,207 recorded
+salvages`), the blocked reason, or - when the cost exceeds what `value()`
+says the item yields - *a road exists but costs more than it yields today*;
+blocked and losing routes are ranked last but never dropped. Steps come
+from `Step.to_dict()` with the waypoint code lifted out of `where`.
+
+**Worked out off the request thread.** A walk takes ~30 s for an item with
+many salvage and container sources, so `AppState.getmore` starts one worker
+and answers `{"working": true}` until it lands; answers are cached per
+(item, quantity, data version) and dropped when the data reloads. One
+`_engine_lock` serialises walks: the engine keeps a running ledger on the
+graph and two at once would tread on each other. The read-only
+mysticcrafting database is opened `check_same_thread=False` for the same
+reason (Python's sqlite3 is built serialized, and nothing can write through
+a `mode=ro` handle).
+
 **My position** (`position_payload`): cost of what you hold from the FIFO
 walk (tracked of held, unpriced units named, average, total paid,
 `price_for_net(average)` as the break-even listing, recorded-since); where

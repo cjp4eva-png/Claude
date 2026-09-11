@@ -51,7 +51,7 @@
       <button type="button" data-tab="market" class="on">Market</button>
       <button type="button" data-tab="trades">My trades</button>
       <button type="button" data-tab="position">My position</button>
-      <button type="button" data-tab="getmore">Get more, used in</button>
+      <button type="button" data-tab="getmore">Get more</button>
     </div>
 
     <section class="tab" data-tab="market">
@@ -129,7 +129,25 @@
       </div>
     </section>
     <section class="tab" data-tab="getmore" hidden>
-      <div class="panel"><div class="placeholder">Cheapest way to get more, with the alternatives beneath. Everything this item is used in.</div></div>
+      <div class="panel">
+        <div class="panel-head"><h2>Cheapest way to get more</h2>
+          <div class="qty"><span>how many</span><input id="g-qty" type="number" min="1" step="1"></div></div>
+        <div id="g-working" class="placeholder">Working out the routes. This walks every way the game offers, so it can take a few seconds.</div>
+        <div id="g-answers" hidden>
+          <div class="answers">
+            <div class="answer"><h3>Cheapest</h3><div class="val" id="g-cheap"></div><div class="sub" id="g-cheap-sub"></div>
+              <button type="button" class="steps-toggle" id="g-cheap-steps">show the steps</button><div class="steps" id="g-cheap-tree" hidden></div></div>
+            <div class="answer"><h3>Fastest</h3><div class="val" id="g-fast"></div><div class="sub" id="g-fast-sub"></div>
+              <button type="button" class="steps-toggle" id="g-fast-steps" hidden>show the steps</button><div class="steps" id="g-fast-tree" hidden></div></div>
+          </div>
+          <div class="footnote">Every step that happens somewhere carries a waypoint code to copy. Who on your account can do a step is named on the step.</div>
+        </div>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><h2 id="g-others-head">Other ways</h2>
+          <div class="subline">best first, true cost includes what you would use up</div></div>
+        <table class="routes"><tbody id="g-others"></tbody></table>
+      </div>
     </section>
   </section>
 

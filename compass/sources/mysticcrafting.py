@@ -23,9 +23,15 @@ EXPECTED_TABLES: tuple[str, ...] = (
 
 
 def open_readonly(path: Path) -> sqlite3.Connection:
-    """Open without ever writing - not even a journal file next to it."""
+    """Open without ever writing - not even a journal file next to it.
+
+    Shared across threads on purpose: the window loads this on one thread and
+    walks routes on another.  Nothing can write through a ``mode=ro`` handle,
+    and Python's sqlite3 is built serialized (``threadsafety == 3``), so it
+    serialises the reads itself.
+    """
     uri = path.resolve().as_uri() + "?mode=ro"
-    return sqlite3.connect(uri, uri=True)
+    return sqlite3.connect(uri, uri=True, check_same_thread=False)
 
 
 class MysticCraftingSource(LocalFileSource):

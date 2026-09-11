@@ -1136,11 +1136,19 @@ class Graph:
 
     # ---------------------------------------------------------------- cost --
 
-    def cost(self, item: Item, quantity: int) -> CostResult:
-        """Cheapest known way to obtain ``quantity`` units, what you own set against it first."""
+    def cost(self, item: Item, quantity: int, *, count_owned: bool = True) -> CostResult:
+        """Cheapest known way to obtain ``quantity`` units, what you own set against it first.
+
+        ``count_owned=False`` answers "how do I get this many *more*": the finished
+        units already held are not set against the need, so the route is priced as if
+        the shelf were empty.  Everything else you own still counts, because a route
+        that eats your materials really does use them up.
+        """
         quantity = max(1, int(quantity))
         self._preload_books(item, quantity)
         self._ledger = _Ledger(self.account)
+        if not count_owned:
+            self._ledger.items.pop(item.id, None)
         result = self._cost(item, quantity, depth=0, stack=frozenset())
         result.gated_days, result.gated_by = self._gated_days()
         economic = result.economic

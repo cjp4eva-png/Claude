@@ -17,6 +17,7 @@ Routes (JSON unless said otherwise):
     GET  /api/item/<id>/history?span=30d|1h..|all&from=&to=
     GET  /api/item/<id>/walk?qty=
     GET  /api/item/<id>/trades?span=&from=&to=
+    GET  /api/item/<id>/getmore?qty=   the routes to obtain more (worked out in the background)
     POST /api/ledger             one hand-recorded trade (append-only)
     POST /api/holdback           units of an item the owner holds back from selling
 """
@@ -29,6 +30,7 @@ import json
 import mimetypes
 import threading
 import time
+import re
 import urllib.parse
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -41,7 +43,7 @@ from gw2api.settings import Settings
 from .graph.book import competitive_sell, cumulative, price_for_net, sell_now
 from .graph.factory import build_graph, state_path
 from .graph.loaders import SnapshotIndex, _latest_complete
-from .graph.model import Book, Item
+from .graph.model import Book, Item, Step
 from .graph.valuation import Graph, net_after_fees
 from .manifest import parse_time
 from .position import CostBasis, Sale, fifo
@@ -56,6 +58,17 @@ SPANS: dict[str, _dt.timedelta | None] = {
     "7d": _dt.timedelta(days=7), "30d": _dt.timedelta(days=30), "1y": _dt.timedelta(days=365), "all": None,
 }
 REFRESH_SECONDS = 30.0
+
+#: The route kinds, in the game's own words.
+ROUTE_LABELS = {"tp_buy": "Buy", "craft": "Craft", "forge": "Mystic Forge", "vendor_buy": "Vendor",
+                "open": "Open", "salvage": "Salvage", "currency": "Redeem", "owned": "Already have it",
+                "recovered": "Comes back", "unknown": "No known way"}
+CONFIDENCE_SOURCE = {"confirmed": "confirmed, from ArenaNet's own data",
+                     "curated": "curated, from the wiki vendor and forge database",
+                     "estimated": "estimated, from community research",
+                     "unknown": "not enough is known about this route"}
+WAYPOINT = re.compile(r"\[&[A-Za-z0-9+/=]+\]")
+SAMPLES = re.compile(r"([\d,]+) recorded (salvages|openings|forges|attempts)")
 
 
 def _utc(stamp: _dt.datetime | None) -> str | None:
@@ -83,6 +96,10 @@ class AppState:
         self._marks: dict[str, str] | None = None
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
+        self._jobs: dict[tuple[int, int, str], dict[str, Any]] = {}
+        self._jobs_running: set[tuple[int, int, str]] = set()
+        self._jobs_lock = threading.Lock()
+        self._engine_lock = threading.Lock()
 
     # -- what changed -------------------------------------------------------
 
@@ -112,6 +129,46 @@ class AppState:
             data[str(int(item_id))] = {"units": int(units), "note": note, "set_at": _dt.datetime.now(tz=_dt.timezone.utc).isoformat()}
         write_json_atomically(self.holdbacks_path, data)
         return data.get(str(int(item_id)), {"units": 0, "note": ""})
+
+    # -- working out a route, off the request thread --------------------------
+
+    def getmore(self, item_id: int, quantity: int) -> dict[str, Any]:
+        """The Get more tab.  The cost engine walks a deep tree and can take
+        several seconds, so the answer is worked out on one worker thread and the
+        page is told "working" until it lands.  One at a time: the walk keeps its
+        own running ledger on the graph and two at once would tread on each other."""
+        key = (int(item_id), int(quantity), self.loaded_at.isoformat() if self.loaded_at else "")
+        with self._jobs_lock:
+            done = self._jobs.get(key)
+            if done is not None:
+                return done
+            if key in self._jobs_running:
+                return {"working": True, "quantity": int(quantity)}
+            self._jobs_running.add(key)
+        threading.Thread(target=self._run_getmore, args=(key,), name="compass-getmore", daemon=True).start()
+        return {"working": True, "quantity": int(quantity)}
+
+    def _run_getmore(self, key: tuple[int, int, str]) -> None:
+        item_id, quantity, _ = key
+        started = time.monotonic()
+        try:
+            graph, _ = self.snapshot()
+            item = graph.reference.items.get(item_id)
+            if item is None:
+                payload: dict[str, Any] = {"error": f"no item with id {item_id}"}
+            else:
+                with self._engine_lock:
+                    payload = getmore_payload(graph, item, quantity)
+                payload["seconds"] = round(time.monotonic() - started, 1)
+                self.log.info("get more worked out item=%s qty=%s seconds=%.1f", item.name, quantity, time.monotonic() - started)
+        except Exception as exc:  # noqa: BLE001 - the tab shows the message rather than spinning for ever
+            self.log.warning("get more failed item=%s qty=%s error=%s", item_id, quantity, exc, exc_info=True)
+            payload = {"error": str(exc)}
+        with self._jobs_lock:
+            self._jobs[key] = payload
+            self._jobs_running.discard(key)
+            for stale in [k for k in self._jobs if k[2] != key[2]]:
+                self._jobs.pop(stale, None)      # a data reload makes every earlier answer stale
 
     def _load_materials(self) -> set[int]:
         path = Path(self.settings.reference.directory) / "api-materials" / "materials.jsonl"
@@ -353,6 +410,111 @@ def trades_summary(transactions: list[Transaction], basis: CostBasis, *, since: 
         "holding": {"units": held, "cost": cost_held if basis.priced else None, "priced_units": basis.priced,
                     "worth": worth_now, "up_or_down": (worth_now - cost_held) if (worth_now is not None and basis.priced) else None},
     }
+
+
+def _waypoint(text: str | None) -> str | None:
+    """The chat code in a place description, which the page offers to copy."""
+    found = WAYPOINT.search(text or "")
+    return found.group(0) if found else None
+
+
+def _true_cost(step: Step) -> int | None:
+    """Gold plus what the route uses up, less what comes back - the cost engine's own sum."""
+    if step.total is None:
+        return None
+    return step.total + (step.opportunity or 0) - (step.recovered or 0)
+
+
+def _route_source(step: Step) -> str:
+    """The confidence and where it comes from, e.g. 'estimated, from 251,308 recorded salvages'."""
+    found = SAMPLES.search(step.note or "")
+    if found:
+        return f"{step.confidence}, from {found.group(1)} recorded {found.group(2)}"
+    return CONFIDENCE_SOURCE.get(step.confidence, step.confidence)
+
+
+def _step_node(step: Step) -> dict[str, Any]:
+    """One leg of the route as the page draws it, its own legs beneath it."""
+    node = step.to_dict()
+    node["label"] = ROUTE_LABELS.get(step.kind, step.kind)
+    node["waypoint"] = _waypoint(step.where)
+    node["children"] = [_step_node(child) for child in step.children]
+    return node
+
+
+def _route_row(step: Step, *, yields: int | None) -> dict[str, Any]:
+    """One row of 'Other ways': what it is, where, what it truly costs, and the note
+    that says how well it is known, why it is blocked, or that it loses money."""
+    cost = _true_cost(step)
+    losing = cost is not None and yields is not None and cost > yields
+    if step.blocked:
+        note = step.blocked
+    elif step.total is None:
+        note = CONFIDENCE_SOURCE["unknown"]
+    elif losing:
+        note = "a road exists but costs more than it yields today"
+    else:
+        note = _route_source(step)
+    return {"kind": step.kind, "label": ROUTE_LABELS.get(step.kind, step.kind), "name": step.name,
+            "describe": step.note or "", "where": step.where, "waypoint": _waypoint(step.where),
+            "gold": step.total, "true_cost": cost, "confidence": step.confidence,
+            "blocked": step.blocked, "losing": bool(losing and not step.blocked), "note": note,
+            "quantity": step.quantity, "steps": [_step_node(step)]}
+
+
+def _rank_route(row: dict[str, Any]) -> tuple[int, int]:
+    known = row["true_cost"] is not None and row["confidence"] != "unknown"
+    return (0 if known and not row["blocked"] else 1 if known else 2, row["true_cost"] if row["true_cost"] is not None else 1 << 62)
+
+
+def getmore_payload(graph: Graph, item: Item, quantity: int) -> dict[str, Any]:
+    """The Get more tab: the cost engine's answer for obtaining ``quantity`` more.
+
+    The units already held are deliberately not set against the need - the question
+    the tab asks is how to get *more* - but everything else owned still counts,
+    because a route that eats your materials really does use them up.
+    """
+    quantity = max(1, int(quantity))
+    result = graph.cost(item, quantity, count_owned=False)
+    value = graph.value(item, quantity)
+    yields = value.total
+    best = result.steps[0] if result.steps else None
+    cheapest = {
+        "kind": result.method, "label": ROUTE_LABELS.get(result.method, result.method),
+        "gold": result.total, "true_cost": result.economic, "per_unit": result.per_unit,
+        "opportunity": result.opportunity, "recovered": result.recovered,
+        "confidence": result.confidence, "blocked": result.blocked, "pays_for_itself": result.pays_for_itself,
+        "describe": (best.note if best else "") or "",
+        "where": best.where if best else None, "waypoint": _waypoint(best.where if best else None),
+        "source": _route_source(best) if best else "",
+        "craft_minutes": round(result.craft_time_ms / 60000, 1) if result.craft_time_ms else 0,
+        "gated_days": result.gated_days, "gated_by": result.gated_by,
+        "steps": [_step_node(step) for step in result.steps],
+    }
+    if result.fastest is None:
+        fastest: dict[str, Any] = {"same": True}
+    else:
+        fastest = {"same": False, "kind": result.fastest.step.kind,
+                   "label": ROUTE_LABELS.get(result.fastest.step.kind, result.fastest.step.kind),
+                   "time": result.fastest.describe_time, "extra": result.fastest.extra,
+                   "describe": result.fastest.step.note or "",
+                   "where": result.fastest.step.where, "waypoint": _waypoint(result.fastest.step.where),
+                   "steps": [_step_node(result.fastest.step)]}
+    others = sorted((_route_row(step, yields=yields) for step in result.alternatives), key=_rank_route)
+    return {"quantity": quantity, "held": graph.account.owned(item.id) if graph.account is not None else None,
+            "yields": yields, "cheapest": cheapest, "fastest": fastest, "others": others,
+            "notes": list(result.notes)}
+
+
+def item_payload_quantity(graph: Graph, state: "AppState", item: Item) -> int:
+    """Where the Get more quantity box starts: one when none is held, otherwise
+    what is safe to sell (the holding less what projects and the owner hold back)."""
+    account = graph.account
+    held = account.owned(item.id) if account is not None else None
+    if not held:
+        return 1
+    held_back = int((state.holdbacks().get(str(item.id)) or {}).get("units") or 0)
+    return max(1, held - held_back)
 
 
 def _since(stamp: str | None) -> str:
@@ -648,6 +810,10 @@ class CompassHandler(BaseHTTPRequestHandler):
                     since, until = span_bounds(query, now)
                     self._json(history_payload(state.series, Path(state.settings.reference.directory), item.id,
                                                since=since, until=until, now=now))
+                elif sub == "getmore":
+                    raw = (query.get("qty") or [""])[0]
+                    default = item_payload_quantity(graph, state, item)
+                    self._json(state.getmore(item.id, int(raw) if raw else default))
                 elif sub == "trades":
                     since, until = span_bounds({**query, "span": query.get("span") or ["all"]}, now)
                     self._json(trades_payload(graph, ledger, item, since=since, until=until))
@@ -705,5 +871,5 @@ def make_server(settings: Settings, state: AppState, *, port: int | None = None)
     return server
 
 
-__all__ = ["AppState", "NotReady", "make_server", "item_payload", "position_payload", "history_payload", "trades_payload", "walk", "search",
+__all__ = ["AppState", "NotReady", "make_server", "item_payload", "position_payload", "getmore_payload", "history_payload", "trades_payload", "walk", "search",
            "span_bounds", "SPANS", "WEB_DIR"]
