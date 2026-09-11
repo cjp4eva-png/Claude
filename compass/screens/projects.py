@@ -40,6 +40,8 @@ class ProjectsView:
     folded: list[dict[str, Any]] = field(default_factory=list)
     open_project: str = ""
     header: dict[str, Any] = field(default_factory=dict)
+    #: Making it against buying it, one line above the boxes.
+    comparison: dict[str, Any] = field(default_factory=dict)
     summary: list[dict[str, Any]] = field(default_factory=list)
     columns: list[dict[str, Any]] = field(default_factory=list)
     lines: list[dict[str, Any]] = field(default_factory=list)
@@ -53,7 +55,8 @@ class ProjectsView:
     def to_dict(self) -> dict[str, Any]:
         return {
             "tabs": self.tabs, "folded": self.folded, "open": self.open_project,
-            "header": self.header, "summary": self.summary, "columns": self.columns,
+            "header": self.header, "comparison": self.comparison,
+            "summary": self.summary, "columns": self.columns,
             "lines": self.lines, "shown": self.shown, "total": self.total,
             "shared": self.shared, "notes": self.notes, "unconfirmed": self.unconfirmed,
             "empty": self.empty, "priorities": list(PRIORITIES),
@@ -165,6 +168,12 @@ def build(store: ProjectStore, plans: Mapping[str, Plan], reservations: Reservat
         "done": project.done, "done_at": project.done_at[:10] if project.done_at else "",
         "remove_asks": f"Remove {project.name}?",
     }
+    view.comparison = {"text": plan.comparison.text(),
+                       "making_gold": plan.comparison.making_gold,
+                       "making_days": plan.comparison.making_days,
+                       "buying_gold": plan.comparison.buying_gold,
+                       "only_buying": plan.comparison.only_buying,
+                       "only_making": plan.comparison.only_making}
     view.summary = _summary_boxes(plan)
     view.columns = [{"key": c.key, "label": c.label, "width": c.width, "numeric": c.numeric}
                     for c in COLUMNS]
@@ -204,6 +213,8 @@ def print_plan(plan: Plan, *, width: int = 118) -> str:
     lines.append(plan.title())
     lines.append("=" * min(width, len(plan.title())))
     lines.append(subtitle(plan))
+    lines.append("")
+    lines.append(f"  {plan.comparison.text()}")
     lines.append("")
     lines.append(f"  Progress        {summary.progress_text()}   ({UNDER_PROGRESS})")
     lines.append(f"  Left to spend   {summary.spend_text()}   ({UNDER_SPEND})")

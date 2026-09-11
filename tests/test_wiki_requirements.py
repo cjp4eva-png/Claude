@@ -283,3 +283,56 @@ class TheHeaderSaysWhatEachQueryAskedTests(unittest.TestCase):
         prints = {q.name: q.fingerprint() for q in ALL_QUERIES}
         self.assertEqual(len(ALL_QUERIES), len(set(prints.values())),
                          "two queries with the same fingerprint would credit each other's work")
+
+
+class TheContentHashSeesEverythingTests(unittest.TestCase):
+    """A fact is its key, its property, its value *and* what stands beside it.
+
+    The vendor, the price, the odds and whether the offer is still in the game
+    all live in the fact's ``extra``.  A hash that skipped them called a pull
+    that added availability to 75,514 vendor offers "unchanged" and discarded it.
+    """
+
+    def setUp(self) -> None:
+        from tests.compass_support import temp_root
+        self.root = temp_root()
+        self.source = WikiRequirementsSource()
+
+    def write(self, name: str, rows) -> "object":
+        import json
+        from pathlib import Path
+        path = self.root / name
+        header = {"_compass": {"kind": "wiki-requirements", "endpoint": "ask",
+                               "fetched_at": "2026-09-11T00:00:00+00:00", "source": "gw2_wiki",
+                               "confidence": "curated", "request_id": "r" * 32}}
+        with path.open("w", encoding="utf-8") as out:
+            out.write(json.dumps(header) + "\n")
+            for row in rows:
+                out.write(json.dumps(row) + "\n")
+        return path
+
+    def a_row(self, **extra):
+        return {"key": "Gift of Battle", "property": "Sells item", "value": "Gift of Battle",
+                "group": "acquisition", "source_page": "Battle Master#vendor1",
+                "pulled_at": "t", "extra": extra}
+
+    def test_adding_availability_changes_the_hash(self) -> None:
+        plain = self.write("a.jsonl", [self.a_row(**{"Has vendor": ["Battle Master"]})])
+        marked = self.write("b.jsonl", [self.a_row(**{"Has vendor": ["Battle Master"],
+                                                      "Has availability": ["Historical"]})])
+        self.assertNotEqual(self.source.content_hash(plain), self.source.content_hash(marked))
+
+    def test_a_changed_price_changes_the_hash(self) -> None:
+        cheap = self.write("c.jsonl", [self.a_row(**{"Has item cost": ["100 Badges"]})])
+        dear = self.write("d.jsonl", [self.a_row(**{"Has item cost": ["500 Badges"]})])
+        self.assertNotEqual(self.source.content_hash(cheap), self.source.content_hash(dear))
+
+    def test_the_same_facts_in_a_different_order_are_not_a_change(self) -> None:
+        one = self.write("e.jsonl", [self.a_row(**{"Has vendor": ["A", "B"]})])
+        two = self.write("f.jsonl", [self.a_row(**{"Has vendor": ["B", "A"]})])
+        self.assertEqual(self.source.content_hash(one), self.source.content_hash(two))
+
+    def test_when_it_was_fetched_is_not_content(self) -> None:
+        now = self.write("g.jsonl", [{**self.a_row(), "pulled_at": "2026-01-01"}])
+        later = self.write("h.jsonl", [{**self.a_row(), "pulled_at": "2026-09-11"}])
+        self.assertEqual(self.source.content_hash(now), self.source.content_hash(later))

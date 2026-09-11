@@ -18,9 +18,9 @@ import json
 import re
 import sys
 import threading
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Sequence
+from typing import Any, Sequence
 
 from gw2api.cli import BAD, INFO, OK, report_failure
 from gw2api.client import GW2Client
@@ -58,6 +58,7 @@ from .projects import (Earned, EarnedTable, Index as ProjectIndex, Project, Proj
 from .sources.gw2efficiency_legendaries import load_legendaries
 from .screens import item as item_screen
 from .screens.projects import print_plan
+from .sources.wiki_acquisition import load_acquisition_text
 from .server import AppState, make_server
 from .window import run_window
 from .series import SeriesStore
@@ -1184,20 +1185,58 @@ def parse_money(text: str) -> int:
 
 
 def _project_world(args: argparse.Namespace):
-    """The settings, the graph, the saved projects and the earned table."""
+    """Everything a plan is built from, loaded once.
+
+    The cost model alone cannot see a collection, a story chapter or a mastery,
+    so the requirement facts, the achievements and the wiki's own acquisition
+    sentences are loaded here and handed to every plan.
+    """
     settings, graph = _graph(args)
     store = ProjectStore.load(settings.storage.state_directory)
     earned = EarnedTable.load(settings.storage.state_directory)
-    return settings, graph, store, earned
+    data = RequirementData.load(settings.reference.directory)
+    achievements = {int(r["id"]): r for r in _achievement_rows(settings) if r.get("id") is not None}
+    index = ProjectIndex(graph, minis=load_minis(settings.reference.directory),
+                         requirements=data,
+                         wardrobe=load_wardrobe_sources(settings.reference.directory),
+                         gw2app=load_gw2app_sources(settings.reference.directory),
+                         earned=earned,
+                         wiki_ids=load_wiki_item_ids(data))
+    text = load_acquisition_text(settings.reference.directory)
+    path = Path(settings.reference.directory) / "api-masteries" / "masteries.jsonl"
+    masteries = ({int(r["id"]): r for r in read_reference_rows(path) if r.get("id") is not None}
+                 if path.is_file() else {})
+    return ProjectWorld(settings, graph, store, earned, data, achievements, index, text, masteries)
+
+
+@dataclass
+class ProjectWorld:
+    """What every project command needs, gathered once."""
+
+    settings: Settings
+    graph: Graph
+    store: ProjectStore
+    earned: EarnedTable
+    data: RequirementData
+    achievements: dict
+    index: Any
+    acquisition_text: dict
+    masteries: dict
+
+    def plans(self):
+        return plan_all(self.store, graph=self.graph, earned=self.earned, data=self.data,
+                        achievements=self.achievements, index=self.index,
+                        acquisition_text=self.acquisition_text, masteries=self.masteries)
 
 
 def cmd_projects_list(args: argparse.Namespace) -> int:
     """Every project, in the order they are served."""
-    settings, graph, store, earned = _project_world(args)
+    world = _project_world(args)
+    settings, graph, store, earned = world.settings, world.graph, world.store, world.earned
     if not len(store):
         print(f"{INFO} No projects yet.  Add one with: python -m compass projects add \"Aurora\"")
         return 0
-    plans, reservations = plan_all(store, graph=graph, earned=earned)
+    plans, reservations = world.plans()
     print(f"{len(store.active)} project(s), in the order they are served")
     print()
     for position, project in enumerate(store.active, start=1):
@@ -1223,14 +1262,21 @@ def cmd_projects_list(args: argparse.Namespace) -> int:
 
 def cmd_projects_add(args: argparse.Namespace) -> int:
     """Add a project.  Everything that matches is listed; nothing is guessed."""
-    settings, graph, store, earned = _project_world(args)
+    world = _project_world(args)
+    settings, graph, store = world.settings, world.graph, world.store
     # Collections and achievements are their own file, not part of the item
     # data, so the menu reads both and lists them together.
-    achievements = {int(r["id"]): r for r in _achievement_rows(settings) if r.get("id") is not None}
-    found = project_matches(args.goal, items=graph.reference.items, achievements=achievements)
+    found = project_matches(args.goal, items=graph.reference.items, achievements=world.achievements)
     if not found:
         print(f"{BAD} Nothing on your account's data matches \"{args.goal}\".")
         return 1
+    if args.id:
+        # Two things can share a name exactly - there is a legendary Bolt and a
+        # container called Bolt - so the id settles it.
+        found = [m for m in found if args.id in (m.get("item_id"), m.get("achievement_id"))]
+        if not found:
+            print(f"{BAD} Nothing matching \"{args.goal}\" has the id {args.id}.")
+            return 1
     exact = [m for m in found if m["exact"]]
     if len(found) > 1 and len(exact) != 1:
         print(f"{INFO} {len(found)} things match \"{args.goal}\".  Name one of these exactly:")
@@ -1250,7 +1296,8 @@ def cmd_projects_add(args: argparse.Namespace) -> int:
 
 
 def cmd_projects_remove(args: argparse.Namespace) -> int:
-    settings, graph, store, earned = _project_world(args)
+    world = _project_world(args)
+    settings, store = world.settings, world.store
     if not store.remove(args.name):
         print(f"{BAD} There is no project called \"{args.name}\".")
         return 1
@@ -1260,7 +1307,8 @@ def cmd_projects_remove(args: argparse.Namespace) -> int:
 
 
 def cmd_projects_priority(args: argparse.Namespace) -> int:
-    settings, graph, store, earned = _project_world(args)
+    world = _project_world(args)
+    settings, store = world.settings, world.store
     if not store.set_priority(args.name, args.priority):
         print(f"{BAD} There is no project called \"{args.name}\", or {args.priority} is not a priority.")
         return 1
@@ -1271,13 +1319,14 @@ def cmd_projects_priority(args: argparse.Namespace) -> int:
 
 def cmd_projects_plan(args: argparse.Namespace) -> int:
     """Print one project's plan as text: the same columns the screen shows."""
-    settings, graph, store, earned = _project_world(args)
+    world = _project_world(args)
+    store = world.store
     project = store.get(args.name)
     if project is None:
         names = ", ".join(p.name for p in store) or "none yet"
         print(f"{BAD} There is no project called \"{args.name}\".  You have: {names}")
         return 1
-    plans, _ = plan_all(store, graph=graph, earned=earned)
+    plans, _ = world.plans()
     plan = plans.get(project.name)
     if plan is None:
         print(f"{BAD} {project.name} could not be planned.")
@@ -1602,6 +1651,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = projects_sub.add_parser("add", help="add a project by naming a legendary, collection, skin or item")
     p.add_argument("goal", help="what you are working towards")
     p.add_argument("--qty", type=int, default=1, help="how many (default 1)")
+    p.add_argument("--id", type=int, help="the item or achievement id, when two things share a name")
     p.add_argument("--priority", choices=list(PRIORITIES), help="High, Medium or Low (default Medium)")
     p.set_defaults(func=cmd_projects_add)
     p = projects_sub.add_parser("remove", help="take a project off the list")

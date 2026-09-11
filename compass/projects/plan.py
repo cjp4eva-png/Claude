@@ -31,6 +31,7 @@ measured, the line says the pace is not measured yet rather than guessing.
 from __future__ import annotations
 
 import datetime as _dt
+import re
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Mapping, Sequence
 
@@ -42,20 +43,35 @@ from .model import Project
 #: The states, in the order the plan is read.
 READY, WAITING, BLOCKED, DONE = "READY", "WAITING", "BLOCKED", "DONE"
 
-#: The kinds of doing.  Four, and no others reach the screen.
-BUY, CRAFT, EARN, FORGE = "buy", "craft", "earn", "forge"
+#: The kinds of doing.  A project is a statement of intent to *make* the thing,
+#: so its own line is always one of the making kinds; buying belongs to the
+#: sub-steps, where it is often the sensible way to get an ingredient.
+BUY, CRAFT, EARN, FORGE, COLLECT = "buy", "craft", "earn", "forge", "collect"
 
 #: Steps whose inputs are themselves steps.  A vendor's price is walked as well
 #: as a recipe's: 250 Orrian Pearls is a thing he has to get.
 DESCEND_INTO: frozenset[str] = frozenset(
     {"craft", "forge", "open", "salvage", "redeem", "use", "vendor_buy"})
 
-#: The cost model's own kinds, mapped onto those four.
+#: What counts as simply buying the finished thing.  If this is what the cost
+#: model picks for the goal itself, the plan takes the making route instead and
+#: shows this as a comparison: if buying were the answer he would have opened
+#: the trading post, not started a project.
+BUYING_IT_OUTRIGHT: frozenset[str] = frozenset({"tp_buy"})
+
+#: The cost model's own kinds, mapped onto the kinds the screen shows.
 KIND_OF: Mapping[str, str] = {
     "tp_buy": BUY, "vendor_buy": BUY, "currency": BUY, "redeem": BUY, "gem": BUY,
     "craft": CRAFT,
     "forge": FORGE,
     "open": EARN, "salvage": EARN, "salvage_held": EARN, "use": EARN,
+}
+
+#: What the requirement walk calls a step, mapped the same way.  These are the
+#: things no cost model knows about: a collection, a story chapter, a mastery.
+WALK_KIND_OF: Mapping[str, str] = {
+    "achievement": COLLECT, "skin": COLLECT, "item": EARN,
+    "mastery": EARN, "story": EARN, "hero_point": EARN, "text": EARN,
 }
 
 #: How many lines the panel shows before "show all N".  Nothing scrolls inside
@@ -96,6 +112,17 @@ COLUMNS: tuple[Column, ...] = (
     Column("marked", "marked done by", "190px"),
 )
 
+#: Where to learn a discipline nobody on the account has.  Linked, never pulled:
+#: it is somebody else's guide and it is not data.
+CRAFTING_GUIDE = "https://gw2crafts.net"
+
+#: The disciplines, as the guide names them in its own addresses.
+GUIDE_PATH: Mapping[str, str] = {
+    "armorsmith": "armorsmith", "artificer": "artificer", "chef": "chef",
+    "huntsman": "huntsman", "jeweler": "jeweler", "leatherworker": "leatherworker",
+    "scribe": "scribe", "tailor": "tailor", "weaponsmith": "weaponsmith",
+}
+
 SEEN_BY_THE_API = "seen by the API"
 NOT_MEASURED = "pace not measured yet"
 CHECK_IN_GAME = "check in game"
@@ -111,6 +138,7 @@ class Line:
     need: int
     have: int
     item_id: int | None = None
+    achievement_id: int | None = None
     #: What the rest costs, in the currency it is paid in.  Never converted.
     get: str = "not priced"
     get_copper: int | None = None
@@ -141,6 +169,16 @@ class Line:
     source: str = ""
     #: The steps that have to be done before this one.
     needs: list[str] = field(default_factory=list)
+    #: This step's own wait plus the longest chain of waits beneath it.  A
+    #: sixteen-day farm behind a story chapter is sixteen days after it, not now.
+    chain_days: int = 0
+    #: What sets that chain, when something below this line does.
+    chain_from: str = ""
+    #: Set on the step to start today, when it is not the long one itself.
+    start_now_because: str = ""
+    #: Which other projects are holding units of this, so the line can name them
+    #: and offer the one-click unpin.
+    taken_by: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def short(self) -> int:
@@ -200,12 +238,49 @@ class Summary:
 
 
 @dataclass
+class Comparison:
+    """Making it against buying it, on one line above the summary.
+
+    A project is a statement of intent to make the thing, so the plan is the
+    making route.  He is still owed the other number: sometimes making it costs
+    more than buying it, and that is worth knowing before he starts.
+    """
+
+    making_gold: int | None = None
+    making_days: int = 0
+    making_unpriced: int = 0
+    buying_gold: int | None = None
+    #: True when nothing on record makes this thing, so buying is all there is.
+    only_buying: bool = False
+    #: True when the making route is the only one: it cannot be bought.
+    only_making: bool = False
+
+    def text(self) -> str:
+        if self.only_buying:
+            return ("Nothing on record makes this, so the plan is to buy it: "
+                    + (format_gold(self.buying_gold) if self.buying_gold is not None else "not priced"))
+        making = (format_gold(self.making_gold) if self.making_gold is not None else "not priced")
+        if self.making_unpriced:
+            making = f"about {making}"
+        when = f" and {self.making_days:,} day(s)" if self.making_days else ""
+        line = f"Making it: {making}{when}."
+        if self.only_making or self.buying_gold is None:
+            return line + "  It cannot be bought outright."
+        line += f"  Buying it outright: {format_gold(self.buying_gold)}, now."
+        if self.making_gold is not None and self.making_gold > self.buying_gold:
+            line += "  Making it costs more."
+        return line
+
+
+@dataclass
 class Plan:
     """One project's plan, ready for the screen or for printing."""
 
     project: Project
     lines: list[Line] = field(default_factory=list)
     summary: Summary = field(default_factory=Summary)
+    #: Making it against buying it, shown above the summary boxes.
+    comparison: Comparison = field(default_factory=Comparison)
     #: Anything the plan could not answer, said plainly rather than hidden.
     notes: list[str] = field(default_factory=list)
     #: Sources this plan leaned on that are not confirmed.
@@ -329,9 +404,39 @@ def _where_and_who(step: Step) -> str:
     return "; ".join(parts)
 
 
+#: A chat code, which is what a person copies to travel there.
+_WAYPOINT = re.compile(r"\[&[A-Za-z0-9+/=]+\]")
+
+
+def _waypoint(text: str) -> str:
+    """The chat code in a sentence, if it carries one."""
+    found = _WAYPOINT.search(text or "")
+    return found.group(0) if found else ""
+
+
+def _guide_for(blocked: str) -> str:
+    """The gw2crafts.net guide for a discipline the account does not have.
+
+    Only when *no* character has it: when one does, the plan names that
+    character instead, and it never suggests levelling a second one or swapping
+    an inactive discipline that another character already has active.
+    """
+    text = (blocked or "").lower()
+    if "no character has" not in text:
+        return ""
+    for discipline, path in GUIDE_PATH.items():
+        if discipline in text:
+            return f"levelling it: {CRAFTING_GUIDE}/{path}.html"
+    return f"levelling a discipline: {CRAFTING_GUIDE}"
+
+
 def _act_on(step: Step) -> bool:
     """Whether this node is a thing he does, rather than a thing he is told."""
     if step.kind in ("content", "recovered", "owned"):
+        return False
+    if step.kind == "currency" and step.name == "Coin":
+        # Gold is not a step.  It is the "to get the rest" column, and a line
+        # saying "buy 107,672 Coin" is the plan talking to itself.
         return False
     if step.kind == "currency" and step.shortfall <= 0:
         # Five spirit shards out of a wallet holding six thousand is not a step.
@@ -355,10 +460,34 @@ class PlanBuilder:
                  pinned: Mapping[str, int] | None = None,
                  said_done: Mapping[str, str] | None = None,
                  reserved: Mapping[int, int] | None = None,
+                 reserved_to: Mapping[int, list[tuple[str, int, bool]]] | None = None,
                  pace: Mapping[str, float] | None = None,
                  chosen: Mapping[str, Mapping[str, Any]] | None = None,
+                 data: Any = None, achievements: Mapping[int, Mapping[str, Any]] | None = None,
+                 index: Any = None, acquisition_text: Mapping[str, str] | None = None,
+                 masteries: Mapping[int, Mapping[str, Any]] | None = None,
                  max_lines: int = 400) -> None:
         self.graph = graph
+        #: The wiki's requirement facts, and the achievement data.  Without them
+        #: a collection, a story chapter or a mastery never reaches a line, and a
+        #: collection project has no plan at all.
+        self.data = data
+        self.achievements = dict(achievements or {})
+        #: The mastery tracks, by id, so a tier can be named by the number a
+        #: person sees in the game, its cost, and the region that pays for it.
+        self.masteries = dict(masteries or {})
+        self.index = index
+        #: The wiki's Acquisition section in words, for the things no structured
+        #: road explains.  Empty until that dataset is loaded.
+        self.acquisition_text = dict(acquisition_text or {})
+        #: Which collection rewards which item: that is how a plan knows that
+        #: Gift of Valor comes from finishing Aurora: Awakening.  The wiki does
+        #: not record it; the achievement data does.
+        self.rewarded_by: dict[int, list[Mapping[str, Any]]] = {}
+        for record in self.achievements.values():
+            for reward in record.get("rewards") or ():
+                if isinstance(reward, Mapping) and reward.get("type") == "Item" and reward.get("id") is not None:
+                    self.rewarded_by.setdefault(int(reward["id"]), []).append(record)
         self.earned = earned or EarnedTable()
         self.pinned = dict(pinned or {})
         self.said_done = dict(said_done or {})
@@ -368,6 +497,9 @@ class PlanBuilder:
         #: Units of an item already reserved to a project ahead of this one, and
         #: therefore not available here however many the account holds.
         self.reserved = dict(reserved or {})
+        #: Who is holding them, so the line can name the project and offer the
+        #: unpin rather than saying "a project above this one".
+        self.reserved_to: dict[int, list[tuple[str, int, bool]]] = dict(reserved_to or {})
         #: The owner's own measured rate, per day, by item name.  Empty until
         #: his play has actually been measured; never filled in with a guess.
         self.pace = dict(pace or {})
@@ -380,18 +512,34 @@ class PlanBuilder:
     def build(self, project: Project) -> Plan:
         plan = Plan(project=project)
         item = self._item(project)
-        if item is None:
+        seen: set[tuple[int | None, str]] = set()
+        result: CostResult | None = None
+        bought: Step | None = None
+
+        if item is not None:
+            result = self.graph.cost(item, max(1, project.quantity))
+            self.gates = self.graph.gates()
+            roots, bought = self._making_route(result)
+            self._walk(roots, plan, seen, depth=0)
+            if not plan.lines:
+                plan.lines.append(self._goal_line(item, project, result))
+        elif project.item_id is None and project.achievement_id is None:
             plan.notes.append(
                 f"{project.name} is not in the item data, so nothing can be planned from it yet")
+
+        # Everything the cost model knows nothing about: collections, story
+        # chapters, masteries, hero points.  A collection or achievement project
+        # has no cost tree at all, and this is its whole plan.
+        self._from_the_walk(project, item, plan, seen)
+        if not plan.lines:
+            plan.notes.append(
+                f"nothing on record says what {project.name} needs, so there is no plan to show yet")
             return plan
 
-        result = self.graph.cost(item, max(1, project.quantity))
-        self.gates = self.graph.gates()
-        seen: set[tuple[int | None, str]] = set()
-        self._walk(result.steps, plan, seen, depth=0)
-        if not plan.lines:
-            plan.lines.append(self._goal_line(item, project, result))
         self._pass_on_waiting(plan)
+        self._chain(plan)
+        # After the chain, so "making it" can say how long as well as how much.
+        plan.comparison = self._compare(plan, result, bought)
         self._order(plan)
         self._summarise(plan, result)
         return plan
@@ -413,6 +561,279 @@ class PlanBuilder:
                     get=format_gold(result.total) if result.total is not None else "not priced",
                     get_copper=result.total, how="the goal itself",
                     marked=SEEN_BY_THE_API, source="the goal itself")
+
+    # -- making it, rather than buying it -------------------------------------
+
+    def _making_route(self, result: CostResult) -> tuple[list[Step], Step | None]:
+        """The route that makes the goal, and the price of buying it instead.
+
+        The cost model answers "cheapest", and for a legendary that is often the
+        trading post: Bolt is 1,400 gold and one click.  That is the right answer
+        to a different question.  A project says he means to make the thing, so
+        the plan is the making route and the outright price is a comparison.
+        """
+        self.only_buying = False
+        steps = list(result.steps)
+        if not steps:
+            return steps, None
+        head = steps[0]
+        if head.kind not in BUYING_IT_OUTRIGHT:
+            bought = next((a for a in result.alternatives if a.kind in BUYING_IT_OUTRIGHT), None)
+            return steps, bought
+        making = [a for a in result.alternatives if a.kind not in BUYING_IT_OUTRIGHT]
+        if not making:
+            self.only_buying = True       # nothing makes it; buying is the plan
+            return steps, head
+        return [making[0]], head
+
+    def _compare(self, plan: Plan, result: CostResult, bought: Step | None) -> Comparison:
+        """Making it against buying it, honest when making costs more."""
+        comparison = Comparison()
+        comparison.buying_gold = bought.total if bought is not None else None
+        comparison.only_making = bought is None
+        comparison.only_buying = bool(getattr(self, "only_buying", False))
+        priced = [l.get_copper for l in plan.lines if l.state != DONE and l.get_copper]
+        comparison.making_gold = sum(priced) if priced else (result.total if result else None)
+        comparison.making_unpriced = sum(1 for l in plan.lines
+                                         if l.state != DONE and l.get_copper is None and l.get != "nothing")
+        comparison.making_days = max((l.chain_days for l in plan.lines if l.state != DONE), default=0)
+        return comparison
+
+    # -- what no cost model knows: collections, story, masteries, hero points --
+
+    def _from_the_walk(self, project: Project, item: Item | None, plan: Plan,
+                       seen: set[tuple[int | None, str]]) -> None:
+        """Every requirement the walk knows, as a line of its own.
+
+        The cost model answers "how do I obtain this item".  A legendary also
+        needs collections finished, a story chapter reached, a mastery trained -
+        and a collection or achievement project has no cost tree at all.  Those
+        come from the requirement walk, and each one becomes a line with what it
+        needs, what he has, how long it takes and what to do about it.
+        """
+        if self.data is None:
+            return
+        from .requirements import Goal
+        from .walk import walk_goal
+
+        goal = Goal(kind="item" if item is not None else project.kind,
+                    name=project.name,
+                    item_id=item.id if item is not None else project.item_id,
+                    achievement_id=project.achievement_id)
+        try:
+            walked = walk_goal(goal, graph=self.graph, data=self.data,
+                               achievements=self.achievements, index=self.index)
+        except Exception as exc:                      # noqa: BLE001 - a gap is an answer
+            plan.notes.append(f"the requirement walk could not finish: {exc}")
+            return
+
+        # The walk also lists everything in the goal's whole making tree, so that
+        # a gap deep in a shared subtree counts against every goal that needs it.
+        # That is right for ranking dead ends and wrong for a plan: the cost
+        # model already walks the making tree, with prices and places, and
+        # repeating it here turned Aurora's plan into 192 lines of things it
+        # cannot say anything about.  Only real requirements are taken.
+        made_of = f"{project.name} is made of it"
+        for step in walked.steps:
+            if step.source in ("the goal itself", made_of):
+                continue
+            key = (step.item_id, step.what)
+            if key in seen:
+                continue
+            seen.add(key)
+            line = self._walk_line(step, plan)
+            if line is not None:
+                plan.lines.append(line)
+
+        # Anything on the plan with no hard route, that a collection rewards.  A
+        # collection with a name and a count is a better answer than "nothing on
+        # record says where this comes from", and a better one than an
+        # unconfirmed row in the earned-by-playing table, so it wins over both.
+        for line in list(plan.lines):
+            if line.item_id is None or line.state == DONE:
+                continue
+            if not (line.state == BLOCKED or line.source == "unknown" or line.can_tick):
+                continue
+            for record in self.rewarded_by.get(line.item_id, ()):
+                self._reward_remedy(line, record)
+                name = str(record.get("name") or "")
+                if name and (None, name) not in seen:
+                    seen.add((None, name))
+                    plan.lines.append(self._collection_line(record, because=line.step))
+                if name:
+                    line.needs = sorted(set(line.needs) | {name})
+                break
+
+    def _walk_line(self, step: Any, plan: Plan) -> Line | None:
+        """One requirement from the walk, as a plan line."""
+        kind = WALK_KIND_OF.get(step.kind, EARN)
+        account = self.graph.account
+        have = 0
+        if step.item_id is not None and account is not None:
+            have = account.owned(step.item_id)
+        need = 1
+        line = Line(state=READY if step.resolved else BLOCKED, kind=kind, step=step.what,
+                    need=need, have=have, item_id=step.item_id,
+                    get="not priced", how=step.source or "", source=f"walk:{step.kind}",
+                    marked=SEEN_BY_THE_API)
+        if have >= need:
+            line.state, line.marked, line.get, line.time = DONE, "done", "nothing", "done"
+            return line
+        if not step.resolved:
+            line.unblock = step.why or "nothing on record says how to do this"
+        self._remedy(line, step)
+        if not line.time:
+            self._time(line, Step(kind="unknown", item_id=step.item_id, name=step.what,
+                                  quantity=need, total=None, confidence="unknown"))
+        return line
+
+    def _collection_line(self, record: Mapping[str, Any], *, because: str) -> Line:
+        """A collection the plan needs, with how far along it is."""
+        name = str(record.get("name") or "a collection")
+        bits = list(record.get("bits") or ())
+        account = self.graph.account
+        progress = account.achievement(int(record["id"])) if account is not None and record.get("id") else None
+        done = getattr(progress, "done", False)
+        current = int(getattr(progress, "current", 0) or 0)
+        total = int(getattr(progress, "max", 0) or len(bits) or 0)
+        line = Line(state=DONE if done else READY, kind=COLLECT, step=name,
+                    need=max(1, total), have=current if not done else max(1, total),
+                    achievement_id=int(record["id"]) if record.get("id") else None,
+                    get="not priced", source="walk:collection",
+                    how=f"the collection that rewards {because}")
+        if done:
+            line.marked, line.get, line.time = "done", "nothing", "done"
+            return line
+        if progress is None:
+            line.state = BLOCKED
+            line.unblock = ("your achievement progress has not been recorded, so how far along this "
+                            "collection is cannot be said - unknown, check in game")
+            line.how = _join(line.how, line.unblock)
+            line.time = NOT_MEASURED
+            line.marked = SEEN_BY_THE_API
+            return line
+        line.marked = SEEN_BY_THE_API
+        line.time = NOT_MEASURED
+        nxt = self._next_bit(record, progress)
+        line.how = _join(line.how, f"{current:,} of {total:,} done" + (f"; next: {nxt}" if nxt else ""))
+        return line
+
+    def _next_bit(self, record: Mapping[str, Any], progress: Any) -> str:
+        """The next part of a collection he has not got, and where to get it."""
+        bits = list(record.get("bits") or ())
+        done = set(getattr(progress, "bits", ()) or ())
+        for position, bit in enumerate(bits):
+            if position in done or not isinstance(bit, Mapping):
+                continue
+            name = str(bit.get("text") or "")
+            if not name and bit.get("id") is not None:
+                found = self.graph.reference.items.get(int(bit["id"]))
+                name = found.name if found else f"item {bit['id']}"
+            hint = self.index.collection_hint(name) if (self.index is not None and name) else None
+            where = _waypoint(hint or "")
+            return f"{name}{f' - {hint}' if hint else ''}{f' {where}' if where else ''}"
+        return ""
+
+    def _reward_remedy(self, line: Line, record: Mapping[str, Any]) -> None:
+        """An item a collection rewards: say which collection, and how far on."""
+        name = str(record.get("name") or "a collection")
+        account = self.graph.account
+        progress = account.achievement(int(record["id"])) if account is not None and record.get("id") else None
+        current = int(getattr(progress, "current", 0) or 0)
+        total = int(getattr(progress, "max", 0) or len(record.get("bits") or ()) or 0)
+        line.kind = COLLECT
+        line.can_tick = True                  # the API cannot see him claiming it
+        if progress is not None and getattr(progress, "done", False):
+            # Finished.  Whatever else the data says, the thing to do is claim
+            # the reward, and no plan should call that blocked.
+            line.state = READY
+            line.unblock = ""
+            line.how = f"the collection {name} is finished - claim the reward in game"
+            line.time = line.time or "instant"
+            line.marked = ""
+            return
+        line.state = BLOCKED if line.state != WAITING else line.state
+        line.unblock = f"finish the collection {name}" + (f", {current:,} of {total:,} done" if total else "")
+        nxt = self._next_bit(record, progress) if progress is not None else ""
+        if nxt:
+            line.unblock += f"; next: {nxt}"
+        line.how = line.unblock
+        line.marked = SEEN_BY_THE_API
+        line.can_tick = False
+
+    # -- what to do about a blocked line --------------------------------------
+
+    def _remedy(self, line: Line, step: Any) -> None:
+        """A blocked requirement turned into today's action, with a place.
+
+        "Needs Advanced Logistics" is a fact.  "Train tier 5 of Pact Commander,
+        2 mastery points, you have 7 free in Tyria" is something he can go and
+        do, and that is the difference the plan is for.
+        """
+        account = self.graph.account
+        if step.kind == "mastery":
+            line.how = _join(line.how, self._mastery_remedy(step))
+            line.unblock = line.unblock and line.how
+        elif step.kind == "story":
+            furthest = account.furthest_in_story(str(step.what)) if account is not None else None
+            if furthest:
+                line.how = _join(line.how, f"finish {step.what}; {furthest} is furthest")
+            else:
+                line.how = _join(line.how, f"finish {step.what}; no character's story progress is recorded - "
+                                           f"unknown, check in game")
+            line.unblock = line.unblock and line.how
+        elif step.kind == "hero_point":
+            line.how = _join(line.how, "the API answers with no hero points for any character, so this "
+                                       "cannot be checked - unknown, check in game")
+            line.unblock = line.how
+        elif step.kind == "achievement":
+            record = self.achievements.get(step.achievement_id) if step.achievement_id else None
+            if record:
+                self._reward_remedy(line, record)
+
+    def _mastery_remedy(self, step: Any) -> str:
+        """The tier by its in-game number and name, its cost, and the free points.
+
+        The API's ``level`` is the zero-based index of the highest trained tier,
+        so the number a person sees in the game is always one more than that.
+        The screen always shows the number in the game.
+        """
+        wanted = str(step.what)
+        account = self.graph.account
+        track = None
+        tracks = getattr(self.graph.reference, "mastery_names", ()) or ()
+        for name, mastery_id, index, label in tracks:
+            if name and name in wanted.lower():
+                track = (mastery_id, index, label)
+                break
+        if track is None:
+            return f"train {wanted} - which track it belongs to is not on record; unknown, check in game"
+        mastery_id, index, label = track
+        # The API's level is the zero-based index of the highest trained tier, so
+        # the number a person sees in the game is always one more.  The screen
+        # shows the number in the game, always.
+        tier = index + 1
+        record = self.masteries.get(mastery_id) or {}
+        track_name = str(record.get("name") or "that track")
+        region = str(record.get("region") or "")
+        levels = record.get("levels") or ()
+        costs = 0
+        if index < len(levels) and isinstance(levels[index], Mapping):
+            costs = int(levels[index].get("point_cost") or 0)
+        held = account.mastery_unlocked(mastery_id, index) if account is not None else None
+        if held:
+            return f"tier {tier} of {track_name}, {label}, is already trained"
+        free = account.mastery_points_free(region) if (account is not None and region) else None
+        cost = f", {costs} mastery point(s)" if costs else ""
+        if isinstance(free, int):
+            points = f"; you have {free:,} free in {region}"
+        elif region:
+            points = f"; your free {region} mastery points have not been recorded - unknown, check in game"
+        else:
+            points = "; which region pays for it is not on record - unknown, check in game"
+        where = (f"; earn them from {region} mastery insights and story" if region
+                 else "; earn them from that region's mastery insights and story")
+        return f"train tier {tier} of {track_name}, {label}{cost}{points}{where}"
 
     # -- the tree ------------------------------------------------------------
 
@@ -465,6 +886,41 @@ class PlanBuilder:
                 line.state = WAITING
                 line.how = _join(line.how, f"needs {_names(waiting)} first")
 
+    def _chain(self, plan: Plan) -> None:
+        """How long each step takes counting everything that must happen first.
+
+        A sixteen-day farm that cannot start until a story chapter is finished is
+        not sixteen days away, it is sixteen days *after* the chapter.  So each
+        line's chain is its own wait plus the longest chain below it, and the
+        step to start today is the first doable one on the longest chain - not
+        the farm at the end of it.
+
+        Children come before their parents in the list, so one forward pass
+        settles it.
+        """
+        by_name = {line.step: line for line in plan.lines}
+        for line in plan.lines:
+            below = [by_name[name] for name in line.needs if name in by_name and by_name[name] is not line]
+            line.chain_days = line.lead_days + max((b.chain_days for b in below), default=0)
+            line.chain_from = max(below, key=lambda b: b.chain_days).step if below and any(
+                b.chain_days for b in below) else ""
+
+    def _first_doable(self, plan: Plan, line: Line) -> Line:
+        """The first thing on this line's chain that he can actually go and do."""
+        by_name = {l.step: l for l in plan.lines}
+        seen: set[str] = set()
+        current = line
+        while True:
+            below = [by_name[name] for name in current.needs
+                     if name in by_name and name not in seen and by_name[name].state != DONE]
+            if not below:
+                return current
+            nxt = max(below, key=lambda b: b.chain_days)
+            if nxt.chain_days == 0 and current.lead_days:
+                return current
+            seen.add(nxt.step)
+            current = nxt
+
     def _line(self, step: Step, plan: Plan) -> Line:
         held = step.have
         reserved = self.reserved.get(step.item_id or -1, 0)
@@ -477,7 +933,15 @@ class PlanBuilder:
                     other_ways=step.item_id is not None, source=step.kind)
 
         if reserved and available < step.quantity:
-            line.how = _join(line.how, f"{reserved:,} of the {held:,} you hold are reserved to a project above this one")
+            # Name the project that has them and let him take them back in one
+            # click: "reserved to a project above this one" tells him nothing he
+            # can act on.
+            who = self.reserved_to.get(step.item_id or -1) or {}
+            line.taken_by = [{"project": name, "units": units, "pinned": bool(pinned_there)}
+                             for name, units, pinned_there in who]
+            said = ", ".join(f"{units:,} to {name}" + (" (pinned)" if pin else "")
+                             for name, units, pin in who) or f"{reserved:,} to a project above this one"
+            line.how = _join(line.how, f"{reserved:,} of the {held:,} you hold are held elsewhere: {said}")
 
         # -- what state it is in ---------------------------------------------
         said = self.said_done.get(step.name)
@@ -493,11 +957,26 @@ class PlanBuilder:
             return line
         if step.blocked:
             line.state, line.unblock = BLOCKED, step.blocked
-            line.how = _join(line.how, step.blocked)
+            guide = _guide_for(step.blocked)
+            if guide:
+                # Nobody on the account has the discipline.  Levelling one is a
+                # project of its own and not something to plan here, so the line
+                # says so and points at the guide people actually use.
+                line.unblock = f"{step.blocked}; nobody on your account has it - {guide}"
+            line.how = _join(line.how, line.unblock)
         elif step.kind == "unknown":
             line.state = BLOCKED
             line.unblock = step.note or "nothing in the data says where this comes from"
             line.how = line.unblock
+            # The structured data has no road.  The wiki often says in prose what
+            # no property records, and its sentence beats "nothing in the data
+            # says where this comes from", which is only true of the structured
+            # part.  Prose is not a measurement, so it is marked check in game.
+            said = self.acquisition_text.get(step.name)
+            if said:
+                line.unblock = f"the wiki says: {said}"
+                line.how = _join(line.unblock, CHECK_IN_GAME)
+                line.unconfirmed = True
 
         # -- the earned-by-playing table, where no database can answer --------
         row = self.earned.find(step.name, step.item_id) if hasattr(self.earned, "find") else None
@@ -598,22 +1077,32 @@ class PlanBuilder:
     # -- order and summary ---------------------------------------------------
 
     def _order(self, plan: Plan) -> None:
-        """Longest lead time first, then ready, then waiting, then blocked.
+        """Longest chain first, then ready, then waiting, then blocked.
 
-        The longest lead is the one thing that cannot be hurried, so it is
-        marked start now: every other step has slack against it.  A blocked step
-        is never marked start now, because he cannot start it; its line says
-        what would unblock it instead.
+        The longest chain is the one thing that cannot be hurried, so the plan
+        starts there.  But "start now" points at the first step of that chain he
+        can actually do today, not at the long step waiting at the end of it: a
+        sixteen-day farm behind a story chapter starts the day after the chapter.
         """
-        leader = max((l for l in plan.lines if l.lead_days > 0 and l.state not in (DONE, BLOCKED)),
-                     key=lambda l: l.lead_days, default=None)
-        if leader is not None:
-            leader.start_now_days = leader.lead_days
+        longest = max((l for l in plan.lines if l.chain_days > 0 and l.state != DONE),
+                      key=lambda l: l.chain_days, default=None)
+        leader = None
+        if longest is not None:
+            leader = self._first_doable(plan, longest)
+            if leader.state == BLOCKED:
+                leader = None                 # he cannot start a blocked step
+            else:
+                leader.start_now_days = longest.chain_days
+                if leader is not longest:
+                    leader.start_now_because = (
+                        f"the {longest.chain_days:,}-day chain to {longest.step} starts here; "
+                        f"{longest.step} can begin the day after this is done")
+                    leader.how = _join(leader.how, leader.start_now_because)
         plan.lines.sort(key=lambda l: (0 if l is leader else 1,
                                        STATE_ORDER.get(l.state, 9),
-                                       -l.lead_days, -l.play_seconds, l.step))
+                                       -l.chain_days, -l.lead_days, -l.play_seconds, l.step))
 
-    def _summarise(self, plan: Plan, result: CostResult) -> None:
+    def _summarise(self, plan: Plan, result: CostResult | None) -> None:
         summary = plan.summary
         summary.steps_total = len(plan.lines)
         summary.steps_done = sum(1 for l in plan.lines if l.state == DONE)
@@ -623,11 +1112,15 @@ class PlanBuilder:
             1 for l in plan.lines if l.state != DONE and l.get_copper is None and l.get != "nothing")
         summary.left_to_spend = sum(priced) if priced else (None if summary.left_to_spend_unknown else 0)
 
-        waits = [l for l in plan.lines if l.lead_days > 0 and l.state != DONE]
-        if waits:
-            worst = max(waits, key=lambda l: l.lead_days)
-            summary.days_left, summary.days_set_by = worst.lead_days, worst.step
-        elif result.gated_days:
+        chains = [l for l in plan.lines if l.chain_days > 0 and l.state != DONE]
+        if chains:
+            worst = max(chains, key=lambda l: l.chain_days)
+            summary.days_left = worst.chain_days
+            # Name the chain, not just its last link: "Orrian Pearl, behind the
+            # festival" tells him where the wait actually comes from.
+            summary.days_set_by = (f"{worst.step}, behind {worst.chain_from}"
+                                   if worst.chain_from else worst.step)
+        elif result is not None and result.gated_days:
             summary.days_left, summary.days_set_by = result.gated_days, result.gated_by or ""
         summary.play_seconds = sum(l.play_seconds for l in plan.lines if l.state != DONE)
         summary.play_unmeasured = sum(1 for l in plan.lines

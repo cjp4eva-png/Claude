@@ -1,0 +1,293 @@
+"""The owner's review of Parts 2 to 5, checked on real behaviour.
+
+Seven things he asked for after running the plan on his own account, plus the
+availability rule: a goal is made and not bought, the requirement walk reaches
+the plan, a wait behind a wait counts end to end, the serving order matches the
+rule the screen states, blocked lines carry a remedy he can act on, uncurated
+steps say what the wiki says, a reserved stack names who has it, and a vendor
+removed in 2016 is not a road.
+"""
+
+from __future__ import annotations
+
+import unittest
+
+from compass.account import AccountState, AchievementProgress, AreaStatus
+from compass.graph import Graph
+from compass.projects import (
+    BLOCKED,
+    DONE,
+    Fact,
+    Line,
+    Plan,
+    PlanBuilder,
+    Project,
+    READY,
+    RequirementData,
+)
+
+from tests.compass_support import temp_root
+from tests.test_projects_plan import build_world
+
+
+def a_graph(account: AccountState | None = None) -> Graph:
+    ref, market = build_world(temp_root())
+    return Graph(ref, market, account)
+
+
+class TheGoalIsMadeNotBoughtTests(unittest.TestCase):
+    """A project is a statement of intent to make the thing.
+
+    If buying were the answer he would have opened the trading post rather than
+    starting a project.  So the plan is the making route, and the outright price
+    stands beside it as a comparison.
+    """
+
+    def setUp(self) -> None:
+        self.graph = a_graph()
+
+    def test_a_goal_that_can_be_bought_is_still_planned_as_made(self) -> None:
+        plan = PlanBuilder(graph=self.graph).build(Project(name="Beryl Orb", item_id=2))
+        orb = next(l for l in plan.lines if l.step == "Beryl Orb")
+        self.assertNotEqual("buy", orb.kind, "the goal itself is never planned as a purchase")
+
+    def test_the_comparison_names_both_numbers(self) -> None:
+        plan = PlanBuilder(graph=self.graph).build(Project(name="Beryl Orb", item_id=2))
+        text = plan.comparison.text()
+        self.assertIn("Making it:", text)
+        self.assertTrue("Buying it outright:" in text or "cannot be bought" in text, text)
+
+    def test_it_says_plainly_when_making_costs_more(self) -> None:
+        from compass.projects.plan import Comparison
+        self.assertIn("Making it costs more", Comparison(making_gold=200, buying_gold=100).text())
+        self.assertNotIn("Making it costs more", Comparison(making_gold=50, buying_gold=100).text())
+
+    def test_a_goal_nothing_makes_gets_the_buy_line_and_says_so(self) -> None:
+        from compass.projects.plan import Comparison
+        self.assertIn("Nothing on record makes this",
+                      Comparison(buying_gold=1000, only_buying=True).text())
+
+    def test_gold_is_never_a_step_of_its_own(self) -> None:
+        plan = PlanBuilder(graph=self.graph).build(Project(name="Aurora", item_id=5))
+        self.assertNotIn("Coin", [l.step for l in plan.lines])
+
+
+class TheChainRuleTests(unittest.TestCase):
+    """A wait behind another wait is the sum, and start-now points at the first
+    thing he can actually do today."""
+
+    def setUp(self) -> None:
+        self.builder = PlanBuilder(graph=a_graph())
+
+    def a_plan(self) -> Plan:
+        plan = Plan(project=Project(name="x"))
+        plan.lines = [
+            Line(state=READY, kind="earn", step="Chapter", need=1, have=0, lead_days=3),
+            Line(state=READY, kind="earn", step="Farm", need=1, have=0, lead_days=16, needs=["Chapter"]),
+        ]
+        return plan
+
+    def test_a_wait_behind_a_wait_counts_end_to_end(self) -> None:
+        plan = self.a_plan()
+        self.builder._chain(plan)
+        chapter, farm = plan.lines
+        self.assertEqual(3, chapter.chain_days)
+        self.assertEqual(19, farm.chain_days, "sixteen days after the three, not sixteen from today")
+        self.assertEqual("Chapter", farm.chain_from)
+
+    def test_start_now_points_at_the_first_doable_step_of_the_longest_chain(self) -> None:
+        plan = self.a_plan()
+        self.builder._chain(plan)
+        self.builder._order(plan)
+        first = plan.lines[0]
+        self.assertEqual("Chapter", first.step, "the step to start today comes first")
+        self.assertEqual(19, first.start_now_days)
+        self.assertIn("starts here", first.start_now_because)
+        farm = next(l for l in plan.lines if l.step == "Farm")
+        self.assertEqual(0, farm.start_now_days, "the long step at the end is not what he starts")
+
+    def test_the_summary_names_the_chain_and_not_only_its_last_link(self) -> None:
+        plan = self.a_plan()
+        self.builder._chain(plan)
+        self.builder._order(plan)
+        self.builder._summarise(plan, None)
+        self.assertEqual(19, plan.summary.days_left)
+        self.assertIn("behind Chapter", plan.summary.days_set_by)
+
+
+class ClosestToFinishingTests(unittest.TestCase):
+    def test_within_a_priority_the_one_closest_to_finishing_is_served_first(self) -> None:
+        from compass.projects.sharing import serving_order
+        older = Project(name="Older", priority="Medium", started_at="2026-01-01")
+        newer = Project(name="Newer", priority="Medium", started_at="2026-03-01")
+        order = serving_order([older, newer], {"Older": 0.1, "Newer": 0.9})
+        self.assertEqual(["Newer", "Older"], [p.name for p in order])
+
+    def test_priority_still_beats_being_nearly_finished(self) -> None:
+        from compass.projects.sharing import serving_order
+        low = Project(name="Nearly", priority="Low", started_at="2026-01-01")
+        high = Project(name="Barely", priority="High", started_at="2026-03-01")
+        order = serving_order([low, high], {"Nearly": 0.99, "Barely": 0.01})
+        self.assertEqual(["Barely", "Nearly"], [p.name for p in order])
+
+    def test_equally_far_on_falls_back_to_the_older_project(self) -> None:
+        from compass.projects.sharing import serving_order
+        older = Project(name="Older", priority="Medium", started_at="2026-01-01")
+        newer = Project(name="Newer", priority="Medium", started_at="2026-03-01")
+        order = serving_order([newer, older], {"Older": 0.5, "Newer": 0.5})
+        self.assertEqual(["Older", "Newer"], [p.name for p in order])
+
+
+class RemediesTests(unittest.TestCase):
+    """A blocked line resolved to today's action, with a place."""
+
+    AWAKENING = {"id": 3522, "name": "Aurora: Awakening", "type": "ItemSet",
+                 "bits": [{"type": "Item", "id": 4}] * 7,
+                 "rewards": [{"type": "Item", "id": 4}]}
+
+    def a_builder(self, *, current: int, total: int, done: bool) -> PlanBuilder:
+        account = AccountState()
+        account.areas["achievements"] = AreaStatus("achievements", True)
+        account.achievements[3522] = AchievementProgress(achievement_id=3522, current=current, maximum=total, done=done)
+        return PlanBuilder(graph=a_graph(account), achievements={3522: self.AWAKENING})
+
+    def test_a_finished_collection_is_claim_it_not_blocked(self) -> None:
+        builder = self.a_builder(current=7, total=7, done=True)
+        line = Line(state=BLOCKED, kind="earn", step="Gift of Valor", need=1, have=0, item_id=4)
+        builder._reward_remedy(line, self.AWAKENING)
+        self.assertEqual(READY, line.state)
+        self.assertIn("claim the reward in game", line.how)
+        self.assertEqual("", line.unblock)
+
+    def test_an_unfinished_collection_says_which_one_and_how_far_along(self) -> None:
+        builder = self.a_builder(current=3, total=7, done=False)
+        line = Line(state=BLOCKED, kind="earn", step="Gift of Valor", need=1, have=0, item_id=4)
+        builder._reward_remedy(line, self.AWAKENING)
+        self.assertEqual(BLOCKED, line.state)
+        self.assertIn("Aurora: Awakening", line.unblock)
+        self.assertIn("3 of 7 done", line.unblock)
+
+    def test_a_discipline_nobody_has_links_to_the_guide_and_pulls_nothing(self) -> None:
+        from compass.projects.plan import CRAFTING_GUIDE, _guide_for
+        said = _guide_for("no character has Scribe 400")
+        self.assertIn(CRAFTING_GUIDE, said)
+        self.assertIn("scribe", said)
+
+    def test_a_discipline_somebody_has_is_never_a_reason_to_level_another(self) -> None:
+        from compass.projects.plan import _guide_for
+        self.assertEqual("", _guide_for("Babyrasta (Armorsmith 500) can do it"))
+        self.assertEqual("", _guide_for("swap it in at a crafting station"))
+
+    def test_a_mastery_is_named_by_the_number_a_person_sees_in_the_game(self) -> None:
+        # The API's level is the zero-based index of the highest trained tier, so
+        # the fifth tier is index 4.  The screen always shows the fifth.
+        account = AccountState()
+        account.areas["masteries"] = AreaStatus("masteries", True)
+        account.areas["mastery_points"] = AreaStatus("mastery_points", True)
+        account.mastery_points["Tyria"] = (9, 2)
+        builder = PlanBuilder(graph=a_graph(account), masteries={
+            4: {"id": 4, "name": "Pact Commander", "region": "Tyria",
+                "levels": [{"name": "Pact Mentor", "point_cost": 1}] * 4
+                          + [{"name": "Advanced Logistics", "point_cost": 2}]}})
+        builder.graph.reference.mastery_names.append(("pact commander", 4, 4, "Advanced Logistics"))
+        step = type("S", (), {"kind": "mastery", "what": "Pact Commander mastery", "why": "",
+                              "item_id": None, "achievement_id": None})()
+        said = builder._mastery_remedy(step)
+        self.assertIn("tier 5", said)
+        self.assertIn("Advanced Logistics", said)
+        self.assertIn("Pact Commander", said)
+        self.assertIn("2 mastery point(s)", said)
+        self.assertIn("7 free in Tyria", said)
+
+
+class WhatTheWikiSaysTests(unittest.TestCase):
+    """An uncurated step shows the wiki's own sentence, marked check in game."""
+
+    def test_the_sentence_replaces_nothing_in_the_data_says(self) -> None:
+        from compass.graph.model import Step
+        builder = PlanBuilder(graph=a_graph(),
+                              acquisition_text={"Mordrem Bloom": "Rewards for successful event "
+                                                                 "completion: The Mordrem have invaded "
+                                                                 "Brisban Wildlands"})
+        step = Step("unknown", 99, "Mordrem Bloom", 1, None, "unknown",
+                    "nothing in the data says where this comes from")
+        line = builder._line(step, Plan(project=Project(name="x")))
+        self.assertIn("the wiki says:", line.unblock)
+        self.assertIn("Brisban Wildlands", line.unblock)
+        self.assertIn("check in game", line.how)
+        self.assertTrue(line.unconfirmed)
+
+    def test_without_a_sentence_it_still_says_what_it_does_not_know(self) -> None:
+        from compass.graph.model import Step
+        builder = PlanBuilder(graph=a_graph())
+        step = Step("unknown", 99, "Something Obscure", 1, None, "unknown",
+                    "nothing in the data says where this comes from")
+        line = builder._line(step, Plan(project=Project(name="x")))
+        self.assertEqual(BLOCKED, line.state)
+        self.assertIn("nothing in the data", line.unblock)
+
+
+class WhoIsHoldingItTests(unittest.TestCase):
+    def test_the_line_names_the_project_holding_the_stack(self) -> None:
+        from compass.graph.model import Step
+        builder = PlanBuilder(graph=a_graph(), reserved={3: 10},
+                              reserved_to={3: [("Vision", 10, True)]})
+        step = Step("tp_buy", 3, "Beryl Crystal", 12, 100, "confirmed", "bought up the listings", have=10)
+        line = builder._line(step, Plan(project=Project(name="Aurora")))
+        self.assertIn("10 to Vision", line.how)
+        self.assertIn("pinned", line.how)
+        self.assertEqual([{"project": "Vision", "units": 10, "pinned": True}], line.taken_by)
+
+
+class ClosedRoadsTests(unittest.TestCase):
+    """A vendor removed in 2016 is not a road."""
+
+    def test_a_historical_fact_is_left_out_of_the_ordinary_reading(self) -> None:
+        data = RequirementData([
+            Fact(page="Gift of Battle", property="Sells item", value="Gift of Battle",
+                 group="acquisition", pulled_at="t",
+                 extra={"Has vendor": ["Battle Master"], "Has availability": ["Historical"]}),
+            Fact(page="Gift of Battle", property="Sells item", value="Gift of Battle",
+                 group="acquisition", pulled_at="t", extra={"Has vendor": ["Someone Current"]}),
+        ])
+        live = data.for_page("Gift of Battle", group="acquisition")
+        self.assertEqual(1, len(live))
+        self.assertIn("Someone Current", " ".join(live[0].extra["Has vendor"]))
+        self.assertEqual(1, len(data.historical_for("Gift of Battle", group="acquisition")))
+
+    def test_asking_for_them_on_purpose_returns_them(self) -> None:
+        data = RequirementData([
+            Fact(page="x", property="Sells item", value="x", group="acquisition", pulled_at="t",
+                 extra={"Has availability": ["Historical"]}),
+        ])
+        self.assertEqual([], data.for_page("x", group="acquisition"))
+        self.assertEqual(1, len(data.for_page("x", group="acquisition", include_historical=True)))
+
+    def test_the_boolean_form_counts_as_historical_too(self) -> None:
+        flagged = Fact(page="x", property="Sells item", value="x", group="acquisition",
+                       pulled_at="t", extra={"Is historical": ["t"]})
+        self.assertTrue(flagged.historical)
+        self.assertEqual("Historical", flagged.availability)
+
+    def test_an_unmarked_road_is_taken_as_open(self) -> None:
+        plain = Fact(page="x", property="Sells item", value="x", group="acquisition", pulled_at="t")
+        self.assertTrue(plain.current)
+        self.assertEqual("", plain.availability)
+
+    def test_a_closed_road_is_named_and_stays_blocked(self) -> None:
+        from compass.projects.walk import Index
+        data = RequirementData([
+            Fact(page="Gift of Battle", property="Sells item", value="Gift of Battle",
+                 group="acquisition", pulled_at="t",
+                 extra={"Has vendor": ["Battle Master"], "Has availability": ["Historical"]}),
+        ])
+        index = Index(a_graph(), requirements=data)
+        self.assertIsNone(index.has_acquisition("Gift of Battle"),
+                          "a closed road is not a way to get the thing")
+        said = index.closed_road("Gift of Battle")
+        self.assertIn("Battle Master", said)
+        self.assertIn("historical, no longer available", said)
+
+
+if __name__ == "__main__":
+    unittest.main()

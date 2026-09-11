@@ -24,7 +24,7 @@ What comes out of this is also what the Item screen means by "committed" and
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Iterable, Mapping
+from typing import Any, Iterable, Mapping, Sequence
 
 from .earned import EarnedTable
 from .model import Project, ProjectStore
@@ -66,13 +66,21 @@ class Reservations:
 
     def taken_before(self, item_id: int, project: str) -> int:
         """Units already claimed by projects served ahead of this one."""
-        total = 0
+        return sum(units for _, units, _ in self.holders_before(item_id, project))
+
+    def holders_before(self, item_id: int, project: str) -> list[tuple[str, int, bool]]:
+        """Who is holding them, how many, and whether it is a pin.
+
+        A line that says "reserved to a project above this one" tells him nothing
+        he can do; one that says "10 to Vision (pinned)" lets him take them back.
+        """
+        found: list[tuple[str, int, bool]] = []
         for claim in self.claims.get(item_id, ()):
             if claim.project == project:
                 continue
             if claim.pinned or self._ahead(claim.project, project):
-                total += claim.units
-        return total
+                found.append((claim.project, claim.units, claim.pinned))
+        return found
 
     def _ahead(self, one: str, other: str) -> bool:
         try:
@@ -129,32 +137,64 @@ RULE = ("Rule: priority, then closest to finishing, then the older project.  "
         "The padlock on a plan line pins a material to that project and overrules the rule.")
 
 
+def serving_order(projects: Sequence[Project], progress: Mapping[str, float]) -> list[Project]:
+    """The order the rule on the screen actually describes.
+
+    Priority is the hard wall.  Within a priority the project closest to
+    finishing is served first, so that something finishes instead of everything
+    creeping forward together; and where two are equally far on, the one he
+    started earlier goes first.
+    """
+    return sorted(projects, key=lambda p: (p.rank, -progress.get(p.name, 0.0),
+                                           p.started_at or "", p.name))
+
+
 def plan_all(store: ProjectStore, *, graph: Any, earned: EarnedTable | None = None,
              pace: Mapping[str, float] | None = None,
+             data: Any = None, achievements: Mapping[int, Mapping[str, Any]] | None = None,
+             index: Any = None, acquisition_text: Mapping[str, str] | None = None,
              max_lines: int = 400) -> tuple[dict[str, Plan], Reservations]:
     """Every active project's plan, built in the order they are served.
 
     Each plan is built against what is left after the plans above it have taken
     their share, so the numbers on two screens can never disagree about one pile.
-    """
-    reservations = Reservations()
-    plans: dict[str, Plan] = {}
-    active = store.active
-    reservations.order = [p.name for p in active]
 
+    How far along a project is cannot be known until its plan exists, and the
+    order depends on it, so the plans are built twice: once to find out, once
+    against the pile in the settled order.  Two passes over a handful of
+    projects is worth an order that matches the rule the screen states.
+    """
+    def make(project: Project, taken: Mapping[int, int], holders: Any = None) -> Plan:
+        return PlanBuilder(graph=graph, earned=earned, pinned=project.pinned,
+                           said_done=project.said_done, reserved=taken, reserved_to=holders,
+                           pace=pace, chosen=project.chosen, data=data,
+                           achievements=achievements, index=index,
+                           acquisition_text=acquisition_text, max_lines=max_lines).build(project)
+
+    active = store.active
+    if not active:
+        return {}, Reservations()
+
+    # First pass: how far along each one is, with nothing reserved yet.
+    first = {p.name: make(p, {}) for p in active}
+    progress = {name: plan.summary.fraction for name, plan in first.items()}
+    ordered = serving_order(active, progress)
+
+    reservations = Reservations()
+    reservations.order = [p.name for p in ordered]
     # Pins first: they come out of the pile before anybody is served.
-    for project in active:
+    for project in ordered:
         for name, units in (project.pinned or {}).items():
             item_id = _item_id_for(graph, name)
             reservations.add(Claim(project.name, item_id, name, int(units), pinned=True))
 
-    for project in active:
+    plans: dict[str, Plan] = {}
+    for project in ordered:
         taken = {item_id: reservations.taken_before(item_id, project.name)
                  for item_id in reservations.claims}
-        builder = PlanBuilder(graph=graph, earned=earned, pinned=project.pinned,
-                             said_done=project.said_done, reserved=taken, pace=pace,
-                             chosen=project.chosen, max_lines=max_lines)
-        plan = builder.build(project)
+        holders = {item_id: reservations.holders_before(item_id, project.name)
+                   for item_id in reservations.claims}
+        plan = make(project, taken, holders) if taken else first[project.name]
         plans[project.name] = plan
         for line in plan.lines:
             if line.item_id is None or line.state == DONE:

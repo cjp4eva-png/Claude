@@ -544,9 +544,21 @@ class WikiRequirementsSource(ReferenceSource):
         return result
 
     def content_hash(self, path: Path) -> str:
+        """What this file says, ignoring only when it was fetched.
+
+        Everything beside the fact counts: the vendor, the price, the odds and
+        whether the offer is still in the game all live in ``extra``.  A hash
+        that skipped them called a pull that added availability to 75,514 vendor
+        offers "unchanged" and threw the pull away.  Values are sorted, so the
+        order two runs happen to write things in is not a change.
+        """
         digest = hashlib.sha256()
         for row in read_rows(path):
-            digest.update(f"{row.get('key')}\x00{row.get('property')}\x00{row.get('value')}\n".encode())
+            extra = row.get("extra") or {}
+            beside = ";".join(f"{k}=" + ",".join(sorted(str(v) for v in (extra.get(k) or ())))
+                              for k in sorted(extra))
+            digest.update(f"{row.get('key')}\x00{row.get('property')}\x00{row.get('value')}"
+                          f"\x00{row.get('source_page')}\x00{beside}\n".encode())
         return f"sha256:{digest.hexdigest()}"
 
     def diff(self, old: Path, new: Path) -> list[str]:

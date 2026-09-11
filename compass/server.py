@@ -51,10 +51,13 @@ from .graph.model import Book, Item, Step, format_gold
 from .graph.valuation import Graph, net_after_fees
 from .manifest import parse_time
 from .position import CostBasis, Sale, fifo
-from .projects import (EarnedTable, Project, ProjectStore, matches as project_matches,
-                       overlaps as project_overlaps, pin as pin_stack, plan_all)
+from .projects import (EarnedTable, Index as ProjectIndex, Project, ProjectStore, RequirementData,
+                       load_gw2app_sources, load_minis, load_wardrobe_sources, load_wiki_item_ids,
+                       matches as project_matches, overlaps as project_overlaps,
+                       pin as pin_stack, plan_all)
 from .screens import projects as projects_screen
 from .series import SeriesStore
+from .sources.wiki_acquisition import load_acquisition_text
 from .sources.arenanet import read_rows
 from .transactions import Ledger, MANUAL_KINDS, Transaction, add_manual
 from gw2api.storage import write_json_atomically
@@ -147,6 +150,56 @@ class AppState:
             self._achievements = found
         return found
 
+    def requirements(self) -> Any:
+        """The wiki's requirement facts, read once and kept.
+
+        Three hundred and seventy thousand facts take a moment to read, and
+        every plan needs them, so they are read on the first plan and held.
+        """
+        with self.lock:
+            if getattr(self, "_requirements", None) is not None:
+                return self._requirements
+        data = RequirementData.load(self.settings.reference.directory)
+        with self.lock:
+            self._requirements = data
+        return data
+
+    def masteries(self) -> dict[int, dict[str, Any]]:
+        with self.lock:
+            if getattr(self, "_masteries", None) is not None:
+                return self._masteries                  # type: ignore[return-value]
+        path = Path(self.settings.reference.directory) / "api-masteries" / "masteries.jsonl"
+        found = ({int(r["id"]): r for r in read_rows(path) if r.get("id") is not None}
+                 if path.is_file() else {})
+        with self.lock:
+            self._masteries = found
+        return found
+
+    def acquisition_text(self) -> dict[str, str]:
+        with self.lock:
+            if getattr(self, "_acquisition_text", None) is not None:
+                return self._acquisition_text           # type: ignore[return-value]
+        found = load_acquisition_text(self.settings.reference.directory)
+        with self.lock:
+            self._acquisition_text = found
+        return found
+
+    def project_index(self, earned: Any) -> Any:
+        """The cross-references a walk needs, built once."""
+        with self.lock:
+            if getattr(self, "_project_index", None) is not None:
+                return self._project_index
+        graph, _ = self.snapshot()
+        data = self.requirements()
+        reference = self.settings.reference.directory
+        index = ProjectIndex(graph, minis=load_minis(reference), requirements=data,
+                             wardrobe=load_wardrobe_sources(reference),
+                             gw2app=load_gw2app_sources(reference), earned=earned,
+                             wiki_ids=load_wiki_item_ids(data))
+        with self.lock:
+            self._project_index = index
+        return index
+
     def plans(self) -> dict[str, Any]:
         """Every project's plan, worked out once and kept until something changes.
 
@@ -166,7 +219,11 @@ class AppState:
                 return {**self._plans, "store": store}
         earned = EarnedTable.load(self.settings.storage.state_directory)
         with self._engine_lock:                       # one cost walk at a time
-            plans, reservations = plan_all(store, graph=graph, earned=earned)
+            plans, reservations = plan_all(store, graph=graph, earned=earned,
+                                           data=self.requirements(), achievements=self.achievements(),
+                                           index=self.project_index(earned),
+                                           acquisition_text=self.acquisition_text(),
+                                           masteries=self.masteries())
         shared = project_overlaps(plans, reservations)
         built = {"plans": plans, "reservations": reservations, "overlaps": shared}
         with self.lock:
