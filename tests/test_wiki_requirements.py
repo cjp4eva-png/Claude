@@ -85,6 +85,58 @@ class ResetGuardTests(unittest.TestCase):
         self.assertEqual(1_200, len(found))
 
 
+class SilentCapTests(unittest.TestCase):
+    """The other way the wiki stops at five thousand: without saying so.
+
+    The restart above is loud once you know to look for it.  This one is not:
+    the page that reaches 5,000 comes back with no continue offset at all, which
+    is exactly what the end of a slice looks like.  Nine letters of the
+    item-level availability pull stopped dead on 5,000 that way, and Slumbering
+    Conflux - the discontinued item the whole pull exists to find - was in the
+    part that never arrived.
+    """
+
+    class Capped(SemanticAsk):
+        """Answers at most 5,000 per prefix, then simply offers no more."""
+
+        def __init__(self, titles: list[str]) -> None:
+            self.titles = titles
+            self.requests_made = 0
+
+        def page(self, query: str):             # type: ignore[override]
+            self.requests_made += 1
+            prefix = query.split("[[~", 1)[1].split("*", 1)[0].lower()
+            offset = int(query.split("offset=", 1)[1])
+            matching = [t for t in self.titles if t.lower().startswith(prefix)][:RESET_AT]
+            results = {t: {"printouts": {}} for t in matching[offset:offset + 500]}
+            end = offset + 500
+            return results, (end if end < len(matching) else None)
+
+    def test_a_slice_that_stops_dead_on_the_cap_is_an_overflow(self) -> None:
+        asker = self.Capped([f"A{i:05d}" for i in range(9_000)])
+        found, overflowed = asker.slice(ALL_QUERIES[0], "A")
+        self.assertEqual(RESET_AT, len(found))
+        self.assertTrue(overflowed, "5,000 and no continue offset is the cap, not the end")
+
+    def test_what_the_cap_hid_comes_back_after_the_finer_cut(self) -> None:
+        titles = [f"S{chr(97 + i % 20)}{i:05d}" for i in range(6_000)] + ["Slumbering Conflux"]
+        found = WikiRequirementsSource()._walk(self.Capped(titles), ALL_QUERIES[0], "S")
+        self.assertIn("Slumbering Conflux", found,
+                      "the item past the cap is exactly the one the plan needs")
+        self.assertGreater(len(found), RESET_AT)
+
+
+class WalkVersionTests(unittest.TestCase):
+    def test_how_the_walk_cuts_its_slices_is_part_of_every_fingerprint(self) -> None:
+        # A fix to the cutting changes what comes back just as surely as changing
+        # the question does, so the answers already on disk must be re-gathered.
+        from compass.sources import wiki_requirements as module
+
+        before = ALL_QUERIES[0].fingerprint()
+        with mock.patch.object(module, "WALK_VERSION", "999"):
+            self.assertNotEqual(before, ALL_QUERIES[0].fingerprint())
+
+
 class AcquisitionIsFiledUnderTheItemTests(unittest.TestCase):
     def test_who_sells_it_is_looked_up_by_the_item_not_by_the_vendor(self) -> None:
         query = next(q for q in ACQUISITION_QUERIES if q.name == "Sells item")

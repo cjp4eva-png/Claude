@@ -56,11 +56,13 @@ class Fact:
     def availability(self) -> str:
         """What the wiki says about whether this road is still open.
 
-        Measured across the whole pull on 2026-09-11, it says one of four
-        things, or nothing at all: Current (78,405 facts), Historical (11,283),
-        Discontinued (3,711) and Unimplemented (319).  Most facts carry no
-        marking, and those are taken as open - assuming the worst would empty
-        the plan.
+        Measured across the whole pull on 2026-09-11.  Of the thing itself it
+        says one of five things or nothing at all: Current (76,351 items),
+        Historical (2,753), Discontinued (1,204), Unimplemented (92) and Future
+        (3).  Of an offer - a vendor's row, a container's contents - it says
+        Current (78,405), Historical (11,283), Discontinued (3,711) and
+        Unimplemented (319).  Most facts carry no marking, and those are taken
+        as open: assuming the worst would empty the plan.
         """
         for value in (self.extra or {}).get("Has availability") or ():
             text = str(value).strip()
@@ -76,8 +78,8 @@ class Fact:
         """A road he cannot walk today.
 
         Only "Current" and an unmarked fact are open.  Historical went from the
-        game, Discontinued is no longer offered, Unimplemented never arrived -
-        none of the three is a way to get anything.
+        game, Discontinued is no longer offered, Unimplemented never arrived,
+        Future has not arrived yet - none of the four is a way to get anything.
         """
         return self.availability.strip().lower() not in ("", "current")
 
@@ -87,6 +89,7 @@ class Fact:
         return {"historical": "historical, no longer available",
                 "discontinued": "discontinued, no longer offered",
                 "unimplemented": "never implemented in the game",
+                "future": "not in the game yet",
                 }.get(self.availability.strip().lower(), "no longer available")
 
     @property
@@ -160,6 +163,21 @@ class RequirementData:
                 if (group is None or f.group == group)
                 and (include_historical or f.current)]
 
+    def gone(self, title: str) -> str:
+        """Why this *thing* is no longer in the game, or "" when it still is.
+
+        Different from a closed offer.  An offer can be withdrawn while the item
+        stays obtainable another way; an item marked Discontinued has gone, and
+        nothing that needs it can be planned.  Slumbering Conflux is the case
+        that made this necessary: the item is marked Discontinued, no vendor
+        offer is involved at all, so the availability carried on offers never
+        saw it and the plan kept sending him to a vendor exchange for it.
+        """
+        for fact in self.by_page.get(title, ()):
+            if fact.property == "Has availability" and fact.closed:
+                return fact.closed_because
+        return ""
+
     def closed_for(self, title: str, *, group: str | None = None) -> list[Fact]:
         """Only the shut roads, for a line that has nothing else to offer."""
         wanted = self.by_page.get(title, []) or self.by_base.get(title, [])
@@ -196,6 +214,9 @@ class Step:
     item_id: int | None = None
     achievement_id: int | None = None
     source: str = ""              # which fact or record produced this requirement
+    #: What to do about it, in the game's words, when the thing's name does not
+    #: say: a collection's own instruction for one of its parts.
+    note: str = ""
 
 
 @dataclass

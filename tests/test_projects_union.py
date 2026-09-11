@@ -151,7 +151,10 @@ class AchievementTextIsTheStepTests(unittest.TestCase):
         walk = walk_goal(Goal("collection", "Untamed Crags Renown Mastery", achievement_id=11),
                          graph=self.graph, data=RequirementData(), achievements=achievements)
         self.assertEqual([], walk.dead_ends, [s.why for s in walk.dead_ends])
-        self.assertIn("norn hunters", walk.steps[0].what)
+        # The name of the thing is the step; what to do about it is the note
+        # beside it, because the step column is 300px wide and holds a name.
+        self.assertIn("norn hunters", walk.steps[0].note)
+        self.assertNotIn("norn hunters", walk.steps[0].what)
         self.assertEqual("in_game", walk.steps[0].kind)
 
     def test_the_parts_own_instruction_still_wins_when_it_has_one(self) -> None:
@@ -160,7 +163,7 @@ class AchievementTextIsTheStepTests(unittest.TestCase):
                              "bits": [{"type": "Item", "id": 999999, "text": "the part's own words"}]}}
         walk = walk_goal(Goal("collection", "Set", achievement_id=12),
                          graph=self.graph, data=RequirementData(), achievements=achievements)
-        self.assertIn("the part's own words", walk.steps[0].what)
+        self.assertIn("the part's own words", walk.steps[0].note)
 
 
 class CollectionHintTests(unittest.TestCase):
@@ -177,7 +180,8 @@ class CollectionHintTests(unittest.TestCase):
         walk = walk_goal(Goal("collection", "Book Set", achievement_id=13),
                          graph=graph, data=data, achievements=achievements, index=index)
         self.assertEqual([], walk.dead_ends)
-        self.assertIn("Durmand Priory", walk.steps[0].what)
+        self.assertIn("Durmand Priory", walk.steps[0].note)
+        self.assertEqual(lost.name, walk.steps[0].what)
 
 
 class WikiIdentityTests(unittest.TestCase):

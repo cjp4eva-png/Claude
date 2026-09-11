@@ -1980,10 +1980,26 @@ class Graph:
                         f"paid from your wallet ({held:,} {name} there); those {needed:,} would have earned about "
                         f"{self._money(copper)} ({source})", have=covered, opportunity=copper)
         earned, _ = self._currency_price(currency_id, covered)
-        return Step("currency", None, name, needed, 0, confidence,
-                    f"needs {needed:,} {name}; you have {covered:,} (worth about {self._money(earned)}, {source}); "
-                    f"the other {needed - covered:,} cannot be bought with gold", have=covered, opportunity=earned or 0,
-                    blocked=f"short of {name}: needs {needed:,}, you have {covered:,} - earn the rest in game")
+        # The wallet is handed out once across the whole plan, so a later step
+        # can be told it has none of something he plainly holds.  Saying "you
+        # have 0" of the 65 Elegy Mosaic in his wallet contradicts the line
+        # above it, so this says what he holds and where the rest of them went.
+        spoken_for = max(0, held - covered)
+        if spoken_for:
+            where = ("all of them already reserved to the steps above" if covered == 0 else
+                     f"{covered:,} of them free here and the other {spoken_for:,} already "
+                     f"reserved to the steps above")
+            short = (f"short of {name}: you have {held:,}, {where}; "
+                     f"{needed - covered:,} more to earn")
+            note = (f"needs {needed:,} {name}; you have {held:,}, {where}; "
+                    f"the other {needed - covered:,} cannot be bought with gold")
+        else:
+            short = f"short of {name}: needs {needed:,}, you have {covered:,} - earn the rest in game"
+            note = (f"needs {needed:,} {name}; you have {covered:,} (worth about "
+                    f"{self._money(earned)}, {source}); the other {needed - covered:,} "
+                    f"cannot be bought with gold")
+        return Step("currency", None, name, needed, 0, confidence, note,
+                    have=covered, opportunity=earned or 0, blocked=short)
 
     def _gem_step(self, needed: int) -> Step:
         """Gems: the wallet first (those gems are worth gold - the opportunity), the

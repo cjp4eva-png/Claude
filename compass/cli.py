@@ -1036,7 +1036,7 @@ def cmd_projects_dead_ends(args: argparse.Namespace) -> int:
             print(f"           wanted by: {shown[:110]}")
         print()
     _legendary_cross_check(settings, walks)
-    _write_unresolved(settings, dead)
+    _write_unresolved(settings, dead, _earn_only_steps(walks))
     _report_earned(settings, earned, dead)
     if args.out:
         path = Path(args.out)
@@ -1102,7 +1102,30 @@ def _write_dead_end_report(path: Path, walks: list, dead: list, earned: "EarnedT
     return path
 
 
-def _write_unresolved(settings: Settings, dead: list) -> None:
+def _earn_only_steps(walks: list) -> set:
+    """Steps whose only road is something he has to go and do.
+
+    The structured facts name eighteen legendary bounties for an Elegy Mosaic
+    and never say which map they are on; the wiki's own sentence does.  So these
+    are pulled with the dead ends and read the same way.
+    """
+    from .projects.walk import EARNED_REASONS
+
+    found = set()
+    for walk in walks:
+        for step in walk.steps:
+            if step.resolved and any(reason in (step.why or "") for reason in EARNED_REASONS):
+                found.add(step.what)
+            # A collection part the game gives no instruction for.  The plan
+            # opens every collection into its parts, so each one needs a road of
+            # its own, and for these the wiki's Acquisition section is the only
+            # place one is written down.
+            elif str(step.source or "").startswith("a part of") and not step.note:
+                found.add(step.what)
+    return found
+
+
+def _write_unresolved(settings: Settings, dead: list, earned_only: set | None = None) -> None:
     """Every dead end this walk found, for whoever wants to go and ask about it.
 
     The wiki-acquisition source reads this: the things no structured road
@@ -1110,12 +1133,16 @@ def _write_unresolved(settings: Settings, dead: list) -> None:
     """
     from .sources.wiki_acquisition import UNRESOLVED_FILENAME
 
+    earned_only = earned_only or set()
     path = Path(settings.storage.state_directory) / "projects" / UNRESOLVED_FILENAME
     payload = {
-        "what": "What the dependency walk could not resolve. Written by 'projects dead-ends'.",
+        "what": ("What the dependency walk could not resolve, and what it could only resolve to "
+                 "an event or a chest. Both are pages where the wiki's own words say what the "
+                 "structured facts cannot. Written by 'projects dead-ends'."),
         "written_at": _dt.datetime.now(tz=_dt.timezone.utc).isoformat(),
         "unresolved": [{"what": d.what, "kind": d.kind, "goals": d.weight, "why": d.why}
                        for d in dead],
+        "earned": sorted(earned_only),
     }
     write_json_atomically(path, payload)
 

@@ -133,6 +133,9 @@ class WikiAcquisitionSource(ReferenceSource):
                     names.add(str(entry["what"]))
                 elif isinstance(entry, str):
                     names.add(entry)
+            for entry in (raw.get("earned") if isinstance(raw, Mapping) else ()) or ():
+                if isinstance(entry, str):
+                    names.add(entry)
         except (OSError, ValueError):
             pass
         try:

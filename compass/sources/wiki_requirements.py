@@ -50,6 +50,12 @@ ASK_LIMIT = 500
 #: single query may be allowed to hold more than this many results.
 RESET_AT = 5_000
 
+#: How the walk cuts its slices.  Part of every query's fingerprint, so that a
+#: fix here re-runs every query rather than leaving the old answers in place.
+#: 1 - title-initial slices, overflow found by the offset resetting.
+#: 2 - a slice whose last page reaches the cap is an overflow too (2026-09-11).
+WALK_VERSION = "2"
+
 #: First characters a title can start with.  Letters and digits cover almost
 #: everything; the punctuation is what sampling actually found in front of wiki
 #: page titles ("Recovered" Charr Artifact, (Infused), +5 Agony Infusion).
@@ -95,9 +101,15 @@ class Query:
         return f"{self.condition}[[~{prefix}*]]{wants}|limit={ASK_LIMIT}|offset={offset}"
 
     def fingerprint(self) -> str:
-        """What this query asks for.  Changing any of it means re-running it."""
+        """What this query asks for, and how the walk asks it.
+
+        Changing any of it means re-running the query.  The walk's own version
+        is part of it because a fix to how slices are cut changes what comes
+        back just as surely as changing the question does: the answer already on
+        disk was gathered by the old walk and cannot be trusted after the fix.
+        """
         parts = [self.name, self.group, self.condition, "|".join(self.printouts),
-                 self.key_printout or "", self.record_item_field or ""]
+                 self.key_printout or "", self.record_item_field or "", WALK_VERSION]
         return hashlib.sha256("\x00".join(parts).encode()).hexdigest()[:16]
 
 
@@ -138,6 +150,15 @@ SUBJECT_QUERIES: tuple[Query, ...] = (
     Query("Has recipe source", "acquisition", "[[Has recipe source::+]]", ("Has recipe source",)),
     #: What turns a wiki page into an API item id.
     Query("Has game id", "identity", "[[Has game id::+]]", ("Has game id",)),
+    #: Whether the *thing itself* is still in the game, which is a different
+    #: question from whether a particular offer is.  Slumbering Conflux has been
+    #: unobtainable since the Legendary Armory release in 2021: the item is
+    #: marked Discontinued, no vendor offer is involved at all, and the
+    #: availability carried on offers therefore never sees it.  Restricted to
+    #: pages with a game id, so it is items rather than every page and
+    #: sub-object the wiki marks.
+    Query("Has availability", "availability", "[[Has availability::+]][[Has game id::+]]",
+          ("Has availability", "Is historical")),
 )
 
 #: Whether an offer is still in the game.  Without these, a vendor removed in
@@ -222,7 +243,12 @@ class SemanticAsk:
             # Only titles that really start with it are kept.
             found.update({t: r for t, r in results.items() if t.lower().startswith(wanted)})
             if more is None:
-                return found, False
+                # No continue offset is what the end of a slice looks like, and
+                # it is also what the cap looks like: the wiki answers the page
+                # that reaches 5,000 and then simply stops offering more.  A
+                # slice whose last page sits against the cap is a truncation,
+                # not an end, so it is cut finer like any other overflow.
+                return found, offset + ASK_LIMIT >= RESET_AT
             if more <= offset:
                 # The wiki restarted at the beginning without saying so.  This is
                 # the overflow, not the end: the caller must slice finer.

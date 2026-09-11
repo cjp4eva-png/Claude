@@ -114,6 +114,12 @@ class Index:
                 return f"{fact.property.lower()}: {where or fact.value}"
         return None
 
+    def gone_from_the_game(self, page: str) -> str:
+        """Why this thing itself is no longer in the game, or "" when it is."""
+        if self.requirements is None:
+            return ""
+        return self.requirements.gone(page)
+
     def closed_road(self, page: str) -> str | None:
         """A road the wiki marks historical, for when it is the only one left.
 
@@ -277,6 +283,13 @@ def obtainable(graph: Graph, item_id: int, index: "Index | None" = None) -> tupl
     item = graph.reference.items.get(int(item_id))
     if item is None:
         return False, "no item with that id in the reference data"
+    # Before any road is looked for: is the thing still in the game?  A
+    # discontinued item has no road, whatever roads are still written down
+    # against it, and nothing that needs it can be planned.
+    if index is not None:
+        why = index.gone_from_the_game(item.name)
+        if why:
+            return False, f"no longer in the game: {why}"
     if graph.market.prices.get(item.id) is not None:
         return True, "on the trading post"
     if graph.reference.recipes_by_output.get(item.id):
@@ -388,9 +401,9 @@ def _bit_step(graph: Graph, bit: Mapping[str, Any], source: str, index: "Index |
     text = str(bit.get("text") or "").strip() or fallback_text.strip()
     bit_id = bit.get("id")
 
-    def told_in_game(what: str) -> Step:
-        return Step(what=what, kind="in_game", resolved=True,
-                    why="", source=f"{source}: the collection says how")
+    def told_in_game(what: str, note: str = "", item_id: int | None = None) -> Step:
+        return Step(what=what, kind="in_game", resolved=True, why="", note=note,
+                    item_id=item_id, source=f"{source}: the collection says how")
 
     if kind == "item" and bit_id is not None:
         item = graph.reference.items.get(int(bit_id))
@@ -405,7 +418,9 @@ def _bit_step(graph: Graph, bit: Mapping[str, Any], source: str, index: "Index |
             if hint:
                 text = hint
         if not ok and text:
-            return told_in_game(f"{name} - {text}")
+            # The name is the step; the collection's instruction is what to do
+            # about it, and belongs beside the line rather than inside its name.
+            return told_in_game(name, text, int(bit_id))
         return Step(what=name, kind="item", resolved=ok, why="" if ok else why,
                     item_id=int(bit_id), source=source)
     if kind == "skin" and bit_id is not None:
@@ -552,6 +567,12 @@ def _condition_step(condition: str, value: str, graph: Graph, source: str) -> St
                     why="guild upgrades are not loaded; unknown, check in game", source=source)
     return Step(what=value, kind="text", resolved=False,
                 why="a condition Compass cannot check yet", source=source)
+
+
+#: Reasons ``obtainable`` gives for a thing he has to go and do something for,
+#: rather than buy or craft.  These are the pages where the wiki's own words say
+#: what the structured facts cannot: which map, which activity, what the gate is.
+EARNED_REASONS: tuple[str, ...] = ("comes out of a container", "comes out of salvaging something")
 
 
 def walk_all(goals: Iterable[Goal], *, graph: Graph, data: RequirementData,

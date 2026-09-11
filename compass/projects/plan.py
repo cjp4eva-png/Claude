@@ -183,6 +183,11 @@ class Line:
     #: Waypoint chat codes from the note, kept apart so the screen can make them
     #: the same copyable chip every other screen uses.
     waypoints: list[str] = field(default_factory=list)
+    #: The collection this line is one part of.  Parts sit under their
+    #: collection and travel with it wherever the order puts it.
+    group: str = ""
+    #: True when this line is a collection with its parts listed beneath it.
+    heading: bool = False
 
     @property
     def short(self) -> int:
@@ -596,6 +601,19 @@ class PlanBuilder:
         result: CostResult | None = None
         bought: Step | None = None
 
+        if item is not None:
+            why = self._gone(item.name)
+            if why:
+                plan.notes.append(
+                    f"{item.name} is {why}, so there is nothing to plan towards")
+                plan.lines.append(Line(
+                    state=BLOCKED, kind=EARN, step=item.name, need=max(1, project.quantity),
+                    have=0, item_id=item.id, get="not priced", time="",
+                    unblock=f"no longer in the game: {why}",
+                    how=f"no longer in the game: {why}",
+                    marked=SEEN_BY_THE_API, source="the goal itself"))
+                self._summarise(plan, None)
+                return plan
         if item is not None and self._already_owned(item, project, plan):
             return plan
         if item is not None:
@@ -621,6 +639,8 @@ class PlanBuilder:
         self._pass_on_waiting(plan)
         self._chain(plan)
         self._order(plan)
+        self._regroup(plan)
+        self._chips(plan)
         self._summarise(plan, result)
         # Last, so "making it" quotes the same gold and the same days the boxes
         # do rather than working them out a second way.
@@ -787,20 +807,88 @@ class PlanBuilder:
                     line.needs = sorted(set(line.needs) | {name})
                 break
 
+        self._expand_collections(plan, seen)
+
+    def _expand_collections(self, plan: Plan, seen: set[tuple[int | None, str]]) -> None:
+        """A collection the goal needs is not one step; its parts are the steps.
+
+        "Finish the collection Coalescence I: Unbridled, 0 of 10" says what is
+        true and gives him nothing to do.  So the collection becomes the heading
+        of its own group and every part sits beneath it, each resolved to a road
+        with a place and a time - the same lines the part would get if the
+        collection were the project itself.  The fold keeps the screen at ten
+        lines however long the list runs.
+        """
+        if self.data is None:
+            return
+        from .requirements import Goal
+        from .walk import walk_goal
+
+        headings = [line for line in plan.lines
+                    if line.kind == COLLECT and line.achievement_id is not None
+                    and line.item_id is None and line.state != DONE]
+        for heading in headings:
+            record = self.achievements.get(int(heading.achievement_id)) or {}
+            if not record.get("bits"):
+                continue
+            goal = Goal(kind="achievement", name=heading.step, item_id=None,
+                        achievement_id=int(heading.achievement_id))
+            try:
+                walked = walk_goal(goal, graph=self.graph, data=self.data,
+                                   achievements=self.achievements, index=self.index)
+            except Exception as exc:              # noqa: BLE001 - a gap is an answer
+                plan.notes.append(f"{heading.step} could not be opened up: {exc}")
+                continue
+            ticked = self._ticked(int(heading.achievement_id))
+            part_of = f"a part of {heading.step}"
+            position = 0
+            parts: list[Line] = []
+            for step in walked.steps:
+                if not str(step.source or "").startswith(part_of):
+                    continue
+                here, position = position, position + 1
+                key = (step.item_id, step.what)
+                if key in seen or len(plan.lines) + len(parts) >= self.max_lines:
+                    continue
+                seen.add(key)
+                line = self._walk_line(step, plan)
+                if line is None:
+                    continue
+                line.group = heading.step
+                if here in ticked:
+                    line.state, line.marked = DONE, "done"
+                    line.get, line.time, line.have = "nothing", "done", max(line.need, 1)
+                parts.append(line)
+            if not parts:
+                continue
+            heading.heading = True
+            # "Next: Transcendental Binding" was the one thing it could say when
+            # the parts were not on the plan.  They are now, directly beneath it.
+            heading.how = heading.how.split("; next: ")[0]
+            # The collection is finished when its parts are, so it waits on them
+            # rather than standing beside them as one more thing to do.
+            heading.needs = sorted({part.step for part in parts if part.state != DONE}
+                                   | set(heading.needs))
+            plan.lines.extend(parts)
+
     def _ticked_parts(self, project: Project) -> frozenset[int]:
-        """Which parts of a collection project he has already got.
+        """Which parts of a collection project he has already got."""
+        return self._ticked(project.achievement_id)
+
+    def _ticked(self, achievement_id: int | None) -> frozenset[int]:
+        """Which parts of a collection he has already got.
 
         The API calls them bits and numbers them from zero in the same order the
         achievement lists them, so the position in the walk is the bit.
         """
         account = self.graph.account
-        if project.achievement_id is None or account is None:
+        if achievement_id is None or account is None:
             return frozenset()
-        progress = account.achievement(int(project.achievement_id))
+        progress = account.achievement(int(achievement_id))
         if progress is None:
             return frozenset()
         if getattr(progress, "done", False):
-            record = self.achievements.get(int(project.achievement_id)) or {}
+            record = self.achievements.get(int(achievement_id)) or {}
             return frozenset(range(len(record.get("bits") or ())))
         return frozenset(getattr(progress, "bits", ()) or ())
 
@@ -814,6 +902,7 @@ class PlanBuilder:
         need = 1
         line = Line(state=READY if step.resolved else BLOCKED, kind=kind, step=step.what,
                     need=need, have=have, item_id=step.item_id,
+                    achievement_id=getattr(step, "achievement_id", None),
                     get="not priced", how=step.source or "", source=f"walk:{step.kind}",
                     marked=SEEN_BY_THE_API)
         if have >= need:
@@ -822,10 +911,49 @@ class PlanBuilder:
         if not step.resolved:
             line.unblock = step.why or "nothing on record says how to do this"
         self._remedy(line, step)
+        self._part_road(line, step)
         if not line.time:
             self._time(line, Step(kind="unknown", item_id=step.item_id, name=step.what,
                                   quantity=need, total=None, confidence="unknown"))
         return line
+
+    def _part_road(self, line: Line, step: Any) -> None:
+        """Where a requirement is actually got, when no remedy covers it.
+
+        A collection part is the clearest case.  "A part of Coalescence I:
+        Unbridled: the collection says how" says where the step came from and
+        nothing about where he goes.  The wiki's own collection hint says it in
+        the game's words - which NPC, in which map - the acquisition facts say
+        the rest, and its prose is better than silence.  A part replaces that
+        sentence rather than adding to it: which collection it belongs to is
+        said once, by the heading above it.
+        """
+        if line.state == DONE or step.kind in ("mastery", "story", "hero_point", "achievement"):
+            return
+        a_part = str(step.source or "").startswith("a part of")
+
+        def said(words: str) -> None:
+            line.how = words if a_part else _join(line.how, words)
+            if line.unblock:
+                line.unblock = line.how
+
+        hint = getattr(step, "note", "") or (
+            self.index.collection_hint(step.what) if self.index is not None else None)
+        if hint:
+            said(hint)
+            return
+        road = self._open_road(step.what)
+        if road is not None:
+            line.kind = road[0]
+            said(road[1])
+            if line.state == BLOCKED:
+                line.state, line.unblock = READY, ""
+            return
+        prose = self.acquisition_text.get(step.what)
+        if prose:
+            said(f"the wiki says: {prose}")
+            line.unconfirmed = True
+            line.marked = CHECK_IN_GAME
 
     def _collection_line(self, record: Mapping[str, Any], *, because: str) -> Line:
         """A collection the plan needs, with how far along it is."""
@@ -907,6 +1035,18 @@ class PlanBuilder:
         line.marked = SEEN_BY_THE_API
         line.can_tick = False
 
+    def _gone(self, name: str) -> str:
+        """Why this thing is no longer in the game, or "" when it still is.
+
+        An offer being withdrawn and a *thing* being withdrawn are different
+        questions, and the second one settles everything: a route that depends
+        on a discontinued item is not a route, however well the engine can price
+        it.
+        """
+        if self.data is None or not name:
+            return ""
+        return self.data.gone(name)
+
     # -- a road that is actually open today -----------------------------------
 
     #: What an acquisition fact says the road is, and how good a road it is.
@@ -919,8 +1059,19 @@ class PlanBuilder:
         "Drops item": (EARN, "Dropped by", "dropped by"),
         "Sells item": (BUY, "Has vendor", "sold by"),
     }
-    ROAD_ORDER: Mapping[str, int] = {"Gathered item": 0, "Contains item": 1, "Rewards item": 2,
-                                     "Drops item": 3, "Sells item": 4}
+    #: Which kind of road to show first.  Something he *does* comes before
+    #: something he opens: "one of eighteen legendary bounties in the Desert
+    #: Highlands" is an instruction, "it comes out of the Queen Ishraa chest" is
+    #: a fact about a chest he has never seen.
+    #: What to call several roads of one kind, in the game's words.
+    ROAD_WORD: Mapping[str, str] = {
+        "Rewards item": "events and bounties", "Contains item": "containers",
+        "Gathered item": "places to gather it", "Drops item": "things that drop it",
+        "Sells item": "vendors",
+    }
+
+    ROAD_ORDER: Mapping[str, int] = {"Rewards item": 0, "Gathered item": 1, "Drops item": 2,
+                                     "Contains item": 3, "Sells item": 4}
 
     def _open_road(self, name: str) -> tuple[str, str] | None:
         """The best road the wiki records that is not the blocked one.
@@ -935,8 +1086,9 @@ class PlanBuilder:
         """
         if self.data is None:
             return None
-        best: tuple[tuple[int, int], str, str] | None = None
+        best: tuple[tuple[int, int], str, str, str] | None = None
         roads = 0
+        kinds: list[tuple[str, str]] = []
         for fact in self.data.for_page(name, group="acquisition"):
             road = self.ROADS.get(fact.property)
             if road is None:
@@ -945,7 +1097,10 @@ class PlanBuilder:
             where = ((fact.extra or {}).get(field) or [""])[0]
             if not where:
                 continue
+            if self._gone(where):
+                continue          # that container or vendor's thing has gone
             roads += 1
+            kinds.append((fact.property, where))
             odds = " ".join((fact.extra or {}).get("Has contained item chance")
                             or (fact.extra or {}).get("Has dropped item chance")
                             or (fact.extra or {}).get("Has rewarded item chance") or ())
@@ -955,12 +1110,21 @@ class PlanBuilder:
             if odds and odds.strip().lower() != "guaranteed":
                 said += f" ({odds.strip().lower()})"
             if best is None or rank < best[0]:
-                best = (rank, kind, said)
+                best = (rank, kind, said, fact.property)
         if best is None:
             return None
-        # Naming one of six chests and saying nothing about the other five reads
-        # as though there is only one place to go.
-        said = best[2] + (f", or {roads - 1} other places" if roads > 1 else "")
+        # How many of the same kind there are, so "one of eighteen legendary
+        # bounties" reads as the instruction it is rather than as one bounty.
+        same = sum(1 for prop, _ in kinds if prop == best[3])
+        said = best[2]
+        if same > 1:
+            said = f"one of {same} {self.ROAD_WORD.get(best[3], 'places')}: {best[2]}"
+        others = roads - same
+        if others > 0:
+            said += f"; or {others} other way" + ("" if others == 1 else "s")
+        where = self.acquisition_text.get(name, "")
+        if where:
+            said += f"; the wiki says: {where[:180]}"
         return best[1], said
 
     # -- what to do about a blocked line --------------------------------------
@@ -1171,6 +1335,16 @@ class PlanBuilder:
             line.state, line.marked, line.said_done_at = DONE, "done today, you said", said
             line.time = "done"
             return line
+        gone = self._gone(step.name)
+        if gone:
+            # The thing itself has gone.  Whatever the engine can still price,
+            # there is no road to it and no route above it can be walked.
+            line.state, line.unblock = BLOCKED, f"no longer in the game: {gone}"
+            line.how = line.unblock
+            line.get, line.get_copper = "not priced", None
+            line.time = ""
+            line.marked = SEEN_BY_THE_API
+            return line
         if step.blocked:
             # Before calling it blocked: is there a road that is open today?  The
             # cost model only knows the roads it can price, and the one it picked
@@ -1341,6 +1515,55 @@ class PlanBuilder:
         plan.lines.sort(key=lambda l: (0 if l is leader else 1,
                                        STATE_ORDER.get(l.state, 9),
                                        -l.chain_days, -l.lead_days, -l.play_seconds, l.step))
+
+    def _regroup(self, plan: Plan) -> None:
+        """Parts follow their collection, wherever the order puts the collection.
+
+        The order is worked out line by line, which would scatter ten parts of a
+        collection across the plan by state.  They belong under their heading,
+        so they are lifted out and put back beneath it.  The one line that does
+        not move is the start-now line: the owner put that at the very top as
+        the single exception, and it stays there.
+        """
+        headings = {line.step: line for line in plan.lines if line.heading}
+        if not headings:
+            return
+        parts: dict[str, list[Line]] = {}
+        rest: list[Line] = []
+        for line in plan.lines:
+            if line.group in headings and not line.start_now_days:
+                parts.setdefault(line.group, []).append(line)
+            else:
+                rest.append(line)
+        ordered: list[Line] = []
+        for line in rest:
+            ordered.append(line)
+            if line.heading:
+                ordered.extend(parts.pop(line.step, ()))
+        for left in parts.values():           # a heading that somehow went missing
+            ordered.extend(left)
+        plan.lines = ordered
+
+    def _chips(self, plan: Plan) -> None:
+        """Every chat code on every line becomes a chip, not text in a sentence.
+
+        The cost model's lines already hand their waypoints over separately; a
+        line from the requirement walk, or a collection's next part, carried the
+        code inline in the words.  Same thing on the screen either way: one
+        copyable chip on the text's centre line.
+        """
+        for line in plan.lines:
+            for field_name in ("how", "unblock"):
+                said = getattr(line, field_name) or ""
+                if "[&" not in said:
+                    continue
+                for code in _WAYPOINT.findall(said):
+                    if code not in line.waypoints:
+                        line.waypoints.append(code)
+                said = _WAYPOINT.sub("", said)
+                said = re.sub(r"\s{2,}", " ", said)
+                said = re.sub(r"\s+([;,.])", r"\1", said).strip(" ;,")
+                setattr(line, field_name, said)
 
     def _paid_for(self, plan: Plan) -> list[Line]:
         """The lines whose price is actually paid, each counted once.
