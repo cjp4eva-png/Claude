@@ -1404,13 +1404,17 @@ class PlanBuilder:
                              for name, units, pin in who) or f"{reserved:,} to a project above this one"
             line.how = _join(line.how, f"{reserved:,} of the {held:,} you hold are held elsewhere: {said}")
 
+        if pinned:
+            # The padlock, from this side of it.  The other project's line names
+            # who has them; this one says they are his, whether they cover the
+            # whole step or only part of it.
+            line.how = _join(line.how, f"reserved to this project ({pinned:,} pinned)")
+
         # -- what state it is in ---------------------------------------------
         said = self.said_done.get(step.name)
         if held >= step.quantity:
             line.state, line.marked = DONE, "done"
             line.get, line.get_copper, line.time = "nothing", 0, "done"
-            if pinned:
-                line.how = _join(line.how, f"reserved to this project ({pinned:,} pinned)")
             return line
         if said:
             line.state, line.marked, line.said_done_at = DONE, "done today, you said", said
