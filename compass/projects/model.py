@@ -1,0 +1,205 @@
+"""What a project is, and where they are kept.
+
+Multi-project from day one.  A project is a goal the owner has named - an item
+with a quantity, a skin, a collection, an achievement - held with a priority that
+is a plain order and nothing more.
+
+Priority is High, Medium or Low.  There is no Pause, and Low means nothing except
+"after the others": it is the order materials are handed out in, a hard wall
+rather than a weighting.  A project starts at Medium.
+
+Projects live in one file the owner can read.  Nothing here is fetched and
+nothing runs on a timer.
+"""
+
+from __future__ import annotations
+
+import datetime as _dt
+import json
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any, Iterable, Mapping
+
+FILENAME = "projects.json"
+
+#: The order, highest first.  A plain order: High is served before Medium, which
+#: is served before Low, and that is the whole of it.
+PRIORITIES: tuple[str, ...] = ("High", "Medium", "Low")
+DEFAULT_PRIORITY = "Medium"
+
+#: What a goal can be.
+KINDS: tuple[str, ...] = ("item", "skin", "collection", "achievement")
+
+
+@dataclass
+class Project:
+    """One goal the owner is working towards."""
+
+    name: str
+    kind: str = "item"
+    quantity: int = 1
+    item_id: int | None = None
+    achievement_id: int | None = None
+    skin_id: int | None = None
+    priority: str = DEFAULT_PRIORITY
+    started_at: str = ""
+    #: Set when the goal arrived in the account, as the API sees it.
+    done_at: str = ""
+    #: Plan line -> the stack pinned to this project, overruling priority.
+    pinned: dict[str, int] = field(default_factory=dict)
+    #: Steps the owner has ticked off himself, with when he said so.
+    said_done: dict[str, str] = field(default_factory=dict)
+
+    @property
+    def done(self) -> bool:
+        return bool(self.done_at)
+
+    @property
+    def key(self) -> str:
+        """What identifies this project among the others."""
+        if self.item_id is not None:
+            return f"item:{self.item_id}"
+        if self.achievement_id is not None:
+            return f"achievement:{self.achievement_id}"
+        if self.skin_id is not None:
+            return f"skin:{self.skin_id}"
+        return f"name:{self.name.lower()}"
+
+    @property
+    def rank(self) -> int:
+        """Where this sits in the order; lower is served first."""
+        return PRIORITIES.index(self.priority) if self.priority in PRIORITIES else len(PRIORITIES)
+
+    def describe(self) -> str:
+        what = {"item": "item", "skin": "skin", "collection": "collection",
+                "achievement": "achievement"}.get(self.kind, self.kind)
+        count = f" x {self.quantity:,}" if self.quantity > 1 else ""
+        return f"{self.name}{count} ({what})"
+
+    def mark_said_done(self, step: str, when: str | None = None) -> str:
+        """Record that the owner did a step the API cannot see.  Append-only: a
+        later claim about the same step replaces nothing, it simply restamps."""
+        stamp = when or _dt.datetime.now(tz=_dt.timezone.utc).isoformat()
+        self.said_done[step] = stamp
+        return stamp
+
+
+class ProjectStore:
+    """Every project, in one file."""
+
+    def __init__(self, projects: Iterable[Project] = ()) -> None:
+        self.projects: list[Project] = list(projects)
+
+    def __len__(self) -> int:
+        return len(self.projects)
+
+    def __iter__(self):
+        return iter(self.projects)
+
+    @property
+    def active(self) -> list[Project]:
+        """In the order they are served: priority first, then oldest."""
+        return sorted((p for p in self.projects if not p.done),
+                      key=lambda p: (p.rank, p.started_at or "", p.name))
+
+    @property
+    def finished(self) -> list[Project]:
+        return sorted((p for p in self.projects if p.done), key=lambda p: p.done_at, reverse=True)
+
+    def get(self, name: str) -> Project | None:
+        wanted = name.strip().lower()
+        for project in self.projects:
+            if project.name.strip().lower() == wanted:
+                return project
+        return None
+
+    def add(self, project: Project) -> Project:
+        existing = next((p for p in self.projects if p.key == project.key), None)
+        if existing is not None:
+            return existing
+        if not project.started_at:
+            project.started_at = _dt.datetime.now(tz=_dt.timezone.utc).isoformat()
+        if project.priority not in PRIORITIES:
+            project.priority = DEFAULT_PRIORITY
+        self.projects.append(project)
+        return project
+
+    def remove(self, name: str) -> bool:
+        project = self.get(name)
+        if project is None:
+            return False
+        self.projects.remove(project)
+        return True
+
+    def set_priority(self, name: str, priority: str) -> bool:
+        project = self.get(name)
+        if project is None or priority not in PRIORITIES:
+            return False
+        project.priority = priority
+        return True
+
+    # -- the file -------------------------------------------------------------
+
+    @classmethod
+    def path(cls, state_dir: str | Path) -> Path:
+        return Path(state_dir) / "projects" / FILENAME
+
+    @classmethod
+    def load(cls, state_dir: str | Path) -> "ProjectStore":
+        path = cls.path(state_dir)
+        if not path.is_file():
+            return cls()
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return cls()
+        projects = []
+        for entry in raw.get("projects") or ():
+            if isinstance(entry, Mapping) and entry.get("name"):
+                known = {k: v for k, v in entry.items() if k in Project.__dataclass_fields__}
+                projects.append(Project(**known))
+        return cls(projects)
+
+    def save(self, state_dir: str | Path) -> Path:
+        path = self.path(state_dir)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "what": "Your projects. A project is done when its goal is in the account as the API sees it.",
+            "written_at": _dt.datetime.now(tz=_dt.timezone.utc).isoformat(),
+            "projects": [asdict(p) for p in self.projects],
+        }
+        tmp = path.with_suffix(path.suffix + ".tmp")
+        tmp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        tmp.replace(path)
+        return path
+
+
+def matches(text: str, *, items: Mapping[int, Any], achievements: Mapping[int, Mapping[str, Any]],
+            limit: int = 25) -> list[dict[str, Any]]:
+    """Everything that matches what the owner typed, never one guess.
+
+    Items, collections and achievements together, each with enough beside it -
+    type, rarity, id - to tell two things of the same name apart.
+    """
+    wanted = text.strip().lower()
+    if not wanted:
+        return []
+    found: list[dict[str, Any]] = []
+    for item in items.values():
+        if wanted in item.name.lower():
+            found.append({"kind": "item", "name": item.name, "item_id": item.id,
+                          "rarity": item.rarity, "type": item.type,
+                          "exact": item.name.lower() == wanted})
+    for achievement_id, record in achievements.items():
+        name = str(record.get("name") or "")
+        if wanted in name.lower():
+            found.append({"kind": "collection" if record.get("type") == "ItemSet" else "achievement",
+                          "name": name, "achievement_id": int(achievement_id),
+                          "rarity": "", "type": "collection" if record.get("type") == "ItemSet" else "achievement",
+                          "exact": name.lower() == wanted})
+    found.sort(key=lambda m: (not m["exact"], not m["name"].lower().startswith(wanted),
+                              len(m["name"]), m["name"]))
+    return found[:limit]
+
+
+__all__ = ["Project", "ProjectStore", "PRIORITIES", "DEFAULT_PRIORITY", "KINDS", "FILENAME", "matches"]

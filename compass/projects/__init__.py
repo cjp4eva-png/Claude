@@ -5,6 +5,7 @@ session; this package is what fills it in.
 """
 
 from .earned import Earned, EarnedTable, SEED as EARNED_SEED
+from .model import DEFAULT_PRIORITY, KINDS, PRIORITIES, Project, ProjectStore, matches
 from .requirements import (
     DeadEnd,
     Fact,
@@ -16,6 +17,24 @@ from .requirements import (
     legendary_goals,
     rank_dead_ends,
 )
+from .plan import (
+    BLOCKED,
+    BUY,
+    COLUMNS,
+    CRAFT,
+    DONE,
+    EARN,
+    FORGE,
+    Line,
+    Plan,
+    PlanBuilder,
+    READY,
+    SHOWN,
+    Summary,
+    WAITING,
+    build_plan,
+)
+from .sharing import Claim, Overlap, Reservations, RULE, overlaps, pin, plan_all
 from .walk import (
     Index,
     MAX_DEPTH,
@@ -36,4 +55,8 @@ __all__ = [
     "Index", "MAX_DEPTH", "inputs_of", "tree_of", "obtainable", "walk_all", "walk_goal",
     "load_gw2app_sources", "load_minis", "load_wardrobe_sources", "load_wiki_item_ids",
     "Earned", "EarnedTable", "EARNED_SEED",
+    "Project", "ProjectStore", "PRIORITIES", "DEFAULT_PRIORITY", "KINDS", "matches",
+    "Line", "Plan", "PlanBuilder", "Summary", "build_plan", "COLUMNS", "SHOWN",
+    "READY", "WAITING", "BLOCKED", "DONE", "BUY", "CRAFT", "EARN", "FORGE",
+    "Claim", "Overlap", "Reservations", "RULE", "overlaps", "pin", "plan_all",
 ]

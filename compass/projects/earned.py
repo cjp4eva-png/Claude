@@ -117,6 +117,19 @@ class EarnedTable:
                 return row
         return None
 
+    def find(self, name: str, item_id: int | None = None) -> Earned | None:
+        """The row for a thing, by its id first and then by its name.
+
+        The id is the surer key: two things can share a name, and a name can be
+        written differently in two places.  The name is the fallback because most
+        rows are seeded from the wiki, which has no ids for activities.
+        """
+        if item_id is not None:
+            found = self.by_item_id(int(item_id))
+            if found is not None:
+                return found
+        return self.by_item(name)
+
     def add(self, row: Earned) -> None:
         if self.by_item(row.item) is None:
             self.rows.append(row)

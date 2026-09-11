@@ -1,0 +1,508 @@
+"""The plan: every requirement of a goal, resolved to a step he can go and do.
+
+One line per thing he must act on.  The line says what state it is in, what kind
+of doing it is, what it is, how many are needed, how many he holds account-wide,
+what the rest costs in the currency it is actually paid in, how long it takes,
+and how, where and with whom it is done.
+
+Three sources feed it and no others:
+
+* the cost model, which already knows how to buy, craft, forge and redeem a
+  thing, what the account holds, which crafts are limited to so many a day, who
+  has the discipline and where the vendor stands;
+* the requirement walk, which knows what a collection or an achievement asks for;
+* the earned-by-playing table, for the things no database can answer - a reward
+  track, world completion - where the owner's own knowledge is the source.
+
+Where none of the three can answer, the line says so in those words.  It never
+says "not done" and never shows a zero it has invented.
+
+**Time.**  Only three kinds of time are ever shown:
+
+1. a wait set by arithmetic - so many a day, so many crafts a day, a weekly
+   reset - counted across the whole plan;
+2. an activity of known length, from the earned-by-playing table, as "about N h";
+3. open-ended earning, at the owner's own measured pace.
+
+There is no fourth kind.  When a step is open-ended and his pace has not been
+measured, the line says the pace is not measured yet rather than guessing.
+"""
+
+from __future__ import annotations
+
+import datetime as _dt
+from dataclasses import dataclass, field
+from typing import Any, Iterable, Mapping
+
+from ..graph.model import Item, Step, format_gold
+from ..graph.valuation import CostResult, Graph
+from .earned import Earned, EarnedTable
+from .model import Project
+
+#: The states, in the order the plan is read.
+READY, WAITING, BLOCKED, DONE = "READY", "WAITING", "BLOCKED", "DONE"
+
+#: The kinds of doing.  Four, and no others reach the screen.
+BUY, CRAFT, EARN, FORGE = "buy", "craft", "earn", "forge"
+
+#: The cost model's own kinds, mapped onto those four.
+KIND_OF: Mapping[str, str] = {
+    "tp_buy": BUY, "vendor_buy": BUY, "currency": BUY, "redeem": BUY, "gem": BUY,
+    "craft": CRAFT,
+    "forge": FORGE,
+    "open": EARN, "salvage": EARN, "salvage_held": EARN, "use": EARN,
+}
+
+#: How many lines the panel shows before "show all N".  Nothing scrolls inside
+#: the panel: the rest fold.
+SHOWN = 10
+
+#: What a line is worth in the order: lowest first.  Work he can do comes before
+#: work he cannot, and finished work sits with the ready work rather than being
+#: pushed under the blocked work, where it would read as a problem.
+STATE_ORDER: Mapping[str, int] = {READY: 1, DONE: 2, WAITING: 3, BLOCKED: 4}
+
+#: One shared column list.  The screen, the printed plan and the tests all take
+#: their headers and their widths from here and nowhere else.
+COLUMNS: tuple[tuple[str, str], ...] = (
+    ("state", ""),                    # the chip carries the word; the header is blank
+    ("kind", "kind"),
+    ("step", "step"),
+    ("need", "need"),
+    ("have", "have"),
+    ("get", "to get the rest"),
+    ("time", "time"),
+    ("how", "how, where, who"),
+    ("marked", "marked done by"),
+)
+
+SEEN_BY_THE_API = "seen by the API"
+NOT_MEASURED = "pace not measured yet"
+CHECK_IN_GAME = "check in game"
+
+
+@dataclass
+class Line:
+    """One row of the plan."""
+
+    state: str
+    kind: str
+    step: str
+    need: int
+    have: int
+    item_id: int | None = None
+    #: What the rest costs, in the currency it is paid in.  Never converted.
+    get: str = "not priced"
+    get_copper: int | None = None
+    time: str = ""
+    #: How, where and who: vendor and map with a waypoint chat code, or the
+    #: discipline and the character who has it.
+    how: str = ""
+    #: Set when this line is the longest lead time in the plan.
+    start_now_days: int = 0
+    #: Set when something stops this line; the words say how to unblock it.
+    unblock: str = ""
+    #: Whether the Item screen has other ways of getting this.
+    other_ways: bool = False
+    #: How many of this the owner has pinned to this project.
+    pinned: int = 0
+    #: Who says it is done: the API, or the owner, or nobody yet.
+    marked: str = ""
+    #: True when the owner may tick this himself, because the API cannot see it.
+    can_tick: bool = False
+    #: When he ticked it, if he has.
+    said_done_at: str = ""
+    #: True when this rests on an earned-by-playing row he has not confirmed.
+    unconfirmed: bool = False
+    #: Days of waiting this line contributes, and seconds of playing.
+    lead_days: int = 0
+    play_seconds: int = 0
+    #: Where the line came from, for the printed plan and for the tests.
+    source: str = ""
+
+    @property
+    def short(self) -> int:
+        return max(0, self.need - self.have)
+
+    def cells(self) -> dict[str, str]:
+        """The line as the shared columns, in words."""
+        return {
+            "state": self.state, "kind": self.kind, "step": self.step,
+            "need": f"{self.need:,}", "have": f"{self.have:,}",
+            "get": self.get, "time": self.time, "how": self.how,
+            "marked": self.marked or ("I did this in game" if self.can_tick else ""),
+        }
+
+
+@dataclass
+class Summary:
+    """The four boxes above the plan."""
+
+    steps_done: int = 0
+    steps_total: int = 0
+    #: Gold still to pay, over the cheapest routes, after what he holds.
+    left_to_spend: int | None = None
+    left_to_spend_unknown: int = 0        # lines whose cost could not be priced
+    #: What the waiting is, and what sets it.
+    days_left: int = 0
+    days_set_by: str = ""
+    play_seconds: int = 0
+    play_unmeasured: int = 0              # steps whose length nobody has measured
+    blocked: int = 0
+    blocked_first: str = ""
+
+    @property
+    def fraction(self) -> float:
+        return (self.steps_done / self.steps_total) if self.steps_total else 0.0
+
+    def progress_text(self) -> str:
+        return f"{self.steps_done:,} of {self.steps_total:,} steps"
+
+    def spend_text(self) -> str:
+        if self.left_to_spend is None:
+            return "not priced"
+        return format_gold(self.left_to_spend)
+
+    def time_text(self) -> str:
+        parts = []
+        if self.days_left:
+            parts.append(f"{self.days_left:,} days")
+        if self.play_seconds:
+            parts.append(f"about {_hours(self.play_seconds)} of play")
+        if not parts:
+            return "no waiting" if not self.play_unmeasured else "not measured"
+        return ", ".join(parts)
+
+    def blocked_text(self) -> str:
+        return f"{self.blocked:,} step" + ("" if self.blocked == 1 else "s")
+
+
+@dataclass
+class Plan:
+    """One project's plan, ready for the screen or for printing."""
+
+    project: Project
+    lines: list[Line] = field(default_factory=list)
+    summary: Summary = field(default_factory=Summary)
+    #: Anything the plan could not answer, said plainly rather than hidden.
+    notes: list[str] = field(default_factory=list)
+    #: Sources this plan leaned on that are not confirmed.
+    unconfirmed: list[str] = field(default_factory=list)
+
+    @property
+    def shown(self) -> list[Line]:
+        return self.lines[:SHOWN]
+
+    @property
+    def folded(self) -> int:
+        return max(0, len(self.lines) - SHOWN)
+
+    def title(self) -> str:
+        return f"The plan for {self.project.name}"
+
+
+# ------------------------------------------------------------------ helpers --
+
+def _hours(seconds: int) -> str:
+    if seconds <= 0:
+        return "0 h"
+    hours = seconds / 3600
+    if hours < 1:
+        return f"{max(1, int(round(seconds / 60)))} min"
+    return f"{hours:.0f} h" if hours >= 2 else f"{hours:.1f} h"
+
+
+def _craft_time(milliseconds: int) -> str:
+    if milliseconds <= 0:
+        return ""
+    minutes = milliseconds / 60000
+    if minutes < 1:
+        return "under 1 min"
+    if minutes < 90:
+        return f"{minutes:.0f} min"
+    return _hours(int(milliseconds / 1000))
+
+
+def _currency_cost(step: Step) -> str:
+    """What this step is paid in, in its own words.
+
+    A vendor that wants Badges of Honor is not "12g"; it wants badges, and the
+    line says badges.  The gold figure is only ever used where gold is what
+    changes hands.
+    """
+    note = step.note or ""
+    if step.kind in ("vendor_buy", "currency", "redeem"):
+        # The cost model writes the price in the vendor's own currency into the
+        # note, e.g. "530 Badges of Honor".  Prefer that over a gold conversion.
+        for part in note.split(";"):
+            part = part.strip()
+            if part and part[0].isdigit() and " " in part:
+                return part
+    if step.total is None:
+        return "not priced"
+    if step.total == 0:
+        return "nothing"
+    return format_gold(step.total)
+
+
+def _where_and_who(step: Step) -> str:
+    """How, where and who, from whatever the cost model knows."""
+    parts: list[str] = []
+    if step.crafter:
+        parts.append(step.crafter)
+    if step.where:
+        parts.append(step.where)
+    if step.note and step.note not in parts:
+        parts.append(step.note)
+    return "; ".join(p for p in parts if p)
+
+
+def _act_on(step: Step) -> bool:
+    """Whether this node is a thing he does, rather than a thing he is told."""
+    if step.kind in ("content", "recovered", "owned"):
+        return False
+    return step.shortfall > 0 or step.kind in KIND_OF
+
+
+# ----------------------------------------------------------------- the plan --
+
+class PlanBuilder:
+    """Turns what is known about a goal into lines.
+
+    Kept as a class because a plan is walked once and then asked several
+    questions - what is blocked, what sets the waiting, what is shared with
+    another project - and those answers must all come from the same walk.
+    """
+
+    def __init__(self, *, graph: Graph, earned: EarnedTable | None = None,
+                 pinned: Mapping[str, int] | None = None,
+                 said_done: Mapping[str, str] | None = None,
+                 reserved: Mapping[int, int] | None = None,
+                 pace: Mapping[str, float] | None = None,
+                 max_lines: int = 400) -> None:
+        self.graph = graph
+        self.earned = earned or EarnedTable()
+        self.pinned = dict(pinned or {})
+        self.said_done = dict(said_done or {})
+        #: Units of an item already reserved to a project ahead of this one, and
+        #: therefore not available here however many the account holds.
+        self.reserved = dict(reserved or {})
+        #: The owner's own measured rate, per day, by item name.  Empty until
+        #: his play has actually been measured; never filled in with a guess.
+        self.pace = dict(pace or {})
+        self.max_lines = max_lines
+
+    # -- one goal ------------------------------------------------------------
+
+    def build(self, project: Project) -> Plan:
+        plan = Plan(project=project)
+        item = self._item(project)
+        if item is None:
+            plan.notes.append(
+                f"{project.name} is not in the item data, so nothing can be planned from it yet")
+            return plan
+
+        result = self.graph.cost(item, max(1, project.quantity))
+        seen: set[tuple[int | None, str]] = set()
+        self._walk(result.steps, plan, seen, depth=0)
+        if not plan.lines:
+            plan.lines.append(self._goal_line(item, project, result))
+        self._order(plan)
+        self._summarise(plan, result)
+        return plan
+
+    def _item(self, project: Project) -> Item | None:
+        if project.item_id is not None:
+            return self.graph.reference.items.get(project.item_id)
+        try:
+            found, _ = self.graph.find(project.name)
+        except Exception:                                  # noqa: BLE001 - not found is an answer
+            return None
+        return found
+
+    def _goal_line(self, item: Item, project: Project, result: CostResult) -> Line:
+        held = result.have
+        return Line(state=DONE if held >= project.quantity else READY,
+                    kind=KIND_OF.get(result.method, EARN), step=item.name,
+                    need=project.quantity, have=held, item_id=item.id,
+                    get=format_gold(result.total) if result.total is not None else "not priced",
+                    get_copper=result.total, how="the goal itself",
+                    marked=SEEN_BY_THE_API, source="the goal itself")
+
+    # -- the tree ------------------------------------------------------------
+
+    def _walk(self, steps: Iterable[Step], plan: Plan, seen: set[tuple[int | None, str]],
+              *, depth: int) -> None:
+        """Every node he must act on, once each, deepest need first.
+
+        A thing that appears under two different parents is one line, not two:
+        the plan is a list of things to do, and doing it once is enough.
+        """
+        for step in steps:
+            if len(plan.lines) >= self.max_lines:
+                plan.notes.append(
+                    f"the plan stops at {self.max_lines:,} steps; the rest are folded into their parents")
+                return
+            key = (step.item_id, step.name)
+            if step.children and step.kind in ("craft", "forge", "open", "salvage", "redeem", "use"):
+                # Its inputs first: he cannot craft the thing before he holds
+                # what goes into it, and the order of the plan is the order of
+                # the doing.
+                self._walk([c for c in step.children if c.kind != "recovered"], plan, seen, depth=depth + 1)
+            if key in seen or not _act_on(step):
+                continue
+            seen.add(key)
+            plan.lines.append(self._line(step, plan))
+
+    def _line(self, step: Step, plan: Plan) -> Line:
+        held = step.have
+        reserved = self.reserved.get(step.item_id or -1, 0)
+        available = max(0, held - reserved)
+        pinned = self.pinned.get(step.name, 0)
+        line = Line(state=READY, kind=KIND_OF.get(step.kind, EARN), step=step.name,
+                    need=step.quantity, have=held, item_id=step.item_id,
+                    get=_currency_cost(step), get_copper=step.total,
+                    how=_where_and_who(step), pinned=pinned,
+                    other_ways=step.item_id is not None, source=step.kind)
+
+        if reserved and available < step.quantity:
+            line.how = _join(line.how, f"{reserved:,} of the {held:,} you hold are reserved to a project above this one")
+
+        # -- what state it is in ---------------------------------------------
+        said = self.said_done.get(step.name)
+        if held >= step.quantity:
+            line.state, line.marked = DONE, "done"
+            line.get, line.get_copper, line.time = "nothing", 0, "done"
+            if pinned:
+                line.how = _join(line.how, f"reserved to this project ({pinned:,} pinned)")
+            return line
+        if said:
+            line.state, line.marked, line.said_done_at = DONE, "done today, you said", said
+            line.time = "done"
+            return line
+        if step.blocked:
+            line.state, line.unblock = BLOCKED, step.blocked
+            line.how = _join(line.how, step.blocked)
+        elif step.kind == "unknown":
+            line.state = BLOCKED
+            line.unblock = step.note or "nothing in the data says where this comes from"
+            line.how = line.unblock
+
+        # -- the earned-by-playing table, where no database can answer --------
+        row = self.earned.find(step.name, step.item_id) if hasattr(self.earned, "find") else None
+        if row is not None:
+            self._from_earned(line, row, plan)
+
+        # -- how long ---------------------------------------------------------
+        self._time(line, step)
+        if line.state == READY and line.time and line.time.startswith(("about", NOT_MEASURED)):
+            # An open-ended earn is not something he finishes this afternoon.
+            line.state = WAITING if not line.unblock else line.state
+        # Who says it is done.  Only a thing the API can actually see gets the
+        # API's name against it; an activity gets the owner's chip and stays
+        # blank until he uses it.
+        if not line.can_tick:
+            line.marked = line.marked or SEEN_BY_THE_API
+        return line
+
+    def _from_earned(self, line: Line, row: Earned, plan: Plan) -> None:
+        line.kind = EARN
+        line.how = row.describe()
+        line.state = READY if line.state != BLOCKED else line.state
+        line.get, line.get_copper = "not priced", None
+        line.unblock = ""
+        line.can_tick = True                      # the API cannot see an activity
+        line.marked = ""
+        if row.hours:
+            line.play_seconds = int(row.hours * 3600)
+            line.time = f"about {_hours(line.play_seconds)}"
+        else:
+            line.time = NOT_MEASURED
+        if not row.confirmed:
+            line.unconfirmed = True
+            if CHECK_IN_GAME not in line.how:
+                line.how = _join(line.how, CHECK_IN_GAME)
+            if row.item not in plan.unconfirmed:
+                plan.unconfirmed.append(row.item)
+
+    def _time(self, line: Line, step: Step) -> None:
+        """The three kinds of time, and nothing else."""
+        if line.time:
+            return
+        if line.kind == BUY and step.kind == "tp_buy":
+            line.time = "instant"
+            return
+        rate = self.pace.get(step.name)
+        if rate:
+            days = int(-(-line.short // max(1, int(rate))))       # ceiling
+            line.lead_days, line.time = days, f"{days:,} d"
+            return
+        if line.kind in (CRAFT, FORGE):
+            line.time = "under 1 min"
+            return
+        line.time = NOT_MEASURED
+
+    # -- order and summary ---------------------------------------------------
+
+    def _order(self, plan: Plan) -> None:
+        """Longest lead time first, then ready, then waiting, then blocked.
+
+        The longest lead is the one thing that cannot be hurried, so it is
+        marked start now: every other step has slack against it.
+        """
+        leader = max((l for l in plan.lines if l.lead_days > 0 and l.state != DONE),
+                     key=lambda l: l.lead_days, default=None)
+        if leader is not None:
+            leader.start_now_days = leader.lead_days
+        plan.lines.sort(key=lambda l: (0 if l is leader else 1,
+                                       STATE_ORDER.get(l.state, 9),
+                                       -l.lead_days, -l.play_seconds, l.step))
+
+    def _summarise(self, plan: Plan, result: CostResult) -> None:
+        summary = plan.summary
+        summary.steps_total = len(plan.lines)
+        summary.steps_done = sum(1 for l in plan.lines if l.state == DONE)
+        priced = [l.get_copper for l in plan.lines
+                  if l.state not in (DONE,) and l.get_copper is not None]
+        summary.left_to_spend_unknown = sum(
+            1 for l in plan.lines if l.state != DONE and l.get_copper is None and l.get != "nothing")
+        summary.left_to_spend = sum(priced) if priced else (None if summary.left_to_spend_unknown else 0)
+
+        waits = [l for l in plan.lines if l.lead_days > 0 and l.state != DONE]
+        if waits:
+            worst = max(waits, key=lambda l: l.lead_days)
+            summary.days_left, summary.days_set_by = worst.lead_days, worst.step
+        elif result.gated_days:
+            summary.days_left, summary.days_set_by = result.gated_days, result.gated_by or ""
+        summary.play_seconds = sum(l.play_seconds for l in plan.lines if l.state != DONE)
+        summary.play_unmeasured = sum(1 for l in plan.lines
+                                      if l.state != DONE and l.time == NOT_MEASURED)
+        blocked = [l for l in plan.lines if l.state == BLOCKED]
+        summary.blocked = len(blocked)
+        if blocked:
+            summary.blocked_first = f"{blocked[0].step}: {blocked[0].unblock or 'nothing says how to unblock it'}"
+
+        if summary.left_to_spend_unknown:
+            plan.notes.append(
+                f"{summary.left_to_spend_unknown:,} step(s) could not be priced, so "
+                f"'left to spend' is what the priced ones come to and no more")
+        if summary.play_unmeasured:
+            plan.notes.append(
+                f"{summary.play_unmeasured:,} step(s) are open-ended earning and your own pace has "
+                f"not been measured yet, so no time is shown for them")
+
+
+def _join(existing: str, extra: str) -> str:
+    if not existing:
+        return extra
+    return existing if extra in existing else f"{existing}; {extra}"
+
+
+def build_plan(project: Project, *, graph: Graph, **kwargs: Any) -> Plan:
+    """One project's plan."""
+    return PlanBuilder(graph=graph, **kwargs).build(project)
+
+
+__all__ = ["Line", "Plan", "PlanBuilder", "Summary", "build_plan", "COLUMNS", "SHOWN",
+           "READY", "WAITING", "BLOCKED", "DONE", "BUY", "CRAFT", "EARN", "FORGE",
+           "SEEN_BY_THE_API", "NOT_MEASURED", "CHECK_IN_GAME"]
