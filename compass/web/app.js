@@ -496,6 +496,10 @@
           "Working out the routes. This walks every way the game offers, so it can take a few seconds.");
         setTimeout(loadGetMore, 1200); return;
       }
+      // An answer worked out from older prices is shown with its age while the
+      // newer one is worked out behind it: a figure that says how old it is beats
+      // an empty panel.
+      if (g.working_on_newer) { setTimeout(loadGetMore, 4000); }
       renderGetMore(g);
     });
   }
@@ -514,6 +518,7 @@
     if (c.gated_days) sub += " \u00b7 daily limits make it at least " + c.gated_days + " day(s), set by " + c.gated_by;
     sub += " \u00b7 " + c.source;
     if (c.blocked) sub += " \u00b7 blocked: " + c.blocked;
+    if (g.worked_out_at) sub += " \u00b7 worked out " + when(g.worked_out_at) + (g.working_on_newer ? ", newer prices being worked through" : "");
     $("g-cheap-sub").textContent = sub;
     toggleSteps($("g-cheap-steps"), $("g-cheap-tree"), c.steps);
     var f = g.fastest;

@@ -96,8 +96,8 @@ class AppState:
         self._marks: dict[str, str] | None = None
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
-        self._jobs: dict[tuple[int, int, str], dict[str, Any]] = {}
-        self._jobs_running: set[tuple[int, int, str]] = set()
+        self._jobs: dict[tuple[int, int], dict[str, Any]] = {}
+        self._jobs_running: set[tuple[int, int]] = set()
         self._jobs_lock = threading.Lock()
         self._engine_lock = threading.Lock()
 
@@ -133,19 +133,33 @@ class AppState:
     # -- working out a route, off the request thread --------------------------
 
     def getmore(self, item_id: int, quantity: int) -> dict[str, Any]:
-        """The Get more tab.  The cost engine walks a deep tree and can take
-        several seconds, so the answer is worked out on one worker thread and the
-        page is told "working" until it lands.  One at a time: the walk keeps its
-        own running ledger on the graph and two at once would tread on each other."""
-        key = (int(item_id), int(quantity), self.loaded_at.isoformat() if self.loaded_at else "")
+        """The Get more tab.  The cost engine walks a deep tree and takes seconds to
+        minutes, so the answer is worked out on one worker thread and the page is told
+        "working" until the first one lands.  One walk at a time: it keeps a running
+        ledger on the graph and two at once would tread on each other.
+
+        An answer outlives the data it was worked out from.  The resident data reloads
+        whenever the recorder writes a snapshot, about every 5 minutes, and a walk can
+        take longer than that - measured at 136 s for an item whose roads pay in a
+        currency.  Keyed to the data version, such an answer would be stale the moment
+        it landed and the tab would never show anything.  The last answer is served
+        with how old it is while a fresh one is worked out behind it.
+        """
+        key = (int(item_id), int(quantity))
+        version = self.loaded_at.isoformat() if self.loaded_at else ""
         with self._jobs_lock:
             done = self._jobs.get(key)
-            if done is not None:
+            running = key in self._jobs_running
+            if done is not None and (done.get("version") == version or done.get("error")):
                 return done
-            if key in self._jobs_running:
-                return {"working": True, "quantity": int(quantity)}
-            self._jobs_running.add(key)
-        threading.Thread(target=self._run_getmore, args=(key,), name="compass-getmore", daemon=True).start()
+            if not running:
+                self._jobs_running.add(key)
+        if not running:
+            threading.Thread(target=self._run_getmore, args=(key, version), name="compass-getmore", daemon=True).start()
+        if done is not None:
+            answer = dict(done)
+            answer["working_on_newer"] = True        # shown as an age, never as a blank
+            return answer
         return {"working": True, "quantity": int(quantity)}
 
     def _price_currencies(self, graph: Graph) -> None:
@@ -164,8 +178,8 @@ class AppState:
         except Exception as exc:  # noqa: BLE001 - an old rate with its age beats no answer
             self.log.warning("currency rates could not be worked out: %s", exc)
 
-    def _run_getmore(self, key: tuple[int, int, str]) -> None:
-        item_id, quantity, _ = key
+    def _run_getmore(self, key: tuple[int, int], version: str) -> None:
+        item_id, quantity = key
         started = time.monotonic()
         try:
             graph, _ = self.snapshot()
@@ -189,11 +203,11 @@ class AppState:
         except Exception as exc:  # noqa: BLE001 - the tab shows the message rather than spinning for ever
             self.log.warning("get more failed item=%s qty=%s error=%s", item_id, quantity, exc, exc_info=True)
             payload = {"error": str(exc)}
+        payload["version"] = self.loaded_at.isoformat() if self.loaded_at else version
+        payload["worked_out_at"] = _dt.datetime.now(tz=_dt.timezone.utc).isoformat()
         with self._jobs_lock:
             self._jobs[key] = payload
             self._jobs_running.discard(key)
-            for stale in [k for k in self._jobs if k[2] != key[2]]:
-                self._jobs.pop(stale, None)      # a data reload makes every earlier answer stale
 
     def _load_materials(self) -> set[int]:
         path = Path(self.settings.reference.directory) / "api-materials" / "materials.jsonl"
