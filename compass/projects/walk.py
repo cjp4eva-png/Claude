@@ -331,7 +331,8 @@ def _item_step(graph: Graph, item_id: int, index: "Index | None", source: str) -
     return Step(what=name, kind="item", resolved=ok, why="" if ok else why, item_id=int(item_id), source=source)
 
 
-def _bit_step(graph: Graph, bit: Mapping[str, Any], source: str, index: "Index | None" = None) -> Step:
+def _bit_step(graph: Graph, bit: Mapping[str, Any], source: str, index: "Index | None" = None,
+              fallback_text: str = "") -> Step:
     """One part of a collection, as far as the data takes it.
 
     A part that has no road on record is not a dead end when the game itself says
@@ -341,7 +342,11 @@ def _bit_step(graph: Graph, bit: Mapping[str, Any], source: str, index: "Index |
     instruction is a gap in what Compass knows.
     """
     kind = str(bit.get("type") or "").lower()
-    text = str(bit.get("text") or "").strip()
+    # A part with no instruction of its own falls back to what the achievement
+    # itself says to do.  The renown-heart collections are this: their parts are
+    # unnamed tier items, and the achievement's own requirement - "gain favour
+    # with the norn hunters" - is the step.
+    text = str(bit.get("text") or "").strip() or fallback_text.strip()
     bit_id = bit.get("id")
 
     def told_in_game(what: str) -> Step:
@@ -428,7 +433,9 @@ def walk_goal(goal: Goal, *, graph: Graph, data: RequirementData,
                                    achievement_id=goal.achievement_id, source="the goal itself"))
         for bit in bits:
             if isinstance(bit, Mapping):
-                walk.steps.append(_bit_step(graph, bit, f"a part of {goal.name}", index))
+                walk.steps.append(_bit_step(graph, bit, f"a part of {goal.name}", index,
+                                            fallback_text=str(record.get("requirement")
+                                                              or record.get("description") or "")))
         for prereq in record.get("prerequisites") or ():
             other = achievements.get(int(prereq))
             walk.steps.append(Step(

@@ -134,6 +134,35 @@ class TreeTests(unittest.TestCase):
         self.assertEqual(2, ranked[0].weight, "a shared node counts once per goal above it")
 
 
+class AchievementTextIsTheStepTests(unittest.TestCase):
+    """A part with no instruction falls back to what the achievement itself says."""
+
+    def setUp(self) -> None:
+        self.root = temp_root()
+        self.ref, self.market = build_world(self.root)
+        self.graph = Graph(self.ref, self.market)
+
+    def test_the_achievements_own_requirement_becomes_the_step(self) -> None:
+        # The renown-heart collections: unnamed tier parts, and the achievement's
+        # own requirement is what the owner actually does.
+        achievements = {11: {"id": 11, "name": "Untamed Crags Renown Mastery", "type": "ItemSet",
+                             "requirement": "Gain favor with the norn hunters to grow your friendship.",
+                             "bits": [{"type": "Item", "id": 999999, "text": ""}]}}
+        walk = walk_goal(Goal("collection", "Untamed Crags Renown Mastery", achievement_id=11),
+                         graph=self.graph, data=RequirementData(), achievements=achievements)
+        self.assertEqual([], walk.dead_ends, [s.why for s in walk.dead_ends])
+        self.assertIn("norn hunters", walk.steps[0].what)
+        self.assertEqual("in_game", walk.steps[0].kind)
+
+    def test_the_parts_own_instruction_still_wins_when_it_has_one(self) -> None:
+        achievements = {12: {"id": 12, "name": "Set", "type": "ItemSet",
+                             "requirement": "the achievement's own words",
+                             "bits": [{"type": "Item", "id": 999999, "text": "the part's own words"}]}}
+        walk = walk_goal(Goal("collection", "Set", achievement_id=12),
+                         graph=self.graph, data=RequirementData(), achievements=achievements)
+        self.assertIn("the part's own words", walk.steps[0].what)
+
+
 class WikiIdentityTests(unittest.TestCase):
     def test_the_wiki_gives_the_api_id_of_a_page(self) -> None:
         data = facts(("Reinforced Lens", "Has game id", "105601", "identity"),
