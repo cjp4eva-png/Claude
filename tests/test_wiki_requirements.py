@@ -1,0 +1,155 @@
+"""The wiki pull: the reset past 5,000, and acquisition filed under the item."""
+
+from __future__ import annotations
+
+import unittest
+from unittest import mock
+
+from compass.pipeline import RefreshError
+from compass.sources.wiki_requirements import (
+    ACQUISITION_QUERIES,
+    ALL_QUERIES,
+    RESET_AT,
+    SLICE_PREFIXES,
+    SemanticAsk,
+    WikiRequirementsSource,
+    _rows_from,
+    flatten,
+)
+
+
+class FakeAsk(SemanticAsk):
+    """An ask endpoint that behaves as the wiki does, restart and all."""
+
+    def __init__(self, pages: dict[str, list[str]]) -> None:
+        self.pages = pages                      # prefix -> titles
+        self.requests_made = 0
+        self.asked: list[str] = []
+
+    def page(self, query: str):                 # type: ignore[override]
+        self.requests_made += 1
+        self.asked.append(query)
+        prefix = query.split("[[~", 1)[1].split("*", 1)[0]
+        offset = int(query.split("offset=", 1)[1])
+        titles = self.pages.get(prefix, [])
+        window = titles[offset:offset + 500]
+        results = {t: {"printouts": {}} for t in window}
+        end = offset + 500
+        if end >= len(titles):
+            return results, None
+        if offset >= RESET_AT:
+            return {t: {"printouts": {}} for t in titles[:500]}, 500   # the silent restart
+        return results, end
+
+
+class ResetGuardTests(unittest.TestCase):
+    def test_a_continue_offset_at_or_below_the_offset_asked_for_is_an_overflow(self) -> None:
+        source = WikiRequirementsSource()
+        asker = FakeAsk({"A": [f"A{i}" for i in range(6_000)]})
+        _, overflowed = asker.slice(ALL_QUERIES[0], "A")
+        self.assertTrue(overflowed, "the restart must never be read as the end of the data")
+
+    def test_a_slice_that_overflows_is_cut_finer_until_it_does_not(self) -> None:
+        source = WikiRequirementsSource()
+        big = {"A": [f"A{i}" for i in range(6_000)]}
+        for character in SLICE_PREFIXES:
+            big[f"A{character}"] = [f"A{character}-{i}" for i in range(10)]
+        found = source._walk(FakeAsk(big), ALL_QUERIES[0], "A")
+        self.assertGreater(len(found), 5_000, "the finer cuts bring back what the cap hid")
+        self.assertIn(f"A{SLICE_PREFIXES[0]}-0", found)
+
+    def test_a_slice_that_will_not_cut_finer_is_an_error_not_a_silent_truncation(self) -> None:
+        source = WikiRequirementsSource()
+        endless = {}
+        def pages(prefix: str) -> list[str]:
+            return [f"{prefix}{i}" for i in range(6_000)]
+        class Endless(FakeAsk):
+            def __init__(self) -> None:
+                super().__init__({})
+            def page(self, query):              # type: ignore[override]
+                self.requests_made += 1
+                prefix = query.split("[[~", 1)[1].split("*", 1)[0]
+                offset = int(query.split("offset=", 1)[1])
+                titles = pages(prefix)
+                if offset >= RESET_AT:
+                    return {t: {"printouts": {}} for t in titles[:500]}, 500
+                return {t: {"printouts": {}} for t in titles[offset:offset + 500]}, offset + 500
+        with self.assertRaises(RefreshError) as caught:
+            source._walk(Endless(), ALL_QUERIES[0], "A")
+        self.assertIn("silently truncated", str(caught.exception))
+
+    def test_a_slice_that_fits_is_walked_to_its_end(self) -> None:
+        asker = FakeAsk({"B": [f"B{i}" for i in range(1_200)]})
+        found, overflowed = asker.slice(ALL_QUERIES[0], "B")
+        self.assertFalse(overflowed)
+        self.assertEqual(1_200, len(found))
+
+
+class AcquisitionIsFiledUnderTheItemTests(unittest.TestCase):
+    def test_who_sells_it_is_looked_up_by_the_item_not_by_the_vendor(self) -> None:
+        query = next(q for q in ACQUISITION_QUERIES if q.name == "Sells item")
+        results = {"Alisa#vendor38": {"printouts": {
+            "Sells item": [{"fulltext": "Mystic Clover"}],
+            "Has vendor": [{"fulltext": "Alisa"}],
+            "Has item cost": ["2 Spirit Shards"],
+            "Located in": [{"fulltext": "Lion's Arch"}],
+        }}}
+        rows = list(_rows_from(results, query, observed="t", request_id="r", api_url="u", confidence="estimated"))
+        self.assertEqual(1, len(rows))
+        row = rows[0]
+        self.assertEqual("Mystic Clover", row["key"], "filed under the thing produced")
+        self.assertEqual("Alisa#vendor38", row["source_page"], "and it still says where the fact was written")
+        self.assertEqual(["Alisa"], row["extra"]["Has vendor"])
+        self.assertEqual(["2 Spirit Shards"], row["extra"]["Has item cost"])
+
+    def test_one_sub_object_naming_two_items_becomes_two_facts(self) -> None:
+        query = next(q for q in ACQUISITION_QUERIES if q.name == "Contains item")
+        results = {"Bag of Snatched Goods#contains20": {"printouts": {
+            "Contains item": [{"fulltext": "Copper Ore"}, {"fulltext": "Iron Ore"}],
+            "Contained in": [{"fulltext": "Bag of Snatched Goods"}],
+        }}}
+        rows = list(_rows_from(results, query, observed="t", request_id="r", api_url="u", confidence="estimated"))
+        self.assertEqual({"Copper Ore", "Iron Ore"}, {r["key"] for r in rows})
+
+    def test_a_fact_about_the_page_itself_stays_filed_under_that_page(self) -> None:
+        query = next(q for q in ALL_QUERIES if q.name == "Has prerequisite")
+        results = {"Aurora": {"printouts": {"Has prerequisite": [{"fulltext": "Mystic Clover"}]}}}
+        rows = list(_rows_from(results, query, observed="t", request_id="r", api_url="u", confidence="estimated"))
+        self.assertEqual("Aurora", rows[0]["key"])
+        self.assertEqual("Mystic Clover", rows[0]["value"])
+
+
+class IdentityTests(unittest.TestCase):
+    def test_the_pull_asks_for_the_api_id_of_every_page(self) -> None:
+        self.assertIn("Has game id", [q.name for q in ALL_QUERIES])
+
+    def test_the_pull_asks_for_the_in_game_instruction_on_a_collection_part(self) -> None:
+        self.assertIn("Has collection hint", [q.name for q in ALL_QUERIES])
+
+
+class FlattenTests(unittest.TestCase):
+    def test_a_value_that_names_a_page_keeps_the_page_title(self) -> None:
+        self.assertEqual("Mystic Clover", flatten({"fulltext": "Mystic Clover", "fullurl": "//x"}))
+
+    def test_a_plain_value_comes_through_as_written(self) -> None:
+        self.assertEqual("400", flatten(400))
+
+
+class NoTimerTests(unittest.TestCase):
+    def test_this_dataset_is_loaded_once_and_refreshed_by_hand(self) -> None:
+        self.assertGreaterEqual(WikiRequirementsSource.default_cadence_days, 3650,
+                                "nothing new runs on a timer; the owner refreshes this when he wants to")
+
+
+class TruncationIsRefusedTests(unittest.TestCase):
+    def test_a_query_that_stopped_on_the_cap_is_reported_as_a_problem(self) -> None:
+        source = WikiRequirementsSource()
+        with mock.patch("compass.sources.wiki_requirements.read_header",
+                        return_value={"pages_per_query": {"Sells item": 5_500}, "missing_ids": []}), \
+             mock.patch("compass.sources.wiki_requirements.read_rows", return_value=[]):
+            result = source.validate(mock.Mock())
+        self.assertTrue(any("cap" in p for p in result.problems))
+
+
+if __name__ == "__main__":
+    unittest.main()

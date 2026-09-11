@@ -50,8 +50,10 @@ from .market import InstanceLock, MarketRecorder, RecorderAlreadyRunning, read_h
 from .pipeline import ReferenceStore, RefreshOutcome
 from .gw2app import Gw2AppPuller
 from .sources.arenanet import read_rows as read_reference_rows
-from .projects import (Index as ProjectIndex, RequirementData, collection_goals, legendary_goals,
-                       load_minis, load_wardrobe_sources, rank_dead_ends, walk_all)
+from .projects import (Earned, EarnedTable, Index as ProjectIndex, RequirementData, collection_goals,
+                       legendary_goals, load_gw2app_sources, load_minis, load_wardrobe_sources,
+                       load_wiki_item_ids, rank_dead_ends, walk_all)
+from .sources.gw2efficiency_legendaries import load_legendaries
 from .screens import item as item_screen
 from .server import AppState, make_server
 from .window import run_window
@@ -887,8 +889,9 @@ def cmd_projects_dead_ends(args: argparse.Namespace) -> int:
     """Walk every legendary and every collection, and list where the data runs out.
 
     Proof that the dependency load is complete, not a place where gaps wait to be
-    found: every goal is walked once, and every requirement with nothing behind it
-    is reported, ranked by how many goals run into it.
+    found.  Every goal is walked to the bottom of its tree, every source is asked
+    before anything is called a gap, and what is left is ranked by how many goals
+    run into it.
     """
     settings, graph = _graph(args)
     data = RequirementData.load(settings.reference.directory)
@@ -896,46 +899,105 @@ def cmd_projects_dead_ends(args: argparse.Namespace) -> int:
         print(f"{BAD} The wiki requirement facts are not loaded. Run:  python -m compass refresh wiki-requirements")
         return 1
     achievements = {int(r["id"]): r for r in _achievement_rows(settings) if r.get("id") is not None}
-    index = ProjectIndex(graph, load_minis(settings.reference.directory), data,
-                         load_wardrobe_sources(settings.reference.directory))
+    earned = EarnedTable.load(settings.storage.state_directory)
+    if not len(earned):
+        earned = EarnedTable.seeded()
+    print("Reading the sources")
+    gw2app = load_gw2app_sources(settings.reference.directory)
+    wardrobe = load_wardrobe_sources(settings.reference.directory)
+    wiki_ids = load_wiki_item_ids(data)
+    print(f"  wiki facts {len(data):,}   gw2.app items {len(gw2app):,}   wardrobe skins {len(wardrobe):,}"
+          f"   wiki item ids {len(wiki_ids):,}   earned by playing {len(earned)}")
+    index = ProjectIndex(graph, load_minis(settings.reference.directory), data, wardrobe,
+                         gw2app=gw2app, earned=earned, wiki_ids=wiki_ids)
     goals = legendary_goals(graph.reference.items) + collection_goals(achievements.values())
     print(f"Walking {len(goals):,} goals: {sum(1 for g in goals if g.kind == 'item'):,} legendary items and "
-          f"{sum(1 for g in goals if g.kind == 'collection'):,} collections")
-    print(f"  against {len(data):,} wiki requirement facts pulled {data.pulled_at[:16].replace('T', ' ')}")
+          f"{sum(1 for g in goals if g.kind == 'collection'):,} collections, each to the bottom of its tree")
+    print(f"  against wiki facts pulled {data.pulled_at[:16].replace('T', ' ')}")
     print()
     walks = walk_all(goals, graph=graph, data=data, achievements=achievements, index=index,
                      progress=lambda text: print(f"  {text}"))
     dead = rank_dead_ends(walks)
     complete = sum(1 for w in walks if w.complete)
+    steps = sum(len(w.steps) for w in walks)
     print()
-    print(f"{OK} {complete:,} of {len(walks):,} goals resolve end to end.")
+    print(f"{OK} {complete:,} of {len(walks):,} goals resolve end to end, over {steps:,} requirement(s).")
     print(f"       {len(walks) - complete:,} run into {len(dead):,} distinct dead end(s).")
     print()
     by_kind: dict[str, int] = {}
     for entry in dead:
         by_kind[entry.kind] = by_kind.get(entry.kind, 0) + 1
-    print("Dead ends by kind:")
-    for kind, count in sorted(by_kind.items(), key=lambda kv: -kv[1]):
-        blocked = sum(d.weight for d in dead if d.kind == kind)
-        print(f"  {kind:12} {count:>6,} distinct   blocking {blocked:>6,} goal-requirement(s)")
-    print()
-    print(f"The {args.top} worst, by how many goals run into each:")
-    print()
-    for entry in dead[:args.top]:
-        names = sorted(entry.goals)
-        shown = ", ".join(names[:3]) + (f", and {len(names) - 3} more" if len(names) > 3 else "")
-        print(f"  {entry.weight:>5,} goal(s)  [{entry.kind}] {entry.what[:66]}")
-        print(f"           why: {entry.why}")
-        print(f"           runs into it: {shown[:110]}")
+    if by_kind:
+        print("Dead ends by kind:")
+        for kind, count in sorted(by_kind.items(), key=lambda kv: -kv[1]):
+            blocked = sum(d.weight for d in dead if d.kind == kind)
+            print(f"  {kind:12} {count:>6,} distinct   blocking {blocked:>6,} goal(s) in total")
+        print()
+    if args.top:
+        print(f"The {args.top} worst, by how many goals run into each:")
+        print()
+        for entry in dead[:args.top]:
+            names = sorted(entry.goals)
+            shown = ", ".join(names[:3]) + (f", and {len(names) - 3} more" if len(names) > 3 else "")
+            print(f"  {entry.weight:>5,} goal(s)  [{entry.kind}] {entry.what[:66]}")
+            print(f"           why: {entry.why}")
+            print(f"           wanted by: {shown[:110]}")
+        print()
+    _legendary_cross_check(settings, walks)
+    _report_earned(settings, earned, dead)
     if args.out:
         path = Path(args.out)
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("\n".join(
             f"{d.weight}\t{d.kind}\t{d.what}\t{d.why}\t{'; '.join(sorted(d.goals)[:20])}" for d in dead
         ) + "\n", encoding="utf-8")
-        print()
         print(f"{OK} The whole list, most-blocking first: {path}")
     return 0
+
+
+def _legendary_cross_check(settings: Settings, walks: list) -> None:
+    """Did the goal list actually cover every legendary of every kind?"""
+    published = load_legendaries(settings.reference.directory)
+    if not published:
+        print(f"{INFO} The published legendary list is not loaded, so the goal list was not cross-checked. "
+              f"Run:  python -m compass refresh gw2efficiency-legendaries")
+        return
+    visited = {w.goal.item_id for w in walks if w.goal.item_id is not None}
+    missed = [r for r in published if int(r["id"]) not in visited]
+    print(f"Cross-check against the published list of {len(published):,} legendaries:")
+    if not missed:
+        print(f"  {OK} every one of them was walked.")
+        return
+    kinds: dict[str, int] = {}
+    for row in missed:
+        kinds[str(row.get("type"))] = kinds.get(str(row.get("type")), 0) + 1
+    print(f"  {len(missed):,} were not walked - a defect in the goal list, not a gap in the data:")
+    print("    by kind: " + ", ".join(f"{k} {n}" for k, n in sorted(kinds.items())))
+    for row in missed[:10]:
+        print(f"    {row['id']:>7}  {str(row.get('name'))[:40]:40} {row.get('type')} gen {row.get('generation')}")
+    if len(missed) > 10:
+        print(f"    ... and {len(missed) - 10} more")
+
+
+def _report_earned(settings: Settings, earned: "EarnedTable", dead: list) -> None:
+    """The curated table, seeded with whatever the walk still cannot resolve."""
+    for entry in dead[:40]:
+        if entry.kind == "item" and entry.weight >= 3 and earned.by_item(entry.what) is None:
+            earned.add(Earned(item=entry.what, activity="", where="",
+                              note=f"{entry.weight} goals need it; nothing on record says where it comes from"))
+    path = earned.save(settings.storage.state_directory)
+    unconfirmed = [r for r in earned.rows if not r.confirmed]
+    print()
+    print(f"Earned by playing - {len(earned)} row(s), {len(earned.confirmed)} confirmed:")
+    for row in earned.rows:
+        mark = "confirmed" if row.confirmed else "NEEDS YOU"
+        print(f"  [{mark}] {row.item[:34]:34} {row.activity or '(what earns it?)'}")
+        if row.where or row.hours:
+            print(f"             {row.where}" + (f"  about {row.hours:g} h" if row.hours else ""))
+        if row.note:
+            print(f"             {row.note[:96]}")
+    if unconfirmed:
+        print(f"  Edit {path} to confirm these and fill in the blanks.")
 
 
 def _achievement_rows(settings: Settings) -> list[dict[str, Any]]:

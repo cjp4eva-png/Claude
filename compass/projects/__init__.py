@@ -4,7 +4,7 @@ Step 7 of the build order.  The screen's layout comes from the owner's design
 session; this package is what fills it in.
 """
 
-from .walk import Index, load_minis, load_wardrobe_sources, obtainable, walk_all, walk_goal
+from .earned import Earned, EarnedTable, SEED as EARNED_SEED
 from .requirements import (
     DeadEnd,
     Fact,
@@ -16,7 +16,24 @@ from .requirements import (
     legendary_goals,
     rank_dead_ends,
 )
+from .walk import (
+    Index,
+    MAX_DEPTH,
+    inputs_of,
+    load_gw2app_sources,
+    load_minis,
+    load_wardrobe_sources,
+    load_wiki_item_ids,
+    obtainable,
+    tree_of,
+    walk_all,
+    walk_goal,
+)
 
-__all__ = ["DeadEnd", "Fact", "Goal", "RequirementData", "Step", "Walk",
-           "collection_goals", "legendary_goals", "rank_dead_ends",
-           "obtainable", "walk_all", "walk_goal", "Index", "load_minis", "load_wardrobe_sources"]
+__all__ = [
+    "DeadEnd", "Fact", "Goal", "RequirementData", "Step", "Walk",
+    "collection_goals", "legendary_goals", "rank_dead_ends",
+    "Index", "MAX_DEPTH", "inputs_of", "tree_of", "obtainable", "walk_all", "walk_goal",
+    "load_gw2app_sources", "load_minis", "load_wardrobe_sources", "load_wiki_item_ids",
+    "Earned", "EarnedTable", "EARNED_SEED",
+]

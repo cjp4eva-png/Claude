@@ -28,11 +28,12 @@ from .gw2efficiency import CommerceBlacklistSource
 from .mysticcrafting import MysticCraftingSource
 from .wardrobe import WardrobeAnalyserSource
 from .wiki import DropRatesSource, GemStoreSource, SalvageRatesSource
+from .gw2efficiency_legendaries import Gw2EfficiencyLegendariesSource
 from .wiki_requirements import WikiRequirementsSource
 
 WEB_SOURCE_CLASSES = (
     EstreyaEventsSource, WardrobeAnalyserSource, DropRatesSource, SalvageRatesSource,
-    WikiRequirementsSource,
+    WikiRequirementsSource, Gw2EfficiencyLegendariesSource,
     DisclosureOfOddsSource, GemStoreSource, CommerceBlacklistSource, Gw2AppPsnaSource,
 )
 
@@ -83,6 +84,6 @@ __all__ = [
     "all_sources", "curated_sources", "web_sources", "source_names", "web_source_names",
     "arenanet_source_names", "WEB_SOURCE_CLASSES",
     "MysticCraftingSource", "EstreyaEventsSource", "WardrobeAnalyserSource", "ArenaNetSource",
-    "DropRatesSource", "SalvageRatesSource", "WikiRequirementsSource", "GemStoreSource", "DisclosureOfOddsSource",
+    "DropRatesSource", "SalvageRatesSource", "WikiRequirementsSource", "Gw2EfficiencyLegendariesSource", "GemStoreSource", "DisclosureOfOddsSource",
     "CommerceBlacklistSource",
 ]

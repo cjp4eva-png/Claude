@@ -1,0 +1,152 @@
+"""Nothing is a dead end until every source has been asked."""
+
+from __future__ import annotations
+
+import unittest
+
+from compass.graph import Graph
+from compass.projects import (
+    Earned,
+    EarnedTable,
+    Fact,
+    Goal,
+    Index,
+    RequirementData,
+    inputs_of,
+    load_wiki_item_ids,
+    obtainable,
+    rank_dead_ends,
+    tree_of,
+    walk_goal,
+)
+
+from tests.compass_support import temp_root
+from tests.test_graph import build_world
+
+
+def facts(*rows) -> RequirementData:
+    out = []
+    for row in rows:
+        page, prop, value, group = row[:4]
+        extra = row[4] if len(row) > 4 else {}
+        out.append(Fact(page=page, property=prop, value=value, group=group,
+                        pulled_at="2026-09-11T02:00:00+00:00", extra=extra))
+    return RequirementData(out)
+
+
+class UnionTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.root = temp_root()
+        self.ref, self.market = build_world(self.root)
+        self.graph = Graph(self.ref, self.market)
+        self.lost = next(i.id for i in self.ref.items.values()
+                         if not obtainable(self.graph, i.id)[0])
+
+    def test_with_no_source_at_all_it_is_a_dead_end(self) -> None:
+        ok, why = obtainable(self.graph, self.lost, Index(self.graph))
+        self.assertFalse(ok)
+        self.assertIn("nothing says where it comes from", why)
+
+    def test_the_wiki_answering_is_enough(self) -> None:
+        name = self.ref.items[self.lost].name
+        data = facts((name, "Sells item", name, "acquisition", {"Has vendor": ["Alisa"]}))
+        ok, why = obtainable(self.graph, self.lost, Index(self.graph, requirements=data))
+        self.assertTrue(ok)
+        self.assertIn("Alisa", why)
+
+    def test_gw2app_answering_is_enough(self) -> None:
+        index = Index(self.graph, gw2app={self.lost: "containeritem Black Lion Chest"})
+        ok, why = obtainable(self.graph, self.lost, index)
+        self.assertTrue(ok)
+        self.assertIn("gw2.app", why)
+
+    def test_the_earned_table_answering_is_enough(self) -> None:
+        name = self.ref.items[self.lost].name
+        table = EarnedTable([Earned(item=name, activity="world completion", where="Central Tyria", hours=40)])
+        ok, why = obtainable(self.graph, self.lost, Index(self.graph, earned=table))
+        self.assertTrue(ok)
+        self.assertIn("world completion", why)
+
+    def test_an_unconfirmed_row_still_answers_and_says_it_is_unconfirmed(self) -> None:
+        row = Earned(item="Gift of Battle", activity="the Gift of Battle reward track", confirmed=False)
+        self.assertIn("check in game", row.describe())
+        confirmed = Earned(item="Gift of Battle", activity="the Gift of Battle reward track", confirmed=True)
+        self.assertNotIn("check in game", confirmed.describe())
+
+
+class TreeTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.root = temp_root()
+        self.ref, self.market = build_world(self.root)
+        self.graph = Graph(self.ref, self.market)
+
+    def test_what_an_item_is_made_of_comes_from_its_recipe(self) -> None:
+        made = next((i for i in self.ref.recipes_by_output), None)
+        if made is None:
+            self.skipTest("this world crafts nothing")
+        self.assertTrue(inputs_of(self.graph, made), "a crafted item has inputs")
+
+    def test_the_tree_reaches_past_the_first_level(self) -> None:
+        made = next((i for i in self.ref.recipes_by_output), None)
+        if made is None:
+            self.skipTest("this world crafts nothing")
+        direct = inputs_of(self.graph, made)
+        whole = tree_of(self.graph, made)
+        self.assertTrue(direct <= whole, "the tree holds at least the direct inputs")
+        self.assertNotIn(made, whole, "and never itself")
+
+    def test_a_gap_deep_in_a_tree_counts_for_the_goal_above_it(self) -> None:
+        from compass.projects import Step, Walk
+        deep = [Walk(Goal("item", "Legendary A"), [Step("a missing ingredient", "item", False, "no road")]),
+                Walk(Goal("item", "Legendary B"), [Step("a missing ingredient", "item", False, "no road")])]
+        ranked = rank_dead_ends(deep)
+        self.assertEqual(2, ranked[0].weight, "a shared node counts once per goal above it")
+
+
+class WikiIdentityTests(unittest.TestCase):
+    def test_the_wiki_gives_the_api_id_of_a_page(self) -> None:
+        data = facts(("Reinforced Lens", "Has game id", "105601", "identity"),
+                     ("Karka Hatchling", "Has game id", "69815", "identity"))
+        ids = load_wiki_item_ids(data)
+        self.assertEqual(105601, ids["Reinforced Lens"])
+        self.assertEqual(69815, ids["Karka Hatchling"])
+
+    def test_an_id_the_item_endpoint_refuses_is_still_named(self) -> None:
+        root = temp_root()
+        ref, market = build_world(root)
+        graph = Graph(ref, market)
+        index = Index(graph, wiki_ids={"Reinforced Lens": 105601})
+        achievements = {9: {"id": 9, "name": "Lens Set", "type": "ItemSet",
+                            "bits": [{"type": "Item", "id": 105601, "text": ""}]}}
+        walk = walk_goal(Goal("collection", "Lens Set", achievement_id=9),
+                         graph=graph, data=RequirementData(), achievements=achievements, index=index)
+        self.assertEqual("Reinforced Lens", walk.steps[0].what,
+                         "the wiki knows the name even when the item endpoint will not answer")
+
+
+class EarnedTableTests(unittest.TestCase):
+    def test_the_seed_holds_the_two_the_owner_named(self) -> None:
+        table = EarnedTable.seeded()
+        self.assertIsNotNone(table.by_item("Gift of Exploration"))
+        self.assertIsNotNone(table.by_item("Gift of Battle"))
+        self.assertEqual([], table.confirmed, "seeded rows wait for the owner")
+
+    def test_it_survives_a_round_trip_through_the_file(self) -> None:
+        root = temp_root()
+        table = EarnedTable.seeded()
+        table.rows[0].confirmed = True
+        table.save(root)
+        again = EarnedTable.load(root)
+        self.assertEqual(len(table), len(again))
+        self.assertEqual(1, len(again.confirmed))
+
+    def test_nothing_about_it_runs_on_a_timer(self) -> None:
+        import inspect
+        from compass.projects import earned
+        text = inspect.getsource(earned)
+        self.assertNotIn("cadence", text)
+        self.assertIn("edited by hand", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

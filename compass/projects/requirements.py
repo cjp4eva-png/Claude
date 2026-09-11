@@ -42,6 +42,10 @@ class Fact:
     value: str | None
     group: str
     pulled_at: str
+    #: For an acquisition fact: who provides it, at what odds or cost.
+    extra: Mapping[str, list[str]] = field(default_factory=dict)
+    #: The page the fact was written on, which for acquisition is the provider.
+    source_page: str = ""
 
     @property
     def names_a_page(self) -> bool:
@@ -73,11 +77,14 @@ class RequirementData:
             return cls()
         def parse() -> Iterator[Fact]:
             for row in read_rows(path):
-                if not row.get("page"):
+                if not (row.get("key") or row.get("page")):
                     continue                      # the file's own header row, not a fact
-                yield Fact(page=str(row.get("page") or ""), property=str(row.get("property") or ""),
+                yield Fact(page=str(row.get("key") or row.get("page") or ""),
+                           property=str(row.get("property") or ""),
                            value=row.get("value"), group=str(row.get("group") or "requires"),
-                           pulled_at=str(row.get("pulled_at") or ""))
+                           pulled_at=str(row.get("pulled_at") or ""),
+                           extra=dict(row.get("extra") or {}),
+                           source_page=str(row.get("source_page") or ""))
         return cls(parse())
 
     def for_page(self, title: str, *, group: str | None = None) -> list[Fact]:

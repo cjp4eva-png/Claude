@@ -59,8 +59,17 @@ class Index:
 
     def __init__(self, graph: Graph, minis: Iterable[Mapping[str, Any]] = (),
                  requirements: "RequirementData | None" = None,
-                 wardrobe: Mapping[int, str] | None = None) -> None:
+                 wardrobe: Mapping[int, str] | None = None,
+                 gw2app: Mapping[int, str] | None = None,
+                 earned: Any = None,
+                 wiki_ids: Mapping[str, int] | None = None) -> None:
         self.skin_sources: dict[int, str] = dict(wardrobe or {})
+        #: item id -> what gw2.app says about where it comes from.
+        self.gw2app_sources: dict[int, str] = dict(gw2app or {})
+        #: The curated "earned by playing" table.
+        self.earned = earned
+        #: wiki page title -> API item id, from the wiki's own Has game id.
+        self.wiki_ids: dict[str, int] = dict(wiki_ids or {})
         self.skin_to_items: dict[int, list[int]] = {}
         for item in graph.reference.items.values():
             skin = getattr(item, "default_skin", None)
@@ -84,13 +93,39 @@ class Index:
         return self.mini_to_item.get(int(mini_id))
 
     def has_acquisition(self, page: str) -> str | None:
-        """What the wiki says about where a thing comes from, if anything."""
+        """What the wiki says about where a thing comes from, if anything.
+
+        Acquisition facts are filed under the item they produce, so this is a
+        lookup by the item's own name.
+        """
         if self.requirements is None:
             return None
         for fact in self.requirements.for_page(page, group="acquisition"):
-            if fact.property in ACQUISITION_PROPERTIES and fact.value:
-                return f"{fact.property.lower().removeprefix('has ')}: {fact.value}"
+            if fact.value:
+                where = ""
+                for field in ("Has vendor", "Dropped by", "Contained in", "Gathered from", "Rewarded by"):
+                    said = (fact.extra or {}).get(field)
+                    if said:
+                        where = f"{field.lower().removeprefix('has ').removeprefix('is ')} {said[0]}"
+                        break
+                return f"{fact.property.lower()}: {where or fact.value}"
         return None
+
+    def item_id_for_page(self, page: str) -> int | None:
+        """The API id the wiki records for a page, which is how a collection part
+        that names an item the item endpoint refuses is still identified."""
+        return self.wiki_ids.get(page)
+
+    def gw2app_says(self, item_id: int) -> str | None:
+        return self.gw2app_sources.get(int(item_id))
+
+    def earned_by_playing(self, name: str, item_id: int | None = None) -> Any:
+        if self.earned is None:
+            return None
+        found = self.earned.by_item(name)
+        if found is None and item_id is not None:
+            found = self.earned.by_item_id(item_id)
+        return found
 
 
 def load_wardrobe_sources(reference_dir: Any) -> dict[int, str]:
@@ -129,6 +164,57 @@ def load_wardrobe_sources(reference_dir: Any) -> dict[int, str]:
     return found
 
 
+def load_gw2app_sources(reference_dir: Any) -> dict[int, str]:
+    """item id -> what gw2.app says about where it comes from.
+
+    Already on disk from the puller: one file per item, each with
+    ``acquisitionMethods``.  Read once, at the start of a walk.
+    """
+    import gzip
+    import json as _json
+
+    folder = Path(str(reference_dir)) / "gw2app" / "items"
+    if not folder.is_dir():
+        return {}
+    found: dict[int, str] = {}
+    for path in folder.iterdir():
+        name = path.name.split(".")[0]
+        if not name.isdigit():
+            continue
+        try:
+            opener = gzip.open if path.suffix == ".gz" else open
+            with opener(path, "rt", encoding="utf-8") as handle:      # type: ignore[operator]
+                body = _json.load(handle)
+        except (OSError, EOFError, ValueError):
+            continue
+        payload = body.get("payload", body) if isinstance(body, Mapping) else {}
+        methods = payload.get("acquisitionMethods") if isinstance(payload, Mapping) else None
+        if not methods:
+            continue
+        kinds = []
+        for method in methods[:3]:
+            if isinstance(method, Mapping):
+                kind = str(method.get("kind") or method.get("type") or "").strip()
+                label = str(method.get("vendor_name") or method.get("container_name") or "").strip()
+                kinds.append(f"{kind} {label}".strip() or kind)
+        if kinds:
+            found[int(name)] = ", ".join(k for k in kinds if k)
+    return found
+
+
+def load_wiki_item_ids(data: "RequirementData | None") -> dict[str, int]:
+    """wiki page title -> API item id, from the wiki's own Has game id."""
+    if data is None:
+        return {}
+    found: dict[str, int] = {}
+    for page, facts in data.by_page.items():
+        for fact in facts:
+            if fact.property == "Has game id" and fact.value and str(fact.value).isdigit():
+                found[page] = int(fact.value)
+                break
+    return found
+
+
 def load_minis(reference_dir: Any) -> list[dict[str, Any]]:
     """The miniature list, which says which item gives each miniature."""
     from ..sources.arenanet import read_rows
@@ -162,13 +248,77 @@ def obtainable(graph: Graph, item_id: int, index: "Index | None" = None) -> tupl
     if graph.salvage is not None and graph.salvage.sources_for(item.id):
         return True, "comes out of salvaging something"
     if index is not None:
+        # Every remaining source, before anything is called a dead end.
         said = index.has_acquisition(item.name)
         if said:
             return True, f"the wiki says where it comes from ({said})"
+        said = index.gw2app_says(item.id)
+        if said:
+            return True, f"gw2.app says where it comes from ({said})"
+        earned = index.earned_by_playing(item.name, item.id)
+        if earned is not None:
+            return True, f"earned by playing: {earned.describe()}"
     ok, reason = graph.tradable(item)
     if not ok:
         return False, f"nothing says where it comes from, and it cannot be bought: {reason}"
     return False, "nothing says where it comes from: no recipe, no vendor, no container, no salvage, not listed"
+
+
+#: How deep a requirement tree is followed.  Deep enough for a legendary's gifts
+#: and their ingredients; shallow enough that a walk of every goal finishes.
+MAX_DEPTH = 6
+
+
+def inputs_of(graph: Graph, item_id: int) -> set[int]:
+    """What an item is made of, by every road the data knows - index lookups only.
+
+    Not a costing: the question is which other items stand behind this one, so
+    that a gap deep in a shared subtree is counted against every goal that needs
+    it rather than only against the one that names it.
+    """
+    found: set[int] = set()
+    for recipe in graph.reference.recipes_by_output.get(int(item_id), ()):
+        for ingredient in recipe.ingredients:
+            if ingredient.kind == "Item":
+                found.add(int(ingredient.id))
+    curated = graph.curated
+    if curated is not None:
+        for forge in curated.forge_recipes(int(item_id)):
+            for ingredient in forge.ingredients:
+                if getattr(ingredient, "item_id", None):
+                    found.add(int(ingredient.item_id))
+        for offer in curated.vendor_offers(int(item_id)):
+            for cost in offer.costs:
+                if getattr(cost, "kind", "") == "item" and getattr(cost, "id", None):
+                    found.add(int(cost.id))
+    found.discard(int(item_id))
+    return found
+
+
+def tree_of(graph: Graph, item_id: int, index: "Index | None" = None,
+            memo: dict[int, set[int]] | None = None) -> set[int]:
+    """Every item that stands behind this one, however deep."""
+    memo = memo if memo is not None else {}
+    seen: set[int] = set()
+    stack = [(int(item_id), 0)]
+    while stack:
+        current, depth = stack.pop()
+        if current in seen or depth > MAX_DEPTH:
+            continue
+        seen.add(current)
+        for nxt in inputs_of(graph, current):
+            if nxt not in seen:
+                stack.append((nxt, depth + 1))
+    seen.discard(int(item_id))
+    return seen
+
+
+def _item_step(graph: Graph, item_id: int, index: "Index | None", source: str) -> Step:
+    """One item in a tree, resolved or not."""
+    item = graph.reference.items.get(int(item_id))
+    name = item.name if item else f"item {item_id}"
+    ok, why = obtainable(graph, int(item_id), index)
+    return Step(what=name, kind="item", resolved=ok, why="" if ok else why, item_id=int(item_id), source=source)
 
 
 def _bit_step(graph: Graph, bit: Mapping[str, Any], source: str, index: "Index | None" = None) -> Step:
@@ -191,6 +341,13 @@ def _bit_step(graph: Graph, bit: Mapping[str, Any], source: str, index: "Index |
     if kind == "item" and bit_id is not None:
         item = graph.reference.items.get(int(bit_id))
         name = item.name if item else f"item {bit_id}"
+        if item is None and index is not None:
+            # The item endpoint refuses some ids the collections use; the wiki
+            # knows them by name, so ask it who this is.
+            for page, mapped in index.wiki_ids.items():
+                if mapped == int(bit_id):
+                    name = page
+                    break
         ok, why = obtainable(graph, int(bit_id), index)
         if not ok and text:
             return told_in_game(f"{name} - {text}")
@@ -238,6 +395,11 @@ def walk_goal(goal: Goal, *, graph: Graph, data: RequirementData,
         ok, why = obtainable(graph, goal.item_id, index)
         walk.steps.append(Step(what=goal.name, kind="item", resolved=ok, why="" if ok else why,
                                item_id=goal.item_id, source="the goal itself"))
+        # Everything that stands behind it, however deep: a gap in a shared
+        # subtree belongs to every goal that needs it, not only to the one that
+        # happens to name it.
+        for needed in sorted(tree_of(graph, goal.item_id, index)):
+            walk.steps.append(_item_step(graph, needed, index, f"{goal.name} is made of it"))
         for fact in data.for_page(goal.name):
             if fact.group in ("requires", "prerequisite"):
                 walk.steps.append(_fact_step(fact, graph, achievements, index))
@@ -349,4 +511,6 @@ def walk_all(goals: Iterable[Goal], *, graph: Graph, data: RequirementData,
 
 
 __all__ = ["obtainable", "walk_goal", "walk_all", "Index", "load_minis", "load_wardrobe_sources",
+           "inputs_of", "tree_of", "MAX_DEPTH",
+           "load_gw2app_sources", "load_wiki_item_ids",
            "IN_GAME_ONLY", "CONDITION_PROPERTIES", "ACQUISITION_PROPERTIES"]
