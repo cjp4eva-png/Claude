@@ -135,6 +135,48 @@ class FlattenTests(unittest.TestCase):
         self.assertEqual("400", flatten(400))
 
 
+class SliceAlphabetTests(unittest.TestCase):
+    def test_the_accented_capitals_the_game_allows_are_sliced(self) -> None:
+        from compass.sources.wiki_requirements import ACCENTED_CAPITALS, SLICE_PREFIXES
+        # Measured on the wiki 2026-09-11: [[~E*]] does not match a title spelled
+        # with an acute, and four item pages are only reachable through the
+        # accented slice.
+        self.assertEqual(22, len(ACCENTED_CAPITALS))
+        for letter in ACCENTED_CAPITALS:
+            self.assertIn(letter, SLICE_PREFIXES)
+
+    def test_the_alphabet_matches_the_name_fixture(self) -> None:
+        from compass.sources.wiki_requirements import ACCENTED_CAPITALS
+        from tests.test_url_encoding import ALLOWED_ACCENTS
+        upper = {c for c in ALLOWED_ACCENTS if c.isupper()}
+        self.assertEqual(upper, set(ACCENTED_CAPITALS), "one list of allowed letters, used in both places")
+
+    def test_a_title_character_the_wiki_will_not_slice_is_kept_out(self) -> None:
+        from compass.sources.wiki_requirements import SLICE_PREFIXES
+        self.assertNotIn("[", SLICE_PREFIXES, "the wiki answers it as a wildcard matching everything")
+
+
+class DroppedPropertiesTests(unittest.TestCase):
+    """The rewrite lost four properties; the pipeline's own count guard caught it."""
+
+    def test_every_property_the_first_pull_had_is_still_asked_for(self) -> None:
+        from compass.sources.wiki_requirements import ALL_QUERIES
+        asked = {q.name for q in ALL_QUERIES}
+        for name in ("Has story step number", "Has achievement objectives",
+                     "Salvages into", "Has recipe source"):
+            self.assertIn(name, asked)
+
+    def test_what_a_thing_salvages_into_is_filed_under_what_it_produces(self) -> None:
+        from compass.sources.wiki_requirements import ALL_QUERIES, _rows_from
+        query = next(q for q in ALL_QUERIES if q.name == "Salvages into")
+        results = {"Berserker's Pearl Carver": {"printouts": {
+            "Salvages into": [{"fulltext": "Glob of Ectoplasm"}]}}}
+        rows = list(_rows_from(results, query, observed="t", request_id="r", api_url="u", confidence="estimated"))
+        self.assertEqual("Glob of Ectoplasm", rows[0]["key"],
+                         "the question a plan asks is where the ectoplasm comes from")
+        self.assertEqual("Berserker's Pearl Carver", rows[0]["source_page"])
+
+
 class NoTimerTests(unittest.TestCase):
     def test_this_dataset_is_loaded_once_and_refreshed_by_hand(self) -> None:
         self.assertGreaterEqual(WikiRequirementsSource.default_cadence_days, 3650,

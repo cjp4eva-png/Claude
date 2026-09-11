@@ -885,6 +885,47 @@ def cmd_cost(args: argparse.Namespace) -> int:
 # Projects                                                                     #
 # --------------------------------------------------------------------------- #
 
+#: What a dependency walk reads.  If any of these is mid-refresh or stale, the
+#: walk would be reporting gaps in data that is being replaced as it reads it.
+WALK_SOURCES: tuple[str, ...] = (
+    "wiki-requirements", "api-items", "api-achievements", "api-minis", "api-skins",
+    "wardrobe", "mysticcrafting", "gw2efficiency-legendaries",
+)
+
+
+def _stale_walk_sources(settings: Settings) -> list[tuple[str, str]]:
+    """Which of the sources a walk depends on are not in a state to be read.
+
+    A source is not readable when its status is anything but current, and also
+    when a refresh is part-way through writing it: the staging folder is the
+    refresh's own workspace, and a file being rebuilt under it is not the file
+    the walk thinks it is reading.
+    """
+    import json as _json
+
+    found: list[tuple[str, str]] = []
+    manifest = Path(settings.reference.directory) / "manifest.json"
+    entries: dict[str, dict] = {}
+    if manifest.is_file():
+        try:
+            entries = (_json.loads(manifest.read_text(encoding="utf-8")) or {}).get("sources") or {}
+        except (OSError, ValueError):
+            entries = {}
+    for name in WALK_SOURCES:
+        entry = entries.get(name)
+        staging = Path(settings.reference.directory) / name / "staging"
+        if staging.is_dir() and any(staging.iterdir()):
+            found.append((name, "a refresh is part-way through writing it"))
+            continue
+        if entry is None:
+            found.append((name, "never loaded"))
+            continue
+        status = str(entry.get("status") or "")
+        if status not in ("current", "ok"):
+            found.append((name, status or "in an unknown state"))
+    return found
+
+
 def cmd_projects_dead_ends(args: argparse.Namespace) -> int:
     """Walk every legendary and every collection, and list where the data runs out.
 
@@ -894,10 +935,25 @@ def cmd_projects_dead_ends(args: argparse.Namespace) -> int:
     run into it.
     """
     settings, graph = _graph(args)
+    stale = _stale_walk_sources(settings)
+    if stale and not args.even_if_stale:
+        print(f"{BAD} Not walking: {len(stale)} source(s) this depends on are not ready to be read.")
+        for name, why in stale:
+            print(f"       {name:28} {why}")
+        print()
+        print("       Refresh them and try again:")
+        for name, _ in stale:
+            print(f"         python -m compass refresh {name}")
+        print("       Or pass --even-if-stale to walk anyway; the report will say which were stale.")
+        return 1
     data = RequirementData.load(settings.reference.directory)
     if not data.loaded:
         print(f"{BAD} The wiki requirement facts are not loaded. Run:  python -m compass refresh wiki-requirements")
         return 1
+    if stale:
+        print(f"{INFO} Walking anyway, as asked. These were not ready: "
+              + ", ".join(f"{n} ({w})" for n, w in stale))
+        print()
     achievements = {int(r["id"]): r for r in _achievement_rows(settings) if r.get("id") is not None}
     earned = EarnedTable.load(settings.storage.state_directory)
     if not len(earned):
@@ -953,12 +1009,13 @@ def cmd_projects_dead_ends(args: argparse.Namespace) -> int:
         ) + "\n", encoding="utf-8")
         print(f"{OK} The whole list, most-blocking first: {path}")
     if args.report:
-        written = _write_dead_end_report(Path(args.report), walks, dead, earned)
+        written = _write_dead_end_report(Path(args.report), walks, dead, earned, stale=stale)
         print(f"{OK} The list to curate, grouped and readable: {written}")
     return 0
 
 
-def _write_dead_end_report(path: Path, walks: list, dead: list, earned: "EarnedTable") -> Path:
+def _write_dead_end_report(path: Path, walks: list, dead: list, earned: "EarnedTable",
+                           stale: list[tuple[str, str]] | None = None) -> Path:
     """The list in the shape the owner reads it: grouped by how much it blocks."""
     complete = sum(1 for w in walks if w.complete)
     lines = [
@@ -974,6 +1031,12 @@ def _write_dead_end_report(path: Path, walks: list, dead: list, earned: "EarnedT
         "earned-by-playing table. These are yours to curate.",
         "",
     ]
+    if stale:
+        lines += ["!! READ THIS FIRST", "-" * 78,
+                  "This walk ran against data that was not ready, so the list below is not",
+                  "trustworthy. Refresh these and run it again:", ""]
+        lines += [f"  {name} - {why}" for name, why in stale]
+        lines += [""]
     for title, chosen, note in (
         ("A. BLOCKING SEVERAL GOALS", [d for d in dead if d.weight >= 3], "The ones worth your time first."),
         ("B. BLOCKING ONE OR TWO GOALS", [d for d in dead if d.weight < 3], "The long tail, same shape."),
@@ -1027,12 +1090,17 @@ def _legendary_cross_check(settings: Settings, walks: list) -> None:
 
 
 def _report_earned(settings: Settings, earned: "EarnedTable", dead: list) -> None:
-    """The curated table, seeded with whatever the walk still cannot resolve."""
-    for entry in dead[:40]:
-        if entry.kind == "item" and entry.weight >= 3 and earned.by_item(entry.what) is None:
-            earned.add(Earned(item=entry.what, activity="", where="",
-                              note=f"{entry.weight} goals need it; nothing on record says where it comes from"))
+    """The curated table, brought in line with what this walk found.
+
+    Rows the owner wrote or confirmed stay.  Rows the walk added itself last only
+    as long as the gap behind them, so a run against a bad dataset cannot leave
+    its guesses in the file for good.
+    """
+    still_missing = [d.what for d in dead if d.kind == "item" and d.weight >= 3]
+    added, dropped = earned.refresh_from_walk(still_missing)
     path = earned.save(settings.storage.state_directory)
+    if added or dropped:
+        print(f"{INFO} earned-by-playing: {added} row(s) added, {dropped} no longer needed and removed.")
     unconfirmed = [r for r in earned.rows if not r.confirmed]
     print()
     print(f"Earned by playing - {len(earned)} row(s), {len(earned.confirmed)} confirmed:")
@@ -1326,6 +1394,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--top", type=int, default=25, help="how many of the worst to print (default 25)")
     p.add_argument("--out", default=None, help="write the whole ranked list to this file")
     p.add_argument("--report", default=None, help="write the grouped, readable list to this file")
+    p.add_argument("--even-if-stale", action="store_true",
+                   help="walk even when a source it depends on is stale or mid-refresh "
+                        "(the report says which)")
     p.set_defaults(func=cmd_projects_dead_ends)
 
     p = sub.add_parser("account", help="characters, crafting levels, wallet and holdings as last recorded")

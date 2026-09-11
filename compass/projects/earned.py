@@ -11,6 +11,16 @@ Every row is stamped ``curated`` and carries whether the owner has confirmed it.
 An unconfirmed row is still used, and still says it is unconfirmed, because an
 honest "the wiki says this, check in game" beats a blank.
 
+Two kinds of row, and they are kept differently:
+
+* **The owner's.**  A seeded row, or one he has written or confirmed.  Permanent.
+  Nothing the walk does removes it.
+* **The walk's.**  A row the dead-end walk added because nothing could say where
+  something came from.  Those are a snapshot of one walk, not a fact: when a
+  later walk no longer reports that gap, the row goes.  Otherwise a single bad
+  run - one against a truncated dataset, say - leaves its guesses in the file for
+  ever.
+
 Nothing here is fetched or refreshed on a timer.  It is a file, edited by hand.
 """
 
@@ -30,7 +40,9 @@ class Earned:
     """One thing, and the playing that earns it."""
 
     item: str
-    activity: str
+    #: What earns it.  Empty when nobody has said yet, which a row the walk added
+    #: always is until the owner fills it in.
+    activity: str = ""
     where: str = ""
     #: Roughly how long it takes, in hours.  None when nobody has said.
     hours: float | None = None
@@ -40,8 +52,16 @@ class Earned:
     note: str = ""
     #: Whether the owner has looked at this row and said it is right.
     confirmed: bool = False
+    #: True when the dead-end walk added this row itself.  Such a row lasts only
+    #: as long as the gap that produced it; the owner's rows are permanent.
+    from_walk: bool = False
     source: str = "curated"
     added_at: str = ""
+
+    @property
+    def permanent(self) -> bool:
+        """Whether this row survives a walk that no longer reports its gap."""
+        return self.confirmed or not self.from_walk
 
     def describe(self) -> str:
         """The line a plan shows for this step, in the owner's words."""
@@ -61,8 +81,9 @@ class Earned:
 SEED: tuple[Earned, ...] = (
     Earned(item="Gift of Exploration", item_id=19677,
            activity="world completion in Central Tyria", where="every map in the core world",
-           hours=40.0, gives=1,
-           note="Two are needed for a first-generation legendary, so two world completions."),
+           hours=40.0, gives=2,
+           note="One world completion gives two, which is what a first-generation legendary needs. "
+                "One completion, not two."),
     Earned(item="Gift of Battle", item_id=19678,
            activity="the Gift of Battle reward track in WvW", where="World versus World",
            hours=8.0, gives=1,
@@ -99,6 +120,25 @@ class EarnedTable:
     def add(self, row: Earned) -> None:
         if self.by_item(row.item) is None:
             self.rows.append(row)
+
+    def refresh_from_walk(self, still_missing: Iterable[str]) -> tuple[int, int]:
+        """Bring the walk's own rows in line with what a walk just found.
+
+        Returns how many were added and how many dropped.  The owner's rows are
+        never touched: only rows this table added itself, and only when the gap
+        behind them is gone.
+        """
+        wanted = {name.strip().lower() for name in still_missing}
+        before = len(self.rows)
+        self.rows = [r for r in self.rows if r.permanent or r.item.strip().lower() in wanted]
+        dropped = before - len(self.rows)
+        added = 0
+        for name in sorted({n for n in still_missing}):
+            if self.by_item(name) is None:
+                self.rows.append(Earned(item=name, from_walk=True,
+                                        note="nothing on record says where this comes from"))
+                added += 1
+        return added, dropped
 
     @classmethod
     def path(cls, state_dir: str | Path) -> Path:

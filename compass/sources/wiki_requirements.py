@@ -57,7 +57,16 @@ RESET_AT = 5_000
 #: ``[[~[*]]`` does not slice at all - the wiki swallows it and matches
 #: everything, which looks like one enormous slice and then fails when it is cut
 #: finer.  Measured 2026-09-11.
-SLICE_PREFIXES: tuple[str, ...] = tuple(string.ascii_uppercase) + tuple(string.digits) + ('"', "(", "+", "'", "-", ".")
+#: The accented capitals the game allows in a name.  A title starting with one is
+#: in no plain-letter slice: [[~E*]] does not match "Eibhear Dunn" spelled with an
+#: acute, and four item pages are only reachable through [[~E-acute*]].  Same list
+#: as the name test fixture.
+ACCENTED_CAPITALS: tuple[str, ...] = tuple("ÁÂÄÀÆÇÊÉËÈÏÍÎÑŒÔÖÓÚÜÛÙ")
+
+SLICE_PREFIXES: tuple[str, ...] = (
+    tuple(string.ascii_uppercase) + ACCENTED_CAPITALS + tuple(string.digits)
+    + ('"', "(", "+", "'", "-", ".")
+)
 
 
 @dataclass(frozen=True)
@@ -98,6 +107,7 @@ SUBJECT_QUERIES: tuple[Query, ...] = (
     Query("Has personal story order requirement", "prerequisite",
           "[[Has personal story order requirement::+]]", ("Has personal story order requirement",)),
     Query("Has story chapter", "prerequisite", "[[Has story chapter::+]]", ("Has story chapter",)),
+    Query("Has story step number", "prerequisite", "[[Has story step number::+]]", ("Has story step number",)),
     Query("Has unlock item", "unlock", "[[Has unlock item::+]]", ("Has unlock item",)),
     Query("Unlocks skin", "unlock", "[[Unlocks skin::+]]", ("Unlocks skin",)),
     Query("Learned from recipe sheet", "unlock", "[[Learned from recipe sheet::+]]", ("Learned from recipe sheet",)),
@@ -108,8 +118,12 @@ SUBJECT_QUERIES: tuple[Query, ...] = (
           ("Is dropped during collection",)),
     Query("Is purchasable during collection", "collection", "[[Is purchasable during collection::+]]",
           ("Is purchasable during collection",)),
+    Query("Has achievement objectives", "collection", "[[Has achievement objectives::+]]",
+          ("Has achievement objectives",)),
     #: The in-game instruction printed on a collection part.
     Query("Has collection hint", "collection", "[[Has collection hint::+]]", ("Has collection hint",)),
+    #: How a recipe is learned, which is how a crafted step gets its "how".
+    Query("Has recipe source", "acquisition", "[[Has recipe source::+]]", ("Has recipe source",)),
     #: What turns a wiki page into an API item id.
     Query("Has game id", "identity", "[[Has game id::+]]", ("Has game id",)),
 )
@@ -128,6 +142,10 @@ ACQUISITION_QUERIES: tuple[Query, ...] = (
     Query("Rewards item", "acquisition", "[[Rewards item::+]]",
           ("Rewards item", "Rewarded by", "Has rewarded item chance", "Has reward track item"),
           key_printout="Rewards item"),
+    #: "X salvages into Y" is written on X, so filing it under Y is what makes it
+    #: answer the question a plan asks: where does Y come from?
+    Query("Salvages into", "acquisition", "[[Salvages into::+]]", ("Salvages into",),
+          key_printout="Salvages into"),
 )
 
 ALL_QUERIES: tuple[Query, ...] = SUBJECT_QUERIES + ACQUISITION_QUERIES
@@ -307,6 +325,7 @@ class WikiRequirementsSource(ReferenceSource):
             "returned": len(ALL_QUERIES) - len(progress["empty"]),
             "missing_ids": list(progress["empty"]), "invalid_ids": [],
             "facts": progress["facts"], "pages_per_query": progress["pages"],
+            "slice_prefixes": list(SLICE_PREFIXES), "queries": [q.name for q in ALL_QUERIES],
             "requests_made": progress["requests_made"], "resumed": resumed,
         }}
         tmp = target.with_suffix(target.suffix + ".tmp")
@@ -370,5 +389,5 @@ class WikiRequirementsSource(ReferenceSource):
         return lines or ["no requirement facts changed"]
 
 
-__all__ = ["WikiRequirementsSource", "SemanticAsk", "Query", "_rows_from", "SUBJECT_QUERIES", "ACQUISITION_QUERIES",
+__all__ = ["WikiRequirementsSource", "SemanticAsk", "Query", "_rows_from", "ACCENTED_CAPITALS", "SUBJECT_QUERIES", "ACQUISITION_QUERIES",
            "ALL_QUERIES", "SLICE_PREFIXES", "ASK_LIMIT", "RESET_AT", "flatten"]
