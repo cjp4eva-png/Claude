@@ -253,5 +253,30 @@ class TwoLinesMustAgreeAboutWhatHeHoldsTests(unittest.TestCase):
         self.assertIn("earn the rest in game", first.blocked)
 
 
+class AShutRoadMayStillBeNamedTests(unittest.TestCase):
+    """"Nothing on record says where this comes from" is untrue when the wiki
+    has a Battle Master who sold it until 2016."""
+
+    def a_builder(self, *facts) -> PlanBuilder:
+        return PlanBuilder(graph=a_graph(), data=RequirementData(facts))
+
+    def a_closed_offer(self) -> Fact:
+        return Fact(page="Gift of Battle", property="Sells item", value="Gift of Battle",
+                    group="acquisition", pulled_at="2026-09-11",
+                    extra={"Has vendor": ["Battle Master"], "Has availability": ["Historical"]},
+                    source_page="Battle Master#vendor1")
+
+    def test_the_only_road_on_record_is_named_with_the_reason_it_is_shut(self) -> None:
+        said = self.a_builder(self.a_closed_offer())._closed_road("Gift of Battle")
+        self.assertIn("Battle Master", said)
+        self.assertIn("historical, no longer available", said)
+
+    def test_an_open_road_is_not_reported_as_shut(self) -> None:
+        open_offer = Fact(page="Gift of Battle", property="Sells item", value="Gift of Battle",
+                          group="acquisition", pulled_at="2026-09-11",
+                          extra={"Has vendor": ["Dugan"]}, source_page="Dugan#vendor1")
+        self.assertEqual("", self.a_builder(open_offer)._closed_road("Gift of Battle"))
+
+
 if __name__ == "__main__":                      # pragma: no cover
     unittest.main()

@@ -1047,6 +1047,12 @@ class PlanBuilder:
             if line.state == BLOCKED:
                 line.state, line.unblock = READY, ""
             return
+        shut = self._closed_road(step.what)
+        if shut:
+            said(f"the only road on record: {shut}")
+            if line.state != DONE:
+                line.state = BLOCKED
+            return
         prose = self.acquisition_text.get(step.what)
         if prose:
             # Prose is not a measurement, so it says so on the line rather than
@@ -1231,6 +1237,26 @@ class PlanBuilder:
         if where:
             said += f"; the wiki says: {where[:180]}"
         return best[1], said
+
+    def _closed_road(self, name: str) -> str:
+        """The only road on record, when every road on record has closed.
+
+        "Nothing on record says where this comes from" is untrue when the wiki
+        has a Battle Master who sold it until 2016.  Naming it is worth more
+        than silence - it tells him the trail was real and where it went - as
+        long as the line says plainly that it is shut, and stays blocked.
+        """
+        if self.data is None:
+            return ""
+        for fact in self.data.closed_for(name, group="acquisition"):
+            road = self.ROADS.get(fact.property)
+            if road is None:
+                continue
+            _, field, verb = road
+            where = ((fact.extra or {}).get(field) or [""])[0]
+            if where:
+                return f"{verb} {where}, {fact.closed_because}"
+        return ""
 
     # -- what to do about a blocked line --------------------------------------
 
@@ -1476,6 +1502,10 @@ class PlanBuilder:
                 line.marked = SEEN_BY_THE_API
                 return line
             line.state, line.unblock = BLOCKED, step.blocked
+            shut = self._closed_road(step.name)
+            if shut:
+                # Every road on record has closed.  Say which, and stay blocked.
+                line.unblock = f"{step.blocked}; the only road on record: {shut}"
             guide = _guide_for(step.blocked)
             if guide:
                 # Nobody on the account has the discipline.  Levelling one is a
@@ -1485,7 +1515,9 @@ class PlanBuilder:
             line.how = _join(line.how, line.unblock)
         elif step.kind == "unknown":
             line.state = BLOCKED
-            line.unblock = step.note or "nothing in the data says where this comes from"
+            shut = self._closed_road(step.name)
+            line.unblock = (f"the only road on record: {shut}" if shut else
+                            step.note or "nothing in the data says where this comes from")
             line.how = line.unblock
             # The structured data has no road.  The wiki often says in prose what
             # no property records, and its sentence beats "nothing in the data
