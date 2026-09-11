@@ -1,0 +1,93 @@
+"""Counting what a contract asks about, wherever it actually lives.
+
+Most datasets are reference files with their counts recorded in the manifest at
+adoption, and for those this is a lookup.  Three are not:
+
+* **api-datasets** is a contract over a *group* - twelve separate files, each
+  with its own floor - so its counts are one number per file.
+* **gw2app** is not a reference dataset at all but the puller's own cache of
+  item pages, counted by reading the folder.
+* **earned-by-playing** is a file the owner edits, counted row by row.
+
+Without this they were reported as "nothing counted yet", which reads as a
+problem and is not one.  Counting belongs in one place so the status line and
+the check command can never disagree about what a dataset holds.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any, Mapping
+
+from .contract import Contract
+
+
+def measure(contract: Contract, *, rows: Mapping[str, Mapping[str, Any]],
+            reference_dir: str | Path = "", state_dir: str | Path = "") -> dict[str, int]:
+    """What this contract's dataset holds, in the names the contract uses."""
+    if contract.unit == "dataset":
+        # A group: each requirement names a dataset of its own.
+        found: dict[str, int] = {}
+        for requirement in contract.requires:
+            row = rows.get(requirement.name)
+            if row is None:
+                continue
+            counts = row.get("record_counts") or {}
+            found[requirement.name] = int(counts.get("records") or counts.get("rows")
+                                          or (sum(int(v) for v in counts.values()) if counts else 0))
+        return found
+
+    if contract.dataset == "earned-by-playing":
+        return _earned(state_dir)
+    if contract.dataset == "gw2app":
+        return _gw2app(reference_dir)
+
+    row = rows.get(contract.dataset)
+    return dict((row or {}).get("record_counts") or {})
+
+
+def _earned(state_dir: str | Path) -> dict[str, int]:
+    """One per row, by the name of the thing earned."""
+    if not state_dir:
+        return {}
+    path = Path(state_dir) / "projects" / "earned-by-playing.json"
+    if not path.is_file():
+        return {}
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    rows = raw.get("rows") if isinstance(raw, dict) else raw
+    found: dict[str, int] = {}
+    for row in rows or ():
+        if isinstance(row, Mapping) and row.get("item"):
+            found[str(row["item"])] = found.get(str(row["item"]), 0) + 1
+    return found
+
+
+def _gw2app(reference_dir: str | Path) -> dict[str, int]:
+    """The puller's cache: how many item pages, and how many say where the item
+    comes from.  Read from the folder, because nothing records it anywhere else."""
+    if not reference_dir:
+        return {}
+    folder = Path(reference_dir) / "gw2app" / "items"
+    if not folder.is_dir():
+        folder = Path(reference_dir) / "gw2app"
+        if not folder.is_dir():
+            return {}
+    files = 0
+    with_source = 0
+    for path in folder.rglob("*.json"):
+        files += 1
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        payload = raw.get("data") if isinstance(raw, Mapping) else None
+        if isinstance(payload, Mapping) and payload.get("acquisitionMethods"):
+            with_source += 1
+    return {"item_files": files, "items_with_acquisition": with_source}
+
+
+__all__ = ["measure"]

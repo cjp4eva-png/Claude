@@ -26,3 +26,15 @@
   --rarity-ascended: #fb3e8d;
   --rarity-legendary: #b47cff;
 }
+
+/* The five panel tints from the Projects design session (2026-09-11).  Each is
+   a background, a border and a label colour that belong together; a panel takes
+   all three or none of them.  They are decoration and carry no ranking: t5 is
+   not "worse" than t1, it is a different box. */
+:root {
+  --t1: #17303a; --t1-line: #2a5c6a; --t1-label: #84e2e0;
+  --t2: #2a2246; --t2-line: #52458a; --t2-label: #d3b8fa;
+  --t3: #2b2a36; --t3-line: #54526e; --t3-label: #e2d6a0;
+  --t4: #1d3028; --t4-line: #345844; --t4-label: #9fdcb2;
+  --t5: #33223a; --t5-line: #653f6e; --t5-label: #f2a6d0;
+}

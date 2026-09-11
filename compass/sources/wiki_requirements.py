@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Any, Iterator, Mapping, Sequence
 from urllib.parse import urlencode
 
+from gw2api.observability import get_logger
 from gw2api.provenance import new_request_id
 from gw2api.settings import Settings
 from gw2api.storage import write_json_atomically
@@ -324,6 +325,77 @@ class WikiRequirementsSource(ReferenceSource):
             results.update(self._walk(asker, query, prefix + character, depth + 1))
         return results
 
+    def seed_from(self, live: Path, staging: Path) -> list[str]:
+        """Take the queries the copy in use already answers, so they are not re-run.
+
+        A pull of this size costs an hour of the wiki's time.  Adding one
+        property should cost one property, and it should still cost one property
+        after the staging folder has been cleared - which it is on every
+        successful adoption.  So a run that starts with nothing staged reads the
+        copy already in use, splits it back into one file per query, and asks the
+        wiki only for what is missing.
+
+        Nothing is credited that cannot be shown to have been done: a query is
+        taken from the copy only when its header says which slices were walked,
+        and only the slices this code would walk today are credited.  Where the
+        header records what each query asked for, a query whose question has
+        since changed is not credited at all; an older header without that record
+        credits by name, which is exactly right when queries have only been
+        added.  Returns the names taken.
+        """
+        try:
+            header = read_header(live)
+        except (OSError, ValueError, json.JSONDecodeError):
+            return []
+        walked = [p for p in (header.get("slice_prefixes") or ()) if p in SLICE_PREFIXES]
+        if not walked:
+            return []                      # cannot say what was walked: run it all
+        known = set(header.get("queries") or ())
+        fingerprints = header.get("query_fingerprints") or {}
+        wanted = {}
+        for query in ALL_QUERIES:
+            if query.name not in known:
+                continue
+            if fingerprints and fingerprints.get(query.name) != query.fingerprint():
+                continue                   # it asks a different question now
+            wanted[query.name] = query
+
+        parts = staging / "parts"
+        parts.mkdir(parents=True, exist_ok=True)
+        handles = {name: (parts / (_safe_name(name) + ".jsonl")).open("w", encoding="utf-8")
+                   for name in wanted}
+        facts = dict.fromkeys(wanted, 0)
+        pages: dict[str, set[str]] = {name: set() for name in wanted}
+        try:
+            for row in read_rows(live):
+                name = str(row.get("property") or "")
+                handle = handles.get(name)
+                if handle is None:
+                    continue
+                handle.write(json.dumps(row) + "\n")
+                facts[name] += 1
+                pages[name].add(str(row.get("source_page") or row.get("key") or ""))
+        finally:
+            for handle in handles.values():
+                handle.close()
+
+        progress_path = staging / PROGRESS_FILENAME
+        progress = _load_json(progress_path) or {"request_id": new_request_id(), "queries": {}}
+        progress.setdefault("queries", {})
+        taken = []
+        for name, query in wanted.items():
+            if not facts[name]:
+                (parts / (_safe_name(name) + ".jsonl")).unlink(missing_ok=True)
+                continue                   # the copy holds nothing for it: pull it
+            progress["queries"][name] = {
+                "fingerprint": query.fingerprint(), "prefixes": sorted(walked),
+                "pages": len(pages[name]), "facts": facts[name],
+                "seeded_from": str(live.name),
+            }
+            taken.append(name)
+        write_json_atomically(progress_path, progress)
+        return sorted(taken)
+
     def fetch(self, staging: Path, settings: Settings) -> Fetched:
         """Pull whatever is not already pulled.
 
@@ -332,6 +404,11 @@ class WikiRequirementsSource(ReferenceSource):
         already fetched are kept as they are.  Adding a slice prefix runs that
         prefix for each query rather than the whole query again.  Only a change
         to what a query actually asks for throws that query's own work away.
+
+        When nothing at all is staged - a fresh machine, or the ordinary case
+        after a successful adoption cleared the folder - the copy already in use
+        is read back into per-query files first, so the same rule holds across
+        runs and not only within one.
         """
         asker = self.ask(settings)
         staging.mkdir(parents=True, exist_ok=True)
@@ -343,6 +420,17 @@ class WikiRequirementsSource(ReferenceSource):
             progress = {"request_id": new_request_id(), "queries": {}}
         request_id = progress.setdefault("request_id", new_request_id())
         state: dict[str, Any] = progress["queries"]
+        if not state:
+            live = Path(settings.reference.directory) / self.name / self.live_filename
+            if live.is_file():
+                taken = self.seed_from(live, staging)
+                if taken:
+                    progress = _load_json(progress_path) or progress
+                    progress.setdefault("request_id", request_id)
+                    state = progress["queries"]
+                    get_logger("reference").info(
+                        "wiki requirements: %d query(s) taken from the copy in use; "
+                        "asking the wiki only for the rest", len(taken))
         resumed = bool(state)
 
         for query in ALL_QUERIES:
@@ -392,6 +480,9 @@ class WikiRequirementsSource(ReferenceSource):
             "facts": facts,
             "pages_per_query": {name: int(e.get("pages", 0)) for name, e in sorted(state.items())},
             "slice_prefixes": list(SLICE_PREFIXES), "queries": [q.name for q in ALL_QUERIES],
+            # What each query actually asked for, so a later run can tell whether
+            # the copy on disk still answers the question this code is asking.
+            "query_fingerprints": {q.name: q.fingerprint() for q in ALL_QUERIES},
             "requests_made": progress.get("requests_made", asker.requests_made), "resumed": resumed,
         }}
         tmp = target.with_suffix(target.suffix + ".tmp")

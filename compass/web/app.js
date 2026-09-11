@@ -533,12 +533,18 @@
       toggleSteps($("g-fast-steps"), $("g-fast-tree"), f.steps);
     }
     $("g-others-head").textContent = "Other ways, for " + g.quantity.toLocaleString();
-    var rows = g.others.map(function (r) {
+    // When the owner came here from a plan, every way carries a button that
+    // sends that way back to the plan as his choice.
+    var plan = fromPlan();
+    var rows = g.others.map(function (r, i) {
       var cost = (r.true_cost === null || r.true_cost === undefined) ? '<span class="muted">cost not known</span>' : money(r.true_cost);
       var wp = r.waypoint ? ' <button type="button" class="wp" data-wp="' + r.waypoint.replace(/"/g, "&quot;") + '">copy ' + r.waypoint + "</button>" : "";
+      var use = plan ? "<td class='n'><button type='button' class='btnish use-for' data-way='" + i + "'>" +
+        (plan.chosenKey === routeKey(r) ? "✓ used for " + esc(plan.project) : "use for " + esc(plan.project)) + "</button></td>" : "";
       return "<tr" + (r.blocked || r.losing ? " class='stopped'" : "") + "><td class='what'>" + r.label + "</td><td><div class='describe'>" +
-        (r.describe || r.name) + wp + "</div><div class='rnote'>" + r.note + "</div></td><td class='n'>" + cost + "</td></tr>";
+        (r.describe || r.name) + wp + "</div><div class='rnote'>" + r.note + "</div></td><td class='n'>" + cost + "</td>" + use + "</tr>";
     });
+    state.ways = g.others;
     if (!rows.length) { $("g-others").innerHTML = "<tr><td class='empty'>no other way is known</td></tr>"; return; }
     fold($("g-others"), rows, ROUTES_CAP, function (n) { return n.toLocaleString() + " more ways"; }, 3);
   }
@@ -546,6 +552,36 @@
     state.getQty = Math.max(1, parseInt($("g-qty").value || "1", 10));
     working("Working out the routes for " + state.getQty.toLocaleString() + ". This walks every way the game offers, so it can take a few seconds.");
     loadGetMore();
+  });
+
+  // ------------------------------------------- came here from a plan ------
+  function esc(t) { return String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;"); }
+  function routeKey(r) { return (r.label || "") + "|" + (r.describe || r.name || ""); }
+  function fromPlan() {
+    var params = new URLSearchParams(location.search);
+    var project = params.get("for");
+    if (!project) return null;
+    return { project: project, step: params.get("step") || "", need: params.get("need") || "", chosenKey: state.chosenKey };
+  }
+  document.addEventListener("click", function (e) {
+    var b = e.target.closest ? e.target.closest("button.use-for") : null;
+    if (!b) return;
+    var plan = fromPlan();
+    var way = (state.ways || [])[parseInt(b.dataset.way, 10)];
+    if (!plan || !way) return;
+    fetch("/api/projects/chose", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: plan.project, step: plan.step || (state.data && state.data.item.name),
+        route: { key: routeKey(way), kind: (way.label || "").toLowerCase(), text: way.describe || way.name,
+                 cost: way.true_cost === null || way.true_cost === undefined ? "not priced" : moneyText(way.true_cost),
+                 copper: way.true_cost, time: way.time || "", note: way.note || "" } })
+    }).then(function () {
+      state.chosenKey = routeKey(way);
+      // The other buttons go back to their unchosen wording: one way is used.
+      document.querySelectorAll("button.use-for").forEach(function (other) {
+        other.textContent = "use for " + plan.project;
+      });
+      b.textContent = "✓ used for " + plan.project;
+    });
   });
 
   // --------------------------------------------------------------- tabs --

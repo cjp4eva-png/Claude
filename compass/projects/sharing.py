@@ -153,7 +153,7 @@ def plan_all(store: ProjectStore, *, graph: Any, earned: EarnedTable | None = No
                  for item_id in reservations.claims}
         builder = PlanBuilder(graph=graph, earned=earned, pinned=project.pinned,
                              said_done=project.said_done, reserved=taken, pace=pace,
-                             max_lines=max_lines)
+                             chosen=project.chosen, max_lines=max_lines)
         plan = builder.build(project)
         plans[project.name] = plan
         for line in plan.lines:

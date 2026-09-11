@@ -135,7 +135,7 @@ def cmd_init(args: argparse.Namespace) -> int:
     return 0
 
 
-def _contract_line(dataset: str, counts: dict) -> str:
+def _contract_line(dataset: str, counts: dict, fetched_at: str = "") -> str:
     """Whether this dataset satisfies its contract, or exactly what is missing."""
     from .contracts import check, load_contracts
 
@@ -153,7 +153,16 @@ def _contract_line(dataset: str, counts: dict) -> str:
         return "no contract for this one"
     if not counts:
         return "contract not checked: nothing counted yet"
-    return check(contract, counts).describe()
+    result = check(contract, counts)
+    if result.missing and fetched_at and contract.measured_at and fetched_at[:10] < contract.measured_at[:10]:
+        # The copy in use was adopted before this contract was written, so these
+        # counts were never taken against it.  That is not the same as the data
+        # lacking them, and saying so would send him hunting a problem that may
+        # not be there.
+        return (f"contract not checked: this copy was adopted on {fetched_at[:10]}, before the contract "
+                f"was written on {contract.measured_at[:10]} - run:  "
+                f"python -m compass refresh {dataset} --force")
+    return result.describe()
 
 
 def cmd_status(args: argparse.Namespace) -> int:
@@ -190,7 +199,7 @@ def cmd_status(args: argparse.Namespace) -> int:
                   f"  |  {cadence}"
                   f"{'' if row['auto_adopt'] else '  |  changes need review'}")
             print(f"       {_counts(row.get('record_counts') or {})}")
-            print(f"       {_contract_line(row['source'], row.get('record_counts') or {})}")
+            print(f"       {_contract_line(row['source'], row.get('record_counts') or {}, row.get('fetched_at') or '')}")
         if row.get("failure_reason"):
             print(f"       last problem: {row['failure_reason']}")
         pending = row.get("pending")
@@ -1281,6 +1290,63 @@ def cmd_projects_plan(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_check(args: argparse.Namespace) -> int:
+    """Every data contract, and every golden question, against the data in use.
+
+    The contracts say what each dataset must contain; the questions ask what the
+    data is actually for.  Counts can hold while an answer quietly changes - the
+    acquisition pull kept its row count exactly while being filed under the wrong
+    page - so both are asked, and both have to pass.
+    """
+    from .contracts import ask_all, load_contracts, load_questions, measure
+    from .graph.factory import build_graph
+    from .projects import RequirementData
+
+    settings, store = _load(args)
+    rows = {row["source"]: row for row in store.status_rows()}
+
+    print("Data contracts")
+    contracts = load_contracts()
+    bad = 0
+    for name in sorted(contracts):
+        contract = contracts[name]
+        counts = measure(contract, rows=rows, reference_dir=settings.reference.directory,
+                         state_dir=settings.storage.state_directory)
+        row = rows.get(name) or {}
+        line = _contract_line(name, counts, row.get("fetched_at") or "")
+        mark = OK if line.startswith("contract satisfied") else INFO if "not checked" in line else BAD
+        bad += 0 if mark is OK else 1
+        print(f"{mark} {name}: {line}")
+    print()
+
+    print("Golden questions")
+    print(f"       loading the data they ask about; this takes a minute")
+    graph = build_graph(settings)
+    data = RequirementData.load(settings.reference.directory)
+    masteries = {}
+    path = Path(settings.reference.directory) / "api-masteries" / "masteries.jsonl"
+    if path.is_file():
+        masteries = {int(r["id"]): r for r in read_reference_rows(path) if r.get("id") is not None}
+    world = {"requirements": data, "graph": graph, "masteries": masteries,
+             "account": AccountState.load(settings.storage.directory),
+             "earned": EarnedTable.load(settings.storage.state_directory)}
+    answers = ask_all(world, include_pending=True)
+    passed = 0
+    for answer in answers:
+        mark = OK if answer.ok else (INFO if answer.state == "waiting" else BAD)
+        passed += 1 if answer.ok else 0
+        bad += 0 if answer.ok else 1
+        print(f"{mark} {answer.question.id}: {answer.question.asks}")
+        print(f"       wants: {answer.question.answer}")
+        print(f"       got:   {answer.got or answer.skipped}")
+        if answer.question.disagrees_with_the_brief:
+            print(f"       note:  {answer.question.disagrees_with_the_brief}")
+    print()
+    print(f"{OK if not bad else BAD} {len(contracts)} contract(s), {passed} of {len(answers)} question(s) answered as written down."
+          + ("" if not bad else f"  {bad} need(s) attention."))
+    return 0 if not bad else 1
+
+
 def cmd_item(args: argparse.Namespace) -> int:
     settings, graph = _graph(args)
     if args.search:
@@ -1550,6 +1616,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--out", help="also write it to a file")
     p.set_defaults(func=cmd_projects_plan)
 
+    p = sub.add_parser("check", help="every data contract and every golden question, against the data in use")
+    p.set_defaults(func=cmd_check)
     p = sub.add_parser("account", help="characters, crafting levels, wallet and holdings as last recorded")
     p.set_defaults(func=cmd_account)
     p = sub.add_parser("window", help="open the Compass window (the item screen) on the second monitor")

@@ -1,0 +1,407 @@
+/* The Projects screen.
+
+   Layout from the owner's design session on 2026-09-11; the written-down copy
+   is docs/projects-screen-layout.md.  Column widths and headers come down in
+   the payload from the one shared column list, so nothing is repeated here.
+
+   One menu control is used everywhere a choice is made: the priority menu, the
+   "+N more" tab menu, and anything added later. */
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var state = { open: "", data: null, showAll: false, from: null };
+
+  function api(path) {
+    return fetch(path, { cache: "no-store" }).then(function (r) {
+      return r.json().then(function (j) { j.__status = r.status; return j; });
+    });
+  }
+  function post(path, body) {
+    return fetch(path, { method: "POST", headers: { "Content-Type": "application/json" },
+                         body: JSON.stringify(body || {}) }).then(function (r) { return r.json(); });
+  }
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined && text !== null) e.textContent = text;
+    return e;
+  }
+  // Anything clickable is a real button, so it can be reached with the keyboard
+  // and read out as a control rather than as decoration.
+  function clicky(cls, text, onClick, title) {
+    var b = el("button", cls, text);
+    b.type = "button";
+    if (title) b.title = title;
+    b.addEventListener("click", onClick);
+    return b;
+  }
+
+  // ------------------------------------------------- the one menu control --
+  // A list of choices with a tick column.  Opening one closes any other, and a
+  // click anywhere else closes it: there is never more than one menu open.
+  var openMenu = null;
+  function closeMenu() {
+    if (!openMenu) return;
+    if (openMenu.menu.parentNode) openMenu.menu.parentNode.removeChild(openMenu.menu);
+    if (openMenu.scrim.parentNode) openMenu.scrim.parentNode.removeChild(openMenu.scrim);
+    openMenu = null;
+  }
+  function menu(button, options, opts) {
+    opts = opts || {};
+    button.addEventListener("click", function (e) {
+      e.stopPropagation();
+      var wasMine = openMenu && openMenu.button === button;
+      closeMenu();
+      if (wasMine) return;
+      var box = el("div", "menu" + (opts.right ? " right" : ""));
+      options.forEach(function (o) {
+        var row = el("button", "menu-item");
+        row.type = "button";
+        row.appendChild(el("span", "tick", o.chosen ? "✓" : ""));
+        row.appendChild(el("span", "label", o.label));
+        if (o.note) row.appendChild(el("span", "note", o.note));
+        row.addEventListener("click", function (ev) { ev.stopPropagation(); closeMenu(); o.pick(); });
+        box.appendChild(row);
+      });
+      var scrim = el("div", "scrim");
+      scrim.addEventListener("click", closeMenu);
+      document.body.appendChild(scrim);
+      button.parentNode.appendChild(box);
+      openMenu = { button: button, menu: box, scrim: scrim };
+    });
+    return button;
+  }
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape") closeMenu(); });
+
+  // ------------------------------------------------------------ the tabs --
+  function renderTabs(d) {
+    var row = $("proj-tabs");
+    row.innerHTML = "";
+    d.tabs.forEach(function (t) {
+      var b = el("button", "tab-btn" + (t.open ? " on" : ""), t.label);
+      b.type = "button";
+      b.title = t.note;
+      b.addEventListener("click", function () { openProject(t.name); });
+      row.appendChild(b);
+    });
+    if (d.folded && d.folded.length) {
+      var wrap = el("div", "menuwrap");
+      var more = el("button", "tab-btn", "+" + d.folded.length + " more ▾");
+      more.type = "button";
+      menu(more, d.folded.map(function (t) {
+        return { label: t.label, note: t.note, chosen: t.open, pick: function () { openProject(t.name); } };
+      }));
+      wrap.appendChild(more);
+      row.appendChild(wrap);
+    }
+    row.appendChild(el("div", "spacer"));
+    var add = el("button", "btnish", "+ New project");
+    add.type = "button";
+    add.addEventListener("click", newProject);
+    row.appendChild(add);
+  }
+
+  // ---------------------------------------------------------- the header --
+  function renderHeader(d) {
+    var h = d.header, head = $("proj-head");
+    head.innerHTML = "";
+    if (!h || !h.name) return;
+    head.appendChild(el("h1", null, h.name));
+    var chip = el("span", "chip " + (h.priority === "High" ? "BLOCKED" : h.priority === "Low" ? "DONE" : "WAITING"), h.chip);
+    head.appendChild(chip);
+    head.appendChild(el("div", "muted", h.what + (h.started ? ", started " + h.started : "")));
+    head.appendChild(el("div", "spacer"));
+
+    var wrap = el("div", "menuwrap");
+    var prio = el("button", "btnish", "Priority: " + h.priority + " ▾");
+    prio.type = "button";
+    menu(prio, (d.priorities || []).map(function (p) {
+      return { label: p, chosen: p === h.priority,
+               pick: function () { post("/api/projects/priority", { name: h.name, priority: p }).then(reload); } };
+    }), { right: true });
+    wrap.appendChild(prio);
+    head.appendChild(wrap);
+
+    // Remove asks in place.  The button becomes the question; there is no pop-up.
+    var slot = el("span", "asks");
+    var remove = el("button", "btnish warn", "Remove");
+    remove.type = "button";
+    remove.addEventListener("click", function () {
+      slot.innerHTML = "";
+      slot.appendChild(el("span", null, h.remove_asks));
+      var yes = el("button", "btnish warn", "Yes, remove");
+      yes.type = "button";
+      yes.addEventListener("click", function () {
+        post("/api/projects/remove", { name: h.name }).then(function (r) {
+          state.open = r.open || ""; reload();
+        });
+      });
+      var no = el("button", "btnish", "No");
+      no.type = "button";
+      no.addEventListener("click", function () { renderHeader(d); });
+      slot.appendChild(yes); slot.appendChild(no);
+    });
+    slot.appendChild(remove);
+    head.appendChild(slot);
+  }
+
+  // --------------------------------------------------------- the summary --
+  function renderBoxes(d) {
+    var row = $("proj-boxes");
+    row.innerHTML = "";
+    (d.summary || []).forEach(function (b) {
+      var box = el("div", "box4 tint-" + b.tint);
+      box.appendChild(el("h3", null, b.title));
+      box.appendChild(el("div", "val", b.value));
+      if (b.bar !== undefined && b.bar !== null) {
+        var bar = el("div", "bar"), fill = el("div");
+        fill.style.width = Math.round(b.bar * 100) + "%";
+        bar.appendChild(fill);
+        box.appendChild(bar);
+      }
+      box.appendChild(el("div", "sub", b.sub));
+      row.appendChild(box);
+    });
+  }
+
+  // ------------------------------------------------------------ the plan --
+  function cellStyle(cell, column) {
+    // A width of "84px" is fixed; anything else is a flex shorthand.
+    if (/^[\d.]+px$/.test(column.width)) { cell.style.width = column.width; cell.style.flex = "none"; }
+    else cell.style.flex = column.width;
+    if (column.numeric) cell.classList.add("n");
+  }
+
+  function renderPlan(d) {
+    $("plan-title").textContent = "The plan for " + (d.header.name || "");
+    $("plan-sub").textContent = d.subtitle || "";
+    $("plan-foot").textContent = d.footnote || "";
+
+    var rows = $("plan-rows");
+    rows.innerHTML = "";
+    var head = el("div", "planrow head");
+    d.columns.forEach(function (c) {
+      var cell = el("div", "cell muted", c.label);
+      cellStyle(cell, c);
+      head.appendChild(cell);
+    });
+    rows.appendChild(head);
+
+    var lines = state.showAll ? d.lines : d.lines.slice(0, d.shown);
+    lines.forEach(function (line) { rows.appendChild(planRow(d, line)); });
+
+    var hidden = d.total - lines.length;
+    var all = $("plan-all");
+    all.hidden = d.total <= d.shown;
+    all.textContent = state.showAll ? "show fewer" : "show all " + d.total;
+    all.onclick = function () { state.showAll = !state.showAll; renderPlan(d); };
+    if (hidden > 0 && !state.showAll) {
+      var note = el("div", "planfoot", hidden.toLocaleString() + " more step(s) folded.");
+      rows.appendChild(note);
+    }
+  }
+
+  function planRow(d, line) {
+    var row = el("div", "planrow");
+    d.columns.forEach(function (c) {
+      var cell = el("div", "cell");
+      cellStyle(cell, c);
+      if (c.key === "state") {
+        cell.appendChild(el("span", "chip " + line.state, line.state));
+      } else if (c.key === "kind") {
+        cell.classList.add("kind");
+        cell.textContent = line.kind;
+      } else if (c.key === "step") {
+        cell.appendChild(el("span", null, line.step));
+        if (line.start_now) {
+          cell.appendChild(el("span", "chip startnow",
+                              "START NOW · " + line.start_now + " DAY" + (line.start_now === 1 ? "" : "S")));
+        }
+        if (line.other_ways) {
+          cell.appendChild(clicky("linkish", "other ways ↗", function () { otherWays(d, line); },
+                                  "see every way of getting this, and pick one"));
+        }
+      } else if (c.key === "need") {
+        cell.textContent = Number(line.need).toLocaleString();
+      } else if (c.key === "have") {
+        cell.classList.add("muted");
+        cell.textContent = Number(line.have).toLocaleString();
+      } else if (c.key === "get") {
+        cell.textContent = line.get;
+      } else if (c.key === "time") {
+        cell.classList.add("muted");
+        cell.textContent = line.time;
+      } else if (c.key === "how") {
+        cell.classList.add("muted");
+        cell.appendChild(el("span", null, line.how));
+        if (line.unconfirmed) cell.appendChild(el("span", "unconf", " · unconfirmed"));
+        if (line.pinned) {
+          cell.appendChild(clicky("wp", "🔒 pinned " + line.pinned.toLocaleString(), function () {
+            post("/api/projects/pin", { name: d.header.name, step: line.step, units: 0 }).then(reload);
+          }, "these are held for this project whatever the order says; click to unpin"));
+        } else if (line.have > 0 && line.state !== "DONE") {
+          cell.appendChild(clicky("wp", "🔓 pin " + line.have.toLocaleString(), function () {
+            post("/api/projects/pin", { name: d.header.name, step: line.step, units: line.have }).then(reload);
+          }, "reserve these to this project, whatever the priority order says"));
+        }
+      } else if (c.key === "marked") {
+        if (line.can_tick) {
+          cell.appendChild(clicky("wp" + (line.said_done_at ? " done" : ""),
+            line.said_done_at ? "☑ done today, you said" : "☐ I did this in game",
+            function () {
+              post("/api/projects/done", { name: d.header.name, step: line.step, done: !line.said_done_at }).then(reload);
+            },
+            line.said_done_at ? "you said so at " + line.said_done_at
+                              : "the API cannot see this one, so tell it yourself"));
+        } else {
+          cell.appendChild(el("span", "muted", line.marked));
+        }
+      }
+      row.appendChild(cell);
+    });
+    return row;
+  }
+
+  // ----------------------------------------------------- the shared panel --
+  function renderShared(d) {
+    var s = d.shared || {};
+    $("shared-title").textContent = s.title || "Shared work";
+    $("shared-sub").textContent = s.subtitle || "";
+    var body = $("shared-body");
+    body.innerHTML = "";
+    var lines = s.sentences || [];
+    if (!lines.length) {
+      body.appendChild(el("div", "muted", s.none || ""));
+    } else {
+      lines.forEach(function (t) { body.appendChild(el("div", null, t)); });
+    }
+    $("shared-rule").textContent = s.rule || "";
+  }
+
+  // ------------------------------------------- other ways, and coming back --
+  // The plan hands the Item screen a reason for being there: which project, and
+  // how many are still needed.  Coming back restores the plan as it was.
+  function otherWays(d, line) {
+    if (!line.item_id) return;
+    var context = { project: d.header.name, step: line.step, need: line.short || line.need,
+                    open: state.open, showAll: state.showAll };
+    try { sessionStorage.setItem("compass.fromPlan", JSON.stringify(context)); } catch (e) { /* private window */ }
+    window.location.href = "/item/" + line.item_id + "?for=" + encodeURIComponent(d.header.name) +
+      "&step=" + encodeURIComponent(line.step) + "&need=" + context.need;
+  }
+
+  // ------------------------------------------------------ a new project ----
+  function newProject() {
+    var typed = window.prompt("What are you working towards?  A legendary, a collection, a skin or an item.");
+    if (!typed) return;
+    api("/api/projects/search?q=" + encodeURIComponent(typed)).then(function (r) {
+      var found = r.matches || [];
+      if (!found.length) { window.alert("Nothing on your account's data matches \"" + typed + "\"."); return; }
+      // Everything that matches, listed in the same menu control.  Never a guess.
+      var anchor = $("proj-tabs").querySelector("button.btnish");
+      var wrap = anchor.parentNode;
+      var picker = el("div", "menuwrap");
+      var hidden = el("button", "btnish", "pick one of " + found.length);
+      hidden.type = "button";
+      menu(hidden, found.map(function (m) {
+        var extra = [m.rarity, m.type].filter(Boolean).join(" ");
+        return { label: m.name, note: extra,
+                 pick: function () {
+                   post("/api/projects", { name: m.name, kind: m.kind, item_id: m.item_id,
+                                           achievement_id: m.achievement_id, quantity: 1 })
+                     .then(function (res) { state.open = res.open || m.name; picker.remove(); reload(); });
+                 } };
+      }), { right: true });
+      picker.appendChild(hidden);
+      wrap.appendChild(picker);
+      hidden.click();
+    });
+  }
+
+  // ------------------------------------------------------------- loading --
+  function openProject(name) {
+    state.open = name;
+    state.showAll = false;
+    reload();
+  }
+
+  function reload() {
+    return api("/api/projects" + (state.open ? "?open=" + encodeURIComponent(state.open) : ""))
+      .then(function (d) {
+        if (d.error) { return; }
+        state.data = d;
+        state.open = d.open || "";
+        show(d);
+      });
+  }
+
+  function show(d) {
+    $("loading").hidden = true;
+    $("welcome").hidden = true;
+    $("item").hidden = true;
+    $("projects").hidden = false;
+    $("nav-projects").classList.add("on");
+    $("nav-item").classList.remove("on");
+    if (d.empty && !d.header.name) {
+      $("proj-tabs").innerHTML = "";
+      renderTabs(d);
+      $("proj-head").innerHTML = "";
+      $("proj-head").appendChild(el("div", "muted", d.empty));
+      $("proj-boxes").innerHTML = "";
+      $("plan-rows").innerHTML = "";
+      $("plan-sub").textContent = "";
+      $("plan-foot").textContent = "";
+      $("shared-body").innerHTML = "";
+      $("shared-rule").textContent = "";
+      return;
+    }
+    renderTabs(d);
+    renderHeader(d);
+    renderBoxes(d);
+    renderPlan(d);
+    renderShared(d);
+  }
+
+  // The Projects tab in the app bar, and the /projects address.
+  $("nav-projects").addEventListener("click", function () {
+    history.pushState({ projects: true }, "", "/projects");
+    reload();
+  });
+  window.addEventListener("popstate", function () {
+    if (location.pathname.indexOf("/projects") === 0) reload();
+  });
+
+  // The banner on the Item screen, when the owner came here from a plan.
+  function banner() {
+    var params = new URLSearchParams(location.search);
+    var forName = params.get("for");
+    if (!forName) { $("fromplan").hidden = true; return; }
+    var need = params.get("need") || "";
+    var step = params.get("step") || "";
+    $("fromplan").hidden = false;
+    $("back-to-plan").textContent = "← Back to " + forName + "'s plan";
+    $("fromplan-note").textContent = "You came here from the plan.  Pick a way to get the " +
+      (need ? Number(need).toLocaleString() + " " : "") + step + " " + forName + " still needs, " +
+      "and it goes back with you.";
+    $("back-to-plan").addEventListener("click", function () {
+      var saved = null;
+      try { saved = JSON.parse(sessionStorage.getItem("compass.fromPlan") || "null"); } catch (e) { /* ignore */ }
+      if (saved) { state.open = saved.open || forName; state.showAll = !!saved.showAll; }
+      else { state.open = forName; }
+      history.pushState({ projects: true }, "", "/projects");
+      reload();
+    });
+  }
+
+  if (location.pathname.indexOf("/projects") === 0) {
+    var tries = 0;
+    (function wait() {
+      api("/api/status").then(function (s) {
+        if (s.loaded) { reload(); return; }
+        if (tries++ < 600) setTimeout(wait, 1000);
+      }).catch(function () { if (tries++ < 600) setTimeout(wait, 1000); });
+    })();
+  }
+  banner();
+  window.compassProjects = { reload: reload, open: openProject };
+})();

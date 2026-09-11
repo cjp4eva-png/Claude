@@ -20,6 +20,9 @@ Routes (JSON unless said otherwise):
     GET  /api/item/<id>/getmore?qty=   the routes to obtain more (worked out in the background)
     POST /api/ledger             one hand-recorded trade (append-only)
     POST /api/holdback           units of an item the owner holds back from selling
+    GET  /api/projects?open=      the Projects screen: tabs, summary, the plan, shared work
+    GET  /api/projects/search?q=  everything that matches, for naming a new project
+    POST /api/projects            add one; /remove /priority /pin /done /chose change one
 """
 
 from __future__ import annotations
@@ -48,10 +51,21 @@ from .graph.model import Book, Item, Step, format_gold
 from .graph.valuation import Graph, net_after_fees
 from .manifest import parse_time
 from .position import CostBasis, Sale, fifo
+from .projects import (EarnedTable, Project, ProjectStore, matches as project_matches,
+                       overlaps as project_overlaps, pin as pin_stack, plan_all)
+from .screens import projects as projects_screen
 from .series import SeriesStore
 from .sources.arenanet import read_rows
 from .transactions import Ledger, MANUAL_KINDS, Transaction, add_manual
 from gw2api.storage import write_json_atomically
+
+
+def _maybe_int(value: Any) -> int | None:
+    """An id from the page, or nothing.  An empty box is not a zero."""
+    if value in (None, "", "null"):
+        return None
+    return int(value)
+
 
 WEB_DIR = Path(__file__).parent / "web"
 SPANS: dict[str, _dt.timedelta | None] = {
@@ -101,6 +115,63 @@ class AppState:
         self._jobs_running: set[tuple[int, int]] = set()
         self._jobs_lock = threading.Lock()
         self._engine_lock = threading.Lock()
+        self._plans: dict[str, Any] | None = None
+        self._plans_mark: tuple[Any, ...] | None = None
+
+    # -- projects -----------------------------------------------------------
+
+    @property
+    def projects_path(self) -> Path:
+        return ProjectStore.path(self.settings.storage.state_directory)
+
+    def project_store(self) -> ProjectStore:
+        return ProjectStore.load(self.settings.storage.state_directory)
+
+    def save_projects(self, store: ProjectStore) -> None:
+        store.save(self.settings.storage.state_directory)
+        with self.lock:
+            self._plans = None                       # the plans are now out of date
+
+    def achievements(self) -> dict[int, dict[str, Any]]:
+        """Collections and achievements, for naming a goal.  Read once."""
+        with self.lock:
+            if getattr(self, "_achievements", None) is not None:
+                return self._achievements               # type: ignore[return-value]
+        path = Path(self.settings.reference.directory) / "api-achievements" / "achievements.jsonl"
+        found: dict[int, dict[str, Any]] = {}
+        if path.is_file():
+            for row in read_rows(path):
+                if row.get("id") is not None:
+                    found[int(row["id"])] = row
+        with self.lock:
+            self._achievements = found
+        return found
+
+    def plans(self) -> dict[str, Any]:
+        """Every project's plan, worked out once and kept until something changes.
+
+        A plan walks the cost tree, which takes seconds, so it is not rebuilt for
+        every request.  It is thrown away when the projects file changes or the
+        resident data reloads, and never otherwise.
+        """
+        graph, _ = self.snapshot()
+        store = self.project_store()
+        try:
+            stamp = self.projects_path.stat().st_mtime_ns
+        except OSError:
+            stamp = 0
+        mark = (stamp, self.loaded_at.isoformat() if self.loaded_at else "", len(store))
+        with self.lock:
+            if self._plans is not None and self._plans_mark == mark:
+                return {**self._plans, "store": store}
+        earned = EarnedTable.load(self.settings.storage.state_directory)
+        with self._engine_lock:                       # one cost walk at a time
+            plans, reservations = plan_all(store, graph=graph, earned=earned)
+        shared = project_overlaps(plans, reservations)
+        built = {"plans": plans, "reservations": reservations, "overlaps": shared}
+        with self.lock:
+            self._plans, self._plans_mark = built, mark
+        return {**built, "store": store}
 
     # -- what changed -------------------------------------------------------
 
@@ -860,8 +931,22 @@ class CompassHandler(BaseHTTPRequestHandler):
         now = _dt.datetime.now(tz=_dt.timezone.utc)
         state = self.state
         try:
-            if path == "/" or path.startswith("/item"):
+            if path == "/" or path.startswith("/item") or path.startswith("/projects"):
                 self._file(WEB_DIR / "index.html")
+            elif path == "/api/projects":
+                built = state.plans()
+                view = projects_screen.build(built["store"], built["plans"], built["reservations"],
+                                             built["overlaps"], open_name=(query.get("open") or [""])[0])
+                payload = view.to_dict()
+                plan = built["plans"].get(view.open_project)
+                payload["subtitle"] = projects_screen.subtitle(plan) if plan else ""
+                payload["footnote"] = projects_screen.PLAN_FOOTNOTE
+                self._json(payload)
+            elif path == "/api/projects/search":
+                graph, _ = state.snapshot()
+                self._json({"matches": project_matches((query.get("q") or [""])[0],
+                                                       items=graph.reference.items,
+                                                       achievements=state.achievements())})
             elif path.startswith("/static/"):
                 name = Path(path[len("/static/"):]).name
                 self._file(WEB_DIR / name)
@@ -912,6 +997,73 @@ class CompassHandler(BaseHTTPRequestHandler):
             state.log.warning("request failed path=%s error=%s", path, exc, exc_info=True)
             self._json({"error": str(exc)}, 500)
 
+    def _projects_post(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
+        """Adding, removing, ordering, pinning and ticking - all in one place.
+
+        Every one of them writes the projects file and then drops the cached
+        plans, so the next read is worked out from what he just changed.
+        """
+        state = self.state
+        store = state.project_store()
+        what = path[len("/api/projects"):].strip("/")
+
+        if what in ("", "add"):
+            name = str(body.get("name") or "").strip()
+            if not name:
+                raise ValueError("a project needs a name")
+            project = Project(name=name, kind=str(body.get("kind") or "item"),
+                              quantity=max(1, int(body.get("quantity") or 1)),
+                              item_id=_maybe_int(body.get("item_id")),
+                              achievement_id=_maybe_int(body.get("achievement_id")),
+                              skin_id=_maybe_int(body.get("skin_id")))
+            if body.get("priority"):
+                project.priority = str(body["priority"])
+            made = store.add(project)
+            state.save_projects(store)
+            return {"ok": True, "open": made.name}
+
+        project = store.get(str(body.get("name") or ""))
+        if project is None:
+            raise ValueError(f"there is no project called \"{body.get('name')}\"")
+
+        if what == "remove":
+            store.remove(project.name)
+            state.save_projects(store)
+            nxt = store.active[0].name if store.active else ""
+            return {"ok": True, "removed": project.name, "open": nxt}
+        if what == "priority":
+            if not store.set_priority(project.name, str(body.get("priority") or "")):
+                raise ValueError("a priority is High, Medium or Low")
+            state.save_projects(store)
+            return {"ok": True, "open": project.name, "priority": project.priority}
+        if what == "pin":
+            pin_stack(project, str(body.get("step") or ""), int(body.get("units") or 0))
+            state.save_projects(store)
+            return {"ok": True, "open": project.name, "pinned": project.pinned}
+        if what == "done":
+            step = str(body.get("step") or "")
+            if not step:
+                raise ValueError("say which step")
+            if body.get("done"):
+                when = project.mark_said_done(step)
+                state.save_projects(store)
+                return {"ok": True, "open": project.name, "step": step, "said_done_at": when}
+            project.said_done.pop(step, None)
+            state.save_projects(store)
+            return {"ok": True, "open": project.name, "step": step, "said_done_at": ""}
+        if what == "chose":
+            step = str(body.get("step") or "")
+            if not step:
+                raise ValueError("say which step")
+            route = body.get("route")
+            if route:
+                project.chosen[step] = {k: route.get(k) for k in ("key", "kind", "text", "cost", "copper", "time", "note")}
+            else:
+                project.chosen.pop(step, None)
+            state.save_projects(store)
+            return {"ok": True, "open": project.name, "step": step, "chosen": project.chosen.get(step)}
+        raise ValueError(f"not found: {path}")
+
     def do_POST(self) -> None:  # noqa: N802
         parsed = urllib.parse.urlparse(self.path)
         length = int(self.headers.get("Content-Length") or 0)
@@ -920,6 +1072,12 @@ class CompassHandler(BaseHTTPRequestHandler):
             body = json.loads(raw.decode("utf-8")) if raw else {}
         except (UnicodeDecodeError, json.JSONDecodeError):
             self._json({"error": "the request was not JSON"}, 400)
+            return
+        if parsed.path.startswith("/api/projects"):
+            try:
+                self._json(self._projects_post(parsed.path, body))
+            except (KeyError, ValueError, TypeError) as exc:
+                self._json({"error": str(exc)}, 400)
             return
         if parsed.path == "/api/holdback":
             try:

@@ -49,6 +49,9 @@ class Project:
     pinned: dict[str, int] = field(default_factory=dict)
     #: Steps the owner has ticked off himself, with when he said so.
     said_done: dict[str, str] = field(default_factory=dict)
+    #: The way he picked for a step, chosen on the Item screen's Get more tab
+    #: and carried back here.  Step name -> what he chose.
+    chosen: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     @property
     def done(self) -> bool:

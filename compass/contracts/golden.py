@@ -144,11 +144,43 @@ def _mystic_clover_vendor(ctx: Mapping[str, Any]) -> tuple[bool, str]:
     for fact in data.for_page("Mystic Clover", group="acquisition"):
         if fact.property != "Sells item":
             continue
-        costs = " ".join((fact.extra or {}).get("Has item cost") or [])
+        costs = " ".join(_plain(v) for v in ((fact.extra or {}).get("Has item cost") or ()))
         if "magnetite" in costs.lower():
-            vendor = ((fact.extra or {}).get("Has vendor") or ["someone"])[0]
-            return True, f"{vendor} sells it for {costs}"
+            vendor = _plain(((fact.extra or {}).get("Has vendor") or ["someone"])[0])
+            return True, f"{vendor} sells it for {' '.join(costs.split())}"
     return False, "no vendor selling Mystic Clover for Magnetite Shards"
+
+
+def _plain(value: Any) -> str:
+    """A wiki value in words.
+
+    A vendor's price answers as a record - the currency in one field, the number
+    in another - and printing the record raw turns a readable answer into a wall
+    of JSON.  The answer is for a person to read, so it is read out.
+    """
+    if isinstance(value, str):
+        if not value.startswith("{"):
+            return value
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return value
+    if isinstance(value, Mapping):
+        parts: list[str] = []
+        for key in ("Has item value", "Has item currency", "Has item cost"):
+            inner = value.get(key)
+            if isinstance(inner, Mapping):
+                inner = inner.get("item")
+            if isinstance(inner, list):
+                parts.extend(str(v) for v in inner)
+            elif inner not in (None, ""):
+                parts.append(str(inner))
+        if parts:
+            return " ".join(parts)
+        return str(value.get("item") or value.get("fulltext") or value)
+    if isinstance(value, list):
+        return " ".join(_plain(v) for v in value)
+    return str(value)
 
 
 ASKERS: dict[str, Callable[[Mapping[str, Any]], tuple[bool, str]]] = {

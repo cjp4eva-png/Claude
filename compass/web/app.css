@@ -150,3 +150,73 @@ dialog .err{color:var(--down);font-size:12px}
 .routes .rnote{font-size:12px;color:var(--muted);margin-top:2px}
 .routes tr.stopped .describe,.routes tr.stopped .rnote,.routes tr.stopped .n{color:var(--down)}
 .routes tr.stopped .what{color:var(--down)}
+
+/* ---------------------------------------------------------- the Projects screen --
+   Layout from the owner's design session on 2026-09-11, written down in
+   docs/projects-screen-layout.md.  Column widths come from the payload, which
+   takes them from the one shared column list, so nothing here repeats them. */
+.tabsrow{display:flex;align-items:center;gap:2px;border-bottom:1px solid var(--line);margin-bottom:16px;flex-wrap:wrap}
+.tabsrow button.tab-btn{background:none;border:0;border-bottom:2px solid transparent;padding:8px 12px;color:var(--muted);cursor:pointer}
+.tabsrow button.tab-btn:hover{color:var(--text)}
+.tabsrow button.tab-btn.on{color:var(--text);border-bottom-color:var(--accent)}
+.tabsrow .spacer{flex:1}
+
+/* One menu control, used wherever a choice is made. */
+.menuwrap{position:relative;display:inline-block}
+.menu{position:absolute;top:calc(100% + 4px);left:0;min-width:210px;background:var(--surface-2);border:1px solid var(--line);
+      border-radius:6px;box-shadow:0 10px 28px rgba(0,0,0,.55);z-index:20;padding:4px}
+.menu.right{left:auto;right:0}
+.menu-item{display:flex;align-items:center;gap:10px;padding:7px 10px;border-radius:4px;cursor:pointer;font-size:13px;
+           background:none;border:0;width:100%;text-align:left;color:var(--text)}
+.menu-item:hover{background:var(--surface)}
+.menu-item .tick{width:12px;flex:none;color:var(--accent)}
+.menu-item .note{margin-left:auto;color:var(--muted);font-size:12px}
+.scrim{position:fixed;inset:0;z-index:15}
+
+.projhead{display:flex;align-items:center;gap:12px;margin-bottom:14px;flex-wrap:wrap}
+.projhead h1{font-size:20px;color:var(--t3-label)}
+.projhead .spacer{flex:1}
+.btnish{background:none;border:1px solid var(--line);border-radius:5px;padding:6px 12px;font-size:12px;color:var(--text);cursor:pointer}
+.btnish:hover{border-color:var(--accent)}
+.btnish.warn{border-color:var(--down);color:var(--down)}
+.asks{display:flex;align-items:center;gap:8px;font-size:13px}
+
+.boxrow{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:16px}
+.box4{border:1px solid var(--line);border-radius:8px;padding:14px 16px;display:flex;flex-direction:column;gap:8px;min-height:104px}
+.box4 h3{color:inherit}
+.box4 .val{font-size:19px;line-height:1.25;color:var(--text)}
+.box4 .sub{color:var(--muted);font-size:12px}
+.box4 .bar{height:6px;background:var(--line);border-radius:3px;overflow:hidden}
+.box4 .bar>div{height:100%;background:var(--accent)}
+.tint-t1{background:var(--t1);border-color:var(--t1-line)} .tint-t1 h3{color:var(--t1-label)}
+.tint-t2{background:var(--t2);border-color:var(--t2-line)} .tint-t2 h3{color:var(--t2-label)}
+.tint-t3{background:var(--t3);border-color:var(--t3-line)} .tint-t3 h3{color:var(--t3-label)}
+.tint-t4{background:var(--t4);border-color:var(--t4-line)} .tint-t4 h3{color:var(--t4-label)}
+.tint-t5{background:var(--t5);border-color:var(--t5-line)} .tint-t5 h3{color:var(--t5-label)}
+
+/* the plan */
+.planrow{display:flex;align-items:baseline;gap:12px;padding:8px 10px;border-top:1px solid var(--line);font-size:13px;line-height:1.7}
+.planrow.head{border-top:0;color:var(--muted)}
+.planrow .cell{min-width:0}
+.planrow .cell.n{font-variant-numeric:tabular-nums;text-align:right}
+.planrow .kind{color:var(--t2-label)}
+.chip{display:inline-flex;align-items:center;vertical-align:middle;line-height:1;padding:4px 9px;margin:0 2px 0 0;border-radius:4px;
+      font-size:11px;letter-spacing:.04em;border:1px solid transparent}
+.chip.READY{background:var(--t4);border-color:var(--t4-line);color:var(--t4-label)}
+.chip.WAITING{background:var(--t3);border-color:var(--t3-line);color:var(--t3-label)}
+.chip.BLOCKED{background:var(--t5);border-color:var(--t5-line);color:var(--t5-label)}
+.chip.DONE{background:var(--t1);border-color:var(--t1-line);color:var(--t1-label)}
+.chip.startnow{background:var(--t5-line);color:var(--t5-label);margin-left:8px}
+.wp{display:inline-flex;align-items:center;vertical-align:middle;line-height:1;margin:0 4px;padding:4px 9px;font-variant-numeric:tabular-nums;
+    font-size:12px;border:1px solid var(--line);border-radius:4px;color:var(--accent);background:var(--bg);white-space:nowrap;cursor:pointer}
+.wp.done{color:var(--up);border-color:var(--up)}
+.wp.plain{color:var(--muted);cursor:default}
+.linkish{background:none;border:0;padding:0 0 0 6px;color:var(--accent);cursor:pointer;white-space:nowrap;font:inherit}
+.linkish:hover{text-decoration:underline}
+.planfoot{color:var(--muted);font-size:12px;padding:10px 10px 0}
+.unconf{color:var(--t3-label)}
+
+/* the hand-off banner on the Item screen */
+.fromplan{display:flex;align-items:center;gap:14px;padding:10px 16px;background:var(--t2);border:1px solid var(--t2-line);
+          border-radius:6px;margin-bottom:14px;font-size:13px}
+.fromplan .spacer{flex:1}

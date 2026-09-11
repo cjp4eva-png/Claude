@@ -12,9 +12,9 @@
   <div class="brand">GW2 Compass</div>
   <div class="nav">
     <button type="button" disabled>Command Center</button>
-    <button type="button" class="on">Item</button>
+    <button type="button" id="nav-item" class="on">Item</button>
     <button type="button" disabled>Market</button>
-    <button type="button" disabled>Projects</button>
+    <button type="button" id="nav-projects">Projects</button>
     <button type="button" disabled>Settings</button>
   </div>
   <div class="search">
@@ -27,6 +27,11 @@
   <div id="loading"><div class="big">Loading your data</div><div id="stage">starting</div></div>
 
   <section id="item" hidden>
+    <div class="fromplan" id="fromplan" hidden>
+      <span class="linkish" id="back-to-plan"></span>
+      <span class="muted" id="fromplan-note"></span>
+      <span class="spacer"></span>
+    </div>
     <header class="title">
       <img id="icon" alt="">
       <div>
@@ -151,6 +156,31 @@
     </section>
   </section>
 
+  <section id="projects" hidden>
+    <div class="tabsrow" id="proj-tabs"></div>
+
+    <div class="projhead" id="proj-head"></div>
+
+    <div class="boxrow" id="proj-boxes"></div>
+
+    <div class="panel">
+      <div class="panel-head">
+        <h2 id="plan-title">The plan</h2>
+        <div class="subline" id="plan-sub"></div>
+        <div class="spacer" style="flex:1"></div>
+        <button type="button" class="btnish" id="plan-all" hidden></button>
+      </div>
+      <div id="plan-rows"></div>
+      <div class="planfoot" id="plan-foot"></div>
+    </div>
+
+    <div class="panel tint-t1" id="shared-panel">
+      <div class="panel-head"><h2 id="shared-title">Shared work</h2><div class="subline" id="shared-sub"></div></div>
+      <div id="shared-body"></div>
+      <div class="planfoot" id="shared-rule"></div>
+    </div>
+  </section>
+
   <div id="welcome" hidden class="placeholder">Find an item above to open its screen.</div>
 </main>
 
@@ -171,5 +201,6 @@
 </dialog>
 
 <script src="/static/app.js"></script>
+<script src="/static/projects.js"></script>
 </body>
 </html>

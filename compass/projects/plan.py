@@ -306,15 +306,27 @@ def _names(lines: Sequence["Line"], limit: int = 2) -> str:
 
 
 def _where_and_who(step: Step) -> str:
-    """How, where and who, from whatever the cost model knows."""
+    """How, where and who, from whatever the cost model knows.
+
+    The cost model's note often names the crafter again - "...; Babyrasta
+    (Armorsmith 500) can do it" - which is right in a route tree and reads as a
+    stutter on one line.  Said once here, at the front, where the eye looks.
+    """
     parts: list[str] = []
     if step.crafter:
         parts.append(step.crafter)
-    if step.where:
+    if step.where and step.where not in parts:
         parts.append(step.where)
-    if step.note and step.note not in parts:
-        parts.append(step.note)
-    return "; ".join(p for p in parts if p)
+    for clause in (step.note or "").split("; "):
+        clause = clause.strip()
+        if not clause:
+            continue
+        if step.crafter and step.crafter in clause:
+            continue                       # already said, at the front
+        if any(clause in seen for seen in parts):
+            continue
+        parts.append(clause)
+    return "; ".join(parts)
 
 
 def _act_on(step: Step) -> bool:
@@ -344,11 +356,15 @@ class PlanBuilder:
                  said_done: Mapping[str, str] | None = None,
                  reserved: Mapping[int, int] | None = None,
                  pace: Mapping[str, float] | None = None,
+                 chosen: Mapping[str, Mapping[str, Any]] | None = None,
                  max_lines: int = 400) -> None:
         self.graph = graph
         self.earned = earned or EarnedTable()
         self.pinned = dict(pinned or {})
         self.said_done = dict(said_done or {})
+        #: The way he picked for a step on the Item screen, by step name.  His
+        #: choice wins over the cheapest route: he said how he wants to do it.
+        self.chosen = {k: dict(v) for k, v in (chosen or {}).items()}
         #: Units of an item already reserved to a project ahead of this one, and
         #: therefore not available here however many the account holds.
         self.reserved = dict(reserved or {})
@@ -488,6 +504,11 @@ class PlanBuilder:
         if row is not None:
             self._from_earned(line, row, plan)
 
+        # -- the way he picked himself, which wins over the cheapest ----------
+        picked = self.chosen.get(step.name)
+        if picked:
+            self._from_chosen(line, picked)
+
         # -- how long ---------------------------------------------------------
         self._time(line, step)
         if line.state == READY and line.kind == EARN and line.time in (NOT_MEASURED,):
@@ -528,6 +549,22 @@ class PlanBuilder:
                 line.how = _join(line.how, CHECK_IN_GAME)
             if row.item not in plan.unconfirmed:
                 plan.unconfirmed.append(row.item)
+
+    def _from_chosen(self, line: Line, picked: Mapping[str, Any]) -> None:
+        """The way he picked on the Item screen, in place of the cheapest one.
+
+        He went and looked at the ways of getting this and said which one he
+        wants.  The plan then shows that one - its kind, its cost, its time and
+        its note - rather than quietly going back to the cheapest.
+        """
+        line.kind = str(picked.get("kind") or line.kind)
+        if picked.get("cost"):
+            line.get = str(picked["cost"])
+            line.get_copper = picked.get("copper") if isinstance(picked.get("copper"), int) else None
+        if picked.get("time"):
+            line.time = str(picked["time"])
+        note = str(picked.get("note") or picked.get("text") or "")
+        line.how = _join(note, "you picked this way") if note else line.how
 
     def _time(self, line: Line, step: Step) -> None:
         """The three kinds of time, and nothing else."""

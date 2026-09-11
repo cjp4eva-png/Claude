@@ -195,3 +195,91 @@ class TruncationIsRefusedTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SeedingFromTheCopyInUseTests(unittest.TestCase):
+    """Adding one property must cost one property, even after staging is cleared.
+
+    A successful adoption deletes the staging folder, so without this the next
+    run would start from nothing and ask the wiki for all thirty-odd queries
+    again - an hour of its time to add one.
+    """
+
+    def setUp(self) -> None:
+        from tests.compass_support import temp_root
+        self.root = temp_root()
+        self.live = self.root / "requirements.jsonl"
+        self.staging = self.root / "staging"
+        self.source = WikiRequirementsSource()
+
+    def write_live(self, *, queries, prefixes, fingerprints=None, rows=None) -> None:
+        import json
+        header = {"_compass": {"kind": "wiki-requirements", "endpoint": "ask", "fetched_at": "2026-09-11T00:00:00+00:00",
+                               "source": "gw2_wiki", "confidence": "curated", "request_id": "r" * 32,
+                               "queries": list(queries), "slice_prefixes": list(prefixes)}}
+        if fingerprints is not None:
+            header["_compass"]["query_fingerprints"] = dict(fingerprints)
+        with self.live.open("w", encoding="utf-8") as out:
+            out.write(json.dumps(header) + "\n")
+            for row in rows or ():
+                out.write(json.dumps(row) + "\n")
+
+    def a_row(self, name: str, page: str) -> dict:
+        return {"key": page, "property": name, "value": page, "group": "requires",
+                "source_page": page, "pulled_at": "2026-09-11T00:00:00+00:00",
+                "api_url": "https://wiki.guildwars2.com/api.php", "request_id": "r" * 32,
+                "source": "gw2_wiki", "confidence": "curated"}
+
+    def test_a_query_the_copy_answers_is_credited_with_its_rows_and_slices(self) -> None:
+        import json
+        name = ALL_QUERIES[0].name
+        self.write_live(queries=[name], prefixes=SLICE_PREFIXES,
+                        rows=[self.a_row(name, "Ash Legion Spy Kit"), self.a_row(name, "Bolt")])
+        taken = self.source.seed_from(self.live, self.staging)
+        self.assertEqual([name], taken)
+        progress = json.loads((self.staging / "progress.json").read_text(encoding="utf-8"))
+        entry = progress["queries"][name]
+        self.assertEqual(2, entry["facts"])
+        self.assertEqual(2, entry["pages"])
+        self.assertEqual(sorted(SLICE_PREFIXES), entry["prefixes"])
+        self.assertEqual(ALL_QUERIES[0].fingerprint(), entry["fingerprint"])
+
+    def test_a_query_the_copy_does_not_hold_is_not_credited(self) -> None:
+        name = ALL_QUERIES[0].name
+        self.write_live(queries=[name, "Contains item in reward track"], prefixes=SLICE_PREFIXES,
+                        rows=[self.a_row(name, "Bolt")])
+        taken = self.source.seed_from(self.live, self.staging)
+        self.assertEqual([name], taken, "a query the header claims but the rows do not hold is still to pull")
+
+    def test_a_query_whose_question_has_changed_is_not_credited(self) -> None:
+        name = ALL_QUERIES[0].name
+        self.write_live(queries=[name], prefixes=SLICE_PREFIXES,
+                        fingerprints={name: "notthesameatall"},
+                        rows=[self.a_row(name, "Bolt")])
+        self.assertEqual([], self.source.seed_from(self.live, self.staging),
+                         "it asks something else now, so its old answer is not an answer")
+
+    def test_a_header_that_does_not_say_which_slices_were_walked_credits_nothing(self) -> None:
+        name = ALL_QUERIES[0].name
+        self.write_live(queries=[name], prefixes=[], rows=[self.a_row(name, "Bolt")])
+        self.assertEqual([], self.source.seed_from(self.live, self.staging),
+                         "work that cannot be shown to have been done is not credited")
+
+    def test_only_the_slices_this_code_would_walk_today_are_credited(self) -> None:
+        import json
+        name = ALL_QUERIES[0].name
+        self.write_live(queries=[name], prefixes=["A", "B", "%%not a prefix%%"],
+                        rows=[self.a_row(name, "Bolt")])
+        self.source.seed_from(self.live, self.staging)
+        progress = json.loads((self.staging / "progress.json").read_text(encoding="utf-8"))
+        self.assertEqual(["A", "B"], progress["queries"][name]["prefixes"])
+
+    def test_a_missing_copy_is_not_an_error(self) -> None:
+        self.assertEqual([], self.source.seed_from(self.root / "nothing-here.jsonl", self.staging))
+
+
+class TheHeaderSaysWhatEachQueryAskedTests(unittest.TestCase):
+    def test_every_query_is_fingerprinted_and_no_two_are_alike(self) -> None:
+        prints = {q.name: q.fingerprint() for q in ALL_QUERIES}
+        self.assertEqual(len(ALL_QUERIES), len(set(prints.values())),
+                         "two queries with the same fingerprint would credit each other's work")

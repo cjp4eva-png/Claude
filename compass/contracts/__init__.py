@@ -20,6 +20,7 @@ previous check stays as a second net behind it.
 """
 
 from .golden import Answer, Question, ask_all, load_questions
+from .measure import measure
 from .contract import (
     Contract,
     ContractResult,
@@ -30,4 +31,4 @@ from .contract import (
 )
 
 __all__ = ["Contract", "ContractResult", "Requirement", "check", "contract_for", "load_contracts",
-           "Answer", "Question", "ask_all", "load_questions"]
+           "Answer", "Question", "ask_all", "load_questions", "measure"]
