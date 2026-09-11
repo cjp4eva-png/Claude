@@ -174,8 +174,16 @@ class AppState:
                 payload: dict[str, Any] = {"error": f"no item with id {item_id}"}
             else:
                 with self._engine_lock:
-                    self._price_currencies(graph)
                     payload = getmore_payload(graph, item, quantity)
+                    # Working out what the wallet currencies are worth walks a value
+                    # route for every one of them and costs a couple of minutes on a
+                    # cold graph.  Most roads to an item touch no currency at all, so
+                    # that is only paid when this answer leaned on one and the saved
+                    # figure is older than the prices in hand - on demand, by whoever
+                    # needed it, and no sooner.
+                    if _uses_a_currency(payload) and not rates_are_current(self.settings, graph):
+                        self._price_currencies(graph)
+                        payload = getmore_payload(graph, item, quantity)
                 payload["seconds"] = round(time.monotonic() - started, 1)
                 self.log.info("get more worked out item=%s qty=%s seconds=%.1f", item.name, quantity, time.monotonic() - started)
         except Exception as exc:  # noqa: BLE001 - the tab shows the message rather than spinning for ever
@@ -498,6 +506,16 @@ def _route_row(step: Step, *, yields: int | None) -> dict[str, Any]:
 def _rank_route(row: dict[str, Any]) -> tuple[int, int]:
     known = row["true_cost"] is not None and row["confidence"] != "unknown"
     return (0 if known and not row["blocked"] else 1 if known else 2, row["true_cost"] if row["true_cost"] is not None else 1 << 62)
+
+
+def _uses_a_currency(payload: dict[str, Any]) -> bool:
+    """Did any road in this answer pay in a wallet currency?  Then what that currency
+    is worth is part of the answer, and worth working out afresh."""
+    def walk(nodes: list[dict[str, Any]]) -> bool:
+        return any(node.get("kind") == "currency" or walk(node.get("children") or []) for node in nodes)
+
+    routes = [payload.get("cheapest") or {}, payload.get("fastest") or {}, *payload.get("others", [])]
+    return any(walk(route.get("steps") or []) for route in routes)
 
 
 def getmore_payload(graph: Graph, item: Item, quantity: int) -> dict[str, Any]:

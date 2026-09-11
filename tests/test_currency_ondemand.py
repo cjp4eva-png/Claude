@@ -49,6 +49,34 @@ class OnDemandRateTests(unittest.TestCase):
         self.assertTrue(worked_out)
 
 
+class OnlyWhenNeededTests(unittest.TestCase):
+    """Pricing every currency costs a couple of minutes, so it happens only when the
+    answer in hand actually paid in one."""
+
+    def payload(self, steps):
+        return {"cheapest": {"steps": steps}, "fastest": {"same": True}, "others": []}
+
+    def test_a_road_paid_in_gold_alone_needs_no_rate(self) -> None:
+        from compass.server import _uses_a_currency
+        self.assertFalse(_uses_a_currency(self.payload([
+            {"kind": "forge", "children": [{"kind": "tp_buy", "children": []}]}])))
+
+    def test_a_road_that_pays_in_a_currency_does(self) -> None:
+        from compass.server import _uses_a_currency
+        self.assertTrue(_uses_a_currency(self.payload([
+            {"kind": "salvage", "children": [{"kind": "currency", "children": []}]}])))
+
+    def test_it_looks_at_the_other_ways_too(self) -> None:
+        from compass.server import _uses_a_currency
+        payload = {"cheapest": {"steps": [{"kind": "tp_buy", "children": []}]}, "fastest": {"same": True},
+                   "others": [{"steps": [{"kind": "vendor_buy", "children": [{"kind": "currency", "children": []}]}]}]}
+        self.assertTrue(_uses_a_currency(payload))
+
+    def test_an_empty_answer_asks_for_nothing(self) -> None:
+        from compass.server import _uses_a_currency
+        self.assertFalse(_uses_a_currency({"cheapest": {}, "fastest": {}, "others": []}))
+
+
 class NoTimerTests(unittest.TestCase):
     def test_the_recorder_has_no_repricing_job_left(self) -> None:
         self.assertFalse(hasattr(MarketRecorder, "_reprice_currencies"),
