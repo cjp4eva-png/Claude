@@ -58,9 +58,15 @@ class RequirementData:
 
     def __init__(self, facts: Iterable[Fact] = ()) -> None:
         self.by_page: dict[str, list[Fact]] = defaultdict(list)
+        #: Facts written on a sub-page ("Abram#vendor1") filed under the thing
+        #: itself.  Built once: a lookup that scanned every page instead would
+        #: cost a full pass over two hundred thousand of them per question.
+        self.by_base: dict[str, list[Fact]] = defaultdict(list)
         self.pulled_at: str = ""
         for fact in facts:
             self.by_page[fact.page].append(fact)
+            if "#" in fact.page:
+                self.by_base[fact.page.split("#", 1)[0]].append(fact)
             self.pulled_at = max(self.pulled_at, fact.pulled_at or "")
 
     def __len__(self) -> int:
@@ -94,12 +100,7 @@ class RequirementData:
         (``Abram#vendor1``), so the base title's own facts and its sub-pages'
         are both returned - they are facts about the same thing.
         """
-        wanted = self.by_page.get(title, [])
-        if not wanted:
-            prefix = f"{title}#"
-            for page, facts in self.by_page.items():
-                if page.startswith(prefix):
-                    wanted = wanted + facts
+        wanted = self.by_page.get(title, []) or self.by_base.get(title, [])
         return [f for f in wanted if group is None or f.group == group]
 
 

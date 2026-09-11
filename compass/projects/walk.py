@@ -70,6 +70,9 @@ class Index:
         self.earned = earned
         #: wiki page title -> API item id, from the wiki's own Has game id.
         self.wiki_ids: dict[str, int] = dict(wiki_ids or {})
+        #: The same map the other way round, built once: asking "which page is
+        #: item 105601" by scanning every page would cost a full pass each time.
+        self.page_for_id: dict[int, str] = {v: k for k, v in self.wiki_ids.items()}
         self.skin_to_items: dict[int, list[int]] = {}
         for item in graph.reference.items.values():
             skin = getattr(item, "default_skin", None)
@@ -368,10 +371,7 @@ def _bit_step(graph: Graph, bit: Mapping[str, Any], source: str, index: "Index |
         if item is None and index is not None:
             # The item endpoint refuses some ids the collections use; the wiki
             # knows them by name, so ask it who this is.
-            for page, mapped in index.wiki_ids.items():
-                if mapped == int(bit_id):
-                    name = page
-                    break
+            name = index.page_for_id.get(int(bit_id), name)
         ok, why = obtainable(graph, int(bit_id), index)
         if not ok and not text and index is not None:
             hint = index.collection_hint(name)
