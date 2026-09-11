@@ -1,0 +1,58 @@
+#!/bin/sh
+# A commit that touches the plan runs the plan first, from what is being
+# committed - not from the working tree.
+#
+# A plan that crashes says nothing at all, and that has happened while every
+# test passed, because the tests build a PlanBuilder directly and never touch
+# the wiring.  So: when the staged change touches the plan, this checks out the
+# index into a throwaway worktree and runs "projects plan Aurora" there against
+# the real account.  If it cannot print a plan, the commit does not happen.
+#
+# Install once:   git config core.hooksPath .githooks
+# Skip on purpose (say why in the commit message):   SKIP_PLAN_CHECK=1 git commit
+
+set -e
+
+TOUCHES=$(git diff --cached --name-only --diff-filter=ACMR | grep -E \
+    '^(compass/projects/|compass/screens/projects\.py|compass/cli\.py|compass/server\.py|compass/account\.py|compass/graph/)' || true)
+[ -z "$TOUCHES" ] && exit 0
+
+if [ -n "$SKIP_PLAN_CHECK" ]; then
+    echo "pre-commit: plan check skipped on purpose (SKIP_PLAN_CHECK is set)."
+    exit 0
+fi
+
+echo "pre-commit: this commit touches the plan, so the plan is being run from a clean checkout."
+
+WORKTREE=$(mktemp -d 2>/dev/null || echo "${TMPDIR:-/tmp}/compass-plan-check.$$")
+TREE=$(git write-tree)
+
+cleanup() {
+    git worktree remove --force "$WORKTREE" >/dev/null 2>&1 || rm -rf "$WORKTREE"
+}
+trap cleanup EXIT
+
+rm -rf "$WORKTREE"
+git worktree add --detach --quiet "$WORKTREE" "$TREE" 2>/dev/null || {
+    # A bare tree cannot always be checked out directly; fall back to the index.
+    mkdir -p "$WORKTREE"
+    git checkout-index -a -f --prefix="$WORKTREE/"
+}
+
+OUT="$WORKTREE/.plan-check.txt"
+if ! (cd "$WORKTREE" && python -m compass projects plan Aurora > "$OUT" 2>&1); then
+    echo
+    echo "pre-commit: REFUSED - 'projects plan Aurora' failed on what you are committing."
+    tail -n 25 "$OUT"
+    exit 1
+fi
+
+if ! grep -q "The plan for Aurora" "$OUT"; then
+    echo
+    echo "pre-commit: REFUSED - the command ran but printed no plan."
+    tail -n 25 "$OUT"
+    exit 1
+fi
+
+echo "pre-commit: the plan still prints."
+exit 0

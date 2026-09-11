@@ -72,3 +72,21 @@ Back restores the plan exactly as it was.
 
 One menu control - the same list with a tick column, used for priority, for
 `+N more`, and for anything else that offers a choice.
+
+## The rule for changing the plan
+
+A plan that crashes says nothing at all, and that has happened while every test
+passed: the unit tests build a `PlanBuilder` directly and never touch the
+wiring - the settings, the loaders, the store, the printing - which is where it
+broke.
+
+So, from 2026-09-11:
+
+* **Any commit that touches the plan runs the plan first**, from what is being
+  committed rather than from the working tree.  The hook in `.githooks` does it:
+  it checks the index out into a throwaway worktree and runs
+  `python -m compass projects plan Aurora` there, against the real account.  If
+  no plan prints, the commit does not happen.  Install it once with
+  `git config core.hooksPath .githooks`.
+* **One test drives the command end to end** - `tests/test_projects_command.py` -
+  so the wiring is covered by the suite as well as by the hook.
