@@ -459,6 +459,11 @@ def _where_and_who(step: Step) -> tuple[str, list[str]]:
                 waypoints.append(code)
         clause = _WAYPOINT.sub("", clause).strip()
         clause = re.sub(r"^waypoint\s+", "", clause, flags=re.I).strip(" ,;")
+        # Where a figure came from is provenance, not a direction to walk in.
+        clause = re.sub(r"\s*\(per [^)]+\)", "", clause, flags=re.I).strip(" ,;")
+        # "Trader's Forum Waypoint" beside "Trader's Forum" says it twice; the
+        # chip beside the line is what he actually copies.
+        clause = re.sub(r"\s+waypoint$", "", clause, flags=re.I).strip(" ,;")
         if not clause or any(pattern.match(clause) for pattern in _ENGINE_TALK):
             return
         clause = _plainer(clause)

@@ -615,6 +615,7 @@
       state.loadedAt = s.loaded_at;
       if (!s.loaded) { showLoading(s.error || s.stage); setTimeout(boot, 1000); return; }
       if (m) { state.id = parseInt(m[1], 10); history.replaceState({ id: state.id }, "", location.pathname); loadItem(); }
+      else if (location.pathname.indexOf("/projects") === 0) { $("loading").hidden = true; }
       else { $("loading").hidden = true; $("welcome").hidden = false; searchBox.focus(); }
     }).catch(function () { showLoading("waiting for the local server"); setTimeout(boot, 1000); });
   }
