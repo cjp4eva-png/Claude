@@ -561,7 +561,47 @@ class AccountState:
                 self.hero_points[str(row.get("name"))] = {str(h) for h in (row.get("value") or ())}
         self.account_at = header.get("started_at")
         self.problems.extend(str(p) for p in trailer.get("problems", []) or [])
+        self._carry_forward_armory(files[:-1])
         self._fill_last_observed(files[:-1])
+
+    def _carry_forward_armory(self, older: list[Path]) -> None:
+        """The armory from the last snapshot that asked about it.
+
+        A snapshot written by a build that never asked has no armory row and no
+        armory *area* row either - and that is not evidence of an empty armory,
+        any more than a bank read that failed is evidence of an empty bank.  So
+        when the latest snapshot did not ask, the last one that did is used, and
+        its date is what the screen shows.
+
+        A snapshot that did ask and came back empty is believed: that is an
+        answer.
+        """
+        if "armory" in self.areas or self.armory or self.equipped:
+            return
+        for path in reversed(older[-LOOKBACK_SNAPSHOTS:]):
+            try:
+                header, rows, _ = iter_snapshot(path)
+            except (OSError, ValueError):
+                continue
+            found_armory: dict[int, int] = {}
+            found_worn: dict[int, list[tuple[str, str]]] = {}
+            asked = False
+            for row in rows:
+                kind = row.get("kind")
+                if kind == "area" and str(row.get("area")) == "armory":
+                    asked = True
+                elif kind == "armory" and row.get("item_id") is not None:
+                    item_id = int(row["item_id"])
+                    found_armory[item_id] = found_armory.get(item_id, 0) + int(row.get("count") or 1)
+                elif kind == "equipped" and row.get("item_id") is not None:
+                    found_worn.setdefault(int(row["item_id"]), []).append(
+                        (str(row.get("character") or ""), str(row.get("slot") or "")))
+            if not asked:
+                continue
+            self.armory, self.equipped = found_armory, found_worn
+            self.areas["armory"] = AreaStatus("armory", True, at=header.get("started_at"),
+                                              last_observed=header.get("started_at"))
+            return
 
     def _fill_last_observed(self, older: list[Path]) -> None:
         """For every area the latest snapshot missed, find the last one that had it."""
