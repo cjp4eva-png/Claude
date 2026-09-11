@@ -74,6 +74,37 @@ class UnionTests(unittest.TestCase):
         self.assertNotIn("check in game", confirmed.describe())
 
 
+class Gw2AppLoaderTests(unittest.TestCase):
+    """The puller's own files, read in the shape it actually writes."""
+
+    def test_it_reads_the_shape_the_puller_writes(self) -> None:
+        import json
+        from compass.projects import load_gw2app_sources
+        root = temp_root()
+        folder = root / "gw2app" / "items"
+        folder.mkdir(parents=True)
+        (folder / "10000.json").write_text(json.dumps({
+            "item_id": 10000,
+            "data": {"acquisitionMethods": [{"mysticforgerecipe": {"id": 1700, "output_item_id": 10000}}]},
+        }), encoding="utf-8")
+        (folder / "100008.json").write_text(json.dumps({
+            "item_id": 100008,
+            "data": {"acquisitionMethods": [{"containeritem": {"container_id": 5}},
+                                            {"vendoritem": {"vendor_name": "Miyani"}}]},
+        }), encoding="utf-8")
+        (folder / "100.json").write_text(json.dumps({"item_id": 100, "data": {"acquisitionMethods": []}}),
+                                         encoding="utf-8")
+        found = load_gw2app_sources(root)
+        self.assertIn("Mystic Forge", found[10000])
+        self.assertIn("container", found[100008])
+        self.assertIn("Miyani", found[100008])
+        self.assertNotIn(100, found, "an item with no acquisition says nothing rather than an empty answer")
+
+    def test_nothing_there_is_not_an_error(self) -> None:
+        from compass.projects import load_gw2app_sources
+        self.assertEqual({}, load_gw2app_sources(temp_root()))
+
+
 class TreeTests(unittest.TestCase):
     def setUp(self) -> None:
         self.root = temp_root()

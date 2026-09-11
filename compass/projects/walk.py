@@ -187,18 +187,28 @@ def load_gw2app_sources(reference_dir: Any) -> dict[int, str]:
                 body = _json.load(handle)
         except (OSError, EOFError, ValueError):
             continue
-        payload = body.get("payload", body) if isinstance(body, Mapping) else {}
-        methods = payload.get("acquisitionMethods") if isinstance(payload, Mapping) else None
+        # The puller writes {"item_id": .., "data": {"acquisitionMethods": [...]}}.
+        # Each method is a single-key object naming its kind: mysticforgerecipe,
+        # vendoritem, containeritem, wvlisting, achievement.
+        data = body.get("data") if isinstance(body, Mapping) else None
+        methods = data.get("acquisitionMethods") if isinstance(data, Mapping) else None
         if not methods:
             continue
-        kinds = []
-        for method in methods[:3]:
-            if isinstance(method, Mapping):
-                kind = str(method.get("kind") or method.get("type") or "").strip()
-                label = str(method.get("vendor_name") or method.get("container_name") or "").strip()
-                kinds.append(f"{kind} {label}".strip() or kind)
+        kinds: list[str] = []
+        for method in methods[:4]:
+            if not isinstance(method, Mapping):
+                continue
+            for kind, detail in method.items():
+                label = ""
+                if isinstance(detail, Mapping):
+                    label = str(detail.get("vendor_name") or detail.get("name")
+                                or detail.get("container_name") or "").strip()
+                readable = {"mysticforgerecipe": "a Mystic Forge recipe", "vendoritem": "a vendor",
+                            "containeritem": "a container", "wvlisting": "the Wizard's Vault",
+                            "achievement": "an achievement"}.get(kind, kind)
+                kinds.append(f"{readable} {label}".strip())
         if kinds:
-            found[int(name)] = ", ".join(k for k in kinds if k)
+            found[int(name)] = ", ".join(dict.fromkeys(k for k in kinds if k))
     return found
 
 
