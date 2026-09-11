@@ -20,7 +20,7 @@ import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Iterator, Mapping, Sequence
-from urllib.parse import urlencode
+from urllib.parse import urlencode, quote, unquote
 
 from .availability import AvailabilityRegistry
 from .cache import StaticCache, cache_key, is_static
@@ -66,6 +66,19 @@ def _normalise_endpoint(endpoint: str) -> str:
         if endpoint.startswith(prefix):
             endpoint = endpoint[len(prefix):]
     return endpoint
+
+
+def _encode_path(endpoint: str) -> str:
+    """Percent-encode each segment that needs it, and leave the rest alone.
+
+    Character names go in the path - ``characters/<name>/quests`` - and this
+    account has names with accents in them.  Unencoded they are not a legal URL
+    at all and the request fails before it is sent.
+
+    Decoding first makes this safe to apply twice: an endpoint written with the
+    name already encoded comes out the same rather than encoded again.
+    """
+    return "/".join(quote(unquote(segment), safe="") for segment in endpoint.split("/"))
 
 
 def needs_auth(endpoint: str) -> bool:
@@ -269,7 +282,7 @@ class GW2Client:
         query["v"] = self.config.schema_version
         if self.config.language and "lang" not in query:
             query["lang"] = self.config.language
-        return f"{self.config.base_url}/v2/{endpoint}?{urlencode(query, safe=',')}"
+        return f"{self.config.base_url}/v2/{_encode_path(endpoint)}?{urlencode(query, safe=',')}"
 
     def _headers(self, endpoint: str, authenticated: bool, extra: Mapping[str, str] | None = None) -> dict[str, str]:
         headers = {"Accept": "application/json", "User-Agent": self.config.user_agent}
