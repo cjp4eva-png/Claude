@@ -133,7 +133,7 @@ class Index:
                     where = f"{field.lower().removeprefix('has ').removeprefix('is ')} {said[0]}"
                     break
             what = f"{fact.property.lower()}: {where or fact.value}"
-            return f"{what} - historical, no longer available"
+            return f"{what} - {fact.closed_because}"
         return None
 
     def item_id_for_page(self, page: str) -> int | None:

@@ -40,6 +40,9 @@ from .wiki import DEFAULT_WIKI_API, PROGRESS_FILENAME, _load_json
 
 FILENAME = "acquisition.jsonl"
 
+#: Where the walk leaves the list of things it could not place.
+UNRESOLVED_FILENAME = "unresolved.json"
+
 #: The section headings worth reading, in the order they are preferred.  A page
 #: that has none of them contributes nothing rather than a guess.
 WANTED_SECTIONS: tuple[str, ...] = ("Acquisition", "Acquisitions", "Obtaining", "Source", "Sources")
@@ -113,24 +116,34 @@ class WikiAcquisitionSource(ReferenceSource):
     def pages_to_read(self, settings: Settings) -> list[str]:
         """The things the walk could not place, which is what this is for.
 
-        The walk records them in the earned-by-playing table as its own rows, so
-        that list is the input and nothing has to be kept in step by hand.
+        Every dead end, not only the ones big enough to earn a row in the
+        earned-by-playing table: Slumbering Conflux blocks two goals and the
+        wiki says plainly in prose that it comes out of the Mystic Forge, which
+        is exactly the sentence a plan line wants.  The walk writes the list,
+        so nothing has to be kept in step by hand.
         """
         if self._wanted is not None:
             return list(self._wanted() if callable(self._wanted) else self._wanted)
-        path = Path(settings.storage.state_directory) / "projects" / "earned-by-playing.json"
-        if not path.is_file():
-            return []
+        names: set[str] = set()
+        state = Path(settings.storage.state_directory) / "projects"
         try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
+            raw = json.loads((state / UNRESOLVED_FILENAME).read_text(encoding="utf-8"))
+            for entry in (raw.get("unresolved") if isinstance(raw, Mapping) else raw) or ():
+                if isinstance(entry, Mapping) and entry.get("what"):
+                    names.add(str(entry["what"]))
+                elif isinstance(entry, str):
+                    names.add(entry)
         except (OSError, ValueError):
-            return []
-        rows = raw.get("rows") if isinstance(raw, Mapping) else raw
-        names = []
-        for row in rows or ():
-            if isinstance(row, Mapping) and row.get("item") and not row.get("activity"):
-                names.append(str(row["item"]))
-        return sorted(set(names))
+            pass
+        try:
+            raw = json.loads((state / "earned-by-playing.json").read_text(encoding="utf-8"))
+            rows = raw.get("rows") if isinstance(raw, Mapping) else raw
+            for row in rows or ():
+                if isinstance(row, Mapping) and row.get("item") and not row.get("activity"):
+                    names.add(str(row["item"]))
+        except (OSError, ValueError):
+            pass
+        return sorted(names)
 
     # -- reading one page ----------------------------------------------------
 
@@ -253,4 +266,5 @@ def load_acquisition_text(reference_dir: str | Path) -> dict[str, str]:
 
 
 __all__ = ["WikiAcquisitionSource", "flatten_html", "load_acquisition_text", "FILENAME",
+           "UNRESOLVED_FILENAME",
            "WANTED_SECTIONS", "MAX_CHARS"]

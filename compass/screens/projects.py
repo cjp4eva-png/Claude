@@ -63,6 +63,11 @@ class ProjectsView:
         }
 
 
+def _steps(count: int) -> str:
+    """``1 step`` / ``22 steps``.  Never "step(s)": nobody says that."""
+    return f"{count:,} step" + ("" if count == 1 else "s")
+
+
 # ------------------------------------------------------------------- pieces --
 
 def _tab(project: Project, plan: Plan | None, *, open_name: str) -> dict[str, Any]:
@@ -86,7 +91,7 @@ def _summary_boxes(plan: Plan) -> list[dict[str, Any]]:
     summary = plan.summary
     spend_sub = UNDER_SPEND
     if summary.left_to_spend_unknown:
-        spend_sub += f"; {summary.left_to_spend_unknown:,} step(s) could not be priced"
+        spend_sub += f"; {_steps(summary.left_to_spend_unknown)} could not be priced"
 
     if summary.days_left and summary.days_set_by:
         time_sub = f"waiting set by {summary.days_set_by}"
@@ -97,7 +102,7 @@ def _summary_boxes(plan: Plan) -> list[dict[str, Any]]:
     if summary.play_seconds:
         time_sub += "; play time is the sum of the steps"
     if summary.play_unmeasured:
-        time_sub += (f"; {summary.play_unmeasured:,} step(s) are open-ended and your pace "
+        time_sub += (f"; {_steps(summary.play_unmeasured)} are open-ended and your pace "
                      f"has not been measured yet")
 
     blocked_sub = summary.blocked_first or "nothing is blocked"
@@ -121,6 +126,7 @@ def _line_row(line: Line) -> dict[str, Any]:
         "start_now": line.start_now_days, "start_now_because": line.start_now_because,
         "unblock": line.unblock, "chain_days": line.chain_days, "chain_from": line.chain_from,
         "other_ways": line.other_ways, "pinned": line.pinned, "taken_by": line.taken_by,
+        "waypoints": line.waypoints,
         "achievement_id": line.achievement_id,
         "marked": line.marked, "can_tick": line.can_tick, "said_done_at": line.said_done_at,
         "unconfirmed": line.unconfirmed,
@@ -257,6 +263,8 @@ def print_plan(plan: Plan, *, width: int = 118) -> str:
 
 def _cell(line: Line, key: str) -> str:
     text = line.cells()[key]
+    if key == "how" and line.waypoints:
+        text = f"{text}  {' '.join(line.waypoints)}".strip()
     if key == "step" and line.start_now_days:
         text += f"  [START NOW - {line.start_now_days} DAYS]"
     if key == "step" and line.pinned:

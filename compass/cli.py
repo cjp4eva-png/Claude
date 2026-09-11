@@ -1035,6 +1035,7 @@ def cmd_projects_dead_ends(args: argparse.Namespace) -> int:
             print(f"           wanted by: {shown[:110]}")
         print()
     _legendary_cross_check(settings, walks)
+    _write_unresolved(settings, dead)
     _report_earned(settings, earned, dead)
     if args.out:
         path = Path(args.out)
@@ -1098,6 +1099,24 @@ def _write_dead_end_report(path: Path, walks: list, dead: list, earned: "EarnedT
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return path
+
+
+def _write_unresolved(settings: Settings, dead: list) -> None:
+    """Every dead end this walk found, for whoever wants to go and ask about it.
+
+    The wiki-acquisition source reads this: the things no structured road
+    explains are exactly the pages whose Acquisition prose is worth having.
+    """
+    from .sources.wiki_acquisition import UNRESOLVED_FILENAME
+
+    path = Path(settings.storage.state_directory) / "projects" / UNRESOLVED_FILENAME
+    payload = {
+        "what": "What the dependency walk could not resolve. Written by 'projects dead-ends'.",
+        "written_at": _dt.datetime.now(tz=_dt.timezone.utc).isoformat(),
+        "unresolved": [{"what": d.what, "kind": d.kind, "goals": d.weight, "why": d.why}
+                       for d in dead],
+    }
+    write_json_atomically(path, payload)
 
 
 def _legendary_cross_check(settings: Settings, walks: list) -> None:
@@ -1414,6 +1433,30 @@ def cmd_check(args: argparse.Namespace) -> int:
     return 0 if not bad else 1
 
 
+def _reservations_for(args: argparse.Namespace, settings: Settings, graph: Graph) -> Any:
+    """Who is holding what, for the item screen's committed-and-free.
+
+    Only when there are projects to plan: an item screen must not pay for a
+    cost walk of every project when the answer would be "nothing".  Where the
+    plans cannot be built, the screen says so rather than showing a zero, which
+    would make a sale look safe when nothing has checked.
+    """
+    store = ProjectStore.load(settings.storage.state_directory)
+    if not store.active:
+        from .projects import Reservations
+        return Reservations()
+    try:
+        world = ProjectWorld(settings, graph, store,
+                             EarnedTable.load(settings.storage.state_directory),
+                             RequirementData.load(settings.reference.directory),
+                             {int(r["id"]): r for r in _achievement_rows(settings) if r.get("id") is not None},
+                             None, {}, {})
+        return world.plans()[1]
+    except Exception as exc:                      # noqa: BLE001 - not knowing is an answer
+        get_logger("compass").warning("could not work out reservations for the item screen: %s", exc)
+        return None
+
+
 def cmd_item(args: argparse.Namespace) -> int:
     settings, graph = _graph(args)
     if args.search:
@@ -1437,9 +1480,12 @@ def cmd_item(args: argparse.Namespace) -> int:
         return 1
     ledger = _ledger(settings)
     series = SeriesStore(Path(settings.storage.state_directory) / "market" / "series")
+    # The same reservations the screen reads, so the two can never disagree
+    # about what is committed and what is safe to sell.
+    reservations = _reservations_for(args, settings, graph)
     view = item_screen.build(graph, item, ledger=ledger, series=series, reference_dir=settings.reference.directory,
                              quantity=args.qty, roi=args.roi / 100.0, chosen=chosen, freshness=_freshness_line(graph),
-                             with_routes=not args.no_routes)
+                             with_routes=not args.no_routes, reservations=reservations)
     for line in item_screen.render(view):
         print(line)
     return 0

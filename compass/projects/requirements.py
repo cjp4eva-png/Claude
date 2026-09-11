@@ -54,11 +54,13 @@ class Fact:
 
     @property
     def availability(self) -> str:
-        """"Current", "Historical", or "" when the wiki does not say.
+        """What the wiki says about whether this road is still open.
 
-        Only a road the wiki actually marks historical is treated as closed.  An
-        unmarked one is taken as open, because most offers carry no marking at
-        all and assuming the worst would empty the plan.
+        Measured across the whole pull on 2026-09-11, it says one of four
+        things, or nothing at all: Current (78,405 facts), Historical (11,283),
+        Discontinued (3,711) and Unimplemented (319).  Most facts carry no
+        marking, and those are taken as open - assuming the worst would empty
+        the plan.
         """
         for value in (self.extra or {}).get("Has availability") or ():
             text = str(value).strip()
@@ -70,15 +72,32 @@ class Fact:
         return ""
 
     @property
+    def closed(self) -> bool:
+        """A road he cannot walk today.
+
+        Only "Current" and an unmarked fact are open.  Historical went from the
+        game, Discontinued is no longer offered, Unimplemented never arrived -
+        none of the three is a way to get anything.
+        """
+        return self.availability.strip().lower() not in ("", "current")
+
+    @property
+    def closed_because(self) -> str:
+        """Why it is shut, in words a person reads."""
+        return {"historical": "historical, no longer available",
+                "discontinued": "discontinued, no longer offered",
+                "unimplemented": "never implemented in the game",
+                }.get(self.availability.strip().lower(), "no longer available")
+
+    @property
     def historical(self) -> bool:
-        """A road that is no longer in the game: the Battle Master's Gift of
-        Battle went in 2016 and the offer is still written down."""
-        return self.availability.lower() == "historical"
+        """The particular case of a road that was removed from the game."""
+        return self.availability.strip().lower() == "historical"
 
     @property
     def current(self) -> bool:
         """A road that can still be walked today, as far as the wiki says."""
-        return not self.historical
+        return not self.closed
 
 
 class RequirementData:
@@ -129,21 +148,25 @@ class RequirementData:
         (``Abram#vendor1``), so the base title's own facts and its sub-pages'
         are both returned - they are facts about the same thing.
 
-        Roads the wiki marks historical are left out.  A vendor removed in 2016
-        is still written down, and a plan that sends him to it is worse than a
-        plan that says it does not know.  Ask with ``include_historical`` to see
-        them - which is what a line does when a closed road is the only one on
-        record, so it can say so rather than say nothing.
+        Roads the wiki marks historical, discontinued or unimplemented are left
+        out.  A vendor removed in 2016 is still written down, and a plan that
+        sends him to it is worse than a plan that says it does not know.  Ask
+        with ``include_historical`` to see them - which is what a line does when
+        a closed road is the only one on record, so it can say so rather than
+        say nothing.
         """
         wanted = self.by_page.get(title, []) or self.by_base.get(title, [])
         return [f for f in wanted
                 if (group is None or f.group == group)
                 and (include_historical or f.current)]
 
-    def historical_for(self, title: str, *, group: str | None = None) -> list[Fact]:
-        """Only the closed roads, for a line that has nothing else to offer."""
+    def closed_for(self, title: str, *, group: str | None = None) -> list[Fact]:
+        """Only the shut roads, for a line that has nothing else to offer."""
         wanted = self.by_page.get(title, []) or self.by_base.get(title, [])
-        return [f for f in wanted if (group is None or f.group == group) and f.historical]
+        return [f for f in wanted if (group is None or f.group == group) and f.closed]
+
+    #: The old name, kept because the Battle Master question asks for it by name.
+    historical_for = closed_for
 
 
 # ------------------------------------------------------------------- goals --

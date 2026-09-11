@@ -180,6 +180,9 @@ class Line:
     #: Which other projects are holding units of this, so the line can name them
     #: and offer the one-click unpin.
     taken_by: list[dict[str, Any]] = field(default_factory=list)
+    #: Waypoint chat codes from the note, kept apart so the screen can make them
+    #: the same copyable chip every other screen uses.
+    waypoints: list[str] = field(default_factory=list)
 
     @property
     def short(self) -> int:
@@ -389,28 +392,91 @@ def _names(lines: Sequence["Line"], limit: int = 2) -> str:
     return text + (f" and {rest} more" if rest > 0 else "")
 
 
-def _where_and_who(step: Step) -> str:
-    """How, where and who, from whatever the cost model knows.
+#: Clauses the cost model writes for its own route tree, which say nothing to a
+#: person reading a plan: which disciplines could in principle make the thing,
+#: how many times to press the button, where a number came from.
+_ENGINE_TALK = (
+    re.compile(r"^craft \d[\d,]*x\b.*", re.I),
+    re.compile(r"^Mystic Forge \d[\d,]*x$", re.I),
+    re.compile(r"^buy \d[\d,]*x from the vendor$", re.I),
+    re.compile(r"^recipe must be learned \(it is\)$", re.I),
+    re.compile(r"^\(?per gw2\.app\)?$", re.I),
+    re.compile(r"^about [\d.]+% of attempts.*", re.I),
+    re.compile(r"^[\d,]+ recorded (salvages|openings|forges|attempts).*", re.I),
+    re.compile(r"^worth about .*if (sold|vendored|opened|used)$", re.I),
+)
 
-    The cost model's note often names the crafter again - "...; Babyrasta
-    (Armorsmith 500) can do it" - which is right in a route tree and reads as a
-    stutter on one line.  Said once here, at the front, where the eye looks.
+#: Rewrites from the engine's words to the game's.
+_PLAINER = (
+    (re.compile(r"^bought up the sell listings, (.*)$", re.I), r"trading post, \1"),
+    (re.compile(r"^recipe must be learned \(it is not\)$", re.I), r"recipe not learned yet"),
+    (re.compile(r"^uses up ([\d,]+) of yours.*$", re.I), r"uses up \1 you hold"),
+    (re.compile(r"^you have ([\d,]+) \(.*\)$", re.I), r"you have \1"),
+    (re.compile(r"^any Mystic Forge \((.*)\)$", re.I), r"any Mystic Forge, \1"),
+    # "(and 2 other vendors)" is the engine counting; the one it named is
+    # the one he walks to.
+    (re.compile(r"^(.*?)\s*\(and \d+ other vendors?\)\s*(.*)$", re.I), r"\1\2"),
+)
+
+
+def _plainer(clause: str) -> str:
+    for pattern, into in _PLAINER:
+        if pattern.match(clause):
+            return pattern.sub(into, clause).strip()
+    return clause
+
+
+def _crafter_words(crafter: str) -> str:
+    """``Babyrasta (Armorsmith 500)`` as the game would say it."""
+    found = re.match(r"^(.*?)\s*\((.+?)\)\s*$", crafter or "")
+    if not found:
+        return crafter
+    who, what = found.group(1).strip(), found.group(2).strip()
+    if "not active" in what.lower():
+        discipline = what.split(",", 1)[0].strip()
+        return f"{who}, {discipline}, swap it in at a crafting station"
+    return f"{who}, {what}, any crafting station"
+
+
+def _where_and_who(step: Step) -> tuple[str, list[str]]:
+    """How, where and who, in the game's words, and the waypoints beside it.
+
+    The cost model writes for its own route tree - which disciplines could in
+    principle make the thing, how many times to press the button, where a number
+    came from.  All true, none of it what a person reads off a plan.  This keeps
+    the parts that say where to go and who can do it, and hands the waypoint
+    chat codes back separately so the screen can make them chips.
     """
     parts: list[str] = []
-    if step.crafter:
-        parts.append(step.crafter)
-    if step.where and step.where not in parts:
-        parts.append(step.where)
-    for clause in (step.note or "").split("; "):
-        clause = clause.strip()
+    waypoints: list[str] = []
+
+    def add(clause: str) -> None:
+        clause = clause.strip().rstrip(";")
         if not clause:
-            continue
+            return
+        for code in _WAYPOINT.findall(clause):
+            if code not in waypoints:
+                waypoints.append(code)
+        clause = _WAYPOINT.sub("", clause).strip()
+        clause = re.sub(r"^waypoint\s+", "", clause, flags=re.I).strip(" ,;")
+        if not clause or any(pattern.match(clause) for pattern in _ENGINE_TALK):
+            return
+        clause = _plainer(clause)
+        # The waypoint clause repeats the map the vendor line already named, so
+        # anything already said - in whole or as part of a longer clause - is
+        # dropped rather than said twice.
+        if clause and not any(clause.lower() in seen.lower() for seen in parts):
+            parts.append(clause)
+
+    if step.crafter:
+        add(_crafter_words(step.crafter))
+    for clause in (step.where or "").split("; "):
+        add(clause)
+    for clause in (step.note or "").split("; "):
         if step.crafter and step.crafter in clause:
             continue                       # already said, at the front
-        if any(clause in seen for seen in parts):
-            continue
-        parts.append(clause)
-    return "; ".join(parts)
+        add(clause)
+    return "; ".join(parts), waypoints
 
 
 #: A chat code, which is what a person copies to travel there.
@@ -835,6 +901,55 @@ class PlanBuilder:
         line.marked = SEEN_BY_THE_API
         line.can_tick = False
 
+    # -- a road that is actually open today -----------------------------------
+
+    #: What an acquisition fact says the road is, and how good a road it is.
+    #: A guaranteed drop beats a chance one; something he can go and do beats a
+    #: vendor, because a vendor is what was blocked in the first place.
+    ROADS: Mapping[str, tuple[str, str, str]] = {
+        "Gathered item": (EARN, "Gathered from", "gather it from"),
+        "Contains item": (EARN, "Contained in", "it comes out of"),
+        "Rewards item": (EARN, "Rewarded by", "rewarded by"),
+        "Drops item": (EARN, "Dropped by", "dropped by"),
+        "Sells item": (BUY, "Has vendor", "sold by"),
+    }
+    ROAD_ORDER: Mapping[str, int] = {"Gathered item": 0, "Contains item": 1, "Rewards item": 2,
+                                     "Drops item": 3, "Sells item": 4}
+
+    def _open_road(self, name: str) -> tuple[str, str] | None:
+        """The best road the wiki records that is not the blocked one.
+
+        The cost model picks the cheapest road it can price, and sometimes that
+        road is shut - a festival vendor when the festival is not on.  The wiki
+        knows eleven other ways to get an Orrian Pearl, and a plan line should
+        show one he can walk today rather than one he cannot.
+
+        Returns ``(kind, how)`` or nothing.  Historical roads are already left
+        out; a chance is always said to be a chance.
+        """
+        if self.data is None:
+            return None
+        best: tuple[tuple[int, int], str, str] | None = None
+        for fact in self.data.for_page(name, group="acquisition"):
+            road = self.ROADS.get(fact.property)
+            if road is None:
+                continue
+            kind, field, verb = road
+            where = ((fact.extra or {}).get(field) or [""])[0]
+            if not where:
+                continue
+            odds = " ".join((fact.extra or {}).get("Has contained item chance")
+                            or (fact.extra or {}).get("Has dropped item chance")
+                            or (fact.extra or {}).get("Has rewarded item chance") or ())
+            sure = 0 if odds.strip().lower() == "guaranteed" else 1
+            rank = (sure, self.ROAD_ORDER.get(fact.property, 9))
+            said = f"{verb} {where}"
+            if odds and odds.strip().lower() != "guaranteed":
+                said += f" ({odds.strip().lower()})"
+            if best is None or rank < best[0]:
+                best = (rank, kind, said)
+        return (best[1], best[2]) if best else None
+
     # -- what to do about a blocked line --------------------------------------
 
     def _remedy(self, line: Line, step: Any) -> None:
@@ -1016,8 +1131,9 @@ class PlanBuilder:
         line = Line(state=READY, kind=KIND_OF.get(step.kind, EARN), step=step.name,
                     need=step.quantity, have=held, item_id=step.item_id,
                     get=_currency_cost(step), get_copper=step.total,
-                    how=_where_and_who(step), pinned=pinned,
+                    pinned=pinned,
                     other_ways=step.item_id is not None, source=step.kind)
+        line.how, line.waypoints = _where_and_who(step)
 
         if reserved and available < step.quantity:
             # Name the project that has them and let him take them back in one
@@ -1043,6 +1159,20 @@ class PlanBuilder:
             line.time = "done"
             return line
         if step.blocked:
+            # Before calling it blocked: is there a road that is open today?  The
+            # cost model only knows the roads it can price, and the one it picked
+            # is shut.  The blocked road stays reachable behind "other ways".
+            open_road = self._open_road(step.name)
+            if open_road is not None:
+                line.kind, line.how = open_road[0], open_road[1]
+                line.get, line.get_copper = ("not priced", None) if open_road[0] == EARN                     else (line.get, line.get_copper)
+                line.state = READY
+                line.unblock = ""
+                self._time(line, step)
+                if line.time == NOT_MEASURED:
+                    line.state = WAITING
+                line.marked = SEEN_BY_THE_API
+                return line
             line.state, line.unblock = BLOCKED, step.blocked
             guide = _guide_for(step.blocked)
             if guide:
@@ -1233,11 +1363,14 @@ class PlanBuilder:
 
         if summary.left_to_spend_unknown:
             plan.notes.append(
-                f"{summary.left_to_spend_unknown:,} step(s) could not be priced, so "
+                f"{summary.left_to_spend_unknown:,} step"
+                f"{'' if summary.left_to_spend_unknown == 1 else 's'} could not be priced, so "
                 f"'left to spend' is what the priced ones come to and no more")
         if summary.play_unmeasured:
             plan.notes.append(
-                f"{summary.play_unmeasured:,} step(s) are open-ended earning and your own pace has "
+                f"{summary.play_unmeasured:,} step"
+                f"{'' if summary.play_unmeasured == 1 else 's'} "
+                f"{'is' if summary.play_unmeasured == 1 else 'are'} open-ended earning and your own pace has "
                 f"not been measured yet, so no time is shown for them")
 
 

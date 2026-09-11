@@ -73,6 +73,24 @@
   }
   document.addEventListener("keydown", function (e) { if (e.key === "Escape") closeMenu(); });
 
+  function copyCode(code, button) {
+    var said = button.textContent;
+    function done(ok) {
+      button.textContent = ok ? "copied" : "press Ctrl+C";
+      setTimeout(function () { button.textContent = said; }, 1400);
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(code).then(function () { done(true); }, function () { done(false); });
+      return;
+    }
+    var box = document.createElement("textarea");
+    box.value = code;
+    document.body.appendChild(box);
+    box.select();
+    try { done(document.execCommand("copy")); } catch (e) { done(false); }
+    document.body.removeChild(box);
+  }
+
   // ------------------------------------------------------------ the tabs --
   function renderTabs(d) {
     var row = $("proj-tabs");
@@ -97,7 +115,7 @@
     row.appendChild(el("div", "spacer"));
     var add = el("button", "btnish", "+ New project");
     add.type = "button";
-    add.addEventListener("click", newProject);
+    add.addEventListener("click", function () { newProject(add); });
     row.appendChild(add);
   }
 
@@ -206,7 +224,8 @@
     all.textContent = state.showAll ? "show fewer" : "show all " + d.total;
     all.onclick = function () { state.showAll = !state.showAll; renderPlan(d); };
     if (hidden > 0 && !state.showAll) {
-      var note = el("div", "planfoot", hidden.toLocaleString() + " more step(s) folded.");
+      var note = el("div", "planfoot", hidden.toLocaleString() + " more step"
+                                 + (hidden === 1 ? "" : "s") + " folded.");
       rows.appendChild(note);
     }
   }
@@ -246,6 +265,13 @@
       } else if (c.key === "how") {
         cell.classList.add("muted");
         cell.appendChild(el("span", null, line.how));
+        // The waypoint is the same copyable chip every other screen uses, on
+        // the text's centre line.
+        (line.waypoints || []).forEach(function (code) {
+          cell.appendChild(clicky("wp", code, function (e) {
+            copyCode(code, e.target);
+          }, "copy this waypoint, then paste it into chat"));
+        });
         if (line.unconfirmed) cell.appendChild(el("span", "unconf", " · unconfirmed"));
         if (line.pinned) {
           cell.appendChild(clicky("wp", "🔒 pinned " + line.pinned.toLocaleString(), function () {
@@ -307,37 +333,89 @@
   function otherWays(d, line) {
     if (!line.item_id) return;
     var context = { project: d.header.name, step: line.step, need: line.short || line.need,
-                    open: state.open, showAll: state.showAll };
+                    open: state.open, showAll: state.showAll,
+                    scroll: window.scrollY || document.documentElement.scrollTop || 0,
+                    title: document.title };
     try { sessionStorage.setItem("compass.fromPlan", JSON.stringify(context)); } catch (e) { /* private window */ }
     window.location.href = "/item/" + line.item_id + "?for=" + encodeURIComponent(d.header.name) +
       "&step=" + encodeURIComponent(line.step) + "&need=" + context.need;
   }
 
   // ------------------------------------------------------ a new project ----
-  function newProject() {
-    var typed = window.prompt("What are you working towards?  A legendary, a collection, a skin or an item.");
-    if (!typed) return;
-    api("/api/projects/search?q=" + encodeURIComponent(typed)).then(function (r) {
-      var found = r.matches || [];
-      if (!found.length) { window.alert("Nothing on your account's data matches \"" + typed + "\"."); return; }
-      // Everything that matches, listed in the same menu control.  Never a guess.
-      var anchor = $("proj-tabs").querySelector("button.btnish");
-      var wrap = anchor.parentNode;
-      var picker = el("div", "menuwrap");
-      var hidden = el("button", "btnish", "pick one of " + found.length);
-      hidden.type = "button";
-      menu(hidden, found.map(function (m) {
-        var extra = [m.rarity, m.type].filter(Boolean).join(" ");
-        return { label: m.name, note: extra,
-                 pick: function () {
-                   post("/api/projects", { name: m.name, kind: m.kind, item_id: m.item_id,
-                                           achievement_id: m.achievement_id, quantity: 1 })
-                     .then(function (res) { state.open = res.open || m.name; picker.remove(); reload(); });
-                 } };
-      }), { right: true });
-      picker.appendChild(hidden);
-      wrap.appendChild(picker);
-      hidden.click();
+  // On the page, never a pop-up.  He types on the tabs row where the button
+  // was, and the same menu control lists everything that matches - with its
+  // type and rarity, so two things of one name are told apart - and never a
+  // guess.
+  var picking = null;
+
+  function closePicker() {
+    if (!picking) return;
+    closeMenu();
+    if (picking.wrap.parentNode) picking.wrap.parentNode.removeChild(picking.wrap);
+    if (picking.button) picking.button.hidden = false;
+    picking = null;
+  }
+
+  function newProject(button) {
+    closePicker();
+    var wrap = el("div", "newproj");
+    var box = el("input", "newproj-box");
+    box.type = "search";
+    box.placeholder = "Search any item, collection or skin";
+    box.setAttribute("aria-label", "What are you working towards?");
+    var said = el("span", "newproj-said muted", "");
+    var anchor = el("div", "menuwrap");
+    wrap.appendChild(box);
+    wrap.appendChild(anchor);
+    wrap.appendChild(said);
+    button.hidden = true;
+    button.parentNode.insertBefore(wrap, button);
+    picking = { wrap: wrap, button: button };
+    box.focus();
+
+    var timer = null;
+    function look() {
+      var typed = box.value.trim();
+      if (typed.length < 2) { said.textContent = ""; closeMenu(); return; }
+      said.textContent = "looking...";
+      api("/api/projects/search?q=" + encodeURIComponent(typed)).then(function (r) {
+        var found = r.matches || [];
+        if (!found.length) {
+          said.textContent = "nothing on your account's data matches that";
+          closeMenu();
+          return;
+        }
+        said.textContent = found.length + (found.length === 1 ? " match" : " matches");
+        anchor.innerHTML = "";
+        var opener = el("button", "btnish", "pick one");
+        opener.type = "button";
+        menu(opener, found.map(function (m) {
+          var extra = [m.rarity, m.type].filter(Boolean).join(" ");
+          return {
+            label: m.name, note: extra,
+            pick: function () {
+              post("/api/projects", { name: m.name, kind: m.kind, item_id: m.item_id,
+                                      achievement_id: m.achievement_id, quantity: 1 })
+                .then(function (res) {
+                  state.open = res.open || m.name;
+                  closePicker();
+                  reload();
+                });
+            }
+          };
+        }));
+        anchor.appendChild(opener);
+        opener.click();
+      });
+    }
+
+    box.addEventListener("input", function () {
+      clearTimeout(timer);
+      timer = setTimeout(look, 220);
+    });
+    box.addEventListener("keydown", function (e) {
+      if (e.key === "Escape") { closePicker(); }
+      if (e.key === "Enter") { clearTimeout(timer); look(); }
     });
   }
 
@@ -408,6 +486,15 @@
     renderBoxes(d);
     renderPlan(d);
     renderShared(d);
+    // The tab in the browser says what is on the screen.  Coming back from an
+    // item should not leave it saying "Ancient Bone".
+    document.title = (d.header.name ? d.header.name + " - " : "") + "Projects - GW2 Compass";
+    if (state.restoreScroll) {
+      var back = state.restoreScroll;
+      state.restoreScroll = 0;
+      // After the rows are in the page, or there is nothing to scroll to yet.
+      window.requestAnimationFrame(function () { window.scrollTo(0, back); });
+    }
   }
 
   // The Projects tab in the app bar, and the /projects address.
@@ -438,8 +525,13 @@
     $("back-to-plan").addEventListener("click", function () {
       var saved = null;
       try { saved = JSON.parse(sessionStorage.getItem("compass.fromPlan") || "null"); } catch (e) { /* ignore */ }
-      if (saved) { state.open = saved.open || forName; state.showAll = !!saved.showAll; }
-      else { state.open = forName; }
+      if (saved) {
+        state.open = saved.open || forName;
+        state.showAll = !!saved.showAll;
+        state.restoreScroll = saved.scroll || 0;
+      } else {
+        state.open = forName;
+      }
       history.pushState({ projects: true }, "", "/projects");
       reload();
     });

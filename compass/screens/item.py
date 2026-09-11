@@ -6,7 +6,8 @@ the market to answer one item):
 * the market now - best buy with demand, lowest listing with supply;
 * the position - owned account-wide by location, listed, on order, in the
   delivery box, reserved for projects, safe to sell;
-* the cost basis - units tracked, average cost, FIFO basis, break-even
+* the cost basis - units tracked, average cost, the cost of what you hold
+  (oldest lots counted as used first), break-even
   listing after fees, realised so far; reconciled against the account;
 * history - the recorder's own five-minute series, and gw2.app's daily
   history kept apart and labelled;
@@ -76,7 +77,8 @@ class ItemView:
 
 def build(graph: Graph, item: Item, *, ledger: Ledger, series: SeriesStore, reference_dir: str | Path,
           quantity: int | None = None, roi: float = 0.10, chosen: str | None = None, freshness: str = "",
-          now: _dt.datetime | None = None, with_routes: bool = True) -> ItemView:
+          now: _dt.datetime | None = None, with_routes: bool = True,
+          reservations: Any = None) -> ItemView:
     now = now or _dt.datetime.now(tz=_dt.timezone.utc)
     ok, reason = graph.tradable(item)
     view = ItemView(item, chosen, freshness, quantity or 0, roi, ok, reason)
@@ -103,8 +105,18 @@ def build(graph: Graph, item: Item, *, ledger: Ledger, series: SeriesStore, refe
         observed = ledger.area_observed(area)
         if observed is False:
             ledger_note += f"; {area.replace('_', ' ')} not read in the last run"
+    # What the saved projects have claimed.  Free is what no plan is holding, and
+    # that is the number a sale is safe against.
+    claims = list((reservations.claims.get(item.id) if reservations is not None else None) or ())
+    reserved = sum(c.units for c in claims)
+    if reservations is None:
+        reserved_note = "your projects have not been planned yet"
+    elif not claims:
+        reserved_note = "no project needs this"
+    else:
+        reserved_note = "; ".join(c.describe() for c in claims)
     view.position = Position(owned, dict(holding.by_location) if holding else {}, listed, on_order, delivery,
-                             0, "no projects saved yet (projects come in the next step)", holdings_note, ledger_note)
+                             reserved, reserved_note, holdings_note, ledger_note)
     view.ledger_since = ledger.since_text()
 
     # -- cost basis -------------------------------------------------------------
@@ -273,7 +285,8 @@ def render(view: ItemView) -> list[str]:
     else:
         lines.append(f"  units tracked    {basis.tracked:>14,}   of which priced {basis.priced:,}")
         if basis.average is not None:
-            lines.append(f"  average cost     {format_gold(basis.average):>14}   FIFO basis {format_gold(basis.basis)}")
+            lines.append(f"  average cost     {format_gold(basis.average):>14}   "
+                         f"cost of what you hold {format_gold(basis.basis)}")
             lines.append(f"  break-even       {format_gold(basis.break_even):>14}   the listing price that returns the average cost after the 15% fee")
         if basis.realised_units:
             lines.append(f"  realised so far  {format_gold(basis.realised):>14}   on {basis.realised_units:,} unit(s) sold with a recorded cost")
