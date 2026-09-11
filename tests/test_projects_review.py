@@ -416,3 +416,33 @@ class WhatIsPaidForTests(unittest.TestCase):
         plan = Plan(project=Project(name="x"))
         plan.lines = [Line(state=DONE, kind="buy", step="Crystal", need=3, have=3, get_copper=0)]
         self.assertEqual([], builder._paid_for(plan))
+
+
+class ThePileIsOnlyHandedOutOnceTests(unittest.TestCase):
+    """Two projects cannot both be given the same sixty fangs."""
+
+    def test_a_pinned_stack_is_not_claimed_again_by_the_next_project(self) -> None:
+        from compass.projects import ProjectStore, pin, plan_all
+        from tests.test_projects_plan import build_world
+        from compass.account import AccountState, AreaStatus
+        account = AccountState()
+        account.areas["holdings"] = AreaStatus("holdings", True)
+        ref, market = build_world(temp_root())
+        graph = Graph(ref, market, account)
+
+        first = Project(name="First", item_id=5, priority="High", started_at="2026-01-01")
+        pin(first, "Mystic Clover", 5)
+        second = Project(name="Second", item_id=6, priority="Medium", started_at="2026-02-01")
+        _, reservations = plan_all(ProjectStore([first, second]), graph=graph)
+        for item_id, claims in reservations.claims.items():
+            owned = account.owned_anywhere(item_id)
+            taken = sum(c.units for c in claims)
+            self.assertLessEqual(taken, max(owned, 5),
+                                 f"more of item {item_id} is spoken for than exists")
+
+    def test_free_is_never_negative_however_many_projects_want_it(self) -> None:
+        from compass.projects import Claim, Reservations
+        reservations = Reservations(order=["A", "B"])
+        reservations.add(Claim("A", 1, "Thing", 60))
+        self.assertEqual(0, reservations.free(1, owned=60))
+        self.assertEqual(40, reservations.free(1, owned=100))

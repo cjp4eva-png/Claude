@@ -53,6 +53,11 @@ class Reservations:
     claims: dict[int, list[Claim]] = field(default_factory=dict)
     #: Projects in the order they were served, for the words on the screen.
     order: list[str] = field(default_factory=list)
+    #: Each project's place in the order and how far along it is, so the note
+    #: about two projects can say which part of the rule decided between *them*
+    #: rather than where one of them sits overall.
+    ranks: dict[str, int] = field(default_factory=dict)
+    progress: dict[str, float] = field(default_factory=dict)
 
     def add(self, claim: Claim) -> None:
         if claim.item_id is None or claim.units <= 0:
@@ -93,6 +98,14 @@ class Reservations:
         """What no plan is holding, and is therefore safe to sell."""
         return max(0, owned - self.committed(item_id))
 
+    def reason_between(self, winner: str, loser: str) -> str:
+        """Which part of the rule gave the winner the material."""
+        if self.ranks.get(winner, 9) != self.ranks.get(loser, 9):
+            return "highest priority"
+        if self.progress.get(winner, 0.0) != self.progress.get(loser, 0.0):
+            return "closest to finishing"
+        return "the older project"
+
     def why(self, item_id: int) -> str:
         holders = self.claims.get(item_id) or []
         if not holders:
@@ -109,6 +122,8 @@ class Overlap:
     wanted: int
     held: int
     claims: list[Claim] = field(default_factory=list)
+    #: Which part of the rule gave it to the first project named.
+    reason: str = "highest priority"
 
     @property
     def projects(self) -> list[str]:
@@ -131,7 +146,7 @@ class Overlap:
         return line
 
     def _because(self, claim: Claim) -> str:
-        return "pinned there" if claim.pinned else "highest priority"
+        return "pinned there" if claim.pinned else self.reason
 
 
 RULE = ("Rule: priority, then closest to finishing, then the older project.  "
@@ -199,6 +214,10 @@ def plan_all(store: ProjectStore, *, graph: Any, earned: EarnedTable | None = No
 
     reservations = Reservations()
     reservations.order = [p.name for p in ordered]
+    # What the rule needs to explain itself later, without deciding anything now.
+    reservations.ranks = {p.name: p.rank for p in ordered}
+    reservations.progress = dict(progress)
+
     # Pins first: they come out of the pile before anybody is served.
     for project in ordered:
         for name, units in (project.pinned or {}).items():
@@ -217,7 +236,12 @@ def plan_all(store: ProjectStore, *, graph: Any, earned: EarnedTable | None = No
             if line.item_id is None or line.state == DONE:
                 continue
             already = reservations.committed_to(line.item_id, project.name)
-            wants = min(line.have, line.need)
+            # Only what is left after the projects above it, and the pins, have
+            # taken theirs.  A line's "have" is account-wide on purpose, so
+            # claiming that much would hand the same sixty fangs to two projects
+            # and have safe-to-sell say a hundred and twenty were spoken for.
+            spare = max(0, line.have - reservations.taken_before(line.item_id, project.name))
+            wants = min(spare, line.need)
             if wants > already:
                 reservations.add(Claim(project.name, line.item_id, line.step, wants - already))
     return plans, reservations
@@ -241,8 +265,19 @@ def overlaps(plans: Mapping[str, Plan], reservations: Reservations, *,
             continue
         total = sum(line.need for _, line in entries)
         held = (owned or {}).get(item_id, max((line.have for _, line in entries), default=0))
-        found.append(Overlap(item=entries[0][1].step, item_id=item_id, wanted=total, held=held,
-                             claims=list(reservations.claims.get(item_id) or ())))
+        claims = list(reservations.claims.get(item_id) or ())
+        overlap = Overlap(item=entries[0][1].step, item_id=item_id, wanted=total, held=held,
+                          claims=claims)
+        others = [c.project for c in claims[1:] if c.project != claims[0].project] if claims else []
+        if claims and others:
+            overlap.reason = reservations.reason_between(claims[0].project, others[0])
+        elif claims:
+            # Only one project is holding any: the rest are short of it entirely,
+            # so the comparison is with whoever else wants it.
+            wants = [name for name, _ in entries if name != claims[0].project]
+            overlap.reason = (reservations.reason_between(claims[0].project, wants[0])
+                              if wants else "highest priority")
+        found.append(overlap)
     found.sort(key=lambda o: (-len(o.projects), -o.wanted, o.item))
     return found
 
