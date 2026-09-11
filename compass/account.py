@@ -21,7 +21,7 @@ from __future__ import annotations
 import datetime as _dt
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable, Mapping
+from typing import Any, Iterable, Mapping, Sequence
 
 from gw2api.client import BulkResult, GW2Client
 from gw2api.errors import GW2Error
@@ -32,7 +32,7 @@ from .holdings import area_row
 from .manifest import parse_time
 
 #: Feature names (gw2api.permissions) the account snapshot needs beyond holdings.
-ACCOUNT_FEATURES: tuple[str, ...] = ("account_recipes", "wallet", "daily_crafting", "masteries")
+ACCOUNT_FEATURES: tuple[str, ...] = ("account_recipes", "wallet", "daily_crafting", "masteries", "achievements")
 
 #: /v2/dailycrafting ids -> the item they limit.  A fixed table, because the
 #: ids are not derivable from names: the API says ``lump_of_mithrilium`` (one
@@ -103,7 +103,78 @@ def fetch_account_rows(client: GW2Client, *, characters: BulkResult | None = Non
     area("wallet", "account/wallet", "wallet", "wallet")
     area("daily crafting done today", "account/dailycrafting", "dailycrafting", "dailycrafting_done")
     area("masteries", "account/masteries", "masteries", "masteries")
+    # What a plan needs to know before it can call a step done or blocked.  Each
+    # on its own, so one refusal never costs the others.
+    area("achievement progress", "account/achievements", "achievements", "achievements")
+    _mastery_points(client, rows, problems, priority)
+    _story_and_hero_points(client, rows, problems, priority)
     return rows, problems
+
+
+def _mastery_points(client: GW2Client, rows: list[dict[str, Any]], problems: list[str],
+                    priority: Priority) -> None:
+    """Mastery points earned and spent per region.  A mastery a plan needs is
+    either trained already or wants points, and this says how many are free."""
+    try:
+        record = client.get_one("account/mastery/points", priority=priority, use_cache=False)
+        payload = record.payload if isinstance(record.payload, Mapping) else {}
+        rows.append({"kind": "mastery_points",
+                     "totals": list(payload.get("totals") or ()),
+                     "unlocked": list(payload.get("unlocked") or ())})
+        rows.append(area_row("mastery_points", True))
+    except GW2Error as exc:
+        problems.append(f"mastery points: {exc}")
+        rows.append(area_row("mastery_points", False, str(exc)))
+
+
+def _story_and_hero_points(client: GW2Client, rows: list[dict[str, Any]], problems: list[str],
+                           priority: Priority) -> None:
+    """Per character: the story steps finished and the hero points taken.
+
+    Per character because that is how the game holds them: a chapter is finished
+    by one character, not by an account, and "which character is furthest" is the
+    question a blocked story step has to answer.
+    """
+    try:
+        names = [str(n) for n in client.get_index("characters", priority=priority, use_cache=False)]
+    except GW2Error as exc:
+        problems.append(f"story progress: {exc}")
+        rows.append(area_row("story", False, str(exc)))
+        rows.append(area_row("hero_points", False, str(exc)))
+        return
+    story_ok, hero_ok = True, True
+    for name in names:
+        for endpoint, kind, area_name in ((f"characters/{name}/quests", "character_story", "story"),
+                                          (f"characters/{name}/heropoints", "character_hero_points", "hero_points")):
+            try:
+                record = client.get_one(endpoint, priority=priority, use_cache=False)
+                payload = record.payload if isinstance(record.payload, Mapping) else {}
+                rows.append({"kind": kind, "name": name, "value": list(payload.get("value") or ())})
+            except GW2Error as exc:
+                problems.append(f"{area_name} for {name}: {exc}")
+                if area_name == "story":
+                    story_ok = False
+                else:
+                    hero_ok = False
+    rows.append(area_row("story", story_ok, None if story_ok else "one or more characters could not be read"))
+    rows.append(area_row("hero_points", hero_ok, None if hero_ok else "one or more characters could not be read"))
+
+
+@dataclass(frozen=True)
+class AchievementProgress:
+    """How far the account has got with one achievement or collection."""
+
+    achievement_id: int
+    current: int = 0
+    maximum: int = 0
+    done: bool = False
+    #: Which of a collection's parts are ticked off (the API calls them bits).
+    bits: frozenset[int] = frozenset()
+    repeated: int = 0
+
+    @property
+    def started(self) -> bool:
+        return self.done or self.current > 0 or bool(self.bits)
 
 
 @dataclass(frozen=True)
@@ -157,6 +228,14 @@ class AccountState:
     daily_unmapped: list[str] = field(default_factory=list)
     #: mastery track id -> index of the highest level trained (the API's "level").
     masteries: dict[int, int] = field(default_factory=dict)
+    #: achievement id -> how far along, from the account's own progress.
+    achievements: dict[int, "AchievementProgress"] = field(default_factory=dict)
+    #: region -> (earned, spent) mastery points.
+    mastery_points: dict[str, tuple[int, int]] = field(default_factory=dict)
+    #: character name -> the story step ids that character has finished.
+    story: dict[str, set[int]] = field(default_factory=dict)
+    #: character name -> the hero challenge ids that character has taken.
+    hero_points: dict[str, set[str]] = field(default_factory=dict)
     areas: dict[str, AreaStatus] = field(default_factory=dict)
     holdings_at: str | None = None
     account_at: str | None = None
@@ -254,6 +333,57 @@ class AccountState:
         slug = DAILY_ITEM_SLUGS.get(int(item_id))
         return bool(slug and slug in self.daily_done)
 
+    def achievement(self, achievement_id: int) -> "AchievementProgress | None":
+        """How far along an achievement is, or None when progress was not recorded.
+
+        None is not "not started": it means the account's progress could not be
+        read, and a plan must say so rather than showing a zero.
+        """
+        if not self.area_observed("achievements"):
+            return None
+        return self.achievements.get(int(achievement_id), AchievementProgress(int(achievement_id)))
+
+    def mastery_points_free(self, region: str) -> int | None:
+        """Points earned but not yet spent in a region; None when not recorded."""
+        if not self.area_observed("mastery_points"):
+            return None
+        earned, spent = self.mastery_points.get(region, (0, 0))
+        return max(0, earned - spent)
+
+    @property
+    def hero_points_usable(self) -> bool:
+        """Whether the hero-point answer can be believed at all.
+
+        Measured on this account 2026-09-11: the API's per-character hero-point
+        endpoint answers with an empty list for every character, level-80s that
+        have plainly taken them included.  An endpoint that says "none" for
+        everyone is not evidence of none.  When that is what came back, a plan
+        must say "unknown, check in game" rather than show a zero.
+        """
+        return self.area_observed("hero_points") and any(self.hero_points.values())
+
+    def hero_points_taken(self, character: str) -> set[str] | None:
+        """The hero challenges one character has taken, or None when unknown."""
+        if not self.hero_points_usable:
+            return None
+        return self.hero_points.get(character, set())
+
+    def furthest_in_story(self, step_ids: "Sequence[int]") -> tuple[str | None, int]:
+        """Which character has finished most of these steps, and how many.
+
+        The answer a blocked story line needs: not "the account has not done this"
+        but "character Z is furthest".  ``(None, 0)`` when story was not recorded.
+        """
+        if not self.area_observed("story") or not self.story:
+            return None, 0
+        wanted = set(int(s) for s in step_ids)
+        best_name, best_count = None, -1
+        for name, done in sorted(self.story.items()):
+            count = len(wanted & done)
+            if count > best_count:
+                best_name, best_count = name, count
+        return best_name, max(0, best_count)
+
     def ages(self, now: _dt.datetime) -> dict[str, float | None]:
         def age(stamp: str | None) -> float | None:
             parsed = parse_time(stamp)
@@ -327,6 +457,25 @@ class AccountState:
             elif kind == "masteries":
                 self.masteries = {int(m["id"]): int(m.get("level", -1)) for m in (row.get("value") or ())
                                   if isinstance(m, Mapping) and "id" in m}
+            elif kind == "achievements":
+                for a in (row.get("value") or ()):
+                    if not isinstance(a, Mapping) or "id" not in a:
+                        continue
+                    self.achievements[int(a["id"])] = AchievementProgress(
+                        achievement_id=int(a["id"]), current=int(a.get("current") or 0),
+                        maximum=int(a.get("max") or 0), done=bool(a.get("done")),
+                        bits=frozenset(int(b) for b in (a.get("bits") or ()) if str(b).lstrip("-").isdigit()),
+                        repeated=int(a.get("repeated") or 0))
+            elif kind == "mastery_points":
+                for total in (row.get("totals") or ()):
+                    if isinstance(total, Mapping) and total.get("region"):
+                        self.mastery_points[str(total["region"])] = (int(total.get("earned") or 0),
+                                                                     int(total.get("spent") or 0))
+            elif kind == "character_story":
+                self.story[str(row.get("name"))] = {int(q) for q in (row.get("value") or ())
+                                                    if str(q).lstrip("-").isdigit()}
+            elif kind == "character_hero_points":
+                self.hero_points[str(row.get("name"))] = {str(h) for h in (row.get("value") or ())}
         self.account_at = header.get("started_at")
         self.problems.extend(str(p) for p in trailer.get("problems", []) or [])
         self._fill_last_observed(files[:-1])
@@ -357,5 +506,6 @@ def _when(stamp: str | None) -> str:
     return parsed.astimezone().strftime("%H:%M") if parsed else "?"
 
 
-__all__ = ["AccountState", "AreaStatus", "Character", "Holding", "fetch_characters", "fetch_account_rows",
+__all__ = ["AccountState", "AchievementProgress", "AreaStatus", "Character", "Holding",
+           "fetch_characters", "fetch_account_rows",
            "DAILY_CRAFT_ITEMS", "DAILY_ITEM_SLUGS", "ACCOUNT_FEATURES"]

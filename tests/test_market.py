@@ -54,6 +54,13 @@ class MarketBase(unittest.TestCase):
         self.transport.handle("/v2/account/wallet", lambda c: Stub(body=[{"id": 1, "value": 5000}, {"id": 61, "value": 340}]))
         self.transport.handle("/v2/account/dailycrafting", lambda c: Stub(body=["charged_quartz_crystal"]))
         self.transport.handle("/v2/account/masteries", lambda c: Stub(body=[{"id": 4, "level": 4}, {"id": 8, "level": 5}]))
+        self.transport.handle("/v2/account/achievements", lambda c: Stub(body=[
+            {"id": 1, "current": 3, "max": 10, "done": False, "bits": [0, 2]},
+            {"id": 2, "current": 1, "max": 1, "done": True}]))
+        self.transport.handle("/v2/account/mastery/points", lambda c: Stub(body={
+            "totals": [{"region": "Central Tyria", "spent": 49, "earned": 51}], "unlocked": [1, 2]}))
+        self.transport.handle("/v2/characters/Bearington/quests", lambda c: Stub(body=[154, 155, 156]))
+        self.transport.handle("/v2/characters/Bearington/heropoints", lambda c: Stub(body=["0-1", "0-2"]))
         self.transport.handle("/v2/commerce/exchange/coins", lambda c: Stub(body={"coins_per_gem": 3000, "quantity": 33}))
         self.transport.handle("/v2/commerce/exchange/gems", lambda c: Stub(body={"coins_per_gem": 2500, "quantity": 250000}))
         self.tradable_with_holdings = None
@@ -199,8 +206,21 @@ class HoldingsAndWatchlistTests(MarketBase):
         recorder = self.recorder()
         run = recorder.run_job(recorder.jobs["holdings"])
         self.assertTrue(run.ok, run.error)
-        self.assertEqual(5 + 5 + 10, run.records,
-                         "5 holding rows + 5 area rows; character, recipes, wallet, dailies, masteries + 5 area rows")
+        self.assertEqual(5 + 5 + 10 + 8, run.records,
+                         "5 holding rows + 5 area rows; character, recipes, wallet, dailies, masteries + 5 area rows; "
+                         "achievements, mastery points and one story and hero-point row for the one character, "
+                         "with an area row each for achievements, mastery points, story and hero points")
+        from compass.account import AccountState
+        read = AccountState.load(self.settings.storage.directory)
+        for area in ("achievements", "mastery_points", "story", "hero_points"):
+            self.assertTrue(read.area_observed(area), f"{area} was read")
+        progress = read.achievement(1)
+        self.assertEqual((3, 10, False), (progress.current, progress.maximum, progress.done))
+        self.assertEqual({0, 2}, set(progress.bits), "which parts of a collection are ticked off")
+        self.assertEqual(2, read.mastery_points_free("Central Tyria"), "51 earned less 49 spent")
+        self.assertEqual(("Bearington", 2), read.furthest_in_story([154, 155, 999]))
+        self.assertTrue(read.hero_points_usable, "this world's API answers with real hero points")
+        self.assertEqual({"0-1", "0-2"}, read.hero_points_taken("Bearington"))
         self.assertEqual([], run.problems)
         self.assertEqual([2, 3, 5, 9], recorder.watch_ids(), "19721 and 99999 are not in the tradable index")
         # The same cycle wrote the account snapshot the graph reads.
