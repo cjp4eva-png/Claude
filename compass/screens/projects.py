@@ -1,0 +1,254 @@
+"""The Projects screen: a goal, everything it needs, and what to do next.
+
+The layout is the owner's, from his design session on 2026-09-11, and is written
+down in ``docs/projects-screen-layout.md``.  This module fills it in and nothing
+more: it decides no shapes and invents no boxes.
+
+It also prints the same plan as text, because a plan you can paste into a message
+is worth having and because the printed form is what the tests read.
+"""
+
+from __future__ import annotations
+
+import datetime as _dt
+from dataclasses import dataclass, field
+from typing import Any, Mapping, Sequence
+
+from ..graph.model import format_gold
+from ..projects.model import PRIORITIES, Project, ProjectStore
+from ..projects.plan import COLUMNS, DONE, SHOWN, Line, Plan
+from ..projects.sharing import RULE, Overlap, Reservations
+
+#: How many project tabs the row shows before the rest fold into "+N more".
+TABS = 10
+
+#: The words under each summary box, which never change with the numbers.
+UNDER_PROGRESS = "work done, out of work to do"
+UNDER_SPEND = "cheapest routes, after what you hold"
+
+PLAN_SUBTITLE = ("every requirement resolved to a step you can do; longest lead time first, "
+                 "then ready before waiting before blocked")
+PLAN_FOOTNOTE = ("Blocked steps say what unblocks them.  Time gates count days across the whole "
+                 "plan.")
+
+
+@dataclass
+class ProjectsView:
+    """Everything the screen shows, in the order it shows it."""
+
+    tabs: list[dict[str, Any]] = field(default_factory=list)
+    folded: list[dict[str, Any]] = field(default_factory=list)
+    open_project: str = ""
+    header: dict[str, Any] = field(default_factory=dict)
+    summary: list[dict[str, Any]] = field(default_factory=list)
+    columns: list[dict[str, Any]] = field(default_factory=list)
+    lines: list[dict[str, Any]] = field(default_factory=list)
+    shown: int = SHOWN
+    total: int = 0
+    shared: dict[str, Any] = field(default_factory=dict)
+    notes: list[str] = field(default_factory=list)
+    unconfirmed: list[str] = field(default_factory=list)
+    empty: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "tabs": self.tabs, "folded": self.folded, "open": self.open_project,
+            "header": self.header, "summary": self.summary, "columns": self.columns,
+            "lines": self.lines, "shown": self.shown, "total": self.total,
+            "shared": self.shared, "notes": self.notes, "unconfirmed": self.unconfirmed,
+            "empty": self.empty, "priorities": list(PRIORITIES),
+        }
+
+
+# ------------------------------------------------------------------- pieces --
+
+def _tab(project: Project, plan: Plan | None, *, open_name: str) -> dict[str, Any]:
+    done = plan.summary.steps_done if plan else 0
+    total = plan.summary.steps_total if plan else 0
+    return {
+        "name": project.name, "priority": project.priority, "open": project.name == open_name,
+        "done": project.done, "done_at": project.done_at,
+        "label": project.name if not project.done else f"Done: {project.name}",
+        "note": (f"finished {project.done_at[:10]}" if project.done
+                 else f"{project.priority}, {int(100 * (done / total)) if total else 0}%"),
+    }
+
+
+def _summary_boxes(plan: Plan) -> list[dict[str, Any]]:
+    """The four boxes, in the design's order, each with what sets its number.
+
+    Every one of them says where its number comes from, and says "not known"
+    rather than showing a zero it has made up.
+    """
+    summary = plan.summary
+    spend_sub = UNDER_SPEND
+    if summary.left_to_spend_unknown:
+        spend_sub += f"; {summary.left_to_spend_unknown:,} step(s) could not be priced"
+
+    if summary.days_left and summary.days_set_by:
+        time_sub = f"waiting set by {summary.days_set_by}"
+    elif summary.days_left:
+        time_sub = "waiting set by a daily limit"
+    else:
+        time_sub = "nothing in this plan has to wait for a reset"
+    if summary.play_seconds:
+        time_sub += "; play time is the sum of the steps"
+    if summary.play_unmeasured:
+        time_sub += (f"; {summary.play_unmeasured:,} step(s) are open-ended and your pace "
+                     f"has not been measured yet")
+
+    blocked_sub = summary.blocked_first or "nothing is blocked"
+    return [
+        {"key": "progress", "tint": "t3", "title": "Progress",
+         "value": summary.progress_text(), "bar": round(summary.fraction, 4), "sub": UNDER_PROGRESS},
+        {"key": "spend", "tint": "t1", "title": "Left to spend",
+         "value": summary.spend_text(), "sub": spend_sub},
+        {"key": "time", "tint": "t4", "title": "Time left",
+         "value": summary.time_text(), "sub": time_sub},
+        {"key": "blocked", "tint": "t5", "title": "Blocked",
+         "value": summary.blocked_text(), "sub": blocked_sub},
+    ]
+
+
+def _line_row(line: Line) -> dict[str, Any]:
+    return {
+        "state": line.state, "kind": line.kind, "step": line.step, "item_id": line.item_id,
+        "need": line.need, "have": line.have, "short": line.short,
+        "get": line.get, "time": line.time, "how": line.how,
+        "start_now": line.start_now_days, "unblock": line.unblock,
+        "other_ways": line.other_ways, "pinned": line.pinned,
+        "marked": line.marked, "can_tick": line.can_tick, "said_done_at": line.said_done_at,
+        "unconfirmed": line.unconfirmed,
+    }
+
+
+def _shared(overlaps: Sequence[Overlap], reservations: Reservations) -> dict[str, Any]:
+    return {
+        "title": "Shared work",
+        "subtitle": "where projects overlap, worked out from their plans, not a separate list",
+        "sentences": [o.sentence() for o in overlaps[:3]],
+        "rule": RULE,
+        "none": "no two projects want the same thing at the moment",
+    }
+
+
+# ------------------------------------------------------------------- build ---
+
+def build(store: ProjectStore, plans: Mapping[str, Plan], reservations: Reservations,
+          overlaps: Sequence[Overlap] = (), *, open_name: str = "") -> ProjectsView:
+    """The whole screen for one open project."""
+    view = ProjectsView()
+    active = store.active
+    if not active and not store.finished:
+        view.empty = ("No projects yet.  Use + New project and name a legendary, a collection, "
+                      "a skin or an item, and its plan appears here.")
+        return view
+
+    open_name = open_name or (active[0].name if active else store.finished[0].name)
+    view.open_project = open_name
+    front, rest = active[:TABS], active[TABS:]
+    view.tabs = [_tab(p, plans.get(p.name), open_name=open_name) for p in front]
+    view.folded = ([_tab(p, plans.get(p.name), open_name=open_name) for p in rest]
+                   + [_tab(p, None, open_name=open_name) for p in store.finished])
+
+    project = store.get(open_name)
+    plan = plans.get(open_name)
+    if project is None or plan is None:
+        view.empty = f"{open_name} is not one of your projects."
+        return view
+
+    view.header = {
+        "name": project.name, "priority": project.priority,
+        "chip": project.priority.upper(),
+        "what": _what_it_is(project),
+        "started": project.started_at[:10] if project.started_at else "",
+        "done": project.done, "done_at": project.done_at[:10] if project.done_at else "",
+        "remove_asks": f"Remove {project.name}?",
+    }
+    view.summary = _summary_boxes(plan)
+    view.columns = [{"key": c.key, "label": c.label, "width": c.width, "numeric": c.numeric}
+                    for c in COLUMNS]
+    view.lines = [_line_row(l) for l in plan.lines]
+    view.total = len(plan.lines)
+    view.shown = SHOWN
+    view.shared = _shared(overlaps, reservations)
+    view.notes = list(plan.notes)
+    view.unconfirmed = list(plan.unconfirmed)
+    return view
+
+
+def _what_it_is(project: Project) -> str:
+    words = {"item": "item", "skin": "skin", "collection": "collection", "achievement": "achievement"}
+    return words.get(project.kind, project.kind)
+
+
+def subtitle(plan: Plan) -> str:
+    """The muted sentence under the plan's title."""
+    total = len(plan.lines)
+    shown = min(total, SHOWN)
+    if total <= SHOWN:
+        return PLAN_SUBTITLE
+    return f"{PLAN_SUBTITLE}; {shown} of {total} shown, the rest folded"
+
+
+# ----------------------------------------------------------------- printing --
+
+def print_plan(plan: Plan, *, width: int = 118) -> str:
+    """The same plan as text, for pasting into a message or a note.
+
+    Same columns, same order, same words - it is the screen without the colours,
+    so that what the screen says can be checked without opening a window.
+    """
+    lines: list[str] = []
+    summary = plan.summary
+    lines.append(plan.title())
+    lines.append("=" * min(width, len(plan.title())))
+    lines.append(subtitle(plan))
+    lines.append("")
+    lines.append(f"  Progress        {summary.progress_text()}   ({UNDER_PROGRESS})")
+    lines.append(f"  Left to spend   {summary.spend_text()}   ({UNDER_SPEND})")
+    time_box = next((b for b in _summary_boxes(plan) if b["key"] == "time"), None)
+    lines.append(f"  Time left       {summary.time_text()}"
+                 + (f"   ({time_box['sub']})" if time_box else ""))
+    lines.append(f"  Blocked         {summary.blocked_text()}"
+                 + (f"   ({summary.blocked_first})" if summary.blocked_first else ""))
+    lines.append("")
+
+    #: How wide each column may grow in the printed form.  The how-where-who
+    #: column carries the vendor, the map and the waypoint code, so it gets the
+    #: room the design gives it on screen.
+    caps = {"step": 30, "how": 62, "marked": 22, "get": 20, "time": 22}
+    headers = [c.label or "state" for c in COLUMNS]
+    widths = [max(len(headers[i]), *(len(_cell(l, c.key)) for l in plan.lines)) if plan.lines
+              else len(headers[i]) for i, c in enumerate(COLUMNS)]
+    widths = [min(w, caps.get(c.key, 12)) for w, c in zip(widths, COLUMNS)]
+    lines.append("  ".join(h[:w].ljust(w) for h, w in zip(headers, widths)))
+    lines.append("  ".join("-" * w for w in widths))
+    for line in plan.lines:
+        cells = [_cell(line, c.key) for c in COLUMNS]
+        lines.append("  ".join(text[:w].ljust(w) for text, w in zip(cells, widths)))
+
+    if plan.notes:
+        lines.append("")
+        for note in plan.notes:
+            lines.append(f"* {note}")
+    if plan.unconfirmed:
+        lines.append("")
+        lines.append("Unconfirmed, so their lines say check in game: "
+                     + ", ".join(plan.unconfirmed))
+    lines.append("")
+    lines.append(PLAN_FOOTNOTE)
+    return "\n".join(lines)
+
+
+def _cell(line: Line, key: str) -> str:
+    text = line.cells()[key]
+    if key == "step" and line.start_now_days:
+        text += f"  [START NOW - {line.start_now_days} DAYS]"
+    if key == "step" and line.pinned:
+        text += f"  [pinned {line.pinned}]"
+    return text
+
+
+__all__ = ["ProjectsView", "build", "print_plan", "subtitle", "TABS",
+           "PLAN_SUBTITLE", "PLAN_FOOTNOTE", "UNDER_PROGRESS", "UNDER_SPEND"]

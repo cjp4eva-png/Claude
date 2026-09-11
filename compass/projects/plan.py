@@ -32,7 +32,7 @@ from __future__ import annotations
 
 import datetime as _dt
 from dataclasses import dataclass, field
-from typing import Any, Iterable, Mapping
+from typing import Any, Iterable, Mapping, Sequence
 
 from ..graph.model import Item, Step, format_gold
 from ..graph.valuation import CostResult, Graph
@@ -44,6 +44,11 @@ READY, WAITING, BLOCKED, DONE = "READY", "WAITING", "BLOCKED", "DONE"
 
 #: The kinds of doing.  Four, and no others reach the screen.
 BUY, CRAFT, EARN, FORGE = "buy", "craft", "earn", "forge"
+
+#: Steps whose inputs are themselves steps.  A vendor's price is walked as well
+#: as a recipe's: 250 Orrian Pearls is a thing he has to get.
+DESCEND_INTO: frozenset[str] = frozenset(
+    {"craft", "forge", "open", "salvage", "redeem", "use", "vendor_buy"})
 
 #: The cost model's own kinds, mapped onto those four.
 KIND_OF: Mapping[str, str] = {
@@ -62,18 +67,33 @@ SHOWN = 10
 #: pushed under the blocked work, where it would read as a problem.
 STATE_ORDER: Mapping[str, int] = {READY: 1, DONE: 2, WAITING: 3, BLOCKED: 4}
 
-#: One shared column list.  The screen, the printed plan and the tests all take
-#: their headers and their widths from here and nowhere else.
-COLUMNS: tuple[tuple[str, str], ...] = (
-    ("state", ""),                    # the chip carries the word; the header is blank
-    ("kind", "kind"),
-    ("step", "step"),
-    ("need", "need"),
-    ("have", "have"),
-    ("get", "to get the rest"),
-    ("time", "time"),
-    ("how", "how, where, who"),
-    ("marked", "marked done by"),
+
+@dataclass(frozen=True)
+class Column:
+    """One column of the plan, named and sized once."""
+
+    key: str
+    label: str
+    #: The width from the owner's design, as CSS.  Kept here rather than in the
+    #: stylesheet so the screen, the printed plan and the tests cannot drift.
+    width: str
+    #: Numbers are set in the tabular figures and pushed right.
+    numeric: bool = False
+
+
+#: One shared column list, in the order and at the widths of the design session.
+#: The screen, the printed plan and the tests all take their headers from here
+#: and nowhere else.
+COLUMNS: tuple[Column, ...] = (
+    Column("state", "", "84px"),          # the chip carries the word; the header is blank
+    Column("kind", "kind", "70px"),
+    Column("step", "step", "1 1 300px"),
+    Column("need", "need", "60px", numeric=True),
+    Column("have", "have", "60px", numeric=True),
+    Column("get", "to get the rest", "120px"),
+    Column("time", "time", "100px"),
+    Column("how", "how, where, who", "1.5 1 260px"),
+    Column("marked", "marked done by", "190px"),
 )
 
 SEEN_BY_THE_API = "seen by the API"
@@ -119,6 +139,8 @@ class Line:
     play_seconds: int = 0
     #: Where the line came from, for the printed plan and for the tests.
     source: str = ""
+    #: The steps that have to be done before this one.
+    needs: list[str] = field(default_factory=list)
 
     @property
     def short(self) -> int:
@@ -224,25 +246,63 @@ def _craft_time(milliseconds: int) -> str:
 
 
 def _currency_cost(step: Step) -> str:
-    """What this step is paid in, in its own words.
+    """What the rest costs, in the currency it is actually paid in.
 
     A vendor that wants Badges of Honor is not "12g"; it wants badges, and the
-    line says badges.  The gold figure is only ever used where gold is what
-    changes hands.
+    line says badges.  The gold figure is used only where gold changes hands.
+    A route paid for out of his own shelf says so, because "nothing" would read
+    as free when it is not: those materials are spent either way.
     """
-    note = step.note or ""
-    if step.kind in ("vendor_buy", "currency", "redeem"):
-        # The cost model writes the price in the vendor's own currency into the
-        # note, e.g. "530 Badges of Honor".  Prefer that over a gold conversion.
-        for part in note.split(";"):
-            part = part.strip()
-            if part and part[0].isdigit() and " " in part:
-                return part
+    if step.kind == "currency" and step.shortfall > 0:
+        # A currency's own line is counted in that currency and nothing else:
+        # 481 Festival Tokens are 481 Festival Tokens.
+        return f"{step.shortfall:,} {step.name}"
     if step.total is None:
         return "not priced"
-    if step.total == 0:
-        return "nothing"
-    return format_gold(step.total)
+    if step.total > 0:
+        return format_gold(step.total)
+
+    currencies = [c for c in step.children
+                  if c.kind == "currency" and c.name != "Coin" and c.shortfall > 0]
+    if currencies:
+        first = currencies[0]
+        text = f"{first.shortfall:,} {first.name}"
+        return text + (f" + {len(currencies) - 1} more" if len(currencies) > 1 else "")
+    if _uses_what_he_holds(step):
+        return "uses what you hold"
+    return "nothing"
+
+
+def _uses_what_he_holds(step: Step) -> bool:
+    """Whether this step is paid for out of the shelf rather than the purse."""
+    if step.opportunity:
+        return True
+    return any(child.kind == "owned" for child in step.children)
+
+
+def _first_cause(blocked: str) -> str:
+    """The end of a chain of blocked reasons, which is the one he can act on.
+
+    The cost model hands back the whole trail - "Aurora: Gift of Draconic
+    Mastery: ... : short of Festival Token: needs 500, you have 19" - and the
+    trail is worth keeping on the line.  The summary box has room for one
+    sentence, so it gets the part that names the thing he is short of.
+    """
+    parts = [p.strip() for p in (blocked or "").split(":") if p.strip()]
+    if not parts:
+        return ""
+    for index, part in enumerate(parts):
+        if part.lower().startswith(("short of", "needs ", "no known", "cannot")):
+            return ": ".join(parts[index:])
+    return ": ".join(parts[-2:]) if len(parts) > 1 else parts[-1]
+
+
+def _names(lines: Sequence["Line"], limit: int = 2) -> str:
+    """A few step names, in words rather than a list."""
+    names = [l.step for l in lines[:limit]]
+    rest = len(lines) - len(names)
+    text = " and ".join(names) if len(names) > 1 else (names[0] if names else "")
+    return text + (f" and {rest} more" if rest > 0 else "")
 
 
 def _where_and_who(step: Step) -> str:
@@ -260,6 +320,11 @@ def _where_and_who(step: Step) -> str:
 def _act_on(step: Step) -> bool:
     """Whether this node is a thing he does, rather than a thing he is told."""
     if step.kind in ("content", "recovered", "owned"):
+        return False
+    if step.kind == "currency" and step.shortfall <= 0:
+        # Five spirit shards out of a wallet holding six thousand is not a step.
+        # An item he already holds still earns a line, because the plan shows
+        # what is reserved to the project and what is already accounted for.
         return False
     return step.shortfall > 0 or step.kind in KIND_OF
 
@@ -291,6 +356,8 @@ class PlanBuilder:
         #: his play has actually been measured; never filled in with a guess.
         self.pace = dict(pace or {})
         self.max_lines = max_lines
+        #: Daily and weekly gates the last walk met, by the name they apply to.
+        self.gates: dict[str, int] = {}
 
     # -- one goal ------------------------------------------------------------
 
@@ -303,10 +370,12 @@ class PlanBuilder:
             return plan
 
         result = self.graph.cost(item, max(1, project.quantity))
+        self.gates = self.graph.gates()
         seen: set[tuple[int | None, str]] = set()
         self._walk(result.steps, plan, seen, depth=0)
         if not plan.lines:
             plan.lines.append(self._goal_line(item, project, result))
+        self._pass_on_waiting(plan)
         self._order(plan)
         self._summarise(plan, result)
         return plan
@@ -344,15 +413,41 @@ class PlanBuilder:
                     f"the plan stops at {self.max_lines:,} steps; the rest are folded into their parents")
                 return
             key = (step.item_id, step.name)
-            if step.children and step.kind in ("craft", "forge", "open", "salvage", "redeem", "use"):
+            if step.children and step.kind in DESCEND_INTO:
                 # Its inputs first: he cannot craft the thing before he holds
                 # what goes into it, and the order of the plan is the order of
-                # the doing.
+                # the doing.  A vendor's price is walked too - 250 Orrian Pearls
+                # is a step, and the festival it needs is what makes it wait.
                 self._walk([c for c in step.children if c.kind != "recovered"], plan, seen, depth=depth + 1)
             if key in seen or not _act_on(step):
                 continue
             seen.add(key)
-            plan.lines.append(self._line(step, plan))
+            line = self._line(step, plan)
+            line.needs = sorted({c.name for c in step.children
+                                 if c.kind != "recovered" and _act_on(c)})
+            plan.lines.append(line)
+
+    def _pass_on_waiting(self, plan: Plan) -> None:
+        """A step is only ready when everything under it can be done now.
+
+        Children are walked before their parents, so one forward pass settles
+        it.  Something blocked below blocks the step above; something that has
+        to wait below makes the step above wait; everything else stays ready.
+        """
+        by_name = {line.step: line for line in plan.lines}
+        for line in plan.lines:
+            if line.state in (DONE, BLOCKED) or not line.needs:
+                continue
+            below = [by_name[name] for name in line.needs if name in by_name]
+            stopped = [b for b in below if b.state == BLOCKED]
+            waiting = [b for b in below if b.state == WAITING or b.lead_days > 0]
+            if stopped:
+                line.state = BLOCKED
+                line.unblock = line.unblock or f"needs {_names(stopped)} first, and that is blocked"
+                line.how = _join(line.how, line.unblock)
+            elif waiting:
+                line.state = WAITING
+                line.how = _join(line.how, f"needs {_names(waiting)} first")
 
     def _line(self, step: Step, plan: Plan) -> Line:
         held = step.have
@@ -395,9 +490,11 @@ class PlanBuilder:
 
         # -- how long ---------------------------------------------------------
         self._time(line, step)
-        if line.state == READY and line.time and line.time.startswith(("about", NOT_MEASURED)):
-            # An open-ended earn is not something he finishes this afternoon.
-            line.state = WAITING if not line.unblock else line.state
+        if line.state == READY and line.kind == EARN and line.time in (NOT_MEASURED,):
+            # Open-ended earning is not something he finishes this afternoon, so
+            # it waits.  Buying from a vendor is not open-ended, however exotic
+            # the currency: he walks there and buys, and that is ready.
+            line.state = WAITING
         # Who says it is done.  Only a thing the API can actually see gets the
         # API's name against it; an activity gets the owner's chip and stays
         # blank until he uses it.
@@ -408,14 +505,21 @@ class PlanBuilder:
     def _from_earned(self, line: Line, row: Earned, plan: Plan) -> None:
         line.kind = EARN
         line.how = row.describe()
-        line.state = READY if line.state != BLOCKED else line.state
+        if line.source == "unknown":
+            # The cost model said it knew no way to get this.  That is exactly
+            # what this table is for: his own knowledge is the route, so the
+            # step is not blocked, it is something to go and play.
+            line.state, line.unblock = READY, ""
+        elif line.state != BLOCKED:
+            line.state = READY
         line.get, line.get_copper = "not priced", None
-        line.unblock = ""
         line.can_tick = True                      # the API cannot see an activity
         line.marked = ""
         if row.hours:
             line.play_seconds = int(row.hours * 3600)
             line.time = f"about {_hours(line.play_seconds)}"
+        elif self.pace.get(row.item) or self.pace.get(line.step):
+            line.time = ""                    # his own measured pace, worked out below
         else:
             line.time = NOT_MEASURED
         if not row.confirmed:
@@ -429,17 +533,29 @@ class PlanBuilder:
         """The three kinds of time, and nothing else."""
         if line.time:
             return
-        if line.kind == BUY and step.kind == "tp_buy":
+        # 1. A wait set by arithmetic: so many a day, or a reset that has to
+        #    come round.  The cost model counted it while it walked.
+        days = self.gates.get(step.name, 0)
+        if days:
+            line.lead_days = days
+            line.time = f"{days:,} d"
+            return
+        if line.kind == BUY:
+            # Buying is instant whether it is the trading post or a vendor: he
+            # walks there and buys.  An exotic currency does not make it slow;
+            # being short of that currency makes it blocked, which is elsewhere.
             line.time = "instant"
             return
         rate = self.pace.get(step.name)
         if rate:
-            days = int(-(-line.short // max(1, int(rate))))       # ceiling
-            line.lead_days, line.time = days, f"{days:,} d"
+            needed = int(-(-line.short // max(1, int(rate))))      # ceiling
+            line.lead_days, line.time = needed, f"{needed:,} d"
             return
         if line.kind in (CRAFT, FORGE):
             line.time = "under 1 min"
             return
+        # 3. Open-ended earning.  His own pace is the only honest source, and
+        #    when it has not been measured the line says so.
         line.time = NOT_MEASURED
 
     # -- order and summary ---------------------------------------------------
@@ -448,9 +564,11 @@ class PlanBuilder:
         """Longest lead time first, then ready, then waiting, then blocked.
 
         The longest lead is the one thing that cannot be hurried, so it is
-        marked start now: every other step has slack against it.
+        marked start now: every other step has slack against it.  A blocked step
+        is never marked start now, because he cannot start it; its line says
+        what would unblock it instead.
         """
-        leader = max((l for l in plan.lines if l.lead_days > 0 and l.state != DONE),
+        leader = max((l for l in plan.lines if l.lead_days > 0 and l.state not in (DONE, BLOCKED)),
                      key=lambda l: l.lead_days, default=None)
         if leader is not None:
             leader.start_now_days = leader.lead_days
@@ -480,7 +598,11 @@ class PlanBuilder:
         blocked = [l for l in plan.lines if l.state == BLOCKED]
         summary.blocked = len(blocked)
         if blocked:
-            summary.blocked_first = f"{blocked[0].step}: {blocked[0].unblock or 'nothing says how to unblock it'}"
+            # The box has room for one sentence, so it gets the step and the last
+            # link of the chain, which is where the trouble actually is.  The
+            # whole chain stays on the line itself.
+            cause = _first_cause(blocked[0].unblock) or "nothing says how to unblock it"
+            summary.blocked_first = f"{blocked[0].step}: {cause}"
 
         if summary.left_to_spend_unknown:
             plan.notes.append(
@@ -503,6 +625,6 @@ def build_plan(project: Project, *, graph: Graph, **kwargs: Any) -> Plan:
     return PlanBuilder(graph=graph, **kwargs).build(project)
 
 
-__all__ = ["Line", "Plan", "PlanBuilder", "Summary", "build_plan", "COLUMNS", "SHOWN",
+__all__ = ["Column", "Line", "Plan", "PlanBuilder", "Summary", "build_plan", "COLUMNS", "SHOWN",
            "READY", "WAITING", "BLOCKED", "DONE", "BUY", "CRAFT", "EARN", "FORGE",
            "SEEN_BY_THE_API", "NOT_MEASURED", "CHECK_IN_GAME"]

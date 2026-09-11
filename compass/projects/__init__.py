@@ -21,6 +21,7 @@ from .plan import (
     BLOCKED,
     BUY,
     COLUMNS,
+    Column,
     CRAFT,
     DONE,
     EARN,
@@ -56,7 +57,7 @@ __all__ = [
     "load_gw2app_sources", "load_minis", "load_wardrobe_sources", "load_wiki_item_ids",
     "Earned", "EarnedTable", "EARNED_SEED",
     "Project", "ProjectStore", "PRIORITIES", "DEFAULT_PRIORITY", "KINDS", "matches",
-    "Line", "Plan", "PlanBuilder", "Summary", "build_plan", "COLUMNS", "SHOWN",
+    "Line", "Plan", "PlanBuilder", "Summary", "build_plan", "COLUMNS", "Column", "SHOWN",
     "READY", "WAITING", "BLOCKED", "DONE", "BUY", "CRAFT", "EARN", "FORGE",
     "Claim", "Overlap", "Reservations", "RULE", "overlaps", "pin", "plan_all",
 ]

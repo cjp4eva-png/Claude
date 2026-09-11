@@ -195,7 +195,8 @@ class ThePlanTests(unittest.TestCase):
         return Graph(self.ref, self.market, account)
 
     def test_the_columns_come_from_one_shared_list(self) -> None:
-        keys = [key for key, _ in COLUMNS]
+        keys = [column.key for column in COLUMNS]
+        self.assertTrue(all(c.width for c in COLUMNS), "every column carries its width from the design")
         self.assertEqual(["state", "kind", "step", "need", "have", "get", "time", "how", "marked"], keys)
         plan = PlanBuilder(graph=self.graph()).build(Project(name="Beryl Orb", item_id=2))
         for line in plan.lines:
@@ -281,13 +282,36 @@ class ThePlanTests(unittest.TestCase):
         self.assertEqual(said["Gift of Battle"], line.said_done_at)
 
     def test_the_longest_lead_is_first_and_marked_start_now(self) -> None:
-        plan = PlanBuilder(graph=self.graph(), pace={"Mystic Clover": 1}).build(
-            Project(name="Aurora", item_id=5))
+        earned = EarnedTable([Earned(item="Gift of Battle", activity="WvW reward track", confirmed=True)])
+        plan = PlanBuilder(graph=self.graph(), earned=earned,
+                           pace={"Gift of Battle": 1}).build(Project(name="Aurora", item_id=5))
         first = plan.lines[0]
-        self.assertEqual("Mystic Clover", first.step)
+        self.assertEqual("Gift of Battle", first.step)
         self.assertGreater(first.start_now_days, 0)
         self.assertEqual(1, sum(1 for l in plan.lines if l.start_now_days),
                          "only one step can be the longest lead")
+
+    def test_his_own_measured_pace_beats_an_activity_nobody_has_timed(self) -> None:
+        earned = EarnedTable([Earned(item="Gift of Battle", activity="WvW reward track", confirmed=True)])
+        plan = PlanBuilder(graph=self.graph(), earned=earned,
+                           pace={"Gift of Battle": 1}).build(Project(name="Aurora", item_id=5))
+        line = next(l for l in plan.lines if l.step == "Gift of Battle")
+        self.assertEqual("1 d", line.time)
+        self.assertNotEqual(NOT_MEASURED, line.time)
+
+    def test_a_blocked_step_is_never_marked_start_now(self) -> None:
+        # Mystic Clover cannot be got at all in this world, so however long its
+        # lead, telling him to start it today would be nonsense.
+        plan = PlanBuilder(graph=self.graph(), pace={"Mystic Clover": 1}).build(
+            Project(name="Aurora", item_id=5))
+        for line in plan.lines:
+            if line.state == BLOCKED:
+                self.assertEqual(0, line.start_now_days, f"{line.step} is blocked and says start now")
+
+    def test_a_currency_paid_out_of_the_wallet_is_not_a_step(self) -> None:
+        plan = PlanBuilder(graph=self.graph()).build(Project(name="Aurora", item_id=5))
+        for line in plan.lines:
+            self.assertNotEqual("Coin", line.step, "gold is not a step in a plan")
 
     def test_ready_comes_before_waiting_which_comes_before_blocked(self) -> None:
         from compass.projects.plan import STATE_ORDER

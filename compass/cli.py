@@ -50,11 +50,14 @@ from .market import InstanceLock, MarketRecorder, RecorderAlreadyRunning, read_h
 from .pipeline import ReferenceStore, RefreshOutcome
 from .gw2app import Gw2AppPuller
 from .sources.arenanet import read_rows as read_reference_rows
-from .projects import (Earned, EarnedTable, Index as ProjectIndex, RequirementData, collection_goals,
+from .projects import (Earned, EarnedTable, Index as ProjectIndex, Project, ProjectStore,
+                       RequirementData, collection_goals,
                        legendary_goals, load_gw2app_sources, load_minis, load_wardrobe_sources,
-                       load_wiki_item_ids, rank_dead_ends, walk_all)
+                       load_wiki_item_ids, matches as project_matches, overlaps, plan_all,
+                       rank_dead_ends, walk_all, PRIORITIES, RULE)
 from .sources.gw2efficiency_legendaries import load_legendaries
 from .screens import item as item_screen
+from .screens.projects import print_plan
 from .server import AppState, make_server
 from .window import run_window
 from .series import SeriesStore
@@ -1171,6 +1174,113 @@ def parse_money(text: str) -> int:
     return int(round(total))
 
 
+def _project_world(args: argparse.Namespace):
+    """The settings, the graph, the saved projects and the earned table."""
+    settings, graph = _graph(args)
+    store = ProjectStore.load(settings.storage.state_directory)
+    earned = EarnedTable.load(settings.storage.state_directory)
+    return settings, graph, store, earned
+
+
+def cmd_projects_list(args: argparse.Namespace) -> int:
+    """Every project, in the order they are served."""
+    settings, graph, store, earned = _project_world(args)
+    if not len(store):
+        print(f"{INFO} No projects yet.  Add one with: python -m compass projects add \"Aurora\"")
+        return 0
+    plans, reservations = plan_all(store, graph=graph, earned=earned)
+    print(f"{len(store.active)} project(s), in the order they are served")
+    print()
+    for position, project in enumerate(store.active, start=1):
+        plan = plans.get(project.name)
+        summary = plan.summary if plan else None
+        done = f"{summary.steps_done} of {summary.steps_total} steps" if summary else "not planned"
+        spend = summary.spend_text() if summary else ""
+        print(f"  {position}. {project.describe()}  [{project.priority}]  {done}"
+              + (f", {spend} left to spend" if spend and spend != "not priced" else ""))
+        if project.pinned:
+            print(f"       pinned: " + ", ".join(f"{n} x {c:,}" for n, c in project.pinned.items()))
+    for project in store.finished:
+        print(f"  Done: {project.name}  (finished {project.done_at[:10]})")
+    shared = overlaps(plans, reservations)
+    if shared:
+        print()
+        print("Shared work")
+        for overlap in shared[:3]:
+            print(f"  {overlap.sentence()}")
+        print(f"  {RULE}")
+    return 0
+
+
+def cmd_projects_add(args: argparse.Namespace) -> int:
+    """Add a project.  Everything that matches is listed; nothing is guessed."""
+    settings, graph, store, earned = _project_world(args)
+    # Collections and achievements are their own file, not part of the item
+    # data, so the menu reads both and lists them together.
+    achievements = {int(r["id"]): r for r in _achievement_rows(settings) if r.get("id") is not None}
+    found = project_matches(args.goal, items=graph.reference.items, achievements=achievements)
+    if not found:
+        print(f"{BAD} Nothing on your account's data matches \"{args.goal}\".")
+        return 1
+    exact = [m for m in found if m["exact"]]
+    if len(found) > 1 and len(exact) != 1:
+        print(f"{INFO} {len(found)} things match \"{args.goal}\".  Name one of these exactly:")
+        for match in found:
+            extra = f"{match['rarity']} {match['type']}".strip()
+            print(f"  {match['name']}  ({extra}, id {match.get('item_id') or match.get('achievement_id')})")
+        return 1
+    match = exact[0] if exact else found[0]
+    project = Project(name=match["name"], kind=match["kind"], quantity=max(1, args.qty),
+                      item_id=match.get("item_id"), achievement_id=match.get("achievement_id"))
+    if args.priority:
+        project.priority = args.priority
+    made = store.add(project)
+    store.save(settings.storage.state_directory)
+    print(f"{OK} {made.describe()} added at {made.priority}.")
+    return 0
+
+
+def cmd_projects_remove(args: argparse.Namespace) -> int:
+    settings, graph, store, earned = _project_world(args)
+    if not store.remove(args.name):
+        print(f"{BAD} There is no project called \"{args.name}\".")
+        return 1
+    store.save(settings.storage.state_directory)
+    print(f"{OK} {args.name} removed.")
+    return 0
+
+
+def cmd_projects_priority(args: argparse.Namespace) -> int:
+    settings, graph, store, earned = _project_world(args)
+    if not store.set_priority(args.name, args.priority):
+        print(f"{BAD} There is no project called \"{args.name}\", or {args.priority} is not a priority.")
+        return 1
+    store.save(settings.storage.state_directory)
+    print(f"{OK} {args.name} is now {args.priority}.")
+    return 0
+
+
+def cmd_projects_plan(args: argparse.Namespace) -> int:
+    """Print one project's plan as text: the same columns the screen shows."""
+    settings, graph, store, earned = _project_world(args)
+    project = store.get(args.name)
+    if project is None:
+        names = ", ".join(p.name for p in store) or "none yet"
+        print(f"{BAD} There is no project called \"{args.name}\".  You have: {names}")
+        return 1
+    plans, _ = plan_all(store, graph=graph, earned=earned)
+    plan = plans.get(project.name)
+    if plan is None:
+        print(f"{BAD} {project.name} could not be planned.")
+        return 1
+    print(print_plan(plan))
+    if args.out:
+        Path(args.out).write_text(print_plan(plan) + "\n", encoding="utf-8")
+        print()
+        print(f"{OK} written to {args.out}")
+    return 0
+
+
 def cmd_item(args: argparse.Namespace) -> int:
     settings, graph = _graph(args)
     if args.search:
@@ -1420,6 +1530,25 @@ def build_parser() -> argparse.ArgumentParser:
                    help="walk even when a source it depends on is stale or mid-refresh "
                         "(the report says which)")
     p.set_defaults(func=cmd_projects_dead_ends)
+
+    p = projects_sub.add_parser("list", help="every project, in the order they are served")
+    p.set_defaults(func=cmd_projects_list)
+    p = projects_sub.add_parser("add", help="add a project by naming a legendary, collection, skin or item")
+    p.add_argument("goal", help="what you are working towards")
+    p.add_argument("--qty", type=int, default=1, help="how many (default 1)")
+    p.add_argument("--priority", choices=list(PRIORITIES), help="High, Medium or Low (default Medium)")
+    p.set_defaults(func=cmd_projects_add)
+    p = projects_sub.add_parser("remove", help="take a project off the list")
+    p.add_argument("name")
+    p.set_defaults(func=cmd_projects_remove)
+    p = projects_sub.add_parser("priority", help="move a project up or down the order")
+    p.add_argument("name")
+    p.add_argument("priority", choices=list(PRIORITIES))
+    p.set_defaults(func=cmd_projects_priority)
+    p = projects_sub.add_parser("plan", help="print a project's plan as text, exactly as the screen shows it")
+    p.add_argument("name")
+    p.add_argument("--out", help="also write it to a file")
+    p.set_defaults(func=cmd_projects_plan)
 
     p = sub.add_parser("account", help="characters, crafting levels, wallet and holdings as last recorded")
     p.set_defaults(func=cmd_account)

@@ -1182,6 +1182,21 @@ class Graph:
                 best, by = days, label
         return best, by
 
+    def gates(self) -> dict[str, int]:
+        """Every daily or weekly gate the last ``cost`` walk met, by what it gates.
+
+        ``cost`` reports the largest of them as the whole route's wait.  A plan
+        needs them one by one as well, because the step a gate sits on is the
+        step that has to be started first.
+        """
+        found: dict[str, int] = {}
+        for days, label in self._ledger.gated.values():
+            # A vendor gate is labelled "<item> at <vendor>"; a daily craft gate
+            # is labelled with the item alone.
+            name = label.split(" at ")[0] if " at " in label else label
+            found[name] = max(found.get(name, 0), int(days))
+        return found
+
     def _preload_books(self, item: Item, quantity: int) -> None:
         """One pass over the listings for every item the route tree can touch."""
         wanted: set[int] = set()
