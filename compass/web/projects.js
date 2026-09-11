@@ -348,23 +348,46 @@
     reload();
   }
 
-  function reload() {
-    return api("/api/projects" + (state.open ? "?open=" + encodeURIComponent(state.open) : ""))
-      .then(function (d) {
-        if (d.error) { return; }
-        state.data = d;
-        state.open = d.open || "";
-        show(d);
-      });
-  }
-
-  function show(d) {
+  function working(on) {
+    // The first plan walks the whole cost tree of every project, which takes
+    // seconds.  An empty screen for that long looks broken.
     $("loading").hidden = true;
     $("welcome").hidden = true;
     $("item").hidden = true;
     $("projects").hidden = false;
     $("nav-projects").classList.add("on");
     $("nav-item").classList.remove("on");
+    $("proj-working").hidden = !on;
+    ["proj-head", "proj-boxes", "plan-rows"].forEach(function (id) {
+      $(id).style.opacity = on ? "0.35" : "";
+    });
+  }
+
+  function reload() {
+    working(true);
+    return api("/api/projects" + (state.open ? "?open=" + encodeURIComponent(state.open) : ""))
+      .then(function (d) {
+        working(false);
+        if (d.error) {
+          $("proj-working").hidden = false;
+          $("proj-working").textContent = d.error === "loading"
+            ? "Still reading your data."
+            : "Could not work out the plans: " + d.error;
+          return;
+        }
+        state.data = d;
+        state.open = d.open || "";
+        show(d);
+      })
+      .catch(function () {
+        working(false);
+        $("proj-working").hidden = false;
+        $("proj-working").textContent = "The local server did not answer.  Is Compass still running?";
+      });
+  }
+
+  function show(d) {
+    $("proj-working").hidden = true;
     if (d.empty && !d.header.name) {
       $("proj-tabs").innerHTML = "";
       renderTabs(d);
