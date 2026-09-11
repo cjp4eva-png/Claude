@@ -7,6 +7,8 @@ hang against the recorder and closed it.  A start must leave no such tie.
 
 from __future__ import annotations
 
+import contextlib
+import io
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -27,7 +29,10 @@ class DetachedStartTests(unittest.TestCase):
                 raise OSError("this job forbids breakaway")
             return FakeProcess()
 
-        with mock.patch("subprocess.Popen", side_effect=popen):
+        # The command says what it started; that belongs in its own window, not in
+        # the middle of a test run's output.
+        self.printed = io.StringIO()
+        with mock.patch("subprocess.Popen", side_effect=popen), contextlib.redirect_stdout(self.printed):
             code = cli._start_detached(which)
         return code, seen
 
@@ -50,6 +55,13 @@ class DetachedStartTests(unittest.TestCase):
         self.assertEqual(2, len(seen), "tried with breakaway, then without")
         self.assertFalse(seen[1]["creationflags"] & cli.CREATE_BREAKAWAY_FROM_JOB)
         self.assertTrue(seen[1]["creationflags"] & cli.DETACHED_PROCESS)
+        self.assertIn("could not leave", self.printed.getvalue(), "and the person who ran it is told")
+
+    def test_it_says_what_it_started(self) -> None:
+        self.launch("market")
+        said = self.printed.getvalue()
+        self.assertIn("4242", said, "the pid, so it can be found again")
+        self.assertIn("no window", said)
 
     def test_it_starts_the_windowless_launcher_with_the_windowless_runtime(self) -> None:
         _, seen = self.launch("gw2app")

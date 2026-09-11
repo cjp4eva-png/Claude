@@ -41,7 +41,8 @@ from gw2api.observability import get_logger
 from gw2api.settings import Settings
 
 from .graph.book import competitive_sell, cumulative, price_for_net, sell_now
-from .graph.factory import build_graph, ensure_rates, rates_are_current, state_path
+from .graph.currencies import COIN_ID, GEM_ID
+from .graph.factory import build_graph, ensure_rates, stale_currencies, state_path
 from .graph.loaders import SnapshotIndex, _latest_complete
 from .graph.model import Book, Item, Step, format_gold
 from .graph.valuation import Graph, net_after_fees
@@ -162,19 +163,21 @@ class AppState:
             return answer
         return {"working": True, "quantity": int(quantity)}
 
-    def _price_currencies(self, graph: Graph) -> None:
-        """What the wallet currencies are worth, worked out from the prices this graph
-        holds - on demand, when a route walk is about to need them, never on a timer.
-        Kept until a newer prices snapshot lands.  A failure here leaves the last
-        saved figure in place with its age; it never stops the walk."""
-        if rates_are_current(self.settings, graph):
+    def _price_currencies(self, graph: Graph, only: set[int]) -> None:
+        """What these currencies are worth, worked out from the prices this graph
+        holds - on demand, when a route walk has shown it pays in them, never on a
+        timer, and never the whole wallet when the road spends one thing.  Each
+        figure is kept until a newer prices snapshot lands.  A failure here leaves
+        the last saved figure in place with its age; it never stops the walk."""
+        if not only:
             return
         started = time.monotonic()
         try:
-            rates, worked_out = ensure_rates(self.settings, graph)
+            rates, worked_out = ensure_rates(self.settings, graph, only=only)
             if worked_out:
-                self.log.info("currency rates worked out on demand currencies=%d seconds=%.1f",
-                              sum(1 for r in rates.rates.values() if r.known), time.monotonic() - started)
+                names = ", ".join(sorted(graph.reference.currencies.get(cid, str(cid)) for cid in only))
+                self.log.info("currency rates worked out on demand currencies=%d (%s) seconds=%.1f",
+                              len(only), names, time.monotonic() - started)
         except Exception as exc:  # noqa: BLE001 - an old rate with its age beats no answer
             self.log.warning("currency rates could not be worked out: %s", exc)
 
@@ -189,14 +192,14 @@ class AppState:
             else:
                 with self._engine_lock:
                     payload = getmore_payload(graph, item, quantity)
-                    # Working out what the wallet currencies are worth walks a value
-                    # route for every one of them and costs a couple of minutes on a
-                    # cold graph.  Most roads to an item touch no currency at all, so
-                    # that is only paid when this answer leaned on one and the saved
+                    # Working out what a currency is worth walks a value route for it,
+                    # so pricing all 79 costs a couple of minutes.  Only the ones this
+                    # answer actually pays in are worked out, and only when their own
                     # figure is older than the prices in hand - on demand, by whoever
-                    # needed it, and no sooner.
-                    if _uses_a_currency(payload) and not rates_are_current(self.settings, graph):
-                        self._price_currencies(graph)
+                    # needed it, and no further.
+                    stale = stale_currencies(graph, currencies_paid_in(payload, graph))
+                    if stale:
+                        self._price_currencies(graph, stale)
                         payload = getmore_payload(graph, item, quantity)
                 payload["seconds"] = round(time.monotonic() - started, 1)
                 self.log.info("get more worked out item=%s qty=%s seconds=%.1f", item.name, quantity, time.monotonic() - started)
@@ -522,14 +525,31 @@ def _rank_route(row: dict[str, Any]) -> tuple[int, int]:
     return (0 if known and not row["blocked"] else 1 if known else 2, row["true_cost"] if row["true_cost"] is not None else 1 << 62)
 
 
-def _uses_a_currency(payload: dict[str, Any]) -> bool:
-    """Did any road in this answer pay in a wallet currency?  Then what that currency
-    is worth is part of the answer, and worth working out afresh."""
-    def walk(nodes: list[dict[str, Any]]) -> bool:
-        return any(node.get("kind") == "currency" or walk(node.get("children") or []) for node in nodes)
+def currencies_paid_in(payload: dict[str, Any], graph: Graph) -> set[int]:
+    """Which wallet currencies the roads in this answer actually pay in.
 
-    routes = [payload.get("cheapest") or {}, payload.get("fastest") or {}, *payload.get("others", [])]
-    return any(walk(route.get("steps") or []) for route in routes)
+    A currency leg carries the currency's own name, so the reference list turns it
+    back into an id.  Legs that are not a wallet currency at all - a salvage kit's
+    charges, which are already priced in gold - match nothing and are skipped,
+    which is the point: pricing is for what the road really spends.  Coin and gems
+    are left out too: coin is gold, and the gem rate comes from the exchange, so
+    neither is ever worked out from a value route.
+    """
+    by_name = {name.lower(): cid for cid, name in graph.reference.currencies.items()
+               if cid not in (COIN_ID, GEM_ID)}
+    found: set[int] = set()
+
+    def walk(nodes: list[dict[str, Any]]) -> None:
+        for node in nodes:
+            if node.get("kind") == "currency":
+                cid = by_name.get(str(node.get("name") or "").lower())
+                if cid is not None:
+                    found.add(cid)
+            walk(node.get("children") or [])
+
+    for route in [payload.get("cheapest") or {}, payload.get("fastest") or {}, *payload.get("others", [])]:
+        walk(route.get("steps") or [])
+    return found
 
 
 def getmore_payload(graph: Graph, item: Item, quantity: int) -> dict[str, Any]:
@@ -936,5 +956,6 @@ def make_server(settings: Settings, state: AppState, *, port: int | None = None)
     return server
 
 
-__all__ = ["AppState", "NotReady", "make_server", "item_payload", "position_payload", "getmore_payload", "history_payload", "trades_payload", "walk", "search",
+__all__ = ["AppState", "NotReady", "make_server", "item_payload", "position_payload", "getmore_payload",
+           "currencies_paid_in", "history_payload", "trades_payload", "walk", "search",
            "span_bounds", "SPANS", "WEB_DIR"]

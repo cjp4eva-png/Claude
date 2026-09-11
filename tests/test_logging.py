@@ -3,6 +3,8 @@ operation, bodies withheld by default, and the API key never written down."""
 
 from __future__ import annotations
 
+import contextlib
+import io
 import logging
 import tempfile
 import unittest
@@ -91,9 +93,18 @@ class RequestLoggingTests(unittest.TestCase):
 class LogFileTests(unittest.TestCase):
     def test_logs_go_to_a_rotating_file_as_well_as_the_console(self) -> None:
         directory = Path(tempfile.mkdtemp())
-        logger = configure_logging(LoggingSettings(directory=str(directory), console=True))
+        # The console half is what this one is about.  The handler keeps whatever
+        # stream it was built with, so the catch has to be in place before it is
+        # built, or the line lands in the middle of a test run's output.
+        said = io.StringIO()
+        with contextlib.redirect_stderr(said), contextlib.redirect_stdout(said):
+            logger = configure_logging(LoggingSettings(directory=str(directory), console=True))
         try:
-            logger.info("hello from the test")
+            with contextlib.redirect_stderr(said), contextlib.redirect_stdout(said):
+                logger.info("hello from the test")
+                for handler in logger.handlers:
+                    handler.flush()
+            self.assertIn("hello from the test", said.getvalue(), "it really did reach the console")
             handlers = {type(h).__name__ for h in logger.handlers}
             self.assertIn("RotatingFileHandler", handlers,
                           "an overnight failure must still be readable in the morning")

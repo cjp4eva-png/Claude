@@ -636,6 +636,11 @@ def cmd_currencies(args: argparse.Namespace) -> int:
           f"and recipes (routes found in passes until stable, then priced against the market)")
     started = _dt.datetime.now()
     routes, rates = derive(graph, only=only, progress=lambda text: print(f"  {text}"))
+    # Stamp each figure with the prices behind it, as a route walk does, so the window
+    # can tell which are still current instead of re-pricing all of them.
+    for rate in rates.rates.values():
+        rate.priced_from = graph.market.prices_at or ""
+    rates.priced_from = graph.market.prices_at or ""
     print(f"  took {(_dt.datetime.now() - started).total_seconds():.0f} s")
     print(f"  {_freshness_line(graph)}")
     print()

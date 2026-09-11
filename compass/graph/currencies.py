@@ -89,6 +89,10 @@ class CurrencyRate:
     rungs: list[Rung] = field(default_factory=list)
     waiting: list[str] = field(default_factory=list)      # the dead-end log entries when unresolved
     offers_seen: int = 0
+    #: The prices snapshot this one was worked out from.  Per currency, not per
+    #: file, because a route walk prices only the currencies it pays in and the
+    #: rest keep whatever they had - each figure says for itself how old it is.
+    priced_from: str = ""
 
     @property
     def known(self) -> bool:
@@ -125,14 +129,15 @@ class CurrencyRate:
     def to_dict(self) -> dict[str, Any]:
         return {"currency_id": self.currency_id, "name": self.name, "source": self.source,
                 "rungs": [{"amount": r.amount, "spent": r.spent, "value": r.value, "routes": list(r.routes)} for r in self.rungs],
-                "waiting": list(self.waiting), "offers_seen": self.offers_seen}
+                "waiting": list(self.waiting), "offers_seen": self.offers_seen, "priced_from": self.priced_from}
 
     @classmethod
     def from_dict(cls, raw: Mapping[str, Any]) -> "CurrencyRate":
         return cls(int(raw["currency_id"]), str(raw.get("name") or ""), str(raw.get("source") or "unknown"),
                    [Rung(int(r["amount"]), int(r["spent"]), int(r["value"]), tuple(str(x) for x in r.get("routes", ())))
                     for r in raw.get("rungs", [])],
-                   [str(w) for w in raw.get("waiting", [])], int(raw.get("offers_seen") or 0))
+                   [str(w) for w in raw.get("waiting", [])], int(raw.get("offers_seen") or 0),
+                   priced_from=str(raw.get("priced_from") or ""))
 
 
 @dataclass
@@ -693,15 +698,42 @@ def _ladder(cid: int, name: str, shortlist: list[_Candidate], ladder: tuple[int,
     return CurrencyRate(cid, name, "derived", rungs)
 
 
-def price_routes(graph: "Graph", routes: CurrencyRoutes, *, ladder: tuple[int, ...] = LADDER,
+def spends(routes: CurrencyRoutes, wanted: Iterable[int]) -> set[int]:
+    """``wanted`` plus every currency their routes spend, and so on down.
+
+    Pricing one currency means pricing what its routes pay with, or the pass that
+    needs it waits for ever.  Following that down is the difference between
+    pricing three currencies and pricing all of them.
+    """
+    needed: set[int] = set()
+    stack = [int(c) for c in wanted]
+    while stack:
+        cid = stack.pop()
+        if cid in needed:
+            continue
+        needed.add(cid)
+        for route in routes.routes.get(cid, ()):
+            for extra in route.extra:
+                if extra["kind"] == "currency":
+                    stack.append(int(extra["id"]))
+    return needed
+
+
+def price_routes(graph: "Graph", routes: CurrencyRoutes, *, only: Iterable[int] | None = None,
+                 ladder: tuple[int, ...] = LADDER,
                  progress: Callable[[str], None] | None = None) -> CurrencyRates:
     """Re-price kept routes against the market, in dependency passes (a route that
-    spends another currency waits until that one is priced)."""
+    spends another currency waits until that one is priced).
+
+    ``only`` prices just those currencies and whatever their routes spend; the
+    others are left out of the answer entirely, for the caller to merge with what
+    it already had."""
     say = progress or (lambda text: None)
     currencies = dict(graph.reference.currencies)
     result = CurrencyRates(computed_at=_dt.datetime.now(tz=_dt.timezone.utc).isoformat())
     known = _known_at_start(graph, currencies, ladder)
-    pending = [cid for cid in routes.routes if cid not in known]
+    wanted = spends(routes, only) if only is not None else None
+    pending = [cid for cid in routes.routes if cid not in known and (wanted is None or cid in wanted)]
     for _ in range(MAX_PASSES):
         added = 0
         for cid in [c for c in pending if c not in known]:
@@ -715,6 +747,8 @@ def price_routes(graph: "Graph", routes: CurrencyRoutes, *, ladder: tuple[int, .
         if not added:
             break
     for cid, reasons in routes.waiting.items():
+        if wanted is not None and cid not in wanted:
+            continue
         if cid not in known:
             known[cid] = CurrencyRate(cid, currencies.get(cid, str(cid)), "unknown", waiting=reasons[:12],
                                       offers_seen=routes.offers_seen.get(cid, 0))
@@ -723,6 +757,8 @@ def price_routes(graph: "Graph", routes: CurrencyRoutes, *, ladder: tuple[int, .
             known[cid] = CurrencyRate(cid, currencies.get(cid, str(cid)), "unknown",
                                       waiting=["its routes spend a currency that could not be priced"],
                                       offers_seen=routes.offers_seen.get(cid, 0))
+    if wanted is not None:
+        known = {cid: rate for cid, rate in known.items() if cid in wanted}
     result.rates = known
     say(f"priced {sum(1 for r in known.values() if r.known)} currencies; {sum(1 for r in known.values() if not r.known)} unknown")
     return result

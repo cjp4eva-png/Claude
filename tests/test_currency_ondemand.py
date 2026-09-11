@@ -7,7 +7,7 @@ from unittest import mock
 
 from compass.graph import Graph
 from compass.graph.currencies import CurrencyRates
-from compass.graph.factory import ensure_rates, rates_are_current, rates_path
+from compass.graph.factory import ensure_rates, rates_are_current, rates_path, stale_currencies
 from compass.market import MarketRecorder
 
 from tests.compass_support import make_settings, temp_root
@@ -49,32 +49,118 @@ class OnDemandRateTests(unittest.TestCase):
         self.assertTrue(worked_out)
 
 
-class OnlyWhenNeededTests(unittest.TestCase):
-    """Pricing every currency costs a couple of minutes, so it happens only when the
-    answer in hand actually paid in one."""
+class OnlyWhatTheRoadPaysInTests(unittest.TestCase):
+    """Pricing one currency walks a value route for it, so all 79 cost a couple of
+    minutes.  Only the ones a road actually pays in are worked out."""
+
+    def setUp(self) -> None:
+        self.root = temp_root()
+        self.ref, self.market = build_world(self.root)
+        self.graph = Graph(self.ref, self.market)
+        from compass.graph.currencies import COIN_ID, GEM_ID
+        # A real wallet currency, not coin and not gems: those two never come from a
+        # value route, so they are the wrong subject for these.
+        self.names = {cid: name for cid, name in self.ref.currencies.items() if cid not in (COIN_ID, GEM_ID)}
+        self.a_currency = next(iter(self.names.items()))
 
     def payload(self, steps):
         return {"cheapest": {"steps": steps}, "fastest": {"same": True}, "others": []}
 
-    def test_a_road_paid_in_gold_alone_needs_no_rate(self) -> None:
-        from compass.server import _uses_a_currency
-        self.assertFalse(_uses_a_currency(self.payload([
-            {"kind": "forge", "children": [{"kind": "tp_buy", "children": []}]}])))
+    def named(self, kind, name, children=()):
+        return {"kind": kind, "name": name, "children": list(children)}
 
-    def test_a_road_that_pays_in_a_currency_does(self) -> None:
-        from compass.server import _uses_a_currency
-        self.assertTrue(_uses_a_currency(self.payload([
-            {"kind": "salvage", "children": [{"kind": "currency", "children": []}]}])))
+    def test_a_road_paid_in_gold_alone_asks_for_nothing(self) -> None:
+        from compass.server import currencies_paid_in
+        self.assertEqual(set(), currencies_paid_in(self.payload([
+            self.named("forge", "Eternity", [self.named("tp_buy", "Sunrise")])]), self.graph))
+
+    def test_a_road_that_pays_in_a_currency_names_that_one_only(self) -> None:
+        from compass.server import currencies_paid_in
+        cid, name = self.a_currency
+        found = currencies_paid_in(self.payload([
+            self.named("vendor_buy", "a thing", [self.named("currency", name)])]), self.graph)
+        self.assertEqual({cid}, found, "one currency, not the whole wallet")
+
+    def test_a_leg_that_is_not_a_wallet_currency_is_skipped(self) -> None:
+        from compass.server import currencies_paid_in
+        # A salvage kit's charges are a "currency" leg already priced in gold; no
+        # rate is needed and none must be worked out for it.
+        self.assertEqual(set(), currencies_paid_in(self.payload([
+            self.named("salvage", "gear", [self.named("currency", "kit use")])]), self.graph))
 
     def test_it_looks_at_the_other_ways_too(self) -> None:
-        from compass.server import _uses_a_currency
-        payload = {"cheapest": {"steps": [{"kind": "tp_buy", "children": []}]}, "fastest": {"same": True},
-                   "others": [{"steps": [{"kind": "vendor_buy", "children": [{"kind": "currency", "children": []}]}]}]}
-        self.assertTrue(_uses_a_currency(payload))
+        from compass.server import currencies_paid_in
+        cid, name = self.a_currency
+        payload = {"cheapest": {"steps": [self.named("tp_buy", "a thing")]}, "fastest": {"same": True},
+                   "others": [{"steps": [self.named("vendor_buy", "x", [self.named("currency", name)])]}]}
+        self.assertEqual({cid}, currencies_paid_in(payload, self.graph))
 
     def test_an_empty_answer_asks_for_nothing(self) -> None:
-        from compass.server import _uses_a_currency
-        self.assertFalse(_uses_a_currency({"cheapest": {}, "fastest": {}, "others": []}))
+        from compass.server import currencies_paid_in
+        self.assertEqual(set(), currencies_paid_in({"cheapest": {}, "fastest": {}, "others": []}, self.graph))
+
+    def test_coin_and_gems_are_never_worked_out_from_a_route(self) -> None:
+        from compass.graph.currencies import COIN_ID, GEM_ID
+        from compass.server import currencies_paid_in
+        steps = [self.named("vendor_buy", "a thing", [
+            self.named("currency", self.ref.currencies.get(COIN_ID, "Coin")),
+            self.named("currency", self.ref.currencies.get(GEM_ID, "Gem"))])]
+        self.assertEqual(set(), currencies_paid_in(self.payload(steps), self.graph),
+                         "coin is gold, and the gem rate comes from the exchange")
+
+    def test_only_the_stale_ones_are_worked_out(self) -> None:
+        rates, _ = ensure_rates(self.settings_for(), self.graph)
+        wanted = set(list(self.graph.currency_rates.rates)[:1])
+        self.assertEqual(set(), stale_currencies(self.graph, wanted), "just priced")
+        self.market.prices_at = "2026-09-11T09:00:00+00:00"
+        self.assertEqual(wanted, stale_currencies(self.graph, wanted), "new prices: that one is behind")
+        before = dict(self.graph.currency_rates.rates)
+        ensure_rates(self.settings_for(), self.graph, only=wanted)
+        after = self.graph.currency_rates.rates
+        self.assertEqual(set(before), set(after), "the others are kept, not dropped")
+        for cid in wanted:
+            self.assertEqual("2026-09-11T09:00:00+00:00", after[cid].priced_from)
+        for cid in set(after) - wanted:
+            self.assertNotEqual("2026-09-11T09:00:00+00:00", after[cid].priced_from,
+                                "an untouched currency keeps its own age")
+
+    def settings_for(self):
+        if not hasattr(self, "_settings"):
+            self._settings = make_settings(self.root)
+        return self._settings
+
+
+class ByHandPricesEverythingTests(unittest.TestCase):
+    """The narrowing is for a route walk.  Run by hand, the command still prices the
+    whole wallet, which is what the owner asks it for."""
+
+    def setUp(self) -> None:
+        self.root = temp_root()
+        self.ref, self.market = build_world(self.root)
+        self.settings = make_settings(self.root)
+        self.graph = Graph(self.ref, self.market)
+
+    def test_no_only_prices_every_currency_that_has_routes(self) -> None:
+        from compass.graph.currencies import find_routes, price_routes
+        routes = find_routes(self.graph)
+        everything = price_routes(self.graph, routes)
+        one = next(iter(routes.routes), None)
+        if one is None:
+            self.skipTest("this world has no currency routes to narrow")
+        narrowed = price_routes(self.graph, routes, only={one})
+        self.assertGreaterEqual(len(everything.rates), len(narrowed.rates))
+        self.assertIn(one, narrowed.rates)
+
+    def test_narrowing_still_prices_what_the_road_spends(self) -> None:
+        from compass.graph.currencies import find_routes, spends
+        routes = find_routes(self.graph)
+        for cid, ways in routes.routes.items():
+            spent = {int(e["id"]) for r in ways for e in r.extra if e["kind"] == "currency"}
+            if spent - {cid}:
+                self.assertTrue(spent <= spends(routes, [cid]),
+                                "a currency paid for with another must bring that one along")
+                return
+        self.assertEqual({1}, spends(routes, [1]), "nothing to follow: just the one asked for")
 
 
 class NoTimerTests(unittest.TestCase):
@@ -95,9 +181,15 @@ class NoTimerTests(unittest.TestCase):
     def test_the_window_prices_on_demand_and_survives_a_failure(self) -> None:
         from compass.server import AppState
         state = AppState(make_settings(temp_root()))
-        with mock.patch("compass.server.rates_are_current", return_value=False), \
-             mock.patch("compass.server.ensure_rates", side_effect=RuntimeError("no prices yet")):
-            state._price_currencies(mock.Mock())        # must not raise: an old rate beats no answer
+        with mock.patch("compass.server.ensure_rates", side_effect=RuntimeError("no prices yet")):
+            state._price_currencies(mock.Mock(), {1})   # must not raise: an old rate beats no answer
+
+    def test_nothing_stale_means_nothing_is_worked_out(self) -> None:
+        from compass.server import AppState
+        state = AppState(make_settings(temp_root()))
+        with mock.patch("compass.server.ensure_rates") as priced:
+            state._price_currencies(mock.Mock(), set())
+        priced.assert_not_called()
 
 
 if __name__ == "__main__":
