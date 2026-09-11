@@ -32,6 +32,9 @@ class CliTests(unittest.TestCase):
             "logging": {"directory": str(self.root / "logs"), "console": False},
             "reference": {"directory": str(self.root / "reference"),
                           "local_files_directory": str(self.nas),
+                          # A test world holds a handful of rows on purpose; the
+                          # contracts' floors come from the real account.
+                          "check_contracts": False,
                           # The API datasets and most web sources need a network; the
                           # CLI tests cover the file-backed path and leave the rest to
                           # their own tests with fake transports.

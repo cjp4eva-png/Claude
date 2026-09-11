@@ -1,0 +1,20 @@
+{
+  "dataset": "api-datasets",
+  "what": "The datasets pulled from ArenaNet's own API. One requirement per dataset, each with the row count it must not fall below. Measured on the copies loaded 2026-09-10 and 2026-09-11.",
+  "unit": "dataset",
+  "measured_at": "2026-09-11",
+  "requires": [
+    {"name": "api-items", "minimum": 70000},
+    {"name": "api-recipes", "minimum": 12000},
+    {"name": "api-achievements", "minimum": 7800, "note": "Including the collections and their parts."},
+    {"name": "api-skins", "minimum": 10000},
+    {"name": "api-minis", "minimum": 900, "note": "Which item gives each miniature."},
+    {"name": "api-masteries", "minimum": 35, "note": "The tracks a mastery requirement is checked against."},
+    {"name": "api-currencies", "minimum": 75},
+    {"name": "api-materials", "minimum": 8},
+    {"name": "api-stories", "minimum": 130},
+    {"name": "api-quests", "minimum": 500, "note": "Story steps, which is how 'which character is furthest' is answered."},
+    {"name": "api-maps", "minimum": 1000},
+    {"name": "api-legendaryarmory", "minimum": 180}
+  ]
+}

@@ -1,0 +1,190 @@
+"""Golden questions: the facts the data must still answer.
+
+A contract counts things.  Counts can all hold while the answer they were
+supposed to support quietly changes: the acquisition pull kept its row count
+exactly while being filed under the wrong page, and could not say who sells a
+Mystic Clover at all.  These ask the questions themselves.
+
+Each is written down with the answer measured by hand, and a function that asks
+it of the data as it stands.  A different answer fails, before anything is
+adopted.  A question that can only be answered once a pending load is adopted
+says so, and is reported rather than silently skipped.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Mapping
+
+QUESTIONS_FILE = Path(__file__).parent / "golden-questions.json"
+
+
+@dataclass(frozen=True)
+class Question:
+    """One fact, as written down."""
+
+    id: str
+    asks: str
+    answer: str
+    source: str
+    needs: tuple[str, ...] = ()
+    after_adoption: bool = False
+    note: str = ""
+    disagrees_with_the_brief: str = ""
+
+
+@dataclass
+class Answer:
+    """What asking it of today's data gave."""
+
+    question: Question
+    ok: bool
+    got: str = ""
+    skipped: str = ""
+
+    @property
+    def state(self) -> str:
+        if self.skipped:
+            return "waiting"
+        return "ok" if self.ok else "FAILED"
+
+
+def load_questions(path: Path | None = None) -> list[Question]:
+    raw = json.loads((path or QUESTIONS_FILE).read_text(encoding="utf-8"))
+    return [Question(id=str(q["id"]), asks=str(q["asks"]), answer=str(q["answer"]),
+                     source=str(q.get("source") or ""), needs=tuple(q.get("needs") or ()),
+                     after_adoption=bool(q.get("after_adoption")), note=str(q.get("note") or ""),
+                     disagrees_with_the_brief=str(q.get("disagrees_with_the_brief") or ""))
+            for q in raw.get("questions") or ()]
+
+
+# --------------------------------------------------------------- the asking --
+
+def _gift_of_exploration(ctx: Mapping[str, Any]) -> tuple[bool, str]:
+    table = ctx.get("earned")
+    row = table.by_item("Gift of Exploration") if table else None
+    if row is None:
+        return False, "there is no Gift of Exploration row"
+    return row.gives == 2, f"gives {row.gives} per completion, about {row.hours:g} h"
+
+
+def _advanced_logistics(ctx: Mapping[str, Any]) -> tuple[bool, str]:
+    masteries = ctx.get("masteries") or {}
+    account = ctx.get("account")
+    track = next((m for m in masteries.values() if m.get("name") == "Pact Commander"), None)
+    if track is None:
+        return False, "Pact Commander is not in the mastery data"
+    levels = [str(l.get("name")) for l in track.get("levels") or ()]
+    if "Advanced Logistics" not in levels:
+        return False, f"Advanced Logistics is not a tier of Pact Commander; tiers are {levels}"
+    index = levels.index("Advanced Logistics")
+    tier = index + 1
+    region = str(track.get("region"))
+    owned = account.mastery_unlocked(int(track["id"]), index) if account else None
+    ok = tier == 5 and region == "Tyria" and owned is True
+    return ok, f"tier {tier} of Pact Commander, region {region}, account has it: {owned}"
+
+
+def _aurora_recipe(ctx: Mapping[str, Any]) -> tuple[bool, str]:
+    graph = ctx.get("graph")
+    if graph is None or graph.curated is None:
+        return False, "the curated forge recipes are not loaded"
+    aurora = next((i for i in graph.reference.items.values()
+                   if i.name == "Aurora" and i.rarity == "Legendary"), None)
+    if aurora is None:
+        return False, "Aurora is not in the item data"
+    wanted = {"Spark of Sentience", "Mystic Tribute", "Gift of Sentience", "Gift of Draconic Mastery"}
+    found: set[str] = set()
+    for recipe in graph.curated.forge_recipes(aurora.id):
+        for ingredient in recipe.ingredients:
+            item = graph.reference.items.get(getattr(ingredient, "item_id", None))
+            if item:
+                found.add(item.name)
+    return wanted <= found, ", ".join(sorted(found)) or "no forge recipe"
+
+
+def _characters_readable(ctx: Mapping[str, Any]) -> tuple[bool, str]:
+    account = ctx.get("account")
+    if account is None or not account.characters:
+        return False, "no characters were read"
+    count = len(account.characters)
+    return count == 27, f"{count} characters read"
+
+
+def _hero_points_unknown(ctx: Mapping[str, Any]) -> tuple[bool, str]:
+    account = ctx.get("account")
+    if account is None:
+        return False, "the account was not read"
+    if account.hero_points_usable:
+        return False, "the API is answering with real hero points now; this question needs rewriting"
+    sample = account.hero_points_taken(next(iter(account.hero_points), "")) if account.hero_points else None
+    return sample is None, "unknown for every character, and never reported as zero"
+
+
+def _gift_of_battle_track(ctx: Mapping[str, Any]) -> tuple[bool, str]:
+    data = ctx.get("requirements")
+    if data is None or not data.loaded:
+        return False, "the wiki facts are not loaded"
+    for fact in data.for_page("Gift of Battle", group="acquisition"):
+        if fact.property == "Contains item in reward track":
+            number = (fact.extra or {}).get("Has reward track item number") or []
+            mode = (fact.extra or {}).get("Has reward track item game mode") or []
+            if "40" in [str(n) for n in number]:
+                return True, f"reward {number[0]} of its track, {', '.join(mode) or 'no game mode given'}"
+            return False, f"found in a reward track but at number {number}"
+    return False, "no reward-track fact for Gift of Battle"
+
+
+def _mystic_clover_vendor(ctx: Mapping[str, Any]) -> tuple[bool, str]:
+    data = ctx.get("requirements")
+    if data is None or not data.loaded:
+        return False, "the wiki facts are not loaded"
+    for fact in data.for_page("Mystic Clover", group="acquisition"):
+        if fact.property != "Sells item":
+            continue
+        costs = " ".join((fact.extra or {}).get("Has item cost") or [])
+        if "magnetite" in costs.lower():
+            vendor = ((fact.extra or {}).get("Has vendor") or ["someone"])[0]
+            return True, f"{vendor} sells it for {costs}"
+    return False, "no vendor selling Mystic Clover for Magnetite Shards"
+
+
+ASKERS: dict[str, Callable[[Mapping[str, Any]], tuple[bool, str]]] = {
+    "gift-of-exploration-gives-two": _gift_of_exploration,
+    "advanced-logistics-tier": _advanced_logistics,
+    "aurora-recipe-ingredients": _aurora_recipe,
+    "all-characters-readable": _characters_readable,
+    "hero-points-unknown": _hero_points_unknown,
+    "gift-of-battle-reward-track": _gift_of_battle_track,
+    "mystic-clover-magnetite-vendor": _mystic_clover_vendor,
+}
+
+
+def ask_all(ctx: Mapping[str, Any], *, include_pending: bool = False,
+            questions: list[Question] | None = None) -> list[Answer]:
+    """Every question asked of the data in ``ctx``.
+
+    A question marked ``after_adoption`` is reported as waiting unless
+    ``include_pending`` says to ask it anyway - which is what the adoption check
+    does, since by then the data it needs is there to be read.
+    """
+    answers = []
+    for question in questions if questions is not None else load_questions():
+        asker = ASKERS.get(question.id)
+        if asker is None:
+            answers.append(Answer(question, False, got="no code asks this question"))
+            continue
+        if question.after_adoption and not include_pending:
+            answers.append(Answer(question, True, skipped="waiting on a load that is not adopted yet"))
+            continue
+        try:
+            ok, got = asker(ctx)
+        except Exception as exc:  # noqa: BLE001 - a question that cannot be asked has failed
+            ok, got = False, f"could not be asked: {exc}"
+        answers.append(Answer(question, ok, got=got))
+    return answers
+
+
+__all__ = ["Question", "Answer", "ASKERS", "ask_all", "load_questions", "QUESTIONS_FILE"]

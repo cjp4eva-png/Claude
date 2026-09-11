@@ -445,6 +445,38 @@ price *chart* (the CLI prints ranges), alerts on a required price (the
 watchlist merge from the tab review).
 
 
+## Data contracts and golden questions (`compass/contracts/`)
+
+**The standing rule, set by the owner 2026-09-11: no loader or walk is rewritten
+until its contract and its golden questions exist and pass on the data currently
+adopted. Write the guard first, then change the thing it guards.**
+
+Why it exists: four properties vanished from the wiki pull during a rewrite and
+nobody noticed. What caught it was a count guard firing on a *different*
+property, by luck. A fifth was still missing after that. A list of names that
+lives only in the code cannot catch its own omissions.
+
+**A contract** is one plain file per dataset in `compass/contracts/`, naming what
+must be present - each property, table or field - with a floor taken from a real
+load, and for a fact which side it is keyed on. The contract is the
+specification; the loader is tested against it. `test_contracts.py` fails when
+the code's query list and the contract differ by one name, in either direction.
+
+Adoption checks the contract first, item by item, naming what is missing
+(`contract_problems` in `pipeline.py`). It owes nothing to a previous copy, so a
+first load on a fresh machine is protected exactly as the hundredth here is. The
+count-against-previous check stays behind it as a second net. `status` prints
+"contract satisfied" or exactly what is short, beside each dataset's freshness.
+`reference.check_contracts` turns it off, which only the test worlds do, because
+their floors come from the real account.
+
+**Golden questions** (`golden-questions.json`) are facts the data must still
+answer, asked of the data itself after every load and every code change. They
+test the purpose rather than the plumbing: the acquisition pull kept its row
+count exactly while being filed under the wrong page, and could not say who sells
+a Mystic Clover at all. A question needing a load that is not adopted yet reports
+as waiting rather than being silently skipped.
+
 ## The window (`compass/server.py`, `window.py`, `webview.py`, `web/`)
 
 **Decided by the owner (2026-09-10):** screens are pages served by Compass,

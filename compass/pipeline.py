@@ -26,7 +26,7 @@ import shutil
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable, Sequence
+from typing import Any, Iterable, Mapping, Sequence
 
 from gw2api.clock import Clock, SystemClock
 from gw2api.errors import GW2Error
@@ -158,6 +158,43 @@ def count_changes(old: dict[str, int], new: dict[str, int]) -> list[str]:
         if before != after:
             lines.append(f"{key}: {before if before is not None else '-'} -> {after if after is not None else '-'}")
     return lines
+
+
+
+def contract_problems(dataset: str, counts: Mapping[str, int]) -> list[str]:
+    """What a dataset's contract says is missing, in the words a person reads.
+
+    No contract means no opinion: a dataset without one is not refused, it is
+    simply unguarded, and the test that every walked dataset has one is what
+    keeps that from going unnoticed.
+    """
+    from .contracts import check, load_contracts
+
+    contracts = load_contracts()
+    contract = contracts.get(dataset)
+    if contract is None:
+        # A dataset may be named inside a group contract - every ArenaNet dataset
+        # is one requirement of "api-datasets" - in which case only its own line
+        # applies, measured against however many records it holds.
+        for group in contracts.values():
+            requirement = group.requirement(dataset)
+            if requirement is None:
+                continue
+            held = int(counts.get("records", counts.get("rows", sum(counts.values()))))
+            if held < requirement.minimum:
+                return [f"below the contract's floor: {dataset} {held:,} of {requirement.minimum:,}"]
+            return []
+        return []
+    result = check(contract, counts)
+    if result.ok:
+        return []
+    problems = []
+    if result.missing:
+        problems.append(f"the contract requires {contract.unit}(s) this does not have: "
+                        + ", ".join(result.missing))
+    for short in result.short:
+        problems.append(f"below the contract's floor: {short}")
+    return problems
 
 
 class ReferenceStore:
@@ -306,6 +343,12 @@ class ReferenceStore:
         except Exception as exc:  # noqa: BLE001
             validation = Validation(problems=[f"could not read the fetched file: {exc}"])
         problems = list(validation.problems)
+        # The contract first: it names what must be there, item by item, and owes
+        # nothing to a previous copy - so a first load on a fresh machine gets the
+        # same protection as the hundredth on this one.
+        if self.settings.reference.check_contracts:
+            problems.extend(contract_problems(name, validation.counts))
+        # Then the count-against-previous check, as a second net behind it.
         threshold = self.settings.reference.collapse_threshold
         if entry.has_copy:
             for key, before in entry.record_counts.items():

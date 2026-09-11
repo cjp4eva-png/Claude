@@ -1,0 +1,12 @@
+{
+  "dataset": "earned-by-playing",
+  "what": "The curated table of things earned by playing rather than obtained, which no item database records. Hand-edited; never fetched, never on a timer. The floor is the seed, so the file can never be emptied by accident.",
+  "unit": "row",
+  "measured_at": "2026-09-11",
+  "requires": [
+    {"name": "Gift of Exploration", "minimum": 1,
+     "note": "Two per Central Tyria world completion, which is what a first-generation legendary needs."},
+    {"name": "Gift of Battle", "minimum": 1,
+     "note": "One full Gift of Battle reward track in WvW."}
+  ]
+}

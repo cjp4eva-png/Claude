@@ -1,0 +1,68 @@
+{
+  "what": "Facts the data must be able to answer, after every load and every code change. These test the purpose rather than the plumbing: a count can stay the same while the answer it is supposed to support quietly changes. Every answer below was measured against the adopted data on 2026-09-11. The owner adds more from what he knows.",
+  "measured_at": "2026-09-11",
+  "questions": [
+    {
+      "id": "gift-of-battle-reward-track",
+      "asks": "Where does Gift of Battle come from?",
+      "answer": "reward 40 of 40 of the Gift of Battle Item Reward Track, in WvW",
+      "source": "wiki",
+      "needs": ["wiki-requirements"],
+      "after_adoption": true,
+      "note": "Only reachable through the reward-track sub-object; the Rewards item query never sees it. Verified against the wiki directly on 2026-09-11; it cannot pass until the pull carrying that query is adopted."
+    },
+    {
+      "id": "gift-of-exploration-gives-two",
+      "asks": "How many Gifts of Exploration does one Central Tyria world completion give?",
+      "answer": "two, which is what a first-generation legendary needs",
+      "source": "curated",
+      "needs": ["earned-by-playing"],
+      "after_adoption": false
+    },
+    {
+      "id": "mystic-clover-magnetite-vendor",
+      "asks": "Is there a vendor who sells Mystic Clover for Magnetite Shards?",
+      "answer": "yes, at least one",
+      "source": "wiki",
+      "needs": ["wiki-requirements"],
+      "after_adoption": true,
+      "note": "Needs acquisition filed under the item. The old pull filed it under the vendor and could not answer this at all."
+    },
+    {
+      "id": "advanced-logistics-tier",
+      "asks": "Which tier of Pact Commander is Advanced Logistics, in which region, and does the account have it?",
+      "answer": "the fifth tier of Pact Commander, region Tyria; the API's level 4 means the fifth tier is trained, so the account has it",
+      "source": "api",
+      "needs": ["api-masteries"],
+      "after_adoption": false,
+      "note": "The API's level is the zero-based index of the highest trained tier. On screen the tier is always the 1-based number."
+    },
+    {
+      "id": "aurora-recipe-ingredients",
+      "asks": "What does Aurora's recipe need?",
+      "answer": "Spark of Sentience, Mystic Tribute, Gift of Sentience and Gift of Draconic Mastery, in the Mystic Forge",
+      "source": "curated",
+      "needs": ["mysticcrafting"],
+      "after_adoption": false,
+      "disagrees_with_the_brief": "The brief said Aurora's recipe needs a Gift of Aurora. No item of that name exists in the game data, and Aurora has no crafting recipe at all: it is made in the Mystic Forge from the four above. Recorded as measured, and raised at checkpoint A for the owner to settle."
+    },
+    {
+      "id": "all-characters-readable",
+      "asks": "Can every character be read by name?",
+      "answer": "all 27, accents included",
+      "source": "api",
+      "needs": [],
+      "after_adoption": false,
+      "note": "Twenty of the 27 failed before path segments were percent-encoded."
+    },
+    {
+      "id": "hero-points-unknown",
+      "asks": "How many hero points has each character taken?",
+      "answer": "unknown; the API answers with an empty list for every character, and that is never reported as zero",
+      "source": "api",
+      "needs": [],
+      "after_adoption": false,
+      "note": "A known ArenaNet defect since End of Dragons. The training endpoint is empty too."
+    }
+  ]
+}

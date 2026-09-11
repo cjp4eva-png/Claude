@@ -405,6 +405,11 @@ OPTIONS: tuple[Option, ...] = (
            "Which datasets to load from the Guild Wars 2 API itself (items, recipes, skins, "
            "maps and so on). They refresh when the game build changes, not on a calendar. "
            "Remove one to skip it; every name that can go here is already in this list."),
+    Option("reference.check_contracts", YESNO, True,
+           "Refuse to adopt a dataset that does not satisfy its data contract - the file in "
+           "compass/contracts that names what must be present and how much of it. On by default, "
+           "and meant to stay on: it is what stops a load that has quietly lost a whole field. "
+           "Turn it off only to load a deliberately small dataset, as the tests do."),
     Option("reference.collapse_threshold", NUMBER, 0.8,
            "A refreshed dataset whose record counts fall below this fraction of the "
            "copy already loaded is rejected as broken instead of adopted. 0.8 means "
@@ -728,6 +733,7 @@ class ReferenceSettings:
     throttle_seconds: float = 1.0
     http_timeout_seconds: float = 60.0
     user_agent: str = DEFAULT_USER_AGENT
+    check_contracts: bool = True
     collapse_threshold: float = 0.8
 
 
@@ -922,6 +928,7 @@ def settings_from_values(
             throttle_seconds=float(values["reference.throttle_seconds"]),
             http_timeout_seconds=float(values["reference.http_timeout_seconds"]),
             user_agent=str(values["reference.user_agent"]),
+            check_contracts=bool(values["reference.check_contracts"]),
             collapse_threshold=float(values["reference.collapse_threshold"]),
         ),
         market=MarketSettings(

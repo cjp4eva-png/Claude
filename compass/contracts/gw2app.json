@@ -1,0 +1,11 @@
+{
+  "dataset": "gw2app",
+  "what": "The gw2.app cache the puller fills: one file per item, some carrying acquisitionMethods. Read as part of the union that decides whether anything is a dead end. The puller is still working through the long tail, so these floors are what is already on disk rather than a finished total.",
+  "unit": "field",
+  "measured_at": "2026-09-11",
+  "requires": [
+    {"name": "item_files", "minimum": 40000, "note": "51,325 on disk 2026-09-11; the puller is still going."},
+    {"name": "items_with_acquisition", "minimum": 18000,
+     "note": "21,352 on disk 2026-09-11. The loader looked for the wrong key and found none of them for a while, which is why this is checked."}
+  ]
+}

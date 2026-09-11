@@ -1,0 +1,33 @@
+{
+  "dataset": "wardrobe",
+  "what": "The Wardrobe Unlock Analyser's content file: every skin with where it is unlocked (story, gwu, trading post, a vendor, badges). This is what answers for a collection part that is a skin with no item behind it, so the walk depends on it directly.",
+  "unit": "field",
+  "measured_at": "2026-09-11",
+  "requires": [
+    {
+      "name": "categories",
+      "minimum": 12,
+      "note": "The top-level wardrobe sections; 16 in the copy loaded 2026-09-10."
+    },
+    {
+      "name": "records",
+      "minimum": 11000,
+      "note": "13,138 in that copy."
+    },
+    {
+      "name": "gwu",
+      "minimum": 6000,
+      "note": "7,498 in that copy."
+    },
+    {
+      "name": "vendors",
+      "minimum": 700,
+      "note": "887 in that copy."
+    },
+    {
+      "name": "skins_with_a_source",
+      "minimum": 9000,
+      "note": "Skins carrying a sources or vendors entry: what the walk actually reads. 10,442 on 2026-09-11."
+    }
+  ]
+}

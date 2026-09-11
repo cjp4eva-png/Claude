@@ -132,6 +132,27 @@ def cmd_init(args: argparse.Namespace) -> int:
     return 0
 
 
+def _contract_line(dataset: str, counts: dict) -> str:
+    """Whether this dataset satisfies its contract, or exactly what is missing."""
+    from .contracts import check, load_contracts
+
+    contracts = load_contracts()
+    contract = contracts.get(dataset)
+    if contract is None:
+        for group in contracts.values():
+            requirement = group.requirement(dataset)
+            if requirement is None:
+                continue
+            held = int(counts.get("records", counts.get("rows", sum(counts.values()) if counts else 0)))
+            if held >= requirement.minimum:
+                return f"contract satisfied ({held:,} of at least {requirement.minimum:,})"
+            return f"contract NOT satisfied - {held:,} of at least {requirement.minimum:,}"
+        return "no contract for this one"
+    if not counts:
+        return "contract not checked: nothing counted yet"
+    return check(contract, counts).describe()
+
+
 def cmd_status(args: argparse.Namespace) -> int:
     settings, store = _load(args)
     print("Reference data")
@@ -166,6 +187,7 @@ def cmd_status(args: argparse.Namespace) -> int:
                   f"  |  {cadence}"
                   f"{'' if row['auto_adopt'] else '  |  changes need review'}")
             print(f"       {_counts(row.get('record_counts') or {})}")
+            print(f"       {_contract_line(row['source'], row.get('record_counts') or {})}")
         if row.get("failure_reason"):
             print(f"       last problem: {row['failure_reason']}")
         pending = row.get("pending")

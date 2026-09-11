@@ -65,6 +65,9 @@ class WardrobeAnalyserSource(HttpFileSource):
             "gwu": sum(1 for r in records if "gwu" in (r.get("sources") or [])),
             "vendors": len(vendors - {None}),
             "cost_types": len(cost_types - {None}),
+            # What the dependency walk actually reads: a skin it can place.
+            "skins_with_a_source": sum(1 for r in records
+                                       if str(r.get("id", "")).isdigit() and (r.get("sources") or r.get("vendors"))),
         }
         for key, floor in self.floors.items():
             if result.counts.get(key, 0) < floor:

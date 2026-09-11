@@ -54,6 +54,10 @@ def make_settings(root: Path, **reference_overrides: Any) -> Settings:
         "reference": {
             "directory": str(root / "reference"),
             "local_files_directory": str(root / "nas"),
+            # A test world holds a handful of rows on purpose, so the contracts -
+            # whose floors come from the real account - do not apply to it.  That
+            # the guard is on by default, and does refuse, is its own test.
+            "check_contracts": False,
             # No downloads unless a test asks for them: the NAS copy is used.
             "urls": {"estreya": "", "wardrobe": ""},
             **reference_overrides,

@@ -1,0 +1,21 @@
+{
+  "dataset": "mysticcrafting",
+  "what": "The Mystic Crafting addon's database: vendors and what they sell at what price, Mystic Forge recipes, and the item and currency tables behind them. Counts measured on the copy loaded 2026-09-10.",
+  "unit": "table",
+  "measured_at": "2026-09-11",
+  "requires": [
+    {"name": "Vendor", "minimum": 2000, "note": "Who sells things, and where they stand."},
+    {"name": "VendorSellsItem", "minimum": 58000, "note": "What each vendor sells."},
+    {"name": "VendorSellsItemCost", "minimum": 74000, "note": "What each offer is paid in, which is what makes a currency route priceable."},
+    {"name": "Recipe", "minimum": 8500, "note": "Mystic Forge recipes."},
+    {"name": "Ingredient", "minimum": 29000},
+    {"name": "Item", "minimum": 66000},
+    {"name": "ItemLocalization", "minimum": 66000},
+    {"name": "ItemCategory", "minimum": 100},
+    {"name": "Currency", "minimum": 70},
+    {"name": "CurrencyLocalization", "minimum": 350},
+    {"name": "Achievement", "minimum": 130},
+    {"name": "AchievementCollectionItem", "minimum": 2000},
+    {"name": "RecipeSheet", "minimum": 4000}
+  ]
+}

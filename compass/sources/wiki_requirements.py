@@ -83,10 +83,21 @@ class Query:
     condition: str
     printouts: tuple[str, ...]
     key_printout: str | None = None
+    #: When the printout answers with a record rather than a page link, the field
+    #: inside that record that names the item.  A reward track is like this: each
+    #: entry is one record holding the item, its number in the track, how many and
+    #: which game mode.
+    record_item_field: str | None = None
 
     def ask(self, prefix: str, offset: int) -> str:
         wants = "".join(f"|?{p}" for p in self.printouts)
         return f"{self.condition}[[~{prefix}*]]{wants}|limit={ASK_LIMIT}|offset={offset}"
+
+    def fingerprint(self) -> str:
+        """What this query asks for.  Changing any of it means re-running it."""
+        parts = [self.name, self.group, self.condition, "|".join(self.printouts),
+                 self.key_printout or "", self.record_item_field or ""]
+        return hashlib.sha256("\x00".join(parts).encode()).hexdigest()[:16]
 
 
 #: Facts about the page itself: what it needs, what it unlocks, what it belongs to.
@@ -146,6 +157,15 @@ ACQUISITION_QUERIES: tuple[Query, ...] = (
     #: answer the question a plan asks: where does Y come from?
     Query("Salvages into", "acquisition", "[[Salvages into::+]]", ("Salvages into",),
           key_printout="Salvages into"),
+    #: Reward tracks.  A track's entries carry no "Rewards item" of their own, so
+    #: asking that query for them reaches nothing; the way in is through the
+    #: sub-object itself.  This is how Gift of Battle is known to be reward 40 of
+    #: 40 of its own track.
+    Query("Contains item in reward track", "acquisition",
+          "[[Contains item in reward track.Has reward track item::+]]",
+          ("Contains item in reward track",),
+          key_printout="Contains item in reward track",
+          record_item_field="Has reward track item"),
 )
 
 ALL_QUERIES: tuple[Query, ...] = SUBJECT_QUERIES + ACQUISITION_QUERIES
@@ -202,6 +222,30 @@ class SemanticAsk:
             offset = more
 
 
+
+def _from_record(record: Any, item_field: str) -> tuple[str | None, dict[str, list[str]]]:
+    """One sub-object record: the item it names, and everything else beside it.
+
+    A reward-track entry answers as ``{"Has reward track item": {...}, "Has
+    reward track item number": [40], ...}``, where the item itself is a page link
+    nested one level further in.
+    """
+    if not isinstance(record, Mapping):
+        return None, {}
+    item = None
+    extra: dict[str, list[str]] = {}
+    for field, value in record.items():
+        values = value.get("item") if isinstance(value, Mapping) else value
+        if not isinstance(values, list):
+            values = [values]
+        flattened = [flatten(v) for v in values if v not in (None, "")]
+        if field == item_field:
+            item = flattened[0] if flattened else None
+        elif flattened:
+            extra[field] = flattened
+    return item, extra
+
+
 def _rows_from(results: Mapping[str, Any], query: Query, *, observed: str, request_id: str,
                api_url: str, confidence: str) -> Iterator[dict[str, Any]]:
     """Results turned into rows, filed under whatever the fact is *about*."""
@@ -211,10 +255,16 @@ def _rows_from(results: Mapping[str, Any], query: Query, *, observed: str, reque
             # An acquisition fact: file it under the item it produces, with the
             # source and the odds or cost kept beside it.
             for produced in printouts.get(query.key_printout) or ():
-                extra = {name: [flatten(v) for v in (printouts.get(name) or ())]
-                         for name in query.printouts if name != query.key_printout}
+                if query.record_item_field:
+                    item, extra = _from_record(produced, query.record_item_field)
+                    if item is None:
+                        continue
+                else:
+                    item = flatten(produced)
+                    extra = {name: [flatten(v) for v in (printouts.get(name) or ())]
+                             for name in query.printouts if name != query.key_printout}
                 yield {
-                    "key": flatten(produced), "property": query.name, "value": flatten(produced),
+                    "key": item, "property": query.name, "value": item,
                     "group": query.group, "source_page": page, "extra": {k: v for k, v in extra.items() if v},
                     "pulled_at": observed, "api_url": api_url, "request_id": request_id,
                     "source": "gw2_wiki", "confidence": confidence,
@@ -230,6 +280,12 @@ def _rows_from(results: Mapping[str, Any], query: Query, *, observed: str, reque
             yield {"key": page, "property": query.name, "value": flatten(value), "group": query.group,
                    "source_page": page, "extra": {}, "pulled_at": observed, "api_url": api_url,
                    "request_id": request_id, "source": "gw2_wiki", "confidence": confidence}
+
+
+
+def _safe_name(name: str) -> str:
+    """A query name as a file name."""
+    return "".join(c if c.isalnum() else "-" for c in name).strip("-").lower()
 
 
 class WikiRequirementsSource(ReferenceSource):
@@ -269,74 +325,85 @@ class WikiRequirementsSource(ReferenceSource):
         return results
 
     def fetch(self, staging: Path, settings: Settings) -> Fetched:
+        """Pull whatever is not already pulled.
+
+        Progress is kept per query and per slice, in a file of its own for each
+        query.  Adding one property therefore runs one property: the thirty-odd
+        already fetched are kept as they are.  Adding a slice prefix runs that
+        prefix for each query rather than the whole query again.  Only a change
+        to what a query actually asks for throws that query's own work away.
+        """
         asker = self.ask(settings)
         staging.mkdir(parents=True, exist_ok=True)
-        part = staging / (self.live_filename + ".part")
+        parts = staging / "parts"
+        parts.mkdir(exist_ok=True)
         progress_path = staging / PROGRESS_FILENAME
-        fingerprint = hashlib.sha256("\n".join(f"{q.name}|{q.condition}" for q in ALL_QUERIES).encode()).hexdigest()[:20]
-
-        progress = _load_json(progress_path)
-        if progress and progress.get("fingerprint") == fingerprint and part.is_file():
-            resumed = True
-        else:
-            resumed = False
-            progress = {"fingerprint": fingerprint, "request_id": new_request_id(), "done": [],
-                        "empty": [], "facts": 0, "pages": {}, "requests_made": 0}
-            part.write_text("", encoding="utf-8")
-        done = set(progress["done"])
-        request_id = progress["request_id"]
+        progress = _load_json(progress_path) or {}
+        if not isinstance(progress.get("queries"), dict):
+            progress = {"request_id": new_request_id(), "queries": {}}
+        request_id = progress.setdefault("request_id", new_request_id())
+        state: dict[str, Any] = progress["queries"]
+        resumed = bool(state)
 
         for query in ALL_QUERIES:
-            if query.name in done:
+            entry = state.get(query.name) or {}
+            part = parts / (_safe_name(query.name) + ".jsonl")
+            if entry.get("fingerprint") != query.fingerprint():
+                entry = {"fingerprint": query.fingerprint(), "prefixes": [], "pages": 0, "facts": 0}
+                part.unlink(missing_ok=True)
+            done_prefixes = set(entry.get("prefixes") or ())
+            missing = [p for p in SLICE_PREFIXES if p not in done_prefixes]
+            if not missing:
+                state[query.name] = entry
                 continue
             observed = self.http.clock.now().isoformat()      # type: ignore[union-attr]
-            pages: dict[str, Any] = {}
-            try:
-                for prefix in SLICE_PREFIXES:
-                    pages.update(self._walk(asker, query, prefix))
-            except Exception as exc:  # noqa: BLE001 - save what is done, let the pipeline record it
-                progress["done"] = sorted(done)
+            for prefix in missing:
+                try:
+                    pages = self._walk(asker, query, prefix)
+                except Exception as exc:  # noqa: BLE001 - keep what is done, let the pipeline record it
+                    state[query.name] = entry
+                    progress["requests_made"] = asker.requests_made
+                    write_json_atomically(progress_path, progress)
+                    raise RefreshError(
+                        f"wiki requirements: '{query.name}' slice '{prefix}' failed ({exc}); "
+                        f"everything already pulled is kept and the next run carries on from here"
+                    ) from exc
+                with part.open("a", encoding="utf-8") as out:
+                    for row in _rows_from(pages, query, observed=observed, request_id=request_id,
+                                          api_url=settings.reference.wiki_api_url, confidence=self.confidence):
+                        out.write(json.dumps(row) + "\n")
+                        entry["facts"] = entry.get("facts", 0) + 1
+                entry["pages"] = entry.get("pages", 0) + len(pages)
+                entry["prefixes"] = sorted(done_prefixes | {prefix})
+                done_prefixes.add(prefix)
+                state[query.name] = entry
                 progress["requests_made"] = asker.requests_made
                 write_json_atomically(progress_path, progress)
-                raise RefreshError(
-                    f"wiki requirements: '{query.name}' failed ({exc}); "
-                    f"{len(done)} of {len(ALL_QUERIES)} queries saved, the next run resumes from there"
-                ) from exc
-            count = 0
-            with part.open("a", encoding="utf-8") as out:
-                for row in _rows_from(pages, query, observed=observed, request_id=request_id,
-                                      api_url=settings.reference.wiki_api_url, confidence=self.confidence):
-                    out.write(json.dumps(row) + "\n")
-                    count += 1
-            if count == 0:
-                progress["empty"].append(query.name)
-            progress["facts"] += count
-            progress["pages"][query.name] = len(pages)
-            done.add(query.name)
-            progress["done"] = sorted(done)
-            progress["requests_made"] = asker.requests_made
-            write_json_atomically(progress_path, progress)
 
         target = staging / self.live_filename
+        facts = sum(int(e.get("facts", 0)) for e in state.values())
+        empty = [name for name, e in state.items() if not e.get("facts")]
         header = {HEADER_KEY: {
             "endpoint": "Semantic MediaWiki ask", "api_url": settings.reference.wiki_api_url,
             "fetched_at": self.http.clock.now().isoformat(),  # type: ignore[union-attr]
             "request_id": request_id, "requested": len(ALL_QUERIES),
-            "returned": len(ALL_QUERIES) - len(progress["empty"]),
-            "missing_ids": list(progress["empty"]), "invalid_ids": [],
-            "facts": progress["facts"], "pages_per_query": progress["pages"],
+            "returned": len(ALL_QUERIES) - len(empty),
+            "missing_ids": empty, "invalid_ids": [],
+            "facts": facts,
+            "pages_per_query": {name: int(e.get("pages", 0)) for name, e in sorted(state.items())},
             "slice_prefixes": list(SLICE_PREFIXES), "queries": [q.name for q in ALL_QUERIES],
-            "requests_made": progress["requests_made"], "resumed": resumed,
+            "requests_made": progress.get("requests_made", asker.requests_made), "resumed": resumed,
         }}
         tmp = target.with_suffix(target.suffix + ".tmp")
         with tmp.open("w", encoding="utf-8") as out:
             out.write(json.dumps(header) + "\n")
-            out.write(part.read_text(encoding="utf-8"))
+            for query in ALL_QUERIES:
+                part = parts / (_safe_name(query.name) + ".jsonl")
+                if part.is_file():
+                    out.write(part.read_text(encoding="utf-8"))
         tmp.replace(target)
-        part.unlink(missing_ok=True)
-        progress_path.unlink(missing_ok=True)
         return Fetched(path=target, origin=f"{settings.reference.wiki_api_url} ask",
-                       upstream_version=f"{progress['facts']:,} facts")
+                       upstream_version=f"{facts:,} facts")
 
     def validate(self, path: Path) -> Validation:
         result = Validation()
@@ -347,15 +414,22 @@ class WikiRequirementsSource(ReferenceSource):
             return result
         facts = 0
         by_group: dict[str, int] = {}
+        by_property: dict[str, set[str]] = {}
         keys: set[str] = set()
         for row in read_rows(path):
             if not row.get("key"):
                 continue
             facts += 1
             by_group[str(row.get("group"))] = by_group.get(str(row.get("group")), 0) + 1
+            # Per property, counted in pages rather than facts, because that is
+            # what the contract's floors are measured in and what the wiki's
+            # truncation showed up in.
+            by_property.setdefault(str(row.get("property")), set()).add(
+                str(row.get("source_page") or row.get("key")))
             keys.add(str(row.get("key")))
         result.counts = {"facts": facts, "things": len(keys),
-                         **{f"{g} facts": n for g, n in sorted(by_group.items())}}
+                         **{f"{g} facts": n for g, n in sorted(by_group.items())},
+                         **{name: len(pages) for name, pages in sorted(by_property.items())}}
         # The truncation this source exists to avoid leaves a telltale: a page
         # count sitting exactly on the cap.
         for name, pages in (header.get("pages_per_query") or {}).items():
