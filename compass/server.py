@@ -41,7 +41,7 @@ from gw2api.observability import get_logger
 from gw2api.settings import Settings
 
 from .graph.book import competitive_sell, cumulative, price_for_net, sell_now
-from .graph.factory import build_graph, state_path
+from .graph.factory import build_graph, ensure_rates, rates_are_current, state_path
 from .graph.loaders import SnapshotIndex, _latest_complete
 from .graph.model import Book, Item, Step, format_gold
 from .graph.valuation import Graph, net_after_fees
@@ -148,6 +148,22 @@ class AppState:
         threading.Thread(target=self._run_getmore, args=(key,), name="compass-getmore", daemon=True).start()
         return {"working": True, "quantity": int(quantity)}
 
+    def _price_currencies(self, graph: Graph) -> None:
+        """What the wallet currencies are worth, worked out from the prices this graph
+        holds - on demand, when a route walk is about to need them, never on a timer.
+        Kept until a newer prices snapshot lands.  A failure here leaves the last
+        saved figure in place with its age; it never stops the walk."""
+        if rates_are_current(self.settings, graph):
+            return
+        started = time.monotonic()
+        try:
+            rates, worked_out = ensure_rates(self.settings, graph)
+            if worked_out:
+                self.log.info("currency rates worked out on demand currencies=%d seconds=%.1f",
+                              sum(1 for r in rates.rates.values() if r.known), time.monotonic() - started)
+        except Exception as exc:  # noqa: BLE001 - an old rate with its age beats no answer
+            self.log.warning("currency rates could not be worked out: %s", exc)
+
     def _run_getmore(self, key: tuple[int, int, str]) -> None:
         item_id, quantity, _ = key
         started = time.monotonic()
@@ -158,6 +174,7 @@ class AppState:
                 payload: dict[str, Any] = {"error": f"no item with id {item_id}"}
             else:
                 with self._engine_lock:
+                    self._price_currencies(graph)
                     payload = getmore_payload(graph, item, quantity)
                 payload["seconds"] = round(time.monotonic() - started, 1)
                 self.log.info("get more worked out item=%s qty=%s seconds=%.1f", item.name, quantity, time.monotonic() - started)

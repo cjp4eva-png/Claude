@@ -142,6 +142,9 @@ class CurrencyRates:
     rates: dict[int, CurrencyRate] = field(default_factory=dict)
     computed_at: str = ""
     notes: list[str] = field(default_factory=list)
+    #: The prices snapshot these were worked out from.  What makes "still current"
+    #: an exact question rather than a guess about elapsed time.
+    priced_from: str = ""
 
     def get(self, currency_id: int) -> CurrencyRate | None:
         return self.rates.get(int(currency_id))
@@ -162,7 +165,7 @@ class CurrencyRates:
 
     def save(self, path: Path) -> Path:
         path.parent.mkdir(parents=True, exist_ok=True)
-        payload = {"computed_at": self.computed_at, "notes": self.notes,
+        payload = {"computed_at": self.computed_at, "priced_from": self.priced_from, "notes": self.notes,
                    "rates": {str(k): v.to_dict() for k, v in self.rates.items()}}
         tmp = path.with_suffix(path.suffix + ".tmp")
         tmp.write_text(json.dumps(payload, indent=1), encoding="utf-8")
@@ -178,7 +181,8 @@ class CurrencyRates:
         except (OSError, ValueError):
             return None
         rates = {int(k): CurrencyRate.from_dict(v) for k, v in raw.get("rates", {}).items()}
-        return cls(rates, str(raw.get("computed_at") or ""), [str(n) for n in raw.get("notes", [])])
+        return cls(rates, str(raw.get("computed_at") or ""), [str(n) for n in raw.get("notes", [])],
+                   priced_from=str(raw.get("priced_from") or ""))
 
 
 # ----------------------------------------------------------------------------- #

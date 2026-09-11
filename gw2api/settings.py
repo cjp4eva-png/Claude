@@ -365,11 +365,6 @@ OPTIONS: tuple[Option, ...] = (
     Option("market.gw2app_rate_per_second", NUMBER, 1.5,
            "How many requests a second the gw2.app puller may make. The site is one person's "
            "project: keep this between 1 and 2. It backs off on its own when the site says so."),
-    Option("market.currency_reprice", YESNO, True,
-           "After every prices sweep, re-price the saved currency routes (what karma and the other "
-           "wallet currencies are worth) against the prices just recorded, and redo the route search "
-           "when the reference data changed. Turn off to keep the recorder to recording only; "
-           "'python -m compass currencies' still works by hand."),
     Option("window.browser", TEXT_OR_NULL, None,
            "Leave empty to open the Compass window through the Windows web engine (the "
            "WebView2 runtime, which Windows keeps updated on its own; the Edge browser is not "
@@ -747,7 +742,6 @@ class MarketSettings:
     record_transactions: bool = True
     compress: bool = True
     watchlist_file: str = DEFAULT_WATCHLIST_FILE
-    currency_reprice: bool = True
     gw2app_enabled: bool = True
     gw2app_rate_per_second: float = 1.5
 
@@ -938,7 +932,6 @@ def settings_from_values(
             record_transactions=bool(values["market.record_transactions"]),
             compress=bool(values["market.compress"]),
             watchlist_file=expand_path(str(values["market.watchlist_file"]), env),
-            currency_reprice=bool(values["market.currency_reprice"]),
             gw2app_enabled=bool(values["market.gw2app_enabled"]),
             gw2app_rate_per_second=float(values["market.gw2app_rate_per_second"]),
         ),

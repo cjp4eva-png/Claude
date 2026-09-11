@@ -48,8 +48,6 @@ from .account import fetch_account_rows, fetch_characters
 from .archive import SnapshotWriter, growth_report
 from .holdings import HOLDINGS_FEATURES, fetch_holdings, item_ids
 from .watchlist import Watchlist
-from .graph.currencies import find_routes, price_routes, reference_fingerprint
-from .graph.factory import build_graph, rates_path, routes_path
 from .gw2app import Gw2AppPuller
 from .series import SeriesStore
 from .transactions import TRANSACTION_FEATURES, current_fingerprint, fetch_transactions, prune_known
@@ -284,8 +282,6 @@ class MarketRecorder:
             if job.name == "prices" and run.ok:
                 self._fold_series(run)
                 self._record_exchange(run)
-                if self.settings.market.currency_reprice:
-                    self._reprice_currencies(run)
         finished = self.clock.now()
         run.finished_at = finished.isoformat()
         run.overran = run.seconds > job.interval_seconds
@@ -414,41 +410,6 @@ class MarketRecorder:
             return
         if folded:
             self.log.info("price series %s", fields(folded=len(folded), seconds=round(self.clock.monotonic() - started, 1)))
-
-    def _reprice_currencies(self, prices_run: JobRun) -> None:
-        """Re-price the saved currency routes against the prices just recorded; redo the
-        route search only when the reference data changed.  Skipped when the last run
-        took longer than the prices interval, so it never queues up behind itself."""
-        last = self.schedule.get("_currency_reprice", {})
-        interval = self.jobs["prices"].interval_seconds
-        if last.get("seconds", 0) > interval and (self.clock.monotonic() - last.get("at_monotonic", -1e9)) < 3600:
-            self.log.info("currency repricing skipped: the last run took %.0f s, longer than the prices interval", last["seconds"])
-            return
-        started = self.clock.monotonic()
-        try:
-            graph = build_graph(self.settings)
-            routes = None
-            path = routes_path(self.settings)
-            existing = path.is_file()
-            from .graph.currencies import CurrencyRoutes
-            routes = CurrencyRoutes.load(path) if existing else None
-            searched = False
-            if routes is None or routes.fingerprint != reference_fingerprint(graph):
-                routes = find_routes(graph)
-                routes.save(path)
-                searched = True
-            rates = price_routes(graph, routes)
-            rates.save(rates_path(self.settings))
-            seconds = self.clock.monotonic() - started
-            self.log.info("currency rates %s %s", "found and priced" if searched else "re-priced",
-                          fields(currencies=sum(1 for r in rates.rates.values() if r.known), seconds=round(seconds, 1)))
-        except Exception as exc:  # noqa: BLE001 - never let repricing take the recorder down
-            seconds = self.clock.monotonic() - started
-            self.log.warning("currency repricing failed: %s", exc)
-            prices_run.problems.append(f"currency repricing failed: {exc}")
-        self.schedule["_currency_reprice"] = {"seconds": seconds, "at_monotonic": self.clock.monotonic(),
-                                             "at": self.clock.now().isoformat()}
-        self._save_schedule()
 
     def _record_exchange(self, prices_run: JobRun) -> None:
         """The gem exchange rate ladder, one small snapshot beside each prices sweep.

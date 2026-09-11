@@ -539,7 +539,8 @@ def cmd_currencies(args: argparse.Namespace) -> int:
         path = rates.save(rates_path(settings))
         log = path.with_name("currency-dead-ends.txt")
         log.write_text("\n".join(line for rate in unresolved for line in describe(rate)) + "\n", encoding="utf-8")
-        print(f"{OK} Saved to {path} (used by 'cost' and 'value'; the recorder re-prices these routes after every prices sweep)"
+        print(f"{OK} Saved to {path} (used by 'cost' and 'value'; nothing re-prices on a timer - "
+              f"this command and the window work it out when it is asked for)"
               + ("" if only is None else " - routes not saved for a partial run") + f"; dead-end log: {log}")
     return 0
 
