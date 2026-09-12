@@ -331,28 +331,44 @@ def obtainable(graph: Graph, item_id: int, index: "Index | None" = None) -> tupl
 MAX_DEPTH = 6
 
 
-def inputs_of(graph: Graph, item_id: int) -> set[int]:
+def _is_gone(graph: Graph, index: "Index | None", item_id: int) -> bool:
+    """Whether the wiki says this thing is out of the game."""
+    if index is None:
+        return False
+    item = graph.reference.items.get(int(item_id))
+    return bool(item and index.gone_from_the_game(item.name))
+
+
+def inputs_of(graph: Graph, item_id: int, index: "Index | None" = None) -> set[int]:
     """What an item is made of, by every road the data knows - index lookups only.
 
     Not a costing: the question is which other items stand behind this one, so
     that a gap deep in a shared subtree is counted against every goal that needs
     it rather than only against the one that names it.
+
+    A road with an out-of-game input is not a road, and is left out while any
+    other stands - the same rule the plan follows when it picks a route.  Without
+    it the Mordrem Researcher's containers put a discontinued Mordrem Bloom
+    behind two hundred and thirty-two makeable legendaries.  Where *every* road
+    is shut they are all kept, so that whatever reads this can say so.
     """
-    found: set[int] = set()
+    roads: list[set[int]] = []
     for recipe in graph.reference.recipes_by_output.get(int(item_id), ()):
-        for ingredient in recipe.ingredients:
-            if ingredient.kind == "Item":
-                found.add(int(ingredient.id))
+        roads.append({int(i.id) for i in recipe.ingredients if i.kind == "Item"})
     curated = graph.curated
     if curated is not None:
         for forge in curated.forge_recipes(int(item_id)):
-            for ingredient in forge.ingredients:
-                if getattr(ingredient, "item_id", None):
-                    found.add(int(ingredient.item_id))
+            roads.append({int(i.item_id) for i in forge.ingredients
+                          if getattr(i, "item_id", None)})
         for offer in curated.vendor_offers(int(item_id)):
-            for cost in offer.costs:
-                if getattr(cost, "kind", "") == "item" and getattr(cost, "id", None):
-                    found.add(int(cost.id))
+            roads.append({int(c.id) for c in offer.costs
+                          if getattr(c, "kind", "") == "item" and getattr(c, "id", None)})
+    roads = [road for road in roads if road]
+    open_roads = [road for road in roads
+                  if not any(_is_gone(graph, index, i) for i in road)]
+    found: set[int] = set()
+    for road in (open_roads or roads):
+        found |= road
     found.discard(int(item_id))
     return found
 
@@ -368,7 +384,7 @@ def tree_of(graph: Graph, item_id: int, index: "Index | None" = None,
         if current in seen or depth > MAX_DEPTH:
             continue
         seen.add(current)
-        for nxt in inputs_of(graph, current):
+        for nxt in inputs_of(graph, current, index):
             if nxt not in seen:
                 stack.append((nxt, depth + 1))
     seen.discard(int(item_id))

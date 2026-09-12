@@ -646,6 +646,10 @@ class PlanBuilder:
         self.demand: dict[tuple[int | None, str], tuple[int, int, int | None]] = {}
         #: Which node of the tree a thing's single line is built from.
         self.speaks_for: dict[tuple[int | None, str], Step] = {}
+        #: Parent -> what it wants of each thing beneath it, so a shared cost is
+        #: split between the parents that share it instead of given whole to
+        #: each of them.
+        self.wants: dict[tuple[int | None, str], dict[tuple[int | None, str], int]] = {}
         #: Currency name -> its id, built on first use.
         self._currency_ids: dict[str, int] = {}
         #: Achievement name -> its record, for checking what an offer asks for.
@@ -1051,7 +1055,12 @@ class PlanBuilder:
             heading.how = heading.how.split("; next: ")[0]
             # The collection is finished when its parts are, so it waits on them
             # rather than standing beside them as one more thing to do.
-            heading.needs = sorted({part.step for part in roots if part.state != DONE}
+            # Everything the expansion put under this heading, not only the
+            # parts whose own line could be picked out of it: a part costed
+            # through a tree of its own brings that tree with it, and the
+            # heading's figure is the sum of all of it.  Sharing is pro rata, so
+            # naming them all counts nothing twice.
+            heading.needs = sorted({part.step for part in parts if part.state != DONE}
                                    | set(heading.needs))
             plan.lines.extend(parts)
             added.extend(parts)
@@ -1491,6 +1500,7 @@ class PlanBuilder:
         wanted: dict[tuple[int | None, str], tuple[int, int, int | None]] = {}
 
         def count(nodes: Iterable[Step], within: tuple[int | None, str] | None = None) -> None:
+            """Walk the tree, adding up what each thing is wanted for."""
             for node in nodes:
                 if node.kind == "recovered":
                     continue
@@ -1502,6 +1512,12 @@ class PlanBuilder:
                     # the two hundred, not twenty-eight more wanted.
                     continue
                 if _act_on(node):
+                    if within is not None:
+                        # Which parent wanted how much of it, so a cost shared by
+                        # several is split between them rather than given whole
+                        # to each.
+                        shares = self.wants.setdefault(within, {})
+                        shares[key] = shares.get(key, 0) + max(0, int(node.quantity or 0))
                     quantity, have, total = wanted.get(key, (0, 0, 0))
                     quantity += max(0, int(node.quantity or 0))
                     have += max(0, int(node.have or 0))
@@ -1520,7 +1536,6 @@ class PlanBuilder:
                 if node.children and node.kind in DESCEND_INTO:
                     count(node.children, key)
 
-        self.speaks_for = {}
         count(steps)
         return wanted
 
@@ -1533,7 +1548,18 @@ class PlanBuilder:
         needs is the sum over every parent that wants it.
         """
         if depth == 0:
-            self.demand = self._demand(steps)
+            # Merged, never replaced: a collection's parts are costed in trees of
+            # their own, and each of those walks would otherwise hand the plan a
+            # fresh set of totals belonging to that part alone.
+            for key, (quantity, have, total) in self._demand(steps).items():
+                before = self.demand.get(key)
+                if before is None:
+                    self.demand[key] = (quantity, have, total)
+                    continue
+                was_quantity, was_have, was_total = before
+                self.demand[key] = (
+                    was_quantity + quantity, was_have + have,
+                    None if (was_total is None or total is None) else was_total + total)
         for step in steps:
             if len(plan.lines) >= self.max_lines:
                 plan.notes.append(
@@ -1552,9 +1578,12 @@ class PlanBuilder:
             speaker = self.speaks_for.get(key, step)
             line = self._line(speaker, plan)
             if line.source != "open-road":
-                line.needs = sorted({c.name for c in speaker.children
-                                     if c.kind != "recovered" and _act_on(c)
-                                     and (c.item_id, c.name) != key})
+                # Added to, never replaced: the line may already know it waits on
+                # a collection the vendor asks for, and that is as real a need as
+                # anything in the cost tree.
+                line.needs = sorted(set(line.needs) | {
+                    c.name for c in speaker.children
+                    if c.kind != "recovered" and _act_on(c) and (c.item_id, c.name) != key})
             plan.lines.append(line)
 
     def _pass_on_waiting(self, plan: Plan) -> None:
@@ -2087,6 +2116,20 @@ class PlanBuilder:
         settled: dict[str, int | None] = {}
         walking: set[str] = set()
 
+        def share_of(parent: Line, child: Line) -> float:
+            """How much of the child's cost this parent's own need accounts for.
+
+            Five parents want a Memory of Battle between them; each is charged
+            for the part it asked for, so the five of them come to what the one
+            line costs and not to five times it.
+            """
+            asked = self.wants.get((parent.item_id, parent.step), {}).get(
+                (child.item_id, child.step), 0)
+            altogether = self.demand.get((child.item_id, child.step), (0, 0, None))[0]
+            if not asked or not altogether:
+                return 1.0
+            return min(1.0, asked / altogether)
+
         def figure(line: Line) -> int | None:
             if line.step in settled:
                 return settled[line.step]
@@ -2098,9 +2141,9 @@ class PlanBuilder:
                 settled[line.step] = line.get_copper
                 walking.discard(line.step)
                 return line.get_copper
-            parts = [figure(child) for child in below]
-            priced = [amount for amount in parts if amount is not None]
-            total = sum(priced) if priced else None
+            parts = [(figure(child), share_of(line, child)) for child in below]
+            priced = [amount * share for amount, share in parts if amount is not None]
+            total = round(sum(priced)) if priced else None
             if line.state != DONE:
                 line.get_copper = total
                 line.get = (format_gold(total) if total
@@ -2139,6 +2182,14 @@ class PlanBuilder:
         summary.left_to_spend_unknown = sum(
             1 for l in spends if l.get_copper is None and l.get != "nothing")
         summary.left_to_spend = sum(priced) if priced else (None if summary.left_to_spend_unknown else 0)
+        # The goal's own line is what the project costs, which is what was just
+        # added up: splitting a shared cost among its parents rounds at every
+        # level, and the one number he compares against the Making figure must
+        # not be a few coppers off it.
+        goal = next((l for l in plan.lines if l.step == self.goal_name and l.state != DONE), None)
+        if goal is not None and summary.left_to_spend is not None and goal.needs:
+            goal.get_copper = summary.left_to_spend
+            goal.get = format_gold(summary.left_to_spend) if summary.left_to_spend else "uses what you hold"
 
         chains = [l for l in plan.lines if l.chain_days > 0 and l.state != DONE]
         if chains:
