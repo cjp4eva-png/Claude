@@ -488,9 +488,12 @@ def walk_goal(goal: Goal, *, graph: Graph, data: RequirementData,
                                    achievement_id=goal.achievement_id, source="the goal itself"))
         for bit in bits:
             if isinstance(bit, Mapping):
+                # The achievement's requirement is what it asks of him and can
+                # stand in for a part that has no instruction of its own.  Its
+                # *description* is flavour, identical for every part, and saying
+                # it once per part says nothing six times.
                 walk.steps.append(_bit_step(graph, bit, f"a part of {goal.name}", index,
-                                            fallback_text=str(record.get("requirement")
-                                                              or record.get("description") or "")))
+                                            fallback_text=str(record.get("requirement") or "")))
         for prereq in record.get("prerequisites") or ():
             other = achievements.get(int(prereq))
             walk.steps.append(Step(

@@ -64,6 +64,12 @@ MAX_CHARS = 3000
 RECORD_VERSION = "2"
 
 _TAGS = re.compile(r"<[^>]+>")
+#: A script or style element's *body* is not words.  Stripping the tags and
+#: keeping what is between them put four hundred characters of the game-link
+#: widget's JavaScript into the middle of every waypoint the wiki mentions.
+_SCRIPTS = re.compile(r"<(script|style)\b[^>]*>.*?</\1\s*>", re.I | re.S)
+#: The page's own table of contents, which is navigation and not content.
+_TOC = re.compile(r"<div[^>]+(id|class)=\"[^\"]*toc[^\"]*\"[^>]*>.*?</div>", re.I | re.S)
 _SPACE = re.compile(r"[ \t\r\f\v]+")
 _EDIT = re.compile(r"\[\s*edit\s*\]", re.I)
 _REFS = re.compile(r"\[\d+\]")
@@ -79,7 +85,8 @@ def flatten_html(raw: str) -> str:
     List items become "; " separated clauses, because that is how a person reads
     "either this, or this, or this" off a page.
     """
-    text = raw
+    text = _SCRIPTS.sub(" ", raw)
+    text = _TOC.sub(" ", text)
     text = re.sub(r"</li>\s*", "; ", text)
     text = re.sub(r"</(p|tr|h2|h3|dd|dt)>\s*", ". ", text)
     text = _TAGS.sub(" ", text)
@@ -327,9 +334,30 @@ class WikiAcquisitionSource(ReferenceSource):
 _ACTIVITY_FIRST: tuple[str, ...] = ("Rewarded by", "Rewarded from", "Earned by", "Obtained from")
 
 #: Column headings from the recipe and vendor tables the section renders.  They
-#: are headings, not sentences, and flattened they read as stutter.
+#: are headings, not sentences, and flattened they read as stutter - but only
+#: where a heading actually sits: at the start, or after a full stop or a
+#: semicolon, and followed by another heading.  Deleting them wherever they
+#: appear turned "The main source of Pristine Fractal Relics" into "The main of
+#: Pristine Fractal Relics".
+_HEADING = r"Source|Output qty|Ingredients|Type|Rarity|Req\. level|Discipline|Rating"
 _TABLE_LABELS = re.compile(
-    r"\b(Source|Output qty|Ingredients|Type|Rarity|Req\. level|Discipline|Rating)\.?\s+", re.I)
+    rf"(?:(?<=^)|(?<=\. )|(?<=; ))(?:(?:{_HEADING})\.?\s+){{2,}}", re.I)
+
+#: The page's table of contents, as it comes out flattened.  189 of the 3,020
+#: sentences on disk begin with one, and the rotation that puts the activity
+#: first cuts inside it in seventeen of them.
+_TOC_TEXT = re.compile(
+    r"^\s*Contents\.?\s*(?:\d+(?:\.\d+)*\s+[^.;]{1,60}[.;]?\s*){2,}", re.I)
+
+#: What the wiki's editors say to each other, which is not an answer to
+#: "where does this come from".
+_EDITOR_NOTES = re.compile(
+    r"\[\s*(verification requested|citation needed|clarification needed|dead link|sic)\s*\]",
+    re.I)
+
+#: The body of the game-link widget's script, for everything stored before it
+#: was dropped at fetch time.
+_SCRIPT_TEXT = re.compile(r"!function\(\).*?(?=\s(?:in|and|at|to|near|,)\s|$)", re.S)
 
 
 def tidy(text: str) -> str:
@@ -341,7 +369,13 @@ def tidy(text: str) -> str:
     ("Source", "Output qty", "Ingredients") are headings, not words anyone says,
     and the same recipe listed once per variant is one recipe to a reader.
     """
-    said = _TABLE_LABELS.sub('', text or '')
+    said = _TOC_TEXT.sub('', text or '')
+    said = _SCRIPT_TEXT.sub('', said)
+    said = _EDITOR_NOTES.sub(' ', said)
+    said = _TABLE_LABELS.sub('', said)
+    # "Rewarded by." on its own is a heading, and a heading introduces something.
+    said = re.sub(r'\b(Rewarded by|Contained in|Gathered from|Dropped by)[\s.:]*[.:]\s*',
+                  r'\1: ', said)
     # What he does comes before what it drops out of.  An Elegy Mosaic's section
     # opens with ten chests he has never seen and says "Legendary bounty targets
     # award 4-6" eleven hundred characters later; only the second of those is
@@ -349,7 +383,7 @@ def tidy(text: str) -> str:
     for heading in _ACTIVITY_FIRST:
         at = said.find(heading)
         if at > 0:
-            said = said[at:] + " " + said[:at]
+            said = said[at:].rstrip(' .;') + '. ' + said[:at].strip(' .;')
             break
     said = re.sub(r'\s*\.\s*\.', '.', said)
     said = re.sub(r'\s{2,}', ' ', said)
@@ -358,7 +392,21 @@ def tidy(text: str) -> str:
         part = part.strip()
         if part and part not in seen:
             seen.append(part)
-    return '. '.join(seen).strip(' .;')
+    return '. '.join(seen).strip(' .;:,')
+
+
+def shorten(said: str, limit: int) -> str:
+    """As much of it as fits, cut at a sentence end and never mid-word."""
+    said = (said or "").strip()
+    if len(said) <= limit:
+        return said
+    window = said[:limit]
+    for end in (". ", "; "):
+        at = window.rfind(end)
+        if at > limit // 3:
+            return window[:at].rstrip(" .;,") + "."
+    at = window.rfind(" ")
+    return (window[:at] if at > 0 else window).rstrip(" .;,") + "..."
 
 
 def load_acquisition_text(reference_dir: str | Path) -> dict[str, str]:
@@ -374,6 +422,7 @@ def load_acquisition_text(reference_dir: str | Path) -> dict[str, str]:
     return found
 
 
-__all__ = ["WikiAcquisitionSource", "flatten_html", "tidy", "load_acquisition_text", "FILENAME",
+__all__ = ["WikiAcquisitionSource", "flatten_html", "tidy", "shorten",
+           "load_acquisition_text", "FILENAME", "RECORD_VERSION", "PROGRESS_FILENAME",
            "UNRESOLVED_FILENAME",
            "WANTED_SECTIONS", "MAX_CHARS"]

@@ -37,6 +37,7 @@ from typing import Any, Iterable, Mapping, Sequence
 
 from ..graph.model import Item, Step, format_gold
 from ..graph.valuation import CostResult, Graph
+from ..sources.wiki_acquisition import shorten as _shorten
 from .earned import Earned, EarnedTable
 from .model import Project
 
@@ -127,6 +128,9 @@ GUIDE_PATH: Mapping[str, str] = {
     "huntsman": "huntsman", "jeweler": "jeweler", "leatherworker": "leatherworker",
     "scribe": "scribe", "tailor": "tailor", "weaponsmith": "weaponsmith",
 }
+
+#: How much of the wiki's own words a line shows.  Cut at a sentence end.
+PROSE_ON_A_LINE = 240
 
 SEEN_BY_THE_API = "seen by the API"
 NOT_MEASURED = "pace not measured yet"
@@ -376,6 +380,18 @@ def _uses_what_he_holds(step: Step) -> bool:
     return any(child.kind == "owned" for child in step.children)
 
 
+#: A shortfall of something he can go and get is not a closed road.  BLOCKED is
+#: for a road shut today - a festival that is off, a discontinued thing, a
+#: mastery or story or collection gate he has not met, a vendor he cannot reach.
+#: Being short of a currency he earns by playing is waiting, not blocking.
+_A_SHORTFALL = re.compile(r"\bshort of\b|\bcannot be bought with gold\b", re.I)
+
+
+def _is_a_shortfall(reason: str) -> bool:
+    """Whether this reason is "he has not got enough yet" rather than "it is shut"."""
+    return bool(_A_SHORTFALL.search(reason or ""))
+
+
 def _first_cause(blocked: str) -> str:
     """The end of a chain of blocked reasons, which is the one he can act on.
 
@@ -445,6 +461,38 @@ def _crafter_words(crafter: str) -> str:
         discipline = what.split(",", 1)[0].strip()
         return f"{who}, {discipline}, swap it in at a crafting station"
     return f"{who}, {what}, any crafting station"
+
+
+#: Things the engine says to whoever is building it, which no plan line says to
+#: him.  A command to run, a setting to set, a word for a technique, a list of
+#: types: all true, none of it an answer to "what do I do this evening".
+_ENGINE_NOTES: tuple[re.Pattern[str], ...] = (
+    re.compile(r"\s*-?\s*run '?python -m [^'\";)]*'?(?:\s*\(or set [^)]*\))?", re.I),
+    re.compile(r"\s*\(or set [^)]*\)", re.I),
+    re.compile(r"[^;.]*\bnot extrapolated\b[^;.]*", re.I),
+    re.compile(r"[^;.]*\bonly [\d,]+ can be spent today through priced routes\b[^;.]*", re.I),
+    re.compile(r"\s*;?\s*not priced: [^;]*", re.I),
+    re.compile(r"\bgraph\.[a-z_]+\b", re.I),
+    re.compile(r"\s*;?\s*no gold value on record(?: for [^;.]*)?", re.I),
+)
+
+
+#: What the engine says when a currency has no price because it has no price:
+#: it is not sold, it is earned.
+_NOT_FOR_GOLD = re.compile(r"cannot be bought with gold|no gold value on record", re.I)
+
+#: The engine's own count of a parent's share, which the plan's own columns
+#: already say - and say differently, because the columns add up every parent.
+_ITS_OWN_COUNT = re.compile(r"needs [\d,]+ [^;]+?; you have [\d,]+;?\s*", re.I)
+
+
+def _no_engine_talk(said: str) -> str:
+    """The same sentence with the notes-to-self taken out of it."""
+    for pattern in _ENGINE_NOTES:
+        said = pattern.sub("", said)
+    said = re.sub(r"\s*;\s*(?=;|$)", "", said)
+    said = re.sub(r"\s{2,}", " ", said)
+    return said.strip(" ;,.-") or said.strip()
 
 
 def _where_and_who(step: Step) -> tuple[str, list[str]]:
@@ -577,6 +625,10 @@ class PlanBuilder:
         self.index = index
         #: Set while a plan is being built; nothing outside one uses it.
         self.goal_name = ""
+        #: How many of each thing the whole plan wants, added over its parents.
+        self.demand: dict[tuple[int | None, str], int] = {}
+        #: Currency name -> its id, built on first use.
+        self._currency_ids: dict[str, int] = {}
         #: The wiki's Acquisition section in words, for the things no structured
         #: road explains.  Empty until that dataset is loaded.
         self.acquisition_text = dict(acquisition_text or {})
@@ -671,6 +723,7 @@ class PlanBuilder:
         self._order(plan)
         self._regroup(plan)
         self._chips(plan)
+        self._plain_words(plan)
         self._summarise(plan, result)
         # Last, so "making it" quotes the same gold and the same days the boxes
         # do rather than working them out a second way.
@@ -1080,10 +1133,22 @@ class PlanBuilder:
             if line.unblock:
                 line.unblock = line.how
 
-        hint = getattr(step, "note", "") or (
-            self.index.collection_hint(step.what) if self.index is not None else None)
+        # In this order, and the order is the point: the wiki's hint for this
+        # part, then the wiki's own words about this part, then what the
+        # achievement asks of him.  The first two are about the part; the last
+        # is about the collection, and is the same for every part it has.
+        hint = self.index.collection_hint(step.what) if self.index is not None else None
         if hint:
             said(hint)
+            return
+        prose = self.acquisition_text.get(step.what)
+        if prose and a_part:
+            said(_join(_shorten(prose, PROSE_ON_A_LINE), CHECK_IN_GAME))
+            line.unconfirmed = True
+            return
+        note = getattr(step, "note", "")
+        if note:
+            said(note)
             return
         road = self._open_road(step.what)
         if road is not None:
@@ -1102,7 +1167,7 @@ class PlanBuilder:
         if prose:
             # Prose is not a measurement, so it says so on the line rather than
             # being presented as a road with a price and a place.
-            said(_join(f"the wiki says: {prose}", CHECK_IN_GAME))
+            said(_join(f"the wiki says: {_shorten(prose, PROSE_ON_A_LINE)}", CHECK_IN_GAME))
             line.unconfirmed = True
             return
         if a_part:
@@ -1280,7 +1345,7 @@ class PlanBuilder:
             said += f"; or {others} other way" + ("" if others == 1 else "s")
         where = self.acquisition_text.get(name, "")
         if where:
-            said += f"; the wiki says: {where[:180]}"
+            said += f"; the wiki says: {_shorten(where, PROSE_ON_A_LINE)}"
         return best[1], said
 
     def _closed_road(self, name: str) -> str:
@@ -1379,13 +1444,41 @@ class PlanBuilder:
 
     # -- the tree ------------------------------------------------------------
 
+    def _demand(self, steps: Iterable[Step]) -> dict[tuple[int | None, str], int]:
+        """How many of each thing the whole plan wants, added up over its parents.
+
+        The cost model asks its question per parent: the Spirit of the Springer
+        needs seventy-five Elegy Mosaics, and so do the Jackal, the Skimmer and
+        the Raptor, and two hundred and fifty Funerary Incense need seven
+        hundred and fifty more.  One line per thing is right - he goes and earns
+        them once - but the number on that line is all of them, not the first
+        parent's share.
+        """
+        wanted: dict[tuple[int | None, str], int] = {}
+
+        def count(nodes: Iterable[Step]) -> None:
+            for node in nodes:
+                if node.kind == "recovered":
+                    continue
+                if _act_on(node):
+                    key = (node.item_id, node.name)
+                    wanted[key] = wanted.get(key, 0) + max(0, int(node.quantity or 0))
+                if node.children and node.kind in DESCEND_INTO:
+                    count(node.children)
+
+        count(steps)
+        return wanted
+
     def _walk(self, steps: Iterable[Step], plan: Plan, seen: set[tuple[int | None, str]],
               *, depth: int) -> None:
         """Every node he must act on, once each, deepest need first.
 
         A thing that appears under two different parents is one line, not two:
-        the plan is a list of things to do, and doing it once is enough.
+        the plan is a list of things to do, and doing it once is enough.  What it
+        needs is the sum over every parent that wants it.
         """
+        if depth == 0:
+            self.demand = self._demand(steps)
         for step in steps:
             if len(plan.lines) >= self.max_lines:
                 plan.notes.append(
@@ -1463,6 +1556,19 @@ class PlanBuilder:
             seen.add(nxt.step)
             current = nxt
 
+    def _in_the_wallet(self, name: str) -> int | None:
+        """How much of a currency he holds, by its name, or None if not a currency."""
+        account = self.graph.account
+        if account is None or not getattr(account, "wallet", None):
+            return None
+        if not self._currency_ids:
+            self._currency_ids = {str(said): int(cid)
+                                  for cid, said in (self.graph.reference.currencies or {}).items()}
+        currency_id = self._currency_ids.get(name)
+        if currency_id is None:
+            return None
+        return int(account.wallet.get(currency_id, 0))
+
     def _held(self, item_id: int | None, from_the_engine: int) -> int:
         """How many he has, counting the armory and what is worn.
 
@@ -1477,12 +1583,21 @@ class PlanBuilder:
         return from_the_engine + (armory if armory else len(account.equipped_by(item_id)))
 
     def _line(self, step: Step, plan: Plan) -> Line:
+        # What the whole plan wants, not what the parent this step hangs off
+        # happens to want.  Everything below reads `need` rather than
+        # `step.quantity`, so the shortfall, the words and the summary all agree.
+        need = self.demand.get((step.item_id, step.name), step.quantity)
         held = self._held(step.item_id, step.have)
+        if step.kind == "currency":
+            # The wallet is his, whatever share of it this parent was handed.
+            in_hand = self._in_the_wallet(step.name)
+            if in_hand is not None:
+                held = in_hand
         reserved = self.reserved.get(step.item_id or -1, 0)
         available = max(0, held - reserved)
         pinned = self.pinned.get(step.name, 0)
         line = Line(state=READY, kind=KIND_OF.get(step.kind, EARN), step=step.name,
-                    need=step.quantity, have=held, item_id=step.item_id,
+                    need=need, have=held, item_id=step.item_id,
                     get=_currency_cost(step), get_copper=step.total,
                     pinned=pinned,
                     other_ways=step.item_id is not None, source=step.kind)
@@ -1490,7 +1605,7 @@ class PlanBuilder:
         if step.kind == "owned":
             line.how = _join("you already hold them, reserved to this project", line.how)
 
-        if reserved and available < step.quantity:
+        if reserved and available < need:
             # Name the project that has them and let him take them back in one
             # click: "reserved to a project above this one" tells him nothing he
             # can act on.
@@ -1513,7 +1628,7 @@ class PlanBuilder:
 
         # -- what state it is in ---------------------------------------------
         said = self.said_done.get(step.name)
-        if held >= step.quantity:
+        if held >= need:
             line.state, line.marked = DONE, "done"
             line.get, line.get_copper, line.time = "nothing", 0, "done"
             return line
@@ -1552,6 +1667,25 @@ class PlanBuilder:
                     line.state = WAITING
                 line.marked = SEEN_BY_THE_API
                 return line
+            below = [c for c in step.children or ()
+                     if c.kind != "recovered" and _act_on(c) and c.blocked]
+            if below:
+                # The cause is beneath this line, and the line beneath it says
+                # so in its own words.  Carrying the whole trail up - "Gift of
+                # Compassion: Gift of Desert Mastery: Gift of the Rider: Spirit
+                # of the Raptor: Elegy Mosaic: short of..." - says five things
+                # where one will do, and _pass_on_waiting writes that one.
+                self._time(line, step)
+                return line
+            if _is_a_shortfall(step.blocked):
+                # Not shut: he has not got enough of it yet, and he can go and
+                # get more.  The line waits; the earn line below it is where the
+                # work actually is.
+                line.state = WAITING
+                line.how = _join(line.how, _first_cause(step.blocked))
+                self._time(line, step)
+                line.marked = line.marked or SEEN_BY_THE_API
+                return line
             line.state, line.unblock = BLOCKED, step.blocked
             # Not for the goal: the plan is making it, so a vendor who stopped
             # selling it years ago is beside the point.
@@ -1578,7 +1712,7 @@ class PlanBuilder:
             # part.  Prose is not a measurement, so it is marked check in game.
             said = self.acquisition_text.get(step.name)
             if said:
-                line.unblock = f"the wiki says: {said}"
+                line.unblock = f"the wiki says: {_shorten(said, PROSE_ON_A_LINE)}"
                 line.how = _join(line.unblock, CHECK_IN_GAME)
                 line.unconfirmed = True
 
@@ -1591,6 +1725,25 @@ class PlanBuilder:
         picked = self.chosen.get(step.name)
         if picked:
             self._from_chosen(line, picked)
+
+        # -- earned, not bought ------------------------------------------------
+        if (step.kind == "currency" and step.name not in ("Coin", "Gem")
+                and (need - held) > 0):
+            # There is no price because there is no seller.  It is earned, and
+            # the line should say what earns it rather than that nobody knows
+            # what it costs.
+            line.kind = EARN
+            line.get, line.get_copper = "not priced", None
+            line.how = _ITS_OWN_COUNT.sub("", line.how).strip(" ;,")
+            road = self._open_road(step.name)
+            prose = self.acquisition_text.get(step.name)
+            if road is not None:
+                line.how = _join(road[1], line.how)
+            elif prose:
+                line.how = _join(f"the wiki says: {_shorten(prose, PROSE_ON_A_LINE)}", line.how)
+                line.unconfirmed = True
+            if not line.how:
+                line.how = CHECK_IN_GAME
 
         # -- how long ---------------------------------------------------------
         self._time(line, step)
@@ -1613,7 +1766,7 @@ class PlanBuilder:
         # line rather than a bare "check in game".
         said = self.acquisition_text.get(row.item) or self.acquisition_text.get(line.step)
         if not row.activity and said:
-            line.how = f"the wiki says: {said}"
+            line.how = f"the wiki says: {_shorten(said, PROSE_ON_A_LINE)}"
         else:
             line.how = row.describe()
         if line.source == "unknown":
@@ -1743,6 +1896,36 @@ class PlanBuilder:
         for left in parts.values():           # a heading that somehow went missing
             ordered.extend(left)
         plan.lines = ordered
+
+    def _plain_words(self, plan: Plan) -> None:
+        """Nothing on any line is addressed to whoever wrote the engine.
+
+        And nothing on a line disagrees with the line's own columns: the engine
+        counts one parent's share, the columns add up every parent that wants
+        it, and "needs 750, you have 364" beside "need 1,500, have 14" is two
+        answers to one question.
+        """
+        for line in plan.lines:
+            if line.how:
+                line.how = _ITS_OWN_COUNT.sub("", line.how).strip(" ;,")
+            for field_name in ("how", "unblock", "get", "time"):
+                said = getattr(line, field_name) or ""
+                if said:
+                    setattr(line, field_name, _no_engine_talk(said))
+            if not (line.how or "").strip() and line.state != DONE:
+                # Taking the engine's notes off a line must never leave it with
+                # nothing at all to say.
+                line.how = self._last_resort(line)
+
+    def _last_resort(self, line: Line) -> str:
+        """Something true, when everything else has been taken off a line."""
+        road = self._open_road(line.step)
+        if road is not None:
+            return road[1]
+        prose = self.acquisition_text.get(line.step)
+        if prose:
+            return _join(f"the wiki says: {_shorten(prose, PROSE_ON_A_LINE)}", CHECK_IN_GAME)
+        return _join("nothing on record says where this comes from", CHECK_IN_GAME)
 
     def _chips(self, plan: Plan) -> None:
         """Every chat code on every line becomes a chip, not text in a sentence.
