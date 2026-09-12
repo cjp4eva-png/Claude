@@ -430,11 +430,20 @@ OPTIONS: tuple[Option, ...] = (
            "How often to snapshot the full order book for the fast lane: the watchlist "
            "plus everything the account currently holds. These go first whenever the "
            "rate-limit budget is contested."),
-    Option("market.holdings_interval_minutes", NUMBER, 30,
-           "How often to read what the account holds (material storage, bank, shared "
-           "slots, every character's bags). The result is snapshotted and folded into "
-           "the fast lane. Needs a key with the account, inventories and characters "
+    Option("market.holdings_interval_minutes", NUMBER, 10,
+           "How often to read what the account holds - material storage, the bank, the "
+           "shared slots, every character's bags - and the wallet, in minutes. These move "
+           "with every hour he plays, and a plan built on a half-hour-old bank offers to "
+           "buy things he is already carrying. The game's API updates bags and the bank "
+           "about every five minutes, so reading more often than that spends requests for "
+           "identical data. Needs a key with the account, inventories, characters and wallet "
            "permissions; without one, the watchlist is the manual list only."),
+    Option("market.account_interval_minutes", NUMBER, 30,
+           "How often to read what the account has unlocked, trained and finished - story "
+           "progress, hero points, masteries, achievements and collections, known recipes, "
+           "the Legendary Armory - in minutes. These move a few times a week, and story and "
+           "hero points cost two requests per character, so they are read on their own "
+           "slower cycle rather than with the holdings."),
     Option("market.transactions_interval_minutes", NUMBER, 6,
            "How often to read your own trading-post activity: completed buys and sells "
            "(the API only keeps 90 days of these, so they are recorded from day one), open "
@@ -746,7 +755,8 @@ class MarketSettings:
     prices_interval_minutes: float = 5.0
     listings_interval_minutes: float = 60.0
     watchlist_interval_minutes: float = 5.0
-    holdings_interval_minutes: float = 30.0
+    holdings_interval_minutes: float = 10.0
+    account_interval_minutes: float = 30.0
     transactions_interval_minutes: float = 6.0
     record_holdings: bool = True
     record_transactions: bool = True
@@ -938,6 +948,7 @@ def settings_from_values(
             listings_interval_minutes=float(values["market.listings_interval_minutes"]),
             watchlist_interval_minutes=float(values["market.watchlist_interval_minutes"]),
             holdings_interval_minutes=float(values["market.holdings_interval_minutes"]),
+            account_interval_minutes=float(values["market.account_interval_minutes"]),
             record_holdings=bool(values["market.record_holdings"]),
             transactions_interval_minutes=float(values["market.transactions_interval_minutes"]),
             record_transactions=bool(values["market.record_transactions"]),

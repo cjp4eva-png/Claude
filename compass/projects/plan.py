@@ -42,6 +42,13 @@ from .earned import Earned, EarnedTable
 from .model import Project
 
 #: The states, in the order the plan is read.
+#: What each word means, decided by the owner on 2026-09-12:
+#:   BLOCKED - shut by something outside the plan: a festival that is off, a
+#:             gate he has not met, an item nobody can get.
+#:   READY   - he can do it today, with whatever clock it carries.  An earn step
+#:             he can start this afternoon is READY, not WAITING, however long
+#:             it runs.
+#:   WAITING - an input of this plan is not done yet.
 READY, WAITING, BLOCKED, DONE = "READY", "WAITING", "BLOCKED", "DONE"
 
 #: The kinds of doing.  A project is a statement of intent to *make* the thing,
@@ -93,10 +100,12 @@ WALK_KIND_OF: Mapping[str, str] = {
 SHOWN = 10
 
 #: What a line is worth in the order: lowest first.  The owner's order, decided
-#: 2026-09-11: what stops the plan comes first, then what is waiting on
-#: something, then what he can do today, then what is finished.  The start-now
-#: line sits above all of it as the single exception.
-STATE_ORDER: Mapping[str, int] = {BLOCKED: 1, WAITING: 2, READY: 3, DONE: 4}
+#: 2026-09-12.  Start-now sits above all of it as the single exception; BLOCKED
+#: is the bad news and is short; READY is what he can do today, and is what the
+#: ten visible lines should be; WAITING is everything whose inputs are not done,
+#: with the goal's own line last of them; DONE is the record of what is behind
+#: him.
+STATE_ORDER: Mapping[str, int] = {BLOCKED: 1, READY: 2, WAITING: 3, DONE: 4}
 
 
 @dataclass(frozen=True)
@@ -524,6 +533,26 @@ def _counts_from_the_columns(said: str, need: int, held: int) -> str:
         return f"buy {rounds:,}x (makes {rounds * each:,})"
 
     return _BATCHES.sub(rescale, said)
+
+
+#: "one of 3 events and bounties: rewarded by Skirmish reward; or 11 other ways"
+#: - a count of roads and the first of them.  Neither is the activity.
+_ROAD_COUNT = re.compile(r"^one of \d+ [^:]+:\s*", re.I)
+_OTHER_WAYS = re.compile(r";?\s*or \d+ other ways?\b", re.I)
+_ANOTHER_QUOTE = re.compile(r";?\s*the wiki says:.*$", re.I | re.S)
+
+
+def _the_activity(said: str) -> str:
+    """What he actually goes and does, out of the road-by-road wording.
+
+    "One of 3 events and bounties: rewarded by Skirmish reward; or 11 other
+    ways" becomes "the WvW skirmish reward track" - the thing itself.
+    """
+    said = _ANOTHER_QUOTE.sub("", said or "")
+    said = _OTHER_WAYS.sub("", said)
+    said = _ROAD_COUNT.sub("", said)
+    said = re.sub(r"^rewarded by\s+", "", said, flags=re.I)
+    return said.strip(" ;,.")
 
 
 def _no_engine_talk(said: str) -> str:
@@ -1092,6 +1121,21 @@ class PlanBuilder:
             # naming them all counts nothing twice.
             heading.needs = sorted({part.step for part in parts if part.state != DONE}
                                    | set(heading.needs))
+            # What the heading is waiting for, its parts are waiting for too: the
+            # game does not let him start them until the collection is his.
+            gate = [name for name in heading.needs
+                    if name in self.by_achievement_name and name != heading.step]
+            for part in parts:
+                if part.state == DONE:
+                    continue
+                if heading.state == BLOCKED and heading.unblock:
+                    # The collection itself is shut - the game has not unlocked
+                    # it - so its parts are shut with it, for the same reason.
+                    part.state = BLOCKED
+                    part.how = _join(part.how, heading.unblock)
+                elif gate:
+                    part.state = WAITING
+                    part.needs = sorted(set(part.needs) | set(gate))
             plan.lines.extend(parts)
             added.extend(parts)
         return added
@@ -1249,6 +1293,40 @@ class PlanBuilder:
             said(_join("nothing on record says where this comes from", CHECK_IN_GAME))
             line.unconfirmed = True
 
+    def _not_unlocked(self, record: Mapping[str, Any]) -> str:
+        """Why the game has not given him this collection yet, or "".
+
+        A collection flagged RequiresUnlock that his achievements do not mention
+        at all has not been unlocked: the API lists an achievement once it is
+        started, so silence about one that must be unlocked is the answer.  What
+        unlocks it is on the collection's own wiki page, under Notes.
+        """
+        if "RequiresUnlock" not in (record.get("flags") or ()):
+            return ""
+        account = self.graph.account
+        if account is None or not account.area_observed("achievements"):
+            return ""
+        if int(record.get("id") or 0) in (account.achievements or {}):
+            return ""
+        said = self.acquisition_text.get(str(record.get("name") or "")) or ""
+        said = re.sub(r"^Notes\.?\s*", "", said).strip(" .;")
+        return _shorten(said, PROSE_ON_A_LINE) if said else "nothing on record says what unlocks it"
+
+    def _waits_for_the_one_before(self, record: Mapping[str, Any]) -> str:
+        """The collection the game unlocks this one after, if there is one."""
+        for earlier in record.get("prerequisites") or ():
+            other = self.achievements.get(int(earlier))
+            name = str((other or {}).get("name") or "")
+            if not name:
+                continue
+            account = self.graph.account
+            progress = (account.achievement(int(earlier))
+                        if account is not None and account.area_observed("achievements") else None)
+            if progress is not None and getattr(progress, "done", False):
+                continue
+            return name
+        return ""
+
     def _collection_line(self, record: Mapping[str, Any], *, because: str) -> Line:
         """A collection the plan needs, with how far along it is."""
         name = str(record.get("name") or "a collection")
@@ -1277,6 +1355,21 @@ class PlanBuilder:
             return line
         line.marked = SEEN_BY_THE_API
         line.time = NOT_MEASURED
+        locked = self._not_unlocked(record)
+        if locked:
+            # The game has not given him this one yet, so "0 of 10 done" reads
+            # as though he had started it.
+            line.state = BLOCKED
+            line.unblock = f"not unlocked yet: {locked}"
+            line.how = _join(f"not unlocked yet: {locked}", CHECK_IN_GAME)
+            line.unconfirmed = True
+            return line
+        after = self._waits_for_the_one_before(record)
+        if after:
+            line.state = WAITING
+            line.needs = sorted(set(line.needs) | {after})
+            line.how = _join(line.how, f"needs {after} first; "
+                                       f"the game unlocks this collection after it")
         nxt = self._next_bit(record, progress)
         line.how = _join(line.how, f"{current:,} of {total:,} done" + (f"; next: {nxt}" if nxt else ""))
         return line
@@ -1630,13 +1723,16 @@ class PlanBuilder:
             below = [by_name[name] for name in line.needs if name in by_name]
             stopped = [b for b in below if b.state == BLOCKED]
             waiting = [b for b in below if b.state == WAITING or b.lead_days > 0]
-            if stopped:
-                line.state = BLOCKED
-                line.unblock = line.unblock or f"needs {_names(stopped)} first, and that is blocked"
-                line.how = _join(line.how, line.unblock)
-            elif waiting:
+            if stopped or waiting:
+                # An input of this plan is not done, which is what WAITING means.
+                # Why that input is not done is its own line's business: BLOCKED
+                # is for something shut from outside, and is never inherited.
                 line.state = WAITING
-                line.how = _join(line.how, f"needs {_names(waiting)} first")
+                below_it = stopped or waiting
+                said = (f"needs {_names(below_it)} first"
+                        + (", and that is blocked" if stopped else ""))
+                if "needs " not in (line.how or ""):
+                    line.how = _join(line.how, said)
 
     def _chain(self, plan: Plan) -> None:
         """How long each step takes counting everything that must happen first.
@@ -1789,7 +1885,6 @@ class PlanBuilder:
                 line.unconfirmed = True
             else:
                 line.how = CHECK_IN_GAME
-            line.state = WAITING
             self._time(line, step)
             line.marked = line.marked or SEEN_BY_THE_API
             return line
@@ -1836,7 +1931,8 @@ class PlanBuilder:
                 return line
             if _is_a_shortfall(step.blocked):
                 # Not shut: he has not got enough of it yet, and he can go and
-                # get more.  The line waits; the earn line below it is the work.
+                # get more.  This line waits on the earn line below it, which is
+                # itself ready - that is where the work is.
                 line.state = WAITING
                 line.how = _join(line.how, _first_cause(step.blocked))
                 self._time(line, step)
@@ -1914,11 +2010,6 @@ class PlanBuilder:
 
         # -- how long ---------------------------------------------------------
         self._time(line, step)
-        if line.state == READY and line.kind == EARN and line.time in (NOT_MEASURED,):
-            # Open-ended earning is not something he finishes this afternoon, so
-            # it waits.  Buying from a vendor is not open-ended, however exotic
-            # the currency: he walks there and buys, and that is ready.
-            line.state = WAITING
         # Who says it is done.  Only a thing the API can actually see gets the
         # API's name against it; an activity gets the owner's chip and stays
         # blank until he uses it.
@@ -2032,9 +2123,12 @@ class PlanBuilder:
             days = int(-(-(line.short * per_days) // max(1, amount)))
             line.lead_days = days
             line.time = f"{days:,} d"
-            # The wiki's own sentence, so he can see what the number was read
-            # from rather than taking it on trust.
-            line.how = _join(line.how, f"the wiki says: {_shorten(said, PROSE_ON_A_LINE)}")
+            # The activity, then the one sentence the cap was read from, and
+            # nothing else: the road count and the first road's own sentence say
+            # neither what to do nor how long, and the other roads are one click
+            # away under "other ways".
+            line.how = _join(_the_activity(line.how), f"the wiki says: {_shorten(said, PROSE_ON_A_LINE)}")
+            line.other_ways = True
             return
         rate = self.pace.get(step.name)
         if rate:
@@ -2051,12 +2145,21 @@ class PlanBuilder:
     # -- order and summary ---------------------------------------------------
 
     def _order(self, plan: Plan) -> None:
-        """Longest chain first, then ready, then waiting, then blocked.
+        """The order he reads it in, decided by the owner on 2026-09-12.
 
-        The longest chain is the one thing that cannot be hurried, so the plan
-        starts there.  But "start now" points at the first step of that chain he
-        can actually do today, not at the long step waiting at the end of it: a
-        sixteen-day farm behind a story chapter starts the day after the chapter.
+        Start-now first, then BLOCKED, then READY longest-chain-first, then
+        WAITING deepest-first with the goal's own line last, then DONE.
+
+        The reasoning: the ten lines the screen opens with should be the ten
+        things to do next.  Ordering by state alone put the goal and its big
+        forges at the top, because they are waiting on everything else and
+        "waiting" sorted high - and they are the last things he will ever do.
+        Within READY the longest chain leads, so the deepest step of the thing
+        that takes longest is the one he starts on.
+
+        "Start now" still points at the first step of the longest chain he can
+        actually do today, not at the long step at the end of it: a sixteen-day
+        farm behind a story chapter starts the day after the chapter.
         """
         longest = max((l for l in plan.lines if l.chain_days > 0 and l.state != DONE),
                       key=lambda l: l.chain_days, default=None)
@@ -2072,9 +2175,19 @@ class PlanBuilder:
                         f"the {longest.chain_days:,}-day chain to {longest.step} starts here; "
                         f"{longest.step} can begin the day after this is done")
                     leader.how = _join(leader.how, leader.start_now_because)
-        plan.lines.sort(key=lambda l: (0 if l is leader else 1,
-                                       STATE_ORDER.get(l.state, 9),
-                                       -l.chain_days, -l.lead_days, -l.play_seconds, l.step))
+        goal = self.goal_name
+
+        def where(line: Line) -> tuple:
+            if line is leader:
+                return (0,)
+            rank = STATE_ORDER.get(line.state, 9)
+            # The goal's own line is the last thing he does, so it is the last
+            # line before the finished ones whatever its chain says.
+            last_of_its_kind = 1 if line.step == goal and line.state != DONE else 0
+            return (1, rank, last_of_its_kind,
+                    -line.chain_days, -line.lead_days, -line.play_seconds, line.step)
+
+        plan.lines.sort(key=where)
 
     def _regroup(self, plan: Plan) -> None:
         """Parts follow their collection, wherever the order puts the collection.

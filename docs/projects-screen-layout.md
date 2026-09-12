@@ -82,6 +82,62 @@ Written down so that a later change can be seen as a change, as above.
   purchase either.  Gold and wallet currencies he has plenty of still stay off
   the plan, as before.
 
+* **2026-09-12 - the order of the plan, decided by the owner.**  The goal and its
+  big forges sat at the top because they were "waiting", and they are the last
+  things he will ever do: the ten lines the panel opens with went to steps he
+  cannot touch.  The order is now:
+
+  1. the start-now line, as before, the single exception;
+  2. **BLOCKED** - shut by something outside the plan: a festival that is off, a
+     gate he has not met, an item nobody can get.  Short, and the bad news;
+  3. **READY** - he can do it today, with whatever clock it carries, **longest
+     chain first**, so the deepest step of the longest job leads and the ten
+     visible lines are the ten things to do next;
+  4. **WAITING** - an input of this plan is not done yet; deepest first, and the
+     goal's own line last of all;
+  5. **DONE**.
+
+  With it, the vocabulary, also his: an earn step he can start this afternoon -
+  tickets, Legendary Insights, fractal relics, Elegy Mosaics - is **READY with
+  its time on it**, not WAITING.  WAITING is only for something this plan has
+  not finished yet.
+
+  Collection groups stay together under their heading and sit where their most
+  actionable part would go.
+
+* **2026-09-12 - a collection waits for the one before it, and one that is not
+  unlocked says so.**  Both decided by the owner.  The API says Coalescence II
+  requires I and III requires II, and the plan was offering their parts as
+  things to do today.  A collection whose prerequisite collection is unfinished
+  **waits** on it, worded "needs Coalescence I first; the game unlocks this
+  collection after it", and its parts wait with it; the groups sit in unlock
+  order.
+
+  A collection the API flags `RequiresUnlock` that his achievements do not
+  mention at all has not been given to him yet, and "0 of 10 done" read as
+  though he had started it.  Its heading now reads **"not unlocked yet: <what
+  the wiki's own Notes sentence says>"**, marked *check in game*, in place of the
+  count - for Coalescence I, "loot a victory chest from any raid encounter".  It
+  is `BLOCKED`, because nothing inside the plan opens it, and so are its parts.
+
+* **2026-09-12 - a Refresh in the plan panel's title row.**  Asked for by the
+  owner: the plan is built on what the recorder last wrote, and he plays between
+  reads.  On the right of the title row, the age of the account read - "account
+  read 12 min ago" - the shared `Refresh` control beside it, and beside that what
+  the floor is: "the game's API updates bags and bank about every 5 minutes".
+  Pressing it reads the account on demand - every holdings area and the wallet -
+  rebuilds the plans and updates the age.  Board words, no pop-up: a bank that
+  refused says so on the same line.
+
+* **2026-09-12 - what a capped earn line says.**  The owner's words: the activity
+  in the game's own words, then the one sentence the cap was read from, and
+  nothing else.  "the WvW skirmish reward track; the wiki says: the maximum
+  number of WvW Skirmish Claim Tickets that can be obtained from pips in one
+  week is 365".  The count of roads and the first road's own sentence go - they
+  said neither what to do nor how long - and the other roads stay one click away
+  behind "other ways".  The same for Legendary Insights and Pristine Fractal
+  Relics.
+
 ## The hand-off to the Item screen
 
 `other ways` opens the Item screen on its **Get more** tab with a t2 banner:

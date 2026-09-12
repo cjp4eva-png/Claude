@@ -368,17 +368,45 @@ def _which_mist_band(ctx: Mapping[str, Any]) -> tuple[bool, str]:
 
 
 def _nothing_blocked_in_coalescence(ctx: Mapping[str, Any]) -> tuple[bool, str]:
-    """Short of something he can go and earn is waiting, not blocking."""
+    """Short of something he can go and earn is waiting, not blocking.
+
+    One thing in Coalescence really is shut: the game has not unlocked the first
+    collection, and nothing he does inside the plan opens it.  That one and its
+    parts are named; anything else blocked is the fault this asks about.
+    """
     if ctx.get("graph") is None:
         return False, "the item data is not loaded"
     plan = _a_plan(ctx, "Coalescence")
-    shut = [l for l in plan.lines if l.state == "BLOCKED"]
+    locked = {l.step for l in plan.lines
+              if l.state == "BLOCKED" and "not unlocked yet" in (l.unblock or l.how or "")}
+    shut = [l for l in plan.lines if l.state == "BLOCKED"
+            and l.step not in locked and l.group not in locked]
     if shut:
         return False, (f"{len(shut)} blocked: "
                        + "; ".join(f"{l.step} - {(l.unblock or l.how or '')[:60]}" for l in shut[:3]))
     waiting = next((l for l in plan.lines if l.state == "WAITING"), None)
-    return True, ("nothing is shut; the first thing waiting is "
-                  + (f"{waiting.step}" if waiting else "nothing at all"))
+    return True, ("nothing is shut but " + ", ".join(sorted(locked)) + " and its parts"
+                  if locked else "nothing is shut") + (
+                      f"; the first thing waiting is {waiting.step}" if waiting else "")
+
+
+def _coalescence_one_unlock(ctx: Mapping[str, Any]) -> tuple[bool, str]:
+    """The game has not given him the first collection, and the wiki says what does."""
+    if ctx.get("graph") is None or not ctx.get("achievements"):
+        return False, "the item or achievement data is not loaded"
+    plan = _a_plan(ctx, "Coalescence")
+    line = next((l for l in plan.lines if l.step == "Coalescence I: Unbridled"), None)
+    if line is None:
+        return False, "Coalescence's plan does not mention Coalescence I at all"
+    said = f"{line.unblock or ''} {line.how or ''}".lower()
+    if line.state != "BLOCKED" or "not unlocked yet" not in said:
+        return False, f"it reads {line.state.lower()}: {(line.how or '')[:90]}"
+    if "victory chest" not in said or "raid" not in said:
+        return False, f"it does not say what unlocks it: {(line.unblock or '')[:90]}"
+    ready = [l for l in plan.lines if l.group == line.step and l.state == "READY"]
+    if ready:
+        return False, f"{len(ready)} of its parts read ready while the game has not opened it"
+    return True, (line.unblock or "")[:130]
 
 
 def _coalescence_collections(ctx: Mapping[str, Any]) -> tuple[bool, str]:
@@ -440,6 +468,7 @@ ASKERS: dict[str, Callable[[Mapping[str, Any]], tuple[bool, str]]] = {
     "which-mist-band-conflux-uses": _which_mist_band,
     "nothing-in-coalescence-is-blocked": _nothing_blocked_in_coalescence,
     "coalescence-collections": _coalescence_collections,
+    "coalescence-i-needs-unlocking": _coalescence_one_unlock,
     "no-developer-text-on-any-line": _no_developer_text,
     "storm-wizard-acquisition-sentence": _storm_wizard_sentence,
     "held-inputs-stay-on-the-plan": _held_inputs,

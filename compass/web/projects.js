@@ -203,8 +203,51 @@
     if (column.numeric) cell.classList.add("n");
   }
 
+  // How old the account read is, and the control that reads it again.  The
+  // floor comes down with it: the game's API updates bags and the bank about
+  // every five minutes, so pressing it twice in a minute reads the same bags
+  // twice, and the board says so rather than a pop-up saying it afterwards.
+  function renderAccount(d) {
+    var a = d.account || {};
+    $("plan-account").textContent = "account read " + (a.age || "not recorded");
+    $("plan-account-note").textContent = a.note || "";
+  }
+
+  function refreshAccount() {
+    var button = $("plan-refresh"), was = button.textContent;
+    button.disabled = true;
+    button.textContent = "Reading";
+    $("plan-account").textContent = "reading the account now";
+    post("/api/account/refresh", {})
+      .then(function (r) {
+        if (!r || r.ok !== true) {
+          button.disabled = false;
+          button.textContent = was;
+          $("plan-account").textContent = "could not read the account";
+          $("plan-account-note").textContent = (r && r.problem) || "the local server did not answer";
+          return;
+        }
+        // Every area is recorded as read or not, so a bank that refused says so
+        // here rather than quietly showing an empty bank.
+        if (r.problems && r.problems.length) {
+          $("plan-account-note").textContent = r.problems.join("; ");
+        }
+        return reload().then(function () {
+          button.disabled = false;
+          button.textContent = was;
+        });
+      })
+      .catch(function (e) {
+        button.disabled = false;
+        button.textContent = was;
+        $("plan-account").textContent = "could not read the account";
+        $("plan-account-note").textContent = String(e);
+      });
+  }
+
   function renderPlan(d) {
     $("plan-title").textContent = "The plan for " + (d.header.name || "");
+    renderAccount(d);
     $("plan-sub").textContent = d.subtitle || "";
     $("plan-foot").textContent = d.footnote || "";
 
@@ -504,6 +547,8 @@
       window.requestAnimationFrame(function () { window.scrollTo(0, back); });
     }
   }
+
+  $("plan-refresh").addEventListener("click", refreshAccount);
 
   // The Projects tab in the app bar, and the /projects address.
   $("nav-projects").addEventListener("click", function () {

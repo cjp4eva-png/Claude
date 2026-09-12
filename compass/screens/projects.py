@@ -26,10 +26,16 @@ TABS = 10
 UNDER_PROGRESS = "work done, out of work to do"
 UNDER_SPEND = "cheapest routes, after what you hold"
 
-PLAN_SUBTITLE = ("every requirement resolved to a step you can do; longest lead time first, "
-                 "then blocked before waiting before ready")
+PLAN_SUBTITLE = ("every requirement resolved to a step you can do; what to start now first, "
+                 "then what is shut, then what you can do today with the longest job leading, "
+                 "then what is waiting on the rest")
 PLAN_FOOTNOTE = ("Blocked steps say what unblocks them.  Time gates count days across the whole "
                  "plan.")
+
+#: Beside the Refresh control in the plan panel's title row: how fresh the
+#: answer can be, whoever asks.  Pressing Refresh twice in a minute reads the
+#: same bags twice.
+ACCOUNT_FLOOR = "the game's API updates bags and bank about every 5 minutes"
 
 def footnote(plan: Plan) -> str:
     """The line under the plan, finished with what is true of this plan.

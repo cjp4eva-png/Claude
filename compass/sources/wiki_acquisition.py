@@ -49,6 +49,13 @@ UNRESOLVED_FILENAME = "unresolved.json"
 #: that has none of them contributes nothing rather than a guess.
 WANTED_SECTIONS: tuple[str, ...] = ("Acquisition", "Acquisitions", "Obtaining", "Source", "Sources")
 
+#: Read only when a page has none of the above.  An achievement or collection
+#: page has no Acquisition section at all, and what it needs before it counts is
+#: written in its Notes: "To unlock this collection, you need to loot a victory
+#: chest from any of the available Raid encounters."  On an item page Notes is
+#: trivia, which is why it is the fallback and never the first choice.
+FALLBACK_SECTIONS: tuple[str, ...] = ("Notes",)
+
 #: How much of the section to keep.  The whole of it, near enough: the
 #: principle here is record raw and interpret at read time, and six hundred
 #: characters broke it - Elegy Mosaic's section is 2,388, of which the first six
@@ -187,7 +194,7 @@ class WikiAcquisitionSource(ReferenceSource):
         sections = ((listing or {}).get("parse") or {}).get("sections") or []
         index = None
         heading = ""
-        for wanted in WANTED_SECTIONS:
+        for wanted in WANTED_SECTIONS + FALLBACK_SECTIONS:
             for section in sections:
                 if str(section.get("line") or "").strip().lower() == wanted.lower():
                     index, heading = section.get("index"), str(section.get("line"))
@@ -466,12 +473,24 @@ def cap_from(prose: str) -> tuple[int, int, str] | None:
     return best
 
 
+#: A table or section heading sitting immediately before the sentence it labels:
+#: "Per Week The maximum number of ...", "Overview. Up to 77 ...".
+_A_HEADING = re.compile(r"^(?:Per (?:Day|Week|Month)|Overview|Notes|Acquisition|Summary)\b[.:]?\s*",
+                        re.I)
+
+
 def _sentence_around(text: str, at: int) -> str:
     """The one sentence a match sits in, so the line can quote it."""
     start = max(text.rfind(". ", 0, at), text.rfind("; ", 0, at)) + 1
     ends = [e for e in (text.find(". ", at), text.find("; ", at)) if e != -1]
     end = min(ends) if ends else len(text)
-    return text[start:end].strip(" .;")
+    said = text[start:end].strip(" .;")
+    # A heading is not part of the sentence it introduces.
+    while True:
+        shorter = _A_HEADING.sub("", said)
+        if shorter == said:
+            return said
+        said = shorter
 
 
 def load_acquisition_text(reference_dir: str | Path) -> dict[str, str]:

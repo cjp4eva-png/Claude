@@ -272,6 +272,18 @@ class Graph:
         self._offers_costing: dict[int, tuple[VendorOffer, ...]] = {}
         self._value_books_for: set[int] = set()
 
+    def account_changed(self, account: "AccountState | None") -> None:
+        """A newer read of the account.
+
+        Every costed answer counted what he holds, so all of them go: a plan
+        that still says "buy 250 mithril" after he has just mined them is worse
+        than one that takes a moment to work out again.
+        """
+        self.account = account if (account is not None and account.loaded) else None
+        self._cost_memo.clear()
+        self._value_memo.clear()
+        self._ledger = _Ledger(self.account, self.spoken_for)
+
     # ------------------------------------------------------------ legality --
 
     def tradable(self, item: Item) -> tuple[bool, str]:

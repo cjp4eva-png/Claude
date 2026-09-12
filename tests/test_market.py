@@ -208,10 +208,15 @@ class HoldingsAndWatchlistTests(MarketBase):
         recorder = self.recorder()
         run = recorder.run_job(recorder.jobs["holdings"])
         self.assertTrue(run.ok, run.error)
-        self.assertEqual(5 + 5 + 10 + 8 + 2, run.records,
-                         "5 holding rows + 5 area rows; character, recipes, wallet, dailies, masteries + 5 area rows; "
-                         "achievements, mastery points and one story and hero-point row for the one character, "
-                         "with an area row each for achievements, mastery points, story and hero points")
+        self.assertEqual(5 + 5 + 4, run.records,
+                         "5 holding rows + 5 area rows; and the fast half of the account: the character, "
+                         "the wallet, and an area row for each")
+        slow = recorder.run_job(recorder.jobs["account"])
+        self.assertTrue(slow.ok, slow.error)
+        self.assertEqual(6 * 2 + 4, slow.records,
+                         "recipes, dailies, masteries, achievements, the armory and mastery points, "
+                         "with an area row each; and one story and one hero-point row for the one "
+                         "character, with an area row each")
         from compass.account import AccountState
         read = AccountState.load(self.settings.storage.directory)
         for area in ("achievements", "mastery_points", "story", "hero_points"):
@@ -225,7 +230,7 @@ class HoldingsAndWatchlistTests(MarketBase):
         self.assertEqual({"0-1", "0-2"}, read.hero_points_taken("Bearington"))
         self.assertEqual([], run.problems)
         self.assertEqual([2, 3, 5, 9], recorder.watch_ids(), "19721 and 99999 are not in the tradable index")
-        # The same cycle wrote the account snapshot the graph reads.
+        # The two cycles wrote the account snapshot the graph reads.
         from compass.account import AccountState
         state = AccountState.load(self.settings.storage.directory)
         self.assertEqual(500, state.characters[0].rating("Armorsmith"))
@@ -241,6 +246,31 @@ class HoldingsAndWatchlistTests(MarketBase):
         header, rows, _ = read_snapshot(self.snapshots("listings-watch")[0])
         self.assertEqual("watch", header["scope"])
         self.assertEqual([2, 3, 5, 9], sorted(r["id"] for r in rows))
+
+    def test_a_fast_cycle_does_not_erase_what_the_slow_one_read(self) -> None:
+        """The plan reads achievements; most snapshots no longer carry any.
+
+        The holdings cycle writes an account snapshot with the wallet and the
+        characters and nothing else.  If the loader took the latest snapshot as
+        the whole truth, every collection would read as never started ten
+        minutes after the slow cycle ran.
+        """
+        from compass.account import AccountState
+        recorder = self.recorder()
+        recorder.run_job(recorder.jobs["holdings"])
+        recorder.run_job(recorder.jobs["account"])
+        self.clock.advance(10 * 60)
+        recorder.run_job(recorder.jobs["holdings"])          # the fast cycle, on its own
+        read = AccountState.load(self.settings.storage.directory)
+        self.assertEqual(340, read.wallet[61], "the wallet came from the cycle just now")
+        progress = read.achievement(1)
+        self.assertEqual((3, 10, False), (progress.current, progress.maximum, progress.done),
+                         "the achievements came from the last cycle that asked")
+        self.assertTrue(read.area_observed("achievements"))
+        self.assertEqual({101, 102}, read.known_recipes)
+        self.assertEqual({4: 4, 8: 5}, read.masteries)
+        self.assertEqual(("Bearington", 2), read.furthest_in_story([154, 155, 999]))
+        self.assertEqual({"0-1", "0-2"}, read.hero_points_taken("Bearington"))
 
     def test_holdings_survive_a_restart_through_the_schedule_file(self) -> None:
         recorder = self.recorder()
@@ -285,21 +315,26 @@ class ScheduleTests(MarketBase):
         recorder = self.recorder()
         runs = recorder.run_once()
         first = [r.name for r in runs]
-        self.assertEqual(["holdings", "transactions", "listings-watch", "prices", "listings"], first,
+        self.assertEqual(["holdings", "account", "transactions", "listings-watch", "prices", "listings"], first,
                          "everything is due on the first pass; holdings feeds the watch sweep, "
                          "and ACCOUNT_SYNC jobs go before MARKET_SWEEP")
-        self.assertEqual(3, runs[2].records, "the first watch sweep already covers what the account holds")
-        self.assertIn("cannot read trading-post transactions", runs[1].error or "",
+        self.assertEqual(3, runs[3].records, "the first watch sweep already covers what the account holds")
+        self.assertIn("cannot read trading-post transactions", runs[2].error or "",
                       "this key lacks tradingpost: the job says so and records nothing")
         self.clock.advance(5 * 60 + 1)
         second = [r.name for r in recorder.run_once()]
         self.assertEqual(["listings-watch", "prices"], second)
-        self.clock.advance(25 * 60)
+        self.clock.advance(5 * 60 + 1)
         third = [r.name for r in recorder.run_once()]
-        self.assertEqual(["holdings", "transactions", "listings-watch", "prices"], third)
-        self.clock.advance(31 * 60)
+        self.assertEqual(["holdings", "transactions", "listings-watch", "prices"], third,
+                         "what he is carrying is read every ten minutes; what he has finished, every thirty")
+        self.clock.advance(20 * 60)
         fourth = [r.name for r in recorder.run_once()]
-        self.assertIn("listings", fourth)
+        self.assertEqual(["holdings", "account", "transactions", "listings-watch", "prices"], fourth,
+                         "half an hour on, the slow half of the account comes round again")
+        self.clock.advance(31 * 60)
+        fifth = [r.name for r in recorder.run_once()]
+        self.assertIn("listings", fifth)
 
     def test_next_due_is_measured_from_the_finish_and_persists(self) -> None:
         recorder = self.recorder()
@@ -331,7 +366,7 @@ class ScheduleTests(MarketBase):
         self.assertEqual(2, cycles)
         health = json.loads((recorder.state_dir / "market-health.json").read_text())
         self.assertTrue(health["alive"])
-        self.assertEqual(5, len(health["jobs"]))
+        self.assertEqual(6, len(health["jobs"]))
         self.assertIsNotNone(health["jobs"]["prices"]["next_due"])
 
 

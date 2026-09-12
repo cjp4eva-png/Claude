@@ -40,15 +40,20 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable
 
+from gw2api.client import GW2Client
 from gw2api.observability import get_logger
+from gw2api.provenance import new_request_id
 from gw2api.settings import Settings
 
+from .account import FAST_AREAS, AccountState, fetch_account_rows, fetch_characters
+from .archive import SnapshotWriter
 from .graph.book import competitive_sell, cumulative, price_for_net, sell_now
 from .graph.currencies import COIN_ID, GEM_ID
 from .graph.factory import build_graph, ensure_rates, stale_currencies, state_path
 from .graph.loaders import SnapshotIndex, _latest_complete
 from .graph.model import Book, Item, Step, format_gold
 from .graph.valuation import Graph, net_after_fees
+from .holdings import fetch_holdings
 from .manifest import parse_time
 from .position import CostBasis, Sale, fifo
 from .projects import (EarnedTable, Index as ProjectIndex, Project, ProjectStore, RequirementData,
@@ -56,6 +61,7 @@ from .projects import (EarnedTable, Index as ProjectIndex, Project, ProjectStore
                        matches as project_matches, overlaps as project_overlaps, what_he_holds,
                        pin as pin_stack, plan_all)
 from .screens import projects as projects_screen
+from .screens.projects import ACCOUNT_FLOOR
 from .series import SeriesStore
 from .sources.wiki_acquisition import load_acquisition_text
 from .sources.arenanet import read_rows
@@ -120,6 +126,8 @@ class AppState:
         self._engine_lock = threading.Lock()
         self._plans: dict[str, Any] | None = None
         self._plans_mark: tuple[Any, ...] | None = None
+        self._account_lock = threading.Lock()        # one on-demand read at a time
+        self._client: GW2Client | None = None
 
     # -- projects -----------------------------------------------------------
 
@@ -257,6 +265,81 @@ class AppState:
         with self.lock:
             self._plans, self._plans_mark = built, mark
         return {**built, "store": store}
+
+    # -- reading the account on demand --------------------------------------
+
+    def account_read(self, now: _dt.datetime) -> dict[str, Any]:
+        """How old the account read is, for the Refresh control beside it."""
+        graph = self.graph
+        account = getattr(graph, "account", None) if graph is not None else None
+        if account is None:
+            return {"age": "not recorded", "read_at": None, "note": ACCOUNT_FLOOR}
+        ages = account.ages(now)
+        minutes = [m for m in (ages.get("holdings_minutes"), ages.get("account_minutes")) if m is not None]
+        # The older of the two, so the age never says fresher than it is.
+        return {"age": _age_text(max(minutes) if minutes else None),
+                "read_at": account.holdings_at, "note": ACCOUNT_FLOOR}
+
+    def client(self) -> GW2Client:
+        """The one API client the window uses, built when something first asks."""
+        with self.lock:
+            if getattr(self, "_client", None) is None:
+                self._client = GW2Client.from_settings(self.settings)
+            return self._client                      # type: ignore[return-value]
+
+    def read_account_now(self) -> dict[str, Any]:
+        """Read the account from the game now, rather than waiting for the recorder.
+
+        Every holdings area and the wallet: the same fast cycle the recorder
+        runs every ten minutes, written to the same archive in the same shape,
+        so nothing downstream can tell who asked.  The game's API updates bags
+        and the bank about every five minutes, so this is as fresh as the game
+        will say - pressing it twice in a minute reads the same answer twice.
+
+        One at a time: two presses do not fetch twice.
+        """
+        client = self.client()
+        if not client.has_key:
+            return {"ok": False, "problem": "no API key is set, so the account cannot be read"}
+        with self._account_lock:
+            started = time.monotonic()
+            now = _dt.datetime.now(tz=_dt.timezone.utc)
+            run_id = new_request_id()
+            archive = Path(self.settings.storage.directory) / "market"
+            problems: list[str] = []
+            try:
+                characters = fetch_characters(client)
+            except Exception as exc:  # noqa: BLE001 - each area is recorded as read or not
+                characters, _ = None, problems.append(f"characters: {exc}")
+            rows, trouble = fetch_holdings(client, characters=characters)
+            problems.extend(trouble)
+            account_rows, more = fetch_account_rows(client, characters=characters, areas=FAST_AREAS)
+            problems.extend(more)
+            header = {"tool": "compass", "kind": "holdings", "scope": "holdings", "request_id": run_id,
+                      "started_at": now.isoformat(), "asked_by": "the Refresh control on the Projects screen"}
+            for kind, written in (("holdings", rows), ("account", account_rows)):
+                writer = SnapshotWriter.start(archive, kind, run_id, now,
+                                              compress=self.settings.market.compress)
+                writer.write_header({**header, "kind": kind})
+                writer.write_rows(written)
+                writer.finish({"records": len(written), "problems": problems,
+                               "finished_at": _dt.datetime.now(tz=_dt.timezone.utc).isoformat()})
+            account = AccountState.load(self.settings.storage.directory)
+            with self._engine_lock:                  # never while a plan is being walked
+                with self.lock:
+                    if self.graph is not None:
+                        self.graph.account_changed(account)
+                    self._plans = None
+                    if self._marks is not None:
+                        fresh = self.marks()
+                        for kind in ("holdings", "account"):
+                            self._marks[kind] = fresh[kind]
+            seconds = time.monotonic() - started
+            self.log.info("account read on demand seconds=%.1f rows=%d problems=%d",
+                          seconds, len(rows) + len(account_rows), len(problems))
+            answer = self.account_read(_dt.datetime.now(tz=_dt.timezone.utc))
+            answer.update({"ok": True, "seconds": round(seconds, 1), "problems": problems})
+            return answer
 
     # -- what changed -------------------------------------------------------
 
@@ -1039,6 +1122,7 @@ class CompassHandler(BaseHTTPRequestHandler):
                 payload["subtitle"] = projects_screen.subtitle(plan) if plan else ""
                 payload["footnote"] = (projects_screen.footnote(plan) if plan
                                        else projects_screen.PLAN_FOOTNOTE)
+                payload["account"] = state.account_read(now)
                 self._json(payload)
             elif path == "/api/projects/search":
                 graph, _ = state.snapshot()
@@ -1172,6 +1256,13 @@ class CompassHandler(BaseHTTPRequestHandler):
             body = json.loads(raw.decode("utf-8")) if raw else {}
         except (UnicodeDecodeError, json.JSONDecodeError):
             self._json({"error": "the request was not JSON"}, 400)
+            return
+        if parsed.path == "/api/account/refresh":
+            try:
+                self._json(self.state.read_account_now())
+            except Exception as exc:  # noqa: BLE001 - the board says what went wrong, and stays up
+                self.state.log.warning("account refresh failed: %s", exc, exc_info=True)
+                self._json({"ok": False, "problem": str(exc)})
             return
         if parsed.path.startswith("/api/projects"):
             try:

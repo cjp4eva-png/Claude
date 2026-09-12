@@ -66,6 +66,57 @@ class ServerTests(unittest.TestCase):
         except urllib.error.HTTPError as exc:
             return exc.code, json.loads(exc.read())
 
+    def test_refresh_reads_the_account_now_and_the_age_moves(self) -> None:
+        """The Refresh control on the Projects screen, end to end.
+
+        It reads every holdings area and the wallet from the game, writes them
+        as the recorder writes them, and the graph is holding the new answer
+        before the reply goes back - so the plan rebuilt after it counts what he
+        is carrying now, not what he was carrying half an hour ago.
+        """
+        from gw2api.testing import Stub
+        from tests.support import BUILD_ID, make_client
+
+        client, transport, _ = make_client(api_key="0123-4567-89AB-SECRET", build_id=BUILD_ID)
+        transport.respond("/v2/tokeninfo", body={"id": "x", "name": "k",
+                                                 "permissions": ["account", "inventories", "characters", "wallet"]},
+                          times=50)
+        transport.handle("/v2/account/materials", lambda c: Stub(body=[{"id": 1, "category": 5, "count": 42}]))
+        transport.handle("/v2/account/bank", lambda c: Stub(body=[None, {"id": 1, "count": 8}]))
+        transport.handle("/v2/account/inventory", lambda c: Stub(body=[None]))
+        transport.handle("/v2/characters?v=", lambda c: Stub(body=["Bearington"]))
+        transport.handle("/v2/characters?ids=", lambda c: Stub(body=[{
+            "name": "Bearington", "profession": "Warrior", "race": "Norn", "level": 80,
+            "crafting": [{"discipline": "Armorsmith", "rating": 500, "active": True}],
+            "bags": [{"id": 8932, "size": 20, "inventory": [{"id": 1, "count": 3}]}]}]))
+        transport.handle("/v2/account/wallet", lambda c: Stub(body=[{"id": 1, "value": 12345}]))
+        self.state._client = client
+
+        status, body = self.post("/api/account/refresh", {})
+        self.assertEqual(200, status)
+        self.assertTrue(body["ok"], body)
+        self.assertEqual([], body["problems"])
+        self.assertEqual("just now", body["age"])
+        self.assertEqual("the game's API updates bags and bank about every 5 minutes", body["note"])
+        account = self.state.graph.account
+        self.assertEqual(53, account.owned(1), "42 in material storage, 8 in the bank, 3 in a bag")
+        self.assertEqual(12345, account.wallet[1])
+        self.assertTrue(account.area_observed("wallet"))
+        self.assertIsNone(self.state._plans, "the plans were built on the older read")
+        # It did not ask for anything that belongs to the slow cycle.
+        self.assertEqual([], transport.calls_to("/v2/account/achievements"))
+        self.assertEqual([], transport.calls_to("/v2/account/masteries"))
+
+    def test_refresh_says_so_when_there_is_no_key(self) -> None:
+        from tests.support import BUILD_ID, make_client
+
+        client, _, _ = make_client(api_key=None, build_id=BUILD_ID)
+        self.state._client = client
+        status, body = self.post("/api/account/refresh", {})
+        self.assertEqual(200, status)
+        self.assertFalse(body["ok"])
+        self.assertIn("no API key", body["problem"])
+
     def test_binds_to_this_computer_only_and_reports_its_state(self) -> None:
         self.assertEqual("127.0.0.1", self.server.server_address[0])
         status, body = self.get("/api/status")
@@ -218,6 +269,12 @@ class ProjectRoutesTests(ServerTests):
         self.assertEqual(["Quartz Crystal"], [t["label"] for t in body["tabs"]])
         self.assertEqual("Medium", body["header"]["priority"], "a new project starts at Medium")
         self.assertTrue(body["columns"], "the shared column list comes down with it")
+        # The plan panel's title row says how old the account read is, and what
+        # the floor is, beside the control that reads it again.
+        self.assertIn("account", body)
+        self.assertIn("ago", body["account"]["age"] + " ago")
+        self.assertEqual("the game's API updates bags and bank about every 5 minutes",
+                         body["account"]["note"])
 
     def test_the_priority_is_a_plain_order_and_can_be_changed(self) -> None:
         self.a_project()

@@ -143,6 +143,7 @@ class EveryPlanTellsTheTruthTests(unittest.TestCase):
             shut = ("no longer in the game" in said or "historical" in said
                     or "discontinued" in said or "festival" in said
                     or "not trained" in said or "and that is blocked" in said
+                    or "not unlocked yet" in said
                     or "the only road on record" in said)
             self.assertTrue(shut, f"{name}/{line.step} is blocked but nothing is shut: {said[:110]}")
 
@@ -232,6 +233,72 @@ class EveryPlanTellsTheTruthTests(unittest.TestCase):
             if line.group:
                 self.assertNotIn(line.group, line.needs,
                                  f"{name}/{line.step} waits on {line.group}, which it is a part of")
+
+    # -- the order he reads it in ------------------------------------------
+
+    def test_the_goal_is_the_last_line_before_the_done_ones(self) -> None:
+        # The goal is the last thing he ever does, so it closes the list of what
+        # is left.  It sat at the top, because it waits on everything and
+        # "waiting" used to sort high, and the ten lines the screen opens with
+        # went to steps he cannot touch.
+        for name, plan in self.plans.items():
+            states = [l.state for l in plan.lines]
+            at = next((i for i, l in enumerate(plan.lines)
+                       if l.source == "the goal itself" and l.state != "DONE"), None)
+            if at is None:
+                continue
+            self.assertEqual(set(), set(states[at + 1:]) - {"DONE"},
+                             f"{name}: lines that are not done sit below the goal's own line")
+
+    def test_no_ready_line_sits_below_a_waiting_one(self) -> None:
+        # What he can do today comes before what is waiting on the rest of the
+        # plan: the first screenful should be the work, not the queue.
+        for name, plan in self.plans.items():
+            seen_waiting = None
+            for line in plan.lines:
+                if line.start_now_days:
+                    continue                  # the start-now line sits above all of it
+                if line.state == "WAITING":
+                    seen_waiting = seen_waiting or line.step
+                elif line.state == "READY" and seen_waiting:
+                    self.fail(f"{name}: {line.step} is ready but sits below {seen_waiting}, "
+                              f"which is waiting")
+
+    def test_within_ready_the_chain_never_gets_shorter_then_longer(self) -> None:
+        # The longest chain leads, so the deepest step of the thing that takes
+        # longest is the one he starts on.
+        for name, plan in self.plans.items():
+            chain = None
+            for line in plan.lines:
+                if line.state != "READY" or line.start_now_days:
+                    continue
+                if chain is not None:
+                    self.assertLessEqual(line.chain_days, chain,
+                                         f"{name}: {line.step} carries a longer chain than the "
+                                         f"ready line above it")
+                chain = line.chain_days
+
+    def test_no_part_of_a_collection_with_an_unmet_prerequisite_is_ready(self) -> None:
+        # The API says Coalescence II requires Coalescence I and III requires
+        # II.  Until the one before it is finished the game has not opened this
+        # collection, so none of its parts is something he can go and do.
+        for name, plan in self.plans.items():
+            by_step = {l.step: l for l in plan.lines}
+            for line in plan.lines:
+                if not line.group:
+                    continue
+                heading = by_step.get(line.group)
+                if heading is None or heading.state == "DONE":
+                    continue
+                earlier = [by_step[n] for n in heading.needs
+                           if n in by_step and n != heading.step and by_step[n].group is None]
+                unmet = [l.step for l in earlier if l.state != "DONE"]
+                if not unmet and heading.state != "BLOCKED":
+                    continue
+                self.assertNotEqual("READY", line.state,
+                                    f"{name}/{line.step} is ready while its collection "
+                                    f"{line.group} is not open yet "
+                                    f"({'needs ' + ', '.join(unmet) if unmet else heading.unblock})")
 
     def test_a_replacement_offer_is_never_the_road(self) -> None:
         # A vendor offer that asks for the item's own collection, or that the

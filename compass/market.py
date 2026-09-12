@@ -44,7 +44,7 @@ from gw2api.ratelimit import Priority
 from gw2api.settings import Settings
 from gw2api.storage import SweepState, StateStore, fingerprint, write_json_atomically
 
-from .account import fetch_account_rows, fetch_characters
+from .account import FAST_AREAS, SLOW_AREAS, fetch_account_rows, fetch_characters
 from .archive import SnapshotWriter, growth_report
 from .holdings import HOLDINGS_FEATURES, fetch_holdings, item_ids
 from .watchlist import Watchlist
@@ -134,7 +134,11 @@ class MarketRecorder:
         self.jobs: dict[str, Job] = {j.name: j for j in (
             Job("holdings", "holdings", None, "holdings",
                 market.holdings_interval_minutes, Priority.ACCOUNT_SYNC,
-                "what the account holds (feeds the watchlist), plus characters' crafting, known recipes, wallet"),
+                "what the account holds (feeds the watchlist), plus characters' crafting and gear, and the wallet"),
+            Job("account", "account", None, "account",
+                market.account_interval_minutes, Priority.ACCOUNT_SYNC,
+                "what the account has unlocked, trained and finished: story, hero points, masteries, "
+                "achievements and collections, known recipes, the Legendary Armory"),
             Job("transactions", "transactions", "commerce/transactions", "transactions",
                 market.transactions_interval_minutes, Priority.ACCOUNT_SYNC,
                 "your own trading-post buys, sells, open orders and delivery box (feeds the cost basis)"),
@@ -149,7 +153,10 @@ class MarketRecorder:
                 "order-book depth for every tradable item"),
         )}
         if not market.record_holdings:
+            # One switch for both: they are two speeds of reading the same
+            # account, and turning the holdings off never meant "read the rest".
             del self.jobs["holdings"]
+            del self.jobs["account"]
         if not market.record_transactions:
             del self.jobs["transactions"]
         self.series = SeriesStore(self.state_dir / "series")
@@ -275,6 +282,8 @@ class MarketRecorder:
         _started_at = self.clock.now()
         if job.scope == "holdings":
             run = self._run_holdings(job)
+        elif job.scope == "account":
+            run = self._run_account(job)
         elif job.scope == "transactions":
             run = self._run_transactions(job)
         else:
@@ -315,7 +324,7 @@ class MarketRecorder:
             self.log.warning("holdings skipped %s", fields(reason=reason))
             return run
         # One characters request feeds both snapshots: holdings (items) and
-        # account (crafting levels, known recipes, wallet, dailies done).
+        # the fast half of the account (crafting levels, gear, the wallet).
         try:
             characters = fetch_characters(self.client, priority=job.priority)
         except GW2Error as exc:
@@ -331,7 +340,8 @@ class MarketRecorder:
                                         "finished_at": self.clock.now().isoformat()}))
         run.records = len(rows)
 
-        account_rows, account_problems = fetch_account_rows(self.client, characters=characters, priority=job.priority)
+        account_rows, account_problems = fetch_account_rows(self.client, characters=characters,
+                                                            priority=job.priority, areas=FAST_AREAS)
         run.problems.extend(account_problems)
         account_writer = SnapshotWriter.start(self.archive_root, "account", run_id, self.clock.now(),
                                               compress=self.settings.market.compress)
@@ -347,6 +357,39 @@ class MarketRecorder:
             run.error = "; ".join(problems) if not rows else None
         self.log.info("holdings %s", fields(items=len(rows), distinct=len(self._holdings_ids),
                                              problems=len(problems) or None, seconds=round(run.seconds, 1)))
+        return run
+
+    def _run_account(self, job: Job) -> JobRun:
+        """What he has unlocked, trained and finished.
+
+        The slow half of the account, on its own cycle: these move a few times a
+        week, and story and hero points cost two requests per character.  It
+        writes the same kind of snapshot as the fast half, carrying only the
+        areas it asked about - the loader keeps the rest from the last snapshot
+        that did ask, with that snapshot's date.
+        """
+        started = self.clock.monotonic()
+        run_id = new_request_id()
+        run = JobRun(name=job.name, run_id=run_id, started_at=self.clock.now().isoformat())
+        if not self.client.has_key:
+            run.error = "no API key is set"
+            run.seconds = self.clock.monotonic() - started
+            self.log.warning("account skipped %s", fields(reason=run.error))
+            return run
+        rows, problems = fetch_account_rows(self.client, priority=job.priority, areas=SLOW_AREAS)
+        run.problems.extend(problems)
+        writer = SnapshotWriter.start(self.archive_root, job.kind, run_id, self.clock.now(),
+                                      compress=self.settings.market.compress)
+        writer.write_header({**self._header(job, run_id, ids=None), "kind": "account"})
+        writer.write_rows(rows)
+        run.output = str(writer.finish({"records": len(rows), "problems": problems,
+                                        "finished_at": self.clock.now().isoformat()}))
+        run.records = len(rows)
+        run.seconds = self.clock.monotonic() - started
+        if problems and not rows:
+            run.error = "; ".join(problems)
+        self.log.info("account %s", fields(rows=len(rows), problems=len(problems) or None,
+                                           seconds=round(run.seconds, 1)))
         return run
 
     def _known_transactions_path(self) -> Path:

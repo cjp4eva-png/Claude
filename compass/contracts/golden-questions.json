@@ -146,8 +146,8 @@
     },
     {
       "id": "nothing-in-coalescence-is-blocked",
-      "asks": "Is anything in Coalescence blocked today?",
-      "answer": "no; being short of a currency he can earn is waiting, not blocking",
+      "asks": "Is anything in Coalescence blocked for being short of something he can go and earn?",
+      "answer": "no; the only thing shut is the collection the game has not unlocked yet, and its parts",
       "source": "api",
       "needs": [
         "wiki-requirements",
@@ -155,7 +155,7 @@
         "api-items"
       ],
       "after_adoption": true,
-      "note": "It read \"Blocked 12 steps\" with nothing shut at all.  BLOCKED is for a road closed today: a festival that is off, a discontinued thing, a gate he has not met."
+      "note": "Being short of tickets, insights or mosaics is waiting, not blocking: he can go and get them. Coalescence I is different - the game has not given him the collection at all."
     },
     {
       "id": "coalescence-collections",
@@ -168,6 +168,18 @@
       ],
       "after_adoption": true,
       "note": "Two of the three were missing entirely: their vendor offers said \"requires Coalescence III: Culmination (not checked)\" and were priced at a gold each."
+    },
+    {
+      "id": "coalescence-i-needs-unlocking",
+      "asks": "What does Coalescence I need before its parts count?",
+      "answer": "not unlocked yet; loot a victory chest from any raid encounter",
+      "source": "wiki",
+      "needs": [
+        "api-achievements",
+        "wiki-acquisition"
+      ],
+      "after_adoption": false,
+      "note": "The API flags the collection RequiresUnlock and his achievements do not mention it at all, which is the game saying he has not been given it. What unlocks it is the sentence on the collection's own wiki page, under Notes."
     },
     {
       "id": "no-developer-text-on-any-line",

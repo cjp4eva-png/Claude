@@ -406,7 +406,8 @@ def cmd_market_run(args: argparse.Namespace) -> int:
     m = settings.market
     print(f"{OK} Recording: watchlist depth every {m.watchlist_interval_minutes:g} min, prices every "
           f"{m.prices_interval_minutes:g} min, full depth every {m.listings_interval_minutes:g} min, "
-          f"holdings every {m.holdings_interval_minutes:g} min. Press Ctrl+C to stop.")
+          f"holdings and wallet every {m.holdings_interval_minutes:g} min, what the account has "
+          f"finished every {m.account_interval_minutes:g} min. Press Ctrl+C to stop.")
     print(f"       Archive: {recorder.archive_root}")
     print(f"       Log:     {Path(settings.logging.directory) / LOG_FILENAME}")
     stop = threading.Event()

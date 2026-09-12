@@ -47,6 +47,33 @@ DAILY_CRAFT_ITEMS: dict[str, int] = {
 }
 DAILY_ITEM_SLUGS: dict[int, str] = {item_id: slug for slug, item_id in DAILY_CRAFT_ITEMS.items()}
 
+#: Which areas of the account snapshot the fast cycle reads.  Characters come
+#: free with the holdings request, and carry what he is wearing and what each
+#: one can craft; the wallet is what he can spend.  Both move every hour he
+#: plays.
+FAST_AREAS: tuple[str, ...] = ("characters", "wallet")
+
+#: What the slow cycle reads: what he has unlocked, trained and finished.  These
+#: move a few times a week, and story and hero points cost two requests per
+#: character, so they are read every half hour rather than every ten minutes.
+SLOW_AREAS: tuple[str, ...] = ("recipes", "dailycrafting", "masteries", "achievements",
+                               "mastery_points", "armory", "story", "hero_points")
+
+#: Which rows each area writes, so a snapshot that did not ask about an area can
+#: be filled in from the last one that did.
+AREA_ROWS: dict[str, tuple[str, ...]] = {
+    "characters": ("character", "equipped"),
+    "recipes": ("recipes",),
+    "wallet": ("wallet",),
+    "dailycrafting": ("dailycrafting_done",),
+    "masteries": ("masteries",),
+    "achievements": ("achievements",),
+    "mastery_points": ("mastery_points",),
+    "armory": ("armory",),
+    "story": ("character_story",),
+    "hero_points": ("character_hero_points",),
+}
+
 #: How many older snapshots to look back through for "not recorded since".
 LOOKBACK_SNAPSHOTS = 60
 
@@ -57,13 +84,9 @@ def fetch_characters(client: GW2Client, *, priority: Priority = Priority.ACCOUNT
     return client.get_ids("characters", names, priority=priority, id_field="name", use_cache=False)
 
 
-def fetch_account_rows(client: GW2Client, *, characters: BulkResult | None = None,
-                       priority: Priority = Priority.ACCOUNT_SYNC) -> tuple[list[dict[str, Any]], list[str]]:
-    """``(rows, problems)`` for the account snapshot.  Each area on its own,
-    each recorded as observed or not."""
-    rows: list[dict[str, Any]] = []
-    problems: list[str] = []
-
+def _character_rows(client: GW2Client, rows: list[dict[str, Any]], problems: list[str],
+                    priority: Priority, characters: BulkResult | None = None) -> None:
+    """Each character: level, profession, what it can craft, what it is wearing."""
     try:
         result = characters if characters is not None else fetch_characters(client, priority=priority)
         rows.append(area_row("characters", True))
@@ -99,6 +122,26 @@ def fetch_account_rows(client: GW2Client, *, characters: BulkResult | None = Non
         problems.append(f"characters: {exc}")
         rows.append(area_row("characters", False, str(exc)))
 
+
+def fetch_account_rows(client: GW2Client, *, characters: BulkResult | None = None,
+                       priority: Priority = Priority.ACCOUNT_SYNC,
+                       areas: Iterable[str] | None = None) -> tuple[list[dict[str, Any]], list[str]]:
+    """``(rows, problems)`` for the account snapshot.  Each area on its own,
+    each recorded as observed or not.
+
+    ``areas`` says which to read, and defaults to all of them.  The recorder
+    reads the fast ones every ten minutes and the slow ones every half hour, so
+    most snapshots carry only part of the account; a snapshot that did not ask
+    about an area writes nothing for it at all, and the loader then keeps what
+    the last snapshot that did ask said, with that snapshot's date.
+    """
+    wanted = set(areas) if areas is not None else set(FAST_AREAS) | set(SLOW_AREAS)
+    rows: list[dict[str, Any]] = []
+    problems: list[str] = []
+
+    if "characters" in wanted:
+        _character_rows(client, rows, problems, priority, characters)
+
     def area(name: str, endpoint: str, area_name: str, row_kind: str) -> None:
         try:
             record = client.get_one(endpoint, priority=priority, use_cache=False)
@@ -108,16 +151,24 @@ def fetch_account_rows(client: GW2Client, *, characters: BulkResult | None = Non
             problems.append(f"{name}: {exc}")
             rows.append(area_row(area_name, False, str(exc)))
 
-    area("unlocked recipes", "account/recipes", "recipes", "recipes")
-    area("wallet", "account/wallet", "wallet", "wallet")
-    area("daily crafting done today", "account/dailycrafting", "dailycrafting", "dailycrafting_done")
-    area("masteries", "account/masteries", "masteries", "masteries")
+    if "recipes" in wanted:
+        area("unlocked recipes", "account/recipes", "recipes", "recipes")
+    if "wallet" in wanted:
+        area("wallet", "account/wallet", "wallet", "wallet")
+    if "dailycrafting" in wanted:
+        area("daily crafting done today", "account/dailycrafting", "dailycrafting", "dailycrafting_done")
+    if "masteries" in wanted:
+        area("masteries", "account/masteries", "masteries", "masteries")
     # What a plan needs to know before it can call a step done or blocked.  Each
     # on its own, so one refusal never costs the others.
-    area("achievement progress", "account/achievements", "achievements", "achievements")
-    _legendary_armory(client, rows, problems, priority)
-    _mastery_points(client, rows, problems, priority)
-    _story_and_hero_points(client, rows, problems, priority)
+    if "achievements" in wanted:
+        area("achievement progress", "account/achievements", "achievements", "achievements")
+    if "armory" in wanted:
+        _legendary_armory(client, rows, problems, priority)
+    if "mastery_points" in wanted:
+        _mastery_points(client, rows, problems, priority)
+    if "story" in wanted or "hero_points" in wanted:
+        _story_and_hero_points(client, rows, problems, priority)
     return rows, problems
 
 
@@ -507,15 +558,37 @@ class AccountState:
             return
         latest = files[-1]
         header, rows, trailer = iter_snapshot(latest)
+        rows = list(rows)
+        at = header.get("started_at")
+        asked = self._account_statuses(rows, at)
+        self._account_values(rows)
+        self.account_at = at
+        self.problems.extend(str(p) for p in trailer.get("problems", []) or [])
+        self._carry_forward(files[:-1], set(AREA_ROWS) - asked)
+        self._fill_last_observed(files[:-1])
+
+    def _account_statuses(self, rows: list[Mapping[str, Any]], at: str | None) -> set[str]:
+        """Record what one account snapshot asked about; return those areas."""
+        asked: set[str] = set()
+        for row in rows:
+            if row.get("kind") != "area":
+                continue
+            area = str(row["area"])
+            asked.add(area)
+            status = AreaStatus(area, bool(row.get("observed")), at=at, error=row.get("error"))
+            if area == "characters" and area in self.areas and self.areas[area].observed and not status.observed:
+                continue  # the holdings half of the same cycle saw them; keep that
+            self.areas[area] = status
+        return asked
+
+    def _account_values(self, rows: list[Mapping[str, Any]], only: set[str] | None = None) -> None:
+        """Fold one account snapshot's rows in, optionally only certain areas."""
+        kinds = None if only is None else {k for area in only for k in AREA_ROWS.get(area, ())}
         for row in rows:
             kind = row.get("kind")
-            if kind == "area":
-                area = str(row["area"])
-                status = AreaStatus(area, bool(row.get("observed")), at=header.get("started_at"), error=row.get("error"))
-                if area == "characters" and area in self.areas and self.areas[area].observed and not status.observed:
-                    continue  # the holdings half of the same cycle saw them; keep that
-                self.areas[area] = status
-            elif kind == "character":
+            if kind == "area" or (kinds is not None and kind not in kinds):
+                continue
+            if kind == "character":
                 crafting = {str(c.get("discipline")): int(c.get("rating") or 0)
                             for c in row.get("crafting") or () if c.get("discipline")}
                 active = frozenset(str(c.get("discipline")) for c in row.get("crafting") or () if c.get("active"))
@@ -559,49 +632,47 @@ class AccountState:
                                                     if str(q).lstrip("-").isdigit()}
             elif kind == "character_hero_points":
                 self.hero_points[str(row.get("name"))] = {str(h) for h in (row.get("value") or ())}
-        self.account_at = header.get("started_at")
-        self.problems.extend(str(p) for p in trailer.get("problems", []) or [])
-        self._carry_forward_armory(files[:-1])
-        self._fill_last_observed(files[:-1])
 
-    def _carry_forward_armory(self, older: list[Path]) -> None:
-        """The armory from the last snapshot that asked about it.
+    def _carry_forward(self, older: list[Path], missing: set[str]) -> None:
+        """Areas the latest snapshot did not ask about, from the last one that did.
 
-        A snapshot written by a build that never asked has no armory row and no
-        armory *area* row either - and that is not evidence of an empty armory,
-        any more than a bank read that failed is evidence of an empty bank.  So
-        when the latest snapshot did not ask, the last one that did is used, and
-        its date is what the screen shows.
+        The recorder reads what he is carrying every ten minutes and what he has
+        finished every half hour, so most snapshots have no achievements row at
+        all - and that is not evidence that he has finished nothing, any more
+        than a bank read that failed is evidence of an empty bank.  The same
+        held before the two speeds existed: a snapshot written by a build that
+        never asked about the Legendary Armory said nothing about the armory,
+        and those snapshots are still read exactly this way.
 
         A snapshot that did ask and came back empty is believed: that is an
-        answer.
+        answer.  One that asked and was refused is recorded as the refusal it
+        was, and the search carries on for the last one that got a reply.
         """
-        if "armory" in self.areas or self.armory or self.equipped:
-            return
         for path in reversed(older[-LOOKBACK_SNAPSHOTS:]):
+            if not missing:
+                return
             try:
                 header, rows, _ = iter_snapshot(path)
             except (OSError, ValueError):
                 continue
-            found_armory: dict[int, int] = {}
-            found_worn: dict[int, list[tuple[str, str]]] = {}
-            asked = False
+            rows = list(rows)
+            at = header.get("started_at")
+            answered, refused = set(), {}
             for row in rows:
-                kind = row.get("kind")
-                if kind == "area" and str(row.get("area")) == "armory":
-                    asked = True
-                elif kind == "armory" and row.get("item_id") is not None:
-                    item_id = int(row["item_id"])
-                    found_armory[item_id] = found_armory.get(item_id, 0) + int(row.get("count") or 1)
-                elif kind == "equipped" and row.get("item_id") is not None:
-                    found_worn.setdefault(int(row["item_id"]), []).append(
-                        (str(row.get("character") or ""), str(row.get("slot") or "")))
-            if not asked:
+                if row.get("kind") != "area" or str(row["area"]) not in missing:
+                    continue
+                if row.get("observed"):
+                    answered.add(str(row["area"]))
+                else:
+                    refused[str(row["area"])] = row
+            for area, row in refused.items():
+                self.areas.setdefault(area, AreaStatus(area, False, at=at, error=row.get("error")))
+            if not answered:
                 continue
-            self.armory, self.equipped = found_armory, found_worn
-            self.areas["armory"] = AreaStatus("armory", True, at=header.get("started_at"),
-                                              last_observed=header.get("started_at"))
-            return
+            self._account_values(rows, answered)
+            for area in answered:
+                self.areas[area] = AreaStatus(area, True, at=at, last_observed=at)
+            missing -= answered
 
     def _fill_last_observed(self, older: list[Path]) -> None:
         """For every area the latest snapshot missed, find the last one that had it."""
@@ -630,5 +701,6 @@ def _when(stamp: str | None) -> str:
 
 
 __all__ = ["AccountState", "AchievementProgress", "AreaStatus", "Character", "Holding",
+           "FAST_AREAS", "SLOW_AREAS", "AREA_ROWS",
            "fetch_characters", "fetch_account_rows",
            "DAILY_CRAFT_ITEMS", "DAILY_ITEM_SLUGS", "ACCOUNT_FEATURES"]
