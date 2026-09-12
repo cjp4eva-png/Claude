@@ -451,7 +451,10 @@ def _wizard_vault_routes(graph: "Graph", cid: int) -> list[tuple[float, Route]]:
         if value.total is None or value.total <= 0:
             continue
         found.append((value.total / cost, Route("offer", cid, cost, item_id, count, f"Wizard's Vault ({kind}, per gw2.app)",
-                                                 None, None, None, "purchase limits per season are not in the data", [])))
+                                                 None, None, None,
+                                                 "the Wizard's Vault caps how many of these you may buy in a "
+                                                 "season; the cap and the season's end are not in the data, so "
+                                                 "this is not a way to get any number of them", [])))
     return found
 
 

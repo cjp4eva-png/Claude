@@ -224,11 +224,16 @@ class AppState:
             stamp = self.projects_path.stat().st_mtime_ns
         except OSError:
             stamp = 0
-        mark = (stamp, self.loaded_at.isoformat() if self.loaded_at else "", len(store))
+        # What a plan is built from: the projects file, the reference data, and
+        # the account snapshot.  When none of those has moved, neither has any
+        # plan, and walking every cost tree again costs a minute he watches.
+        account_at = getattr(getattr(graph, "account", None), "account_at", "") or ""
+        mark = (stamp, self.loaded_at.isoformat() if self.loaded_at else "", len(store), account_at)
         with self.lock:
             if self._plans is not None and self._plans_mark == mark:
                 return {**self._plans, "store": store}
         earned = EarnedTable.load(self.settings.storage.state_directory)
+        already_done = {p.name for p in store.finished}
         with self._engine_lock:                       # one cost walk at a time
             plans, reservations = plan_all(store, graph=graph, earned=earned,
                                            data=self.requirements(), achievements=self.achievements(),
@@ -237,9 +242,17 @@ class AppState:
                                            masteries=self.masteries())
         shared = project_overlaps(plans, reservations, owned=what_he_holds(self.graph))
         # A goal that turned out to be in the account is finished, and plan_all
-        # has just said so; the file has to hear about it too.
-        if any(p.done_at for p in store.projects) and store.finished:
+        # has just said so; the file has to hear about it too - but only when
+        # something actually became finished.  Saving every time changed the
+        # file's timestamp, which is what the cache is keyed on, so the mark was
+        # stale the moment it was written and every tab switch rebuilt the lot.
+        if {p.name for p in store.finished} - already_done:
             store.save(self.settings.storage.state_directory)
+            try:
+                stamp = self.projects_path.stat().st_mtime_ns
+            except OSError:
+                pass
+            mark = (stamp, mark[1], mark[2], mark[3])
         built = {"plans": plans, "reservations": reservations, "overlaps": shared}
         with self.lock:
             self._plans, self._plans_mark = built, mark

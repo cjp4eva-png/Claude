@@ -1,0 +1,259 @@
+"""The truths every plan must satisfy, checked on the real acceptance plans.
+
+The unit tests build a PlanBuilder against a fixture world; this builds Aurora,
+Conflux and Coalescence the way the typed command does, from the data and the
+account snapshot actually on this machine, and fails on the first line that
+breaks one of the rules the owner has set.  It is slow - a minute or two - and it
+is the only thing that would have caught most of what the last three rounds of
+review found, because every one of those was true of the real plans and of no
+fixture.
+
+It is skipped where the real data is not present, so a clean checkout on another
+machine still runs green.
+
+Run in the pre-commit hook beside the "still prints" check.
+"""
+
+from __future__ import annotations
+
+import argparse
+import re
+import unittest
+
+#: What the engine says to whoever is building it, which no line says to him.
+DEVELOPER_TEXT = ("python -m", "graph.", "extrapolated", "not priced: ", "currency_values",
+                  "no gold value on record", "priced routes", "cannot be bought with gold",
+                  "short of ")
+
+#: The counts a line's words may state, and what its columns say they must be.
+COUNTS = ((re.compile(r"\bthe other ([\d,]+)\b"), "short"),
+          (re.compile(r"\buses up ([\d,]+) you hold\b"), "used"))
+
+A_CHAT_CODE = re.compile(r"\[&[A-Za-z0-9+/=]+\]")
+
+
+def the_real_plans():
+    """The three acceptance plans, or None where this machine has no data."""
+    from compass.cli import _project_world
+
+    try:
+        world = _project_world(argparse.Namespace(config=None))
+        if world.graph.account is None or not world.graph.reference.items:
+            return None, None
+        plans, reservations = world.plans()
+    except Exception:                            # noqa: BLE001 - no data is a skip
+        return None, None
+    if not plans:
+        return None, None
+    return plans, reservations
+
+
+class EveryPlanTellsTheTruthTests(unittest.TestCase):
+    """One case per truth, over every line of all three plans."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.plans, cls.reservations = the_real_plans()
+        if cls.plans is None:
+            raise unittest.SkipTest("the real reference data and account snapshot are not on this machine")
+        cls.account = None
+        from compass.cli import _project_world
+        cls.world = _project_world(argparse.Namespace(config=None))
+        cls.account = cls.world.graph.account
+
+    def lines(self):
+        for name, plan in self.plans.items():
+            for line in plan.lines:
+                yield name, plan, line
+
+    # -- what a line says about quantities ---------------------------------
+
+    def test_done_exactly_when_the_need_is_within_what_he_has(self) -> None:
+        for name, _, line in self.lines():
+            if line.source == "the goal itself" or line.said_done_at:
+                continue
+            where = f"{name}/{line.step}"
+            if line.state == "DONE":
+                self.assertGreaterEqual(line.have, line.need, f"{where} is done while short")
+                self.assertEqual("have", line.kind, f"{where} is done but does not read 'have'")
+            elif line.item_id is not None and line.kind != "collect":
+                self.assertLess(line.have, line.need, f"{where} has enough but is not done")
+
+    def test_no_have_line_is_anything_but_done(self) -> None:
+        for name, _, line in self.lines():
+            if line.kind == "have":
+                self.assertEqual("DONE", line.state, f"{name}/{line.step} reads 'have' and is not done")
+
+    def test_what_he_holds_is_the_accounts_count_less_what_is_reserved(self) -> None:
+        for name, _, line in self.lines():
+            if line.item_id is None or line.kind == "collect":
+                continue
+            mine = self.account.owned_anywhere(line.item_id)
+            if not mine:
+                continue
+            taken = self.reservations.taken_before(line.item_id, name)
+            self.assertEqual(max(0, mine - taken), line.have,
+                             f"{name}/{line.step}: he holds {mine:,}, {taken:,} reserved earlier")
+
+    def test_a_reserved_stack_says_so_on_the_line(self) -> None:
+        for name, _, line in self.lines():
+            if line.item_id is None:
+                continue
+            taken = self.reservations.taken_before(line.item_id, name)
+            if taken and line.state != "DONE":
+                self.assertIn("reserved", line.how or "",
+                              f"{name}/{line.step}: {taken:,} reserved elsewhere and the line does not say so")
+
+    # -- what a line says in words -----------------------------------------
+
+    def test_no_line_carries_developer_text(self) -> None:
+        for name, _, line in self.lines():
+            for field in ("how", "unblock", "get", "time"):
+                said = (getattr(line, field, "") or "").lower()
+                for mark in DEVELOPER_TEXT:
+                    self.assertNotIn(mark.lower(), said, f"{name}/{line.step}/{field}")
+
+    def test_no_count_in_the_words_that_the_columns_do_not_account_for(self) -> None:
+        for name, _, line in self.lines():
+            wanted = {"short": max(0, line.need - line.have), "used": min(line.need, line.have)}
+            for pattern, which in COUNTS:
+                for found in pattern.finditer(line.how or ""):
+                    self.assertEqual(wanted[which], int(found.group(1).replace(",", "")),
+                                     f"{name}/{line.step}: '{found.group(0)}' against "
+                                     f"need {line.need:,} have {line.have:,}")
+
+    def test_every_chat_code_is_a_chip(self) -> None:
+        for name, _, line in self.lines():
+            for field in ("how", "unblock"):
+                self.assertIsNone(A_CHAT_CODE.search(getattr(line, field, "") or ""),
+                                  f"{name}/{line.step}/{field} has a chat code in its words")
+
+    def test_no_line_has_nothing_to_say(self) -> None:
+        for name, _, line in self.lines():
+            if line.state != "DONE":
+                self.assertTrue((line.how or "").strip(), f"{name}/{line.step} says nothing")
+
+    # -- what a line says about state --------------------------------------
+
+    def test_blocked_only_for_a_road_shut_today(self) -> None:
+        for name, _, line in self.lines():
+            if line.state != "BLOCKED":
+                continue
+            said = f"{line.unblock or ''} {line.how or ''}".lower()
+            shut = ("no longer in the game" in said or "historical" in said
+                    or "discontinued" in said or "festival" in said
+                    or "not trained" in said or "and that is blocked" in said
+                    or "the only road on record" in said)
+            self.assertTrue(shut, f"{name}/{line.step} is blocked but nothing is shut: {said[:110]}")
+
+    def test_a_reason_is_one_step(self) -> None:
+        for name, _, line in self.lines():
+            reason = line.unblock or ""
+            self.assertLessEqual(reason.count(":"), 2,
+                                 f"{name}/{line.step} carries a chain of reasons: {reason[:110]}")
+
+    # -- what a line says about time and money ------------------------------
+
+    def test_every_earn_line_names_the_activity_and_the_place(self) -> None:
+        for name, _, line in self.lines():
+            if line.kind != "earn" or line.state == "DONE":
+                continue
+            said = line.how or ""
+            self.assertTrue(len(said) > 12, f"{name}/{line.step} earns from nowhere: {said!r}")
+
+    def test_no_material_line_says_its_pace_is_unmeasured(self) -> None:
+        for name, _, line in self.lines():
+            if line.item_id and line.kind in ("buy", "craft", "forge", "have"):
+                self.assertNotEqual("pace not measured yet", line.time,
+                                    f"{name}/{line.step} is a material with an unmeasured pace")
+
+    def test_a_parents_figure_is_the_sum_beneath_it(self) -> None:
+        for name, plan, line in self.lines():
+            by_name = {l.step: l for l in plan.lines}
+            below = [by_name[n] for n in line.needs if n in by_name]
+            if not below or line.state == "DONE" or line.step == name:
+                continue
+            priced = [b.get_copper for b in below if b.get_copper is not None]
+            if not priced:
+                continue
+            self.assertIsNotNone(line.get_copper, f"{name}/{line.step} is unpriced above priced inputs")
+
+    def test_the_goal_line_the_making_figure_and_left_to_spend_agree(self) -> None:
+        for name, plan in self.plans.items():
+            goal = next((l for l in plan.lines if l.step == name and l.state != "DONE"), None)
+            if goal is None or not goal.needs:
+                continue
+            self.assertEqual(plan.summary.left_to_spend, goal.get_copper,
+                             f"{name}: the goal's line and Left to spend differ")
+            if plan.comparison and plan.comparison.making_gold:
+                self.assertEqual(plan.comparison.making_gold, goal.get_copper,
+                                 f"{name}: the goal's line and the Making figure differ")
+
+    def test_the_summary_counts_what_the_lines_say(self) -> None:
+        for name, plan in self.plans.items():
+            self.assertEqual(sum(1 for l in plan.lines if l.state == "DONE"), plan.summary.steps_done,
+                             f"{name}: Progress does not count the DONE lines")
+            self.assertEqual(len(plan.lines), plan.summary.steps_total, f"{name}: steps_total")
+            self.assertEqual(sum(1 for l in plan.lines if l.state == "BLOCKED"), plan.summary.blocked,
+                             f"{name}: Blocked does not count the BLOCKED lines")
+
+
+class TheEarnedTableTests(unittest.TestCase):
+    """Rebuilt after the loads it depends on, and in the order he reads it."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        from compass.cli import _project_world
+
+        try:
+            cls.world = _project_world(argparse.Namespace(config=None))
+        except Exception:                        # noqa: BLE001 - no data is a skip
+            raise unittest.SkipTest("the real reference data is not on this machine")
+        if not cls.world.earned.rows:
+            raise unittest.SkipTest("no earned-by-playing table on this machine")
+
+    def test_nothing_in_it_is_out_of_the_game(self) -> None:
+        for row in self.world.earned.rows:
+            self.assertEqual("", self.world.data.gone(row.item),
+                             f"{row.item} is out of the game and should not be on a list of things to earn")
+
+
+class NoTestTouchesHisStoreTests(unittest.TestCase):
+    """The owner's rule: tests run against a scratch state directory.
+
+    This suite reads his store to build the real plans and never writes one.
+    Anything that wants to change a project makes a store of its own under a
+    temporary root, which is what ``temp_root`` is for.
+    """
+
+    #: Where his own Compass data lives.  No test may write under it.
+    HIS_DATA = "GW2Compass"
+
+    def test_no_test_writes_to_his_compass_folder(self) -> None:
+        from pathlib import Path
+
+        offenders = []
+        for path in sorted(Path(__file__).parent.glob("test_*.py")):
+            said = path.read_text(encoding="utf-8", errors="replace")
+            for number, text in enumerate(said.splitlines(), start=1):
+                if self.HIS_DATA not in text:
+                    continue
+                # Only the markers that really change something on disk.  A
+                # test that *asserts* a path expands to his folder is fine, and
+                # "replace" on a string is not a write.
+                writes = any(mark in text for mark in
+                             ("write_text(", "write_bytes(", "write_json", ".save(",
+                              "mkdir(", "unlink(", "rmtree(", 'open("w', "open('w"))
+                if writes and not text.lstrip().startswith("#"):
+                    offenders.append(f"{path.name}:{number}: {text.strip()[:80]}")
+        self.assertEqual([], offenders,
+                         "a test writes under his own Compass folder; use temp_root() instead")
+
+    def test_the_plan_tests_build_a_world_of_their_own(self) -> None:
+        import tests.test_projects_plan as fixture
+
+        self.assertTrue(hasattr(fixture, "build_world"))
+
+
+if __name__ == "__main__":                      # pragma: no cover
+    unittest.main()

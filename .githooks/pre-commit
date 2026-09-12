@@ -62,4 +62,17 @@ for GOAL in Aurora Conflux Coalescence; do
     echo "pre-commit: $GOAL still prints."
 done
 
+# And then the truths, against those same real plans.  Printing is the floor;
+# this is the list of things every line has to be true about, and it is the only
+# check that would have caught most of what three rounds of review found - every
+# one of those was true of the real plans and of no fixture.
+TRUTHS="$WORKTREE/.plan-truths.txt"
+if ! (cd "$WORKTREE" && python -m unittest tests.test_plan_truths -q > "$TRUTHS" 2>&1); then
+    echo
+    echo "pre-commit: REFUSED - a plan broke one of the truths it has to satisfy."
+    tail -n 30 "$TRUTHS"
+    exit 1
+fi
+echo "pre-commit: the plans satisfy every truth."
+
 exit 0

@@ -868,6 +868,12 @@ class PlanBuilder:
         shut = self._through_something_gone(steps[0]) if steps else ""
         if shut:
             open_now = self._open_routes(alternatives)
+            # Among the roads still open, one he can walk today beats one he
+            # cannot: "after what you hold" decides which route, not only how
+            # much of it is left to get.  Conflux's second forge recipe takes the
+            # Attuned Mist Band on Supply Side Jesus's finger; the first wants a
+            # plain one for a hundred fractal relics.
+            open_now.sort(key=lambda step: bool(step.blocked))
             if open_now:
                 if plan is not None:
                     plan.notes.append(
@@ -1727,6 +1733,14 @@ class PlanBuilder:
                     other_ways=step.item_id is not None, source=step.kind)
         line.how, line.waypoints = _where_and_who(step)
         if step.kind == "owned":
+            # Where it is, when it is somewhere the holdings do not look: a ring
+            # on a finger reads "you have none on record" otherwise, which is
+            # the holdings speaking about a thing he is wearing.
+            account = self.graph.account
+            where = (account.owned_where(step.item_id)
+                     if account is not None and step.item_id is not None else "")
+            if where and "none on record" in line.how:
+                line.how = line.how.replace("you have none on record", where)
             line.how = _join("you already hold them, reserved to this project", line.how)
 
         if reserved and available < need:
@@ -1938,7 +1952,18 @@ class PlanBuilder:
             line.time = ""                    # his own measured pace, worked out below
         else:
             line.time = NOT_MEASURED
-        if not row.confirmed:
+        # The flag follows the row, in both directions.  A line can pick up
+        # "unconfirmed" from the wiki's prose on the way here, and a row he has
+        # since confirmed settles it: the table is where the answer lives.
+        if row.confirmed:
+            line.unconfirmed = False
+            line.how = line.how.replace(f"; {CHECK_IN_GAME}", "").replace(CHECK_IN_GAME, "").strip(" ;,")
+            # The tick box stays.  Confirming the row says "this is what earns
+            # it"; ticking the line says "I have done it", and the API cannot
+            # see a reward track's progress either way.
+            if row.item in plan.unconfirmed:
+                plan.unconfirmed.remove(row.item)
+        else:
             line.unconfirmed = True
             if CHECK_IN_GAME not in line.how:
                 line.how = _join(line.how, CHECK_IN_GAME)

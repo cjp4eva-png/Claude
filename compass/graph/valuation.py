@@ -192,6 +192,15 @@ class _Ledger:
     def __init__(self, account: AccountState | None,
                  spoken_for: Mapping[int, int] | None = None) -> None:
         held = {i: h.total for i, h in account.holdings.items()} if account else {}
+        if account is not None:
+            # A ring on a character's finger and a legendary in the armory are
+            # things he has: he can take them off and throw them in the forge.
+            # Holdings leave them out because they cannot be *sold*, which is a
+            # different question from whether a route can use them.
+            for item_id in set(account.armory) | set(account.equipped):
+                worn = account.owned_anywhere(int(item_id))
+                if worn > held.get(int(item_id), 0):
+                    held[int(item_id)] = worn
         if spoken_for:
             # Units another project is already holding are not on this project's
             # shelf.  Without this the same 1,396 Large Bones are promised twice
