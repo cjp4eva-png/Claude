@@ -1101,7 +1101,7 @@ def cmd_projects_dead_ends(args: argparse.Namespace) -> int:
         print()
     _legendary_cross_check(settings, walks)
     _write_unresolved(settings, dead, _earn_only_steps(walks) | _earn_only_lines(args))
-    _report_earned(settings, earned, dead)
+    _report_earned(settings, earned, dead, data=data, wanted=_wanted_by_his_projects(args))
     if args.out:
         path = Path(args.out)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -1265,7 +1265,19 @@ def _legendary_cross_check(settings: Settings, walks: list) -> None:
         print(f"    ... and {len(missed) - 10} more")
 
 
-def _report_earned(settings: Settings, earned: "EarnedTable", dead: list) -> None:
+def _wanted_by_his_projects(args: argparse.Namespace) -> set[str]:
+    """Everything the active plans are actually waiting on, by name."""
+    try:
+        world = _project_world(args)
+        plans, _ = world.plans()
+    except Exception:                            # noqa: BLE001 - a gap is an answer
+        return set()
+    return {line.step for plan in plans.values() for line in plan.lines
+            if line.state != "DONE"}
+
+
+def _report_earned(settings: Settings, earned: "EarnedTable", dead: list,
+                   data: Any = None, wanted: set[str] | None = None) -> None:
     """The curated table, brought in line with what this walk found.
 
     Rows the owner wrote or confirmed stay.  Rows the walk added itself last only
@@ -1274,6 +1286,13 @@ def _report_earned(settings: Settings, earned: "EarnedTable", dead: list) -> Non
     """
     still_missing = [d.what for d in dead if d.kind == "item" and d.weight >= 3]
     added, dropped = earned.refresh_from_walk(still_missing)
+    # A thing the wiki marks Historical, Discontinued or Unimplemented is not
+    # something to go and earn; it is gone, and the out-of-the-game rule owns it.
+    gone = []
+    if data is not None:
+        gone = [row for row in earned.rows if not row.confirmed and data.gone(row.item)]
+        for row in gone:
+            earned.rows.remove(row)
     # Whatever the wiki says in prose goes into the note of a row nobody has
     # filled in, so that when he opens the file to confirm one, the wiki's own
     # answer is already sitting there.
@@ -1284,7 +1303,14 @@ def _report_earned(settings: Settings, earned: "EarnedTable", dead: list) -> Non
         if sentence and not row.activity and sentence not in (row.note or ""):
             row.note = f"The wiki's Acquisition section says: {sentence}"
             filled += 1
+    # His own projects first: these are the rows an answer actually unblocks.
+    wanted = wanted or set()
+    earned.rows.sort(key=lambda r: (r.item not in wanted, r.item))
     path = earned.save(settings.storage.state_directory)
+    if gone:
+        print(f"{INFO} earned-by-playing: {len(gone)} row(s) dropped - the wiki says they are no "
+              f"longer in the game: " + ", ".join(r.item for r in gone[:4])
+              + (f" and {len(gone) - 4} more" if len(gone) > 4 else ""))
     if filled:
         print(f"{INFO} earned-by-playing: the wiki's own sentence added to {filled} row(s) "
               f"nobody has filled in yet.")
@@ -1292,9 +1318,14 @@ def _report_earned(settings: Settings, earned: "EarnedTable", dead: list) -> Non
         print(f"{INFO} earned-by-playing: {added} row(s) added, {dropped} no longer needed and removed.")
     unconfirmed = [r for r in earned.rows if not r.confirmed]
     print()
-    print(f"Earned by playing - {len(earned)} row(s), {len(earned.confirmed)} confirmed:")
+    needed = [r for r in earned.rows if r.item in wanted]
+    print(f"Earned by playing - {len(earned)} row(s), {len(earned.confirmed)} confirmed"
+          + (f"; the first {len(needed)} are what your projects are waiting on" if needed else "")
+          + ":")
     for row in earned.rows:
         mark = "confirmed" if row.confirmed else "NEEDS YOU"
+        if row.item not in wanted:
+            mark += ", optional"
         print(f"  [{mark}] {row.item[:34]:34} {row.activity or '(what earns it?)'}")
         if row.where or row.hours:
             print(f"             {row.where}" + (f"  about {row.hours:g} h" if row.hours else ""))
@@ -1541,6 +1572,7 @@ def cmd_check(args: argparse.Namespace) -> int:
     world = {"requirements": data, "graph": graph, "masteries": masteries,
              "account": AccountState.load(settings.storage.directory),
              "achievements": achievements, "earned": earned,
+             "acquisition_text": load_acquisition_text(settings.reference.directory),
              "index": ProjectIndex(graph, minis=load_minis(settings.reference.directory),
                                    requirements=data,
                                    wardrobe=load_wardrobe_sources(settings.reference.directory),

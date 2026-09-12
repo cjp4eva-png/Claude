@@ -1551,9 +1551,10 @@ class PlanBuilder:
             seen.add(key)
             speaker = self.speaks_for.get(key, step)
             line = self._line(speaker, plan)
-            line.needs = sorted({c.name for c in speaker.children
-                                 if c.kind != "recovered" and _act_on(c)
-                                 and (c.item_id, c.name) != key})
+            if line.source != "open-road":
+                line.needs = sorted({c.name for c in speaker.children
+                                     if c.kind != "recovered" and _act_on(c)
+                                     and (c.item_id, c.name) != key})
             plan.lines.append(line)
 
     def _pass_on_waiting(self, plan: Plan) -> None:
@@ -1722,6 +1723,22 @@ class PlanBuilder:
             line.marked = SEEN_BY_THE_API
             return line
         if step.blocked:
+            below = [c for c in step.children or ()
+                     if c.kind != "recovered" and _act_on(c) and c.blocked]
+            if below:
+                # The cause is beneath this line, and the line beneath it says so
+                # in its own words.  Carrying the whole trail up says five things
+                # where one will do, and _pass_on_waiting writes that one.
+                self._time(line, step)
+                return line
+            if _is_a_shortfall(step.blocked):
+                # Not shut: he has not got enough of it yet, and he can go and
+                # get more.  The line waits; the earn line below it is the work.
+                line.state = WAITING
+                line.how = _join(line.how, _first_cause(step.blocked))
+                self._time(line, step)
+                line.marked = line.marked or SEEN_BY_THE_API
+                return line
             # Before calling it blocked: is there a road that is open today?  The
             # cost model only knows the roads it can price, and the one it picked
             # is shut.  The blocked road stays reachable behind "other ways".
@@ -1733,6 +1750,10 @@ class PlanBuilder:
             # question nobody asked.
             open_road = None if step.name == self.goal_name else self._open_road(step.name)
             if open_road is not None:
+                # A different vendor's road, so the inputs the cost model found
+                # for its own route are not this one's price: the line is one
+                # route or it is two halves of two.
+                line.source = "open-road"
                 line.kind, line.how = open_road[0], open_road[1]
                 line.get, line.get_copper = ("not priced", None) if open_road[0] == EARN                     else (line.get, line.get_copper)
                 line.state = READY
@@ -1741,25 +1762,6 @@ class PlanBuilder:
                 if line.time == NOT_MEASURED:
                     line.state = WAITING
                 line.marked = SEEN_BY_THE_API
-                return line
-            below = [c for c in step.children or ()
-                     if c.kind != "recovered" and _act_on(c) and c.blocked]
-            if below:
-                # The cause is beneath this line, and the line beneath it says
-                # so in its own words.  Carrying the whole trail up - "Gift of
-                # Compassion: Gift of Desert Mastery: Gift of the Rider: Spirit
-                # of the Raptor: Elegy Mosaic: short of..." - says five things
-                # where one will do, and _pass_on_waiting writes that one.
-                self._time(line, step)
-                return line
-            if _is_a_shortfall(step.blocked):
-                # Not shut: he has not got enough of it yet, and he can go and
-                # get more.  The line waits; the earn line below it is where the
-                # work actually is.
-                line.state = WAITING
-                line.how = _join(line.how, _first_cause(step.blocked))
-                self._time(line, step)
-                line.marked = line.marked or SEEN_BY_THE_API
                 return line
             line.state, line.unblock = BLOCKED, step.blocked
             # Not for the goal: the plan is making it, so a vendor who stopped
@@ -1776,8 +1778,14 @@ class PlanBuilder:
                 line.unblock = f"{step.blocked}; nobody on your account has it - {guide}"
             line.how = _join(line.how, line.unblock)
         elif step.kind == "unknown":
-            line.state = BLOCKED
+            # Waiting, not blocked.  The cost model cannot price this, which
+            # says nothing about whether he can go and get it: BLOCKED is for a
+            # road shut today - a festival that is off, a discontinued thing, a
+            # gate he has not met - and "I cannot price it" is not one of those.
+            line.state = WAITING
             shut = self._closed_road(step.name)
+            if shut:
+                line.state = BLOCKED               # every road on record has closed
             line.unblock = (f"the only road on record: {shut}" if shut else
                             step.note or "nothing in the data says where this comes from")
             line.how = line.unblock

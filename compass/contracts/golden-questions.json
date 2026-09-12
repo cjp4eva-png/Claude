@@ -117,6 +117,80 @@
       ],
       "after_adoption": true,
       "note": "An input he already holds enough of was dropped from the plan entirely. A hundred of his hundred and seventy-five Pulsing Brandspark are spoken for by Coalescence the moment he commits to it, and safe-to-sell on the Item screen moved for a reason nothing on the screen said."
+    },
+    {
+      "id": "elegy-mosaics-coalescence-needs",
+      "asks": "How many Elegy Mosaics does Coalescence need?",
+      "answer": "the plan's own total over every parent that wants them, never one parent's share",
+      "source": "api",
+      "needs": [
+        "wiki-requirements",
+        "mysticcrafting",
+        "api-items"
+      ],
+      "after_adoption": true,
+      "note": "Four mount spirits want seventy-five each and the Funerary Incense route wants more again; the line said 75, which is the first parent's share and nobody's answer."
+    },
+    {
+      "id": "one-vendor-one-price",
+      "asks": "Which vendor sells the Mist Band (Infused) the plan prices, and for what?",
+      "answer": "one vendor, and the inputs beneath the line are that vendor's price and nothing else",
+      "source": "api",
+      "needs": [
+        "wiki-requirements",
+        "mysticcrafting",
+        "api-items"
+      ],
+      "after_adoption": true,
+      "note": "The line named the Ascended Armor League Vendor and listed the fractal route's inputs beneath it: the words from one offer and the price from another."
+    },
+    {
+      "id": "nothing-in-coalescence-is-blocked",
+      "asks": "Is anything in Coalescence blocked today?",
+      "answer": "no; being short of a currency he can earn is waiting, not blocking",
+      "source": "api",
+      "needs": [
+        "wiki-requirements",
+        "mysticcrafting",
+        "api-items"
+      ],
+      "after_adoption": true,
+      "note": "It read \"Blocked 12 steps\" with nothing shut at all.  BLOCKED is for a road closed today: a festival that is off, a discontinued thing, a gate he has not met."
+    },
+    {
+      "id": "coalescence-collections",
+      "asks": "Which collections does Coalescence need?",
+      "answer": "Coalescence I: Unbridled, II: The Gift and III: Culmination, each with its parts in the plan",
+      "source": "api",
+      "needs": [
+        "api-achievements",
+        "mysticcrafting"
+      ],
+      "after_adoption": true,
+      "note": "Two of the three were missing entirely: their vendor offers said \"requires Coalescence III: Culmination (not checked)\" and were priced at a gold each."
+    },
+    {
+      "id": "no-developer-text-on-any-line",
+      "asks": "Does any line of any plan carry developer text?",
+      "answer": "none",
+      "source": "api",
+      "needs": [
+        "mysticcrafting",
+        "api-items"
+      ],
+      "after_adoption": true,
+      "note": "\"Run 'python -m compass currencies'\", \"graph.currency_values\", \"not extrapolated\", \"not priced: Lodestone, Crystal, Hidden Treasure (item)\" - all notes from the engine to whoever is building it."
+    },
+    {
+      "id": "storm-wizard-acquisition-sentence",
+      "asks": "What does the wiki say earns a Storm Wizard Z-1?",
+      "answer": "Reward for completing Super Adventure Box World 2-Zone 1 in Tribulation Mode, with no table of contents in front of it",
+      "source": "wiki",
+      "needs": [
+        "wiki-acquisition"
+      ],
+      "after_adoption": true,
+      "note": "189 of the 3,020 stored sentences began with the page's own table of contents, and the rotation that puts the activity first cut inside it in seventeen."
     }
   ]
 }

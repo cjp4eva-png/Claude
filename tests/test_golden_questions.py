@@ -39,7 +39,11 @@ class TheQuestionsAreWrittenDownTests(unittest.TestCase):
                           "battle-master-offer-is-historical",
                           "conflux-is-made-in-the-forge",
                           "meditation-logbook-forge-recipe",
-                          "held-inputs-stay-on-the-plan"}, pending)
+                          "held-inputs-stay-on-the-plan",
+                          "elegy-mosaics-coalescence-needs", "one-vendor-one-price",
+                          "nothing-in-coalescence-is-blocked", "coalescence-collections",
+                          "no-developer-text-on-any-line",
+                          "storm-wizard-acquisition-sentence"}, pending)
 
 
 class AskingThemTests(unittest.TestCase):

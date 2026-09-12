@@ -1380,11 +1380,25 @@ class Graph:
             return CostResult(item, need, None, "unknown", "unknown", [step], have=have,
                               opportunity=opportunity, opportunity_unknown=opportunity_unknown, notes=notes)
 
-        def rank(option: tuple[Step, int]) -> tuple[int, int, int]:
+        def still_to_earn(step: Step) -> int:
+            """How much of what he cannot buy this road still wants of him.
+
+            Two roads with no gold price rank the same on money, which left the
+            choice to whichever happened to come first.  The one that asks less
+            of him is the better road.
+            """
+            return sum(max(0, child.shortfall) for child in step.children
+                       if child.kind == "currency" and child.name != "Coin")
+
+        def rank(option: tuple[Step, int]) -> tuple[int, int, int, int]:
             step = option[0]
             known = step.total is not None and step.confidence != "unknown"
             economic = (step.total or 0) + (step.opportunity or 0) - (step.recovered or 0)
-            return (0 if known and not step.blocked else 1 if known else 2, economic, option[1])
+            # For a road he cannot simply pay for, how much it still asks of him
+            # comes before what the engine can put a gold value on: a currency
+            # with no gold value looks free, which made the longer walk win.
+            return (0 if known and not step.blocked else 1 if known else 2,
+                    still_to_earn(step) if step.blocked else 0, economic, option[1])
 
         best_index = min(range(len(options)), key=lambda i: rank(options[i]))
         best, time_ms = options[best_index]
@@ -1403,6 +1417,16 @@ class Graph:
                     q_economic = (q_step.total or 0) + (q_step.opportunity or 0) - (q_step.recovered or 0)
                     b_economic = (best.total or 0) + (best.opportunity or 0) - (best.recovered or 0)
                     fastest = Fastest(q_step, options[quickest][1], duration(quickest)[0], q_economic - b_economic)
+        # When the choice came down to how much he still has to earn, say so:
+        # the road not taken is one click away under "other ways", and he should
+        # know why this one is in front of him.
+        asked = still_to_earn(best)
+        if asked and best.blocked:
+            others = [still_to_earn(step) for i, (step, _) in enumerate(options)
+                      if i != best_index and step.blocked and still_to_earn(step)]
+            if others and min(others) > asked:
+                best.note = f"{best.note}; fewer to earn than the other {len(others)} way(s)"
+
         self._ledger.restore(states[best_index])
         best.quantity = need
         best.have = have

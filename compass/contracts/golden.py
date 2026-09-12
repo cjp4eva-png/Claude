@@ -322,7 +322,129 @@ def _held_inputs(ctx: Mapping[str, Any]) -> tuple[bool, str]:
                   f"done and reserved to the project")
 
 
+def _a_plan(ctx: Mapping[str, Any], name: str):
+    """One project's plan, built the way the screen builds it."""
+    from ..projects import PlanBuilder, Project
+
+    return PlanBuilder(graph=ctx["graph"], data=ctx.get("requirements"),
+                       achievements=ctx.get("achievements") or {},
+                       index=ctx.get("index"), masteries=ctx.get("masteries") or {},
+                       acquisition_text=ctx.get("acquisition_text") or {},
+                       ).build(Project(name=name, kind="item"))
+
+
+def _elegy_mosaics(ctx: Mapping[str, Any]) -> tuple[bool, str]:
+    """A thing several parents want is wanted as many times as they want it."""
+    if ctx.get("graph") is None:
+        return False, "the item data is not loaded"
+    plan = _a_plan(ctx, "Coalescence")
+    line = next((l for l in plan.lines if l.step == "Elegy Mosaic"), None)
+    if line is None:
+        return False, "Coalescence's plan does not mention Elegy Mosaics at all"
+    wants = [l for l in plan.lines if "Elegy Mosaic" in (l.how or "")]
+    if line.need <= 75:
+        return False, (f"the line says {line.need:,}, which is one parent's share; "
+                       f"{len(wants)} lines want them")
+    return True, f"{line.need:,} over every parent that wants them, and he holds {line.have:,}"
+
+
+def _one_vendor_one_price(ctx: Mapping[str, Any]) -> tuple[bool, str]:
+    """A line is one route: its vendor, its place, its inputs."""
+    if ctx.get("graph") is None:
+        return False, "the item data is not loaded"
+    plan = _a_plan(ctx, "Conflux")
+    line = next((l for l in plan.lines if l.step == "Mist Band (Infused)"), None)
+    if line is None:
+        return False, "the Mist Band (Infused) is not on Conflux's plan"
+    said = line.how or ""
+    # The two roads to it are the fractal vendor and the WvW one; naming one and
+    # pricing the other is the fault this asks about.
+    fractal = "Pristine Fractal Relic" in line.needs
+    wvw = "WvW Skirmish Claim Ticket" in line.needs or "Memory of Battle" in line.needs
+    if fractal and wvw:
+        return False, f"the line lists both roads' inputs: {line.needs}"
+    wanted = "Pristine Fractal Relic" if fractal else "WvW Skirmish Claim Ticket"
+    if wanted.split()[0] not in said and not any(v in said for v in ("PFR", "Vendor", "Observatory",
+                                                                    "Mistlock", "Armor")):
+        return False, f"the line prices {wanted} and names nobody who sells it for that: {said[:90]}"
+    return True, f"one vendor: {said[:70]}, paid in {wanted}"
+
+
+def _nothing_blocked_in_coalescence(ctx: Mapping[str, Any]) -> tuple[bool, str]:
+    """Short of something he can go and earn is waiting, not blocking."""
+    if ctx.get("graph") is None:
+        return False, "the item data is not loaded"
+    plan = _a_plan(ctx, "Coalescence")
+    shut = [l for l in plan.lines if l.state == "BLOCKED"]
+    if shut:
+        return False, (f"{len(shut)} blocked: "
+                       + "; ".join(f"{l.step} - {(l.unblock or l.how or '')[:60]}" for l in shut[:3]))
+    waiting = next((l for l in plan.lines if l.state == "WAITING"), None)
+    return True, ("nothing is shut; the first thing waiting is "
+                  + (f"{waiting.step}" if waiting else "nothing at all"))
+
+
+def _coalescence_collections(ctx: Mapping[str, Any]) -> tuple[bool, str]:
+    """Three collections, each opened into its parts."""
+    if ctx.get("graph") is None or not ctx.get("achievements"):
+        return False, "the item or achievement data is not loaded"
+    plan = _a_plan(ctx, "Coalescence")
+    wanted = ("Coalescence I: Unbridled", "Coalescence II: The Gift",
+              "Coalescence III: Culmination")
+    on_it = {l.step: l for l in plan.lines if l.kind == "collect"}
+    missing = [name for name in wanted if name not in on_it]
+    if missing:
+        return False, f"missing from the plan: {', '.join(missing)}"
+    unopened = [name for name in wanted
+                if not any(l.group == name for l in plan.lines)]
+    if unopened:
+        return False, f"on the plan but not opened into their parts: {', '.join(unopened)}"
+    counted = ", ".join(f"{name} {on_it[name].have:,} of {on_it[name].need:,}" for name in wanted)
+    return True, counted
+
+
+#: Words the engine says to whoever is building it, which no plan line says to him.
+_DEVELOPER_TEXT = ("python -m", "graph.", "extrapolated", "not priced: ", "currency_values",
+                   "no gold value on record", "priced routes")
+
+
+def _no_developer_text(ctx: Mapping[str, Any]) -> tuple[bool, str]:
+    """Every line of every plan, read as a person reads it."""
+    if ctx.get("graph") is None:
+        return False, "the item data is not loaded"
+    found: list[str] = []
+    for name in ("Conflux", "Coalescence"):
+        for line in _a_plan(ctx, name).lines:
+            for field in ("how", "unblock", "get", "time"):
+                said = getattr(line, field, "") or ""
+                for mark in _DEVELOPER_TEXT:
+                    if mark in said:
+                        found.append(f"{name}/{line.step}/{field}: {mark}")
+                        break
+    if found:
+        return False, f"{len(found)} line(s): " + "; ".join(found[:3])
+    return True, "none, on either acceptance plan"
+
+
+def _storm_wizard_sentence(ctx: Mapping[str, Any]) -> tuple[bool, str]:
+    """The wiki's own words, with the page furniture taken off them."""
+    said = (ctx.get("acquisition_text") or {}).get("Storm Wizard Z-1")
+    if not said:
+        return False, "the wiki's Acquisition section for it is not loaded"
+    if said.lower().startswith("contents"):
+        return False, f"it still begins with the page's table of contents: {said[:70]}"
+    if "Tribulation Mode" not in said:
+        return False, f"it does not say what earns it: {said[:90]}"
+    return True, said[:120]
+
+
 ASKERS: dict[str, Callable[[Mapping[str, Any]], tuple[bool, str]]] = {
+    "elegy-mosaics-coalescence-needs": _elegy_mosaics,
+    "one-vendor-one-price": _one_vendor_one_price,
+    "nothing-in-coalescence-is-blocked": _nothing_blocked_in_coalescence,
+    "coalescence-collections": _coalescence_collections,
+    "no-developer-text-on-any-line": _no_developer_text,
+    "storm-wizard-acquisition-sentence": _storm_wizard_sentence,
     "held-inputs-stay-on-the-plan": _held_inputs,
     "meditation-logbook-forge-recipe": _meditation_logbook,
     "conflux-is-made-in-the-forge": _conflux_recipe,

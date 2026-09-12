@@ -23,6 +23,7 @@ from compass.projects import (
     PlanBuilder,
     Project,
     READY,
+    WAITING,
     RequirementData,
 )
 
@@ -228,7 +229,10 @@ class WhatTheWikiSaysTests(unittest.TestCase):
         step = Step("unknown", 99, "Something Obscure", 1, None, "unknown",
                     "nothing in the data says where this comes from")
         line = builder._line(step, Plan(project=Project(name="x")))
-        self.assertEqual(BLOCKED, line.state)
+        # Waiting, not blocked: that the cost model cannot price it says nothing
+        # about whether he can go and get it, and BLOCKED is for a road shut
+        # today - a festival that is off, a discontinued thing, a gate unmet.
+        self.assertEqual(WAITING, line.state)
         self.assertIn("nothing in the data", line.unblock)
 
 
