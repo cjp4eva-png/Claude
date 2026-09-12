@@ -85,7 +85,12 @@ class DisclosureOfOddsSource(ReferenceSource):
     live_filename = "disclosure-of-odds.json"
     default_url = DEFAULT_ODDS_URL
     default_cadence_days = 7
-    default_auto_adopt = False
+    #: Adopted by itself, like everything else, since 2026-09-12: under
+    #: automation "held for review" means "never".  A change is reported - the
+    #: status screen carries "ArenaNet changed the Black Lion odds on <date>" -
+    #: and every adopted version is kept, so what changed can still be read.
+    default_auto_adopt = True
+    keep_history = True
 
     def __init__(self, http: HttpClient | None = None) -> None:
         self.http = http

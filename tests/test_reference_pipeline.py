@@ -99,6 +99,90 @@ class PipelineTests(unittest.TestCase):
         store.refresh("estreya")
         self.assertFalse(store.staging_dir("estreya").exists())
 
+    # -- a game update ------------------------------------------------------
+
+    def test_a_build_change_is_written_down_the_moment_it_is_seen(self) -> None:
+        # Before anything is refreshed: a window opened mid-refresh has to be
+        # able to say "the game updated on Tuesday; this data is from before it".
+        store = self.store()
+        store.note_game_build(205780)
+        store.refresh("estreya")
+        self.assertEqual(205780, store.manifest.get("estreya").game_build,
+                         "a web source cannot say what build it was taken under; the store can")
+        self.assertIsNone(store.manifest.game_update)
+        self.assertEqual([], store.behind_the_update())
+
+        self.clock.advance(days=3)
+        with self.assertLogs(self.log, level="WARNING"):
+            self.assertTrue(store.note_game_build(205900))
+        update = store.manifest.game_update
+        self.assertEqual({"build": 205900, "previous": 205780}, {k: update[k] for k in ("build", "previous")})
+        self.assertEqual(self.clock.now().isoformat(), update["seen_at"])
+        self.assertEqual([], store.behind_the_update(),
+                         "this source does not follow the build, so it is not behind anything")
+        # And it is on disk, for whoever opens the window next.
+        from compass.manifest import Manifest
+        self.assertEqual(205900, Manifest.load(store.manifest.path).game_build)
+
+    def test_a_source_that_follows_the_build_is_due_when_it_changes(self) -> None:
+        self.source.refresh_on_game_build = True
+        try:
+            store = self.store()
+            store.note_game_build(205780)
+            store.refresh("estreya")
+            due, why = store.is_due("estreya")
+            self.assertFalse(due, why)
+            store.note_game_build(205900)
+            due, why = store.is_due("estreya")
+            self.assertTrue(due)
+            self.assertIn("game build changed 205780 -> 205900", why)
+            self.assertEqual(["estreya"], store.behind_the_update(),
+                             "it follows the build, so it is holding data from before the update")
+            store.refresh("estreya", force=True)
+            self.assertEqual([], store.behind_the_update(), "and adopting clears it")
+        finally:
+            self.source.refresh_on_game_build = False
+
+    def test_the_wiki_is_topped_up_daily_for_a_fortnight_after_an_update(self) -> None:
+        # Editors fill a patch in over days, so a weekly clock would miss most
+        # of it; a fortnight later the weekly clock takes over again.
+        self.source.refresh_on_game_build = True
+        self.source.daily_for_days_after_a_build_change = 14
+        try:
+            store = self.store(cadence_days={"estreya": 7})
+            store.note_game_build(205780)
+            store.refresh("estreya")
+            store.note_game_build(205900)
+            store.refresh("estreya", force=True)          # catches up on the change
+
+            self.clock.advance(days=0.5)
+            due, why = store.is_due("estreya")
+            self.assertFalse(due, why)
+            self.assertIn("daily while the update is new", why)
+
+            self.clock.advance(days=0.6)
+            due, why = store.is_due("estreya")
+            self.assertTrue(due, why)
+            self.assertIn("daily for 14 days after a game update", why)
+
+            store.refresh("estreya", force=True)
+            self.clock.advance(days=15)
+            due, why = store.is_due("estreya")
+            self.assertTrue(due, why)
+            self.assertIn("refreshed every 7", why, "past the fortnight, the weekly clock again")
+        finally:
+            self.source.refresh_on_game_build = False
+            self.source.daily_for_days_after_a_build_change = 0
+
+    def test_a_source_that_ignores_the_build_keeps_its_own_clock(self) -> None:
+        store = self.store(cadence_days={"estreya": 7})
+        store.note_game_build(205780)
+        store.refresh("estreya")
+        store.note_game_build(205900)
+        due, why = store.is_due("estreya")
+        self.assertFalse(due, why)
+        self.assertIn("refreshed every 7", why)
+
     # -- case 1: fetch failure ---------------------------------------------
 
     def test_fetch_failure_keeps_the_existing_copy_and_marks_stale(self) -> None:

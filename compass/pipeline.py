@@ -98,6 +98,14 @@ class ReferenceSource(ABC):
     #: Set by the store just before ``fetch``: whether a live copy exists.  A
     #: source may use it to decide whether a fallback is appropriate.
     has_live_copy: bool = False
+    #: Also due when the game build differs from the one this copy was taken
+    #: under.  The ArenaNet datasets have always done this by asking /v2/build;
+    #: a web source cannot ask, so the store tells it (``ReferenceStore.game_build``)
+    #: and stamps the build on the entry when the copy is adopted.
+    refresh_on_game_build: bool = False
+    #: For the days just after a game update, refresh daily instead of on the
+    #: usual clock.  The wiki is filled in over days, not in the first hour.
+    daily_for_days_after_a_build_change: float = 0
 
     @abstractmethod
     def fetch(self, staging: Path, settings: Settings) -> Fetched:
@@ -207,6 +215,7 @@ class ReferenceStore:
         *,
         clock: Clock | None = None,
         logger: Any = None,
+        game_build: int | None = None,
     ) -> None:
         self.settings = settings
         self.root = Path(settings.reference.directory)
@@ -215,6 +224,28 @@ class ReferenceStore:
         self.log = logger or get_logger("reference")
         self.root.mkdir(parents=True, exist_ok=True)
         self.manifest = Manifest.load(self.root / MANIFEST_FILENAME)
+        #: The game build, asked once by whoever is driving and passed in here,
+        #: so that deciding what is due costs no requests at all.
+        self.game_build: int | None = game_build
+
+    def note_game_build(self, build: int | None) -> bool:
+        """Tell the store what the build is; True the first time a change is seen.
+
+        The change is written down the moment it is seen, before anything has
+        been refreshed, so that a window opened mid-refresh can say "the game
+        updated on Tuesday; this data is from before it" rather than nothing.
+        """
+        if build is None:
+            return False
+        self.game_build = int(build)
+        changed = self.manifest.note_game_build(build, self.clock.now())
+        if changed:
+            update = self.manifest.game_update or {}
+            self.log.warning("game updated %s", fields(previous=update.get("previous"),
+                                                       build=update.get("build"),
+                                                       datasets=len(self.behind_the_update())))
+        self._save()
+        return changed
 
     # ------------------------------------------------------------- layout --
 
@@ -283,6 +314,9 @@ class ReferenceStore:
             return True, "never loaded"
         if entry.status in ("stale", "failed"):
             return True, f"marked {entry.status}"
+        build_due = self._build_change_due(source, entry, now)
+        if build_due is not None:
+            return build_due
         cadence = self.cadence_days(name)
         if entry.status == "needs_review":
             stamp = parse_time((entry.pending or {}).get("fetched_at"))
@@ -298,6 +332,55 @@ class ReferenceStore:
         if age >= cadence:
             return True, f"{age:.0f} days old, refreshed every {cadence:g}"
         return False, f"{age:.0f} days old, refreshed every {cadence:g}"
+
+    def _build_for(self, source: ReferenceSource, reported: int | None) -> int | None:
+        """The build a copy was taken under: what it said, or what the store knows.
+
+        A web source cannot report a build; the store can, and the fact is true
+        of the copy either way.
+        """
+        return reported if reported is not None else self.game_build
+
+    def follows_the_build(self, name: str) -> bool:
+        """Whether a game update is a reason to refresh this one."""
+        source = self.sources.get(name)
+        return bool(source is not None and (source.refresh_on_game_build or source.kind == "arenanet"))
+
+    def behind_the_update(self) -> list[str]:
+        """Datasets the game update touched that have not caught up yet.
+
+        Only the ones an update touches: the gem store rotating on its own daily
+        clock is not "data from before the update", and saying so would put a
+        line on the screen that never goes away.
+        """
+        if self.game_build is None:
+            return []
+        out = []
+        for name in self.sources:
+            entry = self.manifest.get(name)
+            if entry is None or not entry.game_build or not self.follows_the_build(name):
+                continue
+            if int(entry.game_build) != int(self.game_build):
+                out.append(name)
+        return sorted(out)
+
+    def _build_change_due(self, source: ReferenceSource | None, entry: SourceEntry,
+                          now: _dt.datetime) -> tuple[bool, str] | None:
+        """What a game update means for a source that asked to hear about one."""
+        if source is None or not source.refresh_on_game_build or self.game_build is None:
+            return None
+        if entry.game_build is None or int(entry.game_build) != int(self.game_build):
+            return True, f"game build changed {entry.game_build} -> {self.game_build}"
+        window = float(source.daily_for_days_after_a_build_change or 0)
+        if window <= 0:
+            return None                        # its ordinary clock decides
+        seen = parse_time((self.manifest.game_update or {}).get("seen_at"))
+        if seen is None or (now - seen).total_seconds() > window * 86400:
+            return None
+        age = entry.age_days(now)
+        if age is None or age >= 1.0:
+            return True, f"refreshed daily for {window:g} days after a game update"
+        return False, f"refreshed daily while the update is new; last looked {age * 24:.0f} h ago"
 
     def overdue(self, entry: SourceEntry, now: _dt.datetime) -> bool:
         cadence = self.cadence_days(entry.name)
@@ -376,8 +459,9 @@ class ReferenceStore:
             entry.status = "current"
             entry.failure_reason = None
             entry.failed_at = None
-            if fetched.game_build is not None:
-                entry.game_build = fetched.game_build
+            # It looked, under this build, and found the same data.  Writing the
+            # build down is what stops it looking again every hour.
+            entry.game_build = self._build_for(source, fetched.game_build) or entry.game_build
             if entry.pending:
                 # Upstream now matches what we already serve: nothing to review.
                 self._discard_pending(source, entry, "upstream matches the live copy again")
@@ -441,7 +525,8 @@ class ReferenceStore:
         if source.keep_history and entry.has_copy:
             self._record_changes(source, now, version, changes)
         self._apply(entry, live, content_hash, size, version, validation.counts, fetched.origin, now,
-                    game_build=fetched.game_build, schema_version=fetched.schema_version)
+                    game_build=self._build_for(source, fetched.game_build),
+                    schema_version=fetched.schema_version)
         if entry.pending:
             self._discard_pending(source, entry, "a newer copy was adopted")
         self._clear_staging(staging)

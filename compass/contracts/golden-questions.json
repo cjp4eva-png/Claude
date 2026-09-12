@@ -280,6 +280,17 @@
       ],
       "after_adoption": false,
       "note": "Listing 28, item 19675, on 2026-09-12. The season ending 2026-09-15 replaces the whole list, so this is also the question that says whether the new season's listings arrived."
+    },
+    {
+      "id": "wizards-vault-season-dates",
+      "asks": "Which Wizard's Vault season is running, and when does it end?",
+      "answer": "The Only Way Season, ending 2026-09-15 - which is also the day the next game update is expected",
+      "source": "api",
+      "needs": [
+        "api-wizardsvault"
+      ],
+      "after_adoption": false,
+      "note": "Loaded 2026-09-12: 91 listings and 139 objectives, matching the two listing datasets. A Vault route line quotes the end date, so a plan that says 'up to 20 a season' has to be able to say when the season ends. When the new season starts this answer changes, and that is the question saying the refresh worked."
     }
   ]
 }

@@ -112,10 +112,43 @@ class Manifest:
         sources: Mapping[str, SourceEntry] | None = None,
         *,
         generated_at: str | None = None,
+        game_build: int | None = None,
+        game_update: Mapping[str, Any] | None = None,
     ) -> None:
         self.path = Path(path)
         self.sources: dict[str, SourceEntry] = dict(sources or {})
         self.generated_at = generated_at
+        #: The game build the refresh last saw.  Compared with each entry's own
+        #: build to say which datasets are from before the update.
+        self.game_build = game_build
+        #: The last build change seen: ``{"build", "previous", "seen_at"}``.
+        #: Kept after every dataset has caught up, because "the game updated on
+        #: Tuesday" is worth knowing for longer than the refresh takes.
+        self.game_update: dict[str, Any] | None = dict(game_update) if game_update else None
+
+    def note_game_build(self, build: int | None, now: _dt.datetime) -> bool:
+        """Record the build, and whether this is the first sight of a change.
+
+        The build a dataset was taken under is on its own entry, so the first
+        time this is ever called there is a build to compare against even though
+        nothing has been written here yet.
+        """
+        if build is None:
+            return False
+        known = self.game_build
+        if known is None:
+            builds = [e.game_build for e in self.sources.values() if e.game_build]
+            known = max(builds) if builds else None
+        self.game_build = int(build)
+        if known is None or int(build) == int(known):
+            return False
+        self.game_update = {"build": int(build), "previous": int(known), "seen_at": _iso(now)}
+        return True
+
+    @property
+    def updated_on(self) -> str | None:
+        """When the game last updated, as the screens word it."""
+        return (self.game_update or {}).get("seen_at")
 
     @classmethod
     def load(cls, path: str | os.PathLike[str]) -> "Manifest":
@@ -141,7 +174,8 @@ class Manifest:
             for name, entry in raw.get("sources", {}).items()
             if isinstance(entry, dict)
         }
-        return cls(target, sources, generated_at=raw.get("generated_at"))
+        return cls(target, sources, generated_at=raw.get("generated_at"),
+                   game_build=raw.get("game_build"), game_update=raw.get("game_update"))
 
     def get(self, name: str) -> SourceEntry | None:
         return self.sources.get(name)
@@ -153,6 +187,8 @@ class Manifest:
     def to_dict(self) -> dict[str, Any]:
         return {
             "generated_at": self.generated_at,
+            "game_build": self.game_build,
+            "game_update": dict(self.game_update) if self.game_update else None,
             "sources": {name: entry.to_dict() for name, entry in sorted(self.sources.items())},
         }
 

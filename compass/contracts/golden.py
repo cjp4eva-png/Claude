@@ -580,6 +580,24 @@ def _vault_mystic_clover(ctx: Mapping[str, Any]) -> tuple[bool, str]:
                   f"in the {row.get('type')} table (listing {row.get('id')} of {len(listings)})")
 
 
+def _vault_season(ctx: Mapping[str, Any]) -> tuple[bool, str]:
+    """Which season is running, and when it ends."""
+    path = _reference(ctx, "api-wizardsvault", "wizardsvault.jsonl")
+    if path is None:
+        return False, "the Wizard's Vault season is not loaded"
+    with path.open(encoding="utf-8") as handle:
+        rows = [json.loads(line) for line in handle if line.strip()]
+    season = next((r for r in rows if r.get("title")), None)
+    if season is None:
+        return False, "the season file has no season in it"
+    listings, objectives = season.get("listings") or (), season.get("objectives") or ()
+    if not listings or not objectives:
+        return False, f"{season.get('title')} with {len(listings)} listings and {len(objectives)} objectives"
+    return True, (f"{season.get('title')}, {str(season.get('start'))[:10]} to "
+                  f"{str(season.get('end'))[:10]}, {len(listings)} listings and "
+                  f"{len(objectives)} objectives")
+
+
 #: Words the engine says to whoever is building it, which no plan line says to him.
 _DEVELOPER_TEXT = ("python -m", "graph.", "extrapolated", "not priced: ", "currency_values",
                    "no gold value on record", "priced routes")
@@ -628,6 +646,7 @@ ASKERS: dict[str, Callable[[Mapping[str, Any]], tuple[bool, str]]] = {
     "drop-rates-bag-of-gear": _drop_rates_bag_of_gear,
     "psna-six-agents-seven-days": _psna_agents_and_pool,
     "wizards-vault-mystic-clover-cost": _vault_mystic_clover,
+    "wizards-vault-season-dates": _vault_season,
     "no-developer-text-on-any-line": _no_developer_text,
     "storm-wizard-acquisition-sentence": _storm_wizard_sentence,
     "held-inputs-stay-on-the-plan": _held_inputs,

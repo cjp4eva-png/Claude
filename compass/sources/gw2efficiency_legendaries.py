@@ -66,8 +66,13 @@ class Gw2EfficiencyLegendariesSource(ReferenceSource):
     description = "every legendary with its type, generation and precursor (gw2efficiency static data, MIT)"
     live_filename = "legendaries.jsonl"
     #: Loaded once and refreshed by hand.  Nothing here runs on a timer.
-    default_cadence_days = 3650
+    #: A list of legendaries: a new one arrives with a game update, so this
+    #: follows the build as well as a weekly clock.  Not named in the owner's
+    #: clock list of 2026-09-12; left at ten years it would never move again,
+    #: and Tuesday's patch adds a legendary.
+    default_cadence_days = 7
     default_auto_adopt = True
+    refresh_on_game_build = True
     floor = 100
 
     def __init__(self, http: HttpClient | None = None) -> None:

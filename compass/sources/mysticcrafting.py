@@ -40,6 +40,12 @@ class MysticCraftingSource(LocalFileSource):
     description = "vendors, vendor prices, purchase caps, Mystic Forge recipes (Mystic Crafting addon)"
     live_filename = "mysticcrafting-data.db"
     patterns = ("mysticcrafting-data.db", "mysticcrafting*.db")
+    #: The file on the NAS is looked at every day and copied only when its date
+    #: has changed: thirty-nine megabytes is not worth copying to find out it is
+    #: the same file.  Adopted by itself since 2026-09-12 - it is guarded by the
+    #: thirteen-table contract and by the golden questions that read it.
+    default_cadence_days = 1
+    default_auto_adopt = True
 
     #: Sanity floors for a *first* load, when there is no previous copy to
     #: compare against.  Roughly half the counts known in September 2026, so

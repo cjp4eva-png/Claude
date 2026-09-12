@@ -17,6 +17,8 @@ import datetime as _dt
 import shutil
 from pathlib import Path
 
+from typing import Any
+
 from gw2api.settings import Settings
 
 from ..pipeline import Fetched, ReferenceSource
@@ -47,6 +49,23 @@ class LocalFileSource(ReferenceSource):
         """Files without a version inside carry the date they were last changed."""
         stamp = _dt.datetime.fromtimestamp(path.stat().st_mtime, tz=_dt.timezone.utc)
         return f"file dated {stamp:%Y-%m-%d}"
+
+    def is_due(self, entry: Any, now: Any, store: Any) -> tuple[bool, str] | None:
+        """Look at the file's date; copy it only when that has changed.
+
+        The version of a hand-loaded file is the date it was last written, and
+        it is already recorded against the adopted copy.  Checking it costs a
+        stat; copying to find out costs the whole file.
+        """
+        if entry is None or not entry.has_copy or entry.status in ("stale", "failed"):
+            return None                      # the generic rules already say "due"
+        try:
+            version = self.version_of(self.locate(Path(store.settings.reference.local_files_directory)))
+        except (OSError, FileNotFoundError):
+            return None                      # unreachable: let the ordinary rules try and record why
+        if version and version == entry.upstream_version:
+            return False, f"the file has not changed ({version})"
+        return True, f"the file changed: {entry.upstream_version} -> {version}"
 
     def fetch(self, staging: Path, settings: Settings) -> Fetched:
         origin = self.locate(Path(settings.reference.local_files_directory))

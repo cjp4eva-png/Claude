@@ -111,6 +111,7 @@ ARENANET_REFERENCE_SOURCES: tuple[str, ...] = (
     "api-worldbosses",
     "api-wizardsvault-listings",
     "api-wizardsvault-objectives",
+    "api-wizardsvault",
 )
 
 

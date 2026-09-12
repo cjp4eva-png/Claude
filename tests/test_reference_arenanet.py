@@ -244,7 +244,7 @@ class RegistryTests(unittest.TestCase):
         for endpoint in ENDPOINTS:
             with self.subTest(endpoint=endpoint.name):
                 self.assertTrue(endpoint.name.startswith("api-"))
-                self.assertIn(endpoint.mode, ("chunks", "all", "index", "continents"))
+                self.assertIn(endpoint.mode, ("chunks", "all", "index", "continents", "one"))
                 self.assertGreater(endpoint.floor, 0)
                 self.assertTrue(endpoint.description)
 

@@ -53,9 +53,14 @@ class EndpointSpec:
 
     name: str            # api-items, api-recipes ...
     endpoint: str        # items, recipes, stories/seasons ...
-    mode: str            # chunks | all | index | continents
+    mode: str            # chunks | all | index | continents | one
     floor: int           # minimum records for a first load to be believed
     description: str
+    #: A clock as well as the build trigger.  Zero means the build alone, which
+    #: is right for the big lists: they cannot change without one.  The small
+    #: ones carry a weekly safety net, because a Wizard's Vault season ends on
+    #: its own calendar and not on a patch.
+    cadence_days: float = 0
 
 
 ENDPOINTS: tuple[EndpointSpec, ...] = (
@@ -80,11 +85,13 @@ ENDPOINTS: tuple[EndpointSpec, ...] = (
     EndpointSpec("api-quests", "quests", "all", 100, "story journal missions"),
     EndpointSpec("api-stories", "stories", "all", 50, "story chapters"),
     EndpointSpec("api-story-seasons", "stories/seasons", "all", 5, "story seasons"),
-    EndpointSpec("api-dailycrafting", "dailycrafting", "index", 3, "items limited to one craft per day"),
-    EndpointSpec("api-mapchests", "mapchests", "index", 5, "daily map chests"),
-    EndpointSpec("api-worldbosses", "worldbosses", "index", 5, "world bosses"),
-    EndpointSpec("api-wizardsvault-listings", "wizardsvault/listings", "all", 10, "what the Wizard's Vault sells"),
-    EndpointSpec("api-wizardsvault-objectives", "wizardsvault/objectives", "all", 10, "Wizard's Vault objectives"),
+    EndpointSpec("api-dailycrafting", "dailycrafting", "index", 3, "items limited to one craft per day", 7),
+    EndpointSpec("api-mapchests", "mapchests", "index", 5, "daily map chests", 7),
+    EndpointSpec("api-worldbosses", "worldbosses", "index", 5, "world bosses", 7),
+    EndpointSpec("api-wizardsvault-listings", "wizardsvault/listings", "all", 10, "what the Wizard's Vault sells", 7),
+    EndpointSpec("api-wizardsvault-objectives", "wizardsvault/objectives", "all", 10, "Wizard's Vault objectives", 7),
+    EndpointSpec("api-wizardsvault", "wizardsvault", "one", 1,
+                 "the Wizard's Vault season: what it is called and when it ends", 7),
 )
 
 SPECS_BY_NAME: Mapping[str, EndpointSpec] = {s.name: s for s in ENDPOINTS}
@@ -145,6 +152,7 @@ class ArenaNetSource(ReferenceSource):
         self.description = f"{spec.description} (/v2/{spec.endpoint})"
         self._provider = client_provider
         self.priority = Priority.BACKFILL
+        self.default_cadence_days = spec.cadence_days
 
     def client(self) -> GW2Client:
         return self._provider()
@@ -154,11 +162,17 @@ class ArenaNetSource(ReferenceSource):
     def is_due(self, entry: SourceEntry | None, now: Any, store: Any) -> tuple[bool, str] | None:
         if entry is None or not entry.has_copy or entry.status in ("stale", "failed"):
             return None                       # the generic rules already say "due"
-        build = self.client().game_build()
+        # Whoever is driving asked /v2/build once and told the store; twenty-seven
+        # datasets asking for themselves is twenty-seven requests for one number.
+        build = getattr(store, "game_build", None)
+        if build is None:
+            build = self.client().game_build()
         if build is None:
             return True, "cannot tell whether the game has updated - will try"
         if entry.game_build != build:
             return True, f"game build changed {entry.game_build} -> {build}"
+        if store.cadence_days(self.name) > 0:
+            return None            # a clock as well: let the ordinary rule decide
         return False, f"game build {build} unchanged"
 
     # -- fetching -------------------------------------------------------------
@@ -178,6 +192,8 @@ class ArenaNetSource(ReferenceSource):
             meta, rows = self._fetch_index(client, build)
         elif self.spec.mode == "continents":
             meta, rows = self._fetch_continents(client, build)
+        elif self.spec.mode == "one":
+            meta, rows = self._fetch_one(client, build)
         else:  # pragma: no cover - a programming error, not an operator's
             raise RefreshError(f"unknown fetch mode {self.spec.mode!r} for {self.name}")
 
@@ -212,6 +228,19 @@ class ArenaNetSource(ReferenceSource):
             raise RefreshError(f"/v2/{self.spec.endpoint}: {result.errors[0]}")
         return self._meta(request_id, result.requested_ids, result.records, result.missing_ids,
                           result.invalid_ids, result.requests_made), result.rows()
+
+    def _fetch_one(self, client: GW2Client, build: int) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        """An endpoint that answers with one object rather than a list of ids.
+
+        /v2/wizardsvault is the season itself: a title, a start, an end, and the
+        listing and objective ids it is made of.  There is no id to key on, and
+        there is only ever one row.
+        """
+        request_id = new_request_id()
+        record = client.get_one(self.spec.endpoint, priority=self.priority, request_id=request_id,
+                                use_cache=False)
+        rows = [record.to_dict()]
+        return self._meta(request_id, (), rows, (), (), 1), rows
 
     def _fetch_index(self, client: GW2Client, build: int) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         request_id = new_request_id()
@@ -343,7 +372,7 @@ class ArenaNetSource(ReferenceSource):
         without_id = 0
         for row in read_rows(path):
             records += 1
-            if "id" not in row:
+            if "id" not in row and self.spec.mode != "one":
                 without_id += 1
         result.counts = {
             "records": records,

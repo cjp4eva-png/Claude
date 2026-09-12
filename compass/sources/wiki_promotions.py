@@ -88,8 +88,13 @@ class WikiPromotionsSource(ReferenceSource):
     confidence = "curated"
     live_filename = FILENAME
     #: Loaded once and refreshed by hand, with the rest of the wiki.
-    default_cadence_days = 3650
+    #: A top-up of the pages edited since the last pull: weekly, at every game
+    #: update, and daily for the fortnight after one, because the wiki is
+    #: filled in over days rather than in the first hour.
+    default_cadence_days = 7
     default_auto_adopt = True
+    refresh_on_game_build = True
+    daily_for_days_after_a_build_change = 14
     floor = 0
 
     def __init__(self, http: HttpClient | None = None) -> None:

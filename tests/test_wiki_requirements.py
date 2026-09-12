@@ -332,10 +332,16 @@ class DroppedPropertiesTests(unittest.TestCase):
         self.assertEqual("Berserker's Pearl Carver", rows[0]["source_page"])
 
 
-class NoTimerTests(unittest.TestCase):
-    def test_this_dataset_is_loaded_once_and_refreshed_by_hand(self) -> None:
-        self.assertGreaterEqual(WikiRequirementsSource.default_cadence_days, 3650,
-                                "nothing new runs on a timer; the owner refreshes this when he wants to")
+class ItsClockTests(unittest.TestCase):
+    def test_it_tops_up_weekly_at_a_build_change_and_daily_for_a_fortnight_after(self) -> None:
+        # Decided by the owner on 2026-09-12, replacing "loaded once and
+        # refreshed by hand": the refresh runs by itself now, and the wiki is
+        # where a patch is written down - over days, not in the first hour.
+        self.assertEqual(7, WikiRequirementsSource.default_cadence_days)
+        self.assertTrue(WikiRequirementsSource.refresh_on_game_build)
+        self.assertEqual(14, WikiRequirementsSource.daily_for_days_after_a_build_change)
+        self.assertTrue(WikiRequirementsSource.default_auto_adopt,
+                        "it adopts under its own 35-property contract, with nobody waiting")
 
 
 class TruncationIsRefusedTests(unittest.TestCase):

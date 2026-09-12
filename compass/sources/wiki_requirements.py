@@ -395,8 +395,13 @@ class WikiRequirementsSource(ReferenceSource):
     description = "what needs what and where things come from: requirements, collections, acquisition (GW2 Wiki)"
     live_filename = "requirements.jsonl"
     #: Loaded once and refreshed by hand.  Nothing here runs on a timer.
-    default_cadence_days = 3650
+    #: A top-up of the pages edited since the last pull: weekly, at every game
+    #: update, and daily for the fortnight after one, because the wiki is
+    #: filled in over days rather than in the first hour.
+    default_cadence_days = 7
     default_auto_adopt = True
+    refresh_on_game_build = True
+    daily_for_days_after_a_build_change = 14
     floor = 150_000
 
     def __init__(self, http: HttpClient | None = None) -> None:

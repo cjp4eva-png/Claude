@@ -41,8 +41,10 @@ class CommerceBlacklistSource(ReferenceSource):
     description = "items on the trading post that are not really tradable (gw2efficiency game-data)"
     live_filename = "commerce-blacklist.json"
     default_url = DEFAULT_REGISTRY_URL
-    default_cadence_days = 0
-    default_auto_adopt = False
+    #: The published package version is checked weekly.  It used to be pinned
+    #: for ever (cadence 0), which under automation would mean never.
+    default_cadence_days = 7
+    default_auto_adopt = True
     floor = 20
 
     def __init__(self, http: HttpClient | None = None) -> None:

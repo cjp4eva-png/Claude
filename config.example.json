@@ -140,7 +140,8 @@
       "api-mapchests",
       "api-worldbosses",
       "api-wizardsvault-listings",
-      "api-wizardsvault-objectives"
+      "api-wizardsvault-objectives",
+      "api-wizardsvault"
     ],
     "check_contracts": true,
     "collapse_threshold": 0.8

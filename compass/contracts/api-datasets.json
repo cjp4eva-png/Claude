@@ -125,6 +125,11 @@
       "name": "api-wizardsvault-objectives",
       "minimum": 80,
       "note": "139 on 2026-09-12. Same reasoning as the listings."
+    },
+    {
+      "name": "api-wizardsvault",
+      "minimum": 1,
+      "note": "One row: the season, its title, its start and its end. The plan quotes the end date on a Wizard's Vault route line, so losing it would leave the line saying a cap without saying when it resets."
     }
   ]
 }
