@@ -94,7 +94,12 @@ class MasteryRequirementTests(unittest.TestCase):
         graph = self.graph({37: 5})
         trinket = graph.cost(self.ref.find("Karma Trinket"), 1)
         koda = next(s for s in [trinket.steps[0], *trinket.alternatives] if "Koda" in (s.note or ""))
-        self.assertIn("requires Trials of Koda Mastery (not checked)", koda.note)
+        # The cost model has no achievement or mastery data for an unknown
+        # requirement, so it says what the offer asks for and stops there; the
+        # plan checks it against the account and, where nothing can say, uses
+        # the screen's own words - "check in game", never "(not checked)".
+        self.assertIn("requires Trials of Koda Mastery", koda.note)
+        self.assertNotIn("not checked", koda.note)
         self.assertIsNone(koda.blocked)
 
     def test_masteries_not_recorded_cannot_say(self) -> None:

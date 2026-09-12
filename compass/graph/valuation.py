@@ -1946,7 +1946,10 @@ class Graph:
                 else:
                     notes.append(f"requires the {label} (not checked)")
             else:
-                notes.append(f"requires {offer.requirement} (not checked)")
+                # Whether he has done it is not the cost model's question to
+                # answer - it has no achievement data - so it says what the
+                # offer asks for and the plan checks it against the account.
+                notes.append(f"requires {offer.requirement}")
 
         where = f"{offer.vendor_name}" + (f", {offer.locations[0]}" if offer.locations else "")
         if offer.also_at:

@@ -345,7 +345,7 @@ def _craft_time(milliseconds: int) -> str:
     return _hours(int(milliseconds / 1000))
 
 
-def _currency_cost(step: Step) -> str:
+def _currency_cost(step: Step, total: int | None = None) -> str:
     """What the rest costs, in the currency it is actually paid in.
 
     A vendor that wants Badges of Honor is not "12g"; it wants badges, and the
@@ -353,14 +353,17 @@ def _currency_cost(step: Step) -> str:
     A route paid for out of his own shelf says so, because "nothing" would read
     as free when it is not: those materials are spent either way.
     """
+    # The plan's own figure where it has one: the cost model prices one parent's
+    # share, and a line speaks for every parent that wants the thing.
+    total = step.total if total is None else total
     if step.kind == "currency" and step.shortfall > 0:
         # A currency's own line is counted in that currency and nothing else:
         # 481 Festival Tokens are 481 Festival Tokens.
         return f"{step.shortfall:,} {step.name}"
-    if step.total is None:
+    if total is None:
         return "not priced"
-    if step.total > 0:
-        return format_gold(step.total)
+    if total > 0:
+        return format_gold(total)
 
     currencies = [c for c in step.children
                   if c.kind == "currency" and c.name != "Coin" and c.shortfall > 0]
@@ -474,6 +477,9 @@ _ENGINE_NOTES: tuple[re.Pattern[str], ...] = (
     re.compile(r"\s*;?\s*not priced: [^;]*", re.I),
     re.compile(r"\bgraph\.[a-z_]+\b", re.I),
     re.compile(r"\s*;?\s*no gold value on record(?: for [^;.]*)?", re.I),
+    # What one parent used of the shelf, where the column says what the whole
+    # plan uses of it.
+    re.compile(r"\s*,?\s*uses up [\d,]+ of yours", re.I),
 )
 
 
@@ -483,7 +489,8 @@ _NOT_FOR_GOLD = re.compile(r"cannot be bought with gold|no gold value on record"
 
 #: The engine's own count of a parent's share, which the plan's own columns
 #: already say - and say differently, because the columns add up every parent.
-_ITS_OWN_COUNT = re.compile(r"needs [\d,]+ [^;]+?; you have [\d,]+;?\s*", re.I)
+_ITS_OWN_COUNT = re.compile(
+    r"(?:needs [\d,]+ [^;]+?; )?you have [\d,]+(?:; uses up [\d,]+ of yours)?;?\s*", re.I)
 
 
 def _no_engine_talk(said: str) -> str:
@@ -625,10 +632,18 @@ class PlanBuilder:
         self.index = index
         #: Set while a plan is being built; nothing outside one uses it.
         self.goal_name = ""
-        #: How many of each thing the whole plan wants, added over its parents.
-        self.demand: dict[tuple[int | None, str], int] = {}
+        #: What the whole plan wants of each thing, what the shelf gave it and
+        #: what the rest comes to, added over every parent that asked.
+        self.demand: dict[tuple[int | None, str], tuple[int, int, int | None]] = {}
         #: Currency name -> its id, built on first use.
         self._currency_ids: dict[str, int] = {}
+        #: Achievement name -> its record, for checking what an offer asks for.
+        self.by_achievement_name: dict[str, Mapping[str, Any]] = {
+            str(record.get("name")): record for record in self.achievements.values()
+            if record.get("name")}
+        #: Collections an offer on this plan asks for, to be opened up with the
+        #: rest.  Filled while the lines are built, read when they are done.
+        self.asked_for: set[int] = set()
         #: The wiki's Acquisition section in words, for the things no structured
         #: road explains.  Empty until that dataset is loaded.
         self.acquisition_text = dict(acquisition_text or {})
@@ -719,6 +734,7 @@ class PlanBuilder:
             return
 
         self._pass_on_waiting(plan)
+        self._roll_up(plan)
         self._chain(plan)
         self._order(plan)
         self._regroup(plan)
@@ -913,6 +929,13 @@ class PlanBuilder:
         # A collection rewards a thing; one of that collection's parts can be
         # rewarded by another collection, and a precursor is exactly that.  So
         # the remedies and the opening-up run until nothing new turns up.
+        for achievement_id in sorted(self.asked_for):
+            record = self.achievements.get(achievement_id)
+            name = str((record or {}).get("name") or "")
+            if record and name and (None, name) not in seen:
+                seen.add((None, name))
+                plan.lines.append(self._collection_line(record, because="a vendor's offer"))
+
         for _ in range(4):
             fresh = self._collections_that_reward(plan, seen)
             fresh += self._expand_collections(plan, seen)
@@ -1444,7 +1467,7 @@ class PlanBuilder:
 
     # -- the tree ------------------------------------------------------------
 
-    def _demand(self, steps: Iterable[Step]) -> dict[tuple[int | None, str], int]:
+    def _demand(self, steps: Iterable[Step]) -> dict[tuple[int | None, str], tuple[int, int, int | None]]:
         """How many of each thing the whole plan wants, added up over its parents.
 
         The cost model asks its question per parent: the Spirit of the Springer
@@ -1454,7 +1477,7 @@ class PlanBuilder:
         them once - but the number on that line is all of them, not the first
         parent's share.
         """
-        wanted: dict[tuple[int | None, str], int] = {}
+        wanted: dict[tuple[int | None, str], tuple[int, int, int | None]] = {}
 
         def count(nodes: Iterable[Step]) -> None:
             for node in nodes:
@@ -1462,7 +1485,13 @@ class PlanBuilder:
                     continue
                 if _act_on(node):
                     key = (node.item_id, node.name)
-                    wanted[key] = wanted.get(key, 0) + max(0, int(node.quantity or 0))
+                    quantity, have, total = wanted.get(key, (0, 0, 0))
+                    quantity += max(0, int(node.quantity or 0))
+                    have += max(0, int(node.have or 0))
+                    # One unpriced parent makes the whole of it unpriced: half a
+                    # figure is worse than none.
+                    total = None if (total is None or node.total is None) else total + node.total
+                    wanted[key] = (quantity, have, total)
                 if node.children and node.kind in DESCEND_INTO:
                     count(node.children)
 
@@ -1586,8 +1615,9 @@ class PlanBuilder:
         # What the whole plan wants, not what the parent this step hangs off
         # happens to want.  Everything below reads `need` rather than
         # `step.quantity`, so the shortfall, the words and the summary all agree.
-        need = self.demand.get((step.item_id, step.name), step.quantity)
-        held = self._held(step.item_id, step.have)
+        need, from_the_shelf, priced = self.demand.get(
+            (step.item_id, step.name), (step.quantity, step.have, step.total))
+        held = self._held(step.item_id, from_the_shelf)
         if step.kind == "currency":
             # The wallet is his, whatever share of it this parent was handed.
             in_hand = self._in_the_wallet(step.name)
@@ -1595,10 +1625,18 @@ class PlanBuilder:
                 held = in_hand
         reserved = self.reserved.get(step.item_id or -1, 0)
         available = max(0, held - reserved)
+        # What the shelf really has for this project: everything he owns, less
+        # what the projects above it have taken, and never more than it needs.
+        # Read per parent, thirty-six of his fifty-six Vicious Claws reached
+        # nobody - the first parent inside each plan took its share and the
+        # column reported that.
+        mine = 0
+        if step.item_id is not None and self.graph.account is not None:
+            mine = self.graph.account.owned_anywhere(step.item_id)
         pinned = self.pinned.get(step.name, 0)
         line = Line(state=READY, kind=KIND_OF.get(step.kind, EARN), step=step.name,
                     need=need, have=held, item_id=step.item_id,
-                    get=_currency_cost(step), get_copper=step.total,
+                    get=_currency_cost(step, priced), get_copper=priced,
                     pinned=pinned,
                     other_ways=step.item_id is not None, source=step.kind)
         line.how, line.waypoints = _where_and_who(step)
@@ -1614,11 +1652,12 @@ class PlanBuilder:
                              for name, units, pinned_there in who]
             said = ", ".join(f"{units:,} to {name}" + (" (pinned)" if pin else "")
                              for name, units, pin in who) or f"{reserved:,} to a project above this one"
-            account = self.graph.account
-            all_of_them = (account.owned_anywhere(step.item_id)
-                           if account is not None and step.item_id is not None else held)
-            line.how = _join(line.how,
-                             f"{reserved:,} of the {all_of_them:,} you hold are held elsewhere: {said}")
+            spare = max(0, (mine or held) - reserved - held)
+            words = [f"you have {(mine or held):,}", f"reserved: {said}"]
+            if held:
+                words.append(f"{held:,} of the rest used here")
+            words.append(f"{spare:,} free" if spare else "none of it left over")
+            line.how = _join(line.how, "; ".join(words))
 
         if pinned:
             # The padlock, from this side of it.  The other project's line names
@@ -1725,6 +1764,9 @@ class PlanBuilder:
         picked = self.chosen.get(step.name)
         if picked:
             self._from_chosen(line, picked)
+
+        # -- what the vendor asks of him before he may buy ---------------------
+        self._check_the_requirement(line)
 
         # -- earned, not bought ------------------------------------------------
         if (step.kind == "currency" and step.name not in ("Coin", "Gem")
@@ -1917,6 +1959,43 @@ class PlanBuilder:
                 # nothing at all to say.
                 line.how = self._last_resort(line)
 
+    #: What a vendor's offer says it wants of him, as the cost model passes it on.
+    _ASKS_FOR = re.compile(r"requires ([^;()]+?)(?=;|$)", re.I)
+
+    def _check_the_requirement(self, line: Line) -> None:
+        """What the vendor asks of him, answered from the account.
+
+        "Requires Coalescence III: Culmination (not checked)" on a one-gold
+        purchase is the plan declining to look something up that is sitting in
+        front of it.  Where the answer really is not on record - map completion
+        of Crystal Oasis - the line says check in game, which is the screen's own
+        word for it, and not a note about not having checked.
+        """
+        found = self._ASKS_FOR.search(line.how or "")
+        if found is None:
+            return
+        asked = found.group(1).strip()
+        record = self.by_achievement_name.get(asked)
+        if record is None:
+            line.how = line.how.replace(f"requires {asked}",
+                                        f"requires {asked} - {CHECK_IN_GAME}")
+            line.unconfirmed = True
+            return
+        account = self.graph.account
+        progress = (account.achievement(int(record["id"]))
+                    if account is not None and record.get("id") else None)
+        if progress is not None and getattr(progress, "done", False):
+            line.how = line.how.replace(f"requires {asked}", f"requires {asked} (you have it)")
+            return
+        current = int(getattr(progress, "current", 0) or 0)
+        total = int(getattr(progress, "maximum", 0) or len(record.get("bits") or ()) or 0)
+        line.state = WAITING if line.state == READY else line.state
+        line.how = line.how.replace(
+            f"requires {asked}", f"requires {asked}, {current:,} of {total:,} done")
+        line.needs = sorted(set(line.needs) | {asked})
+        if record.get("id") is not None:
+            self.asked_for.add(int(record["id"]))
+
     def _last_resort(self, line: Line) -> str:
         """Something true, when everything else has been taken off a line."""
         road = self._open_road(line.step)
@@ -1947,6 +2026,48 @@ class PlanBuilder:
                 said = re.sub(r"\s{2,}", " ", said)
                 said = re.sub(r"\s+([;,.])", r"\1", said).strip(" ;,")
                 setattr(line, field_name, said)
+
+    def _roll_up(self, plan: Plan) -> None:
+        """A line's figure is the sum of the figures beneath it.
+
+        The cost model values what goes into a thing - the materials he already
+        holds, the forge returns netted off, the whole economic picture.  That is
+        the right answer to "what is this worth"; the plan asks "what is left to
+        spend", which is the question the Making figure at the top already
+        answers, and the two must not disagree on the same screen.
+
+        A line with nothing beneath it keeps its own figure: that is where the
+        money actually goes.
+        """
+        by_name = {line.step: line for line in plan.lines}
+        settled: dict[str, int | None] = {}
+        walking: set[str] = set()
+
+        def figure(line: Line) -> int | None:
+            if line.step in settled:
+                return settled[line.step]
+            if line.step in walking:
+                return line.get_copper          # a cycle: leave it as it was
+            walking.add(line.step)
+            below = [by_name[name] for name in line.needs if name in by_name]
+            if not below:
+                settled[line.step] = line.get_copper
+                walking.discard(line.step)
+                return line.get_copper
+            parts = [figure(child) for child in below]
+            priced = [amount for amount in parts if amount is not None]
+            total = sum(priced) if priced else None
+            if line.state != DONE:
+                line.get_copper = total
+                line.get = (format_gold(total) if total
+                            else "uses what you hold" if total == 0
+                            else "not priced")
+            settled[line.step] = line.get_copper
+            walking.discard(line.step)
+            return line.get_copper
+
+        for line in list(plan.lines):
+            figure(line)
 
     def _paid_for(self, plan: Plan) -> list[Line]:
         """The lines whose price is actually paid, each counted once.
