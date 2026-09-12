@@ -1414,6 +1414,17 @@ class PlanBuilder:
             line.can_tick = False
             return
         line.state = BLOCKED if line.state != WAITING else line.state
+        locked = self._not_unlocked(record)
+        if locked:
+            # The game has not given him this collection, so a count of its
+            # parts reads as though he had started it - here as much as on the
+            # collection's own heading.
+            line.unblock = f"finish the collection {name}; not unlocked yet: {locked}"
+            line.how = line.unblock
+            line.marked = SEEN_BY_THE_API
+            line.can_tick = False
+            line.unconfirmed = True
+            return
         line.unblock = f"finish the collection {name}" + (f", {current:,} of {total:,} done" if total else "")
         nxt = self._next_bit(record, progress) if progress is not None else ""
         if nxt:
