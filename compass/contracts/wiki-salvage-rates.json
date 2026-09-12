@@ -1,0 +1,13 @@
+{
+  "dataset": "wiki-salvage-rates",
+  "what": "Community salvage-rate research: what a salvage kit gets out of an item, sampled. The cost model uses it to decide whether salvaging beats selling.",
+  "unit": "page",
+  "measured_at": "2026-09-12",
+  "requires": [
+    {
+      "name": "pages",
+      "minimum": 30,
+      "note": "35 pages on 2026-09-12."
+    }
+  ]
+}

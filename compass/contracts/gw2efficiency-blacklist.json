@@ -1,0 +1,13 @@
+{
+  "dataset": "gw2efficiency-blacklist",
+  "what": "Items the trading post will not trade, published by gw2efficiency as a package. An item on this list has no market price, and a plan that offers to buy one is offering something the game will not sell. Losing the list makes every one of them look buyable.",
+  "unit": "field",
+  "measured_at": "2026-09-12",
+  "requires": [
+    {
+      "name": "items",
+      "minimum": 400,
+      "note": "469 items in version 0.1.81 on 2026-09-12."
+    }
+  ]
+}

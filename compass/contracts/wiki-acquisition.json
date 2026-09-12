@@ -1,0 +1,18 @@
+{
+  "dataset": "wiki-acquisition",
+  "what": "The wiki's Acquisition section in words, for the things that have no structured road: 'Talk to Hasara at Desert Highlands', 'loot a victory chest from any raid encounter'. Every plan line that says 'the wiki says:' is quoting this file, and the caps on earn lines are parsed from these same sentences. A thin pull turns those lines back into 'check in game'.",
+  "unit": "page",
+  "measured_at": "2026-09-12",
+  "requires": [
+    {
+      "name": "pages",
+      "minimum": 2700,
+      "note": "3,057 pages on 2026-09-12."
+    },
+    {
+      "name": "words",
+      "minimum": 230000,
+      "note": "267,143 words on 2026-09-12. Counted as well as the pages because a pull that fetched every page and kept none of the prose would still have 3,057 pages."
+    }
+  ]
+}

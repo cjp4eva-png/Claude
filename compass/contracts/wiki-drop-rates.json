@@ -1,0 +1,13 @@
+{
+  "dataset": "wiki-drop-rates",
+  "what": "Community drop-rate research: how many of what a container, bag or chest gives, sampled over thousands of openings. The cost model prices a container by what it gives, so a pull that comes back thin makes every container look worthless.",
+  "unit": "page",
+  "measured_at": "2026-09-12",
+  "requires": [
+    {
+      "name": "pages",
+      "minimum": 1000,
+      "note": "1,152 pages on 2026-09-12."
+    }
+  ]
+}

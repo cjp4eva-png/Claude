@@ -203,6 +203,83 @@
       ],
       "after_adoption": true,
       "note": "189 of the 3,020 stored sentences began with the page's own table of contents, and the rotation that puts the activity first cut inside it in seventeen."
+    },
+    {
+      "id": "blacklion-chest-guaranteed-slots",
+      "asks": "What does a Black Lion Chest guarantee, and what is the chance of a fifth item?",
+      "answer": "four drops - a Black Lion Statuette, the rotating guaranteed item and two Commons - and a 10% chance of a fifth, which the named pools' own chances add up to",
+      "source": "ArenaNet's Disclosure of Odds support page, read 2026-09-12",
+      "needs": [
+        "blacklion-odds"
+      ],
+      "after_adoption": false,
+      "note": "The percentages on this page do not add up to 100 per section and are not meant to: the Common pool is '100% for two', and the table lists per-item chances across several pools. What is checkable is the guaranteed slots and that the fifth-slot pools (1.2 + 1.9 + 5 + 1.8 + 0.04) come to the stated 10%."
+    },
+    {
+      "id": "gemstore-copper-fed-price",
+      "asks": "What does the gem store charge for a Copper-Fed Salvage-o-Matic?",
+      "answer": "800 gems, and it is available now",
+      "source": "wiki",
+      "needs": [
+        "gemstore"
+      ],
+      "after_adoption": false,
+      "note": "A price and an availability together: a pull that loses the availability flag would still have the price, and every rotating offer would read as buyable."
+    },
+    {
+      "id": "blacklist-arcane-orb",
+      "asks": "Can an Arcane Orb be sold on the trading post?",
+      "answer": "no - it is on gw2efficiency's blacklist, with four hundred and more others",
+      "source": "gw2efficiency",
+      "needs": [
+        "gw2efficiency-blacklist"
+      ],
+      "after_adoption": false,
+      "note": "Item 20839. Losing the list makes every untradable item look buyable, and a plan would offer to buy one."
+    },
+    {
+      "id": "estreya-dragonstorm-waypoint",
+      "asks": "Where does Dragonstorm start, and how often?",
+      "answer": "Eye of the North, waypoint [&BAkMAAA=], every two hours from 01:00",
+      "source": "Estreya event table",
+      "needs": [
+        "estreya"
+      ],
+      "after_adoption": false,
+      "note": "The waypoint is the point of the timer: an event without one tells him when to be somewhere without saying where."
+    },
+    {
+      "id": "drop-rates-bag-of-gear",
+      "asks": "What does a Bag of Gear give?",
+      "answer": "about 1.8 Pieces of Common Unidentified Gear and 1.1 Pieces of Unidentified Gear, from the wiki's own drop-rate research",
+      "source": "wiki",
+      "needs": [
+        "wiki-drop-rates"
+      ],
+      "after_adoption": false,
+      "note": "Item 67516. A container is priced by what it gives; a research pull that parses to nothing makes every container worthless."
+    },
+    {
+      "id": "psna-six-agents-seven-days",
+      "asks": "Which Pact Supply Network Agents are out, and how big is the pool they sell from?",
+      "answer": "six agents, each with a location for every day of a seven-day rotation, and 142 recipe sheets in the pool",
+      "source": "gw2.app",
+      "needs": [
+        "gw2app-psna"
+      ],
+      "after_adoption": false,
+      "note": "Measured 2026-09-12: fine 16, masterwork 15, rare 10, exotic 100, ascended 1."
+    },
+    {
+      "id": "wizards-vault-mystic-clover-cost",
+      "asks": "What does the Wizard's Vault charge for a Mystic Clover?",
+      "answer": "60 Astral Acclaim each, one at a time, in the Normal rewards table",
+      "source": "api",
+      "needs": [
+        "api-wizardsvault-listings"
+      ],
+      "after_adoption": false,
+      "note": "Listing 28, item 19675, on 2026-09-12. The season ending 2026-09-15 replaces the whole list, so this is also the question that says whether the new season's listings arrived."
     }
   ]
 }

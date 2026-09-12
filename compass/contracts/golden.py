@@ -14,6 +14,7 @@ says so, and is reported rather than silently skipped.
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Mapping
@@ -428,6 +429,157 @@ def _coalescence_collections(ctx: Mapping[str, Any]) -> tuple[bool, str]:
     return True, counted
 
 
+# -- the sources that drive a plan or a price ------------------------------
+# Each of these reads the adopted copy of one source.  They exist because a
+# contract counts rows and cannot tell whether the rows still mean anything: the
+# acquisition pull once kept its count exactly while filing every fact under the
+# wrong page.
+
+
+def _reference(ctx: Mapping[str, Any], *parts: str) -> Path | None:
+    """One file inside the reference folder, when the caller said where it is."""
+    folder = ctx.get("reference_dir")
+    if not folder:
+        return None
+    path = Path(folder).joinpath(*parts)
+    return path if path.is_file() else None
+
+
+def _blacklion_slots(ctx: Mapping[str, Any]) -> tuple[bool, str]:
+    """The guaranteed drops, and the fifth slot's chance against its own pools."""
+    path = _reference(ctx, "blacklion-odds", "disclosure-of-odds.json")
+    if path is None:
+        return False, "the odds page is not loaded"
+    page = json.loads(path.read_text(encoding="utf-8"))
+    said = next((s.get("text") or "" for s in page.get("sections") or ()
+                 if "Black Lion Chests" in str(s.get("heading") or "")), "")
+    if not said:
+        return False, "the page has no Black Lion Chests section"
+    missing = [w for w in ("Black Lion Statuette", "Guaranteed Item", "Common Category")
+               if w not in said]
+    if missing:
+        return False, f"the guaranteed drops are not named: missing {', '.join(missing)}"
+    fifth = re.search(r"(\d+(?:\.\d+)?)% chance to get an additional fifth item", said)
+    if fifth is None:
+        return False, "the page does not say the chance of a fifth item"
+    stated = float(fifth.group(1))
+    pools = [float(v) for v in re.findall(r"combined drop chance of (\d+(?:\.\d+)?)%", said)]
+    pools += [float(v) for v in
+              re.findall(r"has a (\d+(?:\.\d+)?)% drop chance from the additional fifth slot", said)]
+    if len(pools) < 5:
+        return False, f"only {len(pools)} of the five fifth-slot pools have a chance on the page"
+    total = sum(pools)
+    if abs(total - stated) > 0.5:
+        return False, (f"the fifth-slot pools come to {total:.2f}% against a stated {stated:g}% - "
+                       f"the page has changed, or the parse has")
+    return True, (f"a Statuette, the rotating item and two Commons, and a {stated:g}% fifth slot "
+                  f"whose pools come to {total:.2f}%")
+
+
+def _gemstore_copper_fed(ctx: Mapping[str, Any]) -> tuple[bool, str]:
+    """A price and an availability together, on one offer that is always there."""
+    path = _reference(ctx, "gemstore", "gemstore.json")
+    if path is None:
+        return False, "the gem store page is not loaded"
+    entries = json.loads(path.read_text(encoding="utf-8")).get("entries") or []
+    offers = [e for e in entries if str(e.get("item")) == "Copper-Fed Salvage-o-Matic"]
+    if not offers:
+        return False, "the Copper-Fed Salvage-o-Matic is not in the list at all"
+    live = [e for e in offers if str(e.get("availability")) == "available"]
+    if not live:
+        return False, (f"{len(offers)} offer(s), none marked available: "
+                       + ", ".join(f"{e.get('cost')} gems ({e.get('availability')})" for e in offers[:3]))
+    return True, ", ".join(f"{e.get('cost')} gems, {e.get('availability')}, in {e.get('section')}"
+                           for e in live[:2])
+
+
+def _blacklist_arcane_orb(ctx: Mapping[str, Any]) -> tuple[bool, str]:
+    """One item the trading post will not take, and how long the list is."""
+    path = _reference(ctx, "gw2efficiency-blacklist", "commerce-blacklist.json")
+    if path is None:
+        return False, "the blacklist is not loaded"
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    items = raw.get("items") or []
+    ids = {int(row["id"]) for row in items if isinstance(row, Mapping) and row.get("id") is not None}
+    if 20839 not in ids:
+        return False, f"Arcane Orb (20839) is not on a list of {len(ids):,}"
+    return True, f"no: it is one of {len(ids):,} items on the list (version {raw.get('version')})"
+
+
+def _estreya_dragonstorm(ctx: Mapping[str, Any]) -> tuple[bool, str]:
+    """One meta with the waypoint that makes the timer worth having."""
+    path = _reference(ctx, "estreya", "events.json")
+    if path is None:
+        return False, "the event table is not loaded"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    for category in data.get("eventCategories") or ():
+        for event in category.get("events") or ():
+            if str(event.get("name")) != "Dragonstorm":
+                continue
+            if not event.get("waypoint"):
+                return False, "Dragonstorm is in the table with no waypoint"
+            return True, (f"{event.get('location')}, waypoint {event.get('waypoint')}, "
+                          f"every {event.get('repeat')} from {event.get('offset')}")
+    return False, "Dragonstorm is not in the event table"
+
+
+def _drop_rates_bag_of_gear(ctx: Mapping[str, Any]) -> tuple[bool, str]:
+    """A container the cost model prices from the wiki's own research."""
+    graph = ctx.get("graph")
+    if graph is None or getattr(graph, "drops", None) is None:
+        return False, "the drop research is not loaded"
+    distribution = graph.drops.get(67516)
+    if distribution is None:
+        return False, "the Bag of Gear has no distribution on record"
+    rows = {c.name: c.expected for c in distribution.contents}
+    common = rows.get("Piece of Common Unidentified Gear")
+    plain = rows.get("Piece of Unidentified Gear")
+    if common is None or plain is None:
+        return False, f"{len(rows)} row(s), and not the two that matter: {', '.join(list(rows)[:4])}"
+    if not (1.0 < common < 3.0) or not (0.5 < plain < 2.0):
+        return False, f"{common:.2f} common and {plain:.2f} plain, which is not what was measured"
+    return True, (f"{common:.2f} Pieces of Common Unidentified Gear and {plain:.2f} Pieces of "
+                  f"Unidentified Gear, over {len(rows)} rows")
+
+
+def _psna_agents_and_pool(ctx: Mapping[str, Any]) -> tuple[bool, str]:
+    """Six agents, a seven-day rotation, and the pool they sell from."""
+    graph = ctx.get("graph")
+    pact = getattr(graph, "pact", None) if graph is not None else None
+    if pact is None or not pact.loaded:
+        return False, "the Pact Supply Network feed is not loaded"
+    agents = list(pact.agents)
+    if len(agents) != 6:
+        return False, f"{len(agents)} agents, not six"
+    thin = [a.name for a in agents
+            if any(a.location_on_day(day) is None for day in range(7))]
+    if thin:
+        return False, f"these agents have no location on some day of the week: {', '.join(thin)}"
+    pools = pact.pools_by_rarity(graph.reference.items)
+    total = sum(len(v) for v in pools.values())
+    if total < 120:
+        return False, f"only {total} recipe sheets in the pool"
+    return True, (f"six agents, every day of the rotation, and {total} recipe sheets ("
+                  + ", ".join(f"{k} {len(v)}" for k, v in sorted(pools.items())) + ")")
+
+
+def _vault_mystic_clover(ctx: Mapping[str, Any]) -> tuple[bool, str]:
+    """What the Vault charges for a clover, from ArenaNet's own listing."""
+    path = _reference(ctx, "api-wizardsvault-listings", "wizardsvault-listings.jsonl")
+    if path is None:
+        return False, "the Wizard's Vault listings are not loaded"
+    with path.open(encoding="utf-8") as handle:
+        rows = [json.loads(line) for line in handle if line.strip()]
+    listings = [r for r in rows if r.get("item_id") is not None]
+    clover = [r for r in listings if int(r["item_id"]) == 19675]
+    if not clover:
+        return False, (f"no Mystic Clover among {len(listings)} listings - a new season may have "
+                       f"dropped it, which is worth knowing")
+    row = clover[0]
+    return True, (f"{row.get('cost')} Astral Acclaim for {row.get('item_count')}, "
+                  f"in the {row.get('type')} table (listing {row.get('id')} of {len(listings)})")
+
+
 #: Words the engine says to whoever is building it, which no plan line says to him.
 _DEVELOPER_TEXT = ("python -m", "graph.", "extrapolated", "not priced: ", "currency_values",
                    "no gold value on record", "priced routes")
@@ -469,6 +621,13 @@ ASKERS: dict[str, Callable[[Mapping[str, Any]], tuple[bool, str]]] = {
     "nothing-in-coalescence-is-blocked": _nothing_blocked_in_coalescence,
     "coalescence-collections": _coalescence_collections,
     "coalescence-i-needs-unlocking": _coalescence_one_unlock,
+    "blacklion-chest-guaranteed-slots": _blacklion_slots,
+    "gemstore-copper-fed-price": _gemstore_copper_fed,
+    "blacklist-arcane-orb": _blacklist_arcane_orb,
+    "estreya-dragonstorm-waypoint": _estreya_dragonstorm,
+    "drop-rates-bag-of-gear": _drop_rates_bag_of_gear,
+    "psna-six-agents-seven-days": _psna_agents_and_pool,
+    "wizards-vault-mystic-clover-cost": _vault_mystic_clover,
     "no-developer-text-on-any-line": _no_developer_text,
     "storm-wizard-acquisition-sentence": _storm_wizard_sentence,
     "held-inputs-stay-on-the-plan": _held_inputs,

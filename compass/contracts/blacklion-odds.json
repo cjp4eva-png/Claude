@@ -1,0 +1,23 @@
+{
+  "dataset": "blacklion-odds",
+  "what": "ArenaNet's own published odds for Black Lion Chests, from their support site. The only lawful statement of what a chest gives; a chest is priced from it. The page is also the thing that changes when ArenaNet changes a chest, which is why the whole text is kept and a change is reported.",
+  "unit": "field",
+  "measured_at": "2026-09-12",
+  "requires": [
+    {
+      "name": "sections",
+      "minimum": 4,
+      "note": "4 sections on 2026-09-12."
+    },
+    {
+      "name": "percentages",
+      "minimum": 40,
+      "note": "60 percentages on 2026-09-12. A page that parsed to no percentages is a page that was not parsed."
+    },
+    {
+      "name": "characters",
+      "minimum": 2000,
+      "note": "2,893 characters of text on 2026-09-12."
+    }
+  ]
+}

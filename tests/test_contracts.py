@@ -30,6 +30,30 @@ class ContractsAreReadableTests(unittest.TestCase):
                 self.assertGreaterEqual(requirement.minimum, 1,
                                         f"{name}/{requirement.name} has no floor")
 
+    def test_every_source_is_guarded_by_a_contract(self) -> None:
+        # Decided by the owner on 2026-09-12, when the refresh became automatic:
+        # a source nobody checks is a source that can replace good data with
+        # rubbish while everyone is asleep.  A dataset is guarded either by a
+        # contract of its own or by being named in a group contract.
+        from compass.sources import source_names
+        from compass.sources.arenanet import ENDPOINTS
+
+        contracts = load_contracts()
+        named_in_a_group = {name for c in contracts.values() for name in c.names}
+        unguarded = [name for name in tuple(source_names()) + tuple(e.name for e in ENDPOINTS)
+                     if name not in contracts and name not in named_in_a_group]
+        self.assertEqual([], unguarded,
+                         "every source needs a contract before it may refresh itself: "
+                         "write one in compass/contracts/ with floors measured from the "
+                         "data on disk")
+
+    def test_every_arenanet_dataset_is_in_the_group_contract(self) -> None:
+        from compass.sources.arenanet import ENDPOINTS
+
+        group = load_contracts()["api-datasets"]
+        self.assertEqual(sorted(e.name for e in ENDPOINTS), sorted(group.names),
+                         "the group contract names every ArenaNet dataset and nothing else")
+
     def test_a_contract_file_is_named_after_its_dataset(self) -> None:
         for path in CONTRACTS_DIR.glob("*.json"):
             if path.stem == "golden-questions":

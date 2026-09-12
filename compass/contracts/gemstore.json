@@ -1,0 +1,23 @@
+{
+  "dataset": "gemstore",
+  "what": "What the gem store sells and for how many gems, from the wiki's Gem Store/data page. Read when a plan step can be bought with gems, and to tell a sale from the ordinary price. The store rotates, so 'available' moves every day; the whole list does not.",
+  "unit": "field",
+  "measured_at": "2026-09-12",
+  "requires": [
+    {
+      "name": "entries",
+      "minimum": 500,
+      "note": "689 entries on 2026-09-12."
+    },
+    {
+      "name": "available",
+      "minimum": 300,
+      "note": "566 marked available on 2026-09-12. The store rotates; this floor is well under it so a rotation is never mistaken for a broken pull."
+    },
+    {
+      "name": "sections",
+      "minimum": 5,
+      "note": "7 sections on 2026-09-12."
+    }
+  ]
+}

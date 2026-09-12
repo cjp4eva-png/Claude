@@ -1571,6 +1571,11 @@ def cmd_check(args: argparse.Namespace) -> int:
     achievements = {int(r["id"]): r for r in _achievement_rows(settings) if r.get("id") is not None}
     earned = EarnedTable.load(settings.storage.state_directory)
     world = {"requirements": data, "graph": graph, "masteries": masteries,
+             # Where the adopted copies live: the questions about a source read
+             # that source's own file, which is the only way to ask whether its
+             # rows still mean what they meant.
+             "reference_dir": settings.reference.directory,
+             "state_dir": settings.storage.state_directory,
              "account": AccountState.load(settings.storage.directory),
              "achievements": achievements, "earned": earned,
              "acquisition_text": load_acquisition_text(settings.reference.directory),

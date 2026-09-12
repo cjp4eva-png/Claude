@@ -1,20 +1,130 @@
 {
   "dataset": "api-datasets",
-  "what": "The datasets pulled from ArenaNet's own API. One requirement per dataset, each with the row count it must not fall below. Measured on the copies loaded 2026-09-10 and 2026-09-11.",
+  "what": "The datasets pulled from ArenaNet's own API. One requirement per dataset, each with the row count it must not fall below. Measured on the copies loaded 2026-09-10 and 2026-09-11, and the rest on 2026-09-12, when every remaining dataset was given a floor so that nothing refreshes itself unguarded.",
   "unit": "dataset",
-  "measured_at": "2026-09-11",
+  "measured_at": "2026-09-12",
   "requires": [
-    {"name": "api-items", "minimum": 70000},
-    {"name": "api-recipes", "minimum": 12000},
-    {"name": "api-achievements", "minimum": 7800, "note": "Including the collections and their parts."},
-    {"name": "api-skins", "minimum": 10000},
-    {"name": "api-minis", "minimum": 900, "note": "Which item gives each miniature."},
-    {"name": "api-masteries", "minimum": 35, "note": "The tracks a mastery requirement is checked against."},
-    {"name": "api-currencies", "minimum": 75},
-    {"name": "api-materials", "minimum": 8},
-    {"name": "api-stories", "minimum": 130},
-    {"name": "api-quests", "minimum": 500, "note": "Story steps, which is how 'which character is furthest' is answered."},
-    {"name": "api-maps", "minimum": 1000},
-    {"name": "api-legendaryarmory", "minimum": 180}
+    {
+      "name": "api-items",
+      "minimum": 70000
+    },
+    {
+      "name": "api-recipes",
+      "minimum": 12000
+    },
+    {
+      "name": "api-achievements",
+      "minimum": 7800,
+      "note": "Including the collections and their parts."
+    },
+    {
+      "name": "api-skins",
+      "minimum": 10000
+    },
+    {
+      "name": "api-minis",
+      "minimum": 900,
+      "note": "Which item gives each miniature."
+    },
+    {
+      "name": "api-masteries",
+      "minimum": 35,
+      "note": "The tracks a mastery requirement is checked against."
+    },
+    {
+      "name": "api-currencies",
+      "minimum": 75
+    },
+    {
+      "name": "api-materials",
+      "minimum": 8
+    },
+    {
+      "name": "api-stories",
+      "minimum": 130
+    },
+    {
+      "name": "api-quests",
+      "minimum": 500,
+      "note": "Story steps, which is how 'which character is furthest' is answered."
+    },
+    {
+      "name": "api-maps",
+      "minimum": 1000
+    },
+    {
+      "name": "api-legendaryarmory",
+      "minimum": 180
+    },
+    {
+      "name": "api-achievement-categories",
+      "minimum": 320,
+      "note": "355 on 2026-09-12."
+    },
+    {
+      "name": "api-achievement-groups",
+      "minimum": 17,
+      "note": "19 on 2026-09-12."
+    },
+    {
+      "name": "api-continents",
+      "minimum": 170,
+      "note": "183 floors across the continents on 2026-09-12; waypoints and hero challenges are read from these."
+    },
+    {
+      "name": "api-professions",
+      "minimum": 9,
+      "note": "The nine professions. A tenth would be an expansion; a ninth missing is a broken pull."
+    },
+    {
+      "name": "api-specializations",
+      "minimum": 75,
+      "note": "81 on 2026-09-12."
+    },
+    {
+      "name": "api-traits",
+      "minimum": 950,
+      "note": "999 on 2026-09-12."
+    },
+    {
+      "name": "api-skills",
+      "minimum": 4400,
+      "note": "4,702 on 2026-09-12."
+    },
+    {
+      "name": "api-itemstats",
+      "minimum": 180,
+      "note": "191 stat prefixes on 2026-09-12."
+    },
+    {
+      "name": "api-story-seasons",
+      "minimum": 12,
+      "note": "13 on 2026-09-12."
+    },
+    {
+      "name": "api-dailycrafting",
+      "minimum": 5,
+      "note": "The five once-a-day crafts on 2026-09-12; the account snapshot maps each to its item."
+    },
+    {
+      "name": "api-mapchests",
+      "minimum": 17,
+      "note": "19 on 2026-09-12."
+    },
+    {
+      "name": "api-worldbosses",
+      "minimum": 14,
+      "note": "15 on 2026-09-12."
+    },
+    {
+      "name": "api-wizardsvault-listings",
+      "minimum": 50,
+      "note": "91 on 2026-09-12, in the season that ends 2026-09-15. A new season replaces the whole list, so this floor is well under it: it catches an empty or broken pull, not a new season."
+    },
+    {
+      "name": "api-wizardsvault-objectives",
+      "minimum": 80,
+      "note": "139 on 2026-09-12. Same reasoning as the listings."
+    }
   ]
 }

@@ -1,0 +1,28 @@
+{
+  "dataset": "estreya",
+  "what": "The meta-event timetable: which event runs where, when it starts, how often it repeats, and the waypoint to travel to. Read by the Command Centre's timers and by any plan step that says 'be there when it starts'. A pull that loses the waypoints leaves the timers telling him to go somewhere without saying where.",
+  "unit": "field",
+  "measured_at": "2026-09-12",
+  "requires": [
+    {
+      "name": "categories",
+      "minimum": 40,
+      "note": "44 on 2026-09-12."
+    },
+    {
+      "name": "events",
+      "minimum": 120,
+      "note": "130 on 2026-09-12."
+    },
+    {
+      "name": "with_waypoint",
+      "minimum": 90,
+      "note": "103 of the 130 carry a chat code on 2026-09-12. This is the one that matters: an event without a waypoint cannot be travelled to."
+    },
+    {
+      "name": "with_api_code",
+      "minimum": 45,
+      "note": "53 on 2026-09-12."
+    }
+  ]
+}
