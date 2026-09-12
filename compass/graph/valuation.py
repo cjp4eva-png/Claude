@@ -1390,17 +1390,30 @@ class Graph:
             return sum(max(0, child.shortfall) for child in step.children
                        if child.kind == "currency" and child.name != "Coin")
 
-        def rank(option: tuple[Step, int]) -> tuple[int, int, int, int]:
-            step = option[0]
+        def waiting_days(index: int) -> int:
+            """How long the game makes him wait on this road, by its own caps.
+
+            The gates a road met were written into the ledger while it was
+            costed, and the snapshot taken for it is where they still are.
+            """
+            days, _ = self._gated_days(states[index][2])
+            return days
+
+        def rank(index: int) -> tuple[int, int, int, int, int]:
+            step, time_ms = options[index]
             known = step.total is not None and step.confidence != "unknown"
             economic = (step.total or 0) + (step.opportunity or 0) - (step.recovered or 0)
-            # For a road he cannot simply pay for, how much it still asks of him
-            # comes before what the engine can put a gold value on: a currency
-            # with no gold value looks free, which made the longer walk win.
+            # For a road he cannot simply pay for: how long the game makes him
+            # wait comes first, then how much it still asks of him, and only
+            # then what the engine can put a gold value on - a currency with no
+            # gold value looks free, which made the longer walk win.  A vendor
+            # who sells them unlimited beats one with a cap, which is what
+            # players do and what the wiki's own tip says.
             return (0 if known and not step.blocked else 1 if known else 2,
-                    still_to_earn(step) if step.blocked else 0, economic, option[1])
+                    waiting_days(index) if step.blocked else 0,
+                    still_to_earn(step) if step.blocked else 0, economic, time_ms)
 
-        best_index = min(range(len(options)), key=lambda i: rank(options[i]))
+        best_index = min(range(len(options)), key=rank)
         best, time_ms = options[best_index]
         fastest: Fastest | None = None
         if depth == 0:
@@ -1947,9 +1960,14 @@ class Graph:
         if offer.pact_supply:
             notes.append("one item per agent per day; which recipe an agent sells is drawn daily and no source records it")
         if offer.daily_cap:
-            days = math.ceil(purchases / offer.daily_cap)
+            # The cap is per vendor, and the same offer often stands at several:
+            # one Funerary Incense a day at each of eleven renown hearts is a
+            # round of twenty-three days, not two hundred and fifty.
+            sellers = 1 + max(0, offer.also_at)
+            days = math.ceil(purchases / (offer.daily_cap * sellers))
             self._ledger.gated[("vendor", offer.id)] = (days, f"{item.name} at {offer.vendor_name}")
-            notes.append(f"daily cap {offer.daily_cap}: {days} day(s)")
+            notes.append(f"one a day at each of {sellers}: {days} day(s)" if sellers > 1
+                         else f"daily cap {offer.daily_cap}: {days} day(s)")
         elif offer.weekly_cap:
             weeks = math.ceil(purchases / offer.weekly_cap)
             self._ledger.gated[("vendor", offer.id)] = (weeks * 7, f"{item.name} at {offer.vendor_name}")

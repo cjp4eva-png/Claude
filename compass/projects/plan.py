@@ -489,6 +489,8 @@ _ENGINE_NOTES: tuple[re.Pattern[str], ...] = (
     # What one parent used of the shelf, where the column says what the whole
     # plan uses of it.
     re.compile(r"\s*,?\s*uses up [\d,]+ of yours", re.I),
+    re.compile(r"[^;.]*\bcannot be bought with gold\b[^;.]*", re.I),
+    re.compile(r"\s*;?\s*short of [^;]*", re.I),
 )
 
 
@@ -500,6 +502,28 @@ _NOT_FOR_GOLD = re.compile(r"cannot be bought with gold|no gold value on record"
 #: already say - and say differently, because the columns add up every parent.
 _ITS_OWN_COUNT = re.compile(
     r"(?:needs [\d,]+ [^;]+?; )?you have [\d,]+(?:; uses up [\d,]+ of yours)?;?\s*", re.I)
+
+
+#: The engine's counts, which are one parent's share of the need.
+_USES_UP = re.compile(r"\buses up ([\d,]+) you hold\b", re.I)
+_THE_OTHER = re.compile(r"\b(obtaining )?the other ([\d,]+)\b", re.I)
+_BATCHES = re.compile(r"\bbuy ([\d,]+)x \(makes ([\d,]+)\)", re.I)
+
+
+def _counts_from_the_columns(said: str, need: int, held: int) -> str:
+    """The same sentence with its numbers taken from the line's own columns."""
+    short = max(0, need - held)
+    used = min(need, held)
+    said = _USES_UP.sub(lambda m: f"uses up {used:,} you hold", said)
+    said = _THE_OTHER.sub(lambda m: f"{m.group(1) or ''}the other {short:,}", said)
+
+    def rescale(found: "re.Match[str]") -> str:
+        buys, makes = (int(found.group(1).replace(",", "")), int(found.group(2).replace(",", "")))
+        each = max(1, makes // max(1, buys))
+        rounds = -(-short // each)               # ceiling: a part batch is a batch
+        return f"buy {rounds:,}x (makes {rounds * each:,})"
+
+    return _BATCHES.sub(rescale, said)
 
 
 def _no_engine_talk(said: str) -> str:
@@ -1727,6 +1751,29 @@ class PlanBuilder:
             # whole step or only part of it.
             line.how = _join(line.how, f"reserved to this project ({pinned:,} pinned)")
 
+        # -- earned, not bought ------------------------------------------------
+        # Before anything else can settle this line: a currency is earned, never
+        # bought, gems excepted.  There is no gold price because there is no
+        # seller, and the line should say what earns it.
+        if step.kind == "currency" and step.name not in ("Coin", "Gem") and need > held:
+            line.kind = EARN
+            line.get, line.get_copper = f"{need - held:,} {step.name}", None
+            line.how = ""
+            road = self._open_road(step.name)
+            prose = self.acquisition_text.get(step.name)
+            if road is not None:
+                line.how = road[1]
+            elif prose:
+                line.how = _join(f"the wiki says: {_shorten(prose, PROSE_ON_A_LINE)}",
+                                 CHECK_IN_GAME)
+                line.unconfirmed = True
+            else:
+                line.how = CHECK_IN_GAME
+            line.state = WAITING
+            self._time(line, step)
+            line.marked = line.marked or SEEN_BY_THE_API
+            return line
+
         # -- what state it is in ---------------------------------------------
         said = self.said_done.get(step.name)
         if held >= need:
@@ -1736,6 +1783,13 @@ class PlanBuilder:
             line.state, line.marked = DONE, "done"
             line.kind = HAVE
             line.get, line.get_copper, line.time = "nothing", 0, "done"
+            if step.kind == "currency":
+                # Spending them is not free, and the line says what it spends
+                # and what that is worth, the way a held material does.
+                line.how = _join(f"{need:,} {step.name}, you hold {held:,}", line.how)
+                worth = self._worth_of(step, need)
+                if worth:
+                    line.how = _join(line.how, f"worth about {worth}")
             return line
         if said:
             line.state, line.marked, line.said_done_at = DONE, "done today, you said", said
@@ -1838,28 +1892,6 @@ class PlanBuilder:
         if picked:
             self._from_chosen(line, picked)
 
-        # -- what the vendor asks of him before he may buy ---------------------
-        self._check_the_requirement(line)
-
-        # -- earned, not bought ------------------------------------------------
-        if (step.kind == "currency" and step.name not in ("Coin", "Gem")
-                and (need - held) > 0):
-            # There is no price because there is no seller.  It is earned, and
-            # the line should say what earns it rather than that nobody knows
-            # what it costs.
-            line.kind = EARN
-            line.get, line.get_copper = "not priced", None
-            line.how = _ITS_OWN_COUNT.sub("", line.how).strip(" ;,")
-            road = self._open_road(step.name)
-            prose = self.acquisition_text.get(step.name)
-            if road is not None:
-                line.how = _join(road[1], line.how)
-            elif prose:
-                line.how = _join(f"the wiki says: {_shorten(prose, PROSE_ON_A_LINE)}", line.how)
-                line.unconfirmed = True
-            if not line.how:
-                line.how = CHECK_IN_GAME
-
         # -- how long ---------------------------------------------------------
         self._time(line, step)
         if line.state == READY and line.kind == EARN and line.time in (NOT_MEASURED,):
@@ -1895,8 +1927,13 @@ class PlanBuilder:
         line.can_tick = True                      # the API cannot see an activity
         line.marked = ""
         if row.hours:
-            line.play_seconds = int(row.hours * 3600)
+            # For all of them, not for one.  Three more reward tracks at eight
+            # hours each is twenty-four hours of World versus World.
+            rounds = max(1, -(-line.short // max(1, int(row.gives or 1))))
+            line.play_seconds = int(row.hours * 3600 * rounds)
             line.time = f"about {_hours(line.play_seconds)}"
+            if rounds > 1:
+                line.how = _join(line.how, f"{rounds:,} times over")
         elif self.pace.get(row.item) or self.pace.get(line.step):
             line.time = ""                    # his own measured pace, worked out below
         else:
@@ -1927,6 +1964,17 @@ class PlanBuilder:
         note = str(picked.get("text") or picked.get("note") or "")
         line.how = _join(note, "you picked this way") if note else line.how
 
+    #: Caps the game itself puts on earning a currency, in the game's own
+    #: words, with how many a day that comes to.  Curated because the API says
+    #: nothing about any of them; each one is a rule of the game, not a
+    #: measurement of him, so none of them is a guess about his play.
+    CAPS: Mapping[str, tuple[int, str]] = {
+        "Legendary Insight": (1, "raids: one per boss each week, so about 7 a week"),
+        "Pristine Fractal Relic": (15, "the daily fractal chests: 15 a day with all "
+                                       "dailies and the recommended done"),
+        "WvW Skirmish Claim Ticket": (52, "the WvW skirmish track, capped each week"),
+    }
+
     def _time(self, line: Line, step: Step) -> None:
         """The three kinds of time, and nothing else."""
         if line.time:
@@ -1943,6 +1991,14 @@ class PlanBuilder:
             # walks there and buys.  An exotic currency does not make it slow;
             # being short of that currency makes it blocked, which is elsewhere.
             line.time = "instant"
+            return
+        capped = self.CAPS.get(step.name)
+        if capped and line.short > 0:
+            per_day, said = capped
+            days = int(-(-line.short // max(1, per_day)))
+            line.lead_days = days
+            line.time = f"{days:,} d"
+            line.how = _join(line.how, said)
             return
         rate = self.pace.get(step.name)
         if rate:
@@ -2023,6 +2079,9 @@ class PlanBuilder:
         for line in plan.lines:
             if line.how:
                 line.how = _ITS_OWN_COUNT.sub("", line.how).strip(" ;,")
+                line.how = _counts_from_the_columns(line.how, line.need, line.have)
+            if line.unblock:
+                line.unblock = _counts_from_the_columns(line.unblock, line.need, line.have)
             for field_name in ("how", "unblock", "get", "time"):
                 said = getattr(line, field_name) or ""
                 if said:
@@ -2068,6 +2127,18 @@ class PlanBuilder:
         line.needs = sorted(set(line.needs) | {asked})
         if record.get("id") is not None:
             self.asked_for.add(int(record["id"]))
+
+    def _worth_of(self, step: Step, amount: int) -> str:
+        """What this much of a currency is worth in gold, if anything says."""
+        found = self._in_the_wallet(step.name)
+        if found is None:
+            return ""
+        try:
+            currency_id = self._currency_ids.get(step.name)
+            copper, _ = self.graph._currency_price(int(currency_id), amount)
+        except Exception:                        # noqa: BLE001 - no value is an answer
+            return ""
+        return format_gold(copper) if copper else ""
 
     def _last_resort(self, line: Line) -> str:
         """Something true, when everything else has been taken off a line."""
