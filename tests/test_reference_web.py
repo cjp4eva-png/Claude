@@ -385,19 +385,33 @@ class DisclosureOfOddsTests(unittest.TestCase):
         self.assertEqual("confirmed", store.manifest.get("blacklion-odds").confidence)
         self.assertGreaterEqual(outcome.counts["percentages"], 40)
 
-    def test_a_changed_number_is_held_for_review_with_a_word_level_diff(self) -> None:      # case 6
+    def test_a_changed_number_is_adopted_and_says_what_changed(self) -> None:      # case 6
+        # Decided by the owner on 2026-09-12: under an automatic refresh,
+        # "held for review" means the change is never put into use at all.  It
+        # adopts, and the word-level diff is what says ArenaNet changed the odds.
         pages = [self.page().encode(), self.page().replace("15.53%", "14.00%", 1).encode()]
         self.transport.handle("help.guildwars2.com", lambda call: _RawStub(pages.pop(0)))
         store = self.store()
         store.refresh("blacklion-odds")
         self.clock.advance(8 * 86400)
         outcome = store.refresh("blacklion-odds")
-        self.assertEqual("needs_review", outcome.action, outcome.message)
+        self.assertEqual("adopted", outcome.action, outcome.message)
         text = "\n".join(outcome.changes)
         self.assertIn("section changed: Odds Table", text)
         self.assertIn("was: 15.53%", text)
         self.assertIn("now: 14.00%", text)
-        self.assertEqual("needs_review", store.manifest.get("blacklion-odds").status)
+        self.assertEqual("current", store.manifest.get("blacklion-odds").status)
+
+    def test_a_change_can_still_be_held_back_by_asking_for_it(self) -> None:
+        # The review path is not gone; it is no longer anybody's default.
+        pages = [self.page().encode(), self.page().replace("15.53%", "14.00%", 1).encode()]
+        self.transport.handle("help.guildwars2.com", lambda call: _RawStub(pages.pop(0)))
+        from compass.pipeline import ReferenceStore
+        settings = make_settings(self.root, auto_adopt={"blacklion-odds": False})
+        store = ReferenceStore(settings, [self.source], clock=self.clock)
+        store.refresh("blacklion-odds")
+        self.clock.advance(8 * 86400)
+        self.assertEqual("needs_review", store.refresh("blacklion-odds").action)
 
     def test_styling_changes_alone_are_unchanged(self) -> None:
         pages = [self.page().encode(), self.page().replace('class="inner"', 'class="inner fancy"').encode()]
@@ -467,15 +481,20 @@ class CommerceBlacklistTests(unittest.TestCase):
         self.assertEqual("0.1.81", outcome.version)
         self.assertEqual(31, outcome.counts["items"])
 
-    def test_pinned_a_new_version_needs_force_and_then_review(self) -> None:
+    def test_a_new_published_version_is_picked_up_weekly_and_adopted(self) -> None:
+        # It used to be pinned for ever (cadence 0) and held for review.  Under
+        # automation that is a list of untradable items that never updates
+        # again, and every new one would read as buyable.
         self.serve("0.1.81", BLACKLIST_JS)
         store = self.store()
         store.refresh("gw2efficiency-blacklist")
         self.serve("0.1.82", BLACKLIST_JS + "\n// { id: 1, name: 'x' }")
-        self.clock.advance(400 * 86400)
-        self.assertEqual("not_due", store.refresh("gw2efficiency-blacklist").action)
-        outcome = store.refresh("gw2efficiency-blacklist", force=True)
-        self.assertEqual("needs_review", outcome.action, outcome.message)
+        self.clock.advance(2 * 86400)
+        self.assertEqual("not_due", store.refresh("gw2efficiency-blacklist").action,
+                         "the published version is checked weekly, not daily")
+        self.clock.advance(6 * 86400)
+        outcome = store.refresh("gw2efficiency-blacklist")
+        self.assertEqual("adopted", outcome.action, outcome.message)
         self.assertIn("items added: 1", "\n".join(outcome.changes))
 
 

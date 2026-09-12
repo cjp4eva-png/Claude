@@ -10,14 +10,18 @@ import unittest
 from pathlib import Path
 
 from gw2api.settings import (
+    ARENANET_REFERENCE_SOURCES,
     DEFAULT_KEY_ENV,
     OPTIONS,
+    WEB_REFERENCE_SOURCES,
     SettingsError,
     example_config,
     load_settings,
     options_table,
     redact,
 )
+
+from tests.compass_support import temp_root
 
 
 class ConfigFileTests(unittest.TestCase):
@@ -180,6 +184,70 @@ class ExampleConfigTests(unittest.TestCase):
                               f"{option.path}'s description is out of date - "
                               f"run: python3 tools/render_docs.py")
 
+class TheCodeIsTheTruthTests(unittest.TestCase):
+    """Settled by the owner on 2026-09-12, when the refresh became automatic.
+
+    A config file that omits the source lists and the per-source clocks means
+    "everything, on the clocks the code carries".  Adding a source to the code
+    must never mean editing a config file to switch it on - under automation
+    that is a source that silently never loads.
+    """
+
+    def a_config(self, reference: dict | None = None) -> Path:
+        folder = temp_root() / "config"
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / "config.local.json"
+        body = {"api_key": "0123-4567-89AB-CDEF", "reference": reference or {}}
+        path.write_text(json.dumps(body), encoding="utf-8")
+        return path
+
+    def test_a_config_without_the_source_lists_loads_every_source(self) -> None:
+        from compass.sources import all_sources, source_names
+        from compass.sources.arenanet import ENDPOINTS
+
+        settings = load_settings(self.a_config())
+        self.assertEqual(list(ARENANET_REFERENCE_SOURCES), list(settings.reference.arenanet_sources))
+        self.assertEqual(list(WEB_REFERENCE_SOURCES), list(settings.reference.web_sources))
+        loaded = {s.name for s in all_sources(settings, lambda: None, None)}
+        self.assertEqual(set(source_names()) | {e.name for e in ENDPOINTS}, loaded,
+                         "every source the code knows about, with nothing named in the config")
+
+    def test_the_clocks_come_from_the_source_classes_not_the_settings(self) -> None:
+        # These two used to carry a per-source map as their default, and a map
+        # with an entry in it beats the source class - so a clock decided in the
+        # code was quietly overridden by a default written months earlier.
+        settings = load_settings(self.a_config())
+        self.assertEqual({}, dict(settings.reference.cadence_days))
+        self.assertEqual({}, dict(settings.reference.auto_adopt))
+
+        from compass.pipeline import ReferenceStore
+        from compass.sources import all_sources
+        store = ReferenceStore(settings, all_sources(settings, lambda: None, None))
+        self.assertEqual(1, store.cadence_days("mysticcrafting"), "looked at daily, copied when it changed")
+        self.assertEqual(7, store.cadence_days("wiki-requirements"))
+        self.assertTrue(store.auto_adopt("blacklion-odds"), "no source waits for a person any more")
+        self.assertTrue(store.auto_adopt("mysticcrafting"))
+
+    def test_a_config_that_lists_them_is_still_a_deliberate_override(self) -> None:
+        from compass.sources import all_sources
+
+        settings = load_settings(self.a_config({
+            "arenanet_sources": ["api-items"], "web_sources": ["estreya"],
+            "cadence_days": {"estreya": 99}, "auto_adopt": {"estreya": False}}))
+        loaded = {s.name for s in all_sources(settings, lambda: None, None)}
+        self.assertEqual({"mysticcrafting", "estreya", "api-items"}, loaded)
+        from compass.pipeline import ReferenceStore
+        store = ReferenceStore(settings, all_sources(settings, lambda: None, None))
+        self.assertEqual(99, store.cadence_days("estreya"))
+        self.assertFalse(store.auto_adopt("estreya"))
+
+    def test_a_name_that_is_not_a_source_is_still_refused(self) -> None:
+        with self.assertRaises(SettingsError) as caught:
+            load_settings(self.a_config({"web_sources": ["estreya", "not-a-source"]}))
+        self.assertIn("not-a-source", str(caught.exception))
+
+
+class SettingsTableTests(unittest.TestCase):
     def test_the_readme_explains_how_to_start_stop_and_check_it(self) -> None:
         readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
         for needed in ("python3 -m gw2api init", "python3 -m gw2api check",

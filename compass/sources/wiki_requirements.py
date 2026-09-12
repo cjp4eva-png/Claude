@@ -26,6 +26,7 @@ printout - and stored keyed by the item they produce.
 
 from __future__ import annotations
 
+import datetime as _dt
 import hashlib
 import json
 import string
@@ -40,6 +41,7 @@ from gw2api.settings import Settings
 from gw2api.storage import write_json_atomically
 
 from ..http import HttpClient
+from ..manifest import parse_time
 from ..pipeline import Fetched, ReferenceSource, RefreshError, Validation
 from .arenanet import HEADER_KEY, read_header, read_rows
 from .wiki import DEFAULT_WIKI_API, PROGRESS_FILENAME, _load_json
@@ -95,6 +97,42 @@ FINER_PREFIXES: tuple[str, ...] = (
 )
 
 
+def _changed(since: str, subobjects: bool) -> str:
+    """The condition that narrows a query to what the wiki has edited.
+
+    A fact written on a page carries the page's modification date.  A fact on a
+    sub-object does not carry one at all, so asking a sub-object query for
+    things modified since a date answers nothing at all rather than answering
+    "everything": measured against the wiki on 2026-09-12, "Sells item"
+    modified since June came back empty on eighty-five thousand facts.  The
+    sub-objects are reached through the page they hang off instead.
+    """
+    if not since:
+        return ""
+    if subobjects:
+        return f"[[-Has subobject::<q>[[Modification date::>={since}]]</q>]]"
+    return f"[[Modification date::>={since}]]"
+
+
+#: How far before the last pull a top-up starts.  The wiki compares dates, and
+#: whether it honours the time of day is not documented; a day of overlap costs
+#: a few pages read twice and cannot miss one.
+TOP_UP_SLACK_DAYS = 1
+
+
+def since_date(stamp: str | None, *, slack_days: float = TOP_UP_SLACK_DAYS) -> str | None:
+    """The date a top-up asks from, given when the copy in use was pulled."""
+    when = parse_time(stamp)
+    if when is None:
+        return None
+    return (when - _dt.timedelta(days=slack_days)).strftime("%Y-%m-%d")
+
+
+def base_page(title: str) -> str:
+    """The page a fact was written on, sub-object suffix and all removed."""
+    return str(title or "").split("#", 1)[0]
+
+
 @dataclass(frozen=True)
 class Query:
     """One thing to ask the wiki for.
@@ -121,9 +159,10 @@ class Query:
     #: under what the recipe makes: the page the sub-object hangs off.
     records_field: str | None = None
 
-    def ask(self, prefix: str, offset: int) -> str:
+    def ask(self, prefix: str, offset: int, *, since: str = "", subobjects: bool = False) -> str:
         wants = "".join(f"|?{p}" for p in self.printouts)
-        return f"{self.condition}[[~{prefix}*]]{wants}|limit={ASK_LIMIT}|offset={offset}"
+        return (f"{self.condition}{_changed(since, subobjects)}[[~{prefix}*]]"
+                f"{wants}|limit={ASK_LIMIT}|offset={offset}")
 
     def fingerprint(self) -> str:
         """What this query asks for, and how the walk asks it.
@@ -265,14 +304,15 @@ class SemanticAsk:
         more = body.get("query-continue-offset")
         return results, int(more) if more is not None else None
 
-    def slice(self, query: Query, prefix: str) -> tuple[dict[str, Any], bool]:
+    def slice(self, query: Query, prefix: str, *, since: str = "",
+              subobjects: bool = False) -> tuple[dict[str, Any], bool]:
         """One slice, walked to its end.  Returns the results and whether the
         slice overflowed - which means it must be cut finer, never that it ended."""
         found: dict[str, Any] = {}
         offset = 0
         wanted = prefix.lower()
         while True:
-            results, more = self.page(query.ask(prefix, offset))
+            results, more = self.page(query.ask(prefix, offset, since=since, subobjects=subobjects))
             # A prefix the wiki does not honour matches everything, which would
             # look like one huge slice and quietly duplicate the whole dataset.
             # Only titles that really start with it are kept.
@@ -384,6 +424,37 @@ def _safe_name(name: str) -> str:
     return "".join(c if c.isalnum() else "-" for c in name).strip("-").lower()
 
 
+def walk_slices(asker: SemanticAsk, query: Query, prefix: str = "", depth: int = 0, *,
+                since: str = "", subobjects: bool = False) -> dict[str, Any]:
+    """One slice, cut finer for as long as it overflows."""
+    results, overflowed = asker.slice(query, prefix, since=since, subobjects=subobjects)
+    if not overflowed:
+        return results
+    if depth >= 3:
+        raise RefreshError(
+            f"'{query.name}' slice '{prefix}' still holds {RESET_AT:,}+ pages after three cuts; "
+            f"the wiki's ask API cannot be paged past that and this slice would be silently truncated")
+    for character in FINER_PREFIXES:
+        results.update(walk_slices(asker, query, prefix + character, depth + 1,
+                                   since=since, subobjects=subobjects))
+    return results
+
+
+#: The query that asks only "what has the wiki edited".  No condition and no
+#: printouts: the titles are the whole answer.
+CHANGED_PAGES = Query("pages changed", "changed", "", ())
+
+
+def pages_changed_since(asker: SemanticAsk, since: str) -> set[str]:
+    """Every page the wiki has edited since ``since``.
+
+    Started unsliced, because a week of edits is about two and a half thousand
+    pages and five requests - measured on 2026-09-12.  The same cut-finer rule
+    catches the day a patch lands and half the wiki is rewritten at once.
+    """
+    return {base_page(title) for title in walk_slices(asker, CHANGED_PAGES, "", since=since)}
+
+
 class WikiRequirementsSource(ReferenceSource):
     """Requirements, prerequisites, unlocks, collections, identities and
     acquisition, as structured wiki facts."""
@@ -412,18 +483,63 @@ class WikiRequirementsSource(ReferenceSource):
             self.http = HttpClient.from_settings(settings)
         return SemanticAsk(self.http, settings.reference.wiki_api_url)
 
-    def _walk(self, asker: SemanticAsk, query: Query, prefix: str, depth: int = 0) -> dict[str, Any]:
-        """One slice, cut finer for as long as it overflows."""
-        results, overflowed = asker.slice(query, prefix)
-        if not overflowed:
-            return results
-        if depth >= 3:
-            raise RefreshError(
-                f"'{query.name}' slice '{prefix}' still holds {RESET_AT:,}+ pages after three cuts; "
-                f"the wiki's ask API cannot be paged past that and this slice would be silently truncated")
-        for character in FINER_PREFIXES:
-            results.update(self._walk(asker, query, prefix + character, depth + 1))
-        return results
+    def _walk(self, asker: SemanticAsk, query: Query, prefix: str, depth: int = 0, *,
+              since: str = "", subobjects: bool = False) -> dict[str, Any]:
+        return walk_slices(asker, query, prefix, depth, since=since, subobjects=subobjects)
+
+    def _pages_changed_since(self, asker: SemanticAsk, since: str) -> set[str]:
+        return pages_changed_since(asker, since)
+
+    def _top_up(self, asker: SemanticAsk, settings: Settings, parts: Path,
+                state: dict[str, Any], since: str, request_id: str) -> dict[str, Any]:
+        """Ask every seeded query again for what has changed, and merge.
+
+        A page that changed replaces every fact it contributed: its old rows go
+        and its current ones take their place.  That is what makes a removal
+        land - a vendor offer taken off a page comes back from no query, and
+        appending would leave the old price sitting beside no new one for ever.
+        """
+        changed = self._pages_changed_since(asker, since)
+        observed = self.http.clock.now().isoformat()      # type: ignore[union-attr]
+        report: dict[str, Any] = {"since": since, "pages_changed": len(changed),
+                                  "queries": {}, "facts_added": 0, "facts_dropped": 0}
+        for query in ALL_QUERIES:
+            entry = state.get(query.name)
+            if not entry or entry.get("fingerprint") != query.fingerprint():
+                continue                       # not seeded: it is being walked in full anyway
+            results: dict[str, Any] = {}
+            for subobjects in (False, True):
+                results.update(self._walk(asker, query, "", since=since, subobjects=subobjects))
+            fresh = list(_rows_from(results, query, observed=observed, request_id=request_id,
+                                    api_url=settings.reference.wiki_api_url,
+                                    confidence=self.confidence))
+            part = parts / (_safe_name(query.name) + ".jsonl")
+            kept, dropped = [], 0
+            if part.is_file():
+                with part.open(encoding="utf-8") as handle:
+                    for line in handle:
+                        if not line.strip():
+                            continue
+                        row = json.loads(line)
+                        if base_page(str(row.get("source_page") or row.get("key") or "")) in changed:
+                            dropped += 1
+                            continue
+                        kept.append(line.rstrip("\n"))
+            with part.open("w", encoding="utf-8") as out:
+                for line in kept:
+                    out.write(line + "\n")
+                for row in fresh:
+                    out.write(json.dumps(row) + "\n")
+            entry["facts"] = len(kept) + len(fresh)
+            entry["pulled_at"] = observed
+            entry["topped_up_from"] = since
+            state[query.name] = entry
+            report["facts_added"] += len(fresh)
+            report["facts_dropped"] += dropped
+            if fresh or dropped:
+                report["queries"][query.name] = {"added": len(fresh), "dropped": dropped}
+        report["requests_made"] = asker.requests_made
+        return report
 
     def seed_from(self, live: Path, staging: Path) -> list[str]:
         """Take the queries the copy in use already answers, so they are not re-run.
@@ -491,6 +607,9 @@ class WikiRequirementsSource(ReferenceSource):
                 "fingerprint": query.fingerprint(), "prefixes": sorted(walked),
                 "pages": len(pages[name]), "facts": facts[name],
                 "seeded_from": str(live.name),
+                # When what was just credited was actually pulled, which is where
+                # the next top-up starts from.
+                "pulled_at": str(header.get("fetched_at") or ""),
             }
             taken.append(name)
         write_json_atomically(progress_path, progress)
@@ -520,6 +639,7 @@ class WikiRequirementsSource(ReferenceSource):
             progress = {"request_id": new_request_id(), "queries": {}}
         request_id = progress.setdefault("request_id", new_request_id())
         state: dict[str, Any] = progress["queries"]
+        topped_up: dict[str, Any] = {}
         if not state:
             live = Path(settings.reference.directory) / self.name / self.live_filename
             if live.is_file():
@@ -532,6 +652,27 @@ class WikiRequirementsSource(ReferenceSource):
                         "wiki requirements: %d query(s) taken from the copy in use; "
                         "asking the wiki only for the rest", len(taken))
         resumed = bool(state)
+
+        # Everything credited from the copy in use is as old as that copy, so
+        # ask the wiki what it has edited since and replace those pages' facts.
+        # Anything not credited is being walked in full below and needs none of
+        # this.  A top-up that fails is a failed refresh: the copy in use stays,
+        # and the whole thing is tried again at the next check rather than a
+        # half-topped-up file being adopted.
+        if state and not progress.get("topped_up_at"):
+            since = min((since_date(e.get("pulled_at")) for e in state.values()
+                         if e.get("pulled_at")), default=None)
+            if since:
+                topped_up = self._top_up(asker, settings, parts, state, since, request_id)
+                progress["topped_up_at"] = self.http.clock.now().isoformat()  # type: ignore[union-attr]
+                progress["topped_up"] = topped_up
+                write_json_atomically(progress_path, progress)
+                get_logger("reference").info(
+                    "wiki requirements topped up: %d page(s) changed since %s, "
+                    "%d fact(s) replaced by %d", topped_up.get("pages_changed", 0), since,
+                    topped_up.get("facts_dropped", 0), topped_up.get("facts_added", 0))
+        elif progress.get("topped_up"):
+            topped_up = progress["topped_up"]
 
         for query in ALL_QUERIES:
             entry = state.get(query.name) or {}
@@ -584,6 +725,11 @@ class WikiRequirementsSource(ReferenceSource):
             # the copy on disk still answers the question this code is asking.
             "query_fingerprints": {q.name: q.fingerprint() for q in ALL_QUERIES},
             "requests_made": progress.get("requests_made", asker.requests_made), "resumed": resumed,
+            # What the last top-up did, so the next one knows where to start and
+            # the status screen can say what changed.
+            "topped_up": topped_up or None,
+            "pulled_at_per_query": {name: str(e.get("pulled_at") or "")
+                                    for name, e in sorted(state.items()) if e.get("pulled_at")},
         }}
         tmp = target.with_suffix(target.suffix + ".tmp")
         with tmp.open("w", encoding="utf-8") as out:

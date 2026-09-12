@@ -346,22 +346,22 @@ OPTIONS: tuple[Option, ...] = (
            "database, the wardrobe unlock file and the event schedule. A refresh "
            "copies them from here. If the folder is unreachable (the NAS is off), "
            "the copies already loaded keep serving and the manifest marks them stale."),
-    Option("reference.cadence_days", SOURCE_NUMBER_MAP,
-           {"mysticcrafting": 30, "estreya": 7, "wardrobe": 30, "wiki-drop-rates": 30,
-            "wiki-salvage-rates": 30, "blacklion-odds": 7, "gemstore": 1, "gw2app-psna": 7,
-            "gw2efficiency-blacklist": 0},
-           "How many days between automatic refreshes of each data source. 0 means "
-           "a source is only refreshed when you run 'refresh --force'."),
-    Option("reference.auto_adopt", SOURCE_YESNO_MAP,
-           {"mysticcrafting": False, "estreya": True, "wardrobe": True, "wiki-drop-rates": True,
-            "wiki-salvage-rates": True, "blacklion-odds": False, "gemstore": True, "gw2app-psna": True,
-            "gw2efficiency-blacklist": False},
-           "Whether a changed dataset is put into use automatically. When false, the "
-           "new copy is held aside as 'needs review' and nothing changes until you run "
-           "'adopt'. Keep it false for anything whose change would alter valuations."),
+    Option("reference.cadence_days", SOURCE_NUMBER_MAP, {},
+           "How many days between automatic refreshes of each data source, for any source "
+           "you want to differ from the built-in clock. Leave it out and every source uses "
+           "its own: the gem store daily, the Pact agents and the Black Lion odds weekly, "
+           "the wardrobe and the drop-rate research monthly, the ArenaNet datasets when the "
+           "game build changes. 0 means a source is only refreshed by 'refresh --force'."),
+    Option("reference.auto_adopt", SOURCE_YESNO_MAP, {},
+           "Whether a changed dataset is put into use automatically, for any source you want "
+           "to differ from the built-in answer. Leave it out and every source adopts itself "
+           "under its data contract and its golden questions. Set one to false and its new "
+           "copy is held aside as 'needs review' until you run 'adopt' - which under an "
+           "automatic refresh means it is never put into use at all."),
     Option("reference.web_sources", TEXT_LIST, list(WEB_REFERENCE_SOURCES),
-           "Which datasets to download from websites and the wiki. Remove one to skip "
-           "it; every name that can go here is already in this list."),
+           "Which datasets to download from websites and the wiki. Leave it out to load every "
+           "one, including any added later; list them to pin the set, and then a name added to "
+           "the code will not load until you add it here too."),
     Option("market.gw2app_enabled", YESNO, True,
            "Run the gw2.app puller beside the recorder: a background queue that slowly copies "
            "price history back to 2014, every item's acquisition and use lists, and the daily feeds "
@@ -407,7 +407,8 @@ OPTIONS: tuple[Option, ...] = (
     Option("reference.arenanet_sources", TEXT_LIST, list(ARENANET_REFERENCE_SOURCES),
            "Which datasets to load from the Guild Wars 2 API itself (items, recipes, skins, "
            "maps and so on). They refresh when the game build changes, not on a calendar. "
-           "Remove one to skip it; every name that can go here is already in this list."),
+           "Leave it out to load every one, including any added later; list them to pin the "
+           "set, and then a dataset added to the code will not load until you add it here too."),
     Option("reference.check_contracts", YESNO, True,
            "Refuse to adopt a dataset that does not satisfy its data contract - the file in "
            "compass/contracts that names what must be present and how much of it. On by default, "

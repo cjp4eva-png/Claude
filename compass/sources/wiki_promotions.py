@@ -39,7 +39,10 @@ from gw2api.storage import write_json_atomically
 from ..http import HttpClient
 from ..pipeline import Fetched, ReferenceSource, RefreshError, Validation
 from .arenanet import HEADER_KEY, read_header, read_rows
+from gw2api.observability import get_logger
+
 from .wiki import DEFAULT_WIKI_API, PROGRESS_FILENAME, _load_json
+from .wiki_requirements import SemanticAsk, pages_changed_since, since_date
 
 FILENAME = "promotions.jsonl"
 
@@ -130,10 +133,69 @@ class WikiPromotionsSource(ReferenceSource):
 
     # -- the pipeline --------------------------------------------------------
 
+    def changed_since(self, live: Path, settings: Settings) -> set[str]:
+        """Pages the wiki has edited since the copy in use was pulled."""
+        try:
+            since = since_date(read_header(live).get("fetched_at"))
+        except (OSError, ValueError, json.JSONDecodeError):
+            return set()
+        if not since:
+            return set()
+        http, api = self._api(settings)
+        return pages_changed_since(SemanticAsk(http, api), since)
+
+    def seed_from(self, live: Path, staging: Path, skip: set[str] | None = None) -> int:
+        """Take the pages the copy in use already read, so they are not re-parsed.
+
+        What was parsed out of each page is kept in the header - the floor and
+        ceiling of every recipe box on it, in the order they appear - because
+        that is the thing a re-parse would produce, and reconstructing it from
+        the rows would be guesswork.  ``skip`` is the top-up: an edited page is
+        not credited, and the fetch reads it again.
+        """
+        skip = skip or set()
+        if not live.is_file():
+            return 0
+        try:
+            header = read_header(live)
+        except (OSError, ValueError, json.JSONDecodeError):
+            return 0
+        parsed = header.get("yields_by_page")
+        if not isinstance(parsed, Mapping):
+            return 0                     # written before the header carried it: read them all
+        sub_objects: dict[str, list[str]] = {}
+        for row in read_rows(live):
+            if row.get("page") and row.get("sub_object"):
+                sub_objects.setdefault(str(row["page"]), []).append(str(row["sub_object"]))
+        progress_path = staging / PROGRESS_FILENAME
+        progress = _load_json(progress_path) or {"request_id": new_request_id(), "done": {}}
+        done: dict[str, Any] = progress.setdefault("done", {})
+        taken = 0
+        for page, pairs in parsed.items():
+            page = str(page)
+            if page in done or page in skip:
+                continue
+            done[page] = {"page": page,
+                          "yields": [tuple(pair) for pair in pairs or ()],
+                          "sub_objects": sorted(sub_objects.get(page, [])), "seeded": True}
+            taken += 1
+        if taken:
+            write_json_atomically(progress_path, progress)
+        return taken
+
     def fetch(self, staging: Path, settings: Settings) -> Fetched:
         """One parse request per page, resumable page by page."""
         staging.mkdir(parents=True, exist_ok=True)
         progress_path = staging / PROGRESS_FILENAME
+        changed: set[str] = set()
+        if not progress_path.is_file():
+            live = Path(settings.reference.directory) / self.name / self.live_filename
+            changed = self.changed_since(live, settings) if live.is_file() else set()
+            taken = self.seed_from(live, staging, skip=changed)
+            if taken:
+                get_logger("reference").info(
+                    "wiki promotions: %d page(s) taken from the copy in use, %d re-read "
+                    "because the wiki has edited them", taken, len(changed))
         progress = _load_json(progress_path) or {"request_id": new_request_id(), "done": {}}
         request_id = progress.setdefault("request_id", new_request_id())
         done: dict[str, Any] = progress.setdefault("done", {})
@@ -171,6 +233,12 @@ class WikiPromotionsSource(ReferenceSource):
             "request_id": request_id, "requested": len(pages), "returned": len(rows),
             "missing_ids": sorted(p for p, r in done.items() if not r.get("yields")),
             "invalid_ids": [], "asked_this_run": asked,
+            # What each page's recipe boxes said, in order, so the next run can
+            # credit the pages the wiki has not touched instead of re-parsing
+            # all one hundred and seventeen of them.
+            "yields_by_page": {page: [list(pair) for pair in (found.get("yields") or ())]
+                               for page, found in sorted(done.items())},
+            "re_read_because_edited": sorted(p for p in changed if p in done),
         }}
         tmp = target.with_suffix(target.suffix + ".tmp")
         with tmp.open("w", encoding="utf-8") as out:

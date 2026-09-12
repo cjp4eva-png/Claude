@@ -145,8 +145,14 @@ class CliTests(unittest.TestCase):
     # -- review / adopt --------------------------------------------------------------
 
     def test_review_adopt_flow_for_a_held_update(self) -> None:
+        # Nothing is held for review by itself any more - under an automatic
+        # refresh that would mean never adopted - so this asks for it, which is
+        # what the review path is now for.
         self.populate_nas()
         self.run_cli("refresh")
+        settings = json.loads(self.config.read_text(encoding="utf-8"))
+        settings.setdefault("reference", {})["auto_adopt"] = {"mysticcrafting": False}
+        self.config.write_text(json.dumps(settings), encoding="utf-8")
         write_mystic_db(self.nas / "mysticcrafting-data.db", vendors=8)   # changed upstream
         code, out, _ = self.run_cli("refresh", "mysticcrafting", "--force")
         self.assertEqual(0, code)

@@ -39,6 +39,7 @@ from gw2api.observability import get_logger
 
 from .arenanet import HEADER_KEY, read_header, read_rows
 from .wiki import DEFAULT_WIKI_API, PROGRESS_FILENAME, _load_json
+from .wiki_requirements import SemanticAsk, pages_changed_since, since_date
 
 FILENAME = "acquisition.jsonl"
 
@@ -219,14 +220,35 @@ class WikiAcquisitionSource(ReferenceSource):
 
     # -- the pipeline --------------------------------------------------------
 
-    def seed_from(self, live: Path, staging: Path) -> int:
+    def changed_since(self, live: Path, settings: Settings) -> set[str]:
+        """Pages the wiki has edited since the copy in use was pulled.
+
+        They are the ones worth reading again; the other three thousand are
+        the same words they were last week.  An empty answer - no copy, no
+        date, or a wiki that would not say - means read everything, which is
+        what this did before.
+        """
+        try:
+            since = since_date(read_header(live).get("fetched_at"))
+        except (OSError, ValueError, json.JSONDecodeError):
+            return set()
+        if not since:
+            return set()
+        http, api = self._api(settings)
+        return pages_changed_since(SemanticAsk(http, api), since)
+
+    def seed_from(self, live: Path, staging: Path, skip: set[str] | None = None) -> int:
         """Take the pages the copy in use already holds, so they are not re-read.
 
         Progress lives in the staging folder, and every successful adoption
         clears it.  Without this, adding eight names to the list costs the whole
         pull again - three thousand pages and an hour and a half of the wiki's
         time to fetch what is already on disk.  Returns how many were taken.
+
+        ``skip`` is the top-up: a page the wiki has edited is not credited, so
+        the fetch below reads it again and its words replace the old ones.
         """
+        skip = skip or set()
         if not live.is_file():
             return 0
         try:
@@ -247,7 +269,7 @@ class WikiAcquisitionSource(ReferenceSource):
             return 0
         for row in rows:
             page = str(row.get("page") or "")
-            if not page or page in done:
+            if not page or page in done or page in skip:
                 continue
             done[page] = {"page": page, "section": str(row.get("section") or ""),
                           "text": str(row.get("text") or ""), "seeded": True}
@@ -256,7 +278,7 @@ class WikiAcquisitionSource(ReferenceSource):
         # the header is where that is recorded, and it is worth keeping too.
         for page in header.get("missing_ids") or ():
             page = str(page)
-            if page and page not in done:
+            if page and page not in done and page not in skip:
                 done[page] = {"page": page, "section": "", "text": "", "seeded": True}
                 taken += 1
         if taken:
@@ -274,13 +296,16 @@ class WikiAcquisitionSource(ReferenceSource):
         """
         staging.mkdir(parents=True, exist_ok=True)
         progress_path = staging / PROGRESS_FILENAME
+        changed: set[str] = set()
         if not progress_path.is_file():
             live = Path(settings.reference.directory) / self.name / self.live_filename
-            taken = self.seed_from(live, staging)
+            changed = self.changed_since(live, settings) if live.is_file() else set()
+            taken = self.seed_from(live, staging, skip=changed)
             if taken:
                 get_logger("reference").info(
-                    "wiki acquisition: %d page(s) taken from the copy in use; "
-                    "asking the wiki only for the rest", taken)
+                    "wiki acquisition: %d page(s) taken from the copy in use, %d re-read "
+                    "because the wiki has edited them; asking only for the rest",
+                    taken, len(changed))
         progress = _load_json(progress_path) or {"request_id": new_request_id(), "done": {}}
         request_id = progress.setdefault("request_id", new_request_id())
         done: dict[str, Any] = progress.setdefault("done", {})
@@ -312,6 +337,7 @@ class WikiAcquisitionSource(ReferenceSource):
             "missing_ids": sorted(p for p, r in done.items() if not r.get("text")),
             "invalid_ids": [], "asked_this_run": asked,
             "record_version": RECORD_VERSION, "max_chars": MAX_CHARS,
+            "re_read_because_edited": sorted(p for p in changed if p in done),
         }}
         tmp = target.with_suffix(target.suffix + ".tmp")
         with tmp.open("w", encoding="utf-8") as out:

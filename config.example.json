@@ -67,28 +67,8 @@
   "reference": {
     "directory": "%UserProfile%/GW2Compass/reference",
     "local_files_directory": "N:/GW2 Compass",
-    "cadence_days": {
-      "mysticcrafting": 30,
-      "estreya": 7,
-      "wardrobe": 30,
-      "wiki-drop-rates": 30,
-      "wiki-salvage-rates": 30,
-      "blacklion-odds": 7,
-      "gemstore": 1,
-      "gw2app-psna": 7,
-      "gw2efficiency-blacklist": 0
-    },
-    "auto_adopt": {
-      "mysticcrafting": false,
-      "estreya": true,
-      "wardrobe": true,
-      "wiki-drop-rates": true,
-      "wiki-salvage-rates": true,
-      "blacklion-odds": false,
-      "gemstore": true,
-      "gw2app-psna": true,
-      "gw2efficiency-blacklist": false
-    },
+    "cadence_days": {},
+    "auto_adopt": {},
     "web_sources": [
       "estreya",
       "wardrobe",

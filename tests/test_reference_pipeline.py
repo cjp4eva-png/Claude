@@ -32,6 +32,10 @@ class FakeSource(ReferenceSource):
     confidence = "curated"
     description = "fake"
     live_filename = "data.json"
+    #: What the settings defaults used to supply for this name.  The clocks and
+    #: the adopt rule live on the source class now, so the fake carries its own.
+    default_cadence_days = 7
+    default_auto_adopt = True
 
     def __init__(self) -> None:
         self.upstream: dict[str, Any] | None = {"version": "1", "rows": list(range(10))}

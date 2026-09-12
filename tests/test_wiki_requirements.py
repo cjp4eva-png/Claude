@@ -344,6 +344,122 @@ class ItsClockTests(unittest.TestCase):
                         "it adopts under its own 35-property contract, with nobody waiting")
 
 
+class TopUpTests(unittest.TestCase):
+    """Asking only for what the wiki has edited, and replacing those pages."""
+
+    def setUp(self) -> None:
+        self.root = temp_root()
+        self.staging = self.root / "staging"
+        self.parts = self.staging / "parts"
+        self.parts.mkdir(parents=True)
+        self.source = WikiRequirementsSource()
+
+    def a_part(self, query_name: str, rows: list[dict]) -> Path:
+        from compass.sources.wiki_requirements import _safe_name
+        path = self.parts / (_safe_name(query_name) + ".jsonl")
+        path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+        return path
+
+    def test_a_changed_page_replaces_every_fact_it_contributed(self) -> None:
+        # The whole point: a vendor whose price changed must not end up with the
+        # old price sitting beside the new one, and an offer taken off a page
+        # must actually go.
+        query = next(q for q in ALL_QUERIES if q.name == "Has game id")
+        self.a_part(query.name, [
+            {"key": "Old Sword", "property": "Has game id", "value": "111",
+             "source_page": "Old Sword", "group": "identity", "extra": {}},
+            {"key": "Untouched Bow", "property": "Has game id", "value": "222",
+             "source_page": "Untouched Bow", "group": "identity", "extra": {}},
+            {"key": "Gone Thing", "property": "Has game id", "value": "333",
+             "source_page": "Gone Thing", "group": "identity", "extra": {}},
+        ])
+        state = {query.name: {"fingerprint": query.fingerprint(), "prefixes": list(SLICE_PREFIXES),
+                              "facts": 3, "pulled_at": "2026-09-05T00:00:00+00:00"}}
+
+        def walk(asker, q, prefix, depth=0, *, since="", subobjects=False):
+            if q.name == "pages changed":
+                # Two pages were edited; the third was not.
+                return {"Old Sword": {}, "Gone Thing": {}}
+            if q.name != query.name or subobjects:
+                return {}
+            # Old Sword still has the fact, with a new value.  Gone Thing no
+            # longer answers the query at all: its fact was removed.
+            return {"Old Sword": {"printouts": {"Has game id": [999]}}}
+
+        self.source.http = mock.Mock(clock=mock.Mock(now=lambda: _FakeNow()))
+        settings = mock.Mock(reference=mock.Mock(wiki_api_url="u"))
+        with mock.patch("compass.sources.wiki_requirements.walk_slices", side_effect=walk):
+            report = self.source._top_up(mock.Mock(requests_made=4), settings, self.parts,
+                                         state, "2026-09-04", "r" * 32)
+
+        from compass.sources.wiki_requirements import _safe_name
+        rows = [json.loads(l) for l in
+                (self.parts / (_safe_name(query.name) + ".jsonl")).read_text(encoding="utf-8").splitlines()]
+        by_page = {r["source_page"]: r["value"] for r in rows}
+        self.assertEqual({"Untouched Bow": "222", "Old Sword": "999"}, by_page,
+                         "the untouched page keeps its fact, the edited one is replaced, "
+                         "and the page that lost the fact loses it here too")
+        self.assertEqual(2, report["facts_dropped"])
+        self.assertEqual(1, report["facts_added"])
+        self.assertEqual(2, report["pages_changed"])
+        self.assertEqual(2, state[query.name]["facts"])
+        self.assertEqual("2026-09-04", state[query.name]["topped_up_from"])
+
+    def test_a_query_whose_question_changed_is_left_for_the_full_walk(self) -> None:
+        query = next(q for q in ALL_QUERIES if q.name == "Has game id")
+        self.a_part(query.name, [{"key": "A", "property": query.name, "value": "1",
+                                  "source_page": "A", "group": "identity", "extra": {}}])
+        state = {query.name: {"fingerprint": "a-different-question", "facts": 1,
+                              "pulled_at": "2026-09-05T00:00:00+00:00"}}
+        self.source.http = mock.Mock(clock=mock.Mock(now=lambda: _FakeNow()))
+        settings = mock.Mock(reference=mock.Mock(wiki_api_url="u"))
+        with mock.patch("compass.sources.wiki_requirements.walk_slices",
+                        side_effect=lambda *a, **k: {"A": {}} if a[1].name == "pages changed" else {}):
+            report = self.source._top_up(mock.Mock(requests_made=1), settings, self.parts,
+                                         state, "2026-09-04", "r" * 32)
+        self.assertEqual({}, report["queries"], "it is being walked in full, so it is left alone")
+        self.assertEqual(1, len(list((self.parts / "has-game-id.jsonl").read_text().splitlines())))
+
+    def test_the_sub_object_half_is_asked_as_well(self) -> None:
+        # Sells item, Contains item and Has ingredient live on sub-objects, and
+        # a sub-object has no modification date: asking them by date answers
+        # nothing at all.  They are reached through the page they hang off.
+        query = next(q for q in ALL_QUERIES if q.name == "Sells item")
+        asked = []
+
+        def walk(asker, q, prefix, depth=0, *, since="", subobjects=False):
+            asked.append((q.name, subobjects))
+            return {}
+
+        self.source.http = mock.Mock(clock=mock.Mock(now=lambda: _FakeNow()))
+        settings = mock.Mock(reference=mock.Mock(wiki_api_url="u"))
+        state = {query.name: {"fingerprint": query.fingerprint(), "facts": 0,
+                              "pulled_at": "2026-09-05T00:00:00+00:00"}}
+        with mock.patch("compass.sources.wiki_requirements.walk_slices", side_effect=walk):
+            self.source._top_up(mock.Mock(requests_made=1), settings, self.parts, state,
+                                "2026-09-04", "r" * 32)
+        self.assertIn((query.name, False), asked)
+        self.assertIn((query.name, True), asked)
+
+    def test_the_condition_reaches_sub_objects_through_their_page(self) -> None:
+        from compass.sources.wiki_requirements import _changed
+        self.assertEqual("[[Modification date::>=2026-09-04]]", _changed("2026-09-04", False))
+        self.assertEqual("[[-Has subobject::<q>[[Modification date::>=2026-09-04]]</q>]]",
+                         _changed("2026-09-04", True))
+        self.assertEqual("", _changed("", True), "a full pull asks for everything")
+
+    def test_the_start_date_is_a_day_before_the_last_pull(self) -> None:
+        from compass.sources.wiki_requirements import since_date
+        self.assertEqual("2026-09-11", since_date("2026-09-12T15:29:00+00:00"))
+        self.assertIsNone(since_date(None))
+        self.assertIsNone(since_date("not a date"))
+
+
+class _FakeNow:
+    def isoformat(self) -> str:
+        return "2026-09-12T00:00:00+00:00"
+
+
 class TruncationIsRefusedTests(unittest.TestCase):
     def test_a_query_that_stopped_on_the_cap_is_reported_as_a_problem(self) -> None:
         source = WikiRequirementsSource()
