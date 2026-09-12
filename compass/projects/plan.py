@@ -52,6 +52,15 @@ BUY, CRAFT, EARN, FORGE, COLLECT = "buy", "craft", "earn", "forge", "collect"
 #: the units are simply his, and this project has them.
 HAVE = "have"
 
+#: Which node speaks for a thing when several do: the one that actually obtains
+#: the rest of it.  A node that reports what he already holds knows no route,
+#: and a line wearing its kind reads "have" over a shortfall it cannot fill.
+_OBTAINS: Mapping[str, int] = {
+    "craft": 0, "forge": 0, "tp_buy": 1, "vendor_buy": 1, "redeem": 1, "gem": 1,
+    "open": 2, "salvage": 2, "salvage_held": 2, "use": 2, "currency": 3,
+    "unknown": 8, "owned": 9,
+}
+
 #: Steps whose inputs are themselves steps.  A vendor's price is walked as well
 #: as a recipe's: 250 Orrian Pearls is a thing he has to get.
 DESCEND_INTO: frozenset[str] = frozenset(
@@ -635,6 +644,8 @@ class PlanBuilder:
         #: What the whole plan wants of each thing, what the shelf gave it and
         #: what the rest comes to, added over every parent that asked.
         self.demand: dict[tuple[int | None, str], tuple[int, int, int | None]] = {}
+        #: Which node of the tree a thing's single line is built from.
+        self.speaks_for: dict[tuple[int | None, str], Step] = {}
         #: Currency name -> its id, built on first use.
         self._currency_ids: dict[str, int] = {}
         #: Achievement name -> its record, for checking what an offer asks for.
@@ -1479,12 +1490,18 @@ class PlanBuilder:
         """
         wanted: dict[tuple[int | None, str], tuple[int, int, int | None]] = {}
 
-        def count(nodes: Iterable[Step]) -> None:
+        def count(nodes: Iterable[Step], within: tuple[int | None, str] | None = None) -> None:
             for node in nodes:
                 if node.kind == "recovered":
                     continue
+                key = (node.item_id, node.name)
+                if key == within:
+                    # The seed of the thing's own promotion: a forge that makes
+                    # two hundred Vicious Claws out of lesser ones wants one
+                    # Vicious Claw per throw, and those twenty-eight are part of
+                    # the two hundred, not twenty-eight more wanted.
+                    continue
                 if _act_on(node):
-                    key = (node.item_id, node.name)
                     quantity, have, total = wanted.get(key, (0, 0, 0))
                     quantity += max(0, int(node.quantity or 0))
                     have += max(0, int(node.have or 0))
@@ -1492,9 +1509,18 @@ class PlanBuilder:
                     # figure is worse than none.
                     total = None if (total is None or node.total is None) else total + node.total
                     wanted[key] = (quantity, have, total)
+                    # The node that speaks for this thing is the one that gets
+                    # the rest of it.  A node reporting what he already holds
+                    # knows no route, and a line wearing its kind says "have"
+                    # over a shortfall with nothing under it.
+                    before = self.speaks_for.get(key)
+                    if before is None or (_OBTAINS.get(node.kind, 9)
+                                          < _OBTAINS.get(before.kind, 9)):
+                        self.speaks_for[key] = node
                 if node.children and node.kind in DESCEND_INTO:
-                    count(node.children)
+                    count(node.children, key)
 
+        self.speaks_for = {}
         count(steps)
         return wanted
 
@@ -1523,9 +1549,11 @@ class PlanBuilder:
             if key in seen or not _act_on(step):
                 continue
             seen.add(key)
-            line = self._line(step, plan)
-            line.needs = sorted({c.name for c in step.children
-                                 if c.kind != "recovered" and _act_on(c)})
+            speaker = self.speaks_for.get(key, step)
+            line = self._line(speaker, plan)
+            line.needs = sorted({c.name for c in speaker.children
+                                 if c.kind != "recovered" and _act_on(c)
+                                 and (c.item_id, c.name) != key})
             plan.lines.append(line)
 
     def _pass_on_waiting(self, plan: Plan) -> None:
@@ -1632,7 +1660,11 @@ class PlanBuilder:
         # column reported that.
         mine = 0
         if step.item_id is not None and self.graph.account is not None:
+            # What he holds, less what the projects served before this one have
+            # taken.  Not what one node of one tree was handed: that is how a
+            # line came to say he had fifty Large Bones when he has 1,396.
             mine = self.graph.account.owned_anywhere(step.item_id)
+            held = max(0, mine - reserved)
         pinned = self.pinned.get(step.name, 0)
         line = Line(state=READY, kind=KIND_OF.get(step.kind, EARN), step=step.name,
                     need=need, have=held, item_id=step.item_id,
@@ -1668,7 +1700,11 @@ class PlanBuilder:
         # -- what state it is in ---------------------------------------------
         said = self.said_done.get(step.name)
         if held >= need:
+            # Met out of the shelf.  Not work, and not a purchase either - he
+            # has them - so the kind says so whichever node of the tree the line
+            # was built from.
             line.state, line.marked = DONE, "done"
+            line.kind = HAVE
             line.get, line.get_copper, line.time = "nothing", 0, "done"
             return line
         if said:
