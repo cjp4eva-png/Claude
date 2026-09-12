@@ -85,7 +85,7 @@
     {
       "id": "conflux-is-made-in-the-forge",
       "asks": "How is Conflux made?",
-      "answer": "in the Mystic Forge, from a Gift of the World, a Mist Band (Infused), a Mystic Tribute and a Gift of Conquering; and nothing discontinued anywhere in the plan",
+      "answer": "in the Mystic Forge, from a Gift of the World, an Attuned Mist Band (Infused), a Mystic Tribute and a Gift of Conquering; and nothing discontinued anywhere in the plan",
       "source": "wiki",
       "needs": [
         "wiki-requirements"
@@ -132,9 +132,9 @@
       "note": "Four mount spirits want seventy-five each and the Funerary Incense route wants more again; the line said 75, which is the first parent's share and nobody's answer."
     },
     {
-      "id": "one-vendor-one-price",
-      "asks": "Which vendor sells the Mist Band (Infused) the plan prices, and for what?",
-      "answer": "one vendor, and the inputs beneath the line are that vendor's price and nothing else",
+      "id": "which-mist-band-conflux-uses",
+      "asks": "Which Mist Band does Conflux use?",
+      "answer": "the Attuned Mist Band (Infused) he is already wearing, with no Pristine Fractal Relic line on the plan at all",
       "source": "api",
       "needs": [
         "wiki-requirements",
@@ -142,7 +142,7 @@
         "api-items"
       ],
       "after_adoption": true,
-      "note": "The line named the Ascended Armor League Vendor and listed the fractal route's inputs beneath it: the words from one offer and the price from another."
+      "note": "Conflux has three forge recipes.  The plan took the one with a plain Mist Band and priced buying one for a hundred fractal relics, while the attuned one the second recipe takes was on a character's finger: holdings leave out equipped gear because it cannot be sold, which is a different question from whether a route can use it."
     },
     {
       "id": "nothing-in-coalescence-is-blocked",

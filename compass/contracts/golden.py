@@ -229,7 +229,8 @@ def _conflux_recipe(ctx: Mapping[str, Any]) -> tuple[bool, str]:
                    if data.gone(line.step)})
     if gone:
         return False, f"the plan still names {'; '.join(gone)}"
-    wanted = ("Gift of the World", "Mist Band (Infused)", "Mystic Tribute", "Gift of Conquering")
+    wanted = ("Gift of the World", "Attuned Mist Band (Infused)", "Mystic Tribute",
+              "Gift of Conquering")
     missing = [name for name in wanted if name not in steps]
     if missing:
         return False, f"the plan does not reach {', '.join(missing)}"
@@ -348,26 +349,22 @@ def _elegy_mosaics(ctx: Mapping[str, Any]) -> tuple[bool, str]:
     return True, f"{line.need:,} over every parent that wants them, and he holds {line.have:,}"
 
 
-def _one_vendor_one_price(ctx: Mapping[str, Any]) -> tuple[bool, str]:
-    """A line is one route: its vendor, its place, its inputs."""
+def _which_mist_band(ctx: Mapping[str, Any]) -> tuple[bool, str]:
+    """The route whose input he already holds, and no relic line behind it."""
     if ctx.get("graph") is None:
         return False, "the item data is not loaded"
     plan = _a_plan(ctx, "Conflux")
-    line = next((l for l in plan.lines if l.step == "Mist Band (Infused)"), None)
-    if line is None:
-        return False, "the Mist Band (Infused) is not on Conflux's plan"
-    said = line.how or ""
-    # The two roads to it are the fractal vendor and the WvW one; naming one and
-    # pricing the other is the fault this asks about.
-    fractal = "Pristine Fractal Relic" in line.needs
-    wvw = "WvW Skirmish Claim Ticket" in line.needs or "Memory of Battle" in line.needs
-    if fractal and wvw:
-        return False, f"the line lists both roads' inputs: {line.needs}"
-    wanted = "Pristine Fractal Relic" if fractal else "WvW Skirmish Claim Ticket"
-    if wanted.split()[0] not in said and not any(v in said for v in ("PFR", "Vendor", "Observatory",
-                                                                    "Mistlock", "Armor")):
-        return False, f"the line prices {wanted} and names nobody who sells it for that: {said[:90]}"
-    return True, f"one vendor: {said[:70]}, paid in {wanted}"
+    steps = {l.step: l for l in plan.lines}
+    attuned = steps.get("Attuned Mist Band (Infused)")
+    plain = steps.get("Mist Band (Infused)")
+    relics = steps.get("Pristine Fractal Relic")
+    if attuned is None:
+        return False, (f"the plan uses {'the plain Mist Band' if plain else 'neither band'}"
+                       + (f", buying it for {relics.need:,} Pristine Fractal Relics" if relics else ""))
+    if relics is not None:
+        return False, f"it uses the attuned band and still has a relic line: {relics.need:,} needed"
+    where = attuned.how or ""
+    return True, f"the attuned one, {attuned.state.lower()}: {where[:90]}"
 
 
 def _nothing_blocked_in_coalescence(ctx: Mapping[str, Any]) -> tuple[bool, str]:
@@ -440,7 +437,7 @@ def _storm_wizard_sentence(ctx: Mapping[str, Any]) -> tuple[bool, str]:
 
 ASKERS: dict[str, Callable[[Mapping[str, Any]], tuple[bool, str]]] = {
     "elegy-mosaics-coalescence-needs": _elegy_mosaics,
-    "one-vendor-one-price": _one_vendor_one_price,
+    "which-mist-band-conflux-uses": _which_mist_band,
     "nothing-in-coalescence-is-blocked": _nothing_blocked_in_coalescence,
     "coalescence-collections": _coalescence_collections,
     "no-developer-text-on-any-line": _no_developer_text,

@@ -37,7 +37,7 @@ from typing import Any, Iterable, Mapping, Sequence
 
 from ..graph.model import Item, Step, format_gold
 from ..graph.valuation import CostResult, Graph
-from ..sources.wiki_acquisition import shorten as _shorten
+from ..sources.wiki_acquisition import cap_from as _cap_from, shorten as _shorten
 from .earned import Earned, EarnedTable
 from .model import Project
 
@@ -1765,6 +1765,12 @@ class PlanBuilder:
             # whole step or only part of it.
             line.how = _join(line.how, f"reserved to this project ({pinned:,} pinned)")
 
+        # -- what the vendor asks of him before he may buy ---------------------
+        # Answered from the account, and before any branch can return: an offer
+        # that wants a collection he has not finished is not a purchase he can
+        # make today, and the collection belongs on the plan with its parts.
+        self._check_the_requirement(line)
+
         # -- earned, not bought ------------------------------------------------
         # Before anything else can settle this line: a currency is earned, never
         # bought, gems excepted.  There is no gold price because there is no
@@ -1989,16 +1995,19 @@ class PlanBuilder:
         note = str(picked.get("text") or picked.get("note") or "")
         line.how = _join(note, "you picked this way") if note else line.how
 
-    #: Caps the game itself puts on earning a currency, in the game's own
-    #: words, with how many a day that comes to.  Curated because the API says
-    #: nothing about any of them; each one is a rule of the game, not a
-    #: measurement of him, so none of them is a guess about his play.
-    CAPS: Mapping[str, tuple[int, str]] = {
-        "Legendary Insight": (1, "raids: one per boss each week, so about 7 a week"),
-        "Pristine Fractal Relic": (15, "the daily fractal chests: 15 a day with all "
-                                       "dailies and the recommended done"),
-        "WvW Skirmish Claim Ticket": (52, "the WvW skirmish track, capped each week"),
-    }
+    #: Caps the game puts on earning a currency, when a *source* gives one.
+    #:
+    #: Empty, deliberately.  Three were typed in here on 2026-09-11 - Legendary
+    #: Insight at one a day, Pristine Fractal Relics at fifteen, WvW Skirmish
+    #: Claim Tickets at fifty-two - and none of them could be pointed at: two
+    #: came out of my head and the third was a figure read off a wiki sentence
+    #: by eye.  They were setting the days on two of his four summary boxes.
+    #:
+    #: A number on his screen comes from something that can be cited.  Fill this
+    #: in from a loaded dataset that carries the cap, never from knowledge; until
+    #: then an unmeasured currency says "pace not measured yet", which is what we
+    #: actually know, with the wiki's own sentence beside it.
+    CAPS: Mapping[str, tuple[int, str]] = {}
 
     def _time(self, line: Line, step: Step) -> None:
         """The three kinds of time, and nothing else."""
@@ -2017,13 +2026,15 @@ class PlanBuilder:
             # being short of that currency makes it blocked, which is elsewhere.
             line.time = "instant"
             return
-        capped = self.CAPS.get(step.name)
+        capped = _cap_from(self.acquisition_text.get(step.name) or "")
         if capped and line.short > 0:
-            per_day, said = capped
-            days = int(-(-line.short // max(1, per_day)))
+            amount, per_days, said = capped
+            days = int(-(-(line.short * per_days) // max(1, amount)))
             line.lead_days = days
             line.time = f"{days:,} d"
-            line.how = _join(line.how, said)
+            # The wiki's own sentence, so he can see what the number was read
+            # from rather than taking it on trust.
+            line.how = _join(line.how, f"the wiki says: {_shorten(said, PROSE_ON_A_LINE)}")
             return
         rate = self.pace.get(step.name)
         if rate:

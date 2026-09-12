@@ -121,11 +121,23 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(404, status)
 
     def test_history_keeps_the_recorder_and_gw2app_apart(self) -> None:
-        status, body = self.get("/api/item/1/history?span=1d")
+        # Asked by date rather than by "the last day": a span is measured from
+        # the real clock, so a fixed fixture drifts out of it as soon as the
+        # date rolls over and the test fails for no reason of its own.
+        day = NOW.date().isoformat()
+        status, body = self.get(f"/api/item/1/history?from={day}&to={day}")
         self.assertEqual(200, status)
         self.assertEqual(2, len(body["recorder"]), "the world's own prices snapshot and the one written three hours earlier")
         self.assertEqual([], body["daily"])
         self.assertEqual([390, 400], [p["sell"] for p in body["recorder"]])
+
+    def test_a_span_is_measured_from_now(self) -> None:
+        # The span filter itself, without depending on when the suite is run:
+        # the fixture's snapshots are in the past, so a one-day window from the
+        # real clock holds none of them once a day has passed.
+        status, body = self.get("/api/item/1/history?span=all")
+        self.assertEqual(200, status)
+        self.assertEqual(2, len(body["recorder"]), "no lower bound, so both are in")
 
     def test_a_hand_recorded_trade_is_appended_and_shows_as_used(self) -> None:
         status, body = self.post("/api/ledger", {"item_id": 1, "kind": "left", "quantity": 10, "note": "Mystic Forge, clovers"})

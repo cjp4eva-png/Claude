@@ -1,0 +1,21 @@
+{
+  "dataset": "wiki-promotions",
+  "what": "How many a Mystic Forge promotion gives. Every other source we hold carries the floor alone - the addon database's output_count, gw2.app's output_item_count and the wiki's own Has output quantity all say 5 for Ancient Bone - and the wiki's recipe box says 5 - 12. Only the page's template carries the ceiling, so it is read by parsing the page. A pull where nothing has a range means the template parse found nothing, and the floor would be costed as if it were certain.",
+  "unit": "recipe",
+  "measured_at": "2026-09-12",
+  "minimum_total": 135,
+  "requires": [
+    {
+      "name": "recipes",
+      "minimum": 135,
+      "keyed_on": "subject",
+      "note": "151 promotion recipes on 2026-09-12, across 117 pages."
+    },
+    {
+      "name": "with a range",
+      "minimum": 75,
+      "keyed_on": "subject",
+      "note": "85 of the 151 carry a ceiling above their floor on 2026-09-12. If this ever reaches zero the parse has broken and every promotion is being costed at its floor again."
+    }
+  ]
+}

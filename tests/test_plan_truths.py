@@ -198,6 +198,29 @@ class EveryPlanTellsTheTruthTests(unittest.TestCase):
                              f"{name}: Blocked does not count the BLOCKED lines")
 
 
+    def test_every_collection_an_offer_requires_is_on_the_plan_with_its_parts(self) -> None:
+        # Coalescence II and III went missing for a whole commit: their vendor
+        # offers read "requires Coalescence III: Culmination" and sat READY at a
+        # gold each with nothing waiting beneath them.
+        import re
+
+        asks = re.compile(r"requires ([^;()]+?)(?:,| -|;|$)", re.I)
+        for name, plan, line in self.lines():
+            found = asks.search(line.how or "")
+            if found is None:
+                continue
+            wanted = found.group(1).strip()
+            if not any(l.step == wanted for l in plan.lines):
+                continue                      # not a collection the plan knows
+            heading = next(l for l in plan.lines if l.step == wanted)
+            if heading.state == "DONE":
+                continue
+            self.assertIn(line.state, ("WAITING", "BLOCKED"),
+                          f"{name}/{line.step} is buyable while {wanted} is unfinished")
+            self.assertTrue(any(l.group == wanted for l in plan.lines),
+                            f"{name}: {wanted} is on the plan but not opened into its parts")
+
+
 class TheEarnedTableTests(unittest.TestCase):
     """Rebuilt after the loads it depends on, and in the order he reads it."""
 

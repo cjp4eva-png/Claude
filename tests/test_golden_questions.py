@@ -40,7 +40,7 @@ class TheQuestionsAreWrittenDownTests(unittest.TestCase):
                           "conflux-is-made-in-the-forge",
                           "meditation-logbook-forge-recipe",
                           "held-inputs-stay-on-the-plan",
-                          "elegy-mosaics-coalescence-needs", "one-vendor-one-price",
+                          "elegy-mosaics-coalescence-needs", "which-mist-band-conflux-uses",
                           "nothing-in-coalescence-is-blocked", "coalescence-collections",
                           "no-developer-text-on-any-line",
                           "storm-wizard-acquisition-sentence"}, pending)

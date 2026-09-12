@@ -17,6 +17,7 @@ from .loaders import MarketData, ReferenceData
 from .pact import PactSupply
 from .places import Places
 from .research import ForgeResearch
+from ..sources.wiki_promotions import by_output_name
 from .salvage import SalvageResearch
 from .valuation import Graph
 
@@ -39,6 +40,7 @@ def build_graph(settings: Settings) -> Graph:
     account = AccountState.load(settings.storage.directory)
     curated = MysticCraftingData.load(settings.reference.directory)
     places = Places.load(settings.reference.directory)
+    promotions = by_output_name(settings.reference.directory)
     research = ForgeResearch.load(settings.reference.directory,
                                   {name: ids[0] for name, ids in reference._by_name.items() if len(ids) == 1})
     gw2app = Gw2AppData(settings.reference.directory, settings.storage.state_directory)
@@ -46,7 +48,7 @@ def build_graph(settings: Settings) -> Graph:
     salvage = SalvageResearch.load(settings.reference.directory, reference.items, reference.currencies)
     pact = PactSupply.load(settings.reference.directory)
     rates = CurrencyRates.load(rates_path(settings))
-    return Graph(reference, market, account, curated=curated, places=places, research=research, drops=drops,
+    return Graph(reference, market, account, curated=curated, places=places, research=research, promotions=promotions, drops=drops,
                  salvage=salvage, pact=pact, gw2app=gw2app, currency_rates=rates, currency_overrides=settings.graph.currency_values,
                  journal=state_path(settings, "graph", "pays-for-itself.jsonl"))
 

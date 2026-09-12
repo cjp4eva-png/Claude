@@ -239,6 +239,7 @@ class Graph:
     def __init__(self, reference: ReferenceData, market: MarketData, account: AccountState | None = None,
                  *, curated: MysticCraftingData | None = None, places: Places | None = None,
                  research: ForgeResearch | None = None, drops: DropResearch | None = None,
+                 promotions: Mapping[str, Mapping[str, Any]] | None = None,
                  salvage: SalvageResearch | None = None, currency_rates: CurrencyRates | None = None,
                  currency_overrides: Mapping[str, float] | None = None, pact: PactSupply | None = None,
                  gw2app: Gw2AppData | None = None,
@@ -257,6 +258,9 @@ class Graph:
         self.curated = curated
         self.places = places
         self.research = research
+        #: Output item name -> the floor, ceiling and expected yield of its
+        #: Mystic Forge promotion.  Every other source carries the floor alone.
+        self.promotions = dict(promotions or {})
         self.drops = drops
         self.max_depth = max_depth
         #: Units already claimed by a project served before this one.  Set by
@@ -1824,6 +1828,17 @@ class Graph:
         attempts = runs
         chance_note = ""
         distribution = None
+        # A promotion gives a range, and every other source carries only its
+        # floor: the addon database says 5 Ancient Bones a throw and marks the
+        # recipe not random, where the wiki's recipe box says 5 - 12.  Costing at
+        # the floor buys about forty per cent more of the tier below than an
+        # average run needs.
+        promotion = self.promotions.get(item.name)
+        if promotion and promotion.get("random") and promotion.get("expected"):
+            average = float(promotion["expected"])
+            runs = attempts = math.ceil(quantity / average)
+            chance_note = (f"; random result, {promotion['floor']}-{promotion['ceiling']} per throw "
+                           f"(the wiki's recipe box), about {average:g} on average")
         if forge.random:
             distribution = self.research.get(item.id, forge.output_count) if self.research is not None else None
             if distribution is not None and distribution.success_probability > 0:

@@ -349,6 +349,17 @@ _TABLE_LABELS = re.compile(
 _TOC_TEXT = re.compile(
     r"^\s*Contents\.?\s*(?:\d+(?:\.\d+)*\s+[^.;]{1,60}[.;]?\s*){2,}", re.I)
 
+#: The same table of contents after the activity-first rotation has moved it
+#: into the middle: "Rewarded by; 1.4 Sold by; 1.5 Achievements; Acquisition."
+#: A numbered heading is navigation wherever it sits.
+_TOC_ENTRIES = re.compile(r"(?:(?:^|[;.])\s*\d+(?:\.\d+)+\s+[^.;]{1,60})+\s*[;.]?", re.I)
+
+#: And the run of them a page opens with, where the numbers are separated by
+#: nothing at all: "1 Acquisition 1.1 Overview Acquisition. Overview. Up to 77".
+#: Two or more numbered headings in a row, at the very start, are a contents
+#: list; one number at the start of a sentence is a quantity and is left alone.
+_TOC_LEAD = re.compile(r"^\s*(?:\d+(?:\.\d+)*\s+[A-Za-z][\w' -]{0,40}\s*){2,}", re.I)
+
 #: What the wiki's editors say to each other, which is not an answer to
 #: "where does this come from".
 _EDITOR_NOTES = re.compile(
@@ -370,6 +381,8 @@ def tidy(text: str) -> str:
     and the same recipe listed once per variant is one recipe to a reader.
     """
     said = _TOC_TEXT.sub('', text or '')
+    said = _TOC_ENTRIES.sub(' ', said)
+    said = _TOC_LEAD.sub('', said)
     said = _SCRIPT_TEXT.sub('', said)
     said = _EDITOR_NOTES.sub(' ', said)
     said = _TABLE_LABELS.sub('', said)
@@ -409,6 +422,58 @@ def shorten(said: str, limit: int) -> str:
     return (window[:at] if at > 0 else window).rstrip(" .;,") + "..."
 
 
+#: How the wiki writes a cap on earning something, in the shapes it actually
+#: uses.  Measured against the three pages a plan needs on 2026-09-12:
+#:   "Up to 77 Legendary Insights can be acquired per week ..."
+#:   "The maximum number of ... obtained from pips in one week ... is 365"
+#:   "... which give a total of 15 per day if all dailies ..."
+_CAP_SHAPES: tuple[tuple[re.Pattern[str], str, str], ...] = (
+    (re.compile(r"\bup to ([\d,]+)\b[^.;]{0,90}?\bper (day|week)\b", re.I), "amount", "period"),
+    (re.compile(r"\ba total of ([\d,]+) per (day|week)\b", re.I), "amount", "period"),
+    (re.compile(r"\bmaximum number of [^.;]{0,80}?\bin one (day|week)\b[^.;]{0,60}?\bis ([\d,]+)",
+                re.I), "period", "amount"),
+)
+
+#: What a period is worth in days, for turning a cap into a wait.
+_PERIOD_DAYS = {"day": 1, "week": 7}
+
+
+def cap_from(prose: str) -> tuple[int, int, str] | None:
+    """The most generous cap a page states, as (amount, days, the sentence).
+
+    A page often states several - the pip track and the weekly matchup chest are
+    two different caps on Skirmish Claim Tickets - and the one that matters to
+    somebody working towards a total is the largest, because he can have them
+    all.  Returns nothing when no sentence states a cap, which leaves the line
+    saying his pace has not been measured: true, and better than a number
+    nobody wrote down.
+    """
+    best: tuple[int, int, str] | None = None
+    for pattern, first, second in _CAP_SHAPES:
+        for found in pattern.finditer(prose or ""):
+            groups = {first: found.group(1), second: found.group(2)}
+            try:
+                amount = int(str(groups["amount"]).replace(",", ""))
+            except ValueError:
+                continue
+            days = _PERIOD_DAYS.get(str(groups["period"]).lower())
+            if not amount or not days:
+                continue
+            sentence = _sentence_around(prose, found.start())
+            rate = amount / days
+            if best is None or rate > best[0] / best[1]:
+                best = (amount, days, sentence)
+    return best
+
+
+def _sentence_around(text: str, at: int) -> str:
+    """The one sentence a match sits in, so the line can quote it."""
+    start = max(text.rfind(". ", 0, at), text.rfind("; ", 0, at)) + 1
+    ends = [e for e in (text.find(". ", at), text.find("; ", at)) if e != -1]
+    end = min(ends) if ends else len(text)
+    return text[start:end].strip(" .;")
+
+
 def load_acquisition_text(reference_dir: str | Path) -> dict[str, str]:
     """Page name -> the wiki's sentence, for the plan to read."""
     path = Path(reference_dir) / WikiAcquisitionSource.name / FILENAME
@@ -422,7 +487,7 @@ def load_acquisition_text(reference_dir: str | Path) -> dict[str, str]:
     return found
 
 
-__all__ = ["WikiAcquisitionSource", "flatten_html", "tidy", "shorten",
+__all__ = ["WikiAcquisitionSource", "flatten_html", "tidy", "shorten", "cap_from",
            "load_acquisition_text", "FILENAME", "RECORD_VERSION", "PROGRESS_FILENAME",
            "UNRESOLVED_FILENAME",
            "WANTED_SECTIONS", "MAX_CHARS"]
