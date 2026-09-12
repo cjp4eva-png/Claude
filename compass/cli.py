@@ -1100,7 +1100,7 @@ def cmd_projects_dead_ends(args: argparse.Namespace) -> int:
             print(f"           wanted by: {shown[:110]}")
         print()
     _legendary_cross_check(settings, walks)
-    _write_unresolved(settings, dead, _earn_only_steps(walks))
+    _write_unresolved(settings, dead, _earn_only_steps(walks) | _earn_only_lines(args))
     _report_earned(settings, earned, dead)
     if args.out:
         path = Path(args.out)
@@ -1164,6 +1164,32 @@ def _write_dead_end_report(path: Path, walks: list, dead: list, earned: "EarnedT
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return path
+
+
+def _earn_only_lines(args: argparse.Namespace) -> set:
+    """Every step his own projects resolved only to "go and do something".
+
+    The walk meets items; a plan meets currencies too, and a currency is the
+    clearest case of all - thirty facts naming thirty legendary bounties for an
+    Elegy Mosaic, and not one of them says which map it is on.  Building the
+    active plans costs a minute and is the only way to know which pages his
+    projects actually need the wiki's own words for.
+    """
+    from .projects.plan import EARN
+
+    found: set[str] = set()
+    try:
+        world = _project_world(args)
+        plans, _ = world.plans()
+    except Exception as exc:                     # noqa: BLE001 - a gap is an answer
+        print(f"{INFO} the plans could not be built for this list ({exc}); "
+              f"the walk's own dead ends are still on it")
+        return found
+    for plan in plans.values():
+        for line in plan.lines:
+            if line.kind == EARN and line.step:
+                found.add(line.step)
+    return found
 
 
 def _earn_only_steps(walks: list) -> set:

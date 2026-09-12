@@ -35,6 +35,8 @@ from gw2api.storage import write_json_atomically
 
 from ..http import HttpClient
 from ..pipeline import Fetched, ReferenceSource, RefreshError, Validation
+from gw2api.observability import get_logger
+
 from .arenanet import HEADER_KEY, read_header, read_rows
 from .wiki import DEFAULT_WIKI_API, PROGRESS_FILENAME, _load_json
 
@@ -47,9 +49,19 @@ UNRESOLVED_FILENAME = "unresolved.json"
 #: that has none of them contributes nothing rather than a guess.
 WANTED_SECTIONS: tuple[str, ...] = ("Acquisition", "Acquisitions", "Obtaining", "Source", "Sources")
 
-#: How much of the section to keep.  Enough for the sentence and the list under
-#: it; not so much that a plan line turns into an essay.
-MAX_CHARS = 600
+#: How much of the section to keep.  The whole of it, near enough: the
+#: principle here is record raw and interpret at read time, and six hundred
+#: characters broke it - Elegy Mosaic's section is 2,388, of which the first six
+#: hundred are a table of ten chests and the part saying what to go and do
+#: begins at 1,100.  What a plan line *shows* is cut down at read time, where it
+#: can be improved without asking the wiki again.
+MAX_CHARS = 3000
+
+#: Bumped when what is kept per page changes, so a pull is not seeded from a
+#: copy gathered under the old rule and left as it was.
+#: 1 - the first six hundred characters of the section.
+#: 2 - the section, near enough whole (2026-09-12).
+RECORD_VERSION = "2"
 
 _TAGS = re.compile(r"<[^>]+>")
 _SPACE = re.compile(r"[ \t\r\f\v]+")
@@ -188,14 +200,68 @@ class WikiAcquisitionSource(ReferenceSource):
 
     # -- the pipeline --------------------------------------------------------
 
+    def seed_from(self, live: Path, staging: Path) -> int:
+        """Take the pages the copy in use already holds, so they are not re-read.
+
+        Progress lives in the staging folder, and every successful adoption
+        clears it.  Without this, adding eight names to the list costs the whole
+        pull again - three thousand pages and an hour and a half of the wiki's
+        time to fetch what is already on disk.  Returns how many were taken.
+        """
+        if not live.is_file():
+            return 0
+        try:
+            header = read_header(live)
+        except (OSError, ValueError, json.JSONDecodeError):
+            return 0
+        if str(header.get("record_version") or "1") != RECORD_VERSION:
+            # The copy in use keeps less of each page than this code now does.
+            # Crediting it would leave every page short for good.
+            return 0
+        progress_path = staging / PROGRESS_FILENAME
+        progress = _load_json(progress_path) or {"request_id": new_request_id(), "done": {}}
+        done: dict[str, Any] = progress.setdefault("done", {})
+        taken = 0
+        try:
+            rows = list(read_rows(live))
+        except (OSError, ValueError):
+            return 0
+        for row in rows:
+            page = str(row.get("page") or "")
+            if not page or page in done:
+                continue
+            done[page] = {"page": page, "section": str(row.get("section") or ""),
+                          "text": str(row.get("text") or ""), "seeded": True}
+            taken += 1
+        # A page the copy holds nothing for was asked and answered with nothing;
+        # the header is where that is recorded, and it is worth keeping too.
+        for page in header.get("missing_ids") or ():
+            page = str(page)
+            if page and page not in done:
+                done[page] = {"page": page, "section": "", "text": "", "seeded": True}
+                taken += 1
+        if taken:
+            write_json_atomically(progress_path, progress)
+        return taken
+
     def fetch(self, staging: Path, settings: Settings) -> Fetched:
         """Read every page on the list, keeping what is already read.
 
         Resumable page by page: an interrupted run carries on rather than asking
-        the wiki for the same two hundred pages again.
+        the wiki for the same two hundred pages again.  When nothing at all is
+        staged - the ordinary case after a successful adoption cleared it - the
+        copy already in use is read back first, so the same rule holds across
+        runs and not only within one.
         """
         staging.mkdir(parents=True, exist_ok=True)
         progress_path = staging / PROGRESS_FILENAME
+        if not progress_path.is_file():
+            live = Path(settings.reference.directory) / self.name / self.live_filename
+            taken = self.seed_from(live, staging)
+            if taken:
+                get_logger("reference").info(
+                    "wiki acquisition: %d page(s) taken from the copy in use; "
+                    "asking the wiki only for the rest", taken)
         progress = _load_json(progress_path) or {"request_id": new_request_id(), "done": {}}
         request_id = progress.setdefault("request_id", new_request_id())
         done: dict[str, Any] = progress.setdefault("done", {})
@@ -226,6 +292,7 @@ class WikiAcquisitionSource(ReferenceSource):
             "request_id": request_id, "requested": len(wanted), "returned": len(rows),
             "missing_ids": sorted(p for p, r in done.items() if not r.get("text")),
             "invalid_ids": [], "asked_this_run": asked,
+            "record_version": RECORD_VERSION, "max_chars": MAX_CHARS,
         }}
         tmp = target.with_suffix(target.suffix + ".tmp")
         with tmp.open("w", encoding="utf-8") as out:
@@ -255,6 +322,10 @@ class WikiAcquisitionSource(ReferenceSource):
         return result
 
 
+#: The subsection that says what he does, as against what a thing drops out of.
+#: Both are true; only one of them is an instruction.
+_ACTIVITY_FIRST: tuple[str, ...] = ("Rewarded by", "Rewarded from", "Earned by", "Obtained from")
+
 #: Column headings from the recipe and vendor tables the section renders.  They
 #: are headings, not sentences, and flattened they read as stutter.
 _TABLE_LABELS = re.compile(
@@ -271,6 +342,15 @@ def tidy(text: str) -> str:
     and the same recipe listed once per variant is one recipe to a reader.
     """
     said = _TABLE_LABELS.sub('', text or '')
+    # What he does comes before what it drops out of.  An Elegy Mosaic's section
+    # opens with ten chests he has never seen and says "Legendary bounty targets
+    # award 4-6" eleven hundred characters later; only the second of those is
+    # something he can act on, and a plan line has room for one of them.
+    for heading in _ACTIVITY_FIRST:
+        at = said.find(heading)
+        if at > 0:
+            said = said[at:] + " " + said[:at]
+            break
     said = re.sub(r'\s*\.\s*\.', '.', said)
     said = re.sub(r'\s{2,}', ' ', said)
     seen: list[str] = []
