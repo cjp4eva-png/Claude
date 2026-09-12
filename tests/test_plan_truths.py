@@ -221,6 +221,36 @@ class EveryPlanTellsTheTruthTests(unittest.TestCase):
                             f"{name}: {wanted} is on the plan but not opened into its parts")
 
 
+    def test_no_collection_part_waits_on_its_own_collection(self) -> None:
+        # The Worn Meditation Logbook is a part of Coalescence III and Scholar
+        # Glenna sells one to anyone who has finished Coalescence III - which is
+        # to say, to somebody who already had it and lost it.  Taking that offer
+        # as the road made the part wait on the collection it is a part of: he
+        # cannot finish the collection without the part, nor buy the part
+        # without finishing the collection.
+        for name, _, line in self.lines():
+            if line.group:
+                self.assertNotIn(line.group, line.needs,
+                                 f"{name}/{line.step} waits on {line.group}, which it is a part of")
+
+    def test_a_replacement_offer_is_never_the_road(self) -> None:
+        # A vendor offer that asks for the item's own collection, or that the
+        # wiki describes as a repurchase, sells him another one of something he
+        # already had.  It belongs behind "other ways", worded as a replacement.
+        wiki = self.world.acquisition_text or {}
+        repurchase = re.compile(r"in case you (?:should )?lose|if you (?:should )?lose"
+                                r"|can be (?:re)?bought again|lost the item", re.I)
+        for name, _, line in self.lines():
+            if line.state == "DONE" or not repurchase.search(wiki.get(line.step) or ""):
+                continue
+            said = line.how or ""
+            self.assertIn("replacement", said,
+                          f"{name}/{line.step}: the wiki calls its vendor offer a repurchase and "
+                          f"the line does not say so: {said[:90]}")
+            self.assertTrue(line.other_ways,
+                            f"{name}/{line.step}: the replacement is not behind other ways")
+
+
 class TheEarnedTableTests(unittest.TestCase):
     """Rebuilt after the loads it depends on, and in the order he reads it."""
 

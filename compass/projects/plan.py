@@ -2130,6 +2130,26 @@ class PlanBuilder:
     #: What a vendor's offer says it wants of him, as the cost model passes it on.
     _ASKS_FOR = re.compile(r"requires ([^;()]+?)(?=;|$)", re.I)
 
+    #: How the wiki describes an offer that exists only to sell you another one
+    #: of something you already had.  The game does this in many places.
+    _A_REPLACEMENT = re.compile(
+        r"in case you (?:should )?lose|if you (?:should )?lose|can be (?:re)?bought again"
+        r"|lost the item|replace(?:ment)? (?:copy|item)", re.I)
+
+    def _is_a_replacement(self, line: Line, asked: str) -> str:
+        """Why this offer is a replacement rather than the road, or "".
+
+        Two shapes, and the game uses both: an offer that asks for the very
+        collection the item is a part of - which nobody can satisfy before they
+        have the item - and one the wiki describes as a repurchase.
+        """
+        if asked and line.group and asked.strip() == line.group.strip():
+            return "it asks for the collection this is a part of"
+        prose = self.acquisition_text.get(line.step) or ""
+        if self._A_REPLACEMENT.search(prose):
+            return "the wiki calls it a repurchase"
+        return ""
+
     def _check_the_requirement(self, line: Line) -> None:
         """What the vendor asks of him, answered from the account.
 
@@ -2143,6 +2163,20 @@ class PlanBuilder:
         if found is None:
             return
         asked = found.group(1).strip()
+        why = self._is_a_replacement(line, asked)
+        if why:
+            # Not the road.  Whatever the cost model priced, the way he gets one
+            # is the part's own hint or the wiki's own sentence; this offer is
+            # what he buys if he loses it, and it belongs behind "other ways".
+            line.how = self._road_instead(line, asked)
+            line.other_ways = True
+            # The road is something he goes and does, not a purchase: the
+            # purchase was the replacement.
+            line.kind = EARN
+            line.get, line.get_copper = "not priced", None
+            line.state = WAITING if line.state == READY else line.state
+            line.needs = [n for n in line.needs if n.strip() != asked]
+            return
         record = self.by_achievement_name.get(asked)
         if record is None:
             line.how = line.how.replace(f"requires {asked}",
@@ -2175,6 +2209,25 @@ class PlanBuilder:
         except Exception:                        # noqa: BLE001 - no value is an answer
             return ""
         return format_gold(copper) if copper else ""
+
+    def _road_instead(self, line: Line, asked: str) -> str:
+        """The normal way of getting it, with the replacement noted behind it."""
+        hint = self.index.collection_hint(line.step) if self.index is not None else None
+        prose = self.acquisition_text.get(line.step)
+        if prose:
+            # The sentence describing the repurchase is the offer we are moving
+            # behind "other ways"; quoting it here says the same thing twice.
+            prose = "; ".join(part for part in prose.split("; ")
+                              if not self._A_REPLACEMENT.search(part)).strip(" ;.")
+        if hint:
+            said = hint
+        elif prose:
+            said = _join(f"the wiki says: {_shorten(prose, PROSE_ON_A_LINE)}", CHECK_IN_GAME)
+            line.unconfirmed = True
+        else:
+            said = _join("nothing on record says the ordinary way to get this", CHECK_IN_GAME)
+            line.unconfirmed = True
+        return _join(said, "replacement if you lose it: see other ways")
 
     def _last_resort(self, line: Line) -> str:
         """Something true, when everything else has been taken off a line."""
