@@ -409,10 +409,20 @@ OPTIONS: tuple[Option, ...] = (
            "maps and so on). They refresh when the game build changes, not on a calendar. "
            "Leave it out to load every one, including any added later; list them to pin the "
            "set, and then a dataset added to the code will not load until you add it here too."),
+    Option("reference.refresh_interval_minutes", NUMBER, 60,
+           "How often the refresh job wakes to ask whether the game has updated and whether "
+           "any source is overdue. One request an hour answers the first question; the second "
+           "costs nothing. Lower it and you ask the same question more often for the same answer."),
+    Option("reference.refresh_requests_per_second", NUMBER, 1.5,
+           "How fast the refresh job may ask the Guild Wars 2 API, in requests a second. Well "
+           "under the recorder's five, on purpose: whatever the job is loading, the five-minute "
+           "price sweep must never find the budget empty when it starts."),
     Option("reference.check_contracts", YESNO, True,
-           "Refuse to adopt a dataset that does not satisfy its data contract - the file in "
-           "compass/contracts that names what must be present and how much of it. On by default, "
-           "and meant to stay on: it is what stops a load that has quietly lost a whole field. "
+           "Refuse to adopt a dataset that does not satisfy its data contract, or that no longer "
+           "answers the golden questions written about it. The contract counts what must be "
+           "present; the questions ask what it is for, because a count can hold while the answer "
+           "quietly changes. On by default and meant to stay on - with the refresh running by "
+           "itself, these two are the only things standing between a bad pull and the plans. "
            "Turn it off only to load a deliberately small dataset, as the tests do."),
     Option("reference.collapse_threshold", NUMBER, 0.8,
            "A refreshed dataset whose record counts fall below this fraction of the "
@@ -747,6 +757,8 @@ class ReferenceSettings:
     http_timeout_seconds: float = 60.0
     user_agent: str = DEFAULT_USER_AGENT
     check_contracts: bool = True
+    refresh_interval_minutes: float = 60.0
+    refresh_requests_per_second: float = 1.5
     collapse_threshold: float = 0.8
 
 
@@ -943,6 +955,8 @@ def settings_from_values(
             http_timeout_seconds=float(values["reference.http_timeout_seconds"]),
             user_agent=str(values["reference.user_agent"]),
             check_contracts=bool(values["reference.check_contracts"]),
+            refresh_interval_minutes=float(values["reference.refresh_interval_minutes"]),
+            refresh_requests_per_second=float(values["reference.refresh_requests_per_second"]),
             collapse_threshold=float(values["reference.collapse_threshold"]),
         ),
         market=MarketSettings(

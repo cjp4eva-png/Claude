@@ -54,7 +54,7 @@ from .graph.loaders import SnapshotIndex, _latest_complete
 from .graph.model import Book, Item, Step, format_gold
 from .graph.valuation import Graph, net_after_fees
 from .holdings import fetch_holdings
-from .manifest import parse_time
+from .manifest import MANIFEST_FILENAME, parse_time
 from .position import CostBasis, Sale, fifo
 from .projects import (EarnedTable, Index as ProjectIndex, Project, ProjectStore, RequirementData,
                        load_gw2app_sources, load_minis, load_wardrobe_sources, load_wiki_item_ids,
@@ -474,6 +474,15 @@ class AppState:
             out["manual"] = str(self.manual_path.stat().st_mtime_ns) if self.manual_path.is_file() else ""
         except OSError:
             out["manual"] = ""
+        # And the reference data, which the refresh job adopts while this is
+        # running.  The manifest is rewritten on every adoption, so its stamp is
+        # the one thing that says "the item data you are holding is out of date"
+        # - without it nothing here would notice until somebody restarted it.
+        manifest = Path(self.settings.reference.directory) / MANIFEST_FILENAME
+        try:
+            out["reference"] = str(manifest.stat().st_mtime_ns) if manifest.is_file() else ""
+        except OSError:
+            out["reference"] = ""
         return out
 
     @property

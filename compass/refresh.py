@@ -1,0 +1,463 @@
+"""The refresh job: the reference data keeps itself current, by itself.
+
+Everything the app knows that is not the market - what items exist, what
+recipes make them, who sells what, what the wiki says about getting it - was
+refreshed by somebody typing a command.  On the day the game updates that is
+the day the plans are wrong, and nobody types anything at four in the morning.
+
+So: a job that wakes every hour, asks ``/v2/build`` once, and refreshes
+whatever the answer or the calendar says is due.  Its own process, its own
+lock, its own health file and its own log, started by the puller's scheduled
+task so no new task has to be registered.  Never inside the recorder: the
+five-minute price sweep is the one thing that must not slip, and a chunked
+item load takes minutes.
+
+Gentleness is the whole design:
+
+* a slower refill than the recorder's, so a sweep never waits behind it;
+* one source at a time, with a pause between them;
+* a back-off the moment the API says 429 or 5xx, rather than pressing on;
+* the lowest request priority, so anything else with a key goes first.
+
+What it never does is decide anything.  A dataset is adopted only if its
+contract and the golden questions pass, exactly as when a person ran it; a
+failure leaves the copy in use alone and is recorded as the reason it failed.
+"""
+
+from __future__ import annotations
+
+import datetime as _dt
+import json
+import threading
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Iterable, Sequence
+
+from gw2api.clock import Clock, SystemClock
+from gw2api.errors import GW2Error, RateLimitedError, ServerError
+from gw2api.observability import fields, get_logger, working_set_mb
+from gw2api.settings import Settings
+from gw2api.storage import write_json_atomically
+
+from .manifest import parse_time
+from .pipeline import ReferenceStore, RefreshOutcome
+from .sources.wiki import PROGRESS_FILENAME as WIKI_PROGRESS_FILENAME
+
+HEALTH_FILENAME = "health.json"
+LOCK_FILENAME = "refresh.lock"
+STATE_DIRNAME = "refresh"
+
+#: How long to stand off after the API says it has had enough.  Doubled on each
+#: further refusal, up to an hour: whatever is wrong, hammering it is not the fix.
+BACKOFF_SECONDS = 300.0
+MAX_BACKOFF_SECONDS = 3600.0
+
+#: A breath between sources.  The recorder's sweeps run every five minutes and
+#: must never queue behind this; a second between datasets costs nothing here.
+PAUSE_BETWEEN_SOURCES = 1.0
+
+
+@dataclass
+class SourceRun:
+    """What one source did on one pass."""
+
+    source: str
+    action: str
+    message: str
+    seconds: float = 0.0
+    counts: dict[str, int] = field(default_factory=dict)
+    changes: list[str] = field(default_factory=list)
+
+
+@dataclass
+class Pass:
+    """One hourly check, from the build question to the last adoption."""
+
+    started_at: str
+    finished_at: str | None = None
+    game_build: int | None = None
+    build_changed: bool = False
+    due: list[str] = field(default_factory=list)
+    runs: list[SourceRun] = field(default_factory=list)
+    seconds: float = 0.0
+    error: str | None = None
+
+    @property
+    def adopted(self) -> list[str]:
+        return [r.source for r in self.runs if r.action == "adopted"]
+
+    @property
+    def failed(self) -> list[str]:
+        return [r.source for r in self.runs if r.action in ("failed", "rejected")]
+
+    def to_dict(self) -> dict[str, Any]:
+        out = asdict(self)
+        out["adopted"] = self.adopted
+        out["failed"] = self.failed
+        return out
+
+
+class RefreshJob:
+    """The hourly check, and the loop that runs it."""
+
+    #: How often the health file is written while nothing is happening.  It says
+    #: "still here", not "something happened": an hour of quiet must not make a
+    #: live process look dead.
+    HEARTBEAT_SECONDS = 60.0
+
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        clock: Clock | None = None,
+        logger: Any = None,
+        store_provider: Callable[[], ReferenceStore] | None = None,
+        build_provider: Callable[[], int | None] | None = None,
+    ) -> None:
+        self.settings = settings
+        self.clock = clock or SystemClock()
+        self.log = logger or get_logger("refresh")
+        self.state_dir = Path(settings.storage.state_directory) / STATE_DIRNAME
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        self._store_provider = store_provider
+        self._build_provider = build_provider
+        self._client: Any = None
+        self.started_at: str | None = None
+        self.passes = 0
+        self.adoptions = 0
+        self.last_pass: Pass | None = None
+        self.last_error: str | None = None
+        self.last_adoption: dict[str, Any] | None = None
+        self.doing: str = "starting"
+        self.working_on: str | None = None
+        self.backoff_until: float = 0.0
+        self._backoff_seconds = BACKOFF_SECONDS
+        self.next_check_at: str | None = None
+
+    # ------------------------------------------------------------ the parts --
+
+    @property
+    def interval_seconds(self) -> float:
+        return float(self.settings.reference.refresh_interval_minutes) * 60.0
+
+    def client(self) -> Any:
+        """The API client, built slower than the recorder's on purpose.
+
+        Same key, same budget, a gentler refill: whatever this job is doing, a
+        five-minute price sweep must not find the bucket empty when it starts.
+        """
+        if self._client is None:
+            from dataclasses import replace
+
+            from gw2api.client import GW2Client
+
+            rate = replace(self.settings.client.rate_limit,
+                           refill_per_second=float(self.settings.reference.refresh_requests_per_second))
+            gentle = replace(self.settings, client=replace(self.settings.client, rate_limit=rate))
+            self._client = GW2Client.from_settings(gentle)
+        return self._client
+
+    def game_build(self) -> int | None:
+        """One request, for the whole pass."""
+        if self._build_provider is not None:
+            return self._build_provider()
+        try:
+            return self.client().game_build()
+        except GW2Error as exc:
+            self.log.warning("could not ask the game build: %s", exc)
+            return None
+
+    def store(self) -> ReferenceStore:
+        """A store built fresh for each pass.
+
+        The manifest is read at construction, and something else may have
+        adopted since - the owner running a refresh by hand, or this job's own
+        previous pass.  Building it fresh is how the job sees that.
+        """
+        if self._store_provider is not None:
+            return self._store_provider()
+        from .http import HttpClient
+        from .sources import all_sources
+
+        from .verify import verifier
+
+        http = HttpClient.from_settings(self.settings)
+        store = ReferenceStore(self.settings, all_sources(self.settings, self.client, http),
+                               clock=self.clock, logger=self.log,
+                               verify=(verifier(self.settings, logger=self.log)
+                                       if self.settings.reference.check_contracts else None))
+        return store
+
+    # ------------------------------------------------------------- one pass --
+
+    def check(self) -> Pass:
+        """Ask what has changed, and refresh whatever is due.
+
+        The build question is asked once and handed to the store, so twenty-
+        seven datasets do not each ask for themselves.  Everything due is then
+        refreshed one at a time; a failure is recorded and the rest carry on,
+        because one unreachable website is not a reason to leave the other
+        thirty-nine stale.
+        """
+        started = self.clock.monotonic()
+        result = Pass(started_at=self.clock.now().isoformat())
+        self.last_pass = result
+        self.doing = "asking the game build"
+        self.write_health()
+        try:
+            store = self.store()
+        except Exception as exc:  # noqa: BLE001 - a pass that cannot start says why
+            result.error = f"could not read the reference folder: {exc}"
+            self.last_error = result.error
+            self.log.warning("refresh job could not start a pass: %s", exc)
+            self._finish(result, started)
+            return result
+
+        result.game_build = self.game_build()
+        result.build_changed = store.note_game_build(result.game_build)
+        if result.build_changed:
+            update = store.manifest.game_update or {}
+            self.log.warning("the game updated %s",
+                             fields(previous=update.get("previous"), build=update.get("build"),
+                                    behind=len(store.behind_the_update())))
+
+        self.doing = "working out what is due"
+        self.write_health()
+        due: list[str] = []
+        for name in store.sources:
+            try:
+                is_due, why = store.is_due(name)
+            except Exception as exc:  # noqa: BLE001 - one source's opinion is not the pass
+                self.log.warning("could not tell whether %s is due: %s", name, exc)
+                continue
+            if is_due:
+                due.append(name)
+        result.due = due
+        self.log.info("refresh pass %s", fields(build=result.game_build, due=len(due),
+                                                changed=result.build_changed or None))
+
+        for name in due:
+            if self._in_backoff():
+                result.error = "stood off after the API asked for less"
+                break
+            self.doing = f"refreshing {name}"
+            self.working_on = name
+            self.write_health()
+            run = self._refresh_one(store, name)
+            result.runs.append(run)
+            if run.action == "adopted":
+                self.adoptions += 1
+                self.last_adoption = {"source": name, "at": self.clock.now().isoformat(),
+                                      "counts": run.counts, "changes": run.changes[:5]}
+            self.working_on = None
+            self.write_health()
+            self.clock.wait(PAUSE_BETWEEN_SOURCES, threading.Event())
+
+        self.doing = "waiting for the next hour"
+        self._finish(result, started)
+        return result
+
+    #: What "the API has asked for less" looks like, by the name of the thing
+    #: raised.  Anything else - an unreachable NAS, a parse that failed - is one
+    #: source's problem and no reason to stop refreshing the others.
+    ASKS_FOR_LESS = ("RateLimitedError", "ServerError", "RetriesExhaustedError")
+
+    def _refresh_one(self, store: ReferenceStore, name: str) -> SourceRun:
+        started = self.clock.monotonic()
+        try:
+            outcome: RefreshOutcome = store.refresh(name)
+        except (RateLimitedError, ServerError) as exc:
+            self._stand_off(f"{name}: {exc}")
+            return SourceRun(name, "failed", str(exc), self.clock.monotonic() - started)
+        except Exception as exc:  # noqa: BLE001 - every failure is a recorded outcome
+            self.last_error = f"{name}: {exc}"
+            self.log.warning("refresh failed %s", fields(source=name, error=str(exc)))
+            return SourceRun(name, "failed", str(exc), self.clock.monotonic() - started)
+        if outcome.problem:
+            self.last_error = f"{name}: {outcome.message}"
+            if outcome.cause in self.ASKS_FOR_LESS:
+                self._stand_off(f"{name}: {outcome.message}")
+        elif outcome.action == "adopted":
+            self._backoff_seconds = BACKOFF_SECONDS      # it is answering again
+        return SourceRun(name, outcome.action, outcome.message, outcome.seconds,
+                         dict(outcome.counts), list(outcome.changes))
+
+    def _finish(self, result: Pass, started: float) -> None:
+        result.seconds = self.clock.monotonic() - started
+        result.finished_at = self.clock.now().isoformat()
+        self.passes += 1
+        self.next_check_at = (self.clock.now() + _dt.timedelta(seconds=self.interval_seconds)).isoformat()
+        self.write_health()
+
+    # ------------------------------------------------------------- backoff --
+
+    def _in_backoff(self) -> bool:
+        return self.clock.monotonic() < self.backoff_until
+
+    def _stand_off(self, reason: str) -> None:
+        """The API has asked for less.  Whatever is wrong, pressing on is not the fix."""
+        self.backoff_until = self.clock.monotonic() + self._backoff_seconds
+        self.last_error = reason
+        self.log.warning("standing off %s", fields(seconds=self._backoff_seconds, reason=reason))
+        self._backoff_seconds = min(self._backoff_seconds * 2, MAX_BACKOFF_SECONDS)
+
+    # ---------------------------------------------------------------- loop --
+
+    def _heartbeat_wait(self, seconds: float, stop: threading.Event) -> bool:
+        """Wait, writing the health file as it goes.  True when asked to stop."""
+        left = float(seconds)
+        while left > 0:
+            self.write_health()
+            slice_seconds = min(self.HEARTBEAT_SECONDS, left)
+            if self.clock.wait(slice_seconds, stop):
+                return True
+            left -= slice_seconds
+        self.write_health()
+        return False
+
+    def run(self, stop: threading.Event | None = None, *, max_passes: int | None = None) -> int:
+        stop = stop or threading.Event()
+        self.started_at = self.clock.now().isoformat()
+        self.log.info("refresh job starting %s",
+                      fields(every=f"{self.settings.reference.refresh_interval_minutes:g} min",
+                             rate=self.settings.reference.refresh_requests_per_second))
+        done = 0
+        while not stop.is_set():
+            try:
+                self.check()
+            except Exception as exc:  # noqa: BLE001 - the loop outlives one bad pass
+                self.last_error = str(exc)
+                self.log.warning("refresh pass failed: %s", exc, exc_info=True)
+            done += 1
+            if max_passes is not None and done >= max_passes:
+                break
+            if self._heartbeat_wait(self.interval_seconds, stop):
+                break
+        self.doing = "stopped"
+        self.write_health()
+        self.log.info("refresh job stopped %s", fields(passes=self.passes, adoptions=self.adoptions))
+        return done
+
+    # -------------------------------------------------------------- health --
+
+    def _progress_of(self, name: str) -> str | None:
+        """How far through the source being fetched right now, in words.
+
+        The chunked ArenaNet loads and the wiki pulls both save progress into
+        their staging folder after every step, which is what makes them
+        resumable; it is also the only honest answer to "what is it doing".
+        """
+        staging = Path(self.settings.reference.directory) / name / "staging"
+        for filename in ("progress.json", WIKI_PROGRESS_FILENAME):
+            path = staging / filename
+            if not path.is_file():
+                continue
+            try:
+                raw = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            done = raw.get("completed")
+            chunks = raw.get("chunks")
+            if isinstance(done, list) and chunks:
+                return f"{len(done)} of {chunks} chunks"
+            queries = raw.get("queries")
+            if isinstance(queries, dict) and queries:
+                walked = sum(1 for q in queries.values() if q.get("prefixes"))
+                return f"{walked} of {len(queries)} queries"
+            pages = raw.get("done")
+            if isinstance(pages, dict):
+                return f"{len(pages):,} pages read"
+        return None
+
+    def health_payload(self) -> dict[str, Any]:
+        """Everything the status screen and the health window need, in one file."""
+        store_rows: dict[str, Any] = {}
+        manifest_build: int | None = None
+        game_update: dict[str, Any] | None = None
+        behind: list[str] = []
+        try:
+            from .manifest import MANIFEST_FILENAME, Manifest
+
+            manifest = Manifest.load(Path(self.settings.reference.directory) / MANIFEST_FILENAME)
+            manifest_build = manifest.game_build
+            game_update = manifest.game_update
+            for name, entry in manifest.sources.items():
+                store_rows[name] = {
+                    "status": entry.status,
+                    "fetched_at": entry.fetched_at,
+                    "last_verified": entry.last_verified,
+                    "game_build": entry.game_build,
+                    "failure_reason": entry.failure_reason,
+                }
+            if manifest_build is not None:
+                behind = sorted(n for n, e in manifest.sources.items()
+                                if e.game_build and int(e.game_build) != int(manifest_build))
+        except Exception:  # noqa: BLE001 - health must never be the thing that fails
+            pass
+        return {
+            "written_at": self.clock.now().isoformat(),
+            "started_at": self.started_at,
+            "alive": self.doing != "stopped",
+            "doing": self.doing,
+            "source": self.working_on,
+            "progress": self._progress_of(self.working_on) if self.working_on else None,
+            "passes": self.passes,
+            "adoptions": self.adoptions,
+            "last_error": self.last_error,
+            "last_adoption": self.last_adoption,
+            "game_build": manifest_build,
+            "game_update": game_update,
+            "behind_the_update": behind,
+            "next_due": self.next_check_at,
+            "interval_minutes": float(self.settings.reference.refresh_interval_minutes),
+            "requests_per_second": float(self.settings.reference.refresh_requests_per_second),
+            "backoff_until": (self.backoff_until - self.clock.monotonic()) if self._in_backoff() else None,
+            "memory_mb": round(working_set_mb() or 0.0, 1) or None,
+            "last_pass": self.last_pass.to_dict() if self.last_pass else None,
+            "sources": store_rows,
+        }
+
+    def write_health(self) -> Path:
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        return write_json_atomically(self.state_dir / HEALTH_FILENAME, self.health_payload())
+
+
+def read_health(settings: Settings) -> dict[str, Any] | None:
+    """The refresh job's health file, or None if it has never run here."""
+    path = Path(settings.storage.state_directory) / STATE_DIRNAME / HEALTH_FILENAME
+    if not path.is_file():
+        return None
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def health_age_minutes(health: dict[str, Any] | None, now: _dt.datetime) -> float | None:
+    """How long since the job last said anything.  A heartbeat is every minute."""
+    written = parse_time((health or {}).get("written_at"))
+    return None if written is None else max(0.0, (now - written).total_seconds() / 60.0)
+
+
+#: Silence longer than this means the job is gone, not quiet: it writes a
+#: heartbeat every minute whether or not anything is happening.
+DEAD_AFTER_MINUTES = 5.0
+
+
+def looks_alive(settings: Settings, now: _dt.datetime | None = None) -> bool:
+    """Whether a refresh job is running on this computer.
+
+    Read from the heartbeat rather than from the lock file: a lock left behind
+    by a killed process would say "running" for ever, and the whole point of a
+    heartbeat is that only a live process can write one.
+    """
+    now = now or _dt.datetime.now(tz=_dt.timezone.utc)
+    health = read_health(settings)
+    if not health or not health.get("alive"):
+        return False
+    age = health_age_minutes(health, now)
+    return age is not None and age < DEAD_AFTER_MINUTES
+
+
+__all__ = ["RefreshJob", "Pass", "SourceRun", "read_health", "health_age_minutes", "looks_alive",
+           "HEALTH_FILENAME", "LOCK_FILENAME", "STATE_DIRNAME", "DEAD_AFTER_MINUTES"]

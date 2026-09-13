@@ -108,7 +108,14 @@ def _load(args: argparse.Namespace) -> tuple[Settings, ReferenceStore]:
         return client[0]
 
     http = HttpClient.from_settings(settings)
-    return settings, ReferenceStore(settings, all_sources(settings, client_provider, http))
+    from .verify import verifier
+
+    # The golden questions are part of adopting, by hand as much as by the job:
+    # a copy that no longer answers them is put back where it came from.  They
+    # ride on the same switch as the contracts, because a test world holds a
+    # handful of rows on purpose and neither guard is written for that.
+    return settings, ReferenceStore(settings, all_sources(settings, client_provider, http),
+                                    verify=verifier(settings) if settings.reference.check_contracts else None)
 
 
 def _when(stamp: str | None) -> str:
@@ -225,6 +232,10 @@ def cmd_status(args: argparse.Namespace) -> int:
         if pending:
             print(f"       waiting for review: version {pending.get('upstream_version') or '-'} fetched "
                   f"{_when(pending.get('fetched_at'))} - run 'python -m compass review {row['source']}'")
+    print()
+    # What is keeping them current, and whether it is running.  A source that is
+    # "current" because nobody has asked in a week is not the same thing.
+    print_refresh_section(settings)
     print()
     attention += _print_logs(settings)
     if attention == 0:
@@ -430,7 +441,8 @@ DETACHED_PROCESS = 0x00000008
 CREATE_NEW_PROCESS_GROUP = 0x00000200
 CREATE_BREAKAWAY_FROM_JOB = 0x01000000
 
-LAUNCHERS = {"market": "Market Recorder (no window).pyw", "gw2app": "gw2app Puller (no window).pyw"}
+LAUNCHERS = {"market": "Market Recorder (no window).pyw", "gw2app": "gw2app Puller (no window).pyw",
+             "refresh": "Refresh Job (no window).pyw"}
 
 
 def _start_detached(which: str) -> int:
@@ -510,6 +522,11 @@ def cmd_gw2app_run(args: argparse.Namespace) -> int:
     print(f"{OK} Pulling gw2.app into {puller.root} at up to "
           f"{settings.market.gw2app_rate_per_second:g} requests a second. Press Ctrl+C to stop.")
     stop = threading.Event()
+    # The refresh job rides with this one rather than having a scheduled task of
+    # its own.  Its own process, its own lock: this only ever starts it.
+    keeper = threading.Thread(target=_keep_the_refresh_job_running, args=(settings, stop),
+                              name="compass-refresh-keeper", daemon=True)
+    keeper.start()
     try:
         puller.run(stop)
     except KeyboardInterrupt:
@@ -517,6 +534,33 @@ def cmd_gw2app_run(args: argparse.Namespace) -> int:
         puller.write_health()
         print(f"\n{OK} Stopped. The cache is the resume point - the next run carries on where this left off.")
     return 0
+
+
+#: How often the puller looks to see whether the refresh job is still alive.
+#: The job writes a heartbeat every minute, so five minutes of silence is dead.
+REFRESH_KEEPER_SECONDS = 300.0
+
+
+def _keep_the_refresh_job_running(settings: Settings, stop: threading.Event) -> None:
+    """Start the refresh job if it is not running, and keep checking.
+
+    It is hosted here because the puller's scheduled task already runs all day;
+    registering a second task is a second thing to go wrong on a new machine.
+    Starting it is all this does - the job holds its own lock, so a second copy
+    exits at once, and nothing here can take a running one down.
+    """
+    from .refresh import looks_alive
+
+    log = get_logger("gw2app")
+    while not stop.is_set():
+        try:
+            if not looks_alive(settings):
+                log.info("refresh job is not running; starting it")
+                _start_detached("refresh")
+        except Exception as exc:  # noqa: BLE001 - the puller's own work comes first
+            log.warning("could not start the refresh job: %s", exc)
+        if stop.wait(REFRESH_KEEPER_SECONDS):
+            return
 
 
 def _tradable_ids(settings: Settings) -> set[int]:
@@ -544,6 +588,104 @@ def _priority_ids(settings: Settings) -> set[int]:
     except Exception:  # noqa: BLE001
         pass
     return ids
+
+
+def cmd_refresh_job_run(args: argparse.Namespace) -> int:
+    """The refresh job, in its own process: its own lock, its own log, its own
+    health file.  Never inside the recorder - a chunked item load takes minutes
+    and the five-minute price sweep must not queue behind it."""
+    from .refresh import LOCK_FILENAME, STATE_DIRNAME, RefreshJob
+
+    settings = load_settings(args.config)
+    configure_logging(replace(settings.logging, console=not args.quiet),
+                      secrets=[settings.api_key] if settings.api_key else [],
+                      filename=log_file_for(role="refresh"))
+    ensure_directories(settings)
+    log = get_logger("refresh")
+    lock_path = Path(settings.storage.state_directory) / STATE_DIRNAME / LOCK_FILENAME
+    try:
+        lock = InstanceLock(lock_path).acquire(note="run")
+    except RecorderAlreadyRunning as exc:
+        log.info("refresh job not started: another copy is already running on this computer")
+        print(f"{INFO} {exc}.")
+        return 0
+    args._lock = lock                            # held until the process exits
+    job = RefreshJob(settings)
+    print(f"{OK} Refresh job: checking every "
+          f"{settings.reference.refresh_interval_minutes:g} min at up to "
+          f"{settings.reference.refresh_requests_per_second:g} requests a second. Press Ctrl+C to stop.")
+    stop = threading.Event()
+    try:
+        job.run(stop, max_passes=args.passes if getattr(args, "passes", None) else None)
+    except KeyboardInterrupt:
+        stop.set()
+        job.doing = "stopped"
+        job.write_health()
+        print(f"\n{OK} Stopped. Whatever was part-way through is kept; the next run carries on.")
+    return 0
+
+
+def cmd_refresh_job_start(args: argparse.Namespace) -> int:
+    return _start_detached("refresh")
+
+
+def cmd_refresh_job_status(args: argparse.Namespace) -> int:
+    settings = load_settings(args.config)
+    print_refresh_section(settings)
+    return 0
+
+
+def print_refresh_section(settings: Settings) -> int:
+    """The Refresh section of the status screen.  Returns how many need attention."""
+    from .refresh import health_age_minutes, read_health
+
+    now = _dt.datetime.now(tz=_dt.timezone.utc)
+    health = read_health(settings)
+    print("Refresh job")
+    if health is None:
+        print(f"{INFO} It has not run yet. Start it with:  python -m compass refresh-job start")
+        return 0
+    age = health_age_minutes(health, now)
+    alive = bool(health.get("alive")) and age is not None and age < 5
+    mark = OK if alive else BAD
+    said = "never" if age is None else _age_words(age)
+    print(f"{mark} {'running' if alive else 'not running'} - last said something {said}")
+    print(f"       doing: {health.get('doing') or 'nothing'}"
+          + (f"   ({health['source']}"
+             + (f", {health['progress']}" if health.get("progress") else "") + ")"
+             if health.get("source") else ""))
+    print(f"       {health.get('passes', 0):,} check(s), {health.get('adoptions', 0):,} adoption(s), "
+          f"every {health.get('interval_minutes', 0):g} min, next {_when(health.get('next_due'))}")
+    update = health.get("game_update") or {}
+    if update.get("seen_at"):
+        behind = health.get("behind_the_update") or []
+        said = (f"{len(behind)} dataset(s) still from before it: " + ", ".join(behind[:4])
+                if behind else "every dataset has caught up")
+        print(f"       the game updated on {_weekday(update.get('seen_at'))} "
+              f"(build {update.get('previous')} -> {update.get('build')}); {said}")
+    elif health.get("game_build"):
+        print(f"       game build {health['game_build']}, unchanged since the last check")
+    last = health.get("last_adoption") or {}
+    if last.get("source"):
+        print(f"       last adopted {last['source']} at {_when(last.get('at'))}")
+    if health.get("last_error"):
+        print(f"{INFO} last problem: {health['last_error']}")
+    return 0 if alive else 1
+
+
+def _age_words(minutes: float) -> str:
+    if minutes < 1.5:
+        return "just now"
+    if minutes < 90:
+        return f"{minutes:.0f} min ago"
+    if minutes < 48 * 60:
+        return f"{minutes / 60:.1f} h ago"
+    return f"{minutes / 1440:.1f} days ago"
+
+
+def _weekday(stamp: Any) -> str:
+    when = parse_time(str(stamp)) if stamp else None
+    return when.astimezone().strftime("%A %Y-%m-%d") if when else "an unknown day"
 
 
 def cmd_market_status(args: argparse.Namespace) -> int:
@@ -1902,6 +2044,19 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("name")
     p.add_argument("--out", help="also write it to a file")
     p.set_defaults(func=cmd_projects_plan)
+
+    refresh_job = sub.add_parser(
+        "refresh-job",
+        help="the background refresh: checks hourly whether the game updated or a source is overdue",
+    ).add_subparsers(dest="refresh_job_command")
+    p = refresh_job.add_parser("run", help="check every hour and refresh what is due (Ctrl+C to stop)")
+    p.add_argument("--quiet", action="store_true", help="log to the file only")
+    p.add_argument("--passes", type=int, default=None, help="stop after this many checks (for testing)")
+    p.set_defaults(func=cmd_refresh_job_run)
+    p = refresh_job.add_parser("start", help="start it in the background with no window, detached from this shell")
+    p.set_defaults(func=cmd_refresh_job_start)
+    p = refresh_job.add_parser("status", help="what it last did, and when it is next due")
+    p.set_defaults(func=cmd_refresh_job_status)
 
     p = sub.add_parser("check", help="every data contract and every golden question, against the data in use")
     p.set_defaults(func=cmd_check)

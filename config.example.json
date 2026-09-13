@@ -123,6 +123,8 @@
       "api-wizardsvault-objectives",
       "api-wizardsvault"
     ],
+    "refresh_interval_minutes": 60,
+    "refresh_requests_per_second": 1.5,
     "check_contracts": true,
     "collapse_threshold": 0.8
   },

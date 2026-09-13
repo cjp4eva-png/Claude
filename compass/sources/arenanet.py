@@ -292,10 +292,14 @@ class ArenaNetSource(ReferenceSource):
         progress = self._load_progress(progress_path)
         if progress and progress.get("fingerprint") == fingerprint and part.is_file():
             resumed = True
+            progress["chunks"] = len(chunks)
         else:
             resumed = False
             progress = {"fingerprint": fingerprint, "request_id": new_request_id(), "completed": [],
-                        "missing": [], "invalid": [], "requests_made": 1}
+                        "missing": [], "invalid": [], "requests_made": 1,
+                        # How many there are, so a health file can say "3 of 5"
+                        # rather than "3 chunks done, of who knows how many".
+                        "chunks": len(chunks)}
             part.write_text("", encoding="utf-8")
         request_id = progress["request_id"]
         done = set(progress["completed"])

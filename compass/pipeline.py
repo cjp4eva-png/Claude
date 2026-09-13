@@ -26,7 +26,7 @@ import shutil
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from gw2api.clock import Clock, SystemClock
 from gw2api.errors import GW2Error
@@ -37,6 +37,9 @@ from .manifest import MANIFEST_FILENAME, Manifest, SourceEntry, parse_time
 
 STAGING_DIRNAME = "staging"
 PENDING_SUFFIX = ".pending"
+#: The copy that was in use, kept beside the new one until the golden questions
+#: have answered.  If they do not, this is what goes back.
+PREVIOUS_SUFFIX = ".previous"
 HISTORY_DIRNAME = "history"
 CHANGES_FILENAME = "changes.jsonl"
 #: Names a refresh command accepts in place of a source: every source, the
@@ -140,6 +143,10 @@ class RefreshOutcome:
     changes: list[str] = field(default_factory=list)
     version: str | None = None
     seconds: float = 0.0
+    #: The class name of whatever went wrong, when something did: the job reads
+    #: this to tell "the API asked for less" from "the NAS is unplugged", which
+    #: are the same sentence to a person and different things to do about.
+    cause: str = ""
 
     @property
     def ok(self) -> bool:
@@ -216,6 +223,7 @@ class ReferenceStore:
         clock: Clock | None = None,
         logger: Any = None,
         game_build: int | None = None,
+        verify: Callable[[str], list[str]] | None = None,
     ) -> None:
         self.settings = settings
         self.root = Path(settings.reference.directory)
@@ -227,6 +235,10 @@ class ReferenceStore:
         #: The game build, asked once by whoever is driving and passed in here,
         #: so that deciding what is due costs no requests at all.
         self.game_build: int | None = game_build
+        #: Asked the moment a new copy is in place: the golden questions that
+        #: name this dataset.  Anything it returns puts the old copy back.  None
+        #: means nobody is asking, which is what a unit test wants.
+        self.verify = verify
 
     def note_game_build(self, build: int | None) -> bool:
         """Tell the store what the build is; True the first time a change is seen.
@@ -418,7 +430,8 @@ class ReferenceStore:
         try:
             fetched = source.fetch(staging, self.settings)
         except Exception as exc:  # noqa: BLE001 - every failure is a recorded outcome
-            return self._failure(entry, staging, f"could not fetch: {exc}", now, started)
+            return self._failure(entry, staging, f"could not fetch: {exc}", now, started,
+                                 cause=type(exc).__name__)
 
         # 3. validate
         try:
@@ -510,10 +523,16 @@ class ReferenceStore:
                                   counts=validation.counts, previous_counts=dict(entry.record_counts),
                                   changes=changes, version=version, seconds=seconds)
 
+        previous = live.with_name(live.name + PREVIOUS_SUFFIX)
         try:
             live.parent.mkdir(parents=True, exist_ok=True)
             if source.keep_history and entry.has_copy and live.is_file():
                 self._archive(source, entry, live)
+            # The copy in use is moved aside rather than overwritten, so that a
+            # golden question which no longer answers has something to go back
+            # to.  A rename is instant whatever the file weighs.
+            if live.is_file():
+                os.replace(live, previous)
             os.replace(fetched.path, live)
         except OSError as exc:
             return self._failure(
@@ -521,6 +540,16 @@ class ReferenceStore:
                 f"could not put the new copy in place ({exc}); is the current file open in another program?",
                 now, started,
             )
+
+        refused = self._questions_refuse(name, live, previous)
+        if refused:
+            return self._failure(
+                entry, staging,
+                "the new copy was refused by the golden questions and the copy in use was put "
+                "back: " + "; ".join(refused[:3]),
+                now, started, rejected=True, counts=validation.counts,
+            )
+        previous.unlink(missing_ok=True)
         previous = dict(entry.record_counts)
         if source.keep_history and entry.has_copy:
             self._record_changes(source, now, version, changes)
@@ -539,6 +568,30 @@ class ReferenceStore:
         return RefreshOutcome(name, "adopted", "loaded" if not previous else "updated",
                               counts=validation.counts, previous_counts=previous,
                               changes=changes, version=version, seconds=seconds)
+
+    def _questions_refuse(self, name: str, live: Path, previous: Path) -> list[str]:
+        """Ask the golden questions of what was just put in place.
+
+        A count can hold while the answer it was supposed to support quietly
+        changes, so the questions are part of adopting rather than something
+        run afterwards by whoever remembers.  If any of them no longer answers
+        as written down, the copy that was in use goes back: what is on disk is
+        always a copy that answered.
+        """
+        if self.verify is None:
+            return []
+        try:
+            failures = self.verify(name)
+        except Exception as exc:  # noqa: BLE001 - a question that cannot be asked is not a refusal
+            self.log.warning("could not ask the golden questions about %s: %s", name, exc)
+            return []
+        if not failures:
+            return []
+        if previous.is_file():
+            os.replace(previous, live)
+        else:
+            live.unlink(missing_ok=True)       # there was nothing before: leave nothing behind
+        return failures
 
     # ------------------------------------------------------------- review --
 
@@ -644,7 +697,8 @@ class ReferenceStore:
         entry.failed_at = None
 
     def _failure(self, entry: SourceEntry, staging: Path, reason: str, now: _dt.datetime,
-                 started: float, *, rejected: bool = False, counts: dict[str, int] | None = None) -> RefreshOutcome:
+                 started: float, *, rejected: bool = False, counts: dict[str, int] | None = None,
+                 cause: str = "") -> RefreshOutcome:
         """Keep the existing copy, say why the new one was not used, carry on.
 
         Staging is left alone so a source that saved progress can resume.
@@ -663,7 +717,7 @@ class ReferenceStore:
         self.log.warning("refresh %s %s", "rejected" if rejected else "failed",
                          fields(source=entry.name, reason=reason, note=note, seconds=round(seconds, 1)))
         message = f"{reason} ({note})"
-        return RefreshOutcome(entry.name, "rejected" if rejected else "failed", message,
+        return RefreshOutcome(entry.name, "rejected" if rejected else "failed", message, cause=cause,
                               counts=dict(counts or {}), previous_counts=dict(entry.record_counts), seconds=seconds)
 
     def _archive(self, source: ReferenceSource, entry: SourceEntry, live: Path) -> None:
