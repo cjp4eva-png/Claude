@@ -9,7 +9,8 @@
 (function () {
   "use strict";
   var $ = function (id) { return document.getElementById(id); };
-  var state = { open: "", data: null, showAll: false, from: null };
+  var state = { open: "", data: null, showAll: false, from: null,
+                restoreScroll: 0, landedOn: null };
 
   function api(path) {
     return fetch(path, { cache: "no-store" }).then(function (r) {
@@ -278,6 +279,9 @@
 
   function planRow(d, line) {
     var row = el("div", "planrow");
+    // The Command Center hands over a step by name; the row carries it so the
+    // plan can be opened at that step rather than at the top.
+    if (line.step) row.dataset.step = line.step;
     // A collection opens up into its parts: the collection is the heading and
     // its parts sit under it, so the group reads as one thing on the screen.
     if (line.heading) row.classList.add("heading");
@@ -292,6 +296,9 @@
         cell.textContent = line.kind;
       } else if (c.key === "step") {
         if (line.group) cell.classList.add("under");
+        // The same amber clock the Command Center puts on this line: a step
+        // whose clock is already running says so on whichever screen he reads.
+        if (line.start_now) cell.appendChild(window.compassMarks.clock());
         cell.appendChild(el("span", null, line.step));
         if (line.start_now) {
           var chip = el("span", "chip startnow",
@@ -590,6 +597,7 @@
     renderBoxes(d);
     renderPlan(d);
     renderShared(d);
+    fromCommand(d);
     // The tab in the browser says what is on the screen.  Coming back from an
     // item should not leave it saying "Ancient Bone".
     document.title = (d.header.name ? d.header.name + " - " : "") + "Projects - GW2 Compass";
@@ -610,6 +618,67 @@
   });
   window.addEventListener("popstate", function () {
     if (location.pathname.indexOf("/projects") === 0) reload();
+  });
+
+  // ------------------------------------------ arriving from the Command Center
+
+  var HAND_OFF = "compass.fromCommand";
+  var CAME_FROM = "You came from the Command Center";
+  var GO_BACK = "back to the Command Center";
+
+  function handOff() {
+    try { return JSON.parse(sessionStorage.getItem(HAND_OFF) || "null"); } catch (e) { return null; }
+  }
+
+  // He clicked "plan \u2197" on a Do next line: say where he came from, open the
+  // plan at that step, and light it for a moment so he can see which one it is.
+  function fromCommand(d) {
+    var came = handOff();
+    var banner = $("fromcommand");
+    if (!came) { banner.hidden = true; return; }
+    banner.hidden = false;
+    $("fromcommand-note").textContent = CAME_FROM + " \u00b7 ";
+    $("back-to-command").textContent = GO_BACK;
+    if (came.project !== (d.header && d.header.name)) return;   // another tab, same visit
+    if (state.landedOn === came.project + "\u0000" + came.step) return;
+    var row = findStep(came.step);
+    if (!row && !state.showAll && d.total > d.shown) {
+      // The step he came for is one of the folded ones: unfold, then land.
+      state.showAll = true;
+      renderPlan(d);
+      row = findStep(came.step);
+    }
+    if (!row) return;
+    state.landedOn = came.project + "\u0000" + came.step;
+    state.restoreScroll = 0;                       // the step is where he is going
+    light(row);
+  }
+
+  function findStep(step) {
+    if (!step) return null;
+    var rows = $("plan-rows").querySelectorAll(".planrow");
+    for (var i = 0; i < rows.length; i++) {
+      if (rows[i].dataset.step === step) return rows[i];
+    }
+    return null;
+  }
+
+  function light(row) {
+    window.requestAnimationFrame(function () {
+      row.scrollIntoView({ block: "center" });
+      row.classList.add("landed");
+      setTimeout(function () { row.classList.add("fading"); }, 900);
+      setTimeout(function () { row.classList.remove("landed", "fading"); }, 2000);
+    });
+  }
+
+  $("back-to-command").addEventListener("click", function () {
+    // The hand-off is left in place: the Command Center reads it to put itself
+    // down as he left it, and clears it once it has.
+    state.landedOn = null;
+    history.pushState({ command: true }, "", "/");
+    if (window.compassCommand) window.compassCommand.open();
+    else window.location.href = "/";
   });
 
   // The banner on the Item screen, when the owner came here from a plan.

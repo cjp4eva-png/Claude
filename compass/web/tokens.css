@@ -10,6 +10,7 @@
   --muted: #98a4b1;          /* labels, notes, secondary text */
   --accent: #5fb3c7;         /* the one highlight: active tab, links, focus */
   --accent-text: #0f1418;    /* text on an accent-filled control */
+  --accent-soft: #24404a;    /* the accent behind a row, for the moment one is lit */
   --up: #5cc07f;             /* gains */
   --down: #e07070;           /* losses */
   --warn: #e0a24e;           /* standing off, waiting on something outside us: amber */

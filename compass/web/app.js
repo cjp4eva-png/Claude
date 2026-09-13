@@ -1,4 +1,31 @@
 /* The Item screen.  Talks to the local server; every colour comes from tokens.css. */
+
+/* The clock mark: a small drawn clock in amber, in front of a line whose clock
+   is already running.  Drawn rather than written so it reads at a glance and
+   carries no words of its own.  It goes on both screens - the Command Center's
+   Do next and the plan's own tab - so there is one drawing and not two that can
+   drift apart. */
+window.compassMarks = (function () {
+  "use strict";
+  var NS = "http://www.w3.org/2000/svg";
+  function clock() {
+    var svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("class", "clockmark");
+    svg.setAttribute("width", "14"); svg.setAttribute("height", "14");
+    svg.setAttribute("viewBox", "0 0 16 16"); svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor"); svg.setAttribute("stroke-width", "1.6");
+    svg.setAttribute("stroke-linecap", "round"); svg.setAttribute("stroke-linejoin", "round");
+    var circle = document.createElementNS(NS, "circle");
+    circle.setAttribute("cx", "8"); circle.setAttribute("cy", "8"); circle.setAttribute("r", "6.2");
+    var hands = document.createElementNS(NS, "path");
+    hands.setAttribute("d", "M8 4.6V8l2.4 1.6");
+    svg.appendChild(circle); svg.appendChild(hands);
+    svg.setAttribute("aria-label", "a time gate: its clock runs whether you look or not");
+    return svg;
+  }
+  return { clock: clock };
+})();
+
 (function () {
   "use strict";
   var $ = function (id) { return document.getElementById(id); };

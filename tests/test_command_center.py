@@ -28,6 +28,7 @@ BURN_RAZOR = ("Legendary Retired Commander Burn Razor, Armistice Bastion; neares
               "Mist Portals Waypoint (Armistice Bastion)")
 FORGE = "any Mystic Forge, Lion's Arch, Mystic Plaza"
 BABYRASTA = "Babyrasta, Weaponsmith 500, any crafting station"
+MIYANI = "Miyani, Trader's Forum; nearest waypoint Trader's Forum Waypoint (Lion's Arch)"
 
 
 def a_line(step: str, *, source: str = "vendor_buy", how: str = BURN_RAZOR, kind: str = "buy",
@@ -40,6 +41,16 @@ def a_line(step: str, *, source: str = "vendor_buy", how: str = BURN_RAZOR, kind
     line.get_copper = copper
     line.waypoints = list(waypoints)
     return line
+
+
+class _holding:
+    """An account that holds one thing, which is all the forge line asks about."""
+
+    def __init__(self, *item_ids: int) -> None:
+        self.items = set(item_ids)
+
+    def owned_anywhere(self, item_id: int) -> int:
+        return 1 if item_id in self.items else 0
 
 
 def a_plan(name: str, priority: str, lines: list[Line]) -> tuple[Project, Plan]:
@@ -123,7 +134,27 @@ class OneTripIsOneLineTests(TheOrderTests):
     def test_the_forge_is_one_visit(self) -> None:
         trip = next(a for a in self.actions if "Mystic Forge steps" in a.what)
         self.assertEqual("2 Mystic Forge steps", trip.what)
-        self.assertEqual(FORGE, trip.where)
+        self.assertEqual("at a Mystic Forge", trip.where,
+                         "every forge is the same forge: say which one to use")
+
+    def test_the_forge_sends_him_to_lions_arch_without_a_passkey(self) -> None:
+        trip = next(a for a in self.actions if "Mystic Forge steps" in a.what)
+        self.assertEqual(["[&BBAEAAA=]"], trip.waypoints, "Trader's Forum, beside Miyani")
+
+    def test_a_passkey_sends_him_to_mistlock_sanctuary(self) -> None:
+        for passkey in command.MISTLOCK_PASSKEYS:
+            with self.subTest(passkey=passkey):
+                actions = command.actions_for(self.store, self.plans, _holding(passkey))
+                trip = next(a for a in actions if "Mystic Forge steps" in a.what)
+                self.assertEqual(["[&BPMJAAA=]"], trip.waypoints)
+                self.assertEqual("at a Mystic Forge", trip.where, "the words do not change")
+
+    def test_the_forge_carries_one_waypoint_and_only_one(self) -> None:
+        for account in (None, _holding(81664)):
+            with self.subTest(account=account):
+                actions = command.actions_for(self.store, self.plans, account)
+                trip = next(a for a in actions if "Mystic Forge steps" in a.what)
+                self.assertEqual(1, len(trip.waypoints))
 
     def test_a_crafting_station_is_one_trip_and_gifts_are_gifts(self) -> None:
         trip = next(a for a in self.actions if a.what.startswith("Craft "))
@@ -194,6 +225,153 @@ class TheGaugesTests(TheOrderTests):
     def test_bars_come_and_go_with_the_plans(self) -> None:
         store, plans = a_world(a_plan("Nothing", "High", [a_line("Bought thing")]))
         self.assertEqual([], command.gauges_for(store, plans))
+
+
+class WhyNowNamesThePlaceTests(unittest.TestCase):
+    """A back-reference names the project and the thing, and the trading post is
+    not a place at all."""
+
+    def setUp(self) -> None:
+        high = a_plan("Conflux", "High", [
+            a_line("Ancient Bone", source="forge", kind="forge", how=FORGE, time="under 1 min"),
+            a_line("Armored Scale", source="forge", kind="forge", how=FORGE, time="under 1 min"),
+            a_line("Gift of Blood", source="craft", kind="craft", how=BABYRASTA, time="under 1 min"),
+            a_line("Gift of Bones", source="craft", kind="craft", how=BABYRASTA, time="under 1 min"),
+            a_line("Philosopher's Stone", how=MIYANI, need=848, waypoints=("[&BBAEAAA=]",)),
+            a_line("Large Bone", source="tp_buy", how="trading post, lowest 48c each", need=54),
+        ])
+        medium = a_plan("Coalescence", "Medium", [
+            a_line("Amalgamated Gemstone", source="forge", kind="forge", how=FORGE, time="under 1 min"),
+            a_line("Mystic Crystal", source="forge", kind="forge", how=FORGE, time="under 1 min"),
+            a_line("Gift of Claws", source="craft", kind="craft", how=BABYRASTA, time="under 1 min"),
+            a_line("Gift of Scales", source="craft", kind="craft", how=BABYRASTA, time="under 1 min"),
+            a_line("Philosopher's Stone", how=MIYANI, need=2248, waypoints=("[&BBAEAAA=]",)),
+            a_line("Vial of Potent Blood", source="tp_buy", how="trading post, lowest 48c each", need=1700),
+        ])
+        self.store, self.plans = a_world(high, medium)
+        self.actions = command.actions_for(self.store, self.plans)
+        self.why = {(a.project, a.step): a.why for a in self.actions}
+
+    def test_the_forge_names_the_project_and_the_work(self) -> None:
+        self.assertTrue(self.why[("Coalescence", "Amalgamated Gemstone")]
+                        .startswith("same place as Conflux's forge steps"),
+                        self.why[("Coalescence", "Amalgamated Gemstone")])
+
+    def test_a_crafter_is_a_crafter_not_a_place_and_never_a_bare_rating(self) -> None:
+        said = self.why[("Coalescence", "Gift of Claws")]
+        self.assertTrue(said.startswith("same crafter as Conflux's gifts"), said)
+        self.assertNotIn("500", said, "the rating of a crafter is not the work he repeats")
+
+    def test_a_vendor_is_a_vendor_and_the_thing_keeps_its_capitals(self) -> None:
+        said = self.why[("Coalescence", "Philosopher's Stone")]
+        self.assertEqual("same vendor as Conflux's Philosopher's Stones", said)
+
+    def test_the_trading_post_is_never_a_place(self) -> None:
+        said = self.why[("Coalescence", "Vial of Potent Blood")]
+        self.assertEqual("nothing waits on it", said)
+        for why in self.why.values():
+            self.assertNotIn("trading post", why.lower())
+
+    def test_no_why_now_carries_a_lower_cased_item(self) -> None:
+        for (project, step), why in self.why.items():
+            with self.subTest(step=step):
+                self.assertNotIn(step.lower(), why, f"{step!r} lower-cased in {why!r}")
+
+
+class WorldVersusWorldIsOnePlaceTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.store, self.plans = a_world(a_plan("Conflux", "High", [
+            a_line("WvW Skirmish Claim Ticket", source="currency", kind="earn", need=1500, have=364,
+                   get="1,136 WvW Skirmish Claim Ticket", time="22 d", start_now=22,
+                   how="WvW skirmish rewards"),
+            a_line("Gift of Battle", source="unknown", kind="earn", need=5, have=2,
+                   get="3 Gift of Battle", time="about 24 h",
+                   how="the Gift of Battle reward track in WvW - World versus World (about 8 h)"),
+        ]))
+        self.actions = command.actions_for(self.store, self.plans)
+
+    def test_the_reward_track_is_the_same_trip_as_the_pips(self) -> None:
+        battle = next(a for a in self.actions if a.step == "Gift of Battle")
+        self.assertEqual("same place as the tickets; the track fills while you play there",
+                         battle.why)
+
+    def test_the_tickets_line_says_what_it_sets_rather_than_pointing_at_itself(self) -> None:
+        tickets = next(a for a in self.actions if a.step == "WvW Skirmish Claim Ticket")
+        self.assertTrue(tickets.why.startswith("sets Conflux's 22 days"), tickets.why)
+
+
+class TheSameMarkerOnBothScreensTests(unittest.TestCase):
+    """Whatever the plan says about who marks a line done, the Command Center
+    says the same: one answer, read twice."""
+
+    def setUp(self) -> None:
+        self.store, self.plans = a_world(a_plan("Conflux", "High", [
+            a_line("WvW Skirmish Claim Ticket", source="currency", kind="earn", need=1500, have=364,
+                   time="22 d", start_now=22, how="WvW skirmish rewards"),
+            a_line("Gift of Battle", source="unknown", kind="earn", need=5, have=2,
+                   time="about 24 h", how="the Gift of Battle reward track in WvW"),
+            a_line("Ancient Bone", source="forge", kind="forge", how=FORGE, time="under 1 min"),
+            a_line("Armored Scale", source="forge", kind="forge", how=FORGE, time="under 1 min"),
+        ]))
+        self.actions = command.actions_for(self.store, self.plans)
+
+    def test_the_command_center_reads_the_plans_own_answer(self) -> None:
+        by_step = {l.step: l for _, plan in [(None, self.plans["Conflux"])] for l in plan.lines}
+        for action in self.actions:
+            if len(action.lines) > 1:
+                continue                      # one tick cannot stand for six steps
+            with self.subTest(step=action.step):
+                self.assertEqual(by_step[action.step].can_tick, action.can_tick)
+                self.assertEqual(by_step[action.step].marked or "", action.marked)
+
+    def test_a_folded_trip_is_never_his_to_tick(self) -> None:
+        trip = next(a for a in self.actions if len(a.lines) > 1)
+        self.assertFalse(trip.can_tick, "one tick cannot stand for every step of a trip")
+
+
+class TheGaugesFollowTheListTests(unittest.TestCase):
+    """A gauge's position is the rank of its Do next line, never its project.
+
+    Two projects, two long jobs each: one start-now, one not.  Grouped by
+    project the bars would read tickets, battle, insights, mosaics; in the order
+    of the list they read tickets, insights, battle, mosaics, because the two
+    start-now lines lead.
+    """
+
+    def setUp(self) -> None:
+        high = a_plan("Conflux", "High", [
+            a_line("WvW Skirmish Claim Ticket", source="currency", kind="earn", need=1500, have=364,
+                   get="1,136 WvW Skirmish Claim Ticket", time="22 d", start_now=22,
+                   how="WvW skirmish rewards"),
+            a_line("Gift of Battle", source="currency", kind="earn", need=5, have=2,
+                   get="3 Gift of Battle", time="about 24 h",
+                   how="the Gift of Battle reward track in WvW - World versus World (about 8 h)"),
+        ])
+        medium = a_plan("Coalescence", "Medium", [
+            a_line("Legendary Insight", source="currency", kind="earn", need=150, have=64,
+                   get="86 Legendary Insight", time="8 d", start_now=8, how="raids"),
+            a_line("Elegy Mosaic", source="currency", kind="earn", need=1050, have=65,
+                   get="985 Elegy Mosaic", time="pace not measured yet",
+                   how="one of 30 events and bounties"),
+        ])
+        self.store, self.plans = a_world(high, medium)
+        self.actions = command.actions_for(self.store, self.plans)
+
+    def test_the_bars_read_in_the_order_of_the_lines(self) -> None:
+        self.assertEqual(["WvW Skirmish Claim Ticket", "Legendary Insight",
+                          "Gift of Battle", "Elegy Mosaic"],
+                         [g.what for g in command.gauges_for(self.store, self.plans)])
+
+    def test_every_bar_sits_at_the_rank_of_its_line(self) -> None:
+        ranks = {a.step: a.number for a in self.actions}
+        numbers = [ranks[g.what] for g in command.gauges_for(self.store, self.plans)]
+        self.assertEqual(sorted(numbers), numbers, "the bars follow the list, top to bottom")
+
+    def test_the_screen_shows_them_in_that_order_too(self) -> None:
+        said = command.build(self.store, self.plans, now=NOW)
+        self.assertEqual(["WvW Skirmish Claim Ticket", "Legendary Insight",
+                          "Gift of Battle", "Elegy Mosaic"],
+                         [b["what"] for b in said["gauges"]["bars"]])
 
 
 class TheMapPanelTests(unittest.TestCase):

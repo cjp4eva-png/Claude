@@ -34,7 +34,7 @@ from compass.projects import (
     pin,
     plan_all,
 )
-from compass.projects.plan import NOT_MEASURED
+from compass.projects.plan import NOT_MEASURED, SEEN_BY_THE_API
 
 from tests.compass_support import temp_root
 
@@ -264,12 +264,24 @@ class ThePlanTests(unittest.TestCase):
         self.assertNotIn("check in game", line.how)
         self.assertEqual("about 8 h", line.time)
 
-    def test_an_earned_step_can_be_ticked_because_the_api_cannot_see_it(self) -> None:
+    def test_a_thing_he_plays_for_is_still_a_thing_the_api_counts(self) -> None:
+        """He goes and runs the reward track, which the API cannot see - but it
+        counts what he comes back with, so the line is not his to tick."""
         earned = EarnedTable([Earned(item="Gift of Battle", activity="WvW reward track", confirmed=True)])
         plan = PlanBuilder(graph=self.graph(), earned=earned).build(Project(name="Aurora", item_id=5))
         line = next(l for l in plan.lines if l.step == "Gift of Battle")
-        self.assertTrue(line.can_tick)
-        self.assertEqual("", line.marked, "nobody has said it is done yet")
+        self.assertFalse(line.can_tick, "an item with an id is counted wherever it sits")
+        self.assertEqual(SEEN_BY_THE_API, line.marked)
+
+    def test_every_line_says_who_marks_it_done(self) -> None:
+        """No line is left with the column empty: either the API sees it or he
+        does, and one of the two is always true."""
+        earned = EarnedTable([Earned(item="Gift of Battle", activity="WvW reward track", confirmed=True)])
+        plan = PlanBuilder(graph=self.graph(), earned=earned).build(Project(name="Aurora", item_id=5))
+        for line in plan.lines:
+            with self.subTest(step=line.step):
+                self.assertTrue(line.marked or line.can_tick,
+                                f"{line.step!r} says nobody marks it done")
 
     def test_what_the_owner_says_he_did_shows_who_said_it_and_when(self) -> None:
         said = {"Gift of Battle": "2026-09-11T09:00:00+00:00"}

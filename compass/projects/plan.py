@@ -151,6 +151,23 @@ GUIDE_PATH: Mapping[str, str] = {
 PROSE_ON_A_LINE = 240
 
 SEEN_BY_THE_API = "seen by the API"
+
+
+def _the_api_counts_it(line: "Line", step: "Step | None" = None) -> bool:
+    """Whether the API can count the thing this line is about.
+
+    An item is counted wherever it sits - bank, bags, shared slots, material
+    storage - and a currency is counted in the wallet.  What the API cannot see
+    is the *doing*: it never knows he spent an evening in World versus World.
+    But the plan does not ask him whether he played; it asks whether he has the
+    thing, and for anything with an id or a wallet slot the answer is already on
+    the screen in the have column.  The owner's tick belongs only where the API
+    can see nothing of the step at all.
+    """
+    if line.item_id is not None:
+        return True
+    kind = getattr(step, "kind", "") if step is not None else line.source
+    return kind == "currency" or line.source == "currency"
 NOT_MEASURED = "pace not measured yet"
 CHECK_IN_GAME = "check in game"
 
@@ -1965,7 +1982,6 @@ class PlanBuilder:
             named = self.earned.find(step.name, step.item_id) if hasattr(self.earned, "find") else None
             if named is not None and named.activity:
                 line.how = named.activity
-                line.can_tick = True              # the API cannot see an activity
             elif road is not None:
                 line.how = road[1]
             elif prose:
@@ -2016,7 +2032,16 @@ class PlanBuilder:
                 # The cause is beneath this line, and the line beneath it says so
                 # in its own words.  Carrying the whole trail up says five things
                 # where one will do, and _pass_on_waiting writes that one.
+                #
+                # The marker is still this line's business.  Five of his lines -
+                # Funerary Incense and the four mount Spirits, every one of them
+                # priced in Elegy Mosaics he is short of - came down this branch
+                # and out the other side with the column empty, because this was
+                # the one return in the builder that never said who says it is
+                # done.  They are ordinary items with ids; the API counts them.
                 self._time(line, step)
+                if not line.can_tick:
+                    line.marked = line.marked or SEEN_BY_THE_API
                 return line
             if _is_a_shortfall(step.blocked):
                 # Not shut: he has not got enough of it yet, and he can go and
@@ -2124,8 +2149,12 @@ class PlanBuilder:
         elif line.state != BLOCKED:
             line.state = READY
         line.get, line.get_copper = "not priced", None
-        line.can_tick = True                      # the API cannot see an activity
-        line.marked = ""
+        # He goes and plays for this one, which the API cannot see - but the
+        # thing he comes back with, it counts.  Gift of Battle is an item in his
+        # bank; the have column reads it every ten minutes.  Only a step with
+        # nothing countable behind it is his to tick.
+        line.can_tick = not _the_api_counts_it(line)
+        line.marked = "" if line.can_tick else SEEN_BY_THE_API
         if row.hours:
             # For all of them, not for one.  Three more reward tracks at eight
             # hours each is twenty-four hours of World versus World.

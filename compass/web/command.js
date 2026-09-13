@@ -9,7 +9,11 @@
 (function () {
   "use strict";
   var $ = function (id) { return document.getElementById(id); };
-  var state = { data: null, showAll: false, open: null, picked: null, pinPicked: null };
+  // folds: which trips he had opened, by line number, so the way back from a
+  // plan puts the screen down exactly as he left it.
+  var state = { data: null, showAll: false, open: null, picked: null, pinPicked: null,
+                folds: {}, restoreScroll: 0 };
+  var HAND_OFF = "compass.fromCommand";
 
   function api(path) {
     return fetch(path, { cache: "no-store" }).then(function (r) {
@@ -34,22 +38,26 @@
     return b;
   }
 
-  // The clock mark: a small drawn clock in amber, in front of a line whose
-  // clock is already running.  Drawn rather than written so it reads at a
-  // glance and carries no words of its own.
-  function clockMark() {
+  // The clock mark, drawn once in app.js so this screen and the plan's own tab
+  // cannot show two different clocks.
+  var clockMark = window.compassMarks.clock;
+
+  // The jumper's mark: an up-arrow beside the number of a line that is ahead of
+  // higher-priority work.  The clock says "this has a deadline"; the arrow says
+  // "and that is why it is up here".
+  function jumpArrow() {
     var svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    svg.setAttribute("class", "clockmark");
-    svg.setAttribute("width", "14"); svg.setAttribute("height", "14");
-    svg.setAttribute("viewBox", "0 0 16 16"); svg.setAttribute("fill", "none");
-    svg.setAttribute("stroke", "currentColor"); svg.setAttribute("stroke-width", "1.6");
+    svg.setAttribute("class", "jumparrow");
+    svg.setAttribute("width", "14"); svg.setAttribute("height", "18");
+    svg.setAttribute("viewBox", "0 0 16 20"); svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor"); svg.setAttribute("stroke-width", "3.4");
     svg.setAttribute("stroke-linecap", "round"); svg.setAttribute("stroke-linejoin", "round");
-    var circle = document.createElementNS("http://www.w3.org/2000/svg", "circle");
-    circle.setAttribute("cx", "8"); circle.setAttribute("cy", "8"); circle.setAttribute("r", "6.2");
-    var hands = document.createElementNS("http://www.w3.org/2000/svg", "path");
-    hands.setAttribute("d", "M8 4.6V8l2.4 1.6");
-    svg.appendChild(circle); svg.appendChild(hands);
-    svg.setAttribute("aria-label", "a time gate: its clock runs whether you look or not");
+    ["M8 18V3", "M2.5 8.5L8 3l5.5 5.5"].forEach(function (d) {
+      var path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      path.setAttribute("d", d);
+      svg.appendChild(path);
+    });
+    svg.setAttribute("aria-label", "ahead of higher-priority work: a time gate");
     return svg;
   }
 
@@ -118,7 +126,11 @@
     var mount = $("cc-actions");
     mount.innerHTML = "";
     var actions = state.showAll ? panel.actions : panel.actions.slice(0, panel.shown);
-    actions.forEach(function (a) { mount.appendChild(actionRow(d, a)); });
+    actions.forEach(function (a) {
+      var wrap = actionRow(d, a);
+      mount.appendChild(wrap);
+      if (state.folds[a.number]) showBehind(wrap, a, true);
+    });
     var foot = $("cc-foot");
     foot.innerHTML = "";
     if (panel.actions.length > panel.shown) {
@@ -133,13 +145,19 @@
   function actionRow(d, a) {
     var wrap = el("div", "ccaction");
     var row = el("div", "ccrow");
-    row.appendChild(el("span", "c-n", String(a.number)));
+    var number = el("span", "c-n", String(a.number));
+    // Only a line that jumped the wall carries the arrow; the column is the same
+    // width either way, so the project chips stay in one column.
+    if (a.clock_mark) number.appendChild(jumpArrow());
+    row.appendChild(number);
     var proj = el("span", "c-proj");
     proj.appendChild(el("span", "prio " + a.priority.toLowerCase(), a.priority));
     proj.appendChild(el("span", null, a.project));
     row.appendChild(proj);
     var what = el("span", "c-what");
-    if (a.clock_mark) what.appendChild(clockMark());
+    // The clock goes in front of every line whose clock is already running, not
+    // only the ones that jumped: the mark is about the deadline, not the order.
+    if (a.start_now) what.appendChild(clockMark());
     what.appendChild(el("span", null, a.what));
     if (a.start_now) {
       what.appendChild(el("span", "chip startnow",
@@ -178,9 +196,12 @@
     return wrap;
   }
 
-  function showBehind(wrap, a) {
+  function showBehind(wrap, a, want) {
     var open = wrap.querySelector(".ccbehind");
-    if (open) { open.parentNode.removeChild(open); return; }
+    var wanted = want === undefined ? !open : want;
+    if (open && !wanted) { open.parentNode.removeChild(open); state.folds[a.number] = false; return; }
+    if (open || !wanted) { return; }
+    state.folds[a.number] = true;
     var box = el("div", "ccbehind");
     (a.behind || []).forEach(function (b) {
       var line = el("div", "ccbehindrow");
@@ -205,10 +226,14 @@
   }
 
   function openPlan(a) {
-    // The Projects screen, at that project, with the way back the plan already
-    // knows how to draw.
+    // The Projects screen, at that project, at that step - and everything the
+    // way back needs to put this screen down as he left it.
     try {
-      sessionStorage.setItem("compass.fromCommand", JSON.stringify({ project: a.project, step: a.step }));
+      sessionStorage.setItem(HAND_OFF, JSON.stringify({
+        project: a.project, step: a.step, number: a.number,
+        showAll: state.showAll, folds: state.folds,
+        scroll: window.pageYOffset || document.documentElement.scrollTop || 0
+      }));
     } catch (e) { /* a private window keeps nothing */ }
     if (window.compassProjects) {
       history.pushState({ projects: true }, "", "/projects");
@@ -385,6 +410,11 @@
       renderGauges(d);
       renderAppointments(d);
       renderChecklist(d);
+      if (state.restoreScroll) {
+        var back = state.restoreScroll;
+        state.restoreScroll = 0;
+        window.requestAnimationFrame(function () { window.scrollTo(0, back); });
+      }
     }).catch(function () {
       working(true);
       $("cc-working").textContent = "The local server did not answer.  Is Compass still running?";
@@ -394,7 +424,23 @@
   function open() {
     $("loading").hidden = true;
     show(true);
+    var back = null;
+    try { back = JSON.parse(sessionStorage.getItem(HAND_OFF) || "null"); } catch (e) { /* ignore */ }
+    if (back) {
+      // He went to a plan and came back: the same folds, the same "view the
+      // rest", the same place on the page.
+      state.showAll = !!back.showAll;
+      state.folds = back.folds || {};
+      state.restoreScroll = back.scroll || 0;
+      try { sessionStorage.removeItem(HAND_OFF); } catch (e) { /* ignore */ }
+      if (state.data) { renderDoNext(state.data); }
+    }
     if (!state.data) reload();
+    else if (state.restoreScroll) {
+      var to = state.restoreScroll;
+      state.restoreScroll = 0;
+      window.requestAnimationFrame(function () { window.scrollTo(0, to); });
+    }
   }
 
   $("nav-command").addEventListener("click", function () {

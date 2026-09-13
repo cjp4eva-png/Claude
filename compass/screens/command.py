@@ -205,8 +205,12 @@ def _trip_words(key: tuple[str, str], lines: Sequence[Line]) -> str:
         return FORGE_STEPS.format(n=len(lines))
     if kind == "vendor":
         return VENDOR_TRIP.format(n=len(lines), who=_vendor_name(who))
-    what = "gifts" if all(l.step.startswith("Gift of ") for l in lines) else "things"
-    return CRAFT_TRIP.format(n=len(lines), what=what, who=who)
+    return CRAFT_TRIP.format(n=len(lines), what=_craft_noun(lines), who=who)
+
+
+def _craft_noun(lines: Sequence[Line]) -> str:
+    """What a crafting trip makes, in one word."""
+    return "gifts" if all(l.step.startswith("Gift of ") for l in lines) else "things"
 
 
 def _one_words(line: Line) -> str:
@@ -226,7 +230,31 @@ def _one_words(line: Line) -> str:
     return f"{verb} {short:,} {line.step}" if short > 1 else f"{verb} {line.step}"
 
 
-def _where_of(key: tuple[str, str] | None, lines: Sequence[Line]) -> tuple[str, list[str]]:
+#: The Mystic Forge he actually walks to.  Every forge in the game is the same
+#: forge, so the line says which one to use rather than listing them: Mistlock
+#: Sanctuary has a forge, a bank and a trading post within a few steps and no
+#: crowd, and the passkey that opens it is permanent.  Without a passkey the
+#: nearest forge is Lion's Arch's, beside Miyani, at the waypoint her own line
+#: already carries.  Both chat links read out of reference/api-continents on
+#: 2026-09-13; both passkeys likewise out of the item data.
+FORGE_WHERE = "at a Mystic Forge"
+#: The permanent passkey, and the two two-week ones, which count while held.
+MISTLOCK_PASSKEYS = (81664, 81832, 81912)
+MISTLOCK_WAYPOINT = "[&BPMJAAA=]"         # Mistlock Sanctuary Waypoint, Mistlock Sanctuary
+TRADERS_FORUM_WAYPOINT = "[&BBAEAAA=]"    # Trader's Forum Waypoint, Lion's Arch
+
+
+def _forge_waypoint(account: Any) -> str:
+    """The one waypoint to put on a forge line, from what he holds today."""
+    if account is not None:
+        for passkey in MISTLOCK_PASSKEYS:
+            if account.owned_anywhere(passkey) > 0:
+                return MISTLOCK_WAYPOINT
+    return TRADERS_FORUM_WAYPOINT
+
+
+def _where_of(key: tuple[str, str] | None, lines: Sequence[Line],
+              account: Any = None) -> tuple[str, list[str]]:
     """Where the trip goes, and the waypoints the plan gave for it."""
     first = lines[0]
     waypoints: list[str] = []
@@ -241,7 +269,7 @@ def _where_of(key: tuple[str, str] | None, lines: Sequence[Line]) -> tuple[str, 
         name = re.sub(r"\s*\(.*\)$", "", near[len("nearest waypoint "):]).strip() if near else ""
         return (f"{place}, {name}" if name else place), waypoints
     if key and key[0] == "forge":
-        return clauses[0], waypoints                       # "any Mystic Forge, Lion's Arch, Mystic Plaza"
+        return FORGE_WHERE, [_forge_waypoint(account)]
     if key and key[0] == "craft":
         after = clauses[0].split(", any crafting station")
         return ("any crafting station" if len(after) > 1 else clauses[0]), waypoints
@@ -281,8 +309,32 @@ def _cost_of(lines: Sequence[Line], grouped: bool) -> str:
 
 _OWNS = re.compile(r"you own ([A-Z][\w' ]+?)(?:[;,]|$)")
 
+#: How a line points back at one above it that goes to the same place.  The word
+#: says what kind of place it is, because "same place as" is wrong about a
+#: crafting station he carries with him and about a vendor he walks to.
+SAME_AS = {"vendor_buy": "same vendor as", "craft": "same crafter as"}
+SAME_PLACE = "same place as"
+#: World versus World is one place however he got there, so the reward track and
+#: the skirmish pips are the same trip.  The board's words.
+SAME_WVW = "same place as the tickets; the track fills while you play there"
+WVW = "WvW"
+#: The trading post is not a place: it is a click from anywhere, and two buys
+#: there are two buys, not one journey.
+NOT_A_PLACE = ("tp_buy",)
 
-def why_now(action: Action, lines: Sequence[Line], *, jumped: str = "", places: Mapping[str, str] | None = None) -> str:
+
+def _same_as(action: Action) -> str:
+    """The words that introduce a back-reference to this action."""
+    source = action.lines[0].source if action.lines else ""
+    return SAME_AS.get(source, SAME_PLACE)
+
+
+def _in_wvw(action: Action) -> bool:
+    return WVW in (action.where or "")
+
+
+def why_now(action: Action, lines: Sequence[Line], *, jumped: str = "",
+            places: Mapping[str, Any] | None = None) -> str:
     """Why this is here, now, in the words of the game rather than the engine."""
     said: list[str] = []
     if action.start_now_days and action.clock_mark:
@@ -290,11 +342,13 @@ def why_now(action: Action, lines: Sequence[Line], *, jumped: str = "", places: 
                     f"of {jumped} work because its clock runs whether you look or not")
     elif action.start_now_days:
         said.append(f"sets {action.project}'s {action.start_now_days} days")
+    elif _in_wvw(action) and action.kind == "earn" and (places or {}).get(WVW):
+        said.append(SAME_WVW)
+    elif _a_place(action) and (places or {}).get(action.where or ""):
+        lead, thing = (places or {})[action.where or ""]
+        said.append(f"{lead} {thing}")
     else:
-        same = (places or {}).get(action.where or "")
-        if same:
-            said.append(f"same place as {same}")
-        elif len(lines) > 1:
+        if len(lines) > 1:
             said.append(f"all {len(lines)} are ready")
         else:
             said.append("nothing waits on it")
@@ -336,7 +390,8 @@ def _served(store: ProjectStore, plans: Mapping[str, Plan]) -> list[tuple[Projec
     return [(p, plans[p.name]) for p in store.active if p.name in plans]
 
 
-def actions_for(store: ProjectStore, plans: Mapping[str, Plan]) -> list[Action]:
+def actions_for(store: ProjectStore, plans: Mapping[str, Plan],
+                account: Any = None) -> list[Action]:
     """Everything he could do now, in the order to do it."""
     served = _served(store, plans)
     first_priority = served[0][0].priority if served else ""
@@ -357,16 +412,18 @@ def actions_for(store: ProjectStore, plans: Mapping[str, Plan]) -> list[Action]:
             taken.update(i for i, _ in same)
             group = [l for _, l in same]
             grouped = len(group) > 1
-            where, waypoints = _where_of(key if grouped else None, group)
+            where, waypoints = _where_of(key if grouped else None, group, account)
             action = Action(
                 number=0, project=project.name, priority=project.priority.upper(),
                 what=_trip_words(key, group) if grouped else _one_words(line),
                 time=line.time, marked=line.marked or "", step=line.step,
                 where=where, waypoints=waypoints, cost=_cost_of(group, grouped),
                 behind=[_behind(l) for l in group],
-                # The tick is offered only where the API says nothing, exactly as
-                # the plan's own tab decides it: "seen by the API" wins.
-                can_tick=bool(line.can_tick) and not grouped and not (line.marked or ""),
+                # Whether a line is his to tick is the plan's answer, not this
+                # screen's, so the two can never differ.  The one thing this
+                # screen knows better: a folded trip is many steps, and one tick
+                # cannot stand for six.
+                can_tick=bool(line.can_tick) and not grouped,
                 said_done_at=line.said_done_at,
                 start_now_days=line.start_now_days,
                 clock_mark=bool(line.start_now_days) and project.priority != first_priority,
@@ -378,14 +435,25 @@ def actions_for(store: ProjectStore, plans: Mapping[str, Plan]) -> list[Action]:
     start_now.sort(key=lambda a: (PRIORITIES.index(_title(a.priority)) if _title(a.priority) in PRIORITIES else 9,
                                   -a.start_now_days))
     ordered = start_now + rest
-    # "Same place as the tickets": said only of a place already named above.
-    places: dict[str, str] = {}
+    # "Same vendor as Conflux's Philosopher's Stones": said only of a place
+    # already named above, and only of a place - the trading post is not one.
+    places: dict[str, Any] = {}
     for number, action in enumerate(ordered, start=1):
         action.number = number
         action.why = why_now(action, action.lines, jumped=_higher(first_priority), places=places)
+        if not _a_place(action):
+            continue
         if action.where and action.where not in places:
-            places[action.where] = _short(action)
+            places[action.where] = (_same_as(action), _short(action))
+        if _in_wvw(action) and WVW not in places:
+            places[WVW] = True
     return ordered
+
+
+def _a_place(action: Action) -> bool:
+    """Whether this line happens somewhere he has to go."""
+    source = action.lines[0].source if action.lines else ""
+    return source not in NOT_A_PLACE
 
 
 def _title(priority: str) -> str:
@@ -397,9 +465,22 @@ def _higher(priority: str) -> str:
 
 
 def _short(action: Action) -> str:
-    """How another line refers back to this one: "the tickets"."""
-    words = action.what.split()
-    return " ".join(words[-2:]).lower() if len(words) > 2 else action.what.lower()
+    """How another line refers back to this one: "Conflux's Philosopher's Stones".
+
+    The project and the thing as the screen writes them, never a lower-cased
+    item and never a bare discipline: "same place as weaponsmith 500" names the
+    rating of a crafter rather than the work he would be repeating.
+    """
+    source = action.lines[0].source if action.lines else ""
+    if source == "forge":
+        return f"{action.project}'s forge steps"
+    if len(action.lines) > 1:
+        if source == "craft":
+            return f"{action.project}'s {_craft_noun(action.lines)}"
+        return f"{action.project}'s {len(action.lines)} buys"
+    step = action.step or action.what
+    plural = step if step.endswith("s") else step + "s"
+    return f"{action.project}'s {plural if action.lines and action.lines[0].need > 1 else step}"
 
 
 def the_rest(actions: Sequence[Action], shown: int = SHOWN) -> str:
@@ -463,22 +544,25 @@ def _activity_words(line: Line) -> str:
     return first.split(":")[0].strip()
 
 
-def gauges_for(store: ProjectStore, plans: Mapping[str, Plan]) -> list[Gauge]:
+def gauges_for(store: ProjectStore, plans: Mapping[str, Plan],
+               actions: Sequence[Action] | None = None) -> list[Gauge]:
     """A bar for every long job an active plan is waiting on.
 
-    Bars appear and disappear with the plans, and the count is the one the
-    recorder read from the wallet or the holdings - the same number the plan
-    line shows, so a gauge and its Do next line can never disagree.
+    In the order of the Do next list, top to bottom, never grouped by project: a
+    gauge's position is the rank of its line, so the bar for the first thing to
+    do is the first bar.  The count is the one the recorder read from the wallet
+    or the holdings - the same number the plan line shows, so a gauge and its Do
+    next line can never disagree.
     """
     found: list[Gauge] = []
-    for project, plan in _served(store, plans):
-        for line in _ready(plan):
+    for action in (actions if actions is not None else actions_for(store, plans)):
+        for line in action.lines:
             if line.kind != "earn" or line.need <= line.have:
                 continue
             cap = short_cap(line.how, _activity(line))
             pace = (f"{line.lead_days} days at that pace" if line.lead_days
                     else (NOT_MEASURED if line.time == NOT_MEASURED else line.time))
-            said = " · ".join(p for p in (project.name, cap or _activity_words(line), pace) if p)
+            said = " · ".join(p for p in (action.project, cap or _activity_words(line), pace) if p)
             found.append(Gauge(what=line.step, have=line.have, need=line.need, sub=said))
     return found
 
@@ -708,7 +792,7 @@ def build(store: ProjectStore, plans: Mapping[str, Plan], *, account: Any = None
           now: _dt.datetime | None = None) -> dict[str, Any]:
     """Everything the screen shows, in the order it shows it."""
     now = now or _dt.datetime.now(tz=_dt.timezone.utc)
-    actions = actions_for(store, plans)
+    actions = actions_for(store, plans, account)
     return {
         "title": SCREEN_TITLE,
         "do_next": {"title": TITLE, "subline": f"{SUBLINE} · {SHOWN} shown",
@@ -718,7 +802,7 @@ def build(store: ProjectStore, plans: Mapping[str, Plan], *, account: Any = None
                     "plan_link": PLAN_LINK, "tick": TICK},
         "map": map_panel(),
         "gauges": {"title": GAUGES_TITLE, "subline": GAUGES_SUBLINE,
-                   "bars": [g.to_dict() for g in gauges_for(store, plans)]},
+                   "bars": [g.to_dict() for g in gauges_for(store, plans, actions)]},
         "appointments": appointments(store, plans, mine, events, now),
         "checklist": checklist(account, mine, store, plans, names, now),
     }
