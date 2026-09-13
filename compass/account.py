@@ -155,10 +155,20 @@ def fetch_account_rows(client: GW2Client, *, characters: BulkResult | None = Non
     if "characters" in wanted:
         _character_rows(client, rows, problems, priority, characters)
 
-    def area(name: str, endpoint: str, area_name: str, row_kind: str) -> None:
+    def area(name: str, endpoint: str, area_name: str, row_kind: str,
+             answers_with_a_record: bool = False) -> None:
+        """``answers_with_a_record`` for the endpoints that answer with the
+        record itself rather than a list, as ``/v2/account`` does: the client
+        wraps a list under ``value`` but leaves an object's fields where they
+        are, so reading ``value`` from one of those finds nothing at all.
+        """
         try:
             record = client.get_one(endpoint, priority=priority, use_cache=False)
-            rows.append({"kind": row_kind, "value": record.get("value")})
+            if answers_with_a_record:
+                payload = record.payload if isinstance(record.payload, Mapping) else {}
+                rows.append({"kind": row_kind, "value": dict(payload)})
+            else:
+                rows.append({"kind": row_kind, "value": record.get("value")})
             rows.append(area_row(area_name, True))
         except GW2Error as exc:
             problems.append(f"{name}: {exc}")
@@ -178,10 +188,10 @@ def fetch_account_rows(client: GW2Client, *, characters: BulkResult | None = Non
     # **encounters**, not wings, and reset weekly.
     if "wizardsvault_daily" in wanted:
         area("Wizard's Vault daily objectives", "account/wizardsvault/daily",
-             "wizardsvault_daily", "wizardsvault_daily")
+             "wizardsvault_daily", "wizardsvault_daily", answers_with_a_record=True)
     if "wizardsvault_weekly" in wanted:
         area("Wizard's Vault weekly objectives", "account/wizardsvault/weekly",
-             "wizardsvault_weekly", "wizardsvault_weekly")
+             "wizardsvault_weekly", "wizardsvault_weekly", answers_with_a_record=True)
     if "mapchests" in wanted:
         area("Hero's Choice Chests today", "account/mapchests", "mapchests", "mapchests")
     if "worldbosses" in wanted:

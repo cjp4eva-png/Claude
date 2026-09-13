@@ -364,7 +364,10 @@ def actions_for(store: ProjectStore, plans: Mapping[str, Plan]) -> list[Action]:
                 time=line.time, marked=line.marked or "", step=line.step,
                 where=where, waypoints=waypoints, cost=_cost_of(group, grouped),
                 behind=[_behind(l) for l in group],
-                can_tick=bool(line.can_tick) and not grouped, said_done_at=line.said_done_at,
+                # The tick is offered only where the API says nothing, exactly as
+                # the plan's own tab decides it: "seen by the API" wins.
+                can_tick=bool(line.can_tick) and not grouped and not (line.marked or ""),
+                said_done_at=line.said_done_at,
                 start_now_days=line.start_now_days,
                 clock_mark=bool(line.start_now_days) and project.priority != first_priority,
                 kind=line.kind, lines=list(group))
