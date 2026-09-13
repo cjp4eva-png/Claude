@@ -266,6 +266,62 @@ class RefreshJobTests(unittest.TestCase):
                          "it writes a heartbeat every minute; six minutes of silence is dead")
 
 
+class TheWordsOnTheScreenTests(unittest.TestCase):
+    """The owner's sentence, on the page, when the game has updated."""
+
+    def setUp(self) -> None:
+        self.root = temp_root()
+        self.settings = make_settings(self.root)
+        self.manifest = Path(self.settings.reference.directory) / "manifest.json"
+        self.manifest.parent.mkdir(parents=True, exist_ok=True)
+
+    def write(self, build: int, update: dict | None, sources: dict) -> None:
+        self.manifest.write_text(json.dumps({
+            "generated_at": "2026-09-15T18:00:00+00:00", "game_build": build,
+            "game_update": update,
+            "sources": {name: {"name": name, "status": "current", "game_build": at}
+                        for name, at in sources.items()}}), encoding="utf-8")
+
+    def test_it_says_what_is_loading_and_what_is_done(self) -> None:
+        from compass.refresh import update_words
+
+        self.write(200, {"build": 200, "previous": 100, "seen_at": "2026-09-15T18:00:00+00:00"},
+                   {"api-items": 200, "api-maps": 200, "api-achievements": 100})
+        said = update_words(self.settings)
+        self.assertIsNotNone(said)
+        self.assertIn("The game updated on Tuesday.", said)
+        self.assertIn("Loading what's new:", said)
+        self.assertIn("items done", said)
+        self.assertIn("maps done", said)
+        self.assertNotIn("achievements done", said, "it has not caught up yet")
+
+    def test_it_says_how_far_through_the_one_being_loaded(self) -> None:
+        from compass.refresh import STATE_DIRNAME, update_words
+
+        self.write(200, {"build": 200, "previous": 100, "seen_at": "2026-09-15T18:00:00+00:00"},
+                   {"api-items": 200, "api-achievements": 100})
+        health = Path(self.settings.storage.state_directory) / STATE_DIRNAME / "health.json"
+        health.parent.mkdir(parents=True, exist_ok=True)
+        health.write_text(json.dumps({"written_at": "2026-09-15T18:01:00+00:00", "alive": True,
+                                      "source": "api-achievements", "progress": "3 of 5 chunks"}),
+                          encoding="utf-8")
+        said = update_words(self.settings)
+        self.assertIn("items done, achievements 3 of 5 chunks", said)
+
+    def test_it_says_nothing_once_everything_has_caught_up(self) -> None:
+        from compass.refresh import update_words
+
+        self.write(200, {"build": 200, "previous": 100, "seen_at": "2026-09-15T18:00:00+00:00"},
+                   {"api-items": 200, "api-maps": 200})
+        self.assertIsNone(update_words(self.settings), "a band that never goes away is furniture")
+
+    def test_it_says_nothing_when_the_game_has_not_updated(self) -> None:
+        from compass.refresh import update_words
+
+        self.write(200, None, {"api-items": 200})
+        self.assertIsNone(update_words(self.settings))
+
+
 class TheServerPicksItUpTests(unittest.TestCase):
     """Section 5: nothing has to be restarted after an adoption."""
 

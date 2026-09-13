@@ -178,6 +178,7 @@ dialog .err{color:var(--down);font-size:12px}
 .projhead .spacer{flex:1}
 .btnish{background:none;border:1px solid var(--line);border-radius:5px;padding:6px 12px;font-size:12px;color:var(--text);cursor:pointer}
 .btnish[disabled]{color:var(--muted);cursor:default}
+.updateband{border:1px solid var(--line);border-radius:6px;padding:10px 14px;margin-bottom:14px;font-size:13px}
 .accountread{display:flex;align-items:center;gap:10px;flex-wrap:wrap;justify-content:flex-end;font-size:12px;color:var(--muted)}
 .btnish:hover{border-color:var(--accent)}
 .btnish.warn{border-color:var(--down);color:var(--down)}

@@ -459,5 +459,49 @@ def looks_alive(settings: Settings, now: _dt.datetime | None = None) -> bool:
     return age is not None and age < DEAD_AFTER_MINUTES
 
 
+def _plainly(name: str) -> str:
+    """A dataset's name as a person says it: api-items -> items."""
+    return name.replace("api-", "").replace("-", " ")
+
+
+def update_words(settings: Settings, *, now: _dt.datetime | None = None) -> str | None:
+    """"The game updated on Tuesday. Loading what's new: items done, maps done,
+    achievements 3 of 5" - or None when there is nothing to say.
+
+    The owner's words, decided 2026-09-12.  It says what is loading rather than
+    that something is loading, because "please wait" is not information, and it
+    goes on the page: a pop-up would have to be dismissed before he could read
+    the screen it is covering.
+    """
+    from .manifest import MANIFEST_FILENAME, Manifest
+
+    try:
+        manifest = Manifest.load(Path(settings.reference.directory) / MANIFEST_FILENAME)
+    except Exception:  # noqa: BLE001 - a line on a screen is not worth a crash
+        return None
+    update = manifest.game_update or {}
+    if not update.get("seen_at") or manifest.game_build is None:
+        return None
+    seen = parse_time(update["seen_at"])
+    if seen is None:
+        return None
+    touched = sorted(name for name, entry in manifest.sources.items()
+                     if entry.game_build and name.startswith("api-"))
+    behind = [n for n in touched if int(manifest.sources[n].game_build) != int(manifest.game_build)]
+    if not behind:
+        return None                       # everything has caught up; nothing to say
+
+    health = read_health(settings) or {}
+    doing, progress = health.get("source"), health.get("progress")
+    # What is finished first, then the one being loaded: "items done, maps done,
+    # achievements 3 of 5" reads as progress; the other order reads as a list.
+    parts = [f"{_plainly(n)} done" for n in touched if n not in behind]
+    parts += [f"{_plainly(n)} {progress or 'loading'}" for n in behind if n == doing]
+    if not parts:
+        parts.append("nothing loaded yet")
+    when = seen.astimezone().strftime("%A")
+    return f"The game updated on {when}. Loading what's new: " + ", ".join(parts)
+
+
 __all__ = ["RefreshJob", "Pass", "SourceRun", "read_health", "health_age_minutes", "looks_alive",
-           "HEALTH_FILENAME", "LOCK_FILENAME", "STATE_DIRNAME", "DEAD_AFTER_MINUTES"]
+           "update_words", "HEALTH_FILENAME", "LOCK_FILENAME", "STATE_DIRNAME", "DEAD_AFTER_MINUTES"]

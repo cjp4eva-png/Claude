@@ -608,11 +608,24 @@
     if (state.tab === "getmore" && state.data) loadGetMore();
   });
 
+  // ------------------------------------------------- the game has updated --
+  // "The game updated on Tuesday. Loading what's new: items done, maps done,
+  // achievements 3 of 5."  On the page, never a pop-up: a pop-up has to be
+  // dismissed before he can read the screen it is covering, and this is not a
+  // question - it is the app saying what it is doing.
+  function showGameUpdate(said) {
+    var band = $("game-update");
+    if (!band) return;
+    band.textContent = said || "";
+    band.hidden = !said;
+  }
+
   // --------------------------------------------- start, and keep updating --
   function boot() {
     var m = location.pathname.match(/^\/item\/(\d+)/);
     api("/api/status").then(function (s) {
       state.loadedAt = s.loaded_at;
+      showGameUpdate(s.game_update);
       if (!s.loaded) { showLoading(s.error || s.stage); setTimeout(boot, 1000); return; }
       if (m) { state.id = parseInt(m[1], 10); history.replaceState({ id: state.id }, "", location.pathname); loadItem(); }
       else if (location.pathname.indexOf("/projects") === 0) { $("loading").hidden = true; }
@@ -622,6 +635,7 @@
   boot();
   setInterval(function () {
     api("/api/status").then(function (s) {
+      showGameUpdate(s.game_update);
       if (s.loaded && s.loaded_at !== state.loadedAt) { state.loadedAt = s.loaded_at; if (state.id) loadItem(); }
     }).catch(function () {});
   }, 30000);

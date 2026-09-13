@@ -60,6 +60,7 @@ from .projects import (EarnedTable, Index as ProjectIndex, Project, ProjectStore
                        load_gw2app_sources, load_minis, load_wardrobe_sources, load_wiki_item_ids,
                        matches as project_matches, overlaps as project_overlaps, what_he_holds,
                        pin as pin_stack, plan_all)
+from .refresh import update_words
 from .screens import projects as projects_screen
 from .screens.projects import ACCOUNT_FLOOR
 from .series import SeriesStore
@@ -531,6 +532,48 @@ class AppState:
             return True
         return False
 
+    def check_the_game_build(self) -> bool:
+        """Ask once, at open, whether the game has updated since this data was pulled.
+
+        On the recording PC the refresh job has already noticed and is dealing
+        with it; on a PC where the app is only opened, nobody had.  So the
+        window asks - one request - writes the change down so the screen can say
+        it, and refreshes in the background itself only when there is no job
+        here to do it.  Two of them refreshing the same folder would be two
+        processes writing one file.
+        """
+        from .refresh import RefreshJob, looks_alive
+        from .sources import all_sources
+        from .verify import verifier
+
+        try:
+            client = self.client()
+            if not client.has_key:
+                return False
+            build = client.game_build()
+        except Exception as exc:  # noqa: BLE001 - an unreachable API is not a broken window
+            self.log.info("could not ask the game build at open: %s", exc)
+            return False
+        store = ReferenceStore(self.settings, all_sources(self.settings, self.client, None),
+                               logger=self.log,
+                               verify=verifier(self.settings) if self.settings.reference.check_contracts else None)
+        changed = store.note_game_build(build)
+        behind = store.behind_the_update()
+        if changed:
+            self.log.warning("the game updated: build %s, %d dataset(s) from before it",
+                             build, len(behind))
+        if not behind:
+            return changed
+        if looks_alive(self.settings):
+            self.log.info("%d dataset(s) are from before the update; the refresh job is on it",
+                          len(behind))
+            return changed
+        self.log.info("%d dataset(s) are from before the update and no refresh job is running "
+                      "here; catching up in the background", len(behind))
+        job = RefreshJob(self.settings, logger=self.log)
+        threading.Thread(target=lambda: job.check(), name="compass-catch-up", daemon=True).start()
+        return changed
+
     def start_background(self) -> None:
         def run() -> None:
             try:
@@ -539,6 +582,10 @@ class AppState:
                 self.error = f"could not load the data: {exc}"
                 self.stage = "failed"
                 self.log.warning("window data failed to load: %s", exc)
+            try:
+                self.check_the_game_build()
+            except Exception as exc:  # noqa: BLE001 - the window opens whatever the API says
+                self.log.warning("the game-build check at open failed: %s", exc)
             while not self._stop.wait(REFRESH_SECONDS):
                 try:
                     self.refresh_if_changed()
@@ -1145,6 +1192,9 @@ class CompassHandler(BaseHTTPRequestHandler):
                 with state.lock:
                     payload = {"loaded": state.loaded, "stage": state.stage, "error": state.error,
                                "loaded_at": _utc(state.loaded_at), "load_seconds": state.load_seconds}
+                # "The game updated on Tuesday. Loading what's new: items done,
+                # maps done, achievements 3 of 5" - on the page, never a pop-up.
+                payload["game_update"] = update_words(state.settings)
                 if state.loaded:
                     payload["freshness"] = freshness(state.graph, now)     # type: ignore[arg-type]
                 self._json(payload)
