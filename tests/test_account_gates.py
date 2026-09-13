@@ -25,6 +25,25 @@ class ExpansionTests(unittest.TestCase):
         self.assertEqual(("expansion", True), (gate.kind, gate.met))
         self.assertEqual("you own Janthir Wilds", gate.says)
 
+    def test_the_plain_spelling_is_the_one_that_actually_arrives(self) -> None:
+        # The addon database holds the wiki-link form and the loader strips the
+        # markup, so what reaches the gate is the plain product name.  Matching
+        # only the link form answered none of the 277 offers that carry it -
+        # Burn Razor's Certificate of Heroics among them.
+        account = an_account(access=["GuildWars2", "PathOfFire"])
+        for said in ("Guild Wars 2: Heart of Thorns", "Heart of Thorns",
+                     "[[Guild Wars 2: Heart of Thorns]]",
+                     "[[Guild Wars 2: Heart of Thorns|Heart of Thorns]]"):
+            gate = read(said, account)
+            self.assertIsNotNone(gate, said)
+            self.assertEqual("you own Heart of Thorns", gate.says, said)
+
+    def test_an_expansion_nobody_has_heard_of_is_not_read_as_one(self) -> None:
+        # The pattern names the six expansions rather than taking whatever
+        # follows a colon, so a seventh cannot be invented by a wiki edit.
+        self.assertIsNone(read("Guild Wars 2: Something Nobody Has Heard Of",
+                               an_account(access=["GuildWars2"])))
+
     def test_path_of_fire_grants_heart_of_thorns(self) -> None:
         # The wiki's API:2/account page: "accounts that recieve Heart of Thorns
         # by purchasing Path of Fire will not have this flag set".  The owner's
@@ -62,16 +81,21 @@ class ExpansionTests(unittest.TestCase):
         # 38 offers read "account does not own [[Guild Wars 2: Heart of
         # Thorns]]" - they exist *because* he has not bought it.  Reading that
         # as "requires Heart of Thorns" would be exactly backwards.
-        self.assertIsNone(read("account does not own [[Guild Wars 2: Heart of Thorns]]",
-                               an_account(access=["PathOfFire"])))
+        for said in ("account does not own [[Guild Wars 2: Heart of Thorns]]",
+                     "account does not own Guild Wars 2: Heart of Thorns"):
+            self.assertIsNone(read(said, an_account(access=["PathOfFire"])), said)
 
     def test_a_compound_requirement_is_left_alone(self) -> None:
         # 195 offers ask for an expansion and a World Experience tier in one
         # sentence.  Answering half of it would read as answering all of it.
-        self.assertIsNone(read(
-            "[[Guild Wars 2: Heart of Thorns|Heart of Thorns]] and "
-            "[[World Experience#Provisions Master|Provisions Master]] 6th tier",
-            an_account(access=["PathOfFire"])))
+        for said in ("[[Guild Wars 2: Heart of Thorns|Heart of Thorns]] and "
+                     "[[World Experience#Provisions Master|Provisions Master]] 6th tier",
+                     "Heart of Thorns and Provisions Master 6th tier",
+                     "Heart of Thorns and completion of Knight of the Thorn",
+                     "Janthir Wilds and completion of Forms of the Thorn",
+                     "previous acquisition by buying the relic from a Visions of Eternity "
+                     "relic vendor, by progressing"):
+            self.assertIsNone(read(said, an_account(access=["PathOfFire"])), said)
 
 
 class RankTests(unittest.TestCase):

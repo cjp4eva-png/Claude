@@ -608,6 +608,30 @@ def _vault_season(ctx: Mapping[str, Any]) -> tuple[bool, str]:
                   f"{len(objectives)} objectives")
 
 
+def _burn_razor_expansion(ctx: Mapping[str, Any]) -> tuple[bool, str]:
+    """The offer that was still asking a person about an expansion he owns."""
+    graph = ctx.get("graph")
+    if graph is None or getattr(graph, "curated", None) is None:
+        return False, "the vendor data is not loaded"
+    item = next((i for i in graph.reference.items.values()
+                 if i.name == "Certificate of Heroics"), None)
+    if item is None:
+        return False, "there is no Certificate of Heroics in the item data"
+    offers = [o for o in graph.curated.vendor_offers(item.id)
+              if "Burn Razor" in str(o.vendor_name or "") and o.requirement]
+    if not offers:
+        return False, "Burn Razor has no Certificate of Heroics offer with a requirement"
+    from ..graph.gates import read as read_gate
+
+    offer = offers[0]
+    gate = read_gate(offer.requirement, getattr(graph, "account", None))
+    if gate is None:
+        return False, f"the requirement {offer.requirement!r} is not read as an expansion at all"
+    if gate.met is not True:
+        return False, f"{offer.requirement!r} -> {gate.says}"
+    return True, gate.says
+
+
 #: Words the engine says to whoever is building it, which no plan line says to him.
 _DEVELOPER_TEXT = ("python -m", "graph.", "extrapolated", "not priced: ", "currency_values",
                    "no gold value on record", "priced routes")
@@ -657,6 +681,7 @@ ASKERS: dict[str, Callable[[Mapping[str, Any]], tuple[bool, str]]] = {
     "psna-six-agents-seven-days": _psna_agents_and_pool,
     "wizards-vault-mystic-clover-cost": _vault_mystic_clover,
     "wizards-vault-season-dates": _vault_season,
+    "burn-razor-heart-of-thorns": _burn_razor_expansion,
     "no-developer-text-on-any-line": _no_developer_text,
     "storm-wizard-acquisition-sentence": _storm_wizard_sentence,
     "held-inputs-stay-on-the-plan": _held_inputs,

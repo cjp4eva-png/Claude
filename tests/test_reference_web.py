@@ -36,7 +36,9 @@ from compass.sources.gw2efficiency import BLACKLIST_MEMBER, CommerceBlacklistSou
 from compass.sources.wardrobe import WardrobeAnalyserSource
 from compass.sources.wiki import DropRatesSource, GemStoreSource, WikiClient, parse_gem_store_entries
 
-from tests.compass_support import estreya_document, make_settings, temp_root, wardrobe_document, write_estreya
+from compass.manifest import SourceEntry
+from tests.compass_support import (FakeClock, estreya_document, make_settings, temp_root,
+                                   wardrobe_document, write_estreya)
 
 
 def http_for(transport: FakeTransport, *, throttle: float = 0.0) -> tuple[HttpClient, ManualClock]:
@@ -496,6 +498,46 @@ class CommerceBlacklistTests(unittest.TestCase):
         outcome = store.refresh("gw2efficiency-blacklist")
         self.assertEqual("adopted", outcome.action, outcome.message)
         self.assertIn("items added: 1", "\n".join(outcome.changes))
+
+
+class AnUnknownVersionTests(unittest.TestCase):
+    """A version nobody can read is unknown, not changed."""
+
+    def setUp(self) -> None:
+        self.root = temp_root()
+        self.clock = FakeClock()
+
+    def test_the_wardrobe_does_not_download_itself_every_hour(self) -> None:
+        # Its version lives in an HTTP header and its version_of reads the file
+        # and answers None by design.  Comparing that None with the recorded
+        # header version read as a change, and 6.8 MB came down every hour to be
+        # adopted as "unchanged" every time.
+        from compass.sources.wardrobe import WardrobeAnalyserSource
+
+        source = WardrobeAnalyserSource()
+        self.assertIsNone(source.version_of(Path("anything")),
+                          "this is the source whose version cannot be read from the file")
+
+        settings = make_settings(self.root, cadence_days={"wardrobe": 30})
+        store = ReferenceStore(settings, [source], clock=self.clock)
+        nas = Path(settings.reference.local_files_directory)
+        nas.mkdir(parents=True, exist_ok=True)
+        (nas / source.live_filename).write_text(json.dumps({"items": []}), encoding="utf-8")
+        entry = store.manifest.set(SourceEntry(
+            name="wardrobe", status="current", file="wardrobe/x.json",
+            upstream_version="modified 2026-09-12",
+            fetched_at=self.clock.now().isoformat(),
+            last_verified=self.clock.now().isoformat()))
+
+        self.clock.advance(days=1)
+        due, why = store.is_due("wardrobe")
+        self.assertFalse(due, why)
+        self.assertIn("refreshed every 30", why, "the clock decides, not an unreadable version")
+
+        self.clock.advance(days=30)
+        due, why = store.is_due("wardrobe")
+        self.assertTrue(due, why)
+        self.assertIn("refreshed every 30", why)
 
 
 class RegistryTests(unittest.TestCase):

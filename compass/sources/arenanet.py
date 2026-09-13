@@ -140,6 +140,8 @@ def payload_of(row: Mapping[str, Any]) -> dict[str, Any]:
 
 class ArenaNetSource(ReferenceSource):
     kind = "arenanet"
+    #: ``is_due`` compares the game build, which whoever is driving asked for.
+    is_due_looks_upstream = True
     confidence = "confirmed"
     group = "api"
     default_cadence_days = 0          # build-triggered, not calendar-triggered

@@ -135,6 +135,13 @@ class ReferenceSource(ABC):
         """What 'unchanged' means for this source.  Default: the bytes."""
         return sha256_of(path)
 
+    #: Whether ``is_due`` consults the upstream to make up its mind - a file
+    #: stat'd on the NAS, a game build already asked for.  When it does and
+    #: says "nothing to do", that is a look and is written down; when the
+    #: calendar alone says "not yet", nothing is, or a source would keep
+    #: resetting its own clock and never refresh again.
+    is_due_looks_upstream: bool = False
+
     def is_due(self, entry: SourceEntry | None, now: _dt.datetime, store: "ReferenceStore") -> tuple[bool, str] | None:
         """Override the calendar rule.  ``None`` means 'use the generic rule'."""
         return None
@@ -340,35 +347,46 @@ class ReferenceStore:
 
     def is_due(self, name: str, now: _dt.datetime | None = None) -> tuple[bool, str]:
         """Should this source be refreshed now, and why / why not."""
+        due, why, _ = self.decide(name, now)
+        return due, why
+
+    def decide(self, name: str, now: _dt.datetime | None = None) -> tuple[bool, str, bool]:
+        """As ``is_due``, and whether the upstream was consulted to say so.
+
+        The third answer is what tells a look apart from a glance at the
+        calendar, so that only the first is written down.
+        """
         now = now or self.clock.now()
         entry = self.manifest.get(name)
         source = self.sources.get(name)
         if source is not None:
             override = source.is_due(entry, now, self)
             if override is not None:
-                return override
+                return override[0], override[1], bool(source.is_due_looks_upstream)
         if entry is None or not entry.has_copy:
-            return True, "never loaded"
+            return True, "never loaded", False
         if entry.status in ("stale", "failed"):
-            return True, f"marked {entry.status}"
+            return True, f"marked {entry.status}", False
         build_due = self._build_change_due(source, entry, now)
         if build_due is not None:
-            return build_due
+            # The build was asked for once and handed to the store, so an answer
+            # of "unchanged" really is a look at the upstream.
+            return build_due[0], build_due[1], not build_due[0]
         cadence = self.cadence_days(name)
         if entry.status == "needs_review":
             stamp = parse_time((entry.pending or {}).get("fetched_at"))
             age = (now - stamp).total_seconds() / 86400.0 if stamp else None
             if cadence > 0 and age is not None and age >= cadence:
-                return True, "held-back copy is itself due for a refresh"
-            return False, "an update is waiting for review"
+                return True, "held-back copy is itself due for a refresh", False
+            return False, "an update is waiting for review", False
         if cadence <= 0:
-            return False, "refreshes only with --force"
+            return False, "refreshes only with --force", False
         age = entry.age_days(now)
         if age is None:
-            return True, "age unknown"
+            return True, "age unknown", False
         if age >= cadence:
-            return True, f"{age:.0f} days old, refreshed every {cadence:g}"
-        return False, f"{age:.0f} days old, refreshed every {cadence:g}"
+            return True, f"{age:.0f} days old, refreshed every {cadence:g}", False
+        return False, f"{age:.0f} days old, refreshed every {cadence:g}", False
 
     def _build_for(self, source: ReferenceSource, reported: int | None) -> int | None:
         """The build a copy was taken under: what it said, or what the store knows.
@@ -442,8 +460,14 @@ class ReferenceStore:
         entry.confidence = source.confidence
 
         # 1. plan
-        due, why = self.is_due(name, now)
+        due, why, looked = self.decide(name, now)
         if not due and not force:
+            if looked:
+                # Something really did go and look, and found nothing to do.
+                # Writing that down is what stops a source that is checked daily
+                # reading as older every day and overdue for ever.
+                entry.last_checked = now.isoformat()
+                self._save()
             self.log.info("refresh skipped %s", fields(source=name, reason=why))
             return RefreshOutcome(name, "not_due", why, counts=dict(entry.record_counts))
 
@@ -687,6 +711,7 @@ class ReferenceStore:
             row.update(
                 status=entry.status,
                 overdue=self.overdue(entry, now),
+                last_checked=entry.last_checked,
                 file_present=live.is_file(),
                 version=entry.upstream_version,
                 game_build=entry.game_build,

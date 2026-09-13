@@ -68,6 +68,12 @@ class SourceEntry:
     bytes: int | None = None
     fetched_at: str | None = None        # when the live copy was fetched
     last_verified: str | None = None     # last time a fetch confirmed it current
+    #: Last time anything actually consulted the upstream about this source and
+    #: found nothing to do - the file on the NAS stat'd and unchanged, the game
+    #: build asked and the same.  Kept apart from ``last_verified``, which means
+    #: a whole copy was fetched and compared.  Without it a source that is
+    #: looked at daily reads as older every day and never stops being overdue.
+    last_checked: str | None = None
     adopted_at: str | None = None
     record_counts: dict[str, int] = field(default_factory=dict)
     #: A refreshed copy held back for review: file, content_hash,
@@ -81,11 +87,18 @@ class SourceEntry:
         return bool(self.file)
 
     def age_days(self, now: _dt.datetime) -> float | None:
-        """Days since the live copy was last confirmed current."""
-        stamp = parse_time(self.last_verified) or parse_time(self.fetched_at)
-        if stamp is None:
+        """Days since anyone last looked, by whatever means.
+
+        A look that found nothing to do counts: a file stat'd on the NAS and
+        found unchanged says as much about how current this is as a whole copy
+        fetched and compared, and costs a thousandth as much.
+        """
+        stamps = [parse_time(self.last_checked), parse_time(self.last_verified),
+                  parse_time(self.fetched_at)]
+        latest = max((s for s in stamps if s is not None), default=None)
+        if latest is None:
             return None
-        return max(0.0, (now - stamp).total_seconds() / 86400.0)
+        return max(0.0, (now - latest).total_seconds() / 86400.0)
 
     def to_dict(self) -> dict[str, Any]:
         out = dict(self.__dict__)

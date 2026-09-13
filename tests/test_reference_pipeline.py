@@ -187,6 +187,44 @@ class PipelineTests(unittest.TestCase):
         self.assertFalse(due, why)
         self.assertIn("refreshed every 7", why)
 
+    # -- a look that found nothing is still a look --------------------------
+
+    def test_a_look_that_found_nothing_is_written_down(self) -> None:
+        # The job stats the file on the NAS every day and finds it unchanged.
+        # Nothing recorded that, so the manifest kept saying "last verified"
+        # three days ago and the screen said "overdue" for ever about a file
+        # being looked at daily.
+        self.source.is_due_looks_upstream = True
+        try:
+            store = self.store(cadence_days={"estreya": 1})
+            store.refresh("estreya")
+            self.clock.advance(days=2)
+            self.source.is_due = lambda entry, now, s: (False, "the file has not changed")
+            outcome = store.refresh("estreya")
+            self.assertEqual("not_due", outcome.action)
+            entry = store.manifest.get("estreya")
+            self.assertEqual(self.clock.now().isoformat(), entry.last_checked)
+            self.assertEqual(0.0, entry.age_days(self.clock.now()),
+                             "how old it is counts from the look, not the last adoption")
+            self.assertFalse(store.overdue(entry, self.clock.now()),
+                             "a source looked at within its clock is never overdue")
+        finally:
+            self.source.is_due_looks_upstream = False
+            del self.source.is_due
+
+    def test_the_calendar_saying_not_yet_is_not_a_look(self) -> None:
+        # If it were, a source would reset its own clock every time anybody
+        # asked, and would never come due again.
+        store = self.store(cadence_days={"estreya": 7})
+        store.refresh("estreya")
+        first = store.manifest.get("estreya").last_verified
+        self.clock.advance(days=3)
+        self.assertEqual("not_due", store.refresh("estreya").action)
+        entry = store.manifest.get("estreya")
+        self.assertIsNone(entry.last_checked)
+        self.assertEqual(first, entry.last_verified)
+        self.assertAlmostEqual(3.0, entry.age_days(self.clock.now()), places=3)
+
     # -- case 1: fetch failure ---------------------------------------------
 
     def test_fetch_failure_keeps_the_existing_copy_and_marks_stale(self) -> None:

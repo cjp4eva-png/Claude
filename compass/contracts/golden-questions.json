@@ -291,6 +291,18 @@
       ],
       "after_adoption": false,
       "note": "Loaded 2026-09-12: 91 listings and 139 objectives, matching the two listing datasets. A Vault route line quotes the end date, so a plan that says 'up to 20 a season' has to be able to say when the season ends. When the new season starts this answer changes, and that is the question saying the refresh worked."
+    },
+    {
+      "id": "burn-razor-heart-of-thorns",
+      "asks": "What does Burn Razor's Certificate of Heroics say about Heart of Thorns?",
+      "answer": "you own Heart of Thorns",
+      "source": "api",
+      "needs": [
+        "mysticcrafting",
+        "api-items"
+      ],
+      "after_adoption": false,
+      "note": "The offer's requirement arrives as the plain 'Guild Wars 2: Heart of Thorns' - the addon database holds the wiki-link form and the loader strips the markup. The account reports PathOfFire and no HeartOfThorns, and the wiki says the first grants the second, so the answer is that he owns it. This question is what would have caught eight Conflux lines still asking a person about an expansion he has had for years."
     }
   ]
 }

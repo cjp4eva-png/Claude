@@ -26,6 +26,8 @@ from ..pipeline import Fetched, ReferenceSource
 
 class LocalFileSource(ReferenceSource):
     kind = "local_file"
+    #: ``is_due`` stats the file on the NAS, which is a look at the upstream.
+    is_due_looks_upstream = True
     #: Filename patterns to look for, in order of preference.  When a pattern
     #: matches several files the most recently modified one wins.
     patterns: tuple[str, ...] = ()
@@ -63,7 +65,14 @@ class LocalFileSource(ReferenceSource):
             version = self.version_of(self.locate(Path(store.settings.reference.local_files_directory)))
         except (OSError, FileNotFoundError):
             return None                      # unreachable: let the ordinary rules try and record why
-        if version and version == entry.upstream_version:
+        if not version or not entry.upstream_version:
+            # Nothing to compare.  The wardrobe's version lives in an HTTP
+            # header and its version_of answers None by design; reading that as
+            # a change fetched 6.8 MB every hour to adopt it as "unchanged".
+            # Unknown is unknown: the source's own clock decides, and the
+            # content hash settles it after whatever fetch that clock asks for.
+            return None
+        if version == entry.upstream_version:
             return False, f"the file has not changed ({version})"
         return True, f"the file changed: {entry.upstream_version} -> {version}"
 

@@ -318,6 +318,25 @@ class EveryPlanTellsTheTruthTests(unittest.TestCase):
                 self.assertNotIn(f"needs {name}", said,
                                  f"{plan_name}/{line.step} is blocked for an expansion he owns")
 
+    def test_no_line_says_check_in_game_about_an_expansion_the_api_answers(self) -> None:
+        # Eight Burn Razor offers on the Conflux plan read "requires Guild Wars
+        # 2: Heart of Thorns - check in game" while the account record said he
+        # owns Path of Fire, which grants it.  The gate matched the wiki-link
+        # spelling; the loader strips that markup, so the plain one is what
+        # arrives.
+        from compass.graph.gates import ACCESS_FLAGS
+
+        account = self.world.graph.account
+        if account is None or not account.area_observed("account"):
+            self.skipTest("the account record has not been read on this machine yet")
+        names = "|".join(re.escape(n.title()) for n in ACCESS_FLAGS)
+        asks = re.compile(rf"requires (?:\[\[)?(?:Guild Wars 2:\s*)?({names})", re.I)
+        for name, _, line in self.lines():
+            said = f"{line.unblock or ''} {line.how or ''}"
+            found = asks.search(said)
+            self.assertIsNone(found, f"{name}/{line.step} still asks a person about "
+                                     f"{found.group(1) if found else ''}: {said[:90]}")
+
     def test_a_rank_line_takes_its_numbers_from_the_snapshot(self) -> None:
         # "reach WvW rank 10,000; you are 107, 9,893 to go" - the 107 is the
         # account's, not a guess, and the difference is arithmetic on it.

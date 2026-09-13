@@ -10,22 +10,27 @@ road he cannot take into one that says so.
 The patterns are deliberately narrow.  They were measured against the twelve
 hundred wordings on this machine on 2026-09-12 and match exactly these:
 
-* ``[[Guild Wars 2: Heart of Thorns]]`` and four other expansions - 523 offers
-  between them;
+* ``Guild Wars 2: Heart of Thorns`` and five other expansions - 277 offers
+  between them.  This is the spelling that arrives: the addon database holds
+  the wiki-link form ``[[Guild Wars 2: Heart of Thorns]]`` and the loader
+  strips the markup, so matching only the link form answered none of them;
 * ``End of Dragons to purchase`` - 18 offers;
 * ``WvW rank 10,000 to purchase`` - 2 offers;
 * ``Personal Fractal Level of 100`` - 1 offer.
 
-Three wordings that look like these and are not are left alone on purpose:
+Wordings that look like these and are not are left alone on purpose:
 
-* ``account does not own [[Guild Wars 2: Heart of Thorns]]`` - 38 offers that
+* ``account does not own Guild Wars 2: Heart of Thorns`` - 19 offers that
   exist *because* he has not bought it.  Reading it as a requirement would be
   exactly backwards;
-* ``[[Guild Wars 2: Heart of Thorns|Heart of Thorns]] and [[World
-  Experience#Provisions Master|Provisions Master]] 6th tier`` - 195 offers
-  asking two things in one sentence;
-* ``level 80 and world rank 14 or higher`` - the same again.
+* ``Heart of Thorns and Provisions Master 6th tier`` (65) and ``Heart of
+  Thorns and completion of Knight of the Thorn`` (10) and ``Janthir Wilds and
+  completion of Forms of the Thorn`` (4) - two things asked in one sentence;
+* ``level 80 and world rank 14 or higher`` - the same again;
+* ``previous acquisition by buying the relic from a Visions of Eternity relic
+  vendor, by progressing ...`` (12) - prose that happens to name an expansion.
 
+Every pattern is anchored at both ends, which is what refuses all of those.
 A guess that reads like an answer is worse than a sentence that says to go and
 look.
 """
@@ -61,10 +66,18 @@ IMPLIES: Mapping[str, tuple[str, ...]] = {
     "PathOfFire": ("HeartOfThorns",),
 }
 
-_EXPANSION_LINK = re.compile(r"^\[\[Guild Wars 2:\s*([^\]|]+?)\s*\]\]$", re.I)
-_EXPANSION_PLAIN = re.compile(
-    r"^(Heart of Thorns|Path of Fire|End of Dragons|Secrets of the Obscure|Janthir Wilds)"
-    r"\s+to purchase$", re.I)
+#: The expansions by name, for a pattern that names them rather than taking
+#: whatever follows a colon: "Guild Wars 2: something new" must not be read as
+#: an expansion nobody has heard of.
+_NAMED = ("Heart of Thorns", "Path of Fire", "End of Dragons", "Secrets of the Obscure",
+          "Janthir Wilds", "Visions of Eternity")
+
+#: All four spellings that occur, and nothing else.  Anchored at both ends: that
+#: is what refuses "account does not own ..." and "... and Provisions Master
+#: 6th tier", which mean different things and must stay "check in game".
+_EXPANSION = re.compile(
+    r"^(?:\[\[)?(?:Guild Wars 2:\s*)?(" + "|".join(re.escape(n) for n in _NAMED) + r")"
+    r"(?:\|[^\]]*)?(?:\]\])?(?:\s+to purchase)?$", re.I)
 _WVW_RANK = re.compile(r"^WvW rank ([\d,]+)\s+to purchase$", re.I)
 _FRACTAL_LEVEL = re.compile(r"^Personal Fractal Level of (\d+)$", re.I)
 
@@ -88,7 +101,7 @@ def read(requirement: str, account: Any) -> Gate | None:
     said = (requirement or "").strip()
     if not said:
         return None
-    found = _EXPANSION_LINK.match(said) or _EXPANSION_PLAIN.match(said)
+    found = _EXPANSION.match(said)
     if found:
         return _expansion(found.group(1), account)
     found = _WVW_RANK.match(said)
