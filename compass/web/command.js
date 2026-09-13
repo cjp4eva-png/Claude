@@ -1,0 +1,410 @@
+/* The Command Center.
+
+   Layout from the owner's board (2026-09-13): Do next on the left; the map's
+   reserved space and the gauges on the right; appointments and today's
+   checklist underneath, full width.
+
+   Every word on the screen comes down in the payload - this file arranges them
+   and never writes one of its own. */
+(function () {
+  "use strict";
+  var $ = function (id) { return document.getElementById(id); };
+  var state = { data: null, showAll: false, open: null, picked: null, pinPicked: null };
+
+  function api(path) {
+    return fetch(path, { cache: "no-store" }).then(function (r) {
+      return r.json().then(function (j) { j.__status = r.status; return j; });
+    });
+  }
+  function post(path, body) {
+    return fetch(path, { method: "POST", headers: { "Content-Type": "application/json" },
+                         body: JSON.stringify(body || {}) }).then(function (r) { return r.json(); });
+  }
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined && text !== null) e.textContent = text;
+    return e;
+  }
+  function clicky(cls, text, onClick, title) {
+    var b = el("button", cls, text);
+    b.type = "button";
+    if (title) b.title = title;
+    b.addEventListener("click", onClick);
+    return b;
+  }
+
+  // The clock mark: a small drawn clock in amber, in front of a line whose
+  // clock is already running.  Drawn rather than written so it reads at a
+  // glance and carries no words of its own.
+  function clockMark() {
+    var svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("class", "clockmark");
+    svg.setAttribute("width", "14"); svg.setAttribute("height", "14");
+    svg.setAttribute("viewBox", "0 0 16 16"); svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor"); svg.setAttribute("stroke-width", "1.6");
+    svg.setAttribute("stroke-linecap", "round"); svg.setAttribute("stroke-linejoin", "round");
+    var circle = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+    circle.setAttribute("cx", "8"); circle.setAttribute("cy", "8"); circle.setAttribute("r", "6.2");
+    var hands = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    hands.setAttribute("d", "M8 4.6V8l2.4 1.6");
+    svg.appendChild(circle); svg.appendChild(hands);
+    svg.setAttribute("aria-label", "a time gate: its clock runs whether you look or not");
+    return svg;
+  }
+
+  // ------------------------------------------------- the search control --
+  // The same shape the recipe form uses: what is picked comes off a list, and
+  // typing over a pick throws it away.
+  function picker(mount, opts) {
+    mount.innerHTML = "";
+    var box = el("input", "field");
+    box.type = "search";
+    box.placeholder = opts.placeholder;
+    box.setAttribute("aria-label", opts.placeholder);
+    var list = el("div", "picklist");
+    list.hidden = true;
+    mount.appendChild(box);
+    mount.appendChild(list);
+    var chosen = null, timer = null;
+    function shut() { list.hidden = true; list.innerHTML = ""; }
+    function look() {
+      var typed = box.value.trim();
+      if (typed.length < 2) { shut(); return; }
+      opts.search(typed).then(function (options) {
+        list.innerHTML = "";
+        if (!options.length) list.appendChild(el("div", "pickrow muted", opts.none || "nothing on the list matches that"));
+        options.slice(0, 12).forEach(function (o) {
+          var row = el("button", "pickrow");
+          row.type = "button";
+          row.appendChild(el("span", "label", o.what));
+          if (o.note) row.appendChild(el("span", "note", o.note));
+          function pick(e) {
+            if (e && e.preventDefault) e.preventDefault();
+            chosen = o; box.value = o.what; shut();
+            if (opts.onPick) opts.onPick(o);
+          }
+          row.addEventListener("mousedown", pick);
+          row.addEventListener("click", pick);
+          list.appendChild(row);
+        });
+        list.hidden = false;
+      });
+    }
+    box.addEventListener("input", function () { chosen = null; clearTimeout(timer); timer = setTimeout(look, 200); });
+    box.addEventListener("keydown", function (e) {
+      if (e.key === "Escape") shut();
+      if (e.key === "Enter") { e.preventDefault(); clearTimeout(timer); look(); }
+    });
+    box.addEventListener("blur", function () { setTimeout(shut, 160); });
+    return { value: function () { return chosen; }, typed: function () { return box.value.trim(); },
+             clear: function () { chosen = null; box.value = ""; shut(); } };
+  }
+
+  function searchFor(typed) {
+    return api("/api/command/search?q=" + encodeURIComponent(typed)).then(function (r) {
+      return r.matches || [];
+    });
+  }
+
+  // ------------------------------------------------------------ Do next --
+  function renderDoNext(d) {
+    var panel = d.do_next;
+    $("cc-do-title").textContent = panel.title;
+    $("cc-do-sub").textContent = panel.subline;
+    var head = $("cc-head");
+    head.innerHTML = "";
+    panel.columns.forEach(function (c) { head.appendChild(el("span", "c-" + c.key, c.label)); });
+    var mount = $("cc-actions");
+    mount.innerHTML = "";
+    var actions = state.showAll ? panel.actions : panel.actions.slice(0, panel.shown);
+    actions.forEach(function (a) { mount.appendChild(actionRow(d, a)); });
+    var foot = $("cc-foot");
+    foot.innerHTML = "";
+    if (panel.actions.length > panel.shown) {
+      foot.appendChild(el("span", null, state.showAll ? "" : panel.rest));
+      foot.appendChild(clicky("linkish", state.showAll ? "show fewer" : panel.view_the_rest, function () {
+        state.showAll = !state.showAll;
+        renderDoNext(d);
+      }, "the rest of what you could do now, in the same order"));
+    }
+  }
+
+  function actionRow(d, a) {
+    var wrap = el("div", "ccaction");
+    var row = el("div", "ccrow");
+    row.appendChild(el("span", "c-n", String(a.number)));
+    var proj = el("span", "c-proj");
+    proj.appendChild(el("span", "prio " + a.priority.toLowerCase(), a.priority));
+    proj.appendChild(el("span", null, a.project));
+    row.appendChild(proj);
+    var what = el("span", "c-what");
+    if (a.clock_mark) what.appendChild(clockMark());
+    what.appendChild(el("span", null, a.what));
+    if (a.start_now) {
+      what.appendChild(el("span", "chip startnow",
+        "START NOW · " + a.start_now + " DAY" + (a.start_now === 1 ? "" : "S")));
+    }
+    if (a.show_the) {
+      what.appendChild(clicky("fold linkish", a.show_the, function () { showBehind(wrap, a); },
+                              "the steps this one trip covers"));
+    }
+    row.appendChild(what);
+    row.appendChild(el("span", "c-time", a.time));
+    var marked = el("span", "c-marked");
+    if (a.can_tick) {
+      marked.appendChild(clicky("wp" + (a.said_done_at ? " done" : ""),
+        a.said_done_at ? "☑ done today, you said" : d.do_next.tick,
+        function () {
+          post("/api/projects/done", { name: a.project, step: a.step, done: !a.said_done_at }).then(reload);
+        }, "the API cannot see this one, so tell it yourself"));
+    } else {
+      marked.appendChild(el("span", "muted", a.marked));
+    }
+    row.appendChild(marked);
+    wrap.appendChild(row);
+
+    var why = el("div", "why");
+    if (a.where) why.appendChild(el("span", null, a.where));
+    (a.waypoints || []).forEach(function (code) {
+      why.appendChild(clicky("wp", code, function (e) { copyCode(code, e.target); },
+                             "copy this waypoint, then paste it into chat"));
+    });
+    if (a.cost) why.appendChild(el("span", null, " · " + a.cost));
+    if (a.why) why.appendChild(el("span", null, " · why now: " + a.why));
+    why.appendChild(clicky("linkish", d.do_next.plan_link, function () { openPlan(a); },
+                           "open " + a.project + "'s plan at this step"));
+    wrap.appendChild(why);
+    return wrap;
+  }
+
+  function showBehind(wrap, a) {
+    var open = wrap.querySelector(".ccbehind");
+    if (open) { open.parentNode.removeChild(open); return; }
+    var box = el("div", "ccbehind");
+    (a.behind || []).forEach(function (b) {
+      var line = el("div", "ccbehindrow");
+      line.appendChild(el("span", "step", b.step));
+      line.appendChild(el("span", "need", b.need.toLocaleString() + " needed, " + b.have.toLocaleString() + " held"));
+      line.appendChild(el("span", "get", b.get));
+      box.appendChild(line);
+    });
+    wrap.appendChild(box);
+  }
+
+  function copyCode(text, button) {
+    var was = button.dataset.was || button.textContent;
+    button.dataset.was = was;
+    function done(ok) {
+      button.textContent = ok ? "copied" : "press Ctrl+C";
+      setTimeout(function () { button.textContent = was; }, ok ? 1200 : 2500);
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () { done(true); }, function () { done(false); });
+    } else { done(false); }
+  }
+
+  function openPlan(a) {
+    // The Projects screen, at that project, with the way back the plan already
+    // knows how to draw.
+    try {
+      sessionStorage.setItem("compass.fromCommand", JSON.stringify({ project: a.project, step: a.step }));
+    } catch (e) { /* a private window keeps nothing */ }
+    if (window.compassProjects) {
+      history.pushState({ projects: true }, "", "/projects");
+      window.compassProjects.open(a.project);
+      show(false);
+    } else {
+      window.location.href = "/projects";
+    }
+  }
+
+  // ------------------------------------------------- map, and the gauges --
+  function renderMap(d) {
+    $("cc-map-title").textContent = d.map.title;
+    $("cc-map-sub").textContent = d.map.subline;
+    $("cc-map-box").textContent = d.map.box;
+    $("cc-map-pin").textContent = d.map.pin;
+    var button = $("cc-map-open");
+    button.textContent = d.map.button;
+    button.onclick = function () {
+      var said = $("cc-map-pin");
+      said.textContent = d.map.pin + " " + d.map.later;
+    };
+  }
+
+  function renderGauges(d) {
+    $("cc-gauges-title").textContent = d.gauges.title;
+    $("cc-gauges-sub").textContent = d.gauges.subline;
+    var mount = $("cc-gauges");
+    mount.innerHTML = "";
+    (d.gauges.bars || []).forEach(function (g) {
+      var box = el("div", "gauge");
+      var label = el("div", "lbl");
+      label.appendChild(el("span", null, g.what));
+      label.appendChild(el("span", "of", g.have.toLocaleString() + " of " + g.need.toLocaleString()));
+      box.appendChild(label);
+      var bar = el("div", "bar");
+      var fill = el("div", null);
+      fill.style.width = Math.round(g.fraction * 100) + "%";
+      bar.appendChild(fill);
+      box.appendChild(bar);
+      box.appendChild(el("div", "sub", g.sub));
+      mount.appendChild(box);
+    });
+  }
+
+  // ------------------------------------ appointments and the checklist ---
+  function renderAppointments(d) {
+    var a = d.appointments;
+    $("cc-appt-title").textContent = a.title;
+    $("cc-appt-sub").textContent = a.subline;
+    var mount = $("cc-appts");
+    mount.innerHTML = "";
+    if (!a.needed.length) mount.appendChild(el("div", "empty", a.none_needed));
+    a.needed.forEach(function (row) {
+      var line = el("div", "check");
+      line.appendChild(el("span", "name", row.what));
+      line.appendChild(el("span", "state", row.when));
+      line.appendChild(el("span", "detail", row.why));
+      mount.appendChild(line);
+    });
+    if (!a.pinned.length) mount.appendChild(el("div", "empty", a.none_pinned));
+    a.pinned.forEach(function (row) {
+      var line = el("div", "check");
+      line.appendChild(el("span", "name", row.what));
+      line.appendChild(el("span", "state", row.when));
+      var detail = el("span", "detail", row.kind + " · pinned by you");
+      detail.appendChild(clicky("linkish", "unpin", function () {
+        post("/api/command/unpin", { id: row.id }).then(reload);
+      }, "take it off the Command Center"));
+      line.appendChild(detail);
+      mount.appendChild(line);
+    });
+    var pick = picker($("cc-pin"), { placeholder: a.pin_box, search: searchFor,
+      onPick: function (o) {
+        post("/api/command/pin", { what: o.what, kind: o.kind, key: o.key }).then(function () {
+          pick.clear();
+          reload();
+        });
+      } });
+    state.pinPicked = pick;
+  }
+
+  function renderChecklist(d) {
+    var c = d.checklist;
+    $("cc-check-title").textContent = c.title;
+    $("cc-check-sub").textContent = c.subline;
+    $("cc-game-lists").textContent = c.game_lists;
+    $("cc-your-list").textContent = c.your_list;
+    var game = $("cc-game-rows");
+    game.innerHTML = "";
+    (c.rows || []).forEach(function (row) {
+      var line = el("div", "check");
+      line.appendChild(el("span", "name", row.name));
+      line.appendChild(el("span", "state " + (row.ok ? "ok" : "notyet"), row.state));
+      line.appendChild(el("span", "detail", row.detail));
+      game.appendChild(line);
+    });
+    var yours = $("cc-your-rows");
+    yours.innerHTML = "";
+    (c.yours || []).forEach(function (row) {
+      var line = el("div", "check");
+      line.appendChild(el("span", "name", row.name));
+      var state_ = el("span", "state");
+      if (row.by_api) {
+        state_.appendChild(el("span", row.ticked ? "ok" : "notyet", row.ticked ? "done" : "not yet"));
+      } else {
+        state_.appendChild(clicky("wp" + (row.ticked ? " done" : ""), row.state, function () {
+          post("/api/command/tick", { id: row.id, done: !row.ticked }).then(reload);
+        }, "the API cannot see this one, so tell it yourself"));
+      }
+      line.appendChild(state_);
+      var detail = el("span", "detail", row.detail);
+      detail.appendChild(clicky("linkish", "remove", function () {
+        post("/api/command/remove", { id: row.id }).then(reload);
+      }, "take it off your list"));
+      line.appendChild(detail);
+      yours.appendChild(line);
+    });
+    $("cc-own-note").textContent = c.note;
+    var cadence = $("cc-add-cadence");
+    if (!cadence.options.length) {
+      ["daily", "weekly", "once"].forEach(function (word) {
+        var option = document.createElement("option");
+        option.value = word; option.textContent = word;
+        cadence.appendChild(option);
+      });
+    }
+    var pick = picker($("cc-add"), { placeholder: c.add_box, search: searchFor,
+      none: "nothing on the list matches that - your own words are fine" });
+    state.picked = pick;
+    $("cc-add-go").onclick = function () {
+      var chosen = pick.value();
+      var typed = pick.typed();
+      if (!chosen && !typed) return;
+      post("/api/command/activity", chosen
+        ? { what: chosen.what, kind: chosen.kind, key: chosen.key,
+            cadence: cadence.value, at: $("cc-add-at").value }
+        : { what: typed, cadence: cadence.value, at: $("cc-add-at").value })
+        .then(function () { pick.clear(); $("cc-add-at").value = ""; reload(); });
+    };
+  }
+
+  // ---------------------------------------------------------- the screen --
+  function show(on) {
+    $("command").hidden = !on;
+    $("nav-command").classList.toggle("on", on);
+    if (on) {
+      ["item", "projects"].forEach(function (id) { var s = $(id); if (s) s.hidden = true; });
+      var welcome = $("welcome");
+      if (welcome) welcome.hidden = true;
+      $("nav-item").classList.remove("on");
+      $("nav-projects").classList.remove("on");
+      document.title = "Command Center - GW2 Compass";
+    }
+  }
+
+  function working(on) {
+    $("cc-working").hidden = !on;
+  }
+
+  function reload() {
+    working(true);
+    return api("/api/command").then(function (d) {
+      working(false);
+      if (d.error) {
+        working(true);
+        $("cc-working").textContent = d.error === "loading"
+          ? "Still reading your data." : "Could not work out what to do next: " + d.error;
+        return;
+      }
+      state.data = d;
+      renderDoNext(d);
+      renderMap(d);
+      renderGauges(d);
+      renderAppointments(d);
+      renderChecklist(d);
+    }).catch(function () {
+      working(true);
+      $("cc-working").textContent = "The local server did not answer.  Is Compass still running?";
+    });
+  }
+
+  function open() {
+    $("loading").hidden = true;
+    show(true);
+    if (!state.data) reload();
+  }
+
+  $("nav-command").addEventListener("click", function () {
+    history.pushState({ command: true }, "", "/command");
+    open();
+  });
+  window.addEventListener("popstate", function () {
+    var path = location.pathname;
+    if (path === "/" || path.indexOf("/command") === 0) open(); else show(false);
+  });
+
+  window.compassCommand = { open: open, reload: reload, show: show };
+})();

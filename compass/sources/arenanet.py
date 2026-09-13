@@ -90,6 +90,11 @@ ENDPOINTS: tuple[EndpointSpec, ...] = (
     EndpointSpec("api-dailycrafting", "dailycrafting", "index", 3, "items limited to one craft per day", 1),
     EndpointSpec("api-mapchests", "mapchests", "index", 5, "daily map chests", 1),
     EndpointSpec("api-worldbosses", "worldbosses", "index", 5, "world bosses", 1),
+    # The two the checklist searches over.  Both are small fixed lists, and the
+    # account's own answers are ids from them: dungeon **paths** and raid
+    # **encounters**, which is why the names have to be on disk to search.
+    EndpointSpec("api-dungeons", "dungeons", "all", 8, "dungeons and their paths", 1),
+    EndpointSpec("api-raids", "raids", "all", 6, "raid wings and their encounters", 1),
     EndpointSpec("api-wizardsvault-listings", "wizardsvault/listings", "all", 10, "what the Wizard's Vault sells", 1),
     EndpointSpec("api-wizardsvault-objectives", "wizardsvault/objectives", "all", 10, "Wizard's Vault objectives", 1),
     EndpointSpec("api-wizardsvault", "wizardsvault", "one", 1,

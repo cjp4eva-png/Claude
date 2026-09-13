@@ -11,8 +11,8 @@
 <nav class="top">
   <div class="brand">GW2 Compass</div>
   <div class="nav">
-    <button type="button" disabled>Command Center</button>
-    <button type="button" id="nav-item" class="on">Item</button>
+    <button type="button" id="nav-command" class="on">Command Center</button>
+    <button type="button" id="nav-item">Item</button>
     <button type="button" disabled>Market</button>
     <button type="button" id="nav-projects">Projects</button>
     <button type="button" disabled>Settings</button>
@@ -31,6 +31,56 @@
        stays until he answers. -->
   <div id="forge-ask" class="ask" hidden></div>
   <div id="loading"><div class="big">Loading your data</div><div id="stage">starting</div></div>
+
+  <!-- The Command Center: what to do next, on the left; the map's reserved
+       space and the gauges on the right; today's appointments and checklist
+       underneath.  Every word comes down in the payload. -->
+  <section id="command" hidden>
+    <div id="cc-working" class="placeholder" hidden>Working out what to do next.  This reads every
+      project's plan, so the first look takes a few seconds.</div>
+    <div class="cols">
+      <div class="panel">
+        <h2 id="cc-do-title">Do next</h2>
+        <div class="subline" id="cc-do-sub"></div>
+        <div class="ccrow head" id="cc-head"></div>
+        <div id="cc-actions"></div>
+        <div class="foot" id="cc-foot"></div>
+      </div>
+      <div class="rightcol">
+        <div class="panel map">
+          <h2 id="cc-map-title"></h2>
+          <div class="subline" id="cc-map-sub"></div>
+          <div class="mapbox" id="cc-map-box"></div>
+          <div class="maplines"><span id="cc-map-pin"></span></div>
+          <button type="button" class="btnish" id="cc-map-open"></button>
+        </div>
+        <div class="panel gauges">
+          <h2 id="cc-gauges-title"></h2>
+          <div class="subline" id="cc-gauges-sub"></div>
+          <div id="cc-gauges"></div>
+        </div>
+      </div>
+    </div>
+    <div class="panel">
+      <h2 id="cc-appt-title"></h2>
+      <div class="subline" id="cc-appt-sub"></div>
+      <div id="cc-appts"></div>
+      <div class="pinrow"><span class="pickwrap wide" id="cc-pin"></span></div>
+    </div>
+    <div class="panel">
+      <h2 id="cc-check-title"></h2>
+      <div class="subline" id="cc-check-sub"></div>
+      <h3 id="cc-game-lists"></h3>
+      <div id="cc-game-rows"></div>
+      <h3 id="cc-your-list"></h3>
+      <div id="cc-your-rows"></div>
+      <div class="empty" id="cc-own-note"></div>
+      <div class="pinrow"><span class="pickwrap wide" id="cc-add"></span>
+        <select id="cc-add-cadence" class="cadence" aria-label="how often"></select>
+        <input id="cc-add-at" class="attime" type="text" placeholder="a time if it has one" aria-label="a time if it has one">
+        <button type="button" class="btnish" id="cc-add-go">add</button></div>
+    </div>
+  </section>
 
   <section id="item" hidden>
     <div class="fromplan" id="fromplan" hidden>
@@ -235,5 +285,6 @@
 
 <script src="/static/app.js"></script>
 <script src="/static/projects.js"></script>
+<script src="/static/command.js"></script>
 </body>
 </html>

@@ -46,8 +46,11 @@ from gw2api.provenance import new_request_id
 from gw2api.settings import Settings
 
 from .account import FAST_AREAS, AccountState, fetch_account_rows, fetch_characters
+from .command import API_KINDS, CADENCES, Mine, OWN_WORDS
 from .recipes import (DISCIPLINES, MYSTIC_FORGE, Disagreements, Input as RecipeInput, RecipeBook,
                       SEEN_AND_CONFIRMED, YOU_TOLD_ME)
+from .screens import command as command_screen
+from .sources.estreya import load_events
 from .archive import SnapshotWriter
 from .graph.book import competitive_sell, cumulative, price_for_net, sell_now
 from .graph.currencies import COIN_ID, GEM_ID
@@ -531,6 +534,91 @@ class AppState:
             self.error = None
         self.log.info("window data loaded seconds=%.1f", self.load_seconds)
 
+    # -- the Command Center -------------------------------------------------
+
+    def events(self) -> dict[str, dict[str, Any]]:
+        """The Estreya schedule, read once and kept with the resident data."""
+        with self.lock:
+            found = getattr(self, "_events", None)
+        if found is None:
+            found = load_events(self.settings.reference.directory)
+            with self.lock:
+                self._events = found
+        return found
+
+    def mine(self) -> Mine:
+        """His pins and his list.  Read fresh: it is small, and only he writes it."""
+        return Mine.load(self.settings.storage.state_directory)
+
+    def command_center(self) -> dict[str, Any]:
+        """The whole screen, from the plans the Projects screen shows and the
+        account the recorder read."""
+        graph, _ = self.snapshot()
+        built = self.plans()
+        return command_screen.build(built["store"], built["plans"], account=graph.account,
+                                    mine=self.mine(), names=graph.reference.items,
+                                    events=self.events())
+
+    def command_search(self, text: str) -> dict[str, Any]:
+        """What he can pin or add, from what the data already knows.
+
+        Never a free-typed thing pretending to be one the API can see: an
+        activity the API ticks has to be one of its own ids, and everything else
+        is plainly his own words.
+        """
+        wanted = str(text or "").strip().lower()
+        if len(wanted) < 2:
+            return {"matches": []}
+        found: list[dict[str, Any]] = []
+        for name, event in self.events().items():
+            if wanted in name.lower():
+                found.append({"what": name, "kind": "event", "key": name,
+                              "note": str(event.get("category") or "")})
+        graph, _ = self.snapshot()
+        for kind, folder, filename in (("world boss", "api-worldbosses", "worldbosses.jsonl"),
+                                       ("map chest", "api-mapchests", "mapchests.jsonl"),
+                                       ("dungeon", "api-dungeons", "dungeons.jsonl"),
+                                       ("raid", "api-raids", "raids.jsonl")):
+            for row in _rows_of(Path(self.settings.reference.directory) / folder / filename):
+                key = str(row.get("id") or "")
+                said = key.replace("_", " ")
+                if key and wanted in said.lower():
+                    found.append({"what": said.title(), "kind": kind, "key": key, "note": kind})
+        for name in _daily_fractals(Path(self.settings.reference.directory)):
+            if wanted in name.lower():
+                found.append({"what": name, "kind": "fractal", "key": name, "note": "today's fractals"})
+        found.sort(key=lambda m: (not m["what"].lower().startswith(wanted), len(m["what"]), m["what"]))
+        return {"matches": found[:25]}
+
+    def command_post(self, path: str, body: Mapping[str, Any]) -> dict[str, Any]:
+        """Pin, unpin, add, remove, tick - his own file, and nothing else."""
+        mine = self.mine()
+        what = path[len("/api/command/"):]
+        if what == "pin":
+            pin = mine.pin(str(body.get("what") or ""), kind=str(body.get("kind") or "event"),
+                           key=str(body.get("key") or ""))
+            return {"ok": True, "pin": pin.to_dict()}
+        if what == "unpin":
+            return {"ok": mine.unpin(str(body.get("id") or ""))}
+        if what == "activity":
+            kind = str(body.get("kind") or OWN_WORDS)
+            if kind not in API_KINDS and kind != OWN_WORDS:
+                raise ValueError(f"what kind of activity is that? one of: {', '.join(API_KINDS)}, or your own words")
+            cadence = str(body.get("cadence") or "daily")
+            if cadence not in CADENCES:
+                raise ValueError(f"how often must be one of: {', '.join(CADENCES)}")
+            made = mine.add(str(body.get("what") or ""), kind=kind, cadence=cadence,
+                            at=str(body.get("at") or ""), key=str(body.get("key") or ""))
+            return {"ok": True, "activity": made.to_dict()}
+        if what == "remove":
+            return {"ok": mine.remove(str(body.get("id") or ""))}
+        if what == "tick":
+            found = mine.tick(str(body.get("id") or ""), done=bool(body.get("done", True)))
+            if found is None:
+                raise ValueError("that activity is not on your list")
+            return {"ok": True, "activity": found.to_dict()}
+        raise ValueError(f"not found: {path}")
+
     # -- a forge Compass saw on the account ---------------------------------
 
     def forge_question(self) -> dict[str, Any] | None:
@@ -557,28 +645,37 @@ class AppState:
             raise ValueError("that question is not waiting for an answer any more")
         if question.answered:
             return {"ok": True, "already": question.answered, "question": None}
-        queue.answer(question.id, said_yes)
         recipe = None
         if said_yes:
+            # Yes is not the recipe: the form he confirmed is.  What comes back
+            # is checked against the item data exactly as a typed-in one is, and
+            # only then written down - with the time Compass saw the forge.
+            said = body.get("recipe")
+            if not isinstance(said, Mapping):
+                raise ValueError("say which recipe you confirmed: yes opens the form, the form saves it")
+            output, inputs, where = self._recipe_from(said)
             book = RecipeBook.load(self.settings.storage.state_directory)
-            made = book.add(output_item_id=question.item_id, output=question.item,
-                            inputs=[RecipeInput(l.item_id, l.name, l.quantity) for l in question.left],
-                            where=MYSTIC_FORGE, source=SEEN_AND_CONFIRMED, seen_at=question.seen_at)
+            made = book.add(output_item_id=output.id, output=output.name,
+                            output_count=max(1, int(said.get("output_count") or 1)),
+                            inputs=inputs, where=where, source=SEEN_AND_CONFIRMED,
+                            seen_at=question.seen_at)
             recipe = made.to_dict()
             self.recipes_changed(book)
+        queue.answer(question.id, said_yes)
         self.log.info("forge question answered %s", fields(item=question.item, said="yes" if said_yes else "no"))
         return {"ok": True, "said": "yes" if said_yes else "no", "recipe": recipe,
                 "question": self.forge_question()}
 
     # -- recipes he told Compass himself ------------------------------------
 
-    def record_recipe(self, body: Mapping[str, Any]) -> dict[str, Any]:
-        """Save a recipe the data does not have, and use it at once.
+    def _recipe_from(self, body: Mapping[str, Any]) -> tuple[Any, list[RecipeInput], str]:
+        """What the form sent, checked against the item data.
 
-        Everything is checked again here, against the item data: the page picks
-        from a list, and this is the place that makes sure what arrived really is
-        on that list.  An item that is not, or a place that is not the forge, a
-        discipline or a vendor the database knows, is refused with the reason.
+        The page picks from a list; this is the place that makes sure what
+        arrived really is on that list.  An item that is not, or a place that is
+        not the forge, a discipline or a vendor the database knows, is refused
+        with the reason.  Both forms come through here - the one he types in on
+        the Item screen, and the one the band fills in from a forge it saw.
         """
         graph, _ = self.snapshot()
         items = graph.reference.items
@@ -609,7 +706,21 @@ class AppState:
         for row in rows:
             item = an_item(row.get("item_id"), "one of the inputs")
             inputs.append(RecipeInput(item.id, item.name, a_quantity(row.get("quantity"), f"how many {item.name}")))
-        where = self.check_where(str(body.get("where") or ""))
+        return output, inputs, self.check_where(str(body.get("where") or ""))
+
+    def record_recipe(self, body: Mapping[str, Any]) -> dict[str, Any]:
+        """Save a recipe the data does not have, and use it at once."""
+        output, inputs, where = self._recipe_from(body)
+
+        def a_quantity(raw: Any, what: str) -> int:
+            try:
+                value = int(raw)
+            except (TypeError, ValueError):
+                value = 0
+            if value < 1:
+                raise ValueError(f"{what} needs a number of at least one")
+            return value
+
         book = RecipeBook.load(self.settings.storage.state_directory)
         recipe = book.add(output_item_id=output.id, output=output.name,
                           output_count=a_quantity(body.get("output_count") or 1, "how many it makes"),
@@ -812,6 +923,39 @@ def search(graph: Graph, text: str, limit: int = 30) -> list[dict[str, Any]]:
                     "held": graph.account.owned(it.id) if graph.account is not None else None,
                     "exact": it.name.lower() == wanted})
     return out
+
+
+def _rows_of(path: Path) -> list[dict[str, Any]]:
+    """One of the small ArenaNet lists, or nothing when it is not pulled yet."""
+    if not path.is_file():
+        return []
+    try:
+        from .sources.arenanet import read_rows
+
+        return [r for r in read_rows(path) if isinstance(r, dict)]
+    except Exception:  # noqa: BLE001 - a list that will not read is an empty list
+        return []
+
+
+def _daily_fractals(reference: Path) -> list[str]:
+    """Today's fractals, from the feed the gw2.app puller already keeps."""
+    path = reference / "gw2app" / "feeds" / "daily-fractals.json"
+    if not path.is_file():
+        return []
+    try:
+        held = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    data = held.get("data") if isinstance(held, dict) else held
+    # The feed carries the day's achievements, keyed by id: the names are what a
+    # person recognises ("Daily Recommended Fractal-Scale 37").
+    rows = (data or {}).get("achievements") if isinstance(data, dict) else data
+    names: list[str] = []
+    for row in (rows.values() if isinstance(rows, dict) else (rows or [])):
+        name = row.get("name") if isinstance(row, dict) else None
+        if name:
+            names.append(str(name))
+    return sorted(dict.fromkeys(names))
 
 
 def _book_rows(book: Book | None) -> dict[str, Any]:
@@ -1371,7 +1515,8 @@ class CompassHandler(BaseHTTPRequestHandler):
             elif path == "/api/health":
                 from .health import picture
                 self._json(picture(state.settings))
-            elif path == "/" or path.startswith("/item") or path.startswith("/projects"):
+            elif (path == "/" or path.startswith("/item") or path.startswith("/projects")
+                  or path.startswith("/command")):
                 self._file(WEB_DIR / "index.html")
             elif path == "/api/projects":
                 built = state.plans()
@@ -1406,6 +1551,10 @@ class CompassHandler(BaseHTTPRequestHandler):
                 if state.loaded:
                     payload["freshness"] = freshness(state.graph, now)     # type: ignore[arg-type]
                 self._json(payload)
+            elif path == "/api/command":
+                self._json(state.command_center())
+            elif path == "/api/command/search":
+                self._json(state.command_search((query.get("q") or [""])[0]))
             elif path == "/api/recipes/compare":
                 # Both recipes for one thing, his and theirs, for the compare the
                 # plan line opens in place.  Read from what is already on disk:
@@ -1564,6 +1713,14 @@ class CompassHandler(BaseHTTPRequestHandler):
                 self._json(self._projects_post(parsed.path, body))
             except (KeyError, ValueError, TypeError) as exc:
                 self._json({"error": str(exc)}, 400)
+            return
+        if parsed.path.startswith("/api/command/"):
+            try:
+                self._json(self.state.command_post(parsed.path, body))
+            except (KeyError, ValueError, TypeError) as exc:
+                self._json({"error": str(exc)}, 400)
+            except NotReady as exc:
+                self._json({"error": f"the data is still loading ({exc})"}, 503)
             return
         if parsed.path == "/api/forge-seen":
             try:

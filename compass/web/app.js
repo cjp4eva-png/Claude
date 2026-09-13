@@ -451,6 +451,18 @@
       .then(function (j) { if (j.error) { $("record-err").textContent = j.error; return; } dialog.close(); loadItem(); });
   });
 
+  // The Item tab in the app bar: the search, and whatever item is open.
+  $("nav-item").addEventListener("click", function () {
+    if (window.compassCommand) window.compassCommand.show(false);
+    var projects = $("projects");
+    if (projects) projects.hidden = true;
+    $("nav-projects").classList.remove("on");
+    $("nav-item").classList.add("on");
+    if (state.id) { $("item").hidden = false; $("welcome").hidden = true; }
+    else { $("item").hidden = true; $("welcome").hidden = false; searchBox.focus(); }
+    document.title = "GW2 Compass";
+  });
+
   // ------------------------------------------------------------ get more --
   // The cost engine walks every road the game offers, so the server works it out
   // on its own thread; this asks again until it lands.
@@ -652,7 +664,7 @@
     qty.setAttribute("aria-label", "how many");
     row.appendChild(qty);
     $("rf-inputs").appendChild(row);
-    recipeForm.inputs.push({ pick: picker(mount, { placeholder: "pick an item as you type", search: itemOptions }),
+    recipeForm.inputs.push({ pick: picker(mount, { placeholder: "search", search: itemOptions }),
                              qty: qty });
   }
 
@@ -661,7 +673,7 @@
     $("rf-inputs").innerHTML = "";
     $("rf-err").textContent = "";
     $("rf-out-qty").value = "1";
-    recipeForm.out = picker($("rf-out"), { placeholder: "pick an item as you type", search: itemOptions });
+    recipeForm.out = picker($("rf-out"), { placeholder: "search", search: itemOptions });
     // This tab is already about one item, so that is what the recipe makes
     // until he says otherwise - picked, not typed.
     if (state.data && state.data.item) recipeForm.out.set({ id: state.data.item.id, name: state.data.item.name },
@@ -796,30 +808,127 @@
     var text = node("div", "text", q.words);
     text.appendChild(node("div", "sub", q.sub));
     band.appendChild(text);
-    function answer(yes) {
-      return function () {
-        fetch("/api/forge-seen", { method: "POST", headers: { "Content-Type": "application/json" },
-                                   body: JSON.stringify({ id: q.id, yes: yes }) })
-          .then(function (r) { return r.json(); })
-          .then(function (j) {
-            if (j.error) { text.appendChild(node("div", "sub", j.error)); return; }
-            showForgeQuestion(j.question);
-            // A yes is a new recipe: every plan and every route answer changes.
-            if (yes) {
-              if (state.id) loadItem();
-              if (window.compassProjects) window.compassProjects.reload();
-            }
-          });
-      };
+    function say(yes, recipe) {
+      fetch("/api/forge-seen", { method: "POST", headers: { "Content-Type": "application/json" },
+                                 body: JSON.stringify({ id: q.id, yes: yes, recipe: recipe || null }) })
+        .then(function (r) { return r.json(); })
+        .then(function (j) {
+          if (j.error) { text.appendChild(node("div", "sub", j.error)); return; }
+          showForgeQuestion(j.question);
+          // A yes is a new recipe: every plan and every route answer changes.
+          if (yes) {
+            if (state.id) loadItem();
+            if (window.compassProjects) window.compassProjects.reload();
+            if (window.compassCommand) window.compassCommand.reload();
+          }
+        });
     }
     var yes = node("button", "btn", q.yes);
     yes.type = "button";
-    yes.addEventListener("click", answer(true));
+    // Yes does not record anything: it opens the recipe with what was seen
+    // filled in, for him to confirm or correct.  Nothing is written until he
+    // saves it, and Cancel leaves the question where it was.
+    yes.addEventListener("click", function () { openSeenForm(band, q, say); });
     var no = node("button", "btn quiet", q.no);
     no.type = "button";
-    no.addEventListener("click", answer(false));
+    no.addEventListener("click", function () { say(false); });
     band.appendChild(yes);
     band.appendChild(no);
+  }
+
+  // The recipe form, under the band, filled in with the forge Compass saw.
+  function openSeenForm(band, q, say) {
+    var already = band.nextSibling;
+    if (already && already.classList && already.classList.contains("recipeform")) {
+      already.parentNode.removeChild(already);
+    }
+    var form = node("div", "recipeform seen");
+    form.appendChild(node("h3", null, "Record a recipe the data does not have"));
+
+    function row(label) {
+      var line = node("div", "frow");
+      line.appendChild(node("label", null, label || ""));
+      return line;
+    }
+    var made = row("Makes");
+    var madeMount = node("span", "pickwrap");
+    made.appendChild(madeMount);
+    var madeQty = node("input", "qty");
+    madeQty.type = "number"; madeQty.min = "1"; madeQty.step = "1"; madeQty.value = "1";
+    madeQty.setAttribute("aria-label", "how many it makes");
+    made.appendChild(madeQty);
+    form.appendChild(made);
+    var output = picker(madeMount, { placeholder: "search", search: itemOptions });
+    output.set({ id: q.item_id, name: q.item }, q.item);
+
+    var inputs = [];
+    var rows = node("div", null);
+    form.appendChild(rows);
+    function addInput(prefill) {
+      var line = row(inputs.length ? "" : "From");
+      var mount = node("span", "pickwrap");
+      line.appendChild(mount);
+      var qty = node("input", "qty");
+      qty.type = "number"; qty.min = "1"; qty.step = "1";
+      qty.value = String((prefill && prefill.quantity) || 1);
+      qty.setAttribute("aria-label", "how many");
+      line.appendChild(qty);
+      var pick = picker(mount, { placeholder: "search", search: itemOptions });
+      if (prefill) pick.set({ id: prefill.item_id, name: prefill.name }, prefill.name);
+      var entry = { pick: pick, qty: qty, line: line };
+      line.appendChild(clickable("linkish", "remove", function () {
+        inputs = inputs.filter(function (other) { return other !== entry; });
+        if (line.parentNode) line.parentNode.removeChild(line);
+      }, "take this one out of the recipe"));
+      inputs.push(entry);
+      rows.appendChild(line);
+    }
+    (q.left || []).forEach(addInput);
+    if (!inputs.length) addInput(null);
+
+    var more = row("");
+    more.appendChild(clickable("addrow", "+ another input", function () { addInput(null); }));
+    form.appendChild(more);
+
+    var whereRow = row("Where");
+    var whereMount = node("span", "pickwrap wide");
+    whereRow.appendChild(whereMount);
+    form.appendChild(whereRow);
+    var where = picker(whereMount, { placeholder: "Mystic Forge, a crafting discipline, or a vendor's name",
+                                     search: whereOptions, wide: true });
+    where.set("Mystic Forge", "Mystic Forge");
+
+    var err = node("div", "err");
+    form.appendChild(err);
+    var buttons = node("div", "btns");
+    buttons.appendChild(clickable("btn", "Save: you told me", function () {
+      var out = output.value();
+      var place = where.value();
+      var said = [];
+      inputs.forEach(function (entry) {
+        var picked = entry.pick.value();
+        if (picked) said.push({ item_id: picked.id, quantity: Math.max(1, parseInt(entry.qty.value || "1", 10)) });
+      });
+      if (!out) { err.textContent = "pick what it makes from the list"; return; }
+      if (!said.length) { err.textContent = "pick at least one input from the list"; return; }
+      if (!place) { err.textContent = "pick where it is made from the list"; return; }
+      if (form.parentNode) form.parentNode.removeChild(form);
+      say(true, { output_item_id: out.id, output_count: Math.max(1, parseInt(madeQty.value || "1", 10)),
+                  inputs: said, where: place });
+    }));
+    buttons.appendChild(clickable("btn quiet", "Cancel", function () {
+      if (form.parentNode) form.parentNode.removeChild(form);
+    }, "leave the question where it is"));
+    form.appendChild(buttons);
+    band.parentNode.insertBefore(form, band.nextSibling);
+  }
+
+  function clickable(cls, text, onClick, title) {
+    var b = node("button", cls, text);
+    b.type = "button";
+    if (title) b.title = title;
+    b.addEventListener("click", onClick);
+    return b;
   }
 
   // --------------------------------------------- start, and keep updating --
@@ -832,6 +941,9 @@
       if (!s.loaded) { showLoading(s.error || s.stage); setTimeout(boot, 1000); return; }
       if (m) { state.id = parseInt(m[1], 10); history.replaceState({ id: state.id }, "", location.pathname); loadItem(); }
       else if (location.pathname.indexOf("/projects") === 0) { $("loading").hidden = true; }
+      // The app opens on the Command Center: it is the screen that answers the
+      // question he has when he sits down.
+      else if (window.compassCommand) { window.compassCommand.open(); }
       else { $("loading").hidden = true; $("welcome").hidden = false; searchBox.focus(); }
     }).catch(function () { showLoading("waiting for the local server"); setTimeout(boot, 1000); });
   }

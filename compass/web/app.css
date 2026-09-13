@@ -333,3 +333,54 @@ dialog .err{color:var(--down);font-size:12px}
 .ask .lead{color:var(--t2-label);font-weight:600;white-space:nowrap}
 .ask .text{flex:1}
 .ask .sub{color:var(--muted);font-size:12px;margin-top:2px}
+
+/* The Command Center (board of 2026-09-13): two columns, Do next on the left,
+   the map's reserved space and the gauges on the right, appointments and the
+   checklist full width underneath. */
+.cols{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:14px;align-items:start}
+.rightcol{display:flex;flex-direction:column;gap:14px}
+.ccrow{display:flex;align-items:baseline;gap:10px;padding:8px;border-top:1px solid var(--line);
+       font-size:13px;line-height:1.7}
+.ccrow.head{border-top:0;color:var(--muted)}
+.ccrow .c-n{flex:0 0 22px;color:var(--muted);font-variant-numeric:tabular-nums}
+.ccrow .c-proj{flex:0 0 150px}
+.ccrow .c-what{flex:1 1 320px;min-width:0}
+.ccrow .c-time{flex:0 0 110px}
+.ccrow .c-marked{flex:0 0 158px;color:var(--muted)}
+.why{display:block;color:var(--muted);font-size:12px;padding:0 8px 6px 40px;margin-top:-4px}
+.prio{display:inline-flex;align-items:center;vertical-align:middle;line-height:1;padding:4px 7px;
+      border-radius:4px;font-size:10px;letter-spacing:.04em;border:1px solid;margin-right:6px}
+.prio.high{background:var(--t5);border-color:var(--t5-line);color:var(--t5-label)}
+.prio.medium{background:var(--t3);border-color:var(--t3-line);color:var(--t3-label)}
+.prio.low{background:var(--t1);border-color:var(--t1-line);color:var(--t1-label)}
+.clockmark{display:inline-block;vertical-align:-2px;margin-right:6px;color:var(--warn)}
+.fold{background:none;border:0;cursor:pointer;font:inherit}
+.foot{color:var(--muted);font-size:12px;padding:10px 8px 0}
+.ccbehind{padding:2px 8px 10px 40px;font-size:12px;color:var(--muted)}
+.ccbehindrow{display:flex;gap:12px;padding:2px 0}
+.ccbehindrow .step{flex:0 0 280px;color:var(--text)}
+.ccbehindrow .need{flex:0 0 220px}
+.ccbehindrow .get{flex:1;text-align:right;font-variant-numeric:tabular-nums}
+.mapbox{min-height:190px;background:var(--surface-2);border:1px dashed var(--t3-line);border-radius:6px;
+        display:flex;align-items:center;justify-content:center;text-align:center;color:var(--muted);
+        font-size:13px;padding:16px;margin-bottom:8px}
+.maplines{font-size:12px;color:var(--muted);display:flex;flex-direction:column;gap:2px;margin-bottom:8px}
+.gauge{display:flex;flex-direction:column;gap:3px;font-size:13px;margin-bottom:10px}
+.gauge .lbl{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.gauge .lbl .of{color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.gauge .bar{height:6px;background:var(--line);border-radius:3px;overflow:hidden}
+.gauge .bar>div{height:100%;background:var(--accent)}
+.gauge .sub{color:var(--muted);font-size:12px}
+.check{display:flex;align-items:baseline;gap:12px;padding:7px 8px;border-top:1px solid var(--line);
+       font-size:13px;line-height:1.7}
+.check .name{flex:0 0 220px;font-weight:600}
+.check .state{flex:0 0 150px}
+.check .detail{flex:1;min-width:0;color:var(--muted)}
+.ok{color:var(--up)} .notyet{color:var(--muted)}
+.pinrow{display:flex;align-items:center;gap:8px;margin-top:8px;padding:0 8px}
+.pinrow .pickwrap{position:relative;flex:1 1 420px;max-width:560px}
+.pinrow .field{width:100%;background:var(--surface-2);border:1px solid var(--line);border-radius:5px;
+               padding:5px 10px;color:var(--text);font:inherit;font-size:13px}
+.pinrow .cadence,.pinrow .attime{background:var(--surface-2);border:1px solid var(--line);
+                                 border-radius:5px;padding:5px 8px;color:var(--text);font:inherit;font-size:13px}
+.pinrow .attime{width:150px}

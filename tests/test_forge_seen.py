@@ -59,7 +59,7 @@ class TwoLooksAtTheAccountTests(unittest.TestCase):
         self.assertEqual("Conflux appeared, and an Attuned Mist Band (Infused), a Gift of Conquering, "
                          "a Gift of the World and a Mystic Tribute left. Did you forge Conflux from these?",
                          question.words)
-        self.assertEqual(SUB.format(day="13 September", made="Conflux"), question.sub)
+        self.assertEqual(SUB, question.sub)
         self.assertEqual(YES, question.for_screen()["yes"])
         self.assertEqual(NO, question.for_screen()["no"])
 
@@ -153,9 +153,8 @@ class WhatTheBandSaysTests(unittest.TestCase):
     def test_the_words_are_the_boards_words(self) -> None:
         self.assertEqual("Seen on your account at 14:20", LEAD.format(clock="14:20"))
         self.assertEqual("{made} appeared, and {left} left. Did you forge {made} from these?", ASKS)
-        self.assertEqual('Yes records the recipe as "you told me, seen on your account on 13 September" '
-                         'and marks Conflux done. No records nothing and does not ask again.',
-                         SUB.format(day="13 September", made="Conflux"))
+        self.assertEqual("Yes opens the recipe with these items filled in, for you to confirm or "
+                         "correct before it is saved. No records nothing and does not ask again.", SUB)
         self.assertEqual("Yes, I forged it", YES)
         self.assertEqual("No", NO)
 
@@ -185,12 +184,28 @@ class HisAnswerTests(unittest.TestCase):
         self.assertEqual(self.question.id, shown["id"])
         self.assertIn("Did you forge Conflux from these?", shown["words"])
 
-    def test_yes_records_the_recipe_with_where_it_came_from(self) -> None:
-        self.state.answer_forge_question({"id": self.question.id, "yes": True})
+    def test_yes_on_its_own_records_nothing(self) -> None:
+        # Yes opens the form; the form is what saves.  A yes with no recipe
+        # behind it is a question still waiting, not a recipe.
+        with self.assertRaises(ValueError):
+            self.state.answer_forge_question({"id": self.question.id, "yes": True})
+        self.assertFalse(RecipeBook.file(self.root / "state").exists())
+        self.assertIsNotNone(self.state.forge_question(), "the band is still there")
+
+    def test_the_form_he_confirmed_is_what_is_recorded(self) -> None:
+        # He corrected it: one of the two was not an input, and the other was
+        # two of them.  What is written down is what he confirmed, not what
+        # Compass guessed.
+        self.state.answer_forge_question({
+            "id": self.question.id, "yes": True,
+            "recipe": {"output_item_id": CONFLUX, "output_count": 1, "where": "Mystic Forge",
+                       "inputs": [{"item_id": WORLD, "quantity": 2}]}})
         book = RecipeBook.load(self.root / "state")
         recipe = book.for_output(CONFLUX)[0]
         self.assertEqual(SEEN_AND_CONFIRMED, recipe.source)
-        self.assertEqual({"Gift of the World", "Mystic Tribute"}, {i.name for i in recipe.inputs})
+        # The name is the item data's, not the question's: what is saved is an
+        # item id, and the file says what that id is called.
+        self.assertEqual([("Beryl Orb", 2)], [(i.name, i.quantity) for i in recipe.inputs])
         self.assertTrue(recipe.told_words.startswith("forged on 13 September at "))
         self.assertTrue(recipe.told_words.endswith(", you confirmed"))
         self.assertIsNone(self.state.forge_question(), "and the band is gone")
@@ -206,7 +221,10 @@ class HisAnswerTests(unittest.TestCase):
 
     def test_answering_twice_changes_nothing(self) -> None:
         self.state.answer_forge_question({"id": self.question.id, "yes": False})
-        again = self.state.answer_forge_question({"id": self.question.id, "yes": True})
+        again = self.state.answer_forge_question({
+            "id": self.question.id, "yes": True,
+            "recipe": {"output_item_id": CONFLUX, "where": "Mystic Forge",
+                       "inputs": [{"item_id": WORLD, "quantity": 1}]}})
         self.assertEqual("no", again["already"])
         self.assertFalse(RecipeBook.file(self.root / "state").exists())
 

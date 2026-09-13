@@ -58,7 +58,8 @@ FAST_AREAS: tuple[str, ...] = ("characters", "wallet")
 #: character, so they are read every half hour rather than every ten minutes.
 SLOW_AREAS: tuple[str, ...] = ("recipes", "dailycrafting", "masteries", "achievements",
                                "mastery_points", "armory", "story", "hero_points",
-                               "wizardsvault", "account")
+                               "wizardsvault", "wizardsvault_daily", "wizardsvault_weekly",
+                               "mapchests", "worldbosses", "dungeons", "raids", "account")
 
 #: Which rows each area writes, so a snapshot that did not ask about an area can
 #: be filled in from the last one that did.
@@ -71,6 +72,15 @@ AREA_ROWS: dict[str, tuple[str, ...]] = {
     "achievements": ("achievements",),
     "mastery_points": ("mastery_points",),
     "armory": ("armory",),
+    # The checklist's own lists.  Each is a day's or a week's doing, and an
+    # empty answer is a real answer - "nothing yet today" - which is why the
+    # area row matters: unread and none done must never read the same.
+    "wizardsvault_daily": ("wizardsvault_daily",),
+    "wizardsvault_weekly": ("wizardsvault_weekly",),
+    "mapchests": ("mapchests",),
+    "worldbosses": ("worldbosses",),
+    "dungeons": ("dungeons",),
+    "raids": ("raids",),
     "story": ("character_story",),
     "hero_points": ("character_hero_points",),
     "wizardsvault": ("wizardsvault_listing",),
@@ -162,6 +172,24 @@ def fetch_account_rows(client: GW2Client, *, characters: BulkResult | None = Non
         area("daily crafting done today", "account/dailycrafting", "dailycrafting", "dailycrafting_done")
     if "masteries" in wanted:
         area("masteries", "account/masteries", "masteries", "masteries")
+    # What the checklist ticks off by itself.  The wiki's API:2 pages, read
+    # 2026-09-13: mapchests and worldbosses reset at the daily reset and answer
+    # [] when nothing is done; dungeons are **paths**, not dungeons; raids are
+    # **encounters**, not wings, and reset weekly.
+    if "wizardsvault_daily" in wanted:
+        area("Wizard's Vault daily objectives", "account/wizardsvault/daily",
+             "wizardsvault_daily", "wizardsvault_daily")
+    if "wizardsvault_weekly" in wanted:
+        area("Wizard's Vault weekly objectives", "account/wizardsvault/weekly",
+             "wizardsvault_weekly", "wizardsvault_weekly")
+    if "mapchests" in wanted:
+        area("Hero's Choice Chests today", "account/mapchests", "mapchests", "mapchests")
+    if "worldbosses" in wanted:
+        area("world bosses today", "account/worldbosses", "worldbosses", "worldbosses")
+    if "dungeons" in wanted:
+        area("dungeon paths today", "account/dungeons", "dungeons", "dungeons")
+    if "raids" in wanted:
+        area("raid encounters this week", "account/raids", "raids", "raids")
     # What a plan needs to know before it can call a step done or blocked.  Each
     # on its own, so one refusal never costs the others.
     if "achievements" in wanted:
@@ -371,6 +399,16 @@ class AccountState:
     known_recipes: set[int] = field(default_factory=set)
     wallet: dict[int, int] = field(default_factory=dict)
     daily_done: set[str] = field(default_factory=set)
+    #: The Wizard's Vault panels, as the game shows them.  None until read -
+    #: "not read yet" is a different thing from "nothing done".
+    wizardsvault_daily: dict[str, Any] | None = None
+    wizardsvault_weekly: dict[str, Any] | None = None
+    #: What the account has done since the reset: Hero's Choice Chests, world
+    #: bosses and dungeon **paths** today, raid **encounters** this week.
+    mapchests: set[str] = field(default_factory=set)
+    worldbosses: set[str] = field(default_factory=set)
+    dungeons: set[str] = field(default_factory=set)
+    raids: set[str] = field(default_factory=set)
     daily_unmapped: list[str] = field(default_factory=list)
     #: mastery track id -> index of the highest level trained (the API's "level").
     masteries: dict[int, int] = field(default_factory=dict)
@@ -698,6 +736,11 @@ class AccountState:
             elif kind == "wallet":
                 self.wallet = {int(c["id"]): int(c.get("value") or 0) for c in (row.get("value") or ())
                                if isinstance(c, Mapping) and "id" in c}
+            elif kind in ("wizardsvault_daily", "wizardsvault_weekly"):
+                value = row.get("value")
+                setattr(self, kind, dict(value) if isinstance(value, Mapping) else None)
+            elif kind in ("mapchests", "worldbosses", "dungeons", "raids"):
+                setattr(self, kind, {str(s) for s in (row.get("value") or ())})
             elif kind == "dailycrafting_done":
                 self.daily_done = {str(s) for s in (row.get("value") or ())}
                 self.daily_unmapped = sorted(s for s in self.daily_done if s not in DAILY_CRAFT_ITEMS)

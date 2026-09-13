@@ -47,8 +47,8 @@ QUESTIONS = "seen-questions.json"
 #: screen unchanged; only the names, the time and the day are filled in.
 LEAD = "Seen on your account at {clock}"
 ASKS = "{made} appeared, and {left} left. Did you forge {made} from these?"
-SUB = ('Yes records the recipe as "you told me, seen on your account on {day}" and marks {made} '
-       'done. No records nothing and does not ask again.')
+SUB = ("Yes opens the recipe with these items filled in, for you to confirm or correct before it "
+       "is saved. No records nothing and does not ask again.")
 YES = "Yes, I forged it"
 NO = "No"
 
@@ -116,7 +116,9 @@ class Question:
 
     @property
     def sub(self) -> str:
-        return SUB.format(day=day_and_month(self.seen_at), made=self.item)
+        # Yes no longer records anything by itself: it opens the recipe form with
+        # what was seen filled in, and nothing is written until he saves it.
+        return SUB
 
     def to_dict(self) -> dict[str, Any]:
         return {"id": self.id, "item_id": self.item_id, "item": self.item, "seen_at": self.seen_at,

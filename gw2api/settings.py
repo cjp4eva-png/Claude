@@ -109,6 +109,8 @@ ARENANET_REFERENCE_SOURCES: tuple[str, ...] = (
     "api-dailycrafting",
     "api-mapchests",
     "api-worldbosses",
+    "api-dungeons",
+    "api-raids",
     "api-wizardsvault-listings",
     "api-wizardsvault-objectives",
     "api-wizardsvault",

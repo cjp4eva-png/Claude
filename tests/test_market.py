@@ -220,11 +220,13 @@ class HoldingsAndWatchlistTests(MarketBase):
                          "the wallet, and an area row for each")
         slow = recorder.run_job(recorder.jobs["account"])
         self.assertTrue(slow.ok, slow.error)
-        self.assertEqual(6 * 2 + 4 + 3 + 2, slow.records,
+        self.assertEqual(6 * 2 + 4 + 3 + 2 + 6, slow.records,
                          "recipes, dailies, masteries, achievements, the armory and mastery points, "
                          "with an area row each; one story and one hero-point row for the one "
                          "character, with an area row each; two Wizard's Vault listings and the "
-                         "account record, with an area row each")
+                         "account record, with an area row each; and an area row each for the six "
+                         "the checklist reads - the Vault's daily and weekly objectives, map "
+                         "chests, world bosses, dungeon paths and raid encounters")
         from compass.account import AccountState
         read = AccountState.load(self.settings.storage.directory)
         for area in ("achievements", "mastery_points", "story", "hero_points"):

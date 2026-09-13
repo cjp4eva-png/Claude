@@ -27,6 +27,30 @@ def walk_events(data: Mapping[str, Any]) -> Iterator[tuple[Mapping[str, Any], Ma
                 yield category, event
 
 
+def load_events(reference_dir: str | Path) -> dict[str, dict[str, Any]]:
+    """Every event in the schedule, by name, with the category it belongs to.
+
+    For whoever needs to know when a thing next happens: the Command Center's
+    appointments, and the search he pins one from.  Empty when the schedule is
+    not loaded, which reads as "nothing is on at a set time" rather than as an
+    error - the schedule is a convenience, not the account.
+    """
+    path = Path(reference_dir) / "estreya" / "events.json"
+    if not path.is_file():
+        return {}
+    try:
+        data = jsonc.load_path(path)
+    except Exception:  # noqa: BLE001 - a schedule that will not parse is no schedule
+        return {}
+    found: dict[str, dict[str, Any]] = {}
+    for category, event in walk_events(data):
+        name = str(event.get("name") or "").strip()
+        if not name or name in found:
+            continue
+        found[name] = {**event, "category": str(category.get("name") or "")}
+    return found
+
+
 class EstreyaEventsSource(HttpFileSource):
     name = "estreya"
     confidence = "curated"

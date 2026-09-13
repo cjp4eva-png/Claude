@@ -1,0 +1,725 @@
+"""The Command Center: what to do next, and what today holds.
+
+The Projects screen answers "what does this goal need".  This one answers the
+question he actually asks when he sits down: *what do I do now*.  It reads the
+same plan lines the Projects screen shows - never its own version of them - and
+arranges them by two rules and one exception:
+
+* every High project's ready work before every Medium project's before every
+  Low project's.  A hard wall: no Medium line ever sits above a High one.
+* within a project, the order of its own tab: what to start now first, then the
+  longest job.
+* the one exception: a line whose clock is already running - a start-now line -
+  comes first whatever project it belongs to, because its clock runs whether he
+  looks at the screen or not.  That line carries a clock mark so the exception
+  is visible rather than mysterious.
+
+And one shape rule: **one trip is one line**.  Six things bought from the same
+vendor is one journey to that vendor, and the screen says so: "Buy 6 things from
+Legendary Retired Commander Burn Razor", with the six behind "show the 6".  The
+same for one Mystic Forge visit and one crafting station.
+
+Every word on a line comes from the plan line it was built from.  Nothing here
+invents a cost, a time or a place.
+"""
+
+from __future__ import annotations
+
+import datetime as _dt
+import re
+from dataclasses import dataclass, field
+from typing import Any, Iterable, Mapping, Sequence
+
+from ..projects import READY
+from ..projects.model import PRIORITIES, Project, ProjectStore
+from ..projects.plan import Line, Plan
+
+#: How many actions the panel shows before the rest fold behind one control.
+SHOWN = 6
+
+#: The panel's own words, from the owner's board.
+TITLE = "Do next"
+SUBLINE = ("every High step before every Medium one; what to start now first, then what you can do "
+           "today with the longest job leading; one trip is one line; a start-now line from any "
+           "project comes first, the one exception to the wall")
+COLUMNS: tuple[tuple[str, str], ...] = (("n", ""), ("project", "project"), ("what", "what"),
+                                        ("time", "time"), ("marked", "marked done by"))
+VIEW_THE_REST = "view the rest"
+PLAN_LINK = "plan ↗"
+TICK = "☐ I did this in game"
+
+#: What a group of one trip is called, in the board's words.
+FORGE_STEPS = "{n} Mystic Forge steps"
+VENDOR_TRIP = "Buy {n} things from {who}"
+CRAFT_TRIP = "Craft {n} {what} with {who}"
+SHOW_THE = "show the {n}"
+
+
+# ------------------------------------------------------------ small words --
+
+def _clauses(how: str) -> list[str]:
+    return [c.strip() for c in str(how or "").split("; ") if c.strip()]
+
+
+def _vendor(line: Line) -> str:
+    """``Legendary Retired Commander Burn Razor, Armistice Bastion`` - the
+    vendor and where he stands, which is what makes it one trip."""
+    found = _clauses(line.how)
+    return found[0] if found else ""
+
+
+def _vendor_name(clause: str) -> str:
+    return clause.split(", ")[0].strip() if clause else ""
+
+
+def _crafter(line: Line) -> str:
+    """``Babyrasta, Weaponsmith 500`` - who can make it and at what rating."""
+    first = _clauses(line.how)[:1]
+    return first[0].split(", any crafting station")[0].strip() if first else ""
+
+
+def _money(text: str) -> bool:
+    return bool(re.match(r"^\d", str(text or "")) and re.search(r"\d[gsc]\b", str(text or "")))
+
+
+def _held(text: str) -> bool:
+    return "uses what you hold" in str(text or "")
+
+
+def _copper(line: Line) -> int | None:
+    return line.get_copper if line.get_copper is not None else None
+
+
+def _plainly(copper: int) -> str:
+    from ..graph.model import format_gold
+
+    return format_gold(copper)
+
+
+#: The wiki's cap sentence, as short as a person says it: "at most 365 a week
+#: from pips".  The wiki writes it three or four different ways, so the number
+#: is taken from whichever shape this one is.
+_WIKI = re.compile(r"the wiki says:\s*(.+)$", re.I | re.S)
+_UP_TO = re.compile(r"\bup to\s+([\d,]+)\b", re.I)
+_IS_N = re.compile(r"\bis\s+([\d,]+)\b", re.I)
+_A_WEEK = re.compile(r"\b(?:per|in one|in a|each|a)\s+week\b|\bweekly\b", re.I)
+_A_DAY = re.compile(r"\b(?:per|in one|in a|each|a)\s+day\b|\bdaily\b", re.I)
+_FROM_PIPS = re.compile(r"\bfrom pips\b", re.I)
+
+
+def short_cap(how: str, activity: str = "") -> str:
+    """"at most 365 a week from pips" - the wiki's cap in one breath.
+
+    Empty when the wiki says nothing about a cap: a gauge with no cap says what
+    it does know instead, and never a number nobody wrote down.
+    """
+    said = _WIKI.search(str(how or ""))
+    if not said:
+        return ""
+    text = said.group(1)
+    number = _UP_TO.search(text) or _IS_N.search(text)
+    if not number:
+        return ""
+    period = "a week" if _A_WEEK.search(text) else ("a day" if _A_DAY.search(text) else "")
+    where = "from pips" if _FROM_PIPS.search(text) else (f"from {activity}" if activity else "")
+    return " ".join(p for p in (f"at most {number.group(1)}", period, where) if p)
+
+
+def _activity(line: Line) -> str:
+    """The first thing the plan says about how it is earned: "raids"."""
+    found = _clauses(line.how)
+    first = found[0] if found else ""
+    return first if first and len(first.split()) <= 3 else ""
+
+
+# ------------------------------------------------------------- the action --
+
+@dataclass
+class Action:
+    """One thing to do: a plan line, or one trip that covers several of them."""
+
+    number: int
+    project: str
+    priority: str
+    what: str
+    time: str
+    marked: str
+    step: str
+    where: str = ""
+    cost: str = ""
+    why: str = ""
+    waypoints: list[str] = field(default_factory=list)
+    behind: list[dict[str, Any]] = field(default_factory=list)
+    can_tick: bool = False
+    said_done_at: str = ""
+    start_now_days: int = 0
+    #: True when this line jumped the wall: a start-now line from a project that
+    #: is not the one being served first.  The clock mark says so on the screen.
+    clock_mark: bool = False
+    kind: str = ""
+    #: The plan lines this action was built from.  Kept so the words on the
+    #: screen can be checked against them, and never re-found by name.
+    lines: list[Any] = field(default_factory=list, repr=False)
+
+    @property
+    def count(self) -> int:
+        return len(self.behind)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"number": self.number, "project": self.project, "priority": self.priority,
+                "what": self.what, "time": self.time, "marked": self.marked, "step": self.step,
+                "where": self.where, "cost": self.cost, "why": self.why,
+                "waypoints": list(self.waypoints), "behind": list(self.behind),
+                "count": self.count, "can_tick": self.can_tick, "said_done_at": self.said_done_at,
+                "start_now": self.start_now_days, "clock_mark": self.clock_mark, "kind": self.kind,
+                "show_the": SHOW_THE.format(n=self.count) if self.count > 1 else ""}
+
+
+def _behind(line: Line) -> dict[str, Any]:
+    """One of the lines folded into an action, as the fold lists them."""
+    return {"step": line.step, "need": line.need, "have": line.have, "get": line.get,
+            "time": line.time, "how": line.how, "item_id": line.item_id,
+            "waypoints": list(line.waypoints)}
+
+
+# ------------------------------------------------------------- the groups --
+
+def group_key(line: Line) -> tuple[str, str] | None:
+    """What makes this line the same trip as another one, or nothing.
+
+    A vendor, a crafting station, or the Mystic Forge.  The trading post is not
+    a trip: it is a click from anywhere, and two buys there are two buys.
+    """
+    if line.source == "vendor_buy":
+        return ("vendor", _vendor(line))
+    if line.source == "forge":
+        return ("forge", "")
+    if line.source == "craft":
+        return ("craft", _crafter(line))
+    return None
+
+
+def _trip_words(key: tuple[str, str], lines: Sequence[Line]) -> str:
+    kind, who = key
+    if kind == "forge":
+        return FORGE_STEPS.format(n=len(lines))
+    if kind == "vendor":
+        return VENDOR_TRIP.format(n=len(lines), who=_vendor_name(who))
+    what = "gifts" if all(l.step.startswith("Gift of ") for l in lines) else "things"
+    return CRAFT_TRIP.format(n=len(lines), what=what, who=who)
+
+
+def _one_words(line: Line) -> str:
+    """A step on its own, in the plan's words.
+
+    An earn line says what is still to earn, because that is what its own column
+    says; anything else is named by its step and how many are still wanted.
+    """
+    short = max(0, line.need - line.have)
+    if line.kind == "earn":
+        if line.get and line.get != "not priced" and not _money(line.get):
+            return f"Earn {line.get}"
+        return f"Earn {short:,} {line.step}" if short else f"Earn {line.step}"
+    verb = {"buy": "Buy", "craft": "Craft", "forge": "Forge", "collect": "Collect"}.get(line.kind, "")
+    if not verb:
+        return line.step
+    return f"{verb} {short:,} {line.step}" if short > 1 else f"{verb} {line.step}"
+
+
+def _where_of(key: tuple[str, str] | None, lines: Sequence[Line]) -> tuple[str, list[str]]:
+    """Where the trip goes, and the waypoints the plan gave for it."""
+    first = lines[0]
+    waypoints: list[str] = []
+    for line in lines:
+        for code in line.waypoints:
+            if code not in waypoints:
+                waypoints.append(code)
+    clauses = _clauses(first.how)
+    if key and key[0] == "vendor":
+        place = clauses[0].split(", ", 1)[1] if ", " in clauses[0] else clauses[0]
+        near = next((c for c in clauses if c.lower().startswith("nearest waypoint ")), "")
+        name = re.sub(r"\s*\(.*\)$", "", near[len("nearest waypoint "):]).strip() if near else ""
+        return (f"{place}, {name}" if name else place), waypoints
+    if key and key[0] == "forge":
+        return clauses[0], waypoints                       # "any Mystic Forge, Lion's Arch, Mystic Plaza"
+    if key and key[0] == "craft":
+        after = clauses[0].split(", any crafting station")
+        return ("any crafting station" if len(after) > 1 else clauses[0]), waypoints
+    return (clauses[0] if clauses else ""), waypoints
+
+
+def _cost_of(lines: Sequence[Line], grouped: bool) -> str:
+    """What the trip costs, in the plan's own words.
+
+    One line says what its own column says.  A trip adds up the ones that have a
+    price and says plainly how many of the rest come out of what he holds and
+    how many nobody could price - a total that quietly dropped those would be a
+    number he cannot act on.
+    """
+    if not grouped:
+        return lines[0].get
+    priced = [l for l in lines if _copper(l) is not None and _copper(l) > 0]
+    held = [l for l in lines if _held(l.get)]
+    unpriced = [l for l in lines if l.get == "not priced"]
+    if not priced:
+        return "uses what you hold" if held else "not priced"
+    amounts = {int(_copper(l) or 0) for l in priced}
+    total = sum(int(_copper(l) or 0) for l in priced)
+    # The forge is the same button pressed again and again, so what it costs is
+    # what a step costs, not what the whole visit adds up to.
+    a_step = lines[0].source == "forge" and len(amounts) > 1
+    said = f"up to {_plainly(max(amounts))} a step" if a_step else _plainly(total)
+    parts = [said if a_step or len(priced) == len(lines) else f"{said} for {len(priced)}"]
+    if held:
+        parts.append(f"{len(held)} from what you hold")
+    if unpriced:
+        parts.append(f"{len(unpriced)} not priced")
+    return ", ".join(parts)
+
+
+# -------------------------------------------------------------- why now ---
+
+_OWNS = re.compile(r"you own ([A-Z][\w' ]+?)(?:[;,]|$)")
+
+
+def why_now(action: Action, lines: Sequence[Line], *, jumped: str = "", places: Mapping[str, str] | None = None) -> str:
+    """Why this is here, now, in the words of the game rather than the engine."""
+    said: list[str] = []
+    if action.start_now_days and action.clock_mark:
+        said.append(f"the clock mark means a time gate: this {_title(action.priority)} line is ahead "
+                    f"of {jumped} work because its clock runs whether you look or not")
+    elif action.start_now_days:
+        said.append(f"sets {action.project}'s {action.start_now_days} days")
+    else:
+        same = (places or {}).get(action.where or "")
+        if same:
+            said.append(f"same place as {same}")
+        elif len(lines) > 1:
+            said.append(f"all {len(lines)} are ready")
+        else:
+            said.append("nothing waits on it")
+    cap = short_cap(lines[0].how, _activity(lines[0]))
+    if cap:
+        said.append(cap)
+    if len(lines) > 1:
+        holding = [l for l in lines if l.have > 0]
+        if holding:
+            said.append("you hold the inputs for most of them" if len(holding) * 2 >= len(lines)
+                        else f"you hold some of the inputs for {len(holding)} of them")
+        owns: dict[str, int] = {}
+        for line in lines:
+            for what in _OWNS.findall(line.how or ""):
+                owns[what] = owns.get(what, 0) + 1
+        for what, count in owns.items():
+            said.append(f"you own {what}, which {count} require" if count > 1
+                        else f"you own {what}, which one requires")
+        random = [l for l in lines if "random result" in (l.how or "")]
+        if random:
+            said.append(f"{len(random)} are random results, said on each line")
+    return "; ".join(said)
+
+
+# --------------------------------------------------------------- the list --
+
+def _ready(plan: Plan) -> list[Line]:
+    """The ready lines of a plan, in the order its own tab shows them.
+
+    Waiting and blocked lines are not actions: he cannot do them today, and a
+    list of what to do now that holds things he cannot do is a list he stops
+    reading.  A collection heading is not an action either - its parts are.
+    """
+    return [l for l in plan.lines if l.state == READY and not l.heading]
+
+
+def _served(store: ProjectStore, plans: Mapping[str, Plan]) -> list[tuple[Project, Plan]]:
+    """The active projects in the order they are served: priority, then oldest."""
+    return [(p, plans[p.name]) for p in store.active if p.name in plans]
+
+
+def actions_for(store: ProjectStore, plans: Mapping[str, Plan]) -> list[Action]:
+    """Everything he could do now, in the order to do it."""
+    served = _served(store, plans)
+    first_priority = served[0][0].priority if served else ""
+    start_now: list[Action] = []
+    rest: list[Action] = []
+
+    for project, plan in served:
+        lines = _ready(plan)
+        taken: set[int] = set()
+        made: list[Action] = []
+        for index, line in enumerate(lines):
+            if index in taken:
+                continue
+            key = group_key(line)
+            same = [(index, line)]
+            if key is not None:
+                same = [(i, l) for i, l in enumerate(lines) if i >= index and group_key(l) == key]
+            taken.update(i for i, _ in same)
+            group = [l for _, l in same]
+            grouped = len(group) > 1
+            where, waypoints = _where_of(key if grouped else None, group)
+            action = Action(
+                number=0, project=project.name, priority=project.priority.upper(),
+                what=_trip_words(key, group) if grouped else _one_words(line),
+                time=line.time, marked=line.marked or "", step=line.step,
+                where=where, waypoints=waypoints, cost=_cost_of(group, grouped),
+                behind=[_behind(l) for l in group],
+                can_tick=bool(line.can_tick) and not grouped, said_done_at=line.said_done_at,
+                start_now_days=line.start_now_days,
+                clock_mark=bool(line.start_now_days) and project.priority != first_priority,
+                kind=line.kind, lines=list(group))
+            made.append(action)
+        for action in made:
+            (start_now if action.start_now_days else rest).append(action)
+
+    start_now.sort(key=lambda a: (PRIORITIES.index(_title(a.priority)) if _title(a.priority) in PRIORITIES else 9,
+                                  -a.start_now_days))
+    ordered = start_now + rest
+    # "Same place as the tickets": said only of a place already named above.
+    places: dict[str, str] = {}
+    for number, action in enumerate(ordered, start=1):
+        action.number = number
+        action.why = why_now(action, action.lines, jumped=_higher(first_priority), places=places)
+        if action.where and action.where not in places:
+            places[action.where] = _short(action)
+    return ordered
+
+
+def _title(priority: str) -> str:
+    return str(priority or "").title()
+
+
+def _higher(priority: str) -> str:
+    return _title(priority) or "higher priority"
+
+
+def _short(action: Action) -> str:
+    """How another line refers back to this one: "the tickets"."""
+    words = action.what.split()
+    return " ".join(words[-2:]).lower() if len(words) > 2 else action.what.lower()
+
+
+def the_rest(actions: Sequence[Action], shown: int = SHOWN) -> str:
+    """One sentence for what is not on the screen, by project, in its words."""
+    left = list(actions[shown:])
+    if not left:
+        return ""
+    by_project: dict[str, list[Action]] = {}
+    for action in left:
+        by_project.setdefault(action.project, []).append(action)
+    said = []
+    for project, group in by_project.items():
+        # Steps, not lines: one folded action is a trip, and what is left of the
+        # work is what the trip covers.
+        counts: dict[str, int] = {}
+        for action in group:
+            for line in action.lines or [None]:
+                where = getattr(line, "source", "") or action.kind
+                counts[where] = counts.get(where, 0) + 1
+        parts = [f"{n} {_kind_words(kind, n)}" for kind, n in counts.items()]
+        said.append(f"{project}'s " + ", ".join(parts))
+    return "The rest: " + "; then ".join(said) + "."
+
+
+def _kind_words(kind: str, count: int) -> str:
+    one = {"tp_buy": "trading-post buy", "vendor_buy": "vendor buy", "craft": "craft",
+           "forge": "Mystic Forge step", "currency": "thing to earn", "unknown": "thing to earn",
+           "buy": "buy", "earn": "thing to earn", "collect": "collection"}.get(kind, "step")
+    return one if count == 1 else one + "s"
+
+
+# --------------------------------------------------------------- gauges ---
+
+#: The panel's own words.
+GAUGES_TITLE = "Gauges"
+GAUGES_SUBLINE = "what your long jobs run on, read every ten minutes"
+NOT_MEASURED = "pace not measured yet"
+
+
+@dataclass
+class Gauge:
+    """One long job's bar: what he has, what the plan wants, and at what pace."""
+
+    what: str
+    have: int
+    need: int
+    sub: str
+
+    @property
+    def fraction(self) -> float:
+        return max(0.0, min(1.0, self.have / self.need)) if self.need else 0.0
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"what": self.what, "have": self.have, "need": self.need,
+                "fraction": round(self.fraction, 4), "sub": self.sub}
+
+
+def _activity_words(line: Line) -> str:
+    """What the plan says this is earned by, short enough for a gauge."""
+    first = (_clauses(line.how) or [""])[0]
+    return first.split(":")[0].strip()
+
+
+def gauges_for(store: ProjectStore, plans: Mapping[str, Plan]) -> list[Gauge]:
+    """A bar for every long job an active plan is waiting on.
+
+    Bars appear and disappear with the plans, and the count is the one the
+    recorder read from the wallet or the holdings - the same number the plan
+    line shows, so a gauge and its Do next line can never disagree.
+    """
+    found: list[Gauge] = []
+    for project, plan in _served(store, plans):
+        for line in _ready(plan):
+            if line.kind != "earn" or line.need <= line.have:
+                continue
+            cap = short_cap(line.how, _activity(line))
+            pace = (f"{line.lead_days} days at that pace" if line.lead_days
+                    else (NOT_MEASURED if line.time == NOT_MEASURED else line.time))
+            said = " · ".join(p for p in (project.name, cap or _activity_words(line), pace) if p)
+            found.append(Gauge(what=line.step, have=line.have, need=line.need, sub=said))
+    return found
+
+
+# ------------------------------------------------------------- the map ----
+
+#: The map panel is reserved, and says so in the owner's own words rather than
+#: standing empty.  Nothing here does anything until the map work.
+MAP_TITLE = "Live map"
+MAP_SUBLINE = ("the map you are on, your position, the timed things on it, the fixed places, "
+               "WvW objectives live when you are there")
+MAP_BOX = ("Not built yet. This space is the map: it comes with the map work, reads your position "
+           "from the game on CHINO-DESKTOP, and switches maps as you travel.")
+MAP_PIN = "Click a waypoint chip on the left and a pin marks it here."
+MAP_BUTTON = "Open the map in its own window"
+MAP_LATER = "comes with the map work"
+
+
+def map_panel() -> dict[str, Any]:
+    return {"title": MAP_TITLE, "subline": MAP_SUBLINE, "box": MAP_BOX, "pin": MAP_PIN,
+            "button": MAP_BUTTON, "later": MAP_LATER}
+
+
+# ------------------------------------------------------- appointments ----
+
+APPOINTMENTS_TITLE = "Appointments"
+APPOINTMENTS_SUBLINE = ("things done at a set time or once a day: metas, timed bosses, "
+                        "convergences, festival events, fractals, dungeons · the ones your plans "
+                        "need, and the ones you pinned")
+NO_TIMED_META = "None of your plans needs a timed meta today."
+NO_PINS = "Pinned by you: none yet."
+PIN_BOX = "pin something you always run: search"
+
+
+def _minutes(text: str) -> int:
+    """The schedule's own clock: "02:00" is two hours, "01.00:00" is a day."""
+    said = str(text or "").strip()
+    if not said:
+        return 0
+    days, _, rest = said.partition(".")
+    if not rest:
+        days, rest = "0", said
+    parts = [int(p) for p in rest.split(":") if p.isdigit()]
+    hours = parts[0] if parts else 0
+    minutes = parts[1] if len(parts) > 1 else 0
+    return int(days) * 1440 + hours * 60 + minutes
+
+
+def next_window(event: Mapping[str, Any], now: _dt.datetime) -> tuple[_dt.datetime, _dt.datetime] | None:
+    """When this event next starts and ends, in the clock the screen shows.
+
+    The schedule gives an offset from the daily reset, how often it repeats and
+    how long it runs; everything here is worked out from those three and never
+    from a clock of our own.
+    """
+    repeat = _minutes(event.get("repeat"))
+    duration = int(str(event.get("duration") or 0) or 0)
+    if repeat <= 0 or duration <= 0:
+        return None
+    midnight = now.astimezone(_dt.timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    start = midnight + _dt.timedelta(minutes=_minutes(event.get("offset")))
+    while start + _dt.timedelta(minutes=duration) <= now:
+        start += _dt.timedelta(minutes=repeat)
+    return start, start + _dt.timedelta(minutes=duration)
+
+
+def appointments(store: ProjectStore, plans: Mapping[str, Plan], mine: Any,
+                 events: Mapping[str, Mapping[str, Any]] | None = None,
+                 now: _dt.datetime | None = None) -> dict[str, Any]:
+    """What today asks of him at a set time: his plans' needs, and his pins."""
+    now = now or _dt.datetime.now(tz=_dt.timezone.utc)
+    events = events or {}
+    needed: list[dict[str, Any]] = []
+    for project, plan in _served(store, plans):
+        for line in _ready(plan):
+            if line.kind != "earn":
+                continue
+            for name, event in events.items():
+                if name.lower() in (line.how or "").lower() or name.lower() in line.step.lower():
+                    window = next_window(event, now)
+                    needed.append({"what": name, "project": project.name,
+                                   "when": _said_window(window),
+                                   "why": f"{project.name} needs {line.step}"})
+                    break
+    pinned = []
+    for pin in getattr(mine, "pins", ()):
+        window = next_window(events.get(pin.what, {}), now)
+        pinned.append({"id": pin.id, "what": pin.what, "kind": pin.kind,
+                       "when": _said_window(window)})
+    return {"title": APPOINTMENTS_TITLE, "subline": APPOINTMENTS_SUBLINE,
+            "needed": needed, "pinned": pinned,
+            "none_needed": NO_TIMED_META, "none_pinned": NO_PINS, "pin_box": PIN_BOX}
+
+
+def _said_window(window: tuple[_dt.datetime, _dt.datetime] | None) -> str:
+    if window is None:
+        return "no time on record"
+    start, end = window
+    return f"{start.astimezone():%H:%M} to {end.astimezone():%H:%M}"
+
+
+# --------------------------------------------------------- the checklist --
+
+CHECKLIST_TITLE = "Today's checklist"
+CHECKLIST_SUBLINE = ("{day} · ticked by the API where it can see, by you where it cannot · "
+                     "a row says when a project needs it")
+GAME_LISTS = "The game's lists"
+YOUR_LIST = "Your list"
+YOUR_TICK = "☐ I did this today"
+YOUR_TICKED = "☑ done today, you said"
+OWN_WORDS_NOTE = ("Map chests, world bosses, fractals, dungeons and raids are ticked by the API "
+                  "once chosen; anything in your own words, you tick.")
+ADD_BOX = ("add an activity: search, or type your own words · daily, weekly or once · "
+           "a time if it has one")
+NOT_READ = "not read yet"
+VAULT_NOT_READ = "the recorder does not read the {which} objectives yet; it will"
+
+_NUMBERS = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight",
+            9: "nine", 10: "ten"}
+
+
+def _count_words(n: int) -> str:
+    return _NUMBERS.get(n, f"{n:,}")
+
+
+def _needs_it(plans: Mapping[str, Plan], store: ProjectStore, what: str) -> str:
+    """Which project wants this thing, in one clause, or nothing."""
+    wanted = str(what or "").strip().lower()
+    for project, plan in _served(store, plans):
+        for line in plan.lines:
+            if line.step.strip().lower() == wanted and line.state != "DONE":
+                return f"{project.name} needs {line.step}"
+    return ""
+
+
+def daily_crafts(account: Any, names: Mapping[int, Any], store: ProjectStore,
+                 plans: Mapping[str, Plan]) -> dict[str, Any]:
+    """The five the game limits to one a day, and which of them a plan wants."""
+    from ..account import DAILY_CRAFT_ITEMS
+
+    if account is None or not account.area_observed("dailycrafting"):
+        return {"name": "Daily crafts", "state": NOT_READ, "ok": False,
+                "detail": "the account read has not carried the daily crafting list yet"}
+    done, not_yet = [], []
+    for slug, item_id in DAILY_CRAFT_ITEMS.items():
+        item = names.get(int(item_id))
+        what = getattr(item, "name", None) or slug.replace("_", " ").title()
+        (done if slug in account.daily_done else not_yet).append(what)
+    said = []
+    if done:
+        said.append("done: " + ", ".join(sorted(done)))
+    if not_yet:
+        said.append("not yet: " + ", ".join(sorted(not_yet)))
+        wanted = [w for w in (_needs_it(plans, store, n) for n in not_yet) if w]
+        said.append("; ".join(dict.fromkeys(wanted)) if wanted
+                    else f"none of your projects needs today's {_count_words(len(not_yet))}")
+    return {"name": "Daily crafts", "state": f"{len(done)} of {len(DAILY_CRAFT_ITEMS)} done",
+            "ok": True, "detail": " · ".join(said)}
+
+
+def vault_row(account: Any, which: str) -> dict[str, Any]:
+    """The Wizard's Vault's own daily or weekly panel, as it reads it."""
+    name = f"Wizard's Vault, {which}"
+    panel = getattr(account, f"wizardsvault_{which}", None) if account is not None else None
+    observed = bool(account is not None and account.area_observed(f"wizardsvault_{which}"))
+    if not observed or not isinstance(panel, Mapping):
+        return {"name": name, "state": NOT_READ, "ok": False,
+                "detail": VAULT_NOT_READ.format(which=which)}
+    objectives = [o for o in (panel.get("objectives") or ()) if isinstance(o, Mapping)]
+    done = [o for o in objectives if int(o.get("progress_current") or 0) >= int(o.get("progress_complete") or 0)
+            and int(o.get("progress_complete") or 0) > 0]
+    left = [str(o.get("title") or "") for o in objectives if o not in done]
+    said = []
+    if left:
+        said.append("not yet: " + ", ".join(t for t in left if t))
+    meta = int(panel.get("meta_progress_current") or 0), int(panel.get("meta_progress_complete") or 0)
+    if meta[1]:
+        said.append(f"the {which} meta is {meta[0]} of {meta[1]}")
+    return {"name": name, "state": f"{len(done)} of {len(objectives)} done", "ok": True,
+            "detail": " · ".join(said)}
+
+
+def checklist(account: Any, mine: Any, store: ProjectStore, plans: Mapping[str, Plan],
+              names: Mapping[int, Any] | None = None, now: _dt.datetime | None = None) -> dict[str, Any]:
+    """Today, in two halves: what the game keeps a list of, and what he does."""
+    now = now or _dt.datetime.now(tz=_dt.timezone.utc)
+    # "Saturday 13 September": the day without a leading zero, which Windows
+    # and Linux spell differently, so it is trimmed rather than formatted.
+    local = now.astimezone()
+    day = f"{local:%A} {local.day} {local:%B}"
+    rows = [daily_crafts(account, names or {}, store, plans),
+            vault_row(account, "daily"), vault_row(account, "weekly")]
+    yours = []
+    for activity in getattr(mine, "activities", ()):
+        ticked = activity.ticked(now)
+        by_api = activity.by_the_api
+        detail = [activity.cadence]
+        detail.append(f"{activity.kind}, ticked by the API" if by_api
+                      else "your own words, typed by you; the API cannot see it, so you tick it")
+        if activity.at:
+            detail.append(f"at {activity.at}")
+        needs = _needs_it(plans, store, activity.what)
+        if needs:
+            detail.append(needs)
+        yours.append({"id": activity.id, "name": activity.what,
+                      "state": YOUR_TICKED if ticked else YOUR_TICK,
+                      "by_api": by_api, "ticked": ticked, "detail": " · ".join(detail)})
+    return {"title": CHECKLIST_TITLE, "subline": CHECKLIST_SUBLINE.format(day=day),
+            "game_lists": GAME_LISTS, "your_list": YOUR_LIST, "rows": rows, "yours": yours,
+            "note": OWN_WORDS_NOTE, "add_box": ADD_BOX}
+
+
+# ---------------------------------------------------------- the screen ----
+
+SCREEN_TITLE = "Command Center"
+
+
+def build(store: ProjectStore, plans: Mapping[str, Plan], *, account: Any = None, mine: Any = None,
+          names: Mapping[int, Any] | None = None, events: Mapping[str, Mapping[str, Any]] | None = None,
+          now: _dt.datetime | None = None) -> dict[str, Any]:
+    """Everything the screen shows, in the order it shows it."""
+    now = now or _dt.datetime.now(tz=_dt.timezone.utc)
+    actions = actions_for(store, plans)
+    return {
+        "title": SCREEN_TITLE,
+        "do_next": {"title": TITLE, "subline": f"{SUBLINE} · {SHOWN} shown",
+                    "columns": [{"key": k, "label": l} for k, l in COLUMNS],
+                    "actions": [a.to_dict() for a in actions], "shown": SHOWN,
+                    "rest": the_rest(actions), "view_the_rest": VIEW_THE_REST,
+                    "plan_link": PLAN_LINK, "tick": TICK},
+        "map": map_panel(),
+        "gauges": {"title": GAUGES_TITLE, "subline": GAUGES_SUBLINE,
+                   "bars": [g.to_dict() for g in gauges_for(store, plans)]},
+        "appointments": appointments(store, plans, mine, events, now),
+        "checklist": checklist(account, mine, store, plans, names, now),
+    }
+
+
+__all__ = ["Action", "actions_for", "the_rest", "why_now", "short_cap", "group_key",
+           "Gauge", "gauges_for", "map_panel", "appointments", "checklist", "daily_crafts",
+           "vault_row", "next_window", "build",
+           "SHOWN", "TITLE", "SUBLINE", "COLUMNS", "VIEW_THE_REST", "PLAN_LINK", "TICK",
+           "GAUGES_TITLE", "GAUGES_SUBLINE", "MAP_TITLE", "MAP_SUBLINE", "MAP_BOX", "MAP_PIN",
+           "MAP_BUTTON", "MAP_LATER", "NOT_MEASURED", "SCREEN_TITLE",
+           "APPOINTMENTS_TITLE", "APPOINTMENTS_SUBLINE", "NO_TIMED_META", "NO_PINS", "PIN_BOX",
+           "CHECKLIST_TITLE", "CHECKLIST_SUBLINE", "GAME_LISTS", "YOUR_LIST", "YOUR_TICK",
+           "YOUR_TICKED", "OWN_WORDS_NOTE", "ADD_BOX", "NOT_READ"]
