@@ -530,6 +530,14 @@ def cmd_gw2app_run(args: argparse.Namespace) -> int:
     keeper = threading.Thread(target=_keep_the_refresh_job_running, args=(settings, stop),
                               name="compass-refresh-keeper", daemon=True)
     keeper.start()
+    # And the Peu Research Center lane, beside the gw2.app one: a different site
+    # at a different pace, one request every two seconds, in the same process so
+    # that one background program answers for all the slow fetching.
+    from .sources.peu import PeuLane
+
+    peu = PeuLane(settings)
+    puller.lanes["peu"] = peu.status
+    threading.Thread(target=peu.run, args=(stop,), name="compass-peu-lane", daemon=True).start()
     try:
         puller.run(stop)
     except KeyboardInterrupt:

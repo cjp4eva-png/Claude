@@ -102,6 +102,8 @@ _FILE_ONLY = frozenset({
     "wizards-vault-mystic-clover-cost",
     "wizards-vault-season-dates",
     "storm-wizard-acquisition-sentence",
+    "peu-rich-orichalcum-vein",
+    "peu-best-node-farm",
 })
 
 

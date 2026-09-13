@@ -1,0 +1,48 @@
+{
+  "dataset": "peu-research",
+  "what": "What the community has measured and Peu Research Center publishes: what a node is worth per gather, what a node farm returns an hour, what a hero's choice chest gives, what salvaging returns, and what a currency is worth in gold. Nothing reads it on a screen; it is a cross-check against our own figures and the seed list the alt-parking work needs. The floors below were measured on the first real load on 2026-09-13 and then cut back: the site has no published API, so a page that quietly stops answering would otherwise read as a section that simply has nothing in it.",
+  "unit": "page",
+  "measured_at": "2026-09-13",
+  "requires": [
+    {
+      "name": "pages",
+      "minimum": 28,
+      "note": "33 pages on 2026-09-13: one each for node farms, nodes, hero's choice chests and salvageables, 17 currencies and 12 exchangeables."
+    },
+    {
+      "name": "measurements",
+      "minimum": 1100,
+      "note": "1,445 measured rows across them on 2026-09-13. Counted as well as the pages because 33 pages that all answered with nothing would still be 33 pages."
+    },
+    {
+      "name": "node-farms",
+      "minimum": 1,
+      "note": "50 farms in the one page, on 2026-09-13."
+    },
+    {
+      "name": "nodes",
+      "minimum": 1,
+      "note": "137 nodes with a value per gather, on 2026-09-13."
+    },
+    {
+      "name": "heros-choice-chests",
+      "minimum": 1,
+      "note": "38 rows on 2026-09-13."
+    },
+    {
+      "name": "salvageables",
+      "minimum": 1,
+      "note": "59 rows on 2026-09-13."
+    },
+    {
+      "name": "currencies-to-gold",
+      "minimum": 14,
+      "note": "17 currency pages on 2026-09-13, two of which (Spirit Shards, Research Notes) have endpoints of their own."
+    },
+    {
+      "name": "exchangeables",
+      "minimum": 10,
+      "note": "12 exchangeable pages on 2026-09-13."
+    }
+  ]
+}

@@ -632,6 +632,49 @@ def _burn_razor_expansion(ctx: Mapping[str, Any]) -> tuple[bool, str]:
     return True, gate.says
 
 
+def _peu_orichalcum(ctx: Mapping[str, Any]) -> tuple[bool, str]:
+    """A node's value per gather, from the community's own measurements."""
+    from ..sources.peu import load_peu
+
+    folder = ctx.get("reference_dir")
+    if not folder:
+        return False, "nobody said where the reference folder is"
+    sections = load_peu(folder)
+    pages = sections.get("nodes") or []
+    if not pages:
+        return False, "the nodes section is not loaded"
+    rows = ((pages[0].get("data") or {}).get("benchmarks")) or []
+    found = next((r for r in rows if str(r.get("name")) == "Rich Orichalcum Vein"), None)
+    if found is None:
+        return False, f"no Rich Orichalcum Vein among {len(rows)} nodes"
+    copper = float(found.get("value") or 0)
+    if not 500 <= copper <= 20000:
+        return False, f"{copper:,.0f} copper, which is outside anything a node has been worth"
+    return True, (f"{copper / 100:,.0f} silver {copper % 100:,.0f} copper per gather, "
+                  f"out of {len(rows)} nodes")
+
+
+def _peu_node_farm(ctx: Mapping[str, Any]) -> tuple[bool, str]:
+    """The best farm on the board, and what it returns an hour."""
+    from ..sources.peu import GLYPHS, load_peu
+
+    folder = ctx.get("reference_dir")
+    if not folder:
+        return False, "nobody said where the reference folder is"
+    pages = (load_peu(folder).get("node-farms") or [])
+    if not pages:
+        return False, "the node farms section is not loaded"
+    farms = ((pages[0].get("data") or {}).get("benchmarks")) or []
+    if not farms:
+        return False, "the node farms page answered with no farms at all"
+    best = max(farms, key=lambda r: float(r.get("gph") or 0))
+    gold = float(best.get("gph") or 0) / 10000.0
+    if gold < 1:
+        return False, f"the best farm is {gold:,.1f} gold an hour, which is not a benchmark"
+    return True, (f"{best.get('map')}, about {gold:,.0f} gold an hour, out of {len(farms)} farms, "
+                  f"with {len(GLYPHS)} glyphs")
+
+
 #: Words the engine says to whoever is building it, which no plan line says to him.
 _DEVELOPER_TEXT = ("python -m", "graph.", "extrapolated", "not priced: ", "currency_values",
                    "no gold value on record", "priced routes")
@@ -682,6 +725,8 @@ ASKERS: dict[str, Callable[[Mapping[str, Any]], tuple[bool, str]]] = {
     "wizards-vault-mystic-clover-cost": _vault_mystic_clover,
     "wizards-vault-season-dates": _vault_season,
     "burn-razor-heart-of-thorns": _burn_razor_expansion,
+    "peu-rich-orichalcum-vein": _peu_orichalcum,
+    "peu-best-node-farm": _peu_node_farm,
     "no-developer-text-on-any-line": _no_developer_text,
     "storm-wizard-acquisition-sentence": _storm_wizard_sentence,
     "held-inputs-stay-on-the-plan": _held_inputs,

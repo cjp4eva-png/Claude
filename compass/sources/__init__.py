@@ -23,6 +23,7 @@ from ..pipeline import ReferenceSource
 from .arenanet import ENDPOINTS, ArenaNetSource, ClientProvider, arenanet_sources
 from .blacklion import DisclosureOfOddsSource
 from .pact import Gw2AppPsnaSource
+from .peu import PeuResearchSource
 from .estreya import EstreyaEventsSource
 from .gw2efficiency import CommerceBlacklistSource
 from .mysticcrafting import MysticCraftingSource
@@ -38,6 +39,7 @@ WEB_SOURCE_CLASSES = (
     WikiRequirementsSource, WikiAcquisitionSource, WikiPromotionsSource,
     Gw2EfficiencyLegendariesSource,
     DisclosureOfOddsSource, GemStoreSource, CommerceBlacklistSource, Gw2AppPsnaSource,
+    PeuResearchSource,
 )
 
 

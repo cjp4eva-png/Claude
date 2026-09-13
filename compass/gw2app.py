@@ -120,6 +120,9 @@ class Gw2AppPuller:
         self.item_ids = item_ids or (lambda: ())
         self.tradable_ids = tradable_ids or (lambda: ())
         self.priority_ids = priority_ids or (lambda: ())
+        #: Other slow lanes sharing this process, by name -> what they are doing.
+        #: The health window shows them on this program's row.
+        self.lanes: dict[str, Any] = {}
         self.progress = self._load_progress()
         self._done: dict[str, set[int]] = {kind: self._scan(kind) for kind in ("prices", "hourly", "items")}
         self._plan: list[Task] = []
@@ -398,6 +401,7 @@ class Gw2AppPuller:
     # ------------------------------------------------------------- health --
 
     def health_payload(self) -> dict[str, Any]:
+        """What this process is doing, its own lane and any other it carries."""
         now = self.clock.monotonic()
         recent = [s for s in self.progress.recent if now - s < 300]
         remaining = len(self._plan)
@@ -419,6 +423,9 @@ class Gw2AppPuller:
             "eta_hours": round(remaining / max(rate, 0.01) / 3600.0, 1) if remaining else 0.0,
             "passes": self.progress.passes,
             "cache": str(self.root),
+            # Any other lane running in this process - Peu Research Center - so
+            # the health window has one row per program rather than per lane.
+            **{name: report() for name, report in self.lanes.items()},
         }
 
     def write_health(self) -> Path:

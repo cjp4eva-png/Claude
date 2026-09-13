@@ -303,6 +303,28 @@
       ],
       "after_adoption": false,
       "note": "The offer's requirement arrives as the plain 'Guild Wars 2: Heart of Thorns' - the addon database holds the wiki-link form and the loader strips the markup. The account reports PathOfFire and no HeartOfThorns, and the wiki says the first grants the second, so the answer is that he owns it. This question is what would have caught eight Conflux lines still asking a person about an expansion he has had for years."
+    },
+    {
+      "id": "peu-rich-orichalcum-vein",
+      "asks": "What does Peu Research Center say a Rich Orichalcum Vein is worth per gather?",
+      "answer": "about 23 silver 41 copper, at sell price less the 15% tax",
+      "source": "Peu Research Center, measured by the community",
+      "needs": [
+        "peu-research"
+      ],
+      "after_adoption": false,
+      "note": "2,341 copper on 2026-09-13, against 683 for a plain Orichalcum Ore node. The figure moves with the trading post, so the question allows a wide band: what it guards is that the nodes section still answers with a named node and a value per gather."
+    },
+    {
+      "id": "peu-best-node-farm",
+      "asks": "Which node farm does Peu Research Center rate highest, and at what gold an hour?",
+      "answer": "Mussels (Plants), about 34 gold an hour, with the site's own glyph set",
+      "source": "Peu Research Center, measured by the community",
+      "needs": [
+        "peu-research"
+      ],
+      "after_adoption": false,
+      "note": "341,652 copper an hour on 2026-09-13, out of 50 farms, asked with the ten glyphs the site's own page asks with: Scavenger, Unbound, Volatility, Watchknight, Forester, Herbalist, Leatherworker, Prospector, Tailor, Bounty. Prices move, so the question guards the shape: a named map with a gold-per-hour figure at the top of a list of farms."
     }
   ]
 }

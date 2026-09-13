@@ -81,7 +81,8 @@
       "blacklion-odds",
       "gemstore",
       "gw2efficiency-blacklist",
-      "gw2app-psna"
+      "gw2app-psna",
+      "peu-research"
     ],
     "urls": {
       "estreya": "https://files.estreya.de/blish-hud/event-table/v1/events.json",
