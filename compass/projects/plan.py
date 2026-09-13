@@ -910,7 +910,8 @@ class PlanBuilder:
             state=DONE, kind=COLLECT if account.in_armory(item.id) else EARN, step=item.name,
             need=max(1, project.quantity), have=held, item_id=item.id,
             get="nothing", get_copper=0, time="done", marked="done",
-            how=f"you own this; it is {where}", source="the goal itself"))
+            how=f"you own this; it is {where}", source="the goal itself",
+            told_by=(self.yours.told_by(item.id) if self.yours is not None else "")))
         plan.summary.steps_total = 1
         plan.summary.steps_done = 1
         plan.summary.left_to_spend = 0

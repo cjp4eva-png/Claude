@@ -111,8 +111,15 @@ class FakeTransport:
         self._queues.append((pattern, list(stubs)))
         return self
 
-    def handle(self, pattern: str, handler: Handler) -> "FakeTransport":
-        """Dynamic response, e.g. echo back whichever ids were requested."""
+    def handle(self, pattern: str, handler: Handler, *, instead: bool = False) -> "FakeTransport":
+        """Dynamic response, e.g. echo back whichever ids were requested.
+
+        Handlers are matched in registration order, so a second one for the same
+        pattern never gets a look in.  ``instead=True`` drops the ones already
+        registered for that pattern: "and now the account holds something else".
+        """
+        if instead:
+            self._handlers = [(p, h) for p, h in self._handlers if p != pattern]
         self._handlers.append((pattern, handler))
         return self
 

@@ -531,6 +531,45 @@ class AppState:
             self.error = None
         self.log.info("window data loaded seconds=%.1f", self.load_seconds)
 
+    # -- a forge Compass saw on the account ---------------------------------
+
+    def forge_question(self) -> dict[str, Any] | None:
+        """The oldest thing Compass saw and has not been told about."""
+        from .forgewatch import Questions
+
+        question = Questions.load(self.settings.storage.state_directory).first()
+        return question.for_screen() if question is not None else None
+
+    def answer_forge_question(self, body: Mapping[str, Any]) -> dict[str, Any]:
+        """His yes or his no.
+
+        Yes writes the recipe down exactly as if he had typed it in, with the
+        source that says where it came from, and every plan uses it at once.  No
+        writes nothing at all - and that event is never asked about again.
+        """
+        from .forgewatch import Questions
+        from .recipes import SEEN_AND_CONFIRMED, Input as RecipeInput, MYSTIC_FORGE, RecipeBook
+
+        said_yes = bool(body.get("yes"))
+        queue = Questions.load(self.settings.storage.state_directory)
+        question = queue.get(str(body.get("id") or ""))
+        if question is None:
+            raise ValueError("that question is not waiting for an answer any more")
+        if question.answered:
+            return {"ok": True, "already": question.answered, "question": None}
+        queue.answer(question.id, said_yes)
+        recipe = None
+        if said_yes:
+            book = RecipeBook.load(self.settings.storage.state_directory)
+            made = book.add(output_item_id=question.item_id, output=question.item,
+                            inputs=[RecipeInput(l.item_id, l.name, l.quantity) for l in question.left],
+                            where=MYSTIC_FORGE, source=SEEN_AND_CONFIRMED, seen_at=question.seen_at)
+            recipe = made.to_dict()
+            self.recipes_changed(book)
+        self.log.info("forge question answered %s", fields(item=question.item, said="yes" if said_yes else "no"))
+        return {"ok": True, "said": "yes" if said_yes else "no", "recipe": recipe,
+                "question": self.forge_question()}
+
     # -- recipes he told Compass himself ------------------------------------
 
     def record_recipe(self, body: Mapping[str, Any]) -> dict[str, Any]:
@@ -1356,6 +1395,10 @@ class CompassHandler(BaseHTTPRequestHandler):
                 # "The game updated on Tuesday. Loading what's new: items done,
                 # maps done, achievements 3 of 5" - on the page, never a pop-up.
                 payload["game_update"] = update_words(state.settings)
+                # And the one question Compass is waiting on: a legendary it saw
+                # arrive while other things left.  The band is on every screen,
+                # one at a time, and it stays until he answers it.
+                payload["forge_question"] = state.forge_question()
                 if state.loaded:
                     payload["freshness"] = freshness(state.graph, now)     # type: ignore[arg-type]
                 self._json(payload)
@@ -1517,6 +1560,14 @@ class CompassHandler(BaseHTTPRequestHandler):
                 self._json(self._projects_post(parsed.path, body))
             except (KeyError, ValueError, TypeError) as exc:
                 self._json({"error": str(exc)}, 400)
+            return
+        if parsed.path == "/api/forge-seen":
+            try:
+                self._json(self.state.answer_forge_question(body))
+            except (KeyError, ValueError, TypeError) as exc:
+                self._json({"error": str(exc)}, 400)
+            except NotReady as exc:
+                self._json({"error": f"the data is still loading ({exc})"}, 503)
             return
         if parsed.path in ("/api/recipes", "/api/recipes/decide"):
             try:

@@ -317,3 +317,12 @@ dialog .err{color:var(--down);font-size:12px}
 .recipecompare .side{flex:1 1 260px}
 .recipecompare .who{font-size:11px;color:var(--t3-label);letter-spacing:.04em;margin-bottom:3px}
 .recipecompare .btns{display:flex;gap:8px;align-items:center;flex:0 0 auto}
+
+/* The band that asks about a forge Compass saw: the same control as the game
+   update band, from the owner's board, with the two answers on the right.  On
+   every screen, above everything, and never a pop-up. */
+.ask{display:flex;align-items:center;gap:14px;padding:12px 16px;margin-bottom:14px;
+     background:var(--t2);border:1px solid var(--t2-line);border-radius:6px;font-size:13px}
+.ask .lead{color:var(--t2-label);font-weight:600;white-space:nowrap}
+.ask .text{flex:1}
+.ask .sub{color:var(--muted);font-size:12px;margin-top:2px}

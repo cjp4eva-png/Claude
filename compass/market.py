@@ -350,6 +350,7 @@ class MarketRecorder:
         account_writer.finish({"records": len(account_rows), "problems": account_problems,
                                "finished_at": self.clock.now().isoformat()})
         run.records += len(account_rows)
+        self._watch_for_a_forge(rows, account_rows)
         run.seconds = self.clock.monotonic() - started
         self._holdings_ids = item_ids(rows)
         self.schedule["_holdings"] = {"ids": sorted(self._holdings_ids), "at": self.clock.now().isoformat()}
@@ -358,6 +359,43 @@ class MarketRecorder:
         self.log.info("holdings %s", fields(items=len(rows), distinct=len(self._holdings_ids),
                                              problems=len(problems) or None, seconds=round(run.seconds, 1)))
         return run
+
+    def _watch_for_a_forge(self, rows: list[dict[str, Any]], account_rows: list[dict[str, Any]]) -> None:
+        """Did a legendary arrive while other things left?
+
+        Two consecutive reads of the account, ten minutes apart, are all this is.
+        It never decides anything: where it sees one, it writes down a question
+        for the window to put in front of him, and his answer is the recipe.
+        A fault here is a warning in the log and nothing else - the recorder's
+        job is recording, and this rides along.
+        """
+        try:
+            from .forgewatch import ForgeWatch, armory_counts, counts_from
+            from .projects import ProjectStore
+            from .recipes import RecipeBook
+
+            state_dir = Path(self.settings.storage.state_directory)
+            # What the account holds, from everything this cycle can see: the
+            # bags, the bank, material storage and the shared slots, what his
+            # characters are wearing, and the Legendary Armory as the account
+            # cycle last read it.
+            held = counts_from(rows)
+            for item_id, count in counts_from(r for r in account_rows
+                                              if r.get("kind") == "equipped").items():
+                held[item_id] = held.get(item_id, 0) + count
+            for item_id, count in armory_counts(self.settings.storage.directory).items():
+                held[item_id] = held.get(item_id, 0) + count
+            store = ProjectStore.load(state_dir)
+            watch = ForgeWatch(state_dir, archive_root=self.settings.storage.directory,
+                               reference_dir=self.settings.reference.directory,
+                               goals={p.item_id for p in store.projects if p.item_id},
+                               recipes_for=RecipeBook.load(state_dir).for_output)
+            question = watch.look(held, now=self.clock.now())
+            if question is not None:
+                self.log.info("forge seen %s", fields(item=question.item, id=question.item_id,
+                                                      left=len(question.left)))
+        except Exception as exc:  # noqa: BLE001 - never the reason a holdings cycle fails
+            self.log.warning("could not look for a forge on the account: %s", exc, exc_info=True)
 
     def _run_account(self, job: Job) -> JobRun:
         """What he has unlocked, trained and finished.

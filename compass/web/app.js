@@ -774,12 +774,54 @@
     band.hidden = !said;
   }
 
+  // ------------------------------------ a forge Compass saw on the account --
+  // "Conflux appeared, and a Gift of the World ... left. Did you forge Conflux
+  // from these?"  The same band, with two answers: ten minutes can hold two
+  // actions, so Compass asks rather than writing the recipe down itself.  One
+  // band at a time; it stays until he answers it.
+  function showForgeQuestion(q) {
+    var band = $("forge-ask");
+    if (!band) return;
+    band.innerHTML = "";
+    band.hidden = !q;
+    if (!q) return;
+    band.appendChild(node("span", "lead", q.lead));
+    var text = node("div", "text", q.words);
+    text.appendChild(node("div", "sub", q.sub));
+    band.appendChild(text);
+    function answer(yes) {
+      return function () {
+        fetch("/api/forge-seen", { method: "POST", headers: { "Content-Type": "application/json" },
+                                   body: JSON.stringify({ id: q.id, yes: yes }) })
+          .then(function (r) { return r.json(); })
+          .then(function (j) {
+            if (j.error) { text.appendChild(node("div", "sub", j.error)); return; }
+            showForgeQuestion(j.question);
+            // A yes is a new recipe: every plan and every route answer changes.
+            if (yes) {
+              if (state.id) loadItem();
+              if (window.compassProjects) window.compassProjects.reload();
+            }
+          });
+      };
+    }
+    var yes = node("button", "btn", q.yes);
+    yes.type = "button";
+    yes.addEventListener("click", answer(true));
+    var no = node("button", "btn quiet", q.no);
+    no.type = "button";
+    no.addEventListener("click", answer(false));
+    band.appendChild(yes);
+    band.appendChild(no);
+  }
+
   // --------------------------------------------- start, and keep updating --
   function boot() {
     var m = location.pathname.match(/^\/item\/(\d+)/);
     api("/api/status").then(function (s) {
       state.loadedAt = s.loaded_at;
       showGameUpdate(s.game_update);
+      showForgeQuestion(s.forge_question);
       if (!s.loaded) { showLoading(s.error || s.stage); setTimeout(boot, 1000); return; }
       if (m) { state.id = parseInt(m[1], 10); history.replaceState({ id: state.id }, "", location.pathname); loadItem(); }
       else if (location.pathname.indexOf("/projects") === 0) { $("loading").hidden = true; }
@@ -790,6 +832,7 @@
   setInterval(function () {
     api("/api/status").then(function (s) {
       showGameUpdate(s.game_update);
+      showForgeQuestion(s.forge_question);
       if (s.loaded && s.loaded_at !== state.loadedAt) { state.loadedAt = s.loaded_at; if (state.id) loadItem(); }
     }).catch(function () {});
   }, 30000);
