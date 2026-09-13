@@ -392,13 +392,13 @@ class Gw2AppPuller:
                 continue
             task = self.step()
             if task is None:
-                self.next_check_at = (self.clock.now()
-                                      + _dt.timedelta(seconds=self.IDLE_SECONDS)).isoformat()
+                due = self.clock.now() + _dt.timedelta(seconds=self.IDLE_SECONDS)
+                self.next_check_at = due.isoformat()
                 if not idle_logged:
                     self.progress.passes += 1
                     self._save_progress()
                     self.log.info("gw2app puller idle: everything cached; checking again at %s",
-                                  self.next_check_at)
+                                  due.astimezone().strftime("%H:%M"))
                     idle_logged = True
                 if self._heartbeat_wait(self.IDLE_SECONDS, stop):
                     break
