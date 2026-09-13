@@ -415,7 +415,7 @@
       if (state.restoreScroll) {
         var back = state.restoreScroll;
         state.restoreScroll = 0;
-        window.requestAnimationFrame(function () { window.scrollTo(0, back); });
+        window.scrollTo(0, back);
       }
     }).catch(function () {
       working(true);
@@ -441,7 +441,7 @@
     else if (state.restoreScroll) {
       var to = state.restoreScroll;
       state.restoreScroll = 0;
-      window.requestAnimationFrame(function () { window.scrollTo(0, to); });
+      window.scrollTo(0, to);
     }
   }
 

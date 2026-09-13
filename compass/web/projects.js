@@ -604,8 +604,8 @@
     if (state.restoreScroll) {
       var back = state.restoreScroll;
       state.restoreScroll = 0;
-      // After the rows are in the page, or there is nothing to scroll to yet.
-      window.requestAnimationFrame(function () { window.scrollTo(0, back); });
+      // The rows are in the page by now, and a frame may never come.
+      window.scrollTo(0, back);
     }
   }
 
@@ -664,12 +664,12 @@
   }
 
   function light(row) {
-    window.requestAnimationFrame(function () {
-      row.scrollIntoView({ block: "center" });
-      row.classList.add("landed");
-      setTimeout(function () { row.classList.add("fading"); }, 900);
-      setTimeout(function () { row.classList.remove("landed", "fading"); }, 2000);
-    });
+    // At once, not on the next frame: a tab the browser is not painting never
+    // gets one, and the step he came for would sit there unlit.
+    row.scrollIntoView({ block: "center" });
+    row.classList.add("landed");
+    setTimeout(function () { row.classList.add("fading"); }, 900);
+    setTimeout(function () { row.classList.remove("landed", "fading"); }, 2000);
   }
 
   $("back-to-command").addEventListener("click", function () {
