@@ -595,6 +595,11 @@ ADD_BOX = ("add an activity: search, or type your own words · daily, weekly or 
            "a time if it has one")
 NOT_READ = "not read yet"
 VAULT_NOT_READ = "the recorder does not read the {which} objectives yet; it will"
+#: The Vault's meta counts every objective completed, not only the ones the
+#: meta asks for, so a finished week reads 7 of 6 on the account's own answer.
+#: Past the bar it is simply done.
+VAULT_META = "the {which} meta is {current} of {complete}"
+VAULT_META_DONE = "the {which} meta is done"
 
 _NUMBERS = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight",
             9: "nine", 10: "ten"}
@@ -654,9 +659,11 @@ def vault_row(account: Any, which: str) -> dict[str, Any]:
     said = []
     if left:
         said.append("not yet: " + ", ".join(t for t in left if t))
-    meta = int(panel.get("meta_progress_current") or 0), int(panel.get("meta_progress_complete") or 0)
-    if meta[1]:
-        said.append(f"the {which} meta is {meta[0]} of {meta[1]}")
+    current = int(panel.get("meta_progress_current") or 0)
+    complete = int(panel.get("meta_progress_complete") or 0)
+    if complete:
+        said.append(VAULT_META_DONE.format(which=which) if current >= complete
+                    else VAULT_META.format(which=which, current=current, complete=complete))
     return {"name": name, "state": f"{len(done)} of {len(objectives)} done", "ok": True,
             "detail": " · ".join(said)}
 

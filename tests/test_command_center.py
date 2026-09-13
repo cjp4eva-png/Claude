@@ -246,6 +246,21 @@ class TodayTests(unittest.TestCase):
         self.assertIn("not yet: Kill 12 enemies", row["detail"])
         self.assertIn("the daily meta is 2 of 3", row["detail"])
 
+    def test_a_meta_past_its_bar_is_done_not_seven_of_six(self) -> None:
+        """The Vault counts every objective completed, not only the meta's own,
+        so a finished week answers 7 of 6 - which is a number, not a sentence."""
+        from compass.account import AccountState, AreaStatus
+
+        account = AccountState()
+        account.areas["wizardsvault_weekly"] = AreaStatus("wizardsvault_weekly", True)
+        account.wizardsvault_weekly = {"meta_progress_current": 7, "meta_progress_complete": 6,
+                                       "meta_reward_claimed": True,
+                                       "objectives": [{"title": "Complete a Convergence",
+                                                       "progress_current": 0, "progress_complete": 1}]}
+        row = command.vault_row(account, "weekly")
+        self.assertIn("the weekly meta is done", row["detail"])
+        self.assertNotIn("7 of 6", row["detail"])
+
     def test_his_own_activity_is_his_to_tick(self) -> None:
         mine = Mine(path=Mine.file(self.root / "state"))
         mine.add("Bjora Marches, the eternal ice circle", cadence="daily")
