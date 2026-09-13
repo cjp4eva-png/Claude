@@ -33,7 +33,7 @@ CADENCES: tuple[str, ...] = ("daily", "weekly", "once")
 
 #: What a listed activity can be, and who ticks it.  The first five are things
 #: the API can see once he has chosen them; his own words it cannot.
-API_KINDS: tuple[str, ...] = ("map chest", "world boss", "fractal", "dungeon", "raid")
+API_KINDS: tuple[str, ...] = ("map chest", "world boss", "fractal", "dungeon", "raid", "rift")
 OWN_WORDS = "your own words"
 
 WHAT = ("What you pinned to the Command Center, and the activities you listed. Yours: nothing "

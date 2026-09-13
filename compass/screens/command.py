@@ -32,6 +32,7 @@ from typing import Any, Iterable, Mapping, Sequence
 
 from ..projects import READY
 from ..projects.model import PRIORITIES, Project, ProjectStore
+from ..gamelists import PATH_WORD
 from ..projects.plan import Line, Plan
 
 #: How many actions the panel shows before the rest fold behind one control.
@@ -667,6 +668,25 @@ def _said_window(window: tuple[_dt.datetime, _dt.datetime] | None) -> str:
 # --------------------------------------------------------- the checklist --
 
 CHECKLIST_TITLE = "Today's checklist"
+#: When the game's own lists were last read.  A list read before a reset is not
+#: today's list, and the only way to tell is to say when it was read - the same
+#: thing the plan's own tab says about the account it works from.
+READ_AGO = "read {when}"
+NEVER_READ = "not read yet"
+
+
+def _read_ago(minutes: float | None) -> str:
+    """"read 12 minutes ago", in the checklist's own words."""
+    if minutes is None:
+        return NEVER_READ
+    if minutes < 1.5:
+        return READ_AGO.format(when="just now")
+    if minutes < 90:
+        count = round(minutes)
+        return READ_AGO.format(when=f"{count} minute{'' if count == 1 else 's'} ago")
+    if minutes < 48 * 60:
+        return READ_AGO.format(when=f"{minutes / 60:.1f} hours ago")
+    return READ_AGO.format(when=f"{minutes / 1440:.1f} days ago")
 CHECKLIST_SUBLINE = ("{day} · ticked by the API where it can see, by you where it cannot · "
                      "a row says when a project needs it")
 GAME_LISTS = "The game's lists"
@@ -678,12 +698,13 @@ OWN_WORDS_NOTE = ("Map chests, world bosses, fractals, dungeons and raids are ti
 ADD_BOX = ("add an activity: search, or type your own words · daily, weekly or once · "
            "a time if it has one")
 NOT_READ = "not read yet"
-VAULT_NOT_READ = "the recorder does not read the {which} objectives yet; it will"
-#: The Vault's meta counts every objective completed, not only the ones the
-#: meta asks for, so a finished week reads 7 of 6 on the account's own answer.
-#: Past the bar it is simply done.
+VAULT_NOT_READ = "the recorder reads these every 30 minutes; nothing read yet"
+#: The Vault's meta counts every objective completed, not only the ones the meta
+#: asks for, so a finished week reads 7 of 6 on the account's own answer.  Past
+#: the bar it says done - and still says the count, because which of the extra
+#: objectives to do is his choice and the number is how he makes it.
 VAULT_META = "the {which} meta is {current} of {complete}"
-VAULT_META_DONE = "the {which} meta is done"
+VAULT_META_DONE = "the {which} meta is done, {current} of {complete}"
 
 _NUMBERS = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight",
             9: "nine", 10: "ten"}
@@ -734,8 +755,7 @@ def vault_row(account: Any, which: str) -> dict[str, Any]:
     panel = getattr(account, f"wizardsvault_{which}", None) if account is not None else None
     observed = bool(account is not None and account.area_observed(f"wizardsvault_{which}"))
     if not observed or not isinstance(panel, Mapping):
-        return {"name": name, "state": NOT_READ, "ok": False,
-                "detail": VAULT_NOT_READ.format(which=which)}
+        return {"name": name, "state": NOT_READ, "ok": False, "detail": VAULT_NOT_READ}
     objectives = [o for o in (panel.get("objectives") or ()) if isinstance(o, Mapping)]
     done = [o for o in objectives if int(o.get("progress_current") or 0) >= int(o.get("progress_complete") or 0)
             and int(o.get("progress_complete") or 0) > 0]
@@ -746,14 +766,81 @@ def vault_row(account: Any, which: str) -> dict[str, Any]:
     current = int(panel.get("meta_progress_current") or 0)
     complete = int(panel.get("meta_progress_complete") or 0)
     if complete:
-        said.append(VAULT_META_DONE.format(which=which) if current >= complete
-                    else VAULT_META.format(which=which, current=current, complete=complete))
+        words = VAULT_META_DONE if current >= complete else VAULT_META
+        said.append(words.format(which=which, current=current, complete=complete))
     return {"name": name, "state": f"{len(done)} of {len(objectives)} done", "ok": True,
             "detail": " · ".join(said)}
 
 
+#: What an activity the API ticks says instead of a tick box.  A wing is many
+#: encounters and a dungeon many paths, so the row counts them rather than
+#: answering yes or no to a thing he half did.
+DONE_OF = "{done} of {total} {what} done {when}"
+RIFT_PROGRESS = "{done} of {total} this week"
+RIFT_UNSTARTED = "not started this week"
+DONE_WHEN = "done {when}"
+NOT_DONE_WHEN = "not done {when}"
+THIS_WEEK, TODAY = "this week", "today"
+
+
+def _seen(account: Any, area: str) -> set[str] | None:
+    """What the API says he has done in one area, or None when nobody has read
+    it - which is never the same as having done none of it."""
+    if account is None or not account.area_observed(area):
+        return None
+    return set(getattr(account, area, ()) or ())
+
+
+def api_progress(account: Any, activity: Any, lists: Any = None) -> tuple[str, bool]:
+    """What an API-ticked activity says in the state column, and whether it
+    is finished, from the account.
+
+    Never a zero standing in for an unread area: an area the recorder has not
+    reached says so, here as everywhere else.
+    """
+    key = str(getattr(activity, "key", "") or "")
+    what, _, which = key.partition(":")
+    if what == "wing":
+        wing = next((w for w in (lists or {}).get("wings", ()) if w.id == which), None)
+        done = _seen(account, "raids")
+        if wing is None or done is None:
+            return NOT_READ, False
+        count = sum(1 for e in wing.encounters if e.id in done)
+        return (DONE_OF.format(done=count, total=len(wing.encounters), what=wing.word,
+                               when=THIS_WEEK), count == len(wing.encounters))
+    if what == "dungeon":
+        dungeon = next((d for d in (lists or {}).get("dungeons", ()) if d.id == which), None)
+        done = _seen(account, "dungeons")
+        if dungeon is None or done is None:
+            return NOT_READ, False
+        count = sum(1 for p in dungeon.paths if p.id in done)
+        return (DONE_OF.format(done=count, total=len(dungeon.paths), what=PATH_WORD,
+                               when=TODAY), count == len(dungeon.paths))
+    for what_it_is, area, when in (("encounter", "raids", THIS_WEEK), ("path", "dungeons", TODAY),
+                                   ("worldboss", "worldbosses", TODAY),
+                                   ("mapchest", "mapchests", TODAY)):
+        if what == what_it_is:
+            done = _seen(account, area)
+            if done is None:
+                return NOT_READ, False
+            return ((DONE_WHEN if which in done else NOT_DONE_WHEN).format(when=when),
+                    which in done)
+    if what == "rift":
+        if account is None or not account.area_observed("achievements"):
+            return NOT_READ, False
+        progress = account.achievement(int(which)) if which.isdigit() else None
+        if progress is None or not getattr(progress, "started", False):
+            return RIFT_UNSTARTED, False
+        rift = next((r for r in (lists or {}).get("rifts", ()) if str(r.achievement_id) == which), None)
+        total = int(getattr(progress, "maximum", 0) or (rift.tiers if rift else 5))
+        count = int(getattr(progress, "current", 0) or 0)
+        return RIFT_PROGRESS.format(done=count, total=total), count >= total
+    return NOT_READ, False
+
+
 def checklist(account: Any, mine: Any, store: ProjectStore, plans: Mapping[str, Plan],
-              names: Mapping[int, Any] | None = None, now: _dt.datetime | None = None) -> dict[str, Any]:
+              names: Mapping[int, Any] | None = None, now: _dt.datetime | None = None,
+              lists: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Today, in two halves: what the game keeps a list of, and what he does."""
     now = now or _dt.datetime.now(tz=_dt.timezone.utc)
     # "Saturday 13 September": the day without a leading zero, which Windows
@@ -774,10 +861,14 @@ def checklist(account: Any, mine: Any, store: ProjectStore, plans: Mapping[str, 
         needs = _needs_it(plans, store, activity.what)
         if needs:
             detail.append(needs)
-        yours.append({"id": activity.id, "name": activity.what,
-                      "state": YOUR_TICKED if ticked else YOUR_TICK,
+        state, ok = (api_progress(account, activity, lists) if by_api
+                     else ((YOUR_TICKED if ticked else YOUR_TICK), ticked))
+        yours.append({"id": activity.id, "name": activity.what, "state": state, "ok": ok,
                       "by_api": by_api, "ticked": ticked, "detail": " · ".join(detail)})
-    return {"title": CHECKLIST_TITLE, "subline": CHECKLIST_SUBLINE.format(day=day),
+    ages = account.ages(now) if account is not None else {}
+    read = _read_ago(ages.get("account_minutes"))
+    return {"title": CHECKLIST_TITLE,
+            "subline": f"{CHECKLIST_SUBLINE.format(day=day)} · {read}",
             "game_lists": GAME_LISTS, "your_list": YOUR_LIST, "rows": rows, "yours": yours,
             "note": OWN_WORDS_NOTE, "add_box": ADD_BOX}
 
@@ -789,6 +880,7 @@ SCREEN_TITLE = "Command Center"
 
 def build(store: ProjectStore, plans: Mapping[str, Plan], *, account: Any = None, mine: Any = None,
           names: Mapping[int, Any] | None = None, events: Mapping[str, Mapping[str, Any]] | None = None,
+          lists: Mapping[str, Any] | None = None,
           now: _dt.datetime | None = None) -> dict[str, Any]:
     """Everything the screen shows, in the order it shows it."""
     now = now or _dt.datetime.now(tz=_dt.timezone.utc)
@@ -804,7 +896,7 @@ def build(store: ProjectStore, plans: Mapping[str, Plan], *, account: Any = None
         "gauges": {"title": GAUGES_TITLE, "subline": GAUGES_SUBLINE,
                    "bars": [g.to_dict() for g in gauges_for(store, plans, actions)]},
         "appointments": appointments(store, plans, mine, events, now),
-        "checklist": checklist(account, mine, store, plans, names, now),
+        "checklist": checklist(account, mine, store, plans, names, now, lists),
     }
 
 
@@ -816,4 +908,6 @@ __all__ = ["Action", "actions_for", "the_rest", "why_now", "short_cap", "group_k
            "MAP_BUTTON", "MAP_LATER", "NOT_MEASURED", "SCREEN_TITLE",
            "APPOINTMENTS_TITLE", "APPOINTMENTS_SUBLINE", "NO_TIMED_META", "NO_PINS", "PIN_BOX",
            "CHECKLIST_TITLE", "CHECKLIST_SUBLINE", "GAME_LISTS", "YOUR_LIST", "YOUR_TICK",
-           "YOUR_TICKED", "OWN_WORDS_NOTE", "ADD_BOX", "NOT_READ"]
+           "YOUR_TICKED", "OWN_WORDS_NOTE", "ADD_BOX", "NOT_READ", "VAULT_NOT_READ",
+           "VAULT_META", "VAULT_META_DONE", "FORGE_WHERE", "MISTLOCK_PASSKEYS",
+           "api_progress", "RIFT_UNSTARTED"]

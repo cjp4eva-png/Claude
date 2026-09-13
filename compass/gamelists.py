@@ -1,0 +1,268 @@
+"""The names the game uses for the lists the API ticks.
+
+The API answers in ids - ``bastion_of_the_penitent``, ``hodgins``,
+``voice_in_the_void`` - and an id run through title case is not a name: it gives
+"Bastion Of The Penitent", and for two of them it gives the wrong word
+altogether.  ``rasalov`` is ArenaNet's own misspelling of Rasolov, and
+``bandit_trio`` is not what the encounter is called in the game at all.
+
+So the names are written down here, every one of them read off the wiki on
+2026-09-13: the eight wings and their thirty encounters from each wing's own
+page, the eight dungeons and their thirty-three paths from each dungeon's.  The
+structure still comes from the API - which encounters a wing has, which paths a
+dungeon has - and only the words come from here.  An id nobody has written down
+falls back to its own id rather than to a guess, so a new wing shows up as
+itself and says plainly that its name is not in yet.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Iterator
+
+# --------------------------------------------------------------- the names --
+
+#: The raid, which is the thing a wing belongs to.  Only Forsaken Thicket holds
+#: more than one wing; the rest share their wing's name.
+RAIDS: dict[str, str] = {
+    "forsaken_thicket": "Forsaken Thicket",
+    "bastion_of_the_penitent": "Bastion of the Penitent",
+    "hall_of_chains": "Hall of Chains",
+    "mythwright_gambit": "Mythwright Gambit",
+    "the_key_of_ahdashim": "The Key of Ahdashim",
+    "mount_balrior": "Mount Balrior",
+}
+
+WINGS: dict[str, str] = {
+    "spirit_vale": "Spirit Vale",
+    "salvation_pass": "Salvation Pass",
+    "stronghold_of_the_faithful": "Stronghold of the Faithful",
+    "bastion_of_the_penitent": "Bastion of the Penitent",
+    "hall_of_chains": "Hall of Chains",
+    "mythwright_gambit": "Mythwright Gambit",
+    "the_key_of_ahdashim": "The Key of Ahdashim",
+    "mount_balrior": "Mount Balrior",
+}
+
+#: Every encounter the account endpoint can tick, named as the game names it.
+#: Four of the thirty are checkpoints rather than bosses, and the game writes
+#: those as the events they are: "Siege the Stronghold", "Cleanse the camp".
+ENCOUNTERS: dict[str, str] = {
+    # Spirit Vale
+    "vale_guardian": "Vale Guardian",
+    "spirit_woods": "Spirit Woods",
+    "gorseval": "Gorseval the Multifarious",
+    "sabetha": "Sabetha the Saboteur",
+    # Salvation Pass
+    "slothasor": "Slothasor",
+    "bandit_trio": "Protect the caged prisoners",
+    "matthias": "Matthias Gabrel",
+    # Stronghold of the Faithful
+    "escort": "Siege the Stronghold",
+    "keep_construct": "Keep Construct",
+    "twisted_castle": "Twisted Castle",
+    "xera": "Xera",
+    # Bastion of the Penitent
+    "cairn": "Cairn the Indomitable",
+    "mursaat_overseer": "Mursaat Overseer",
+    "samarog": "Samarog",
+    "deimos": "Deimos",
+    # Hall of Chains
+    "soulless_horror": "Soulless Horror",
+    "river_of_souls": "River of Souls",
+    "statues_of_grenth": "Statues of Grenth",
+    "voice_in_the_void": "The Voice in the Void",
+    # Mythwright Gambit
+    "conjured_amalgamate": "Conjured Amalgamate",
+    "twin_largos": "Twin Largos",
+    "qadim": "Qadim",
+    # The Key of Ahdashim
+    "gate": "Gates of Ahdashim",
+    "adina": "Cardinal Adina",
+    "sabir": "Cardinal Sabir",
+    "qadim_the_peerless": "Qadim the Peerless",
+    # Mount Balrior
+    "camp": "Cleanse the camp",
+    "greer": "Greer, the Blightbringer",
+    "decima": "Decima, the Stormsinger",
+    "ura": "Ura, the Steamshrieker",
+}
+
+DUNGEONS: dict[str, str] = {
+    "ascalonian_catacombs": "Ascalonian Catacombs",
+    "caudecus_manor": "Caudecus's Manor",
+    "twilight_arbor": "Twilight Arbor",
+    "sorrows_embrace": "Sorrow's Embrace",
+    "citadel_of_flame": "Citadel of Flame",
+    "honor_of_the_waves": "Honor of the Waves",
+    "crucible_of_eternity": "Crucible of Eternity",
+    "ruined_city_of_arah": "The Ruined City of Arah",
+}
+
+#: Each dungeon's story mode and its explorable paths, by the name of the person
+#: whose path it is - which is how everybody asks for them.  ``rasalov`` keeps
+#: ArenaNet's spelling as its id and the game's spelling as its name.
+PATHS: dict[str, str] = {
+    "ac_story": "Story mode", "hodgins": "Hodgins", "detha": "Detha", "tzark": "Tzark",
+    "cm_story": "Story mode", "asura": "Asura", "seraph": "Seraph", "butler": "Butler",
+    "ta_story": "Story mode", "leurent": "Leurent (Up)", "vevina": "Vevina (Forward)",
+    "aetherpath": "Aetherpath",
+    "se_story": "Story mode", "fergg": "Fergg", "rasalov": "Rasolov", "koptev": "Koptev",
+    "cof_story": "Story mode", "ferrah": "Ferrah", "magg": "Magg", "rhiannon": "Rhiannon",
+    "hotw_story": "Story mode", "butcher": "Butcher", "plunderer": "Plunderer",
+    "zealot": "Zealot",
+    "coe_story": "Story mode", "submarine": "Submarine", "teleporter": "Teleporter",
+    "front_door": "Front door",
+    "arah_story": "Story mode", "jotun": "Jotun", "mursaat": "Mursaat",
+    "forgotten": "Forgotten", "seer": "Seer",
+}
+
+#: What a wing's parts are called when they are all bosses, and when they are
+#: not: four of the thirty encounters are checkpoints, and calling those bosses
+#: would be the screen saying something that is not so.
+BOSSES, ENCOUNTER_WORD = "bosses", "encounters"
+PATH_WORD = "paths"
+
+#: The two words a rift map answers to besides its own name.
+RIFT_WORDS = ("rift", "incursion")
+
+
+def _named(table: dict[str, str], key: str) -> str:
+    """The game's name for an id, or the id itself when nobody has written it
+    down - never an id dressed up as a name."""
+    return table.get(key, key)
+
+
+# ------------------------------------------------------- reading the lists --
+
+def _rows(path: Path) -> Iterator[dict[str, Any]]:
+    if not path.exists():
+        return
+    with path.open(encoding="utf-8") as handle:
+        for line in handle:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if isinstance(row, dict) and row.get("id") is not None:
+                yield row
+
+
+@dataclass(frozen=True)
+class Encounter:
+    id: str
+    name: str
+    boss: bool
+
+
+@dataclass(frozen=True)
+class Wing:
+    id: str
+    name: str
+    raid: str
+    encounters: tuple[Encounter, ...] = ()
+
+    @property
+    def word(self) -> str:
+        """"bosses" when every part of this wing is one, "encounters" when not."""
+        return BOSSES if all(e.boss for e in self.encounters) else ENCOUNTER_WORD
+
+
+@dataclass(frozen=True)
+class Path_:
+    id: str
+    name: str
+    story: bool
+
+
+@dataclass(frozen=True)
+class Dungeon:
+    id: str
+    name: str
+    paths: tuple[Path_, ...] = ()
+
+
+@dataclass
+class Rift:
+    achievement_id: int
+    name: str
+    map: str = ""
+    waypoint: str = ""
+    waypoint_name: str = ""
+    tiers: int = 5
+
+
+def wings(reference_dir: str | Path) -> list[Wing]:
+    """Every raid wing and its encounters, the structure from the API and the
+    words from the table above."""
+    found: list[Wing] = []
+    for raid in _rows(Path(reference_dir) / "api-raids" / "raids.jsonl"):
+        for wing in raid.get("wings") or ():
+            if not isinstance(wing, dict) or wing.get("id") is None:
+                continue
+            parts = tuple(Encounter(id=str(e["id"]), name=_named(ENCOUNTERS, str(e["id"])),
+                                    boss=str(e.get("type") or "") == "Boss")
+                          for e in wing.get("events") or ()
+                          if isinstance(e, dict) and e.get("id") is not None)
+            found.append(Wing(id=str(wing["id"]), name=_named(WINGS, str(wing["id"])),
+                              raid=_named(RAIDS, str(raid["id"])), encounters=parts))
+    return found
+
+
+def dungeons(reference_dir: str | Path) -> list[Dungeon]:
+    """Every dungeon and its paths."""
+    found: list[Dungeon] = []
+    for row in _rows(Path(reference_dir) / "api-dungeons" / "dungeons.jsonl"):
+        parts = tuple(Path_(id=str(p["id"]), name=_named(PATHS, str(p["id"])),
+                            story=str(p.get("type") or "") == "Story")
+                      for p in row.get("paths") or ()
+                      if isinstance(p, dict) and p.get("id") is not None)
+        found.append(Dungeon(id=str(row["id"]), name=_named(DUNGEONS, str(row["id"])), paths=parts))
+    return found
+
+
+def rifts(reference_dir: str | Path) -> list[Rift]:
+    """The weekly rift-hunting maps, from the feed already on disk.
+
+    Thirteen maps, each one a weekly achievement of five tiers, each with the
+    map it is on and the waypoint to take.  The feed is gw2.app's own, pulled
+    with the rest of its feeds.
+    """
+    path = Path(reference_dir) / "gw2app" / "feeds" / "weekly-rift-hunting.json"
+    if not path.exists():
+        return []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8")).get("data") or {}
+    except (OSError, json.JSONDecodeError):
+        return []
+    where: dict[int, tuple[str, str, str]] = {}
+    for expansion in data.get("expansions") or ():
+        for zone in (expansion or {}).get("zones") or ():
+            found = zone.get("achievement_id")
+            place = zone.get("location") or {}
+            chart = place.get("map") or {}
+            if found is not None:
+                where[int(found)] = (str(chart.get("name") or ""),
+                                     str(place.get("chat_link") or ""),
+                                     str(place.get("name") or ""))
+    out: list[Rift] = []
+    for key, row in (data.get("achievements") or {}).items():
+        if not isinstance(row, dict):
+            continue
+        found = int(row.get("id") or key)
+        chart, chat, spot = where.get(found, ("", "", ""))
+        out.append(Rift(achievement_id=found, name=str(row.get("name") or ""),
+                        map=chart, waypoint=chat, waypoint_name=spot,
+                        tiers=len(row.get("tiers") or ()) or 5))
+    out.sort(key=lambda r: r.name)
+    return out
+
+
+__all__ = ["RAIDS", "WINGS", "ENCOUNTERS", "DUNGEONS", "PATHS", "RIFT_WORDS",
+           "BOSSES", "ENCOUNTER_WORD", "PATH_WORD",
+           "Encounter", "Wing", "Path_", "Dungeon", "Rift", "wings", "dungeons", "rifts"]

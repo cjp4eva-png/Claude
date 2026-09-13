@@ -338,7 +338,9 @@
       line.appendChild(el("span", "name", row.name));
       var state_ = el("span", "state");
       if (row.by_api) {
-        state_.appendChild(el("span", row.ticked ? "ok" : "notyet", row.ticked ? "done" : "not yet"));
+        // What the API says, in its own words: "1 of 4 bosses done this week",
+        // not a yes to something he half did.
+        state_.appendChild(el("span", row.ok ? "ok" : "notyet", row.state));
       } else {
         state_.appendChild(clicky("wp" + (row.ticked ? " done" : ""), row.state, function () {
           post("/api/command/tick", { id: row.id, done: !row.ticked }).then(reload);

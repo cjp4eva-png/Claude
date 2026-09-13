@@ -13,7 +13,7 @@ import json
 import unittest
 from pathlib import Path
 
-from compass.command import Mine
+from compass.command import Activity, Mine
 from compass.graph import Graph
 from compass.projects import PlanBuilder, Project, ProjectStore
 from compass.projects.plan import Line, Plan
@@ -329,6 +329,142 @@ class TheSameMarkerOnBothScreensTests(unittest.TestCase):
         self.assertFalse(trip.can_tick, "one tick cannot stand for every step of a trip")
 
 
+class WhatTheApiTicksTests(unittest.TestCase):
+    """A wing is four encounters and a dungeon four paths: the row counts them
+    rather than answering yes or no to something he half did."""
+
+    def setUp(self) -> None:
+        from compass.account import AccountState, AreaStatus
+        from compass.gamelists import Dungeon, Encounter, Path_, Wing
+
+        self.lists = {
+            "wings": [Wing(id="bastion_of_the_penitent", name="Bastion of the Penitent",
+                           raid="Bastion of the Penitent", encounters=(
+                               Encounter("cairn", "Cairn the Indomitable", True),
+                               Encounter("mursaat_overseer", "Mursaat Overseer", True),
+                               Encounter("samarog", "Samarog", True),
+                               Encounter("deimos", "Deimos", True)))],
+            "dungeons": [Dungeon(id="ascalonian_catacombs", name="Ascalonian Catacombs", paths=(
+                Path_("ac_story", "Story mode", True), Path_("hodgins", "Hodgins", False),
+                Path_("detha", "Detha", False), Path_("tzark", "Tzark", False)))],
+            "rifts": [],
+        }
+        self.account = AccountState()
+        for area in ("raids", "dungeons", "achievements"):
+            self.account.areas[area] = AreaStatus(area, True, at="2026-09-13T12:00:00+00:00")
+        self.account.raids = {"cairn", "twin_largos", "qadim"}
+        self.account.dungeons = set()
+
+    def said(self, kind: str, key: str) -> tuple[str, bool]:
+        return command.api_progress(self.account, Activity(id="a", what="x", kind=kind, key=key),
+                                    self.lists)
+
+    def test_a_wing_added_whole_counts_its_bosses(self) -> None:
+        self.assertEqual(("1 of 4 bosses done this week", False),
+                         self.said("raid", "wing:bastion_of_the_penitent"))
+
+    def test_a_dungeon_added_whole_counts_its_paths(self) -> None:
+        self.assertEqual(("0 of 4 paths done today", False),
+                         self.said("dungeon", "dungeon:ascalonian_catacombs"))
+
+    def test_one_boss_answers_for_itself(self) -> None:
+        self.assertEqual(("done this week", True), self.said("raid", "encounter:cairn"))
+        self.assertEqual(("not done this week", False), self.said("raid", "encounter:deimos"))
+
+    def test_one_path_answers_for_itself(self) -> None:
+        self.assertEqual(("not done today", False), self.said("dungeon", "path:hodgins"))
+
+    def test_a_wing_he_finished_says_so(self) -> None:
+        self.account.raids = {"cairn", "mursaat_overseer", "samarog", "deimos"}
+        self.assertEqual(("4 of 4 bosses done this week", True),
+                         self.said("raid", "wing:bastion_of_the_penitent"))
+
+    def test_an_area_nobody_has_read_never_reads_as_none_done(self) -> None:
+        from compass.account import AccountState
+
+        self.account = AccountState()          # nothing observed at all
+        self.assertEqual(("not read yet", False),
+                         self.said("raid", "wing:bastion_of_the_penitent"))
+        self.assertEqual(("not read yet", False),
+                         self.said("dungeon", "dungeon:ascalonian_catacombs"))
+
+
+class WhatARiftMapSaysTests(unittest.TestCase):
+    def setUp(self) -> None:
+        from compass.account import AccountState, AreaStatus
+        from compass.gamelists import Rift
+
+        self.lists = {"wings": [], "dungeons": [],
+                      "rifts": [Rift(achievement_id=7061, name="Mount Maelstrom Incursions",
+                                     map="Mount Maelstrom", tiers=5)]}
+        self.account = AccountState()
+        self.account.areas["achievements"] = AreaStatus("achievements", True,
+                                                        at="2026-09-13T12:00:00+00:00")
+
+    def said(self) -> tuple[str, bool]:
+        return command.api_progress(self.account,
+                                    Activity(id="a", what="Mount Maelstrom Incursions",
+                                             kind="rift", key="rift:7061", cadence="weekly"),
+                                    self.lists)
+
+    def test_a_map_he_has_not_touched_this_week_says_so(self) -> None:
+        self.assertEqual(("not started this week", False), self.said())
+
+    def test_a_map_in_progress_counts_its_tiers(self) -> None:
+        from compass.account import AchievementProgress
+
+        self.account.achievements[7061] = AchievementProgress(
+            achievement_id=7061, current=2, maximum=5, done=False)
+        self.assertEqual(("2 of 5 this week", False), self.said())
+
+    def test_a_map_he_finished_reads_as_finished(self) -> None:
+        from compass.account import AchievementProgress
+
+        self.account.achievements[7061] = AchievementProgress(
+            achievement_id=7061, current=5, maximum=5, done=True)
+        self.assertEqual(("5 of 5 this week", True), self.said())
+
+    def test_unread_achievements_are_not_an_unstarted_week(self) -> None:
+        from compass.account import AccountState
+
+        self.account = AccountState()
+        self.assertEqual(("not read yet", False), self.said())
+
+
+class TheChecklistSaysWhenItWasReadTests(unittest.TestCase):
+    """A list read before a reset is not today's list, and the only way to tell
+    one from the other is to say when it was read."""
+
+    def setUp(self) -> None:
+        self.store, self.plans = a_world(a_plan("Conflux", "High", [a_line("Bought thing")]))
+
+    def said(self, minutes: float | None) -> str:
+        from compass.account import AccountState
+
+        account = AccountState()
+        if minutes is not None:
+            read = NOW - _dt.timedelta(minutes=minutes)
+            account.account_at = read.isoformat()
+        return command.checklist(account, Mine(), self.store, self.plans, {}, NOW)["subline"]
+
+    def test_the_subline_carries_the_read_time(self) -> None:
+        self.assertTrue(self.said(12).endswith(" · read 12 minutes ago"), self.said(12))
+
+    def test_one_minute_is_a_minute(self) -> None:
+        self.assertTrue(self.said(1).endswith(" · read just now"), self.said(1))
+        self.assertTrue(self.said(2).endswith(" · read 2 minutes ago"), self.said(2))
+
+    def test_hours_and_days_when_it_has_been_longer(self) -> None:
+        self.assertTrue(self.said(200).endswith(" · read 3.3 hours ago"), self.said(200))
+        self.assertTrue(self.said(5000).endswith(" · read 3.5 days ago"), self.said(5000))
+
+    def test_never_read_says_so_rather_than_pretending_to_be_fresh(self) -> None:
+        self.assertTrue(self.said(None).endswith(" · not read yet"), self.said(None))
+
+    def test_the_day_is_still_the_first_thing_it_says(self) -> None:
+        self.assertTrue(self.said(12).startswith("Sunday 13 September"), self.said(12))
+
+
 class TheGaugesFollowTheListTests(unittest.TestCase):
     """A gauge's position is the rank of its Do next line, never its project.
 
@@ -404,7 +540,7 @@ class TodayTests(unittest.TestCase):
     def test_an_area_nobody_has_read_says_so_and_never_zero(self) -> None:
         rows = {r["name"]: r for r in command.checklist(None, Mine(), self.store, self.plans, {}, NOW)["rows"]}
         self.assertEqual("not read yet", rows["Wizard's Vault, daily"]["state"])
-        self.assertEqual("the recorder does not read the daily objectives yet; it will",
+        self.assertEqual("the recorder reads these every 30 minutes; nothing read yet",
                          rows["Wizard's Vault, daily"]["detail"])
         self.assertEqual("not read yet", rows["Daily crafts"]["state"])
 
@@ -424,9 +560,10 @@ class TodayTests(unittest.TestCase):
         self.assertIn("not yet: Kill 12 enemies", row["detail"])
         self.assertIn("the daily meta is 2 of 3", row["detail"])
 
-    def test_a_meta_past_its_bar_is_done_not_seven_of_six(self) -> None:
+    def test_a_meta_past_its_bar_says_done_and_still_says_the_count(self) -> None:
         """The Vault counts every objective completed, not only the meta's own,
-        so a finished week answers 7 of 6 - which is a number, not a sentence."""
+        so a finished week answers 7 of 6.  "7 of 6" alone is a number, not a
+        sentence; "done" alone hides a count he chooses by."""
         from compass.account import AccountState, AreaStatus
 
         account = AccountState()
@@ -436,8 +573,27 @@ class TodayTests(unittest.TestCase):
                                        "objectives": [{"title": "Complete a Convergence",
                                                        "progress_current": 0, "progress_complete": 1}]}
         row = command.vault_row(account, "weekly")
-        self.assertIn("the weekly meta is done", row["detail"])
-        self.assertNotIn("7 of 6", row["detail"])
+        self.assertIn("the weekly meta is done, 7 of 6", row["detail"])
+
+    def test_a_meta_exactly_on_its_bar_is_done_too(self) -> None:
+        from compass.account import AccountState, AreaStatus
+
+        account = AccountState()
+        account.areas["wizardsvault_daily"] = AreaStatus("wizardsvault_daily", True)
+        account.wizardsvault_daily = {"meta_progress_current": 4, "meta_progress_complete": 4,
+                                      "objectives": []}
+        self.assertIn("the daily meta is done, 4 of 4", command.vault_row(account, "daily")["detail"])
+
+    def test_a_meta_short_of_its_bar_says_how_short(self) -> None:
+        from compass.account import AccountState, AreaStatus
+
+        account = AccountState()
+        account.areas["wizardsvault_daily"] = AreaStatus("wizardsvault_daily", True)
+        account.wizardsvault_daily = {"meta_progress_current": 3, "meta_progress_complete": 4,
+                                      "objectives": []}
+        said = command.vault_row(account, "daily")["detail"]
+        self.assertIn("the daily meta is 3 of 4", said)
+        self.assertNotIn("done", said)
 
     def test_his_own_activity_is_his_to_tick(self) -> None:
         mine = Mine(path=Mine.file(self.root / "state"))

@@ -61,6 +61,7 @@ from .graph.valuation import Graph, net_after_fees
 from .holdings import fetch_holdings
 from .manifest import MANIFEST_FILENAME, parse_time
 from .position import CostBasis, Sale, fifo
+from . import gamelists
 from .projects import (EarnedTable, Index as ProjectIndex, Project, ProjectStore, RequirementData,
                        load_gw2app_sources, load_minis, load_wardrobe_sources, load_wiki_item_ids,
                        matches as project_matches, overlaps as project_overlaps, what_he_holds,
@@ -555,9 +556,13 @@ class AppState:
         account the recorder read."""
         graph, _ = self.snapshot()
         built = self.plans()
+        reference = Path(self.settings.reference.directory)
         return command_screen.build(built["store"], built["plans"], account=graph.account,
                                     mine=self.mine(), names=graph.reference.items,
-                                    events=self.events())
+                                    events=self.events(),
+                                    lists={"wings": gamelists.wings(reference),
+                                           "dungeons": gamelists.dungeons(reference),
+                                           "rifts": gamelists.rifts(reference)})
 
     def command_search(self, text: str) -> dict[str, Any]:
         """What he can pin or add, from what the data already knows.
@@ -575,15 +580,45 @@ class AppState:
                 found.append({"what": name, "kind": "event", "key": name,
                               "note": str(event.get("category") or "")})
         graph, _ = self.snapshot()
+        reference = Path(self.settings.reference.directory)
         for kind, folder, filename in (("world boss", "api-worldbosses", "worldbosses.jsonl"),
-                                       ("map chest", "api-mapchests", "mapchests.jsonl"),
-                                       ("dungeon", "api-dungeons", "dungeons.jsonl"),
-                                       ("raid", "api-raids", "raids.jsonl")):
-            for row in _rows_of(Path(self.settings.reference.directory) / folder / filename):
+                                       ("map chest", "api-mapchests", "mapchests.jsonl")):
+            for row in _rows_of(reference / folder / filename):
                 key = str(row.get("id") or "")
                 said = key.replace("_", " ")
                 if key and wanted in said.lower():
                     found.append({"what": said.title(), "kind": kind, "key": key, "note": kind})
+        # A raid is eight wings and thirty encounters, and he runs encounters:
+        # "cairn" has to find Cairn the Indomitable, not only the wing he is in.
+        for wing in gamelists.wings(reference):
+            if wanted in wing.name.lower():
+                found.append({"what": wing.name, "kind": "raid", "key": f"wing:{wing.id}",
+                              "note": f"raid wing, {len(wing.encounters)} {wing.word}"})
+            for boss in wing.encounters:
+                if wanted in boss.name.lower():
+                    found.append({"what": boss.name, "kind": "raid",
+                                  "key": f"encounter:{boss.id}", "note": f"raid, {wing.name}"})
+        # The same for dungeons: nobody runs "Ascalonian Catacombs", they run
+        # Hodgins.
+        for dungeon in gamelists.dungeons(reference):
+            if wanted in dungeon.name.lower():
+                found.append({"what": dungeon.name, "kind": "dungeon",
+                              "key": f"dungeon:{dungeon.id}",
+                              "note": f"dungeon, {len(dungeon.paths)} paths"})
+            for path in dungeon.paths:
+                if wanted in path.name.lower():
+                    found.append({"what": f"{dungeon.name}: {path.name}", "kind": "dungeon",
+                                  "key": f"path:{path.id}", "note": f"dungeon path, {dungeon.name}"})
+        # The rift maps answer to their own name and to the two words he would
+        # actually type for them.
+        for rift in gamelists.rifts(reference):
+            hay = [rift.name.lower(), rift.map.lower()] + list(gamelists.RIFT_WORDS)
+            if any(wanted in word for word in hay):
+                where = f"{rift.map}, {rift.waypoint_name}" if rift.waypoint_name else rift.map
+                found.append({"what": rift.name, "kind": "rift",
+                              "key": f"rift:{rift.achievement_id}",
+                              "note": f"weekly rift hunting · {where}",
+                              "waypoint": rift.waypoint})
         for name in _daily_fractals(Path(self.settings.reference.directory)):
             if wanted in name.lower():
                 found.append({"what": name, "kind": "fractal", "key": name, "note": "today's fractals"})
