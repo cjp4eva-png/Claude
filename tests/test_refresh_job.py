@@ -257,6 +257,40 @@ class RefreshJobTests(unittest.TestCase):
         self.assertFalse(health["alive"])
         self.assertFalse(looks_alive(self.settings, self.clock.now()))
 
+    def test_whether_one_is_running_is_asked_of_the_lock(self) -> None:
+        # Waiting for a heartbeat to go quiet took six and three quarter minutes
+        # to notice a job that had been killed.  The lock answers at once, and
+        # cannot mistake a long fetch - which writes no heartbeat for minutes -
+        # for a dead process.
+        from compass.market import InstanceLock
+        from compass.refresh import LOCK_FILENAME, STATE_DIRNAME, is_running
+
+        self.assertFalse(is_running(self.settings), "nothing holds it")
+        path = (Path(self.settings.storage.state_directory) / STATE_DIRNAME / LOCK_FILENAME)
+        held = InstanceLock(path).acquire(note="a job")
+        try:
+            self.assertTrue(is_running(self.settings))
+        finally:
+            held.release()
+        self.assertFalse(is_running(self.settings), "and it is free again the moment it ends")
+
+    def test_a_long_fetch_is_not_mistaken_for_a_dead_job(self) -> None:
+        # The heartbeat is written between sources, not during one: a ten-minute
+        # item load writes nothing at all while it runs.
+        from compass.market import InstanceLock
+        from compass.refresh import LOCK_FILENAME, STATE_DIRNAME, is_running, looks_alive
+
+        job = self.job()
+        job.check()
+        path = (Path(self.settings.storage.state_directory) / STATE_DIRNAME / LOCK_FILENAME)
+        held = InstanceLock(path).acquire(note="part-way through a long fetch")
+        try:
+            later = self.clock.now() + _dt.timedelta(minutes=20)
+            self.assertFalse(looks_alive(self.settings, later), "the heartbeat has gone quiet")
+            self.assertTrue(is_running(self.settings), "and it is still very much running")
+        finally:
+            held.release()
+
     def test_a_dead_job_is_not_mistaken_for_a_quiet_one(self) -> None:
         job = self.job()
         job.check()

@@ -447,11 +447,13 @@ DEAD_AFTER_MINUTES = 5.0
 
 
 def looks_alive(settings: Settings, now: _dt.datetime | None = None) -> bool:
-    """Whether a refresh job is running on this computer.
+    """Whether the job has said anything lately, for a screen to read.
 
-    Read from the heartbeat rather than from the lock file: a lock left behind
-    by a killed process would say "running" for ever, and the whole point of a
-    heartbeat is that only a live process can write one.
+    The heartbeat, not the lock: reading is all a screen may do, and "running,
+    last said something just now" is what a person wants to see.  It lags - a
+    job that died a minute ago still reads as alive - which is right for a
+    sentence on a screen and wrong for deciding whether to start one.  That is
+    what ``is_running`` is for.
     """
     now = now or _dt.datetime.now(tz=_dt.timezone.utc)
     health = read_health(settings)
@@ -459,6 +461,37 @@ def looks_alive(settings: Settings, now: _dt.datetime | None = None) -> bool:
         return False
     age = health_age_minutes(health, now)
     return age is not None and age < DEAD_AFTER_MINUTES
+
+
+def is_running(settings: Settings) -> bool:
+    """Whether a refresh job holds the lock on this computer, right now.
+
+    The exact question, asked of the operating system: the job holds an
+    exclusive lock that is released the instant its process ends, however it
+    ends.  Nothing here waits for silence, so a job part-way through a long
+    fetch - which writes no heartbeat for minutes - is never mistaken for a
+    dead one, and a job that was killed a second ago is never mistaken for a
+    live one.
+
+    Taking the lock to find out means holding it for the instant of the test.
+    A job starting in exactly that instant would see it held and exit; the next
+    check starts one a minute later, so the cost of losing that race is a
+    minute, and the cost of not asking this way was seven.
+    """
+    from .market import InstanceLock, RecorderAlreadyRunning
+
+    path = Path(settings.storage.state_directory) / STATE_DIRNAME / LOCK_FILENAME
+    try:
+        lock = InstanceLock(path).acquire(note="checking")
+    except RecorderAlreadyRunning:
+        return True
+    except OSError:
+        # The folder is unreachable or the file cannot be opened.  Say nothing
+        # is running rather than nothing at all: a refused start is one line in
+        # a log, and a job that never starts is silence.
+        return False
+    lock.release()
+    return False
 
 
 def _plainly(name: str) -> str:
@@ -506,4 +539,5 @@ def update_words(settings: Settings, *, now: _dt.datetime | None = None) -> str 
 
 
 __all__ = ["RefreshJob", "Pass", "SourceRun", "read_health", "health_age_minutes", "looks_alive",
-           "update_words", "HEALTH_FILENAME", "LOCK_FILENAME", "STATE_DIRNAME", "DEAD_AFTER_MINUTES"]
+           "is_running", "update_words", "HEALTH_FILENAME", "LOCK_FILENAME", "STATE_DIRNAME",
+           "DEAD_AFTER_MINUTES"]

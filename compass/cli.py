@@ -536,9 +536,10 @@ def cmd_gw2app_run(args: argparse.Namespace) -> int:
     return 0
 
 
-#: How often the puller looks to see whether the refresh job is still alive.
-#: The job writes a heartbeat every minute, so five minutes of silence is dead.
-REFRESH_KEEPER_SECONDS = 300.0
+#: How often the puller looks to see whether the refresh job is still running.
+#: It asks the lock, which answers exactly and at once, so this interval is the
+#: whole delay between a job dying and its replacement starting.
+REFRESH_KEEPER_SECONDS = 60.0
 
 
 def _keep_the_refresh_job_running(settings: Settings, stop: threading.Event) -> None:
@@ -549,12 +550,12 @@ def _keep_the_refresh_job_running(settings: Settings, stop: threading.Event) -> 
     Starting it is all this does - the job holds its own lock, so a second copy
     exits at once, and nothing here can take a running one down.
     """
-    from .refresh import looks_alive
+    from .refresh import is_running
 
     log = get_logger("gw2app")
     while not stop.is_set():
         try:
-            if not looks_alive(settings):
+            if not is_running(settings):
                 log.info("refresh job is not running; starting it")
                 _start_detached("refresh")
         except Exception as exc:  # noqa: BLE001 - the puller's own work comes first
