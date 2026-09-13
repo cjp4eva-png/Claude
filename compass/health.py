@@ -52,6 +52,17 @@ NAS_ARCHIVES = r"\\192.168.1.88\NAZ\GW2BlackBox-rebuild\archives"
 BACKUP_TASK = "GW2 Black Box - backup to NAS"
 COMBINE_TASK = "GW2 Black Box - combine every PC"
 
+#: Computers that have been renamed, old name -> the name they have now.
+#:
+#: The drop archive files every drop under whatever Windows called the machine
+#: at the time, and it is never rewritten: those rows are the history.
+#: CHINO-DESKTOP was called GAMING-PC until it was renamed in mid-August 2026,
+#: so its first 1.5 million drops are filed under the old name.  A screen that
+#: showed both would be showing two computers that do not exist, so the old
+#: name is folded into the new one here, on the way to the screen, and never
+#: appears on it.
+RENAMED_MACHINES = {"GAMING-PC": "CHINO-DESKTOP"}
+
 FOOTER = ("Reads the health files every minute. A line turns red the moment a program stops "
           "answering, with the time it stopped, and the taskbar button flashes.")
 
@@ -388,13 +399,44 @@ def archive_path() -> Path:
     return Path(os.environ.get(ARCHIVE_ENV, "")).joinpath(*ARCHIVE_PARTS)
 
 
-def newest_drop_per_machine(path: Path | None = None) -> tuple[dict[str, str], str]:
-    """The newest recorded drop on each computer, and any reason it is unknown.
+def real_name(machine: Any) -> str:
+    """What a computer is called now, whatever the archive filed it under."""
+    said = str(machine or "").strip()
+    return RENAMED_MACHINES.get(said.upper(), said)
+
+
+def fold_renames(rows: Iterable[tuple[Any, Any, Any]]) -> dict[str, dict[str, Any]]:
+    """Per computer: how many drops, and the newest, old names folded in.
+
+    Merged rather than hidden: a renamed computer's counts add up and its newest
+    drop is the newest under either name.
+    """
+    folded: dict[str, dict[str, Any]] = {}
+    for machine, drops, newest in rows:
+        name = real_name(machine)
+        if not name:
+            continue
+        held = folded.setdefault(name, {"drops": 0, "newest": ""})
+        held["drops"] += int(drops or 0)
+        at = parse_time(str(newest)) if newest else None
+        keeping = parse_time(str(held["newest"])) if held["newest"] else None
+        if at is not None and (keeping is None or at > keeping):
+            held["newest"] = str(newest)
+    return folded
+
+
+def newest_drop_per_machine(path: Path | None = None) -> tuple[dict[str, dict[str, Any]], str]:
+    """Each computer's drops - how many, and the newest - and any reason it is
+    unknown.
 
     Read-only, and read without ever taking a write lock: the task that
     combines every computer's archive holds this same file, and a window must
-    never be the reason a combine fails.  Only the time per computer is read;
-    nothing here is stored.
+    never be the reason a combine fails.  Nothing here is stored.
+
+    The count comes free: both readings are the same scan of the same covering
+    index - measured at 0.18 s on the 1.5 million row archive - so counting
+    costs nothing and lets a rename be folded in as a merge rather than a
+    choice between two rows.
     """
     path = path or archive_path()
     if not path.is_file():
@@ -404,30 +446,83 @@ def newest_drop_per_machine(path: Path | None = None) -> tuple[dict[str, str], s
     except sqlite3.Error as exc:
         return {}, f"the drop archive could not be opened ({exc.__class__.__name__})"
     try:
-        rows = conn.execute("SELECT machine, MAX(occurred_at) FROM events GROUP BY machine").fetchall()
+        rows = conn.execute("SELECT machine, COUNT(*), MAX(occurred_at) "
+                            "FROM events GROUP BY machine").fetchall()
     except sqlite3.Error as exc:
         return {}, f"the drop archive could not be read ({exc.__class__.__name__})"
     finally:
         conn.close()
-    return {str(m): str(at) for m, at in rows if m and at}, ""
+    return fold_renames(rows), ""
 
 
-def _recording_row(now: _dt.datetime) -> Row:
-    newest, trouble = newest_drop_per_machine()
+def _at_or_never(stamp: Any) -> _dt.datetime:
+    """For ordering: the time itself, and the beginning of time for no time.
+
+    Stamps from two computers can be written with different offsets, and then
+    the later one is not the larger string.
+    """
+    at = parse_time(str(stamp)) if stamp else None
+    return at or _dt.datetime.min.replace(tzinfo=_dt.timezone.utc)
+
+
+def _drop_phrase(stamp: Any, now: _dt.datetime) -> str:
+    """The newest drop's time, and its day when that is not today.
+
+    Always a time.  "None today" on its own was the fault of the first night:
+    the newest drop was eleven hours old and the line said nothing about when.
+    """
+    at = parse_time(str(stamp)) if stamp else None
+    if at is None:
+        return "at a time that could not be read"
+    local, today = at.astimezone(), now.astimezone().date()
+    if local.date() == today:
+        return f"{local:%H:%M}"
+    if local.date() == today - _dt.timedelta(days=1):
+        return f"yesterday {local:%H:%M}"
+    return f"on {day_and_month(stamp)} {local:%H:%M}"
+
+
+def _which_copy(pc: str, backups: Mapping[str, _dt.datetime] | None,
+                combine: Mapping[str, Any] | None) -> str:
+    """Which copy of the archive those times were read from.
+
+    This window reads the combined archive on this computer.  A drop recorded
+    on another one reaches it by that computer's backup to the NAS and then this
+    computer's combine, so the line can never be fresher than the two of them
+    together - every two hours and every three.  Saying so is the honesty: a
+    line that looked live would be claiming something no copy on this disk can
+    support.
+    """
+    at = (backups or {}).get(pc)
+    combined = (combine or {}).get("last_run")
+    said = []
+    if at is not None:
+        said.append(f"from the {when(at.isoformat())} backup")
+    if combined:
+        said.append(f"combined {when(combined)}")
+    return ", ".join(said)
+
+
+def _recording_row(now: _dt.datetime, backups: Mapping[str, _dt.datetime] | None = None,
+                   combine: Mapping[str, Any] | None = None) -> Row:
+    per_machine, trouble = newest_drop_per_machine()
     if trouble:
         return Row("recording", "Recording", Chip("cannot say", "bad"), trouble, [], problem=True)
-    if not newest:
+    if not per_machine:
         return Row("recording", "Recording", Chip("working", "busy"),
-                   "No drops recorded on any computer yet", [])
-    today = now.astimezone().date()
-    ordered = sorted(newest.items(), key=lambda pair: pair[1], reverse=True)
+                   "no drops recorded yet", [])
+    ordered = sorted(per_machine.items(), key=lambda pair: _at_or_never(pair[1]["newest"]),
+                     reverse=True)
     parts = []
-    for pc, stamp in ordered:
-        at = parse_time(stamp)
-        if at is not None and at.astimezone().date() == today:
-            parts.append(f"Last drop {when(stamp)} on {pc}" if not parts else f"{when(stamp)} on {pc}")
-        else:
-            parts.append(f"none today on {pc}")
+    for pc, held in ordered:
+        if not held.get("newest"):
+            parts.append(f"no drops recorded yet on {pc}")
+            continue
+        said = f"{_drop_phrase(held['newest'], now)} on {pc}"
+        parts.append(said if parts else f"Last drop {said}")
+    copy = _which_copy(ordered[0][0], backups, combine)
+    if copy:
+        parts.append(copy)
     return Row("recording", "Recording", Chip("working", "busy"), " · ".join(parts), [])
 
 
@@ -446,16 +541,22 @@ def nas_backups(root: str | None = None) -> tuple[dict[str, _dt.datetime], str]:
         for child in folder.iterdir():
             archive = child / "archive.db"
             if child.is_dir() and archive.is_file():
-                found[child.name] = _dt.datetime.fromtimestamp(archive.stat().st_mtime,
-                                                               tz=_dt.timezone.utc)
+                at = _dt.datetime.fromtimestamp(archive.stat().st_mtime, tz=_dt.timezone.utc)
+                # A folder under a computer's old name is that computer: the
+                # newest of the two is when it last backed anything up.
+                name = real_name(child.name)
+                if name not in found or at > found[name]:
+                    found[name] = at
         return found, "" if found else f"no computer has backed anything up to {root} yet"
     except OSError as exc:
         return {}, f"the backup folder on the NAS could not be listed ({exc.__class__.__name__})"
 
 
-def _backup_row(now: _dt.datetime) -> Row:
-    found, trouble = nas_backups()
-    task = task_info(BACKUP_TASK)
+def _backup_row(now: _dt.datetime, found: Mapping[str, _dt.datetime] | None = None,
+                trouble: str | None = None, task: Mapping[str, Any] | None = None) -> Row:
+    if found is None or trouble is None:
+        found, trouble = nas_backups()
+    task = task if task is not None else task_info(BACKUP_TASK)
     if trouble:
         return Row("backup", "Backed up to the NAS", Chip("cannot say", "bad"), trouble,
                    _last_good(found, now), problem=True)
@@ -484,8 +585,8 @@ def _last_good(found: Mapping[str, _dt.datetime], now: _dt.datetime) -> list[str
                                               for pc, at in sorted(found.items()))]
 
 
-def _combine_row(now: _dt.datetime) -> Row:
-    task = task_info(COMBINE_TASK)
+def _combine_row(now: _dt.datetime, task: Mapping[str, Any] | None = None) -> Row:
+    task = task if task is not None else task_info(COMBINE_TASK)
     if task.get("trouble"):
         return Row("combine", "Combined from every PC", Chip("cannot say", "bad"),
                    task["trouble"], [], problem=True)
@@ -563,7 +664,13 @@ def _build(settings: Settings, now: _dt.datetime) -> dict[str, Any]:
 
     programs = [_recorder_row(settings, now), _puller_row(settings, now), _refresh_row(settings, now)]
     cells = _data_cells(settings, now)
-    drops = [_recording_row(now), _backup_row(now), _combine_row(now)]
+    # One look at the NAS folder and one question to Task Scheduler, shared
+    # by the three rows that need them.
+    backups, nas_trouble = nas_backups()
+    backup_task, combine_task = task_info(BACKUP_TASK), task_info(COMBINE_TASK)
+    drops = [_recording_row(now, backups, combine_task),
+             _backup_row(now, backups, nas_trouble, backup_task),
+             _combine_row(now, combine_task)]
     problems = [r.key for r in programs + drops if r.problem] + [c.key for c in cells if c.problem]
     header = "everything running" if not problems else (
         "1 problem" if len(problems) == 1 else f"{len(problems)} problems")
@@ -582,5 +689,5 @@ def _build(settings: Settings, now: _dt.datetime) -> dict[str, Any]:
 
 
 __all__ = ["picture", "newest_drop_per_machine", "nas_backups", "task_info", "archive_path",
-           "Row", "Cell", "Chip", "FOOTER", "HEARTBEAT_ALLOWANCE", "NAS_ARCHIVES",
-           "BACKUP_TASK", "COMBINE_TASK"]
+           "fold_renames", "real_name", "Row", "Cell", "Chip", "FOOTER", "HEARTBEAT_ALLOWANCE",
+           "NAS_ARCHIVES", "BACKUP_TASK", "COMBINE_TASK", "RENAMED_MACHINES"]

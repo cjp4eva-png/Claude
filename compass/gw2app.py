@@ -120,6 +120,9 @@ class Gw2AppPuller:
         self.item_ids = item_ids or (lambda: ())
         self.tradable_ids = tradable_ids or (lambda: ())
         self.priority_ids = priority_ids or (lambda: ())
+        #: When it will look again once everything is cached.  None while there
+        #: is anything left to fetch: then the queue is what there is to say.
+        self.next_check_at: str | None = None
         #: Other slow lanes sharing this process, by name -> what they are doing.
         #: The health window shows them on this program's row.
         self.lanes: dict[str, Any] = {}
@@ -352,6 +355,11 @@ class Gw2AppPuller:
 
     # --------------------------------------------------------------- loop --
 
+    #: How long the puller sleeps once everything is cached.  Written into the
+    #: health file as a clock time the moment it goes idle, because "checking
+    #: again within the hour" is not something a person can hold you to.
+    IDLE_SECONDS = 3600.0
+
     #: How often the health file is written while nothing is happening.  It
     #: says "still here", not "something happened", so an hour of quiet must not
     #: make it look like a dead process.
@@ -384,15 +392,19 @@ class Gw2AppPuller:
                 continue
             task = self.step()
             if task is None:
+                self.next_check_at = (self.clock.now()
+                                      + _dt.timedelta(seconds=self.IDLE_SECONDS)).isoformat()
                 if not idle_logged:
                     self.progress.passes += 1
                     self._save_progress()
-                    self.log.info("gw2app puller idle: everything cached; checking again in an hour")
+                    self.log.info("gw2app puller idle: everything cached; checking again at %s",
+                                  self.next_check_at)
                     idle_logged = True
-                if self._heartbeat_wait(3600.0, stop):
+                if self._heartbeat_wait(self.IDLE_SECONDS, stop):
                     break
                 self._plan = []
                 continue
+            self.next_check_at = None
             idle_logged = False
         self._save_progress()
         self.write_health()
@@ -422,6 +434,7 @@ class Gw2AppPuller:
             "queued": remaining,
             "eta_hours": round(remaining / max(rate, 0.01) / 3600.0, 1) if remaining else 0.0,
             "passes": self.progress.passes,
+            "next_check_at": self.next_check_at,
             "cache": str(self.root),
             # Any other lane running in this process - Peu Research Center - so
             # the health window has one row per program rather than per lane.

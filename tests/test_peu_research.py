@@ -23,9 +23,10 @@ from tests.compass_support import make_settings, temp_root
 
 
 class Answer:
-    def __init__(self, body: Any) -> None:
+    def __init__(self, body: Any, status: int = 200) -> None:
         self.body = json.dumps(body).encode("utf-8")
         self.headers: dict[str, str] = {}
+        self.status = status
 
 
 class WhatItAsksFor(unittest.TestCase):
@@ -67,7 +68,16 @@ class TheLaneTests(unittest.TestCase):
         self.asked: list[str] = []
         self.http = mock.Mock()
         self.http.get.side_effect = lambda url: self._answer(url)
-        self.lane = PeuLane(self.settings, http=self.http)
+        self.logger = mock.Mock()
+        self.lane = PeuLane(self.settings, http=self.http, logger=self.logger)
+
+    def logged(self) -> list[str]:
+        """Every line the lane wrote, rendered as the log file would hold it."""
+        said = []
+        for call in self.logger.info.call_args_list + self.logger.warning.call_args_list:
+            shape, *rest = call.args
+            said.append(shape % tuple(rest) if rest else shape)
+        return said
 
     def _answer(self, url: str) -> Answer:
         self.asked.append(url)
@@ -102,6 +112,40 @@ class TheLaneTests(unittest.TestCase):
         self.lane.fetch_one(first)
         again = PeuLane(self.settings, http=self.http)
         self.assertEqual(len(pages()) - 1, len(again.due()))
+
+    def test_every_request_is_written_down(self) -> None:
+        # Thirty-three requests to somebody else's site left no record at all on
+        # 2026-09-13, and a pace nobody can read off a log is a pace nobody can
+        # hold us to.  Url, status, bytes, seconds, and which page it was for.
+        page = next(p for p in pages() if p.section == "nodes")
+        self.assertTrue(self.lane.fetch_one(page))
+        lines = [line for line in self.logged() if line.startswith("peu ")]
+        self.assertEqual(1, len(lines), self.logged())
+        for wanted in (f"page={page.section}/{page.key}", f"url={page.url}",
+                       "status=200", "bytes=", "seconds="):
+            self.assertIn(wanted, lines[0])
+
+    def test_a_request_the_site_refused_is_written_down_too(self) -> None:
+        self.http.get.side_effect = RuntimeError("429 Too Many Requests")
+        self.assertFalse(self.lane.fetch_one(pages()[0]))
+        line = next(line for line in self.logged() if line.startswith("peu "))
+        self.assertIn("status=error", line)
+        self.assertIn("429", line)
+        self.assertIn("seconds=", line)
+
+    def test_one_line_per_request_and_no_page_written_twice(self) -> None:
+        for page in pages()[:3]:
+            self.lane.fetch_one(page)
+        self.assertEqual(3, len([line for line in self.logged() if line.startswith("peu ")]))
+
+    def test_the_downloader_does_not_write_the_same_request_again(self) -> None:
+        # The lane writes the request line itself; the downloader's own identical
+        # line is turned down to warnings so the log holds it once.
+        import logging
+
+        lane = PeuLane(self.settings)
+        self.assertEqual(logging.WARNING, lane.http.log.level)
+        self.assertTrue(lane.http.log.name.endswith("gw2app.peu.http"))
 
     def test_it_stands_off_when_the_site_says_too_many(self) -> None:
         self.http.get.side_effect = RuntimeError("429 Too Many Requests")

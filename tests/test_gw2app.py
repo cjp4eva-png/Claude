@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as _dt
 import gzip
 import json
 import threading
@@ -23,6 +24,23 @@ def puller_for(root, transport, *, priority=(), tradable=(), everything=(), rate
     puller = Gw2AppPuller(settings, http=http, clock=clock, item_ids=lambda: everything,
                           tradable_ids=lambda: tradable, priority_ids=lambda: priority)
     return puller, clock
+
+
+class StopWhenItSettles(ManualClock):
+    """A clock that ends the run the moment the puller settles into its wait.
+
+    The puller's idle wait is an hour, written in sixty-second slices; this lets
+    one slice pass and then stops it, which is the same path a real hour takes.
+    """
+
+    def __init__(self, stop: threading.Event) -> None:
+        super().__init__()
+        self.stop = stop
+
+    def wait(self, seconds: float, event: threading.Event | None = None) -> bool:
+        if seconds >= 60.0:
+            self.stop.set()
+        return super().wait(seconds, event)
 
 
 def prices_body(item_id: int, points: int = 3) -> dict:  # type: ignore[type-arg]
@@ -99,6 +117,23 @@ class PullerTests(unittest.TestCase):
         self.assertEqual({"item": [11]}, puller.progress.missing)
         self.assertFalse(puller.item_path(11).is_file())
         self.assertIsNone(puller.step())
+
+    def test_when_everything_is_cached_it_says_when_it_will_look_again(self) -> None:
+        # "Checking again within the hour" is not a time a person can hold you
+        # to; the health file carries the clock time, and the window reads it.
+        settings = make_settings(self.root)
+        stop = threading.Event()
+        clock = StopWhenItSettles(stop)
+        http = HttpClient(transport=self.transport, clock=clock, throttle_seconds=0.0, max_attempts=1)
+        puller = Gw2AppPuller(settings, http=http, clock=clock, item_ids=lambda: ())
+        while puller.step() is not None:
+            pass
+        self.assertIsNone(puller.health_payload()["next_check_at"],
+                          "it says nothing about a next check while there is work left")
+        idle_at = clock.now()
+        puller.run(stop)
+        health = json.loads((puller.state_dir / "health.json").read_text(encoding="utf-8"))
+        self.assertEqual((idle_at + _dt.timedelta(hours=1)).isoformat(), health["next_check_at"])
 
     def test_run_stops_on_the_event(self) -> None:
         puller, clock = puller_for(self.root, self.transport, everything=[])

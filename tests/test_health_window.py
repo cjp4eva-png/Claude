@@ -44,6 +44,16 @@ def day(hour: int, minute: int, day: int = 12) -> str:
     return health.day_and_month(stamp(hour, minute, day))
 
 
+def days_before(now: _dt.datetime, back: int, hour: int, minute: int) -> str:
+    """A stamp exactly ``back`` days before ``now`` on this computer's own clock.
+
+    "Yesterday" is a local day, so a test that wants yesterday has to build it
+    in local time: 14:27 UTC is yesterday in New York and today in Brisbane.
+    """
+    local = now.astimezone() - _dt.timedelta(days=back)
+    return local.replace(hour=hour, minute=minute, second=0, microsecond=0).isoformat()
+
+
 class HealthBase(unittest.TestCase):
     def setUp(self) -> None:
         self.root = temp_root()
@@ -128,10 +138,17 @@ class HealthBase(unittest.TestCase):
             import os
             os.utime(archive, (at.timestamp(), at.timestamp()))
 
-    def write_archive(self, newest: dict[str, str]) -> None:
+    def write_archive(self, newest: dict[str, str], *, fresh: bool = False,
+                      drops: dict[str, int] | None = None) -> None:
+        if fresh:
+            self.archive.unlink(missing_ok=True)
         conn = sqlite3.connect(self.archive)
         conn.execute("CREATE TABLE IF NOT EXISTS events (machine TEXT, occurred_at TEXT)")
         conn.executemany("INSERT INTO events VALUES (?, ?)", sorted(newest.items()))
+        # Older rows, so a count is something a test can add up.
+        for pc, many in (drops or {}).items():
+            conn.executemany("INSERT INTO events VALUES (?, ?)",
+                             [(pc, stamp(1, 0, day=9))] * max(0, many - 1))
         conn.commit()
         conn.close()
 
@@ -315,12 +332,92 @@ class TheOtherStatesTests(HealthBase):
 
 class TheDropFeedTests(HealthBase):
     def test_the_newest_drop_on_each_computer(self) -> None:
+        # Always a time, never "none today" on its own: a drop eleven hours old
+        # is information, and the hour it happened is the information.
         row = self.row(self.picture(), "recording")
         self.assertEqual("Recording", row["name"])
         self.assertEqual("working", row["chip"])
-        self.assertEqual(f"Last drop {at(23, 12)} on CHINO-DESKTOP · none today on DEDICATED-PC",
+        self.assertEqual(f"Last drop {at(23, 12)} on CHINO-DESKTOP · "
+                         f"on {day(9, 1, day=10)} {at(9, 1, day=10)} on DEDICATED-PC · "
+                         f"from the {at(0, 10, day=13)} backup, combined {at(22, 40)}",
                          row["saying"])
         self.assertFalse(row["problem"])
+
+    def test_yesterdays_drop_says_yesterday_and_which_copy_it_read(self) -> None:
+        # The board's line, word for word, from the night it was written: the
+        # newest drop was the previous morning and the line said "none today".
+        self.write_archive({"CHINO-DESKTOP": days_before(NOW, 1, 10, 27)}, fresh=True)
+        row = self.row(self.picture(), "recording")
+        self.assertEqual(f"Last drop yesterday 10:27 on CHINO-DESKTOP · "
+                         f"from the {at(0, 10, day=13)} backup, combined {at(22, 40)}",
+                         row["saying"])
+
+    def test_a_drop_older_than_yesterday_names_the_day(self) -> None:
+        self.write_archive({"CHINO-DESKTOP": days_before(NOW, 4, 22, 14)}, fresh=True)
+        said = self.row(self.picture(), "recording")["saying"]
+        older = _dt.datetime.fromisoformat(days_before(NOW, 4, 22, 14))
+        self.assertTrue(said.startswith(f"Last drop on {older.day} {older:%B} 22:14 on CHINO-DESKTOP"),
+                        said)
+
+    def test_the_old_machine_name_is_folded_into_the_new_one(self) -> None:
+        # GAMING-PC is CHINO-DESKTOP under the name Windows gave it before it
+        # was renamed in mid-August 2026.  One computer, one line, the newest
+        # drop of the two names.
+        self.write_archive({"GAMING-PC": days_before(NOW, 30, 2, 38),
+                            "CHINO-DESKTOP": days_before(NOW, 1, 10, 27)}, fresh=True)
+        said = self.row(self.picture(), "recording")["saying"]
+        self.assertEqual(f"Last drop yesterday 10:27 on CHINO-DESKTOP · "
+                         f"from the {at(0, 10, day=13)} backup, combined {at(22, 40)}", said)
+        self.assertEqual(1, said.count("CHINO-DESKTOP"))
+
+    def test_the_old_name_never_reaches_the_screen(self) -> None:
+        # Not on any line, in any group, under any heading - including the NAS
+        # folder list, which is a screen too.
+        self.write_archive({"GAMING-PC": days_before(NOW, 1, 10, 27)}, fresh=True)
+        self.write_nas({"GAMING-PC": _dt.datetime(2026, 9, 13, 0, 10, tzinfo=_dt.timezone.utc)})
+        self.assertNotIn("GAMING-PC", json.dumps(self.picture()))
+
+    def test_the_counts_of_a_renamed_computer_add_up(self) -> None:
+        # What the archive really holds: 1,498,362 drops under the old name and
+        # 4,993 under the new, which is one computer with 1,503,355.
+        folded = health.fold_renames([("GAMING-PC", 1498362, stamp(6, 38, day=9)),
+                                      ("CHINO-DESKTOP", 4993, stamp(14, 27))])
+        self.assertEqual({"CHINO-DESKTOP"}, set(folded))
+        self.assertEqual(1503355, folded["CHINO-DESKTOP"]["drops"])
+        self.assertEqual(stamp(14, 27), folded["CHINO-DESKTOP"]["newest"])
+
+    def test_the_counts_come_back_from_the_archive_itself(self) -> None:
+        self.write_archive({"CHINO-DESKTOP": stamp(23, 12)}, fresh=True, drops={"CHINO-DESKTOP": 7})
+        found, trouble = health.newest_drop_per_machine(self.archive)
+        self.assertEqual("", trouble)
+        self.assertEqual(7, found["CHINO-DESKTOP"]["drops"])
+        self.assertEqual(stamp(23, 12), found["CHINO-DESKTOP"]["newest"])
+
+    def test_a_computer_with_nothing_on_record(self) -> None:
+        self.write_archive({}, fresh=True)
+        conn = sqlite3.connect(self.archive)
+        conn.execute("CREATE TABLE IF NOT EXISTS events (machine TEXT, occurred_at TEXT)")
+        conn.execute("INSERT INTO events VALUES ('CHINO-DESKTOP', NULL)")
+        conn.commit()
+        conn.close()
+        said = self.row(self.picture(), "recording")["saying"]
+        self.assertTrue(said.startswith("no drops recorded yet on CHINO-DESKTOP"), said)
+
+    def test_an_empty_archive_says_no_drops_recorded_yet(self) -> None:
+        self.write_archive({}, fresh=True)
+        conn = sqlite3.connect(self.archive)
+        conn.execute("CREATE TABLE IF NOT EXISTS events (machine TEXT, occurred_at TEXT)")
+        conn.commit()
+        conn.close()
+        row = self.row(self.picture(), "recording")
+        self.assertEqual("no drops recorded yet", row["saying"])
+        self.assertFalse(row["problem"])
+
+    def test_it_says_what_it_knows_when_the_combine_cannot_be_asked(self) -> None:
+        self.tasks[health.COMBINE_TASK] = {"trouble": "Task Scheduler could not be asked (OSError)"}
+        said = self.row(self.picture(), "recording")["saying"]
+        self.assertIn(f"from the {at(0, 10, day=13)} backup", said)
+        self.assertNotIn("combined", said)
 
     def test_the_backups_and_the_combine(self) -> None:
         p = self.picture()

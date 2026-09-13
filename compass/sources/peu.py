@@ -23,6 +23,14 @@ Dragon's End`` - which is why they are written down rather than derived.
 process beside the gw2.app one, resumable page by page, and a stand-off the
 moment the site says 429 or 5xx.  A whole pull is thirty-three requests; it
 takes about a minute of the site's time once a week.
+
+**And provably politely.**  Every request writes a line in the puller's own log
+- url, status, bytes, seconds, and which page it was for - so the pacing is
+read off the clock in the log rather than taken on trust.  The first pull, on
+2026-09-13, was made from a one-off script whose logging never reached a file,
+and thirty-three requests to somebody else's site left no record anywhere; the
+line is written by the lane itself now, so it does not depend on who built the
+downloader or how that process was started.
 """
 
 from __future__ import annotations
@@ -30,6 +38,7 @@ from __future__ import annotations
 import datetime as _dt
 import hashlib
 import json
+import logging
 import threading
 import time
 from dataclasses import dataclass
@@ -133,6 +142,18 @@ SECTIONS: tuple[str, ...] = ("node-farms", "nodes", "heros-choice-chests", "salv
                              "currencies-to-gold", "exchangeables")
 
 
+def _quiet_downloader() -> Any:
+    """The downloader's own logger, turned down to warnings.
+
+    The lane writes the request line itself, with the page it was for; leaving
+    the downloader's identical line on would put every request in the log
+    twice.  Warnings - a retry, a refusal - still come through.
+    """
+    quiet = get_logger("gw2app.peu.http")
+    quiet.setLevel(logging.WARNING)
+    return quiet
+
+
 # --------------------------------------------------------------- the lane --
 
 class PeuLane:
@@ -153,8 +174,9 @@ class PeuLane:
 
     def __init__(self, settings: Settings, *, http: HttpClient | None = None, logger: Any = None) -> None:
         self.settings = settings
-        self.http = http or HttpClient.from_settings(settings, throttle_seconds=self.SECONDS_BETWEEN)
         self.log = logger or get_logger("gw2app")
+        self.http = http or HttpClient.from_settings(settings, throttle_seconds=self.SECONDS_BETWEEN,
+                                                    logger=_quiet_downloader())
         self.root = Path(settings.reference.directory) / CACHE_DIRNAME
         self.state_dir = Path(settings.storage.state_directory) / "gw2app"
         self.requests = 0
@@ -187,21 +209,32 @@ class PeuLane:
     # -- one page -----------------------------------------------------------
 
     def fetch_one(self, page: Page) -> bool:
-        """Ask for one page and keep it.  False when the site would not answer."""
+        """Ask for one page and keep it.  False when the site would not answer.
+
+        Every outcome is logged, success or not, before anything is decided
+        about it: the log is the record of what was asked of somebody else's
+        site and how long they took to answer.
+        """
+        started = time.monotonic()
         try:
             response = self.http.get(page.url)
         except Exception as exc:  # noqa: BLE001 - one page's failure is not the lane's
+            self._log_request(page, started, status="error", reason=str(exc))
             self.errors += 1
             self.last_error = f"{page.section}/{page.key}: {exc}"
             if any(code in str(exc) for code in ("429", "500", "502", "503", "504")):
                 self._stand_off(str(exc))
             return False
         self.requests += 1
+        self._log_request(page, started, status=getattr(response, "status", None),
+                          size=len(response.body or b""))
         try:
             body = json.loads(response.body.decode("utf-8"))
         except (UnicodeDecodeError, ValueError) as exc:
             self.errors += 1
             self.last_error = f"{page.section}/{page.key}: not JSON ({exc})"
+            self.log.warning("peu answer was not JSON %s",
+                             fields(url=page.url, reason=str(exc)[:120]))
             return False
         path = self.path_of(page)
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -212,6 +245,14 @@ class PeuLane:
         })
         self._backoff = self.BACKOFF_SECONDS
         return True
+
+    def _log_request(self, page: Page, started: float, *, status: Any = None,
+                     size: int | None = None, reason: str = "") -> None:
+        """One line per request, the same facts the gw2.app lane's lines carry."""
+        self.log.info("peu %s", fields(page=f"{page.section}/{page.key}", url=page.url,
+                                       status=status if status is not None else "?",
+                                       bytes=size, seconds=round(time.monotonic() - started, 3),
+                                       reason=reason[:120]))
 
     def _stand_off(self, reason: str) -> None:
         self.backoff_until = time.monotonic() + self._backoff
