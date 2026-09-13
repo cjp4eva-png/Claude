@@ -337,9 +337,12 @@ class TheDropFeedTests(HealthBase):
         row = self.row(self.picture(), "recording")
         self.assertEqual("Recording", row["name"])
         self.assertEqual("working", row["chip"])
+        # The backup named is the one the last combine actually read: the 00:10
+        # one landed after the 22:40 combine, so these drops came through the
+        # one before it.
         self.assertEqual(f"Last drop {at(23, 12)} on CHINO-DESKTOP · "
                          f"on {day(9, 1, day=10)} {at(9, 1, day=10)} on DEDICATED-PC · "
-                         f"from the {at(0, 10, day=13)} backup, combined {at(22, 40)}",
+                         f"from the {at(22, 10)} backup, combined {at(22, 40)}",
                          row["saying"])
         self.assertFalse(row["problem"])
 
@@ -349,7 +352,7 @@ class TheDropFeedTests(HealthBase):
         self.write_archive({"CHINO-DESKTOP": days_before(NOW, 1, 10, 27)}, fresh=True)
         row = self.row(self.picture(), "recording")
         self.assertEqual(f"Last drop yesterday 10:27 on CHINO-DESKTOP · "
-                         f"from the {at(0, 10, day=13)} backup, combined {at(22, 40)}",
+                         f"from the {at(22, 10)} backup, combined {at(22, 40)}",
                          row["saying"])
 
     def test_a_drop_older_than_yesterday_names_the_day(self) -> None:
@@ -367,7 +370,7 @@ class TheDropFeedTests(HealthBase):
                             "CHINO-DESKTOP": days_before(NOW, 1, 10, 27)}, fresh=True)
         said = self.row(self.picture(), "recording")["saying"]
         self.assertEqual(f"Last drop yesterday 10:27 on CHINO-DESKTOP · "
-                         f"from the {at(0, 10, day=13)} backup, combined {at(22, 40)}", said)
+                         f"from the {at(22, 10)} backup, combined {at(22, 40)}", said)
         self.assertEqual(1, said.count("CHINO-DESKTOP"))
 
     def test_the_old_name_never_reaches_the_screen(self) -> None:
@@ -413,9 +416,31 @@ class TheDropFeedTests(HealthBase):
         self.assertEqual("no drops recorded yet", row["saying"])
         self.assertFalse(row["problem"])
 
+    def test_the_backup_named_is_the_one_the_combine_read(self) -> None:
+        # Measured on the owner's own window, 2026-09-13: CHINO-DESKTOP had
+        # backed up at 02:10 and the last combine ran at 01:40, so the drops on
+        # the screen came through the 00:10 backup - and the line said 02:10.
+        self.write_nas({"CHINO-DESKTOP": _dt.datetime(2026, 9, 13, 6, 10, tzinfo=_dt.timezone.utc)})
+        self.tasks[health.BACKUP_TASK] = {"last_run": stamp(6, 10, day=13), "next_run": stamp(8, 10, day=13),
+                                          "result": "0", "failed": False, "trouble": ""}
+        self.tasks[health.COMBINE_TASK] = {"last_run": stamp(5, 40, day=13), "next_run": stamp(8, 40, day=13),
+                                           "result": "0", "failed": False, "trouble": ""}
+        said = self.row(self.picture(), "recording")["saying"]
+        self.assertIn(f"from the {at(4, 10, day=13)} backup, combined {at(5, 40, day=13)}", said)
+        self.assertNotIn(f"from the {at(6, 10, day=13)} backup", said,
+                         "a backup made after the combine has not reached this computer yet")
+
+    def test_a_backup_older_than_the_combine_is_the_one_it_read(self) -> None:
+        # A computer that was off has one old copy on the NAS, and that is the
+        # copy the combine read, whenever it ran.
+        self.write_nas({"CHINO-DESKTOP": _dt.datetime(2026, 9, 10, 6, 10, tzinfo=_dt.timezone.utc)})
+        said = self.row(self.picture(), "recording")["saying"]
+        self.assertIn(f"from the {at(6, 10, day=10)} backup", said)
+
     def test_it_says_what_it_knows_when_the_combine_cannot_be_asked(self) -> None:
         self.tasks[health.COMBINE_TASK] = {"trouble": "Task Scheduler could not be asked (OSError)"}
         said = self.row(self.picture(), "recording")["saying"]
+        # With no combine to place it against, the newest backup is all there is.
         self.assertIn(f"from the {at(0, 10, day=13)} backup", said)
         self.assertNotIn("combined", said)
 

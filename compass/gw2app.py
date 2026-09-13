@@ -148,13 +148,31 @@ class Gw2AppPuller:
                 done.add(int(stem))
         return done
 
+    @staticmethod
+    def _without_repeats(missing: dict[str, list[int]]) -> dict[str, list[int]]:
+        """The missing lists as they should always have been: each id once, in
+        the order it was first seen.  Cleans the file it was loaded from, once."""
+        cleaned: dict[str, list[int]] = {}
+        for kind, ids in (missing or {}).items():
+            seen: list[int] = []
+            for key in ids or ():
+                if key not in seen:
+                    seen.append(key)
+            cleaned[kind] = seen
+        return cleaned
+
     def _load_progress(self) -> Progress:
         path = self.state_dir / PROGRESS_FILENAME
         if path.is_file():
             try:
-                return Progress.from_dict(json.loads(path.read_text(encoding="utf-8")))
+                progress = Progress.from_dict(json.loads(path.read_text(encoding="utf-8")))
             except (OSError, ValueError, TypeError):
-                pass
+                return Progress()
+            # The file it came from is cleaned the first time it is read with
+            # this code: the repeats are already in there, and the health window
+            # reads its "items gw2.app does not have" off the length.
+            progress.missing = self._without_repeats(progress.missing)
+            return progress
         return Progress()
 
     def _save_progress(self) -> None:
@@ -297,7 +315,11 @@ class Gw2AppPuller:
         except HttpError as exc:
             status = exc.status
             if status in (404, 400, 410):
-                self.progress.missing.setdefault(task.kind, []).append(int(task.key) if task.key.isdigit() else -1)
+                # Once, not once per run.  The list is rebuilt from the cache at
+                # every start, so every id gw2.app does not have was asked for
+                # and appended again: 101 real ones had become 808 entries, and
+                # the health window read the line off the length of the list.
+                self._note_missing(task.kind, int(task.key) if task.key.isdigit() else -1)
                 self.progress.errors += 1
                 self.progress.last_error = f"{task.url}: HTTP {status}"
                 self._note_request()
@@ -320,6 +342,12 @@ class Gw2AppPuller:
             self._save_progress()
             self.write_health()
         return task
+
+    def _note_missing(self, kind: str, key: int) -> None:
+        """Write down that gw2.app does not have this, if it is not written down."""
+        missing = self.progress.missing.setdefault(kind, [])
+        if key not in missing:
+            missing.append(key)
 
     def _note_request(self) -> None:
         self.progress.requests += 1
@@ -430,7 +458,7 @@ class Gw2AppPuller:
             "backoff_until": self.progress.backoff_until,
             "cached": {"items": len(self._done["items"]), "prices": len(self._done["prices"]), "hourly": len(self._done["hourly"]),
                        "feeds": sum(1 for name in FEEDS if self.feed_path(name).is_file())},
-            "missing": {k: len(v) for k, v in self.progress.missing.items()},
+            "missing": {k: len(set(v)) for k, v in self.progress.missing.items()},
             "queued": remaining,
             "eta_hours": round(remaining / max(rate, 0.01) / 3600.0, 1) if remaining else 0.0,
             "passes": self.progress.passes,

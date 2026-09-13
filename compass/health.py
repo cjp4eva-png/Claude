@@ -482,8 +482,32 @@ def _drop_phrase(stamp: Any, now: _dt.datetime) -> str:
     return f"on {day_and_month(stamp)} {local:%H:%M}"
 
 
+def _fed_the_combine(at: _dt.datetime | None, combined: _dt.datetime | None,
+                     every: _dt.timedelta | None) -> _dt.datetime | None:
+    """Which of that computer's backups the last combine actually read.
+
+    Naming its newest backup would claim a freshness the copy on this disk does
+    not have: a backup made after the combine ran has not reached this computer
+    yet.  The backups run on a clock - every two hours - so stepping back from
+    the newest one by that interval says which was the last one before the
+    combine, and that is the copy these drops came from.
+    """
+    if at is None or combined is None or at <= combined:
+        return at
+    if every is None or every.total_seconds() <= 0:
+        return None                      # the schedule is unknown; say nothing rather than guess
+    steps = int((at - combined).total_seconds() // every.total_seconds()) + 1
+    return at - steps * every
+
+
+def _every(task: Mapping[str, Any] | None) -> _dt.timedelta | None:
+    """How often a scheduled task runs, from its own last and next run."""
+    last, nxt = parse_time(str((task or {}).get("last_run") or "")), parse_time(str((task or {}).get("next_run") or ""))
+    return nxt - last if last and nxt and nxt > last else None
+
+
 def _which_copy(pc: str, backups: Mapping[str, _dt.datetime] | None,
-                combine: Mapping[str, Any] | None) -> str:
+                combine: Mapping[str, Any] | None, backup: Mapping[str, Any] | None = None) -> str:
     """Which copy of the archive those times were read from.
 
     This window reads the combined archive on this computer.  A drop recorded
@@ -493,18 +517,19 @@ def _which_copy(pc: str, backups: Mapping[str, _dt.datetime] | None,
     line that looked live would be claiming something no copy on this disk can
     support.
     """
-    at = (backups or {}).get(pc)
-    combined = (combine or {}).get("last_run")
+    combined = parse_time(str((combine or {}).get("last_run") or ""))
+    at = _fed_the_combine((backups or {}).get(pc), combined, _every(backup))
     said = []
     if at is not None:
         said.append(f"from the {when(at.isoformat())} backup")
-    if combined:
-        said.append(f"combined {when(combined)}")
+    if combined is not None:
+        said.append(f"combined {when(combined.isoformat())}")
     return ", ".join(said)
 
 
 def _recording_row(now: _dt.datetime, backups: Mapping[str, _dt.datetime] | None = None,
-                   combine: Mapping[str, Any] | None = None) -> Row:
+                   combine: Mapping[str, Any] | None = None,
+                   backup: Mapping[str, Any] | None = None) -> Row:
     per_machine, trouble = newest_drop_per_machine()
     if trouble:
         return Row("recording", "Recording", Chip("cannot say", "bad"), trouble, [], problem=True)
@@ -520,7 +545,7 @@ def _recording_row(now: _dt.datetime, backups: Mapping[str, _dt.datetime] | None
             continue
         said = f"{_drop_phrase(held['newest'], now)} on {pc}"
         parts.append(said if parts else f"Last drop {said}")
-    copy = _which_copy(ordered[0][0], backups, combine)
+    copy = _which_copy(ordered[0][0], backups, combine, backup)
     if copy:
         parts.append(copy)
     return Row("recording", "Recording", Chip("working", "busy"), " · ".join(parts), [])
@@ -668,7 +693,7 @@ def _build(settings: Settings, now: _dt.datetime) -> dict[str, Any]:
     # by the three rows that need them.
     backups, nas_trouble = nas_backups()
     backup_task, combine_task = task_info(BACKUP_TASK), task_info(COMBINE_TASK)
-    drops = [_recording_row(now, backups, combine_task),
+    drops = [_recording_row(now, backups, combine_task, backup_task),
              _backup_row(now, backups, nas_trouble, backup_task),
              _combine_row(now, combine_task)]
     problems = [r.key for r in programs + drops if r.problem] + [c.key for c in cells if c.problem]

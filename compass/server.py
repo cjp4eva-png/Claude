@@ -1061,7 +1061,7 @@ def getmore_payload(graph: Graph, item: Item, quantity: int) -> dict[str, Any]:
     # "2 ways on record." - every way this tab is showing him: the cheapest, the
     # fastest when it is a different road, and the others under it.  The line
     # beside it is the one that lets him add a way the data does not have.
-    on_record = len(others) + (1 if cheapest.get("gold") is not None or result.steps else 0) \
+    on_record = len(others) + (1 if result.method != "unknown" else 0) \
         + (0 if fastest.get("same") else 1)
     book = getattr(graph, "yours", None)
     mine = [{"output_item_id": r.output_item_id, "output": r.output, "output_count": r.output_count,

@@ -135,6 +135,28 @@ class PullerTests(unittest.TestCase):
         health = json.loads((puller.state_dir / "health.json").read_text(encoding="utf-8"))
         self.assertEqual((idle_at + _dt.timedelta(hours=1)).isoformat(), health["next_check_at"])
 
+    def test_an_id_gw2app_does_not_have_is_written_down_once(self) -> None:
+        # It was appended once per run, and the health window reads the line off
+        # the length of the list: 101 real ones had become 808 entries.
+        for _ in range(3):
+            # A fresh puller each time, as a restart is: the done-list is rebuilt
+            # from the cache, so the 404 is asked for again and appended again.
+            self.transport.queue("/items/11?", [Stub(status=404, body="no such item")])
+            puller, _ = puller_for(self.root, self.transport, everything=[11])
+            while puller.step() is not None:
+                pass
+        self.assertEqual({"item": [11]}, puller.progress.missing)
+        self.assertEqual({"item": 1}, puller.health_payload()["missing"])
+
+    def test_a_file_that_already_repeats_them_is_cleaned_when_it_is_read(self) -> None:
+        puller, _ = puller_for(self.root, self.transport, everything=[])
+        puller.progress.missing = {"item": [11, 11, 12, 11, 12]}
+        puller._save_progress()
+        again, _ = puller_for(self.root, self.transport, everything=[])
+        self.assertEqual({"item": [11, 12]}, again.progress.missing,
+                         "each one once, in the order it was first seen")
+        self.assertEqual({"item": 2}, again.health_payload()["missing"])
+
     def test_run_stops_on_the_event(self) -> None:
         puller, clock = puller_for(self.root, self.transport, everything=[])
         stop = threading.Event()
