@@ -58,6 +58,22 @@ class ExpansionTests(unittest.TestCase):
         self.assertEqual("requires End of Dragons", gate.says)
 
 
+    def test_the_negated_wording_is_left_alone(self) -> None:
+        # 38 offers read "account does not own [[Guild Wars 2: Heart of
+        # Thorns]]" - they exist *because* he has not bought it.  Reading that
+        # as "requires Heart of Thorns" would be exactly backwards.
+        self.assertIsNone(read("account does not own [[Guild Wars 2: Heart of Thorns]]",
+                               an_account(access=["PathOfFire"])))
+
+    def test_a_compound_requirement_is_left_alone(self) -> None:
+        # 195 offers ask for an expansion and a World Experience tier in one
+        # sentence.  Answering half of it would read as answering all of it.
+        self.assertIsNone(read(
+            "[[Guild Wars 2: Heart of Thorns|Heart of Thorns]] and "
+            "[[World Experience#Provisions Master|Provisions Master]] 6th tier",
+            an_account(access=["PathOfFire"])))
+
+
 class RankTests(unittest.TestCase):
     def test_a_wvw_rank_says_how_far_off_he_is(self) -> None:
         gate = read("WvW rank 10,000 to purchase", an_account(wvw_rank=107))

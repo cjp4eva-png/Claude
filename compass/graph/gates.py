@@ -10,15 +10,24 @@ road he cannot take into one that says so.
 The patterns are deliberately narrow.  They were measured against the twelve
 hundred wordings on this machine on 2026-09-12 and match exactly these:
 
-* ``[[Guild Wars 2: Heart of Thorns]]`` and the five other expansions - 557
-  offers between them;
+* ``[[Guild Wars 2: Heart of Thorns]]`` and four other expansions - 523 offers
+  between them;
 * ``End of Dragons to purchase`` - 18 offers;
 * ``WvW rank 10,000 to purchase`` - 2 offers;
 * ``Personal Fractal Level of 100`` - 1 offer.
 
-Anything else - including ``level 80 and world rank 14 or higher``, which is
-two requirements in one sentence - is left alone.  A guess that reads like an
-answer is worse than a sentence that says to go and look.
+Three wordings that look like these and are not are left alone on purpose:
+
+* ``account does not own [[Guild Wars 2: Heart of Thorns]]`` - 38 offers that
+  exist *because* he has not bought it.  Reading it as a requirement would be
+  exactly backwards;
+* ``[[Guild Wars 2: Heart of Thorns|Heart of Thorns]] and [[World
+  Experience#Provisions Master|Provisions Master]] 6th tier`` - 195 offers
+  asking two things in one sentence;
+* ``level 80 and world rank 14 or higher`` - the same again.
+
+A guess that reads like an answer is worse than a sentence that says to go and
+look.
 """
 
 from __future__ import annotations
