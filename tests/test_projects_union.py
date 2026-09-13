@@ -206,11 +206,16 @@ class WikiIdentityTests(unittest.TestCase):
 
 
 class EarnedTableTests(unittest.TestCase):
-    def test_the_seed_holds_the_two_the_owner_named(self) -> None:
+    def test_the_seed_holds_what_the_owner_has_named(self) -> None:
         table = EarnedTable.seeded()
         self.assertIsNotNone(table.by_item("Gift of Exploration"))
         self.assertIsNotNone(table.by_item("Gift of Battle"))
-        self.assertEqual([], table.confirmed, "seeded rows wait for the owner")
+        waiting = [r.item for r in table.rows if not r.confirmed]
+        self.assertEqual(["Gift of Exploration", "Gift of Battle"], waiting,
+                         "a seeded row waits for him unless he has already said it")
+        # The two he named on 2026-09-12 are his words already, so they do not.
+        self.assertEqual(["Legendary Insight", "WvW Skirmish Claim Ticket"],
+                         [r.item for r in table.confirmed])
 
     def test_it_survives_a_round_trip_through_the_file(self) -> None:
         root = temp_root()
@@ -219,7 +224,19 @@ class EarnedTableTests(unittest.TestCase):
         table.save(root)
         again = EarnedTable.load(root)
         self.assertEqual(len(table), len(again))
-        self.assertEqual(1, len(again.confirmed))
+        self.assertEqual([r.item for r in table.confirmed], [r.item for r in again.confirmed])
+
+    def test_a_seed_row_the_file_has_never_heard_of_is_merged_in(self) -> None:
+        # The seed lives in the code, so adding one costs nobody an edit to a
+        # file - and a row the file already has is his, and wins.
+        from compass.projects.earned import SEED, Earned
+
+        root = temp_root()
+        EarnedTable([Earned(item="Gift of Battle", activity="his own words", confirmed=True)]).save(root)
+        again = EarnedTable.load(root)
+        self.assertEqual(len(SEED), len(again), "the rest of the seed came in")
+        self.assertEqual("his own words", again.by_item("Gift of Battle").activity,
+                         "what the file says wins; the seed does not overwrite him")
 
     def test_nothing_about_it_runs_on_a_timer(self) -> None:
         import inspect

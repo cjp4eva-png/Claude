@@ -576,8 +576,18 @@ def _vault_mystic_clover(ctx: Mapping[str, Any]) -> tuple[bool, str]:
         return False, (f"no Mystic Clover among {len(listings)} listings - a new season may have "
                        f"dropped it, which is worth knowing")
     row = clover[0]
-    return True, (f"{row.get('cost')} Astral Acclaim for {row.get('item_count')}, "
-                  f"in the {row.get('type')} table (listing {row.get('id')} of {len(listings)})")
+    said = (f"{row.get('cost')} Astral Acclaim for {row.get('item_count')}, "
+            f"in the {row.get('type')} table (listing {row.get('id')} of {len(listings)})")
+    # How many a season is on the account's own listings and nowhere else.  It
+    # is not asked for until the account has actually been read for it, because
+    # a question that fails for want of a snapshot is not a question about data.
+    account = ctx.get("account")
+    if account is not None and getattr(account, "area_observed", None) and account.area_observed("wizardsvault"):
+        limit = account.vault_limits.get(19675)
+        if limit is None:
+            return False, said + "; the account's listings were read and say no cap for it"
+        said += f", up to {limit:,} a season"
+    return True, said
 
 
 def _vault_season(ctx: Mapping[str, Any]) -> tuple[bool, str]:

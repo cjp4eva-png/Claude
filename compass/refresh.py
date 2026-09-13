@@ -40,7 +40,7 @@ from gw2api.settings import Settings
 from gw2api.storage import write_json_atomically
 
 from .manifest import parse_time
-from .pipeline import ReferenceStore, RefreshOutcome
+from .pipeline import RETIRED, ReferenceStore, RefreshOutcome
 from .sources.wiki import PROGRESS_FILENAME as WIKI_PROGRESS_FILENAME
 
 HEALTH_FILENAME = "health.json"
@@ -382,6 +382,8 @@ class RefreshJob:
             manifest_build = manifest.game_build
             game_update = manifest.game_update
             for name, entry in manifest.sources.items():
+                if name in RETIRED:
+                    continue
                 store_rows[name] = {
                     "status": entry.status,
                     "fetched_at": entry.fetched_at,

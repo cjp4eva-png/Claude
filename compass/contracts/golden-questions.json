@@ -272,14 +272,14 @@
     },
     {
       "id": "wizards-vault-mystic-clover-cost",
-      "asks": "What does the Wizard's Vault charge for a Mystic Clover?",
-      "answer": "60 Astral Acclaim each, one at a time, in the Normal rewards table",
+      "asks": "What does the Wizard's Vault charge for a Mystic Clover, and how many a season?",
+      "answer": "60 Astral Acclaim each, in the Normal rewards table, up to 20 a season",
       "source": "api",
       "needs": [
         "api-wizardsvault-listings"
       ],
       "after_adoption": false,
-      "note": "Listing 28, item 19675, on 2026-09-12. The season ending 2026-09-15 replaces the whole list, so this is also the question that says whether the new season's listings arrived."
+      "note": "Listing 28, item 19675, on 2026-09-12. The price is on the public listings; the cap is only on the account's own, read with his key - the addon database records no cap for this offer at all. 'purchased' is never read: the wiki's API page documents it as always 0 (gw2-api issue 84). The season ending 2026-09-15 replaces the whole list, so this is also the question that says whether the new season's listings arrived."
     },
     {
       "id": "wizards-vault-season-dates",

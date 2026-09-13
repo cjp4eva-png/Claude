@@ -1,0 +1,120 @@
+"""Three requirements a vendor offer can carry that the account can answer itself.
+
+Most of the twelve hundred requirement sentences on record say something only a
+person can check, and those stay "check in game".  Three shapes do not: an
+expansion he either bought or did not, a WvW rank the account reports, and a
+fractal level the account reports.  Answering those three turns "requires
+Heart of Thorns (check in game)" into "you own Heart of Thorns", and turns a
+road he cannot take into one that says so.
+
+The patterns are deliberately narrow.  They were measured against the twelve
+hundred wordings on this machine on 2026-09-12 and match exactly these:
+
+* ``[[Guild Wars 2: Heart of Thorns]]`` and the five other expansions - 557
+  offers between them;
+* ``End of Dragons to purchase`` - 18 offers;
+* ``WvW rank 10,000 to purchase`` - 2 offers;
+* ``Personal Fractal Level of 100`` - 1 offer.
+
+Anything else - including ``level 80 and world rank 14 or higher``, which is
+two requirements in one sentence - is left alone.  A guess that reads like an
+answer is worse than a sentence that says to go and look.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Any, Mapping
+
+#: Expansion names as the wiki writes them -> the flag /v2/account reports.
+#: An expansion with no flag here is one the API does not report on, and this
+#: says nothing about it rather than reporting it as unowned.
+ACCESS_FLAGS: Mapping[str, str] = {
+    "heart of thorns": "HeartOfThorns",
+    "path of fire": "PathOfFire",
+    "end of dragons": "EndOfDragons",
+    "secrets of the obscure": "SecretsOfTheObscure",
+    "janthir wilds": "JanthirWilds",
+}
+
+#: A flag that grants another one.  The wiki's API:2/account page documents
+#: exactly one: "PathOfFire ... this flag also implies that the account has
+#: access to Heart of Thorns", and of HeartOfThorns, "accounts that recieve
+#: Heart of Thorns by purchasing Path of Fire will not have this flag set".
+#:
+#: This is not a nicety.  The owner's account reports GuildWars2, PathOfFire,
+#: EndOfDragons, SecretsOfTheObscure and JanthirWilds and no HeartOfThorns, and
+#: without this rule seventy-one vendor offers would have been blocked as
+#: needing an expansion he has had for years.  Nothing else is assumed: no
+#: other implication is documented, so none is invented.
+IMPLIES: Mapping[str, tuple[str, ...]] = {
+    "PathOfFire": ("HeartOfThorns",),
+}
+
+_EXPANSION_LINK = re.compile(r"^\[\[Guild Wars 2:\s*([^\]|]+?)\s*\]\]$", re.I)
+_EXPANSION_PLAIN = re.compile(
+    r"^(Heart of Thorns|Path of Fire|End of Dragons|Secrets of the Obscure|Janthir Wilds)"
+    r"\s+to purchase$", re.I)
+_WVW_RANK = re.compile(r"^WvW rank ([\d,]+)\s+to purchase$", re.I)
+_FRACTAL_LEVEL = re.compile(r"^Personal Fractal Level of (\d+)$", re.I)
+
+
+@dataclass(frozen=True)
+class Gate:
+    """What a requirement asks, and what the account says about it."""
+
+    kind: str                  # expansion | wvw_rank | fractal_level
+    says: str                  # the words for the line
+    met: bool | None = None    # True, False, or None when the account cannot say
+    short_by: int = 0          # how far off, for a rank or a level
+
+
+def _number(said: str) -> int:
+    return int(said.replace(",", ""))
+
+
+def read(requirement: str, account: Any) -> Gate | None:
+    """The one gate this sentence is, or None when it is not one of the three."""
+    said = (requirement or "").strip()
+    if not said:
+        return None
+    found = _EXPANSION_LINK.match(said) or _EXPANSION_PLAIN.match(said)
+    if found:
+        return _expansion(found.group(1), account)
+    found = _WVW_RANK.match(said)
+    if found:
+        return _rank("wvw_rank", "WvW rank", _number(found.group(1)),
+                     getattr(account, "wvw_rank", None) if account is not None else None)
+    found = _FRACTAL_LEVEL.match(said)
+    if found:
+        return _rank("fractal_level", "personal fractal level", _number(found.group(1)),
+                     getattr(account, "fractal_level", None) if account is not None else None)
+    return None
+
+
+def _expansion(name: str, account: Any) -> Gate | None:
+    """Owned, not owned, or an expansion the API says nothing about."""
+    flag = ACCESS_FLAGS.get(name.strip().lower())
+    if flag is None:
+        return None                       # not a flag /v2/account reports; say nothing
+    owned = getattr(account, "owns_expansion", None)
+    if account is None or owned is None or not account.area_observed("account"):
+        return Gate("expansion", f"requires {name}", None)
+    if owned(flag) or any(owned(other) for other, grants in IMPLIES.items() if flag in grants):
+        return Gate("expansion", f"you own {name}", True)
+    return Gate("expansion", f"needs {name}, which this account does not own", False)
+
+
+def _rank(kind: str, label: str, wanted: int, has: int | None) -> Gate:
+    """"reach WvW rank 300; you are rank 277, 23 to go"."""
+    if has is None:
+        return Gate(kind, f"needs {label} {wanted:,}; the account has not been read for it", None)
+    if has >= wanted:
+        return Gate(kind, f"you are {label} {has:,}, which is enough", True)
+    short = wanted - has
+    return Gate(kind, f"reach {label} {wanted:,}; you are {has:,}, {short:,} to go", False,
+                short_by=short)
+
+
+__all__ = ["Gate", "read", "ACCESS_FLAGS"]

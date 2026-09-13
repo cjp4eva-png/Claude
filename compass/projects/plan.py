@@ -1888,7 +1888,14 @@ class PlanBuilder:
             line.how = ""
             road = self._open_road(step.name)
             prose = self.acquisition_text.get(step.name)
-            if road is not None:
+            # What he actually goes and does, when somebody has said.  A road is
+            # one way out of thirty and reads as though it were the way; the
+            # table is where the general answer is written down.
+            named = self.earned.find(step.name, step.item_id) if hasattr(self.earned, "find") else None
+            if named is not None and named.activity:
+                line.how = named.activity
+                line.can_tick = True              # the API cannot see an activity
+            elif road is not None:
                 line.how = road[1]
             elif prose:
                 line.how = _join(f"the wiki says: {_shorten(prose, PROSE_ON_A_LINE)}",

@@ -300,6 +300,58 @@ class EveryPlanTellsTheTruthTests(unittest.TestCase):
                                     f"{line.group} is not open yet "
                                     f"({'needs ' + ', '.join(unmet) if unmet else heading.unblock})")
 
+    # -- what the account can answer about itself --------------------------
+
+    def test_an_expansion_he_owns_never_blocks(self) -> None:
+        # His account reports PathOfFire and no HeartOfThorns, and the wiki says
+        # the first grants the second.  Reading the flags literally would shut
+        # seventy-one vendor offers.
+        from compass.graph.gates import ACCESS_FLAGS, read as read_gate
+
+        account = self.world.graph.account
+        for name, flag in ACCESS_FLAGS.items():
+            gate = read_gate(f"[[Guild Wars 2: {name.title()}]]", account)
+            if gate is None or gate.met is not True:
+                continue
+            for plan_name, _, line in self.lines():
+                said = f"{line.unblock or ''} {line.how or ''}".lower()
+                self.assertNotIn(f"needs {name}", said,
+                                 f"{plan_name}/{line.step} is blocked for an expansion he owns")
+
+    def test_a_rank_line_takes_its_numbers_from_the_snapshot(self) -> None:
+        # "reach WvW rank 10,000; you are 107, 9,893 to go" - the 107 is the
+        # account's, not a guess, and the difference is arithmetic on it.
+        import re
+
+        account = self.world.graph.account
+        shapes = ((re.compile(r"reach WvW rank ([\d,]+); you are ([\d,]+), ([\d,]+) to go"),
+                   account.wvw_rank),
+                  (re.compile(r"reach personal fractal level ([\d,]+); you are ([\d,]+), ([\d,]+) to go"),
+                   account.fractal_level))
+        for name, _, line in self.lines():
+            said = f"{line.unblock or ''} {line.how or ''}"
+            for pattern, has in shapes:
+                found = pattern.search(said)
+                if found is None:
+                    continue
+                wanted, mine, short = (int(g.replace(",", "")) for g in found.groups())
+                self.assertEqual(has, mine, f"{name}/{line.step} says a rank the snapshot does not")
+                self.assertEqual(wanted - mine, short, f"{name}/{line.step}: the difference is wrong")
+
+    def test_a_capped_earn_line_names_the_activity_not_one_road(self) -> None:
+        # "Traverse the Spirit Woods" is one raid encounter out of thirty ways
+        # of getting a Legendary Insight, and reads as though it were the thing
+        # to do.  Where the earned-by-playing table names the activity, that is
+        # what the line says.
+        table = self.world.earned
+        for name, _, line in self.lines():
+            row = table.find(line.step, line.item_id) if hasattr(table, "find") else None
+            if row is None or not row.activity or line.kind != "earn":
+                continue
+            self.assertTrue((line.how or "").startswith(row.activity),
+                            f"{name}/{line.step} should open with \"{row.activity}\" and says "
+                            f"\"{(line.how or '')[:60]}\"")
+
     def test_a_replacement_offer_is_never_the_road(self) -> None:
         # A vendor offer that asks for the item's own collection, or that the
         # wiki describes as a repurchase, sells him another one of something he

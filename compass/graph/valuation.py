@@ -44,6 +44,7 @@ from ..account import AccountState
 from .curated import COIN, ForgeRecipe, MysticCraftingData, VendorOffer
 from .currencies import CurrencyRates
 from .drops import ContainerDistribution, DropResearch, UNLOCK_NOTE
+from .gates import read as read_gate
 from .pact import PactSupply
 from .gw2app_data import Gw2AppData
 from .loaders import MarketData, ReferenceData
@@ -235,6 +236,11 @@ class _Ledger:
         return taken
 
 
+def _join_notes(*parts: str) -> str:
+    """Two half-sentences into one, skipping whichever is missing."""
+    return "; ".join(p for p in parts if p)
+
+
 class Graph:
     def __init__(self, reference: ReferenceData, market: MarketData, account: AccountState | None = None,
                  *, curated: MysticCraftingData | None = None, places: Places | None = None,
@@ -243,9 +249,12 @@ class Graph:
                  salvage: SalvageResearch | None = None, currency_rates: CurrencyRates | None = None,
                  currency_overrides: Mapping[str, float] | None = None, pact: PactSupply | None = None,
                  gw2app: Gw2AppData | None = None,
+                 vault: "VaultSeason | None" = None,
                  max_depth: int = MAX_DEPTH, journal: Path | None = None) -> None:
         self.salvage = salvage
         self.pact = pact
+        #: The Wizard's Vault season, for the line that says "up to 20 a season".
+        self.vault = vault
         self.gw2app = gw2app
         self.currency_rates = currency_rates
         self.currency_overrides = dict(currency_overrides or {})
@@ -1943,6 +1952,32 @@ class Graph:
             step.unit_price = step.total / quantity
         return step
 
+    #: How the Wizard's Vault appears as a vendor.  Its own section and its
+    #: historical section are both it.
+    _THE_VAULT = "wizard's vault"
+
+    def _vault_note(self, item: Item, offer: VendorOffer, purchases: int) -> str:
+        """"up to 20 a season; this season ends 15 September", when the Vault sells it.
+
+        The cap is on the account's own listings and nowhere else: the public
+        ones do not carry it and the addon database records none for the clover
+        offer.  How many he has already bought is never shown - the wiki's API
+        page documents that field as always zero (gw2-api issue 84), so it
+        would read as "none yet" for ever.
+        """
+        if self._THE_VAULT not in str(offer.vendor_name or "").lower():
+            return ""
+        limit = self.account.vault_limits.get(int(item.id)) if self.account is not None else None
+        season = self.vault.ending_words() if (self.vault is not None and self.vault.loaded) else ""
+        if limit is None:
+            if self.account is not None and not self.account.area_observed("wizardsvault"):
+                return _join_notes("how many a season has not been read from the account yet", season)
+            return season
+        said = f"up to {limit:,} a season"
+        if purchases > limit:
+            said += f", and {purchases:,} are needed - more than one season"
+        return _join_notes(said, season)
+
     def _vendor_step(self, item: Item, quantity: int, offer: VendorOffer, *, depth: int, stack: frozenset[int]) -> Step:
         purchases = math.ceil(quantity / offer.quantity)
         produced = purchases * offer.quantity
@@ -1995,6 +2030,9 @@ class Graph:
             notes.append(f"{offer.character_cap} purchase(s) per character - needs {math.ceil(purchases / offer.character_cap)} characters")
         if offer.pact_supply:
             notes.append("one item per agent per day; which recipe an agent sells is drawn daily and no source records it")
+        vault = self._vault_note(item, offer, purchases)
+        if vault:
+            notes.append(vault)
         if offer.daily_cap:
             # The cap is per vendor, and the same offer often stands at several:
             # one Funerary Incense a day at each of eleven renown hearts is a
@@ -2009,8 +2047,20 @@ class Graph:
             self._ledger.gated[("vendor", offer.id)] = (weeks * 7, f"{item.name} at {offer.vendor_name}")
             notes.append(f"weekly cap {offer.weekly_cap}: {weeks} week(s)")
         if offer.requirement:
-            mastery = self.reference.find_mastery(offer.requirement)
-            if "festival" in offer.requirement.lower():
+            # Three shapes the account can answer itself: an expansion, a WvW
+            # rank, a fractal level.  Everything else is somebody else's job.
+            gate = read_gate(offer.requirement, self.account)
+            mastery = None if gate is not None else self.reference.find_mastery(offer.requirement)
+            if gate is not None:
+                if gate.met is False and gate.kind == "expansion":
+                    blocked.append(gate.says)
+                elif gate.met is False:
+                    # A rank is not shut: it is something he can go and do, and
+                    # the line says how far off he is.
+                    notes.append(gate.says)
+                else:
+                    notes.append(gate.says)
+            elif "festival" in offer.requirement.lower():
                 blocked.append(f"only available during {offer.requirement} - not assumed to be on")
             elif mastery is not None:
                 mastery_id, level_index, label = mastery

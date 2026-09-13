@@ -322,6 +322,72 @@ class TheWordsOnTheScreenTests(unittest.TestCase):
         self.assertIsNone(update_words(self.settings))
 
 
+class TheWizardsVaultTests(unittest.TestCase):
+    """8b: the cap is the account's, the season is public, and one field lies."""
+
+    def test_the_field_the_api_always_reports_as_zero_is_never_kept(self) -> None:
+        # The wiki's API page documents "purchased" as always 0 however many
+        # have been bought (gw2-api issue 84).  Keeping it would put "0 bought"
+        # on a screen for ever, which is worse than saying nothing.
+        from gw2api.testing import Stub
+        from compass.account import _wizardsvault
+        from tests.support import BUILD_ID, make_client
+
+        client, transport, _ = make_client(api_key="0123-4567-89AB-SECRET", build_id=BUILD_ID)
+        transport.handle("/v2/account/wizardsvault/listings", lambda c: Stub(body=[
+            {"id": 28, "item_id": 19675, "item_count": 1, "type": "Normal", "cost": 60,
+             "purchased": 0, "purchase_limit": 20},
+            {"id": 1, "item_id": 109165, "item_count": 1, "type": "Featured", "cost": 1000}]))
+        rows: list = []
+        problems: list = []
+        from gw2api.ratelimit import Priority
+        _wizardsvault(client, rows, problems, Priority.ACCOUNT_SYNC)
+        self.assertEqual([], problems)
+        listings = [r for r in rows if r.get("kind") == "wizardsvault_listing"]
+        self.assertEqual(2, len(listings))
+        self.assertTrue(all("purchased" not in r for r in listings),
+                        "the field that is always zero is not recorded at all")
+        self.assertEqual(20, listings[0]["purchase_limit"])
+        self.assertNotIn("purchase_limit", listings[1], "an unlimited reward has no limit")
+
+    def test_the_line_says_the_cap_and_when_the_season_ends(self) -> None:
+        from unittest import mock
+
+        from compass.account import AccountState
+        from compass.graph.vault import VaultSeason
+        from compass.graph.valuation import Graph
+
+        graph = Graph.__new__(Graph)
+        graph.account = AccountState(vault_limits={19675: 20},
+                                     areas={"wizardsvault": mock.Mock(observed=True)})
+        graph.vault = VaultSeason(title="The Only Way Season", start="2024-12-31T17:00:00Z",
+                                  end="2026-09-15T16:00:00Z")
+        item = mock.Mock(id=19675, name="Mystic Clover")
+        offer = mock.Mock(vendor_name="Wizard's Vault")
+        self.assertEqual("up to 20 a season; this season ends 15 September",
+                         graph._vault_note(item, offer, 5))
+        self.assertEqual("up to 20 a season, and 77 are needed - more than one season; "
+                         "this season ends 15 September",
+                         graph._vault_note(item, offer, 77))
+        self.assertEqual("", graph._vault_note(item, mock.Mock(vendor_name="Miyani"), 5),
+                         "only the Vault is capped by a season")
+
+    def test_it_says_so_when_the_account_has_not_been_read_for_it(self) -> None:
+        from unittest import mock
+
+        from compass.account import AccountState
+        from compass.graph.vault import VaultSeason
+        from compass.graph.valuation import Graph
+
+        graph = Graph.__new__(Graph)
+        graph.account = AccountState(areas={"materials": mock.Mock(observed=True)})
+        graph.vault = VaultSeason(title="x", end="2026-09-15T16:00:00Z")
+        said = graph._vault_note(mock.Mock(id=19675, name="Mystic Clover"),
+                                 mock.Mock(vendor_name="Wizard's Vault"), 5)
+        self.assertIn("has not been read from the account yet", said)
+        self.assertIn("this season ends 15 September", said)
+
+
 class TheServerPicksItUpTests(unittest.TestCase):
     """Section 5: nothing has to be restarted after an adoption."""
 

@@ -35,6 +35,15 @@ from gw2api.settings import Settings
 
 from .manifest import MANIFEST_FILENAME, Manifest, SourceEntry, parse_time
 
+#: Entries the manifest may still carry that no source module answers for any
+#: more.  "psna" and "wiki-pact-supply" were the first two attempts at the Pact
+#: Supply Network agents; gw2app-psna replaced them both, and
+#: compass/graph/pact.py reads that one.  Verified before retiring them: nothing
+#: in the code reads either name.  Their files stay on disk - dropping a row is
+#: not a reason to delete data - but with the refresh running by itself, a row
+#: nothing can ever refresh would sit on the screen for ever needing attention.
+RETIRED: frozenset[str] = frozenset({"psna", "wiki-pact-supply"})
+
 STAGING_DIRNAME = "staging"
 PENDING_SUFFIX = ".pending"
 #: The copy that was in use, kept beside the new one until the golden questions
@@ -232,6 +241,7 @@ class ReferenceStore:
         self.log = logger or get_logger("reference")
         self.root.mkdir(parents=True, exist_ok=True)
         self.manifest = Manifest.load(self.root / MANIFEST_FILENAME)
+        self._drop_retired()
         #: The game build, asked once by whoever is driving and passed in here,
         #: so that deciding what is due costs no requests at all.
         self.game_build: int | None = game_build
@@ -239,6 +249,21 @@ class ReferenceStore:
         #: name this dataset.  Anything it returns puts the old copy back.  None
         #: means nobody is asking, which is what a unit test wants.
         self.verify = verify
+
+    def _drop_retired(self) -> None:
+        """Take entries no source answers for out of the manifest.
+
+        Their files stay where they are - the data may be worth reading one day
+        - but a row nothing can ever refresh would sit on the status screen for
+        ever saying it needs attention.
+        """
+        gone = [name for name in self.manifest.sources if name in RETIRED]
+        if not gone:
+            return
+        for name in gone:
+            self.manifest.sources.pop(name, None)
+        self.manifest.save(self.clock.now())
+        self.log.info("manifest: dropped %d retired entry(s): %s", len(gone), ", ".join(sorted(gone)))
 
     def note_game_build(self, build: int | None) -> bool:
         """Tell the store what the build is; True the first time a change is seen.

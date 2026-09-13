@@ -51,6 +51,13 @@ class MarketBase(unittest.TestCase):
             "crafting": [{"discipline": "Armorsmith", "rating": 500, "active": True}],
             "bags": [{"id": 8932, "size": 20, "inventory": [{"id": 9, "count": 7}, None, {"id": 19721, "count": 5}]}]}]))
         self.transport.handle("/v2/account/recipes", lambda c: Stub(body=[101, 102]))
+        self.transport.handle("/v2/account/wizardsvault/listings", lambda c: Stub(body=[
+            {"id": 28, "item_id": 19675, "item_count": 1, "type": "Normal", "cost": 60,
+             "purchased": 0, "purchase_limit": 20},
+            {"id": 1, "item_id": 109165, "item_count": 1, "type": "Featured", "cost": 1000}]))
+        self.transport.handle("/v2/account?", lambda c: Stub(body={
+            "id": "AAAA", "name": "Someone.1234", "access": ["GuildWars2", "PathOfFire"],
+            "wvw_rank": 107, "fractal_level": 67}))
         self.transport.handle("/v2/account/wallet", lambda c: Stub(body=[{"id": 1, "value": 5000}, {"id": 61, "value": 340}]))
         self.transport.handle("/v2/account/dailycrafting", lambda c: Stub(body=["charged_quartz_crystal"]))
         self.transport.handle("/v2/account/masteries", lambda c: Stub(body=[{"id": 4, "level": 4}, {"id": 8, "level": 5}]))
@@ -213,10 +220,11 @@ class HoldingsAndWatchlistTests(MarketBase):
                          "the wallet, and an area row for each")
         slow = recorder.run_job(recorder.jobs["account"])
         self.assertTrue(slow.ok, slow.error)
-        self.assertEqual(6 * 2 + 4, slow.records,
+        self.assertEqual(6 * 2 + 4 + 3 + 2, slow.records,
                          "recipes, dailies, masteries, achievements, the armory and mastery points, "
-                         "with an area row each; and one story and one hero-point row for the one "
-                         "character, with an area row each")
+                         "with an area row each; one story and one hero-point row for the one "
+                         "character, with an area row each; two Wizard's Vault listings and the "
+                         "account record, with an area row each")
         from compass.account import AccountState
         read = AccountState.load(self.settings.storage.directory)
         for area in ("achievements", "mastery_points", "story", "hero_points"):
@@ -238,6 +246,12 @@ class HoldingsAndWatchlistTests(MarketBase):
         self.assertEqual(340, state.wallet[61])
         self.assertEqual({"charged_quartz_crystal"}, state.daily_done)
         self.assertEqual({4: 4, 8: 5}, state.masteries)
+        # What the account says about itself, and what the Vault will sell it.
+        self.assertEqual(107, state.wvw_rank)
+        self.assertEqual(67, state.fractal_level)
+        self.assertTrue(state.owns_expansion("PathOfFire"))
+        self.assertEqual({19675: 20}, state.vault_limits,
+                         "only the listing with a limit; the unlimited one has none")
         self.assertTrue(state.mastery_unlocked(4, 4))
         self.assertEqual(255, state.owned(19721), "250 in materials + 5 in a bag")
         self.assertEqual(1, len(self.transport.calls_to("/v2/characters?ids=")), "characters fetched once per cycle")

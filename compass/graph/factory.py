@@ -20,6 +20,7 @@ from .research import ForgeResearch
 from ..sources.wiki_promotions import by_output_name
 from .salvage import SalvageResearch
 from .valuation import Graph
+from .vault import VaultSeason
 
 
 def state_path(settings: Settings, *parts: str) -> Path:
@@ -47,9 +48,11 @@ def build_graph(settings: Settings) -> Graph:
     drops = DropResearch.load(settings.reference.directory, reference.items, reference.currencies, gw2app=gw2app)
     salvage = SalvageResearch.load(settings.reference.directory, reference.items, reference.currencies)
     pact = PactSupply.load(settings.reference.directory)
+    vault = VaultSeason.load(settings.reference.directory)
     rates = CurrencyRates.load(rates_path(settings))
     return Graph(reference, market, account, curated=curated, places=places, research=research, promotions=promotions, drops=drops,
-                 salvage=salvage, pact=pact, gw2app=gw2app, currency_rates=rates, currency_overrides=settings.graph.currency_values,
+                 salvage=salvage, pact=pact, vault=vault, gw2app=gw2app, currency_rates=rates,
+                 currency_overrides=settings.graph.currency_values,
                  journal=state_path(settings, "graph", "pays-for-itself.jsonl"))
 
 

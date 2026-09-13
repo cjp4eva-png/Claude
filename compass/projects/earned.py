@@ -88,6 +88,20 @@ SEED: tuple[Earned, ...] = (
            activity="the Gift of Battle reward track in WvW", where="World versus World",
            hours=8.0, gives=1,
            note="One full reward track. The wiki also records this as a reward-track fact."),
+    # Two currencies whose plan line used to name one road out of thirty as the
+    # activity.  No pace: the wiki's own cap sentence says how many a week, and
+    # that is on the line beside this.
+    # No item id on either: a wallet currency has none, and Legendary Insight
+    # has two items of that name.  The name is the exact key here.
+    Earned(item="Legendary Insight", activity="raids", where="raid encounters",
+           confirmed=True,
+           note="The line named one encounter, Traverse the Spirit Woods, as though it were the "
+                "thing to do; it is one of thirty ways. The owner named the activity on "
+                "2026-09-12. How many a week is the wiki's own sentence, quoted on the line."),
+    Earned(item="WvW Skirmish Claim Ticket", activity="WvW skirmish rewards",
+           where="World versus World", confirmed=True,
+           note="The line said 'Skirmish reward', which is one row of the wiki's list. The owner "
+                "named the activity on 2026-09-12."),
 )
 
 
@@ -159,19 +173,28 @@ class EarnedTable:
 
     @classmethod
     def load(cls, state_dir: str | Path) -> "EarnedTable":
+        """The file, with any seed row it does not have merged in.
+
+        The seed lives in the code, so adding one costs nobody an edit: a row
+        the file already has wins - it is his, and he may have changed it - and
+        one it has never heard of is taken from the seed.  The file itself is
+        never written here; it stays his to edit.
+        """
         path = cls.path(state_dir)
-        if not path.is_file():
-            return cls()
-        try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return cls()
         rows = []
-        for entry in raw.get("rows") or ():
-            if isinstance(entry, Mapping) and entry.get("item"):
-                known = {k: v for k, v in entry.items() if k in Earned.__dataclass_fields__}
-                rows.append(Earned(**known))
-        return cls(rows)
+        if path.is_file():
+            try:
+                raw = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                raw = {}
+            for entry in raw.get("rows") or ():
+                if isinstance(entry, Mapping) and entry.get("item"):
+                    known = {k: v for k, v in entry.items() if k in Earned.__dataclass_fields__}
+                    rows.append(Earned(**known))
+        table = cls(rows)
+        for seed in SEED:
+            table.add(Earned(**asdict(seed)))     # add() keeps what is already there
+        return table
 
     def save(self, state_dir: str | Path) -> Path:
         path = self.path(state_dir)

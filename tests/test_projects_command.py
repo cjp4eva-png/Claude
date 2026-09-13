@@ -91,8 +91,10 @@ class ThePlanCommandTests(unittest.TestCase):
         body = said.split("-------", 1)[-1]
         rows = [line for line in body.splitlines() if line.strip() and not line.startswith(("*", " "))]
         self.assertTrue(rows, "the plan printed no rows at all")
+        # The footers under the table are sentences, not rows.
+        footers = ("Blocked steps", "Unconfirmed,")
         for row in rows:
-            if row.startswith("Blocked steps"):
+            if row.startswith(footers):
                 continue
             self.assertTrue(row.startswith((READY, WAITING, BLOCKED, DONE)),
                             f"a row with no state: {row[:60]}")

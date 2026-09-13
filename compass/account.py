@@ -57,7 +57,8 @@ FAST_AREAS: tuple[str, ...] = ("characters", "wallet")
 #: move a few times a week, and story and hero points cost two requests per
 #: character, so they are read every half hour rather than every ten minutes.
 SLOW_AREAS: tuple[str, ...] = ("recipes", "dailycrafting", "masteries", "achievements",
-                               "mastery_points", "armory", "story", "hero_points")
+                               "mastery_points", "armory", "story", "hero_points",
+                               "wizardsvault", "account")
 
 #: Which rows each area writes, so a snapshot that did not ask about an area can
 #: be filled in from the last one that did.
@@ -72,6 +73,8 @@ AREA_ROWS: dict[str, tuple[str, ...]] = {
     "armory": ("armory",),
     "story": ("character_story",),
     "hero_points": ("character_hero_points",),
+    "wizardsvault": ("wizardsvault_listing",),
+    "account": ("account",),
 }
 
 #: How many older snapshots to look back through for "not recorded since".
@@ -169,7 +172,62 @@ def fetch_account_rows(client: GW2Client, *, characters: BulkResult | None = Non
         _mastery_points(client, rows, problems, priority)
     if "story" in wanted or "hero_points" in wanted:
         _story_and_hero_points(client, rows, problems, priority)
+    if "wizardsvault" in wanted:
+        _wizardsvault(client, rows, problems, priority)
+    if "account" in wanted:
+        _the_account(client, rows, problems, priority)
     return rows, problems
+
+
+def _the_account(client: GW2Client, rows: list[dict[str, Any]], problems: list[str],
+                 priority: Priority) -> None:
+    """/v2/account itself: which expansions he owns, his WvW rank, his fractal level.
+
+    The whole record is kept rather than the three fields the plan reads today:
+    it costs one request and a few hundred bytes, and the next question anybody
+    asks of it will be about a field nobody thought of now.  Unlike the list
+    endpoints this one answers with the record itself, not with a value wrapped
+    inside it.
+    """
+    try:
+        record = client.get_one("account", priority=priority, use_cache=False)
+        payload = record.payload if isinstance(record.payload, Mapping) else {}
+        rows.append({"kind": "account", "value": dict(payload)})
+        rows.append(area_row("account", True))
+    except GW2Error as exc:
+        problems.append(f"the account itself: {exc}")
+        rows.append(area_row("account", False, str(exc)))
+
+
+def _wizardsvault(client: GW2Client, rows: list[dict[str, Any]], problems: list[str],
+                  priority: Priority) -> None:
+    """What the Wizard's Vault will sell him this season, and how many of each.
+
+    One request.  The public listings say the price; only the account's own say
+    the limit - twenty Mystic Clovers a season - and the addon database records
+    no cap for that offer at all.
+
+    ``purchased`` is deliberately not kept.  The wiki's API page documents it as
+    always 0 however many have been bought (gw2-api issue 84), and that the
+    whole response is stale until a character logs in during the season (issue
+    126).  A number that is always zero would read as "none bought yet" for
+    ever, which is worse than not saying.
+    """
+    try:
+        record = client.get_one("account/wizardsvault/listings", priority=priority, use_cache=False)
+        for entry in record.get("value") or ():
+            if not isinstance(entry, Mapping) or entry.get("id") is None:
+                continue
+            row = {"kind": "wizardsvault_listing", "id": int(entry["id"]),
+                   "item_id": entry.get("item_id"), "item_count": entry.get("item_count"),
+                   "type": entry.get("type"), "cost": entry.get("cost")}
+            if entry.get("purchase_limit") is not None:
+                row["purchase_limit"] = int(entry["purchase_limit"])
+            rows.append(row)
+        rows.append(area_row("wizardsvault", True))
+    except GW2Error as exc:
+        problems.append(f"wizard's vault listings: {exc}")
+        rows.append(area_row("wizardsvault", False, str(exc)))
 
 
 def _legendary_armory(client: GW2Client, rows: list[dict[str, Any]], problems: list[str],
@@ -324,6 +382,14 @@ class AccountState:
     story: dict[str, set[int]] = field(default_factory=dict)
     #: character name -> the hero challenge ids that character has taken.
     hero_points: dict[str, set[str]] = field(default_factory=dict)
+    #: What /v2/account itself says.  The whole record is kept - it costs one
+    #: request and a few hundred bytes, and the next question somebody asks of
+    #: it will be a field nobody thought of today.
+    account_record: dict[str, Any] = field(default_factory=dict)
+    #: item id -> how many of it the Wizard's Vault will sell in one season.
+    #: Only the account's own listings carry this; the public ones do not, and
+    #: the addon database records no cap for the clover offer at all.
+    vault_limits: dict[int, int] = field(default_factory=dict)
     areas: dict[str, AreaStatus] = field(default_factory=dict)
     holdings_at: str | None = None
     account_at: str | None = None
@@ -350,6 +416,31 @@ class AccountState:
         if status is None or (not status.observed and not status.last_observed):
             return f"{label} never recorded"
         return f"{label} not recorded since {_when(status.last_observed)}"
+
+    # -- what /v2/account answers --------------------------------------------
+
+    def owns_expansion(self, flag: str) -> bool:
+        """Whether the account's access list carries this flag."""
+        return str(flag) in {str(a) for a in (self.account_record.get("access") or ())}
+
+    @property
+    def wvw_rank(self) -> int | None:
+        """The personal WvW rank, from wherever this schema puts it.
+
+        It moved into a ``wvw`` object in the 2024-07-20 schema and was a
+        top-level field before that, so both are read: a client pinned to an
+        older schema must not silently answer "not recorded".
+        """
+        inner = self.account_record.get("wvw")
+        if isinstance(inner, Mapping) and inner.get("rank") is not None:
+            return int(inner["rank"])
+        value = self.account_record.get("wvw_rank")
+        return int(value) if value is not None else None
+
+    @property
+    def fractal_level(self) -> int | None:
+        value = self.account_record.get("fractal_level")
+        return int(value) if value is not None else None
 
     def missing_holdings_areas(self) -> list[str]:
         """Human phrases for every holdings area the latest snapshot did not read."""
@@ -632,6 +723,13 @@ class AccountState:
                                                     if str(q).lstrip("-").isdigit()}
             elif kind == "character_hero_points":
                 self.hero_points[str(row.get("name"))] = {str(h) for h in (row.get("value") or ())}
+            elif kind == "account":
+                value = row.get("value")
+                if isinstance(value, Mapping):
+                    self.account_record = dict(value)
+            elif kind == "wizardsvault_listing":
+                if row.get("item_id") is not None and row.get("purchase_limit") is not None:
+                    self.vault_limits[int(row["item_id"])] = int(row["purchase_limit"])
 
     def _carry_forward(self, older: list[Path], missing: set[str]) -> None:
         """Areas the latest snapshot did not ask about, from the last one that did.
@@ -700,7 +798,16 @@ def _when(stamp: str | None) -> str:
     return parsed.astimezone().strftime("%H:%M") if parsed else "?"
 
 
-__all__ = ["AccountState", "AchievementProgress", "AreaStatus", "Character", "Holding",
+    # -- what /v2/account answers ------------------------------------------
+
+def vault_limit(account: "AccountState | None", item_id: int | None) -> int | None:
+    """How many of an item the Vault sells in a season, or None if nobody has said."""
+    if account is None or item_id is None:
+        return None
+    return account.vault_limits.get(int(item_id))
+
+
+__all__ = ["AccountState", "AchievementProgress", "AreaStatus", "Character", "Holding", "vault_limit",
            "FAST_AREAS", "SLOW_AREAS", "AREA_ROWS",
            "fetch_characters", "fetch_account_rows",
            "DAILY_CRAFT_ITEMS", "DAILY_ITEM_SLUGS", "ACCOUNT_FEATURES"]

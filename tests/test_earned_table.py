@@ -36,9 +36,14 @@ class WhoseRowLastsTests(unittest.TestCase):
         self.assertEqual(1, len(table.rows))
 
     def test_the_seeds_survive_a_walk_that_resolves_them(self) -> None:
+        # Counted from the seed rather than written down here, so adding one
+        # never breaks a test about a rule that has nothing to do with how many.
+        from compass.projects.earned import SEED
+
         table = EarnedTable.seeded()
         table.refresh_from_walk([])
-        self.assertEqual(2, len(table.rows), "the seeds are put there for him to confirm, not by a walk")
+        self.assertEqual(len(SEED), len(table.rows),
+                         "the seeds are put there for him to confirm, not by a walk")
 
     def test_a_new_gap_gets_a_row_marked_as_the_walk_s(self) -> None:
         table = EarnedTable.seeded()
@@ -48,12 +53,14 @@ class WhoseRowLastsTests(unittest.TestCase):
 
     def test_a_bad_run_cannot_leave_its_guesses_behind(self) -> None:
         # What actually happened: a walk against a truncated dataset wrote 40 rows.
+        from compass.projects.earned import SEED
+
         bad_run = [f"Guess {i}" for i in range(40)]
         table = EarnedTable.seeded()
         table.refresh_from_walk(bad_run)
-        self.assertEqual(42, len(table.rows))
+        self.assertEqual(len(SEED) + 40, len(table.rows))
         table.refresh_from_walk([])            # a good run finds none of them
-        self.assertEqual(2, len(table.rows), "only the seeds are left")
+        self.assertEqual(len(SEED), len(table.rows), "only the seeds are left")
 
 
 class GiftOfExplorationTests(unittest.TestCase):
