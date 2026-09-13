@@ -153,6 +153,24 @@
         <div class="panel-head"><h2 id="g-others-head">Other ways</h2>
           <div class="subline">best first, true cost includes what you would use up</div></div>
         <table class="routes"><tbody id="g-others"></tbody></table>
+        <div class="more" id="g-more-ways"></div>
+        <!-- Opens in place under the line that counts the ways, never a pop-up: a
+             form that covers the screen hides the thing he is reading the recipe
+             from. -->
+        <div class="recipeform" id="g-recipe" hidden>
+          <h3>Record a recipe the data does not have</h3>
+          <div class="frow"><label>Makes</label><span class="pickwrap" id="rf-out"></span>
+            <input class="qty" id="rf-out-qty" type="number" min="1" step="1" value="1" aria-label="how many it makes"></div>
+          <div id="rf-inputs"></div>
+          <div class="frow"><label></label><button type="button" class="addrow" id="rf-add">+ another input</button></div>
+          <div class="frow"><label>Where</label><span class="pickwrap wide" id="rf-where"></span></div>
+          <div class="frow"><label></label><span class="hint">Every item is picked from the list, never typed free.
+            Saved as "you told me" with today's date and used by every plan at once. If the wiki or the addon later
+            carry a recipe that differs, the line says so and yours stays until you decide.</span></div>
+          <div class="err" id="rf-err"></div>
+          <div class="btns"><button type="button" class="btn" id="rf-save">Save: you told me</button>
+            <button type="button" class="btn quiet" id="rf-cancel">Cancel</button></div>
+        </div>
       </div>
     </section>
   </section>

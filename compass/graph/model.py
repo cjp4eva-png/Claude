@@ -192,6 +192,11 @@ class Step:
     #: Value that comes back along the way (a forge's failure outputs), netted
     #: off the true cost.  Always shown as its own number.
     recovered: int | None = None
+    #: Set when this step rests on something the owner told Compass himself:
+    #: "you told me - 13 September", or "forged on 13 September at 14:20, you
+    #: confirmed".  Every screen shows it beside the line, because a recipe of
+    #: his must never be shown as the wiki's.
+    told_by: str | None = None
 
     @property
     def shortfall(self) -> int:
@@ -202,6 +207,7 @@ class Step:
             "kind": self.kind, "item_id": self.item_id, "name": self.name, "quantity": self.quantity,
             "have": self.have, "total": self.total, "unit_price": self.unit_price, "confidence": self.confidence,
             "note": self.note, "blocked": self.blocked, "crafter": self.crafter, "where": self.where,
+            "told_by": self.told_by,
             "opportunity": self.opportunity, "owned_opportunity": self.owned_opportunity, "recovered": self.recovered,
             "children": [c.to_dict() for c in self.children],
         }

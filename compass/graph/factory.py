@@ -9,6 +9,7 @@ from typing import Iterable
 from gw2api.settings import Settings
 
 from ..account import AccountState
+from ..recipes import Disagreements, RecipeBook
 from .curated import MysticCraftingData
 from .currencies import CurrencyRates
 from .drops import DropResearch
@@ -50,8 +51,10 @@ def build_graph(settings: Settings) -> Graph:
     pact = PactSupply.load(settings.reference.directory)
     vault = VaultSeason.load(settings.reference.directory)
     rates = CurrencyRates.load(rates_path(settings))
+    yours = RecipeBook.load(settings.storage.state_directory)
+    disagreements = Disagreements.load(settings.storage.state_directory)
     return Graph(reference, market, account, curated=curated, places=places, research=research, promotions=promotions, drops=drops,
-                 salvage=salvage, pact=pact, vault=vault, gw2app=gw2app, currency_rates=rates,
+                 salvage=salvage, pact=pact, vault=vault, gw2app=gw2app, currency_rates=rates, yours=yours, disagreements=disagreements,
                  currency_overrides=settings.graph.currency_values,
                  journal=state_path(settings, "graph", "pays-for-itself.jsonl"))
 

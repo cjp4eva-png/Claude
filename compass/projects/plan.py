@@ -214,6 +214,18 @@ class Line:
     group: str = ""
     #: True when this line is a collection with its parts listed beneath it.
     heading: bool = False
+    #: Set when this line rests on a recipe the owner told Compass himself:
+    #: "you told me · 13 September", or "forged on 13 September at 14:20, you
+    #: confirmed".  A recipe of his is never shown as the wiki's.
+    told_by: str = ""
+    #: Set when the wiki or the addon now list a different recipe for the same
+    #: thing: the sentence that says so.  His recipe is still the one planned
+    #: with; this only asks him to decide.
+    disagrees: str = ""
+    #: Set when nothing anywhere knows how this is made - not the wiki, not the
+    #: addon database, and not him.  The only line that offers "record how it is
+    #: made", because on every other line a recipe is already on record.
+    no_recipe: bool = False
 
     @property
     def short(self) -> int:
@@ -221,10 +233,18 @@ class Line:
 
     def cells(self) -> dict[str, str]:
         """The line as the shared columns, in words."""
+        how = self.how
+        # Whose recipe it is, and whether anybody disagrees, read as part of the
+        # how-where-who: on the screen both are chips, and the printed plan must
+        # say the same things in the same order.
+        if self.told_by:
+            how = f"{how} [{self.told_by}]".strip()
+        if self.disagrees:
+            how = f"{how} {self.disagrees} · {CHECK_IN_GAME}".strip()
         return {
             "state": self.state, "kind": self.kind, "step": self.step,
             "need": f"{self.need:,}", "have": f"{self.have:,}",
-            "get": self.get, "time": self.time, "how": self.how,
+            "get": self.get, "time": self.time, "how": how,
             "marked": self.marked or ("I did this in game" if self.can_tick else ""),
         }
 
@@ -741,6 +761,45 @@ class PlanBuilder:
         self.max_lines = max_lines
         #: Daily and weekly gates the last walk met, by the name they apply to.
         self.gates: dict[str, int] = {}
+        #: His own recipes, and where the wiki or the addon now disagree with
+        #: one.  Both come off the graph, which loaded them from state, so a
+        #: plan built anywhere says the same thing about them.
+        self.yours = getattr(graph, "yours", None)
+        self.disagreements = getattr(graph, "disagreements", None)
+
+    def _still_undecided(self, item_id: int, found: Any) -> bool:
+        """Whether he has yet to say which recipe is right for this thing.
+
+        A decision he made after the disagreement was noticed settles it.  An
+        older decision was about an older disagreement, so the line asks again -
+        the wiki changing its mind twice is two questions, not one.
+        """
+        decided = self.yours.decided(int(item_id)) if self.yours is not None else None
+        return decided is None or str(decided.at or "") < str(getattr(found, "seen_at", "") or "")
+
+    def _anybody_knows(self, item_id: int, name: str) -> bool:
+        """Whether any recipe at all is on record for this.
+
+        Asked only where the cost model found no road at all, because that is the
+        one line that may offer "record how it is made": on every other line
+        something already knows, and offering it there would invite him to type
+        in what Compass already has.
+        """
+        from ..recipes import wiki_lists
+
+        graph = self.graph
+        if graph.reference.recipes_by_output.get(int(item_id)):
+            return True
+        curated = getattr(graph, "curated", None)
+        if curated is not None:
+            try:
+                if curated.forge_recipes(int(item_id)) or curated.vendor_offers(int(item_id)):
+                    return True
+            except Exception:  # noqa: BLE001 - a missing database is not a recipe
+                pass
+        if self.yours is not None and self.yours.for_output(int(item_id)):
+            return True
+        return bool(wiki_lists(self.data, name))
 
     # -- one goal ------------------------------------------------------------
 
@@ -1839,6 +1898,17 @@ class PlanBuilder:
                     pinned=pinned,
                     other_ways=step.item_id is not None, source=step.kind)
         line.how, line.waypoints = _where_and_who(step)
+        # Whose recipe this rests on, and whether anybody has since said
+        # something different about it.  Both come from what is already on disk:
+        # the recipe carries its own words, and the disagreement was worked out
+        # when the wiki or the addon was last adopted.
+        line.told_by = step.told_by or ""
+        if line.told_by and step.item_id is not None and self.disagreements is not None:
+            found = self.disagreements.for_item(step.item_id)
+            if found is not None and self._still_undecided(step.item_id, found):
+                line.disagrees = found.words
+        if step.kind == "unknown" and step.item_id is not None:
+            line.no_recipe = not self._anybody_knows(step.item_id, step.name)
         if step.kind == "owned":
             # Where it is, when it is somewhere the holdings do not look: a ring
             # on a finger reads "you have none on record" otherwise, which is

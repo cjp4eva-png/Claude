@@ -53,6 +53,15 @@ class ForgeRecipe:
     output_count: int
     ingredients: tuple[ForgeIngredient, ...]
     random: bool          # "(random)" in the database's name: the output is a chance
+    #: Set only when the recipe is not this database's: the owner's own, told or
+    #: confirmed, with the words the line shows - "you told me - 13 September".
+    #: Empty means what it has always meant: the addon database said so.
+    told_by: str = ""
+    #: Where it happens, when that is not the Mystic Forge: a discipline, or a
+    #: vendor's name.  The addon database's forge recipes are all the forge.
+    where_words: str = ""
+    #: Which kind of road the screen should call it: forge, craft or vendor_buy.
+    step_kind: str = ""
 
 
 @dataclass(frozen=True)
@@ -152,6 +161,15 @@ class MysticCraftingData:
                 random="(random)" in name.lower(),
             ))
         return tuple(recipes)
+
+    @lru_cache(maxsize=1)
+    def vendor_names(self) -> tuple[str, ...]:
+        """Every vendor the database knows, by name, for a field that must never
+        be typed free.  The placeholders ("BUY-1234") are left out: a name nobody
+        can read is not a name he can pick."""
+        rows = self._conn.execute("SELECT DISTINCT Name FROM Vendor ORDER BY Name").fetchall()
+        found = {str(r["Name"] or "").strip() for r in rows}
+        return tuple(sorted(n for n in found if n and not _PLACEHOLDER_NAME.match(n)))
 
     # -- vendors ---------------------------------------------------------------
 

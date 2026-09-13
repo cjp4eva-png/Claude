@@ -303,6 +303,13 @@
           cell.appendChild(clicky("linkish", "other ways ↗", function () { otherWays(d, line); },
                                   "see every way of getting this, and pick one"));
         }
+        // Only where nothing anywhere knows how this is made: on every other
+        // line a recipe is already on record, and offering it there would ask
+        // him to type in what Compass already has.
+        if (line.no_recipe && line.item_id) {
+          cell.appendChild(clicky("linkish", "record how it is made", function () { otherWays(d, line); },
+                                  "the wiki and the addon database do not know this one; tell Compass yourself"));
+        }
       } else if (c.key === "need") {
         cell.textContent = Number(line.need).toLocaleString();
       } else if (c.key === "have") {
@@ -323,6 +330,16 @@
             copyCode(code, e.target);
           }, "copy this waypoint, then paste it into chat"));
         });
+        // Whose recipe this line rests on, and whether anybody has since said
+        // something different.  His recipe is the one planned with either way;
+        // the sentence only asks him to decide, and compare opens both in place.
+        if (line.told_by) cell.appendChild(el("span", "told", line.told_by));
+        if (line.disagrees) {
+          cell.appendChild(el("span", null, line.disagrees));
+          cell.appendChild(el("span", "unconf", " · check in game"));
+          cell.appendChild(clicky("linkish", "compare", function () { compareRecipes(d, line, row); },
+                                  "see both recipes side by side and say which is right"));
+        }
         if (line.unconfirmed) cell.appendChild(el("span", "unconf", " · unconfirmed"));
         if (line.pinned) {
           cell.appendChild(clicky("wp", "🔒 pinned " + line.pinned.toLocaleString(), function () {
@@ -376,6 +393,41 @@
       lines.forEach(function (t) { body.appendChild(el("div", null, t)); });
     }
     $("shared-rule").textContent = s.rule || "";
+  }
+
+  // ------------------------------------------------ two recipes, compared --
+  // Opened in place, under the line that says they disagree: both ingredient
+  // lists side by side, and the two answers.  His stays until he says so - this
+  // box is the only thing that can stand his recipe down, and only he can.
+  function compareRecipes(d, line, row) {
+    var already = row.nextSibling;
+    if (already && already.classList && already.classList.contains("recipecompare")) {
+      already.parentNode.removeChild(already);
+      return;
+    }
+    api("/api/recipes/compare?item_id=" + encodeURIComponent(line.item_id)).then(function (r) {
+      if (r.error) return;
+      var box = el("div", "recipecompare");
+      var mine = el("div", "side");
+      mine.appendChild(el("div", "who", r.told_by || "yours"));
+      mine.appendChild(el("div", null, r.mine || ""));
+      var theirs = el("div", "side");
+      theirs.appendChild(el("div", "who", r.source || "theirs"));
+      theirs.appendChild(el("div", null, r.theirs || ""));
+      var btns = el("div", "btns");
+      btns.appendChild(clicky("btn", "use " + (r.source || "theirs") + "'s", function () {
+        post("/api/recipes/decide", { output_item_id: line.item_id, keep_mine: false, against: r.source })
+          .then(reload);
+      }, "stand your recipe down and plan with theirs from now on"));
+      btns.appendChild(clicky("btn quiet", "keep mine", function () {
+        post("/api/recipes/decide", { output_item_id: line.item_id, keep_mine: true, against: r.source })
+          .then(reload);
+      }, "yours is right; stop asking about this one"));
+      box.appendChild(mine);
+      box.appendChild(theirs);
+      box.appendChild(btns);
+      row.parentNode.insertBefore(box, row.nextSibling);
+    });
   }
 
   // ------------------------------------------- other ways, and coming back --

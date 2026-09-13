@@ -157,6 +157,7 @@ def _line_row(line: Line) -> dict[str, Any]:
         "achievement_id": line.achievement_id,
         "marked": line.marked, "can_tick": line.can_tick, "said_done_at": line.said_done_at,
         "unconfirmed": line.unconfirmed,
+        "told_by": line.told_by, "disagrees": line.disagrees, "no_recipe": line.no_recipe,
     }
 
 

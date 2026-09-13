@@ -549,9 +549,163 @@
         (r.describe || r.name) + wp + "</div><div class='rnote'>" + r.note + "</div></td><td class='n'>" + cost + "</td>" + use + "</tr>";
     });
     state.ways = g.others;
+    renderWays(g);
     if (!rows.length) { $("g-others").innerHTML = "<tr><td class='empty'>no other way is known</td></tr>"; return; }
     fold($("g-others"), rows, ROUTES_CAP, function (n) { return n.toLocaleString() + " more ways"; }, 3);
   }
+
+  // ------------------------------------ a recipe the data does not have ----
+  // The third way of knowing how something is made: the owner says so.  The
+  // form opens in place under the line that counts the ways - never a pop-up,
+  // which would cover the very thing he is reading the recipe from - and
+  // nothing in it is typed free: every item and the place come off a list.
+  function node(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined && text !== null) e.textContent = text;
+    return e;
+  }
+
+  function picker(mount, opts) {
+    mount.innerHTML = "";
+    var box = node("input", "field" + (opts.wide ? " wide" : ""));
+    box.type = "search";
+    box.placeholder = opts.placeholder;
+    box.setAttribute("aria-label", opts.placeholder);
+    var list = node("div", "picklist");
+    list.hidden = true;
+    mount.appendChild(box);
+    mount.appendChild(list);
+    var chosen = null, timer = null;
+    function shut() { list.hidden = true; list.innerHTML = ""; }
+    function look() {
+      var typed = box.value.trim();
+      if (typed.length < 2) { shut(); return; }
+      opts.search(typed).then(function (options) {
+        list.innerHTML = "";
+        if (!options.length) list.appendChild(node("div", "pickrow muted", "nothing on the list matches that"));
+        options.slice(0, 12).forEach(function (o) {
+          var row = node("button", "pickrow");
+          row.type = "button";
+          row.appendChild(node("span", "label", o.label));
+          if (o.note) row.appendChild(node("span", "note", o.note));
+          row.addEventListener("click", function () {
+            chosen = o.value;
+            box.value = o.label;
+            shut();
+          });
+          list.appendChild(row);
+        });
+        list.hidden = false;
+      });
+    }
+    // Typing over a pick throws it away: what is saved is only ever what was
+    // picked, so an item that is not on the list cannot reach the file.
+    box.addEventListener("input", function () { chosen = null; clearTimeout(timer); timer = setTimeout(look, 200); });
+    box.addEventListener("keydown", function (e) {
+      if (e.key === "Escape") shut();
+      if (e.key === "Enter") { e.preventDefault(); clearTimeout(timer); look(); }
+    });
+    box.addEventListener("blur", function () { setTimeout(shut, 160); });
+    return {
+      value: function () { return chosen; },
+      set: function (value, label) { chosen = value; box.value = label; },
+      focus: function () { box.focus(); }
+    };
+  }
+
+  function itemOptions(typed) {
+    return api("/api/search?q=" + encodeURIComponent(typed)).then(function (r) {
+      return (r.matches || []).map(function (m) {
+        return { label: m.name, note: [m.rarity, m.type].filter(Boolean).join(" "),
+                 value: { id: m.id, name: m.name } };
+      });
+    });
+  }
+
+  function whereOptions(typed) {
+    return api("/api/recipes/where?q=" + encodeURIComponent(typed)).then(function (r) {
+      var out = (r.places || []).map(function (p) {
+        return { label: p, note: p === "Mystic Forge" ? "" : "crafting discipline", value: p };
+      });
+      (r.vendors || []).forEach(function (v) { out.push({ label: v, note: "vendor", value: v }); });
+      return out;
+    });
+  }
+
+  var recipeForm = { out: null, where: null, inputs: [] };
+
+  function addInputRow() {
+    var row = node("div", "frow");
+    row.appendChild(node("label", null, recipeForm.inputs.length ? "" : "From"));
+    var mount = node("span", "pickwrap");
+    row.appendChild(mount);
+    var qty = node("input", "qty");
+    qty.type = "number"; qty.min = "1"; qty.step = "1"; qty.value = "1";
+    qty.setAttribute("aria-label", "how many");
+    row.appendChild(qty);
+    $("rf-inputs").appendChild(row);
+    recipeForm.inputs.push({ pick: picker(mount, { placeholder: "pick an item as you type", search: itemOptions }),
+                             qty: qty });
+  }
+
+  function openRecipeForm() {
+    recipeForm = { out: null, where: null, inputs: [] };
+    $("rf-inputs").innerHTML = "";
+    $("rf-err").textContent = "";
+    $("rf-out-qty").value = "1";
+    recipeForm.out = picker($("rf-out"), { placeholder: "pick an item as you type", search: itemOptions });
+    // This tab is already about one item, so that is what the recipe makes
+    // until he says otherwise - picked, not typed.
+    if (state.data && state.data.item) recipeForm.out.set({ id: state.data.item.id, name: state.data.item.name },
+                                                          state.data.item.name);
+    recipeForm.where = picker($("rf-where"), { placeholder: "Mystic Forge, a crafting discipline, or a vendor's name",
+                                              search: whereOptions, wide: true });
+    addInputRow();
+    $("g-recipe").hidden = false;
+    recipeForm.inputs[0].pick.focus();
+  }
+
+  function renderWays(g) {
+    var mount = $("g-more-ways");
+    mount.innerHTML = "";
+    var count = g.ways_on_record || 0;
+    mount.appendChild(node("span", null, count.toLocaleString() + (count === 1 ? " way" : " ways") + " on record."));
+    var link = node("button", "linkish", "record a way the data does not have");
+    link.type = "button";
+    link.title = "tell Compass how this is made, when the wiki and the addon database do not know";
+    link.addEventListener("click", function () {
+      if ($("g-recipe").hidden) openRecipeForm(); else $("g-recipe").hidden = true;
+    });
+    mount.appendChild(link);
+  }
+
+  $("rf-add").addEventListener("click", addInputRow);
+  $("rf-cancel").addEventListener("click", function () { $("g-recipe").hidden = true; });
+  $("rf-save").addEventListener("click", function () {
+    var made = recipeForm.out && recipeForm.out.value();
+    var where = recipeForm.where && recipeForm.where.value();
+    var inputs = [];
+    recipeForm.inputs.forEach(function (row) {
+      var picked = row.pick.value();
+      if (picked) inputs.push({ item_id: picked.id, quantity: Math.max(1, parseInt(row.qty.value || "1", 10)) });
+    });
+    if (!made) { $("rf-err").textContent = "pick what it makes from the list"; return; }
+    if (!inputs.length) { $("rf-err").textContent = "pick at least one input from the list"; return; }
+    if (!where) { $("rf-err").textContent = "pick where it is made from the list"; return; }
+    $("rf-err").textContent = "";
+    fetch("/api/recipes", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ output_item_id: made.id,
+                             output_count: Math.max(1, parseInt($("rf-out-qty").value || "1", 10)),
+                             inputs: inputs, where: where }) })
+      .then(function (r) { return r.json(); })
+      .then(function (j) {
+        if (j.error) { $("rf-err").textContent = j.error; return; }
+        $("g-recipe").hidden = true;
+        working("Working out the routes again with your recipe.");
+        loadGetMore();
+      });
+  });
   $("g-qty").addEventListener("change", function () {
     state.getQty = Math.max(1, parseInt($("g-qty").value || "1", 10));
     working("Working out the routes for " + state.getQty.toLocaleString() + ". This walks every way the game offers, so it can take a few seconds.");

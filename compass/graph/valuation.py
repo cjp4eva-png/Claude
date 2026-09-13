@@ -249,7 +249,7 @@ class Graph:
                  salvage: SalvageResearch | None = None, currency_rates: CurrencyRates | None = None,
                  currency_overrides: Mapping[str, float] | None = None, pact: PactSupply | None = None,
                  gw2app: Gw2AppData | None = None,
-                 vault: "VaultSeason | None" = None,
+                 vault: "VaultSeason | None" = None, yours: Any = None, disagreements: Any = None,
                  max_depth: int = MAX_DEPTH, journal: Path | None = None) -> None:
         self.salvage = salvage
         self.pact = pact
@@ -265,6 +265,12 @@ class Graph:
         self.market = market
         self.account = account if (account is not None and account.loaded) else None
         self.curated = curated
+        #: Recipes the owner told Compass himself (compass/recipes.py).  Walked
+        #: beside the addon database's, never instead of it.
+        self.yours = yours
+        #: Where the wiki or the addon now list something different from one of
+        #: his, worked out when they were last adopted.  Shown, never acted on.
+        self.disagreements = disagreements
         self.places = places
         self.research = research
         #: Output item name -> the floor, ceiling and expected yield of its
@@ -1374,6 +1380,12 @@ class Graph:
                                                  learned_from_item=all("LearnedFromItem" in r.flags for r in group))
                 options.append((step, time_ms))
                 states.append(self._ledger.snapshot())
+            # His own recipes first among the forge-shaped roads: they are the
+            # only ones that can exist for a thing the data has never carried.
+            for forge in self.yours.forge_recipes(item.id) if self.yours is not None else ():
+                self._ledger.restore(before)
+                options.append((self._forge_step(item, shortfall, forge, depth=depth, stack=stack | {item.id}), 0))
+                states.append(self._ledger.snapshot())
             if self.curated is not None:
                 for forge in self.curated.forge_recipes(item.id):
                     self._ledger.restore(before)
@@ -1915,7 +1927,8 @@ class Graph:
                     self.gw2app.log_difference("forge-yield", f"{item.id}:{forge.id}",
                                                {"item_id": item.id, "item": item.name, "recipe": forge.name,
                                                 "ours": round(ours, 3), "gw2app": expected, "recorded_attempts": distribution.attempts})
-        note = f"Mystic Forge {runs:,}x" + (f", makes {produced:,}" if produced != quantity else "") + chance_note
+        where_words = forge.where_words or "Mystic Forge"
+        note = f"{where_words} {runs:,}x" + (f", makes {produced:,}" if produced != quantity else "") + chance_note
         if forge.random:
             if distribution is not None and distribution.success_probability > 0:
                 confidence = worst(confidence, "estimated")
@@ -1945,9 +1958,12 @@ class Graph:
                     note += f"; not priced: {', '.join(unpriced)}"
             else:
                 confidence = "unknown"
-        step = Step("forge", item.id, item.name, quantity, None if confidence == "unknown" else total, confidence,
+        step = Step(forge.step_kind or "forge", item.id, item.name, quantity,
+                    None if confidence == "unknown" else total, confidence,
                     note, children=children, blocked="; ".join(blocked) or None, opportunity=opportunity,
-                    recovered=recovered or None, where="any Mystic Forge (Lion's Arch, Mystic Plaza)")
+                    recovered=recovered or None, told_by=forge.told_by or None,
+                    where=("any Mystic Forge (Lion's Arch, Mystic Plaza)" if not forge.where_words
+                           or forge.where_words == "Mystic Forge" else forge.where_words))
         if step.total is not None and quantity:
             step.unit_price = step.total / quantity
         return step

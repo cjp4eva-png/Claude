@@ -38,14 +38,16 @@ import urllib.parse
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 
 from gw2api.client import GW2Client
-from gw2api.observability import get_logger
+from gw2api.observability import fields, get_logger
 from gw2api.provenance import new_request_id
 from gw2api.settings import Settings
 
 from .account import FAST_AREAS, AccountState, fetch_account_rows, fetch_characters
+from .recipes import (DISCIPLINES, MYSTIC_FORGE, Disagreements, Input as RecipeInput, RecipeBook,
+                      SEEN_AND_CONFIRMED, YOU_TOLD_ME)
 from .archive import SnapshotWriter
 from .graph.book import competitive_sell, cumulative, price_for_net, sell_now
 from .graph.currencies import COIN_ID, GEM_ID
@@ -475,6 +477,16 @@ class AppState:
             out["manual"] = str(self.manual_path.stat().st_mtime_ns) if self.manual_path.is_file() else ""
         except OSError:
             out["manual"] = ""
+        # His own recipes, and anybody's disagreement with one.  A recipe saved
+        # anywhere - here, or by the recorder when he confirms a forge it saw -
+        # has to reach every plan, so it is one of the things that says "the data
+        # you are holding is out of date".
+        for name, path in (("recipes", RecipeBook.file(self.settings.storage.state_directory)),
+                           ("disagreements", Disagreements.file(self.settings.storage.state_directory))):
+            try:
+                out[name] = str(path.stat().st_mtime_ns) if path.is_file() else ""
+            except OSError:
+                out[name] = ""
         # And the reference data, which the refresh job adopts while this is
         # running.  The manifest is rewritten on every adoption, so its stamp is
         # the one thing that says "the item data you are holding is out of date"
@@ -518,6 +530,126 @@ class AppState:
             self.stage = "ready"
             self.error = None
         self.log.info("window data loaded seconds=%.1f", self.load_seconds)
+
+    # -- recipes he told Compass himself ------------------------------------
+
+    def record_recipe(self, body: Mapping[str, Any]) -> dict[str, Any]:
+        """Save a recipe the data does not have, and use it at once.
+
+        Everything is checked again here, against the item data: the page picks
+        from a list, and this is the place that makes sure what arrived really is
+        on that list.  An item that is not, or a place that is not the forge, a
+        discipline or a vendor the database knows, is refused with the reason.
+        """
+        graph, _ = self.snapshot()
+        items = graph.reference.items
+
+        def an_item(raw: Any, what: str) -> Any:
+            try:
+                found = items.get(int(raw))
+            except (TypeError, ValueError):
+                found = None
+            if found is None:
+                raise ValueError(f"{what} is not an item on the list; pick it from the list as you type")
+            return found
+
+        def a_quantity(raw: Any, what: str) -> int:
+            try:
+                value = int(raw)
+            except (TypeError, ValueError):
+                value = 0
+            if value < 1:
+                raise ValueError(f"{what} needs a number of at least one")
+            return value
+
+        output = an_item(body.get("output_item_id"), "what it makes")
+        rows = [r for r in (body.get("inputs") or ()) if isinstance(r, Mapping)]
+        if not rows:
+            raise ValueError("say what goes into it: a recipe with no inputs is not a recipe")
+        inputs = []
+        for row in rows:
+            item = an_item(row.get("item_id"), "one of the inputs")
+            inputs.append(RecipeInput(item.id, item.name, a_quantity(row.get("quantity"), f"how many {item.name}")))
+        where = self.check_where(str(body.get("where") or ""))
+        book = RecipeBook.load(self.settings.storage.state_directory)
+        recipe = book.add(output_item_id=output.id, output=output.name,
+                          output_count=a_quantity(body.get("output_count") or 1, "how many it makes"),
+                          inputs=inputs, where=where)
+        self.recipes_changed(book)
+        self.log.info("recipe recorded %s", fields(item=output.name, where=where, inputs=len(inputs)))
+        return {"ok": True, "recipe": recipe.to_dict(), "told_by": recipe.told_words}
+
+    def decide_recipe(self, body: Mapping[str, Any]) -> dict[str, Any]:
+        """His answer to a disagreement: keep mine, or use theirs."""
+        try:
+            item_id = int(body["output_item_id"])
+        except (KeyError, TypeError, ValueError):
+            raise ValueError("say which recipe you are deciding about")
+        keep = bool(body.get("keep_mine"))
+        book = RecipeBook.load(self.settings.storage.state_directory)
+        if not book.for_output(item_id):
+            raise ValueError("there is no recipe of yours for that item")
+        against = str(body.get("against") or "")
+        decision = book.decide(item_id, keep_mine=keep, against=against)
+        self.recipes_changed(book)
+        self.log.info("recipe decision %s", fields(item=item_id, kept=keep, against=against or None))
+        return {"ok": True, "kept": decision.kept, "output_item_id": item_id}
+
+    def check_where(self, said: str) -> str:
+        """The one place a recipe can happen, checked against the known lists."""
+        wanted = said.strip()
+        if not wanted:
+            raise ValueError("say where it is made: the Mystic Forge, a discipline, or a vendor")
+        for known in (MYSTIC_FORGE, *DISCIPLINES):
+            if wanted.lower() == known.lower():
+                return known
+        graph, _ = self.snapshot()
+        curated = getattr(graph, "curated", None)
+        names = curated.vendor_names() if curated is not None else ()
+        for known in names:
+            if wanted.lower() == known.lower():
+                return known
+        raise ValueError(f"\"{wanted}\" is not the Mystic Forge, a crafting discipline, or a vendor on "
+                         f"the list; pick one from the list")
+
+    def where_options(self, text: str = "") -> dict[str, Any]:
+        """What the Where field offers: the forge, the disciplines, and the vendors
+        the addon database knows, narrowed by what he has typed so far."""
+        wanted = text.strip().lower()
+        graph, _ = self.snapshot()
+        curated = getattr(graph, "curated", None)
+        vendors = curated.vendor_names() if curated is not None else ()
+        fixed = [MYSTIC_FORGE, *DISCIPLINES]
+        if wanted:
+            fixed = [n for n in fixed if wanted in n.lower()]
+            matched = [n for n in vendors if wanted in n.lower()][:25]
+        else:
+            matched = []
+        return {"places": fixed, "vendors": matched,
+                "hint": "Mystic Forge, a crafting discipline, or a vendor's name"}
+
+    def recipes_changed(self, book: RecipeBook | None = None) -> None:
+        """A recipe was written: every answer that counted recipes is now wrong.
+
+        The graph is handed the new book, its costed answers are thrown away, and
+        the plans and the Get more answers go with them - "used at once" is the
+        whole point of typing it in.
+        """
+        with self.lock:
+            graph = self.graph
+            if graph is not None:
+                graph.yours = book if book is not None else RecipeBook.load(self.settings.storage.state_directory)
+                graph.disagreements = Disagreements.load(self.settings.storage.state_directory)
+                graph._cost_memo.clear()
+                graph._value_memo.clear()
+            self._plans = None
+            self._plans_mark = None
+            if self._marks is not None:
+                fresh = self.marks()
+                self._marks["recipes"] = fresh["recipes"]
+                self._marks["disagreements"] = fresh["disagreements"]
+        with self._jobs_lock:
+            self._jobs.clear()
 
     def reload_ledger(self) -> None:
         ledger = Ledger.load(self.settings.storage.directory, self.manual_path)
@@ -763,7 +895,13 @@ def _true_cost(step: Step) -> int | None:
 
 
 def _route_source(step: Step) -> str:
-    """The confidence and where it comes from, e.g. 'estimated, from 251,308 recorded salvages'."""
+    """The confidence and where it comes from, e.g. 'estimated, from 251,308 recorded salvages'.
+
+    A road of his own says so instead: a recipe he told Compass must never be
+    shown as the wiki's or the addon database's.
+    """
+    if step.told_by:
+        return step.told_by
     found = SAMPLES.search(step.note or "")
     if found:
         return f"{step.confidence}, from {found.group(1)} recorded {found.group(2)}"
@@ -881,8 +1019,24 @@ def getmore_payload(graph: Graph, item: Item, quantity: int) -> dict[str, Any]:
                    "where": result.fastest.step.where, "waypoint": _waypoint(result.fastest.step.where),
                    "steps": [_step_node(result.fastest.step)]}
     others = sorted((_route_row(step, yields=yields) for step in result.alternatives), key=_rank_route)
+    # "2 ways on record." - every way this tab is showing him: the cheapest, the
+    # fastest when it is a different road, and the others under it.  The line
+    # beside it is the one that lets him add a way the data does not have.
+    on_record = len(others) + (1 if cheapest.get("gold") is not None or result.steps else 0) \
+        + (0 if fastest.get("same") else 1)
+    book = getattr(graph, "yours", None)
+    mine = [{"output_item_id": r.output_item_id, "output": r.output, "output_count": r.output_count,
+             "inputs": [i.to_dict() for i in r.inputs], "where": r.where, "source": r.source,
+             "told_by": r.told_words, "said": r.ingredients_said}
+            for r in (book.for_output(item.id) if book is not None else ())]
+    disagreement = None
+    found = (graph.disagreements.for_item(item.id)
+             if getattr(graph, "disagreements", None) is not None else None)
+    if found is not None and mine:
+        disagreement = {**found.to_dict(), "words": found.words}
     return {"quantity": quantity, "held": graph.account.owned(item.id) if graph.account is not None else None,
             "yields": yields, "cheapest": cheapest, "fastest": fastest, "others": others,
+            "ways_on_record": on_record, "yours": mine, "disagreement": disagreement,
             "notes": list(result.notes)}
 
 
@@ -1205,6 +1359,27 @@ class CompassHandler(BaseHTTPRequestHandler):
                 if state.loaded:
                     payload["freshness"] = freshness(state.graph, now)     # type: ignore[arg-type]
                 self._json(payload)
+            elif path == "/api/recipes/compare":
+                # Both recipes for one thing, his and theirs, for the compare the
+                # plan line opens in place.  Read from what is already on disk:
+                # the disagreement was worked out when they were adopted.
+                graph, _ = state.snapshot()
+                try:
+                    item_id = int((query.get("item_id") or ["0"])[0])
+                except ValueError:
+                    item_id = 0
+                book = getattr(graph, "yours", None)
+                mine = book.for_output(item_id) if book is not None else ()
+                found = (graph.disagreements.for_item(item_id)
+                         if getattr(graph, "disagreements", None) is not None else None)
+                if not mine or found is None:
+                    self._json({"error": "there is nothing to compare for that item"}, 404)
+                else:
+                    self._json({"item_id": item_id, "mine": mine[-1].ingredients_said,
+                                "told_by": mine[-1].told_words, "theirs": found.theirs,
+                                "source": found.source, "words": found.words})
+            elif path == "/api/recipes/where":
+                self._json(state.where_options((query.get("q") or [""])[0]))
             elif path == "/api/search":
                 graph, _ = state.snapshot()
                 self._json({"matches": search(graph, (query.get("q") or [""])[0])})
@@ -1342,6 +1517,15 @@ class CompassHandler(BaseHTTPRequestHandler):
                 self._json(self._projects_post(parsed.path, body))
             except (KeyError, ValueError, TypeError) as exc:
                 self._json({"error": str(exc)}, 400)
+            return
+        if parsed.path in ("/api/recipes", "/api/recipes/decide"):
+            try:
+                self._json(self.state.record_recipe(body) if parsed.path == "/api/recipes"
+                           else self.state.decide_recipe(body))
+            except (KeyError, ValueError, TypeError) as exc:
+                self._json({"error": str(exc)}, 400)
+            except NotReady as exc:
+                self._json({"error": f"the data is still loading ({exc})"}, 503)
             return
         if parsed.path == "/api/holdback":
             try:

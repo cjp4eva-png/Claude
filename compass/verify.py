@@ -107,6 +107,43 @@ _FILE_ONLY = frozenset({
 })
 
 
+#: The two datasets that can carry a recipe for something the owner has already
+#: told Compass about.  Nothing else can disagree with him.
+RECIPE_SOURCES = frozenset({"wiki-requirements", "mysticcrafting"})
+
+
+def note_recipe_disagreements(settings: Settings, dataset: str, *, logger: Any = None) -> list[Any]:
+    """Write down where the wiki or the addon now disagree with one of his recipes.
+
+    Asked at adoption because that is the only moment their answer can change,
+    and read by every screen afterwards.  Cheap in the ordinary case: with no
+    recipes of his own there is nothing to compare, and the expensive wiki file
+    is never opened.
+    """
+    log = logger or get_logger("reference")
+    if dataset not in RECIPE_SOURCES:
+        return []
+    from .recipes import Disagreements, RecipeBook, compare_with_others
+
+    try:
+        book = RecipeBook.load(settings.storage.state_directory)
+        if not book.live:
+            return []
+        from .graph.curated import MysticCraftingData
+        from .projects import RequirementData
+
+        found = compare_with_others(book, curated=MysticCraftingData.load(settings.reference.directory),
+                                   requirements=RequirementData.load(settings.reference.directory))
+        Disagreements(found, path=Disagreements.file(settings.storage.state_directory)).save()
+    except Exception as exc:  # noqa: BLE001 - a comparison is never worth losing an adoption over
+        log.warning("could not compare your own recipes with %s: %s", dataset, exc)
+        return []
+    if found:
+        log.info("%s now lists a different recipe from yours for: %s", dataset,
+                 ", ".join(d.output for d in found))
+    return found
+
+
 def verifier(settings: Settings, *, logger: Any = None,
              world_builder: Callable[[Settings], dict[str, Any]] | None = None) -> Callable[[str], list[str]]:
     """A function the pipeline calls the moment a dataset has been put in place.
@@ -120,6 +157,11 @@ def verifier(settings: Settings, *, logger: Any = None,
     built: dict[str, Any] = {}
 
     def ask(dataset: str) -> list[str]:
+        # Before the questions: whether what was just adopted now says something
+        # different from a recipe of his.  It decides nothing - his recipe goes
+        # on being planned with - it only writes down that the two disagree, so
+        # the plan can say so and he can choose.
+        note_recipe_disagreements(settings, dataset, logger=log)
         questions = questions_about(dataset)
         if not questions:
             return []
@@ -145,4 +187,4 @@ def verifier(settings: Settings, *, logger: Any = None,
     return ask
 
 
-__all__ = ["verifier", "questions_about", "build_world"]
+__all__ = ["verifier", "questions_about", "build_world", "note_recipe_disagreements", "RECIPE_SOURCES"]
