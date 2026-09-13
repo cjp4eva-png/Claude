@@ -58,8 +58,10 @@ class EndpointSpec:
     description: str
     #: A clock as well as the build trigger.  Zero means the build alone, which
     #: is right for the big lists: they cannot change without one.  The small
-    #: ones carry a weekly safety net, because a Wizard's Vault season ends on
-    #: its own calendar and not on a patch.
+    #: ones are read daily, decided by the owner on 2026-09-12: a Wizard's Vault
+    #: season ends on its own calendar rather than on a patch, and its end is
+    #: not guaranteed - ArenaNet extended the last one when a patch slipped.  A
+    #: line that quotes that date has to be repeating what the API said today.
     cadence_days: float = 0
 
 
@@ -85,13 +87,13 @@ ENDPOINTS: tuple[EndpointSpec, ...] = (
     EndpointSpec("api-quests", "quests", "all", 100, "story journal missions"),
     EndpointSpec("api-stories", "stories", "all", 50, "story chapters"),
     EndpointSpec("api-story-seasons", "stories/seasons", "all", 5, "story seasons"),
-    EndpointSpec("api-dailycrafting", "dailycrafting", "index", 3, "items limited to one craft per day", 7),
-    EndpointSpec("api-mapchests", "mapchests", "index", 5, "daily map chests", 7),
-    EndpointSpec("api-worldbosses", "worldbosses", "index", 5, "world bosses", 7),
-    EndpointSpec("api-wizardsvault-listings", "wizardsvault/listings", "all", 10, "what the Wizard's Vault sells", 7),
-    EndpointSpec("api-wizardsvault-objectives", "wizardsvault/objectives", "all", 10, "Wizard's Vault objectives", 7),
+    EndpointSpec("api-dailycrafting", "dailycrafting", "index", 3, "items limited to one craft per day", 1),
+    EndpointSpec("api-mapchests", "mapchests", "index", 5, "daily map chests", 1),
+    EndpointSpec("api-worldbosses", "worldbosses", "index", 5, "world bosses", 1),
+    EndpointSpec("api-wizardsvault-listings", "wizardsvault/listings", "all", 10, "what the Wizard's Vault sells", 1),
+    EndpointSpec("api-wizardsvault-objectives", "wizardsvault/objectives", "all", 10, "Wizard's Vault objectives", 1),
     EndpointSpec("api-wizardsvault", "wizardsvault", "one", 1,
-                 "the Wizard's Vault season: what it is called and when it ends", 7),
+                 "the Wizard's Vault season: what it is called and when it ends", 1),
 )
 
 SPECS_BY_NAME: Mapping[str, EndpointSpec] = {s.name: s for s in ENDPOINTS}

@@ -223,15 +223,10 @@ class RefreshJob:
 
         self.doing = "working out what is due"
         self.write_health()
-        due: list[str] = []
-        for name in store.sources:
-            try:
-                is_due, why = store.is_due(name)
-            except Exception as exc:  # noqa: BLE001 - one source's opinion is not the pass
-                self.log.warning("could not tell whether %s is due: %s", name, exc)
-                continue
-            if is_due:
-                due.append(name)
+        # This both decides and writes down the looks: a source stat'd on the
+        # NAS and found unchanged is finished here and never reaches a refresh,
+        # and without the note it would read as older every day for ever.
+        due = [name for name, _ in store.what_is_due()]
         result.due = due
         self.log.info("refresh pass %s", fields(build=result.game_build, due=len(due),
                                                 changed=result.build_changed or None))

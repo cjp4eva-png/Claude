@@ -212,6 +212,29 @@ class PipelineTests(unittest.TestCase):
             self.source.is_due_looks_upstream = False
             del self.source.is_due
 
+    def test_the_look_is_written_down_by_the_pass_that_decides(self) -> None:
+        # The job only calls refresh() for what it has decided is due, so a
+        # source that is looked at and found unchanged never reaches it.  That
+        # is the one case the note exists for, so the note goes where the
+        # deciding happens.
+        self.source.is_due_looks_upstream = True
+        try:
+            store = self.store(cadence_days={"estreya": 1})
+            store.refresh("estreya")
+            self.clock.advance(days=2)
+            self.source.is_due = lambda entry, now, s: (False, "the file has not changed")
+            self.assertEqual([], store.what_is_due(), "nothing is due")
+            entry = store.manifest.get("estreya")
+            self.assertEqual(self.clock.now().isoformat(), entry.last_checked)
+            self.assertFalse(store.overdue(entry, self.clock.now()))
+            # And on disk, for the status screen that reads it next.
+            from compass.manifest import Manifest
+            self.assertEqual(entry.last_checked,
+                             Manifest.load(store.manifest.path).get("estreya").last_checked)
+        finally:
+            self.source.is_due_looks_upstream = False
+            del self.source.is_due
+
     def test_the_calendar_saying_not_yet_is_not_a_look(self) -> None:
         # If it were, a source would reset its own clock every time anybody
         # asked, and would never come due again.
@@ -220,6 +243,7 @@ class PipelineTests(unittest.TestCase):
         first = store.manifest.get("estreya").last_verified
         self.clock.advance(days=3)
         self.assertEqual("not_due", store.refresh("estreya").action)
+        self.assertEqual([], store.what_is_due())
         entry = store.manifest.get("estreya")
         self.assertIsNone(entry.last_checked)
         self.assertEqual(first, entry.last_verified)

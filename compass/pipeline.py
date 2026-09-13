@@ -350,6 +350,34 @@ class ReferenceStore:
         due, why, _ = self.decide(name, now)
         return due, why
 
+    def what_is_due(self, now: _dt.datetime | None = None) -> list[tuple[str, str]]:
+        """Every source that wants refreshing, and why - writing down the looks.
+
+        Deciding is where a look at the upstream happens: a file stat'd on the
+        NAS and found unchanged is decided and finished in the same breath, and
+        never reaches ``refresh`` at all.  So the note goes here, or the one
+        case it exists for is the one case it misses.
+        """
+        now = now or self.clock.now()
+        due: list[tuple[str, str]] = []
+        looked = False
+        for name in self.sources:
+            try:
+                is_due, why, consulted = self.decide(name, now)
+            except Exception as exc:  # noqa: BLE001 - one source's opinion is not the pass
+                self.log.warning("could not tell whether %s is due: %s", name, exc)
+                continue
+            if is_due:
+                due.append((name, why))
+            elif consulted:
+                entry = self.manifest.get(name)
+                if entry is not None:
+                    entry.last_checked = now.isoformat()
+                    looked = True
+        if looked:
+            self._save()
+        return due
+
     def decide(self, name: str, now: _dt.datetime | None = None) -> tuple[bool, str, bool]:
         """As ``is_due``, and whether the upstream was consulted to say so.
 
