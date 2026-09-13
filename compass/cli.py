@@ -221,7 +221,10 @@ def cmd_status(args: argparse.Namespace) -> int:
                        else "refreshes when the game updates" if row["group"] == "api"
                        else "pinned - refreshes only with --force")
             print(f"       version {row.get('version') or '-'}  |  loaded {_when(row.get('fetched_at'))}"
-                  f"  |  checked {_when(row.get('last_verified'))}"
+                  # The last time anything looked, by whatever means: a file
+                  # stat'd on the NAS counts, or a source checked daily would
+                  # show a date from a week ago beside "current".
+                  f"  |  checked {_when(row.get('last_checked') or row.get('last_verified'))}"
                   f"  |  {cadence}"
                   f"{'' if row['auto_adopt'] else '  |  changes need review'}")
             print(f"       {_counts(row.get('record_counts') or {})}")
