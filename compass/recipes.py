@@ -287,6 +287,9 @@ class RecipeBook:
         """Write one recipe down.  Nothing is replaced; the newest is the one used."""
         if not inputs:
             raise ValueError("a recipe with nothing going into it is not a recipe")
+        same = self._same_already(output_item_id, inputs, where, source)
+        if same is not None:
+            return same                       # a double-click is not a second recipe
         recipe = YourRecipe(
             output_item_id=int(output_item_id), output=str(output), output_count=max(1, int(output_count)),
             inputs=tuple(inputs), where=str(where), source=source,
@@ -294,6 +297,16 @@ class RecipeBook:
         self._append(recipe.to_dict())
         self.recipes.append(recipe)
         return recipe
+
+    def _same_already(self, output_item_id: int, inputs: Sequence[Input], where: str,
+                      source: str) -> YourRecipe | None:
+        """The same recipe, said the same way, already in the book."""
+        wanted = sorted((int(i.item_id), int(i.quantity)) for i in inputs)
+        for recipe in self.for_output(output_item_id):
+            if (recipe.where.strip().lower() == str(where).strip().lower() and recipe.source == source
+                    and sorted((i.item_id, i.quantity) for i in recipe.inputs) == wanted):
+                return recipe
+        return None
 
     def decide(self, output_item_id: int, *, keep_mine: bool, against: str = "",
                now: _dt.datetime | None = None) -> Decision:

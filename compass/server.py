@@ -985,6 +985,10 @@ def _route_row(step: Step, *, yields: int | None) -> dict[str, Any]:
                 f"{format_gold((yields or 0) + (step.recovered or 0))} out")
     else:
         note = _route_source(step)
+    # Whose recipe it is comes first and is never lost: a way of his that is
+    # blocked, or that loses money, is still his way and must say so.
+    if step.told_by and step.told_by not in note:
+        note = f"{step.told_by} · {note}" if note else step.told_by
     return {"kind": step.kind, "label": ROUTE_LABELS.get(step.kind, step.kind), "name": step.name,
             "describe": step.note or "", "where": step.where, "waypoint": _waypoint(step.where),
             "gold": step.total, "true_cost": cost, "confidence": step.confidence,

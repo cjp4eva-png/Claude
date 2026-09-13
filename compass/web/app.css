@@ -286,21 +286,22 @@ dialog .err{color:var(--down);font-size:12px}
 .told{display:inline-flex;align-items:center;vertical-align:middle;line-height:1;margin:0 4px;padding:4px 9px;
       font-size:11px;border:1px solid var(--t3-line);border-radius:4px;color:var(--t3-label);background:var(--t3);
       white-space:nowrap}
-.recipeform{border-top:1px solid var(--line);margin:4px 8px 10px;padding:10px 0 0}
-.recipeform h3{margin:0 0 8px;font-size:13px}
-.recipeform .frow{display:flex;align-items:flex-start;gap:10px;margin-bottom:8px}
-.recipeform label{width:70px;flex:none;color:var(--muted);font-size:12px;padding-top:7px}
-.recipeform .pickwrap{position:relative;flex:1 1 300px;max-width:420px}
-.recipeform .pickwrap.wide{max-width:560px}
-.recipeform .field{width:100%;background:var(--surface-2);border:1px solid var(--line);border-radius:4px;
-                   padding:5px 10px;color:var(--text);font:inherit}
-.recipeform input.qty{width:90px;flex:none;background:var(--surface-2);border:1px solid var(--line);
-                      border-radius:4px;padding:5px 10px;color:var(--text);text-align:right;font:inherit}
-.recipeform .addrow{background:none;border:1px dashed var(--line);border-radius:4px;padding:5px 10px;
+.recipeform{margin:8px 8px 4px;background:var(--surface-2);border:1px solid var(--line);border-radius:6px;
+            padding:12px 14px;display:flex;flex-direction:column;gap:10px;font-size:13px;max-width:760px}
+.recipeform h3{margin:0}
+.recipeform .frow{display:flex;align-items:center;gap:10px}
+.recipeform label{flex:0 0 96px;color:var(--muted);font-size:12px}
+.recipeform .pickwrap{position:relative;flex:1}
+.recipeform .pickwrap.wide{flex:0 0 300px}
+.recipeform .field{width:100%;background:var(--bg);border:1px solid var(--line);border-radius:3px;
+                   padding:4px 8px;color:var(--text);font:inherit;font-size:13px}
+.recipeform input.qty{width:64px;flex:none;background:var(--bg);border:1px solid var(--line);
+                      border-radius:3px;padding:4px 8px;color:var(--text);text-align:right;font:inherit;font-size:13px}
+.recipeform .addrow{background:none;border:1px dashed var(--line);border-radius:3px;padding:4px 10px;
                     color:var(--accent);cursor:pointer;font:inherit;font-size:12px}
-.recipeform .hint{color:var(--muted);font-size:12px;line-height:1.5;max-width:640px}
-.recipeform .btns{display:flex;gap:8px;padding-left:80px}
-.recipeform .err{color:var(--down);font-size:12px;padding:0 0 6px 80px}
+.recipeform .hint{color:var(--muted);font-size:12px;line-height:1.5}
+.recipeform .btns{display:flex;align-items:center;gap:10px}
+.recipeform .err{color:var(--down);font-size:12px}
 .picklist{position:absolute;z-index:30;left:0;right:0;top:100%;margin-top:3px;background:var(--surface-2);
           border:1px solid var(--line);border-radius:5px;max-height:260px;overflow-y:auto}
 .pickrow{display:flex;align-items:baseline;gap:8px;width:100%;background:none;border:0;text-align:left;

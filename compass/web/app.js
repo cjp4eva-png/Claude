@@ -589,11 +589,18 @@
           row.type = "button";
           row.appendChild(node("span", "label", o.label));
           if (o.note) row.appendChild(node("span", "note", o.note));
-          row.addEventListener("click", function () {
+          function pick(e) {
+            // On mousedown, not click: the input loses focus first, and the
+            // blur that closes the list would otherwise take the row out from
+            // under the pointer before the click landed.  The click handler
+            // stays for the keyboard, where there is no mousedown at all.
+            if (e && e.preventDefault) e.preventDefault();
             chosen = o.value;
             box.value = o.label;
             shut();
-          });
+          }
+          row.addEventListener("mousedown", pick);
+          row.addEventListener("click", pick);
           list.appendChild(row);
         });
         list.hidden = false;

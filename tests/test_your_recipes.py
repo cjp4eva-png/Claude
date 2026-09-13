@@ -94,6 +94,20 @@ class TheFileTests(unittest.TestCase):
         self.assertTrue(said.startswith("forged on 13 September at "), said)
         self.assertTrue(said.endswith(", you confirmed"), said)
 
+    def test_saying_the_same_thing_twice_is_not_two_recipes(self) -> None:
+        # A double-click on Save, or telling Compass again what it already knows.
+        tell_it(self.root)
+        tell_it(self.root)
+        self.assertEqual(1, len(a_book(self.root)))
+        lines = [l for l in RecipeBook.file(self.root / "state").read_text(encoding="utf-8").splitlines()
+                 if '"kind": "recipe"' in l]
+        self.assertEqual(1, len(lines), "and nothing was written the second time")
+
+    def test_the_same_inputs_somewhere_else_is_a_different_recipe(self) -> None:
+        tell_it(self.root)
+        tell_it(self.root, where="Jeweler")
+        self.assertEqual(2, len(a_book(self.root)))
+
     def test_a_recipe_with_nothing_going_into_it_is_refused(self) -> None:
         with self.assertRaises(ValueError):
             a_book(self.root).add(output_item_id=CLOVER, output="Mystic Clover", inputs=[], where=MYSTIC_FORGE)
@@ -136,6 +150,17 @@ class ItPlansLikeAnyRecipeTests(unittest.TestCase):
         # The Item screen's note for that way is his words, not a confidence.
         self.assertEqual(f"{YOU_TOLD_ME} · 13 September", _route_source(step))
         self.assertNotIn("wiki", _route_source(step))
+
+    def test_a_way_of_his_that_loses_money_still_says_it_is_his(self) -> None:
+        # Measured on the window: a road that destroys value says so instead of
+        # saying where it came from, and his recipe stopped saying it was his.
+        from compass.server import _route_row
+
+        step = self.graph(tell_it(self.root)).cost(self.ref.items[CLOVER], 1).steps[0]
+        step.opportunity = 10_000               # worth more in than out
+        row = _route_row(step, yields=1)
+        self.assertTrue(row["note"].startswith(f"{YOU_TOLD_ME} · 13 September · "), row["note"])
+        self.assertIn("loses money", row["note"])
 
     def test_a_discipline_recipe_reads_as_crafting_where_he_said(self) -> None:
         book = tell_it(self.root, where="Jeweler")
