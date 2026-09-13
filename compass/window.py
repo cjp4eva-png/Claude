@@ -27,14 +27,24 @@ def browser_command(browser: str, url: str, profile: Path) -> list[str]:
             *webview.BROWSER_ARGUMENTS.split()]
 
 
-def run_window(settings: Settings, *, path: str = "/", logger: Any = None, state: AppState | None = None) -> str | None:
+def run_window(settings: Settings, *, path: str = "/", logger: Any = None, state: AppState | None = None,
+               title: str = "GW2 Compass", load_data: bool = True,
+               placement: str = "placement.json", on_port: Any = None) -> str | None:
     """Serve and show the window; returns an error description or None when the
-    window was closed normally."""
+    window was closed normally.
+
+    ``load_data`` is off for the health window: its page reads health files, and
+    building the item data and the cost graph to show them would cost four
+    hundred megabytes and several seconds for nothing.
+    """
     state = state or AppState(settings, logger=logger)
     server = make_server(settings, state)
     port = server.server_address[1]
     url = f"http://127.0.0.1:{port}{path}"
-    state.start_background()
+    if on_port is not None:
+        on_port(port)
+    if load_data:
+        state.start_background()
     thread = threading.Thread(target=server.serve_forever, name="compass-window-server", daemon=True)
     thread.start()
     error: str | None = None
@@ -53,7 +63,11 @@ def run_window(settings: Settings, *, path: str = "/", logger: Any = None, state
                         f"{webview.RUNTIME_DOWNLOAD}, or set window.browser to a browser to use instead")
             loader = webview.ensure_loader(settings.reference.directory)
             window = webview.WebViewWindow(loader=loader, user_data_dir=state_path(settings, "window", "engine-profile"),
-                                           placement_file=state_path(settings, "window", "placement.json"))
+                                           placement_file=state_path(settings, "window", placement),
+                                           title=title)
+            # The page asks for a flash through the server, which is in this
+            # process: a page cannot reach a window handle by itself.
+            state.flash_the_taskbar = window.flash
             error = window.run(url)
     finally:
         state.stop()

@@ -1167,7 +1167,14 @@ class CompassHandler(BaseHTTPRequestHandler):
         now = _dt.datetime.now(tz=_dt.timezone.utc)
         state = self.state
         try:
-            if path == "/" or path.startswith("/item") or path.startswith("/projects"):
+            if path == "/health":
+                # Its own page and its own window: nothing is added to the
+                # Compass screens, and nothing here loads the item data.
+                self._file(WEB_DIR / "health.html")
+            elif path == "/api/health":
+                from .health import picture
+                self._json(picture(state.settings))
+            elif path == "/" or path.startswith("/item") or path.startswith("/projects"):
                 self._file(WEB_DIR / "index.html")
             elif path == "/api/projects":
                 built = state.plans()
@@ -1315,6 +1322,13 @@ class CompassHandler(BaseHTTPRequestHandler):
             body = json.loads(raw.decode("utf-8")) if raw else {}
         except (UnicodeDecodeError, json.JSONDecodeError):
             self._json({"error": "the request was not JSON"}, 400)
+            return
+        if parsed.path == "/api/health/flash":
+            # The page asks the window to flash its taskbar button once, for a
+            # problem it has just shown for the first time.  Nothing else can
+            # reach the window handle from a page.
+            flash = getattr(self.state, "flash_the_taskbar", None)
+            self._json({"ok": bool(flash and flash())})
             return
         if parsed.path == "/api/account/refresh":
             try:

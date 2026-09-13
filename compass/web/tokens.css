@@ -12,6 +12,7 @@
   --accent-text: #0f1418;    /* text on an accent-filled control */
   --up: #5cc07f;             /* gains */
   --down: #e07070;           /* losses */
+  --warn: #e0a24e;           /* standing off, waiting on something outside us: amber */
   --gold: #e0bc4a;           /* coin marks */
   --silver: #b7c0c9;
   --copper: #d0805a;

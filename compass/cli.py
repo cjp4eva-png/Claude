@@ -1893,6 +1893,32 @@ def cmd_window(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_health(args: argparse.Namespace) -> int:
+    """The health window: one small window that says whether everything is running.
+
+    The same program serving a second page in a window of its own, so it has its
+    own taskbar button and starts on its own at logon.  It reads the health
+    files, the process list, the reference manifest, the NAS folder, the drop
+    archive and Task Scheduler, and writes nothing anywhere.
+    """
+    from .processes import machine_name
+
+    settings = load_settings(args.config)
+    configure_logging(replace(settings.logging, console=not getattr(args, "quiet", False)),
+                      secrets=[settings.api_key] if settings.api_key else [],
+                      filename=log_file_for(role="health"))
+    title = f"Compass on {machine_name().upper()}"
+    print(f"{OK} Opening {title}. Close the window to stop.")
+    error = run_window(settings, path="/health", title=title, load_data=False,
+                       placement="health-placement.json",
+                       on_port=lambda port: print(f"{OK} The health page is at http://127.0.0.1:{port}/health"))
+    if error:
+        print(f"{BAD} {error}")
+        return 1
+    print(f"{OK} Window closed.")
+    return 0
+
+
 def cmd_serve(args: argparse.Namespace) -> int:
     settings = load_settings(args.config)
     # One server per port, so the port is part of the name: two servers on one
@@ -2069,6 +2095,10 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("window", help="open the Compass window (the item screen) on the second monitor")
     p.add_argument("item", nargs="?", default=None, help="item id or exact name to open on")
     p.set_defaults(func=cmd_window)
+    p = sub.add_parser("health", help="the health window: is everything running, and is the data current")
+    p.add_argument("--quiet", action="store_true", help="log to the file only")
+    p.set_defaults(func=cmd_health)
+
     p = sub.add_parser("serve", help="run the local server without opening a window (for a browser tab)")
     p.add_argument("--port", type=int, default=None, help="port on 127.0.0.1 (default: the window.port setting)")
     p.set_defaults(func=cmd_serve)

@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Compass</title>
+<link rel="stylesheet" href="/static/tokens.css">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<!-- The health window: one column, 560px, everything on one page, nothing
+     behind a click.  Its own small window on this computer; it reads what the
+     three background programs already write and changes none of it. -->
+<body class="healthbody">
+<div id="health">
+  <header class="hhead">
+    <div class="htitle" id="h-title">Compass</div>
+    <div class="hstate" id="h-state">reading</div>
+    <div class="hclock" id="h-clock"></div>
+  </header>
+
+  <div id="h-band" class="updateband" hidden></div>
+
+  <section class="hsection">
+    <h2>Programs</h2>
+    <div id="h-programs"></div>
+  </section>
+
+  <section class="hsection">
+    <h2>Data</h2>
+    <div id="h-data" class="hcells"></div>
+  </section>
+
+  <section class="hsection">
+    <h2>Drop live feed</h2>
+    <div id="h-drops"></div>
+  </section>
+
+  <footer class="hfoot" id="h-footer"></footer>
+</div>
+<script src="/static/health.js"></script>
+</body>
+</html>

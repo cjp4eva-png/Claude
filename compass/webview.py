@@ -171,6 +171,14 @@ class _Handler:
 
 # ------------------------------------------------------------------ window --
 
+class FLASHWINFO(ctypes.Structure):
+    """What FlashWindowEx is told: which window, how, how many times."""
+
+    _fields_ = [("cbSize", ctypes.c_uint32), ("hwnd", ctypes.c_void_p),
+                ("dwFlags", ctypes.c_uint32), ("uCount", ctypes.c_uint32),
+                ("dwTimeout", ctypes.c_uint32)]
+
+
 class WebViewWindow:
     """One top-level window showing one URL in the web engine.  ``run`` blocks
     until the window is closed."""
@@ -282,6 +290,20 @@ class WebViewWindow:
             _user32().PostQuitMessage(0)
             return 0
         return _user32().DefWindowProcW(hwnd, message, wparam, lparam)
+
+    #: FlashWindowEx: flash the taskbar button and stop as soon as the window
+    #: comes to the front.  No sound, and no repeat - a window that flashes
+    #: every minute is one nobody looks at.
+    FLASHW_TRAY = 0x00000002
+    FLASHW_TIMERNOFG = 0x0000000C
+
+    def flash(self) -> bool:
+        """Flash the taskbar button once, for a problem just shown."""
+        if not self.hwnd:
+            return False
+        info = FLASHWINFO(ctypes.sizeof(FLASHWINFO), ctypes.c_void_p(self.hwnd),
+                          self.FLASHW_TRAY | self.FLASHW_TIMERNOFG, 3, 0)
+        return bool(_user32().FlashWindowEx(ctypes.byref(info)))
 
     def close(self) -> None:
         """Ask the window to close from any thread."""

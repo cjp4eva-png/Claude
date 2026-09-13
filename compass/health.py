@@ -1,0 +1,586 @@
+"""What the health window shows: one page, read from what is already written.
+
+Nothing here asks the network or the game.  The recorder, the puller and the
+refresh job each write a health file every minute; the reference manifest says
+what is loaded; Windows says which processes exist; the NAS folder says when
+each computer last backed its drops up; Task Scheduler says when the backup and
+the combine last ran and what they returned.  This module reads those and says
+what they add up to, in the owner's words.
+
+Two rules run through all of it, both learned the hard way on 2026-09-11 when a
+log stopped and nothing noticed for a day:
+
+* **Every line is an outcome, never a log.**  "Alive" means the process is in
+  the process list *and* its health file is younger than its heartbeat allows.
+  A program that stopped writing is not quiet, it is a fault.
+* **Silence is said, never guessed.**  A file that cannot be read puts that
+  sentence on its own line; it never leaves a blank, and it never fills the gap
+  with the last number anybody saw.
+"""
+
+from __future__ import annotations
+
+import csv
+import datetime as _dt
+import io
+import json
+import os
+import sqlite3
+import subprocess
+import threading
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Iterable, Mapping
+
+from gw2api.settings import Settings
+
+from .manifest import MANIFEST_FILENAME, Manifest, parse_time
+from .processes import look_at, machine_name, pid_in
+
+#: All three write a heartbeat every minute; three missed ones is a fault, not a
+#: slow minute.  The recorder's wait is capped at sixty seconds for exactly this.
+HEARTBEAT_ALLOWANCE = _dt.timedelta(minutes=3)
+
+#: How long the window's own answer is reused, so the page and the watcher that
+#: flashes the taskbar do not read the archive twice a minute between them.
+CACHE_SECONDS = 5.0
+
+#: Where the drops are combined to, and where each computer's copy is kept.
+ARCHIVE_ENV = "LOCALAPPDATA"
+ARCHIVE_PARTS = ("BlackBoxArchive", "archive.db")
+NAS_ARCHIVES = r"\\192.168.1.88\NAZ\GW2BlackBox-rebuild\archives"
+BACKUP_TASK = "GW2 Black Box - backup to NAS"
+COMBINE_TASK = "GW2 Black Box - combine every PC"
+
+FOOTER = ("Reads the health files every minute. A line turns red the moment a program stops "
+          "answering, with the time it stopped, and the taskbar button flashes.")
+
+
+# --------------------------------------------------------------- the shapes --
+
+@dataclass
+class Chip:
+    """The word on the right of a row, and how it reads."""
+
+    word: str
+    tone: str = "ok"                       # ok | busy | warn | bad
+
+
+@dataclass
+class Row:
+    """One program, or one part of the drop feed."""
+
+    key: str
+    name: str
+    chip: Chip
+    saying: str = ""                       # the white line
+    notes: list[str] = field(default_factory=list)     # the grey lines
+    problem: bool = False
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"key": self.key, "name": self.name, "chip": self.chip.word, "tone": self.chip.tone,
+                "saying": self.saying, "notes": list(self.notes), "problem": self.problem}
+
+
+@dataclass
+class Cell:
+    """One of the four data cells."""
+
+    key: str
+    label: str
+    value: str
+    detail: str = ""
+    problem: bool = False
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"key": self.key, "label": self.label, "value": self.value,
+                "detail": self.detail, "problem": self.problem}
+
+
+# ------------------------------------------------------------- small words --
+
+def when(stamp: Any) -> str:
+    """A time as a person reads it off a clock: 23:47."""
+    parsed = parse_time(str(stamp)) if stamp else None
+    return parsed.astimezone().strftime("%H:%M") if parsed else "?"
+
+
+def day_and_month(stamp: Any) -> str:
+    """10 September."""
+    parsed = parse_time(str(stamp)) if stamp else None
+    if parsed is None:
+        return "an unknown day"
+    local = parsed.astimezone()
+    return f"{local.day} {local:%B}"
+
+
+def ago(stamp: Any, now: _dt.datetime) -> str:
+    """"2 min ago", "3 h ago", "3 days ago" - what the four cells show."""
+    parsed = parse_time(str(stamp)) if stamp else None
+    if parsed is None:
+        return "never"
+    minutes = max(0.0, (now - parsed).total_seconds() / 60.0)
+    if minutes < 1.5:
+        return "just now"
+    if minutes < 90:
+        return f"{minutes:.0f} min ago"
+    if minutes < 48 * 60:
+        return f"{minutes / 60:.0f} h ago"
+    return f"{minutes / 1440:.0f} days ago"
+
+
+def _megabytes(value: float | None) -> str:
+    return f"{value:,.0f} MB" if value is not None else "memory not recorded"
+
+
+def _plainly(name: str) -> str:
+    return str(name or "").replace("api-", "").replace("-", " ")
+
+
+def _read_json(path: Path) -> tuple[dict[str, Any] | None, str]:
+    """The file, or nothing and the sentence that says why."""
+    if not path.is_file():
+        return None, f"no health file at {path.name} yet"
+    try:
+        return json.loads(path.read_text(encoding="utf-8")), ""
+    except (OSError, ValueError) as exc:
+        return None, f"health file not readable ({exc.__class__.__name__})"
+
+
+# ------------------------------------------------------------ the programs --
+
+def _stopped_row(key: str, name: str, last_heard: Any, restart: str, trailing: str,
+                 now: _dt.datetime) -> Row:
+    """A program that is not answering, in the board's words."""
+    parsed = parse_time(str(last_heard)) if last_heard else None
+    if parsed is None:
+        saying = "Nothing heard at all; it has never written a health file"
+        by = ""
+    else:
+        minutes = max(0, int((now - parsed).total_seconds() // 60))
+        saying = f"Nothing heard since {when(last_heard)}, {minutes} minutes ago"
+        by = (parsed + _dt.timedelta(minutes=5)).astimezone().strftime("%H:%M")
+    notes = [restart.format(by=by)] if by else [restart.format(by="shortly")]
+    if trailing:
+        notes.append(trailing)
+    return Row(key, name, Chip("not answering", "bad"), saying, notes, problem=True)
+
+
+def _recorder_row(settings: Settings, now: _dt.datetime) -> Row:
+    state = Path(settings.storage.state_directory)
+    health, trouble = _read_json(state / "market" / "market-health.json")
+    running = look_at(pid_in(state / "market" / "recorder.pid"))
+    if health is None:
+        return Row("recorder", "Market recorder", Chip("not answering", "bad"), trouble, [], problem=True)
+    jobs = health.get("jobs") or {}
+    prices = (jobs.get("prices") or {})
+    last = prices.get("last") or {}
+    swept = f"{int(last.get('records') or 0):,}"
+    saying = (f"Prices every {prices.get('interval_minutes', 5):g} min: swept {swept} items at "
+              f"{when(last.get('finished_at'))}, next {when(prices.get('next_due'))}")
+    cadences = " · ".join(said for said in (
+        _cadence(jobs, "holdings", "Holdings and wallet every {m:g} min"),
+        _cadence(jobs, "account", "account areas every {m:g} min"),
+        _cadence(jobs, "transactions", "trades every {m:g} min"),
+        _cadence(jobs, "listings", "full depth hourly", hourly=True),
+    ) if said)
+    requests = f"{int(health.get('requests_made') or 0):,} requests"
+    if running is not None and running.started_at is not None:
+        requests += f" since {running.started_at.astimezone():%H:%M}"
+    notes = [cadences, f"API key {health.get('api_key') or 'not checked'} · {requests} · "
+                       f"{_megabytes(running.memory_mb if running else None)}"]
+    if running is None or _too_quiet(health.get("checked_at"), now):
+        return _stopped_row("recorder", "Market recorder", health.get("checked_at"),
+                            "Its task restarts it within 5 minutes. If this line is still red at "
+                            "{by}, something else is wrong.",
+                            f"Last price sweep {when(last.get('finished_at'))} · "
+                            f"log stopped {when(health.get('checked_at'))}", now)
+    return Row("recorder", "Market recorder", Chip("alive"), saying, notes)
+
+
+def _cadence(jobs: Mapping[str, Any], name: str, shape: str, *, hourly: bool = False) -> str:
+    job = jobs.get(name)
+    if job is None:
+        return ""
+    minutes = float(job.get("interval_minutes") or 0)
+    return shape if hourly else shape.format(m=minutes)
+
+
+def _puller_row(settings: Settings, now: _dt.datetime) -> Row:
+    state = Path(settings.storage.state_directory)
+    health, trouble = _read_json(state / "gw2app" / "health.json")
+    running = look_at(pid_in(state / "gw2app" / "puller.pid"))
+    if health is None:
+        return Row("puller", "gw2.app puller", Chip("not answering", "bad"), trouble, [], problem=True)
+    queued = int(health.get("queued") or 0)
+    cached = health.get("cached") or {}
+    missing = int((health.get("missing") or {}).get("item") or 0)
+    notes = [f"{int(health.get('requests') or 0):,} pages read · "
+             f"{missing:,} items gw2.app does not have · "
+             f"{_megabytes(running.memory_mb if running else None)}"]
+    lane = health.get("peu") or {}
+    if lane:
+        notes.insert(0, _peu_words(lane))
+    if queued:
+        rate = health.get("requests_per_second_last_5_min") or 0
+        hours = health.get("eta_hours")
+        saying = (f"Fetching what is missing: {queued:,} left"
+                  + (f", about {hours:g} h at {rate:.1f} a second" if hours else ""))
+        chip = Chip("working", "busy")
+    else:
+        due = health.get("next_check_at")
+        saying = ("Everything cached; checks again at " + when(due)) if due else \
+                 "Everything cached; checking again within the hour"
+        chip = Chip("idle")
+    if running is None or _too_quiet(health.get("written_at"), now):
+        return _stopped_row("puller", "gw2.app puller", health.get("written_at"),
+                            "Its task restarts it within 5 minutes. If this line is still red at "
+                            "{by}, something else is wrong.",
+                            f"{int(health.get('requests') or 0):,} pages read · "
+                            f"log stopped {when(health.get('written_at'))}", now)
+    return Row("puller", "gw2.app puller", chip, saying, notes)
+
+
+def _peu_words(lane: Mapping[str, Any]) -> str:
+    """The Peu Research Center lane, on the puller's row while it runs."""
+    done, total = int(lane.get("done") or 0), int(lane.get("pages") or 0)
+    if lane.get("working") and total:
+        every = float(lane.get("seconds_between") or 2)
+        return f"Peu: {done:,} of {total:,} pages, one every {every:g} s"
+    checked = lane.get("checked_at")
+    return f"Peu current, checked {day_and_month(checked)}" if checked else "Peu not pulled yet"
+
+
+def _refresh_row(settings: Settings, now: _dt.datetime) -> Row:
+    state = Path(settings.storage.state_directory)
+    health, trouble = _read_json(state / "refresh" / "health.json")
+    running = look_at(pid_in(state / "refresh" / "refresh.pid"))
+    if health is None:
+        return Row("refresh", "Refresh job", Chip("not answering", "bad"), trouble, [], problem=True)
+    build = health.get("game_build")
+    update = health.get("game_update") or {}
+    if update.get("seen_at"):
+        build_words = f"Game build {build}, changed on {day_and_month(update['seen_at'])}"
+    else:
+        build_words = f"Game build {build}, unchanged since {day_and_month(_build_first_seen(settings, build))}"
+    adoption = health.get("last_adoption") or {}
+    adopted = (f"last adoption: {adoption['source']} at {when(adoption.get('at'))}"
+               if adoption.get("source") else "nothing adopted yet")
+    notes = [f"{build_words} · {adopted} · {_megabytes(running.memory_mb if running else None)}"]
+
+    if running is None or _too_quiet(health.get("written_at"), now):
+        return _stopped_row("refresh", "Refresh job", health.get("written_at"),
+                            "The puller restarts it within a minute. If this line is still red at "
+                            "{by}, something else is wrong.",
+                            f"{int(health.get('passes') or 0):,} checks · "
+                            f"log stopped {when(health.get('written_at'))}", now)
+    standing_off = health.get("backoff_until")
+    if standing_off:
+        until = now + _dt.timedelta(seconds=float(standing_off))
+        since = health.get("last_error_at") or health.get("written_at")
+        return Row("refresh", "Refresh job", Chip("standing off", "warn"),
+                   f"The API asked for less at {when(since)}; trying again at "
+                   f"{until.astimezone():%H:%M}", notes)
+    source = health.get("source")
+    if source:
+        progress = str(health.get("progress") or "").replace(" chunks", " parts").replace(" queries", " parts")
+        saying = f"Loading {_plainly(source)}" + (f", {progress}" if progress else "")
+        return Row("refresh", "Refresh job", Chip("working", "busy"), saying, notes)
+    saying = f"Waiting for the next hourly check at {when(health.get('next_due'))}"
+    return Row("refresh", "Refresh job", Chip("waiting"), saying, notes)
+
+
+def _too_quiet(stamp: Any, now: _dt.datetime) -> bool:
+    parsed = parse_time(str(stamp)) if stamp else None
+    return parsed is None or (now - parsed) > HEARTBEAT_ALLOWANCE
+
+
+def _build_first_seen(settings: Settings, build: Any) -> str | None:
+    """When this game build was first recorded, which is what "unchanged since" means."""
+    try:
+        manifest = Manifest.load(Path(settings.reference.directory) / MANIFEST_FILENAME)
+    except Exception:  # noqa: BLE001 - a date on a screen is not worth a crash
+        return None
+    stamps = [e.fetched_at for e in manifest.sources.values()
+              if e.game_build and build and int(e.game_build) == int(build) and e.fetched_at]
+    return min(stamps) if stamps else None
+
+
+# ---------------------------------------------------------------- the data --
+
+def _data_cells(settings: Settings, now: _dt.datetime) -> list[Cell]:
+    state = Path(settings.storage.state_directory)
+    health, _ = _read_json(state / "market" / "market-health.json")
+    jobs = (health or {}).get("jobs") or {}
+    cells: list[Cell] = []
+
+    account = (jobs.get("account") or {})
+    read_at = (account.get("last") or {}).get("finished_at")
+    due = account.get("next_due")
+    cells.append(Cell("account", "Account read", ago(read_at, now),
+                      f"{when(read_at)} · next {when(due)}",
+                      problem=_overdue(due, now)))
+
+    prices = (jobs.get("prices") or {})
+    last = prices.get("last") or {}
+    cells.append(Cell("prices", "Prices", ago(last.get("finished_at"), now),
+                      f"{when(last.get('finished_at'))} · {int(last.get('records') or 0):,} items",
+                      problem=_overdue(prices.get("next_due"), now)))
+
+    refresh, _ = _read_json(state / "refresh" / "health.json")
+    build = (refresh or {}).get("game_build")
+    update = (refresh or {}).get("game_update") or {}
+    if update.get("seen_at"):
+        detail = f"changed {_today_or_day(update['seen_at'], now)} at {when(update['seen_at'])}"
+    else:
+        detail = f"unchanged since {day_and_month(_build_first_seen(settings, build))}"
+    cells.append(Cell("build", "Game build", str(build or "not read"), detail))
+
+    cells.append(_reference_cell(settings, now, refresh or {}))
+    return cells
+
+
+def _today_or_day(stamp: Any, now: _dt.datetime) -> str:
+    parsed = parse_time(str(stamp)) if stamp else None
+    if parsed is None:
+        return "on an unknown day"
+    return "today" if parsed.astimezone().date() == now.astimezone().date() else f"on {day_and_month(stamp)}"
+
+
+def _overdue(due: Any, now: _dt.datetime) -> bool:
+    """A cell is red when the thing that feeds it is past its own next-due.
+
+    Late by a minute is a slow sweep; late by its whole interval again is a
+    program that has stopped doing the one thing it is for.
+    """
+    parsed = parse_time(str(due)) if due else None
+    return parsed is not None and now > parsed + _dt.timedelta(minutes=5)
+
+
+def _reference_cell(settings: Settings, now: _dt.datetime, refresh: Mapping[str, Any]) -> Cell:
+    try:
+        manifest = Manifest.load(Path(settings.reference.directory) / MANIFEST_FILENAME)
+    except Exception as exc:  # noqa: BLE001
+        return Cell("reference", "Reference data", "cannot say",
+                    f"the manifest is not readable ({exc.__class__.__name__})", problem=True)
+    entries = manifest.sources
+    current = [e for e in entries.values() if e.status == "current"]
+    behind = list(refresh.get("behind_the_update") or ())
+    value = f"{len(current)} of {len(entries)} current"
+    if behind:
+        value = f"{len(current) - len(behind)} of {len(entries)} current · {len(behind)} still from before the update"
+    looked = [(e.name, parse_time(e.last_checked or e.last_verified or e.fetched_at))
+              for e in entries.values()]
+    looked = [(name, at) for name, at in looked if at is not None]
+    detail = "nothing loaded yet"
+    if looked:
+        newest = max(looked, key=lambda pair: pair[1])
+        oldest = min(looked, key=lambda pair: pair[1])
+        detail = (f"newest: {newest[0]}, {ago(newest[1].isoformat(), now)} · "
+                  f"oldest: {oldest[0]}, {ago(oldest[1].isoformat(), now)}")
+    problem = any(e.status in ("stale", "failed") for e in entries.values())
+    return Cell("reference", "Reference data", value, detail, problem=problem)
+
+
+# ------------------------------------------------------- the drop live feed --
+
+def archive_path() -> Path:
+    return Path(os.environ.get(ARCHIVE_ENV, "")).joinpath(*ARCHIVE_PARTS)
+
+
+def newest_drop_per_machine(path: Path | None = None) -> tuple[dict[str, str], str]:
+    """The newest recorded drop on each computer, and any reason it is unknown.
+
+    Read-only, and read without ever taking a write lock: the task that
+    combines every computer's archive holds this same file, and a window must
+    never be the reason a combine fails.  Only the time per computer is read;
+    nothing here is stored.
+    """
+    path = path or archive_path()
+    if not path.is_file():
+        return {}, f"no combined archive at {path.name} yet"
+    try:
+        conn = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=2.0)
+    except sqlite3.Error as exc:
+        return {}, f"the drop archive could not be opened ({exc.__class__.__name__})"
+    try:
+        rows = conn.execute("SELECT machine, MAX(occurred_at) FROM events GROUP BY machine").fetchall()
+    except sqlite3.Error as exc:
+        return {}, f"the drop archive could not be read ({exc.__class__.__name__})"
+    finally:
+        conn.close()
+    return {str(m): str(at) for m, at in rows if m and at}, ""
+
+
+def _recording_row(now: _dt.datetime) -> Row:
+    newest, trouble = newest_drop_per_machine()
+    if trouble:
+        return Row("recording", "Recording", Chip("cannot say", "bad"), trouble, [], problem=True)
+    if not newest:
+        return Row("recording", "Recording", Chip("working", "busy"),
+                   "No drops recorded on any computer yet", [])
+    today = now.astimezone().date()
+    ordered = sorted(newest.items(), key=lambda pair: pair[1], reverse=True)
+    parts = []
+    for pc, stamp in ordered:
+        at = parse_time(stamp)
+        if at is not None and at.astimezone().date() == today:
+            parts.append(f"Last drop {when(stamp)} on {pc}" if not parts else f"{when(stamp)} on {pc}")
+        else:
+            parts.append(f"none today on {pc}")
+    return Row("recording", "Recording", Chip("working", "busy"), " · ".join(parts), [])
+
+
+def nas_backups(root: str | None = None) -> tuple[dict[str, _dt.datetime], str]:
+    """When each computer last backed its archive up, from the folder itself.
+
+    The root is looked up rather than bound when this module is imported, so a
+    test can point it at a folder of its own without a share existing.
+    """
+    root = root or NAS_ARCHIVES
+    folder = Path(root)
+    try:
+        if not folder.is_dir():
+            return {}, f"the backup folder on the NAS could not be listed ({root})"
+        found: dict[str, _dt.datetime] = {}
+        for child in folder.iterdir():
+            archive = child / "archive.db"
+            if child.is_dir() and archive.is_file():
+                found[child.name] = _dt.datetime.fromtimestamp(archive.stat().st_mtime,
+                                                               tz=_dt.timezone.utc)
+        return found, "" if found else f"no computer has backed anything up to {root} yet"
+    except OSError as exc:
+        return {}, f"the backup folder on the NAS could not be listed ({exc.__class__.__name__})"
+
+
+def _backup_row(now: _dt.datetime) -> Row:
+    found, trouble = nas_backups()
+    task = task_info(BACKUP_TASK)
+    if trouble:
+        return Row("backup", "Backed up to the NAS", Chip("cannot say", "bad"), trouble,
+                   _last_good(found, now), problem=True)
+    if task.get("failed"):
+        return Row("backup", "Backed up to the NAS", Chip("failed", "bad"),
+                   f"Could not reach the NAS at {when(task.get('last_run'))} · "
+                   f"next try {when(task.get('next_run'))}",
+                   _last_good(found, now), problem=True)
+    parts = [f"{pc} {_backup_words(at, now)}" for pc, at in sorted(found.items())]
+    if task.get("next_run"):
+        parts.append(f"next {when(task['next_run'])}")
+    return Row("backup", "Backed up to the NAS", Chip("ok"), " · ".join(parts), [])
+
+
+def _backup_words(at: _dt.datetime, now: _dt.datetime) -> str:
+    """An old backup is information, not a fault: a computer that was off has
+    nothing to back up.  Today it is a time; before that it is how long ago."""
+    return when(at.isoformat()) if at.astimezone().date() == now.astimezone().date() \
+        else ago(at.isoformat(), now)
+
+
+def _last_good(found: Mapping[str, _dt.datetime], now: _dt.datetime) -> list[str]:
+    if not found:
+        return []
+    return ["Last good copies: " + " · ".join(f"{pc} {_backup_words(at, now)}"
+                                              for pc, at in sorted(found.items()))]
+
+
+def _combine_row(now: _dt.datetime) -> Row:
+    task = task_info(COMBINE_TASK)
+    if task.get("trouble"):
+        return Row("combine", "Combined from every PC", Chip("cannot say", "bad"),
+                   task["trouble"], [], problem=True)
+    if task.get("failed"):
+        return Row("combine", "Combined from every PC", Chip("failed", "bad"),
+                   f"The last combine failed at {when(task.get('last_run'))} · "
+                   f"next try {when(task.get('next_run'))}", [], problem=True)
+    return Row("combine", "Combined from every PC", Chip("ok"),
+               f"{when(task.get('last_run'))} · next {when(task.get('next_run'))}", [])
+
+
+def task_info(name: str) -> dict[str, Any]:
+    """What Task Scheduler says about one task.  Asked, never changed."""
+    try:
+        done = subprocess.run(["schtasks", "/query", "/tn", name, "/fo", "CSV", "/v"],
+                              capture_output=True, text=True, timeout=20,
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.SubprocessError) as exc:
+        return {"trouble": f"Task Scheduler could not be asked ({exc.__class__.__name__})"}
+    if done.returncode != 0:
+        return {"trouble": f"there is no scheduled task called \"{name}\" on this computer"}
+    rows = list(csv.DictReader(io.StringIO(done.stdout)))
+    if not rows:
+        return {"trouble": f"Task Scheduler said nothing about \"{name}\""}
+    row = rows[0]
+    result = str(row.get("Last Result") or "").strip()
+    return {
+        "last_run": _task_time(row.get("Last Run Time")),
+        "next_run": _task_time(row.get("Next Run Time")),
+        "result": result,
+        "failed": bool(result) and result not in ("0", "267009", "267011"),
+        "trouble": "",
+    }
+
+
+def _task_time(said: Any) -> str | None:
+    """Task Scheduler's local time, as an ISO stamp the rest of this reads."""
+    text = str(said or "").strip()
+    if not text or text.upper().startswith("N/A"):
+        return None
+    for shape in ("%m/%d/%Y %I:%M:%S %p", "%d/%m/%Y %H:%M:%S", "%Y-%m-%d %H:%M:%S"):
+        try:
+            return _dt.datetime.strptime(text, shape).astimezone().isoformat()
+        except ValueError:
+            continue
+    return None
+
+
+# ------------------------------------------------------------- the picture --
+
+_LAST: dict[str, Any] = {}
+_LOCK = threading.Lock()
+
+
+def picture(settings: Settings, *, now: _dt.datetime | None = None, fresh: bool = False) -> dict[str, Any]:
+    """Everything on the page, in one read.
+
+    Held for a few seconds so the page and the watcher that flashes the taskbar
+    share one look at the archive rather than taking two.
+    """
+    now = now or _dt.datetime.now(tz=_dt.timezone.utc)
+    with _LOCK:
+        held = _LAST.get("picture")
+        at = _LAST.get("at")
+        if held is not None and at is not None and not fresh and (now - at).total_seconds() < CACHE_SECONDS:
+            return held
+    built = _build(settings, now)
+    with _LOCK:
+        _LAST["picture"], _LAST["at"] = built, now
+    return built
+
+
+def _build(settings: Settings, now: _dt.datetime) -> dict[str, Any]:
+    from .refresh import update_words
+
+    programs = [_recorder_row(settings, now), _puller_row(settings, now), _refresh_row(settings, now)]
+    cells = _data_cells(settings, now)
+    drops = [_recording_row(now), _backup_row(now), _combine_row(now)]
+    problems = [r.key for r in programs + drops if r.problem] + [c.key for c in cells if c.problem]
+    header = "everything running" if not problems else (
+        "1 problem" if len(problems) == 1 else f"{len(problems)} problems")
+    return {
+        "machine": machine_name().upper(),
+        "at": now.isoformat(),
+        "clock": now.astimezone().strftime("%H:%M"),
+        "header": header,
+        "problems": problems,
+        "band": update_words(settings),
+        "programs": [r.to_dict() for r in programs],
+        "data": [c.to_dict() for c in cells],
+        "drops": [r.to_dict() for r in drops],
+        "footer": FOOTER,
+    }
+
+
+__all__ = ["picture", "newest_drop_per_machine", "nas_backups", "task_info", "archive_path",
+           "Row", "Cell", "Chip", "FOOTER", "HEARTBEAT_ALLOWANCE", "NAS_ARCHIVES",
+           "BACKUP_TASK", "COMBINE_TASK"]
