@@ -1,4 +1,10 @@
 *{box-sizing:border-box}
+/* Anything hidden is hidden.  A class that sets its own display - the plan
+   hand-off strip, the band that asks about a forge, the recipe form - beats the
+   browser's own rule for [hidden] and leaves an empty box on the screen saying
+   nothing.  Every screen here hides things by setting .hidden, so this belongs
+   at the top, once. */
+[hidden]{display:none!important}
 html,body{height:100%}
 body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 "Segoe UI",system-ui,sans-serif}
 button,input,select,textarea{font:inherit;color:inherit}
