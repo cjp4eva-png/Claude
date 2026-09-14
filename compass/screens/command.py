@@ -32,7 +32,6 @@ from typing import Any, Iterable, Mapping, Sequence
 
 from ..projects import READY
 from ..projects.model import PRIORITIES, Project, ProjectStore
-from ..gamelists import PATH_WORD
 from ..projects.plan import Line, Plan
 
 #: How many actions the panel shows before the rest fold behind one control.
@@ -775,7 +774,9 @@ def vault_row(account: Any, which: str) -> dict[str, Any]:
 #: What an activity the API ticks says instead of a tick box.  A wing is many
 #: encounters and a dungeon many paths, so the row counts them rather than
 #: answering yes or no to a thing he half did.
-DONE_OF = "{done} of {total} {what} done {when}"
+#: No noun: "1 of 4 done this week" is what he is counting, and naming the parts
+#: only raises the question of whether a checkpoint is a boss.
+DONE_OF = "{done} of {total} done {when}"
 RIFT_PROGRESS = "{done} of {total} this week"
 RIFT_UNSTARTED = "not started this week"
 DONE_WHEN = "done {when}"
@@ -806,16 +807,16 @@ def api_progress(account: Any, activity: Any, lists: Any = None) -> tuple[str, b
         if wing is None or done is None:
             return NOT_READ, False
         count = sum(1 for e in wing.encounters if e.id in done)
-        return (DONE_OF.format(done=count, total=len(wing.encounters), what=wing.word,
-                               when=THIS_WEEK), count == len(wing.encounters))
+        return (DONE_OF.format(done=count, total=len(wing.encounters), when=THIS_WEEK),
+                count == len(wing.encounters))
     if what == "dungeon":
         dungeon = next((d for d in (lists or {}).get("dungeons", ()) if d.id == which), None)
         done = _seen(account, "dungeons")
         if dungeon is None or done is None:
             return NOT_READ, False
         count = sum(1 for p in dungeon.paths if p.id in done)
-        return (DONE_OF.format(done=count, total=len(dungeon.paths), what=PATH_WORD,
-                               when=TODAY), count == len(dungeon.paths))
+        return (DONE_OF.format(done=count, total=len(dungeon.paths), when=TODAY),
+                count == len(dungeon.paths))
     for what_it_is, area, when in (("encounter", "raids", THIS_WEEK), ("path", "dungeons", TODAY),
                                    ("worldboss", "worldbosses", TODAY),
                                    ("mapchest", "mapchests", TODAY)):

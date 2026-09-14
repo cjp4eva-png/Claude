@@ -575,55 +575,62 @@ class AppState:
         if len(wanted) < 2:
             return {"matches": []}
         found: list[dict[str, Any]] = []
+
+        def add(rank: int, row: dict[str, Any]) -> None:
+            if rank != NO_MATCH:
+                found.append({**row, "_rank": rank})
+
         for name, event in self.events().items():
-            if wanted in name.lower():
-                found.append({"what": name, "kind": "event", "key": name,
-                              "note": str(event.get("category") or "")})
+            add(_matched(wanted, name),
+                {"what": name, "kind": "event", "key": name,
+                 "note": str(event.get("category") or "")})
         graph, _ = self.snapshot()
         reference = Path(self.settings.reference.directory)
-        for kind, folder, filename in (("world boss", "api-worldbosses", "worldbosses.jsonl"),
-                                       ("map chest", "api-mapchests", "mapchests.jsonl")):
+        # Named, not title-cased: "Tequatl the Sunless", not "Tequatl The
+        # Sunless"; "Janthir Syntri: Hero's Choice Chest", whose id still says
+        # wild_island.
+        for kind, folder, filename, table in (
+                ("world boss", "api-worldbosses", "worldbosses.jsonl", gamelists.WORLD_BOSSES),
+                ("map chest", "api-mapchests", "mapchests.jsonl", gamelists.MAP_CHESTS)):
             for row in _rows_of(reference / folder / filename):
                 key = str(row.get("id") or "")
-                said = key.replace("_", " ")
-                if key and wanted in said.lower():
-                    found.append({"what": said.title(), "kind": kind, "key": key, "note": kind})
+                if not key:
+                    continue
+                said = gamelists.named(table, key)
+                add(_matched(wanted, said, key.replace("_", " ")),
+                    {"what": said, "kind": kind, "key": key, "note": kind})
         # A raid is eight wings and thirty encounters, and he runs encounters:
         # "cairn" has to find Cairn the Indomitable, not only the wing he is in.
         for wing in gamelists.wings(reference):
-            if wanted in wing.name.lower():
-                found.append({"what": wing.name, "kind": "raid", "key": f"wing:{wing.id}",
-                              "note": f"raid wing, {len(wing.encounters)} {wing.word}"})
+            add(_matched(wanted, wing.name),
+                {"what": wing.name, "kind": "raid", "key": f"wing:{wing.id}",
+                 "note": f"raid wing, {len(wing.encounters)} {wing.word}"})
             for boss in wing.encounters:
-                if wanted in boss.name.lower():
-                    found.append({"what": boss.name, "kind": "raid",
-                                  "key": f"encounter:{boss.id}", "note": f"raid, {wing.name}"})
+                add(_matched(wanted, boss.name),
+                    {"what": boss.name, "kind": "raid",
+                     "key": f"encounter:{boss.id}", "note": f"raid, {wing.name}"})
         # The same for dungeons: nobody runs "Ascalonian Catacombs", they run
         # Hodgins.
         for dungeon in gamelists.dungeons(reference):
-            if wanted in dungeon.name.lower():
-                found.append({"what": dungeon.name, "kind": "dungeon",
-                              "key": f"dungeon:{dungeon.id}",
-                              "note": f"dungeon, {len(dungeon.paths)} paths"})
+            add(_matched(wanted, dungeon.name),
+                {"what": dungeon.name, "kind": "dungeon", "key": f"dungeon:{dungeon.id}",
+                 "note": f"dungeon, {len(dungeon.paths)} paths"})
             for path in dungeon.paths:
-                if wanted in path.name.lower():
-                    found.append({"what": f"{dungeon.name}: {path.name}", "kind": "dungeon",
-                                  "key": f"path:{path.id}", "note": f"dungeon path, {dungeon.name}"})
+                add(_matched(wanted, path.name, f"{dungeon.name}: {path.name}"),
+                    {"what": f"{dungeon.name}: {path.name}", "kind": "dungeon",
+                     "key": f"path:{path.id}", "note": f"dungeon path, {dungeon.name}"})
         # The rift maps answer to their own name and to the two words he would
         # actually type for them.
         for rift in gamelists.rifts(reference):
-            hay = [rift.name.lower(), rift.map.lower()] + list(gamelists.RIFT_WORDS)
-            if any(wanted in word for word in hay):
-                where = f"{rift.map}, {rift.waypoint_name}" if rift.waypoint_name else rift.map
-                found.append({"what": rift.name, "kind": "rift",
-                              "key": f"rift:{rift.achievement_id}",
-                              "note": f"weekly rift hunting · {where}",
-                              "waypoint": rift.waypoint})
+            where = f"{rift.map}, {rift.waypoint_name}" if rift.waypoint_name else rift.map
+            add(_matched(wanted, rift.name, rift.map, *gamelists.RIFT_WORDS),
+                {"what": rift.name, "kind": "rift", "key": f"rift:{rift.achievement_id}",
+                 "note": f"weekly rift hunting · {where}", "waypoint": rift.waypoint})
         for name in _daily_fractals(Path(self.settings.reference.directory)):
-            if wanted in name.lower():
-                found.append({"what": name, "kind": "fractal", "key": name, "note": "today's fractals"})
-        found.sort(key=lambda m: (not m["what"].lower().startswith(wanted), len(m["what"]), m["what"]))
-        return {"matches": found[:25]}
+            add(_matched(wanted, name),
+                {"what": name, "kind": "fractal", "key": name, "note": "today's fractals"})
+        found.sort(key=lambda m: (m["_rank"], len(m["what"]), m["what"]))
+        return {"matches": [{k: v for k, v in m.items() if k != "_rank"} for m in found[:25]]}
 
     def command_post(self, path: str, body: Mapping[str, Any]) -> dict[str, Any]:
         """Pin, unpin, add, remove, tick - his own file, and nothing else."""
@@ -932,6 +939,31 @@ class NotReady(RuntimeError):
 def freshness(graph: Graph, now: _dt.datetime) -> dict[str, Any]:
     ages = graph.freshness(now)
     return {k: (round(v, 1) if isinstance(v, (int, float)) else v) for k, v in ages.items() if k != "versions"}
+
+
+#: How well a thing matches what he typed.  "rift" is the whole of the word
+#: the rift maps answer to and only the tail of "Snowden Drifts", so the maps
+#: come first; the alternative is that the closest thing he could have meant is
+#: the last thing on the list.
+AT_THE_START, AT_A_WORD, INSIDE, NO_MATCH = 0, 1, 2, 9
+
+
+def _how_well(text: str, wanted: str) -> int:
+    """0 if it starts there, 1 if a word starts there, 2 if it is in there."""
+    low = str(text or "").lower()
+    if not wanted or wanted not in low:
+        return NO_MATCH
+    if low.startswith(wanted):
+        return AT_THE_START
+    for part in re.split(r"[^0-9a-z]+", low):
+        if part.startswith(wanted):
+            return AT_A_WORD
+    return INSIDE
+
+
+def _matched(wanted: str, *texts: str) -> int:
+    """The best rank across everything this thing answers to."""
+    return min((_how_well(t, wanted) for t in texts), default=NO_MATCH)
 
 
 def _age_text(minutes: float | None) -> str:

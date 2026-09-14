@@ -135,6 +135,60 @@ class TheNamesAreTheGamesTests(unittest.TestCase):
         self.assertEqual("new_boss", wings[0].encounters[0].name)
 
 
+class TheChestsAndBossesTests(unittest.TestCase):
+    """Two of these ids are not names at all, which is the whole point of the
+    table: title case would print them as though they were."""
+
+    def test_a_chest_carries_the_colon_the_id_does_not(self) -> None:
+        self.assertEqual("Verdant Brink: Hero's Choice Chest",
+                         gamelists.MAP_CHESTS["verdant_brink_heros_choice_chest"])
+
+    def test_the_chest_whose_id_names_a_map_that_no_longer_exists(self) -> None:
+        """ArenaNet's id says wild_island; the map is Janthir Syntri."""
+        self.assertEqual("Janthir Syntri: Hero's Choice Chest",
+                         gamelists.MAP_CHESTS["wild_island_heros_choice_chest"])
+
+    def test_a_boss_keeps_its_small_words_small(self) -> None:
+        self.assertEqual("Tequatl the Sunless", gamelists.WORLD_BOSSES["tequatl_the_sunless"])
+        self.assertEqual("Claw of Jormag", gamelists.WORLD_BOSSES["claw_of_jormag"])
+
+    def test_two_ids_that_are_not_the_name_of_anything(self) -> None:
+        self.assertEqual("Of Mists and Monsters",
+                         gamelists.WORLD_BOSSES["mists_and_monsters_titans"])
+        self.assertEqual("Triple Trouble", gamelists.WORLD_BOSSES["triple_trouble_wurm"])
+
+    def test_an_id_nobody_has_named_stays_an_id(self) -> None:
+        self.assertEqual("brand_new_boss", gamelists.named(gamelists.WORLD_BOSSES,
+                                                           "brand_new_boss"))
+
+
+class TheRealChestsAndBossesTests(unittest.TestCase):
+    def setUp(self) -> None:
+        from gw2api.settings import load_settings
+
+        self.reference = Path(load_settings().reference.directory)
+        if not (self.reference / "api-worldbosses").exists():
+            self.skipTest("no reference data on this machine")
+
+    def rows(self, folder: str, filename: str) -> list:
+        import json
+
+        path = self.reference / folder / filename
+        with path.open(encoding="utf-8") as handle:
+            rows = [json.loads(line) for line in handle]
+        return [r["id"] for r in rows if r.get("id")]
+
+    def test_every_world_boss_on_this_machine_has_a_name(self) -> None:
+        for key in self.rows("api-worldbosses", "worldbosses.jsonl"):
+            with self.subTest(id=key):
+                self.assertIn(key, gamelists.WORLD_BOSSES)
+
+    def test_every_map_chest_on_this_machine_has_a_name(self) -> None:
+        for key in self.rows("api-mapchests", "mapchests.jsonl"):
+            with self.subTest(id=key):
+                self.assertIn(key, gamelists.MAP_CHESTS)
+
+
 class TheRiftMapsTests(unittest.TestCase):
     def test_each_map_carries_its_place_and_its_waypoint(self) -> None:
         root = temp_root()
@@ -176,6 +230,39 @@ class TheRealDataStillFitsTheTableTests(unittest.TestCase):
                 self.assertIn(dungeon.id, gamelists.DUNGEONS)
                 for path in dungeon.paths:
                     self.assertIn(path.id, gamelists.PATHS, f"{path.id} unnamed")
+
+
+class TheSearchRanksWholeWordsFirstTests(unittest.TestCase):
+    """"rift" is the whole of the word the rift maps answer to and only the tail
+    of "Snowden Drifts"."""
+
+    def setUp(self) -> None:
+        from compass.server import AT_A_WORD, AT_THE_START, INSIDE, NO_MATCH, _how_well, _matched
+
+        self.how_well, self.matched = _how_well, _matched
+        self.start, self.word, self.inside, self.none = AT_THE_START, AT_A_WORD, INSIDE, NO_MATCH
+
+    def test_the_start_of_the_name_beats_the_start_of_a_word(self) -> None:
+        self.assertEqual(self.start, self.how_well("Rift Hunting", "rift"))
+        self.assertEqual(self.word, self.how_well("Weekly Rift Hunting", "rift"))
+
+    def test_the_start_of_a_word_beats_the_middle_of_one(self) -> None:
+        self.assertEqual(self.word, self.how_well("Amnoon Waypoint", "way"))
+        self.assertEqual(self.inside, self.how_well("Snowden Drifts", "rift"))
+
+    def test_nothing_at_all_is_no_match(self) -> None:
+        self.assertEqual(self.none, self.how_well("Snowden Drifts", "orichalcum"))
+
+    def test_a_thing_is_ranked_by_the_best_of_everything_it_answers_to(self) -> None:
+        """A rift map answers to its own name, its map, and the words "rift" and
+        "incursion" - and the best of those is what ranks it."""
+        self.assertEqual(self.start,
+                         self.matched("rift", "Amnytas Incursions", "Amnytas", "rift", "incursion"))
+        self.assertEqual(self.inside, self.matched("rift", "Snowden Drifts"))
+
+    def test_the_punctuation_between_words_does_not_hide_the_word(self) -> None:
+        self.assertEqual(self.word, self.how_well("Ascalonian Catacombs: Hodgins", "hodgins"))
+        self.assertEqual(self.word, self.how_well("Greer, the Blightbringer", "blight"))
 
 
 if __name__ == "__main__":  # pragma: no cover

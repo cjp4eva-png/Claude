@@ -119,6 +119,61 @@ PATHS: dict[str, str] = {
     "forgotten": "Forgotten", "seer": "Seer",
 }
 
+#: The daily chest of each map, named as the game names it.  Every one is
+#: "<map>: Hero's Choice Chest" with a colon the ids do not carry, and one of
+#: them is not the map it says: ArenaNet's id for Janthir Syntri's chest is
+#: wild_island_heros_choice_chest, and no map has been called Wild Island since
+#: the September 2024 update renamed it.  Read off the wiki 2026-09-13.
+MAP_CHESTS: dict[str, str] = {
+    "amnytas_heros_choice_chest": "Amnytas: Hero's Choice Chest",
+    "auric_basin_heros_choice_chest": "Auric Basin: Hero's Choice Chest",
+    "citadel_of_zakiros_heros_choice_chest": "Citadel of Zakiros: Hero's Choice Chest",
+    "convergence_heros_choice_chest": "Convergence: Hero's Choice Chest",
+    "crystal_oasis_heros_choice_chest": "Crystal Oasis: Hero's Choice Chest",
+    "domain_of_vabbi_heros_choice_chest": "Domain of Vabbi: Hero's Choice Chest",
+    "dragons_end_heros_choice_chest": "Dragon's End: Hero's Choice Chest",
+    "dragons_stand_heros_choice_chest": "Dragon's Stand: Hero's Choice Chest",
+    "echovald_wilds_heros_choice_chest": "Echovald Wilds: Hero's Choice Chest",
+    "elon_riverlands_heros_choice_chest": "Elon Riverlands: Hero's Choice Chest",
+    "gyala_delve_heros_choice_chest": "Gyala Delve: Hero's Choice Chest",
+    "inner_nayos_heros_choice_chest": "Inner Nayos: Hero's Choice Chest",
+    "new_kaineng_city_heros_choice_chest": "New Kaineng City: Hero's Choice Chest",
+    "seitung_province_heros_choice_chest": "Seitung Province: Hero's Choice Chest",
+    "skywatch_archipelago_heros_choice_chest": "Skywatch Archipelago: Hero's Choice Chest",
+    "tangled_depths_heros_choice_chest": "Tangled Depths: Hero's Choice Chest",
+    "the_desolation_heros_choice_chest": "The Desolation: Hero's Choice Chest",
+    "verdant_brink_heros_choice_chest": "Verdant Brink: Hero's Choice Chest",
+    "wild_island_heros_choice_chest": "Janthir Syntri: Hero's Choice Chest",
+}
+
+#: The world bosses.  Title case gets "Tequatl The Sunless" and "Claw Of Jormag"
+#: wrong, and two of the ids are not names at all: mists_and_monsters_titans is
+#: the meta "Of Mists and Monsters", and triple_trouble_wurm is "Triple Trouble".
+WORLD_BOSSES: dict[str, str] = {
+    "admiral_taidha_covington": "Admiral Taidha Covington",
+    "claw_of_jormag": "Claw of Jormag",
+    "drakkar": "Drakkar",
+    "fire_elemental": "Fire Elemental",
+    "great_jungle_wurm": "Great Jungle Wurm",
+    "inquest_golem_mark_ii": "Inquest Golem Mark II",
+    "karka_queen": "Karka Queen",
+    "megadestroyer": "Megadestroyer",
+    "mists_and_monsters_titans": "Of Mists and Monsters",
+    "modniir_ulgoth": "Modniir Ulgoth",
+    "shadow_behemoth": "Shadow Behemoth",
+    "svanir_shaman_chief": "Svanir Shaman Chief",
+    "tequatl_the_sunless": "Tequatl the Sunless",
+    "the_shatterer": "The Shatterer",
+    "triple_trouble_wurm": "Triple Trouble",
+}
+
+
+def named(table: dict[str, str], key: str) -> str:
+    """The game's name for an id, or the id itself when nobody has written it
+    down - never an id dressed up as a name."""
+    return table.get(key, key)
+
+
 #: What a wing's parts are called when they are all bosses, and when they are
 #: not: four of the thirty encounters are checkpoints, and calling those bosses
 #: would be the screen saying something that is not so.
@@ -264,5 +319,6 @@ def rifts(reference_dir: str | Path) -> list[Rift]:
 
 
 __all__ = ["RAIDS", "WINGS", "ENCOUNTERS", "DUNGEONS", "PATHS", "RIFT_WORDS",
+           "MAP_CHESTS", "WORLD_BOSSES", "named",
            "BOSSES", "ENCOUNTER_WORD", "PATH_WORD",
            "Encounter", "Wing", "Path_", "Dungeon", "Rift", "wings", "dungeons", "rifts"]

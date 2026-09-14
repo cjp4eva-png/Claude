@@ -359,12 +359,14 @@ class WhatTheApiTicksTests(unittest.TestCase):
         return command.api_progress(self.account, Activity(id="a", what="x", kind=kind, key=key),
                                     self.lists)
 
-    def test_a_wing_added_whole_counts_its_bosses(self) -> None:
-        self.assertEqual(("1 of 4 bosses done this week", False),
+    def test_a_wing_added_whole_counts_its_parts_without_naming_them(self) -> None:
+        """No noun: four of the thirty encounters are checkpoints, and the row
+        is counting what he has done, not classifying it."""
+        self.assertEqual(("1 of 4 done this week", False),
                          self.said("raid", "wing:bastion_of_the_penitent"))
 
     def test_a_dungeon_added_whole_counts_its_paths(self) -> None:
-        self.assertEqual(("0 of 4 paths done today", False),
+        self.assertEqual(("0 of 4 done today", False),
                          self.said("dungeon", "dungeon:ascalonian_catacombs"))
 
     def test_one_boss_answers_for_itself(self) -> None:
@@ -376,7 +378,7 @@ class WhatTheApiTicksTests(unittest.TestCase):
 
     def test_a_wing_he_finished_says_so(self) -> None:
         self.account.raids = {"cairn", "mursaat_overseer", "samarog", "deimos"}
-        self.assertEqual(("4 of 4 bosses done this week", True),
+        self.assertEqual(("4 of 4 done this week", True),
                          self.said("raid", "wing:bastion_of_the_penitent"))
 
     def test_an_area_nobody_has_read_never_reads_as_none_done(self) -> None:
