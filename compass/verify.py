@@ -65,6 +65,9 @@ def build_world(settings: Settings) -> dict[str, Any]:
     return {
         "requirements": data,
         "graph": graph,
+        # So a question that builds a plan can price what that plan pays in,
+        # on demand, the way every other reader of the rates does.
+        "settings": settings,
         "masteries": rows_of("api-masteries", "masteries.jsonl"),
         "achievements": rows_of("api-achievements", "achievements.jsonl"),
         "account": AccountState.load(settings.storage.directory),

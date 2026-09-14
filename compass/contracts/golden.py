@@ -222,9 +222,7 @@ def _conflux_recipe(ctx: Mapping[str, Any]) -> tuple[bool, str]:
         return False, "the wiki facts are not loaded"
     from ..projects import PlanBuilder, Project
 
-    plan = PlanBuilder(graph=graph, data=data, achievements=ctx.get("achievements") or {},
-                       index=ctx.get("index"), masteries=ctx.get("masteries") or {},
-                       ).build(Project(name="Conflux", kind="item"))
+    plan = _a_plan(ctx, "Conflux")
     steps = {line.step for line in plan.lines}
     gone = sorted({f"{line.step} ({data.gone(line.step)})" for line in plan.lines
                    if data.gone(line.step)})
@@ -301,9 +299,7 @@ def _held_inputs(ctx: Mapping[str, Any]) -> tuple[bool, str]:
         return False, "the item data and the wiki facts are not both loaded"
     from ..projects import PlanBuilder, Project
 
-    plan = PlanBuilder(graph=graph, data=data, achievements=ctx.get("achievements") or {},
-                       index=ctx.get("index"), masteries=ctx.get("masteries") or {},
-                       ).build(Project(name="Coalescence", kind="item"))
+    plan = _a_plan(ctx, "Coalescence")
     logbook = next((l for l in plan.lines if l.step == "Meditation Logbook"), None)
     if logbook is None:
         return False, "the Meditation Logbook is not on the Coalescence plan at all"
@@ -325,14 +321,29 @@ def _held_inputs(ctx: Mapping[str, Any]) -> tuple[bool, str]:
 
 
 def _a_plan(ctx: Mapping[str, Any], name: str):
-    """One project's plan, built the way the screen builds it."""
+    """One project's plan, built the way the screen builds it.
+
+    Including what its routes pay in: a plan rests on the currency rates, and a
+    machine whose rates file has not been made yet answered three of these
+    questions wrongly and called the Mystic Forge route "out of the game".  So
+    the rates the plan spends are worked out here, on demand, exactly as a Get
+    more walk works them out, and the plan is built again if anything changed.
+    """
+    from ..graph.factory import price_what_the_plans_spend
     from ..projects import PlanBuilder, Project
 
-    return PlanBuilder(graph=ctx["graph"], data=ctx.get("requirements"),
-                       achievements=ctx.get("achievements") or {},
-                       index=ctx.get("index"), masteries=ctx.get("masteries") or {},
-                       acquisition_text=ctx.get("acquisition_text") or {},
-                       ).build(Project(name=name, kind="item"))
+    def make():
+        return PlanBuilder(graph=ctx["graph"], data=ctx.get("requirements"),
+                           achievements=ctx.get("achievements") or {},
+                           index=ctx.get("index"), masteries=ctx.get("masteries") or {},
+                           acquisition_text=ctx.get("acquisition_text") or {},
+                           ).build(Project(name=name, kind="item"))
+
+    plan = make()
+    settings = ctx.get("settings")
+    if settings is None:
+        return plan
+    return make() if price_what_the_plans_spend(settings, ctx["graph"], [plan])[1] else plan
 
 
 def _elegy_mosaics(ctx: Mapping[str, Any]) -> tuple[bool, str]:

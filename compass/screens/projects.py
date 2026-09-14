@@ -20,6 +20,7 @@ from ..projects import places, ways
 from ..projects.model import PLAN_FOR, PRIORITIES, Project, ProjectStore
 from ..projects.plan import COLUMNS, DONE, SHOWN, Line, Plan
 from ..projects.sharing import RULE, Overlap, Reservations
+from .ages import when as price_age
 
 #: How many project tabs the row shows before the rest fold into "+N more".
 TABS = 10
@@ -117,7 +118,8 @@ def _tab(project: Project, plan: Plan | None, *, open_name: str) -> dict[str, An
     }
 
 
-def _summary_boxes(plan: Plan) -> list[dict[str, Any]]:
+def _summary_boxes(plan: Plan, prices_from: str = "", now: Any = None,
+                   working: bool = False) -> list[dict[str, Any]]:
     """The four boxes, in the design's order, each with what sets its number.
 
     Every one of them says where its number comes from, and says "not known"
@@ -127,6 +129,9 @@ def _summary_boxes(plan: Plan) -> list[dict[str, Any]]:
     spend_sub = UNDER_SPEND
     if summary.left_to_spend_unknown:
         spend_sub += f"; {_steps(summary.left_to_spend_unknown)} could not be priced"
+    # How old the money is.  Gold prices and currency rates together, the oldest
+    # of the two, because a figure is only as fresh as the oldest thing under it.
+    spend_sub += f" · {price_age(prices_from, now, working)}"
 
     if summary.days_left and summary.days_set_by:
         time_sub = f"waiting set by {summary.days_set_by}"
@@ -210,7 +215,9 @@ def _shared(overlaps: Sequence[Overlap], reservations: Reservations,
 def build(store: ProjectStore, plans: Mapping[str, Plan], reservations: Reservations,
           overlaps: Sequence[Overlap] = (), *, open_name: str = "",
           data: Any = None, account: Any = None,
-          currencies: Mapping[int, Any] | None = None) -> ProjectsView:
+          currencies: Mapping[int, Any] | None = None,
+          prices_from: str = "", now: Any = None,
+          pricing: bool = False) -> ProjectsView:
     """The whole screen for one open project."""
     view = ProjectsView()
     active = store.active
@@ -247,7 +254,7 @@ def build(store: ProjectStore, plans: Mapping[str, Plan], reservations: Reservat
                        "buying_gold": plan.comparison.buying_gold,
                        "only_buying": plan.comparison.only_buying,
                        "only_making": plan.comparison.only_making}
-    view.summary = _summary_boxes(plan)
+    view.summary = _summary_boxes(plan, prices_from, now, pricing)
     view.columns = [{"key": c.key, "label": c.label, "width": c.width, "numeric": c.numeric}
                     for c in COLUMNS]
     view.lines = [_line_row(l, _ways_of(l)) for l in plan.lines]

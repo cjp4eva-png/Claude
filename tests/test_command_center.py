@@ -710,7 +710,12 @@ class TheWholeScreenTests(unittest.TestCase):
         self.assertEqual({"title", "do_next", "map", "gauges", "appointments", "checklist"},
                          set(built))
         self.assertEqual("Do next", built["do_next"]["title"])
-        self.assertTrue(built["do_next"]["subline"].endswith("· 6 shown"))
+        self.assertIn("· 6 shown", built["do_next"]["subline"])
+        # Every cost on this panel rests on prices, and the panel says how old
+        # they are rather than leaving him to take them for this minute.
+        self.assertTrue(built["do_next"]["subline"].endswith(
+            "prices: nothing on record says when these were taken"),
+            built["do_next"]["subline"])
         self.assertEqual([c["label"] for c in built["do_next"]["columns"]],
                          ["", "project", "what", "time", "marked done by"])
         self.assertEqual("view the rest", built["do_next"]["view_the_rest"])

@@ -1,0 +1,58 @@
+"""How old a number is, in the words every screen uses for it.
+
+The money on a plan is not one price: it is the gold prices the recorder last
+swept and the currency rates worked out from some earlier sweep.  A figure is
+only as fresh as the oldest thing under it, so that is what is shown, and it is
+shown rather than left to be assumed.  "Three days old and unlabelled" was the
+state the audit found the plan's money in.
+"""
+
+from __future__ import annotations
+
+import datetime as _dt
+
+#: What a money line says while a currency it spends is still being worked out.
+#: Never a blank and never nought: nought is a price, and this is an absence.
+BEING_WORKED_OUT = "currency values being worked out"
+#: What a money line says when nothing on record says when its prices were taken.
+NO_PRICES = "prices: nothing on record says when these were taken"
+#: ...and what it says when there are prices, with when they were taken.
+FROM = "prices from {clock}, {age}"
+
+
+def age_words(minutes: float | None) -> str:
+    """"just now", "12 min ago", "3.1 h ago" - the same ladder the rest uses."""
+    if minutes is None:
+        return "not recorded"
+    if minutes < 1.5:
+        return "just now"
+    if minutes < 90:
+        return f"{minutes:.0f} min ago"
+    if minutes < 48 * 60:
+        return f"{minutes / 60:.1f} h ago"
+    return f"{minutes / 1440:.1f} days ago"
+
+
+def when(stamp: str, now: _dt.datetime | None = None, working: bool = False) -> str:
+    """"prices from 12:05, 3 minutes ago", off a stamp the data carries itself.
+
+    The clock is his own, because the stamp is UTC and he is not.  A stamp that
+    cannot be read says so: a money line that quietly dropped its age would be
+    the thing this exists to prevent.
+    """
+    if working:
+        return BEING_WORKED_OUT
+    if not stamp:
+        return NO_PRICES
+    try:
+        taken = _dt.datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return NO_PRICES
+    if taken.tzinfo is None:
+        taken = taken.replace(tzinfo=_dt.timezone.utc)
+    now = now or _dt.datetime.now(tz=_dt.timezone.utc)
+    minutes = max(0.0, (now - taken).total_seconds() / 60)
+    return FROM.format(clock=f"{taken.astimezone():%H:%M}", age=age_words(minutes))
+
+
+__all__ = ["age_words", "when", "NO_PRICES", "FROM", "BEING_WORKED_OUT"]

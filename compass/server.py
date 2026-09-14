@@ -57,7 +57,9 @@ from .sources.wiki_spots import load as load_spots
 from .archive import SnapshotWriter
 from .graph.book import competitive_sell, cumulative, price_for_net, sell_now
 from .graph.currencies import COIN_ID, GEM_ID
-from .graph.factory import build_graph, ensure_rates, stale_currencies, state_path
+from .graph.factory import (build_graph, currencies_a_plan_pays_in, ensure_rates,
+                            price_what_the_plans_spend, prices_behind_the_rates,
+                            stale_currencies, state_path)
 from .graph.loaders import SnapshotIndex, _latest_complete
 from .graph.model import Book, Item, Step, format_gold
 from .graph.valuation import Graph, net_after_fees
@@ -284,7 +286,58 @@ class AppState:
         built = {"plans": plans, "reservations": reservations, "overlaps": shared}
         with self.lock:
             self._plans, self._plans_mark = built, mark
+        # What these routes pay in, worked out behind the screen.  Never in front
+        # of it: the plan is shown with the rates it has and their age, and when
+        # fresher ones land the cache is dropped so the next ask rebuilds on them.
+        self._price_the_plans_later(graph, list(plans.values()))
         return {**built, "store": store}
+
+    def prices_behind_the_plans(self, graph: Graph, plans: Mapping[str, Any]) -> str:
+        """When the oldest price behind these plans' money was taken.
+
+        Gold prices and currency rates together: a figure is only as fresh as
+        the oldest thing under it, and that is the age the screens show.
+        """
+        try:
+            return prices_behind_the_rates(graph, currencies_a_plan_pays_in(plans.values(), graph))
+        except Exception:                            # noqa: BLE001 - an age is never a failure
+            return graph.market.prices_at or ""
+
+    def pricing_now(self) -> bool:
+        """Whether a currency the plans spend is being worked out this minute."""
+        with self.lock:
+            return bool(getattr(self, "_pricing_plans", False))
+
+    def _price_the_plans_later(self, graph: Graph, plans: list[Any]) -> None:
+        """Work out what these plans pay in, in the background, once at a time."""
+        rates = graph.currency_rates
+        first_run = rates is None or not rates.rates
+        if not first_run and not stale_currencies(graph, currencies_a_plan_pays_in(plans, graph)):
+            return
+        with self.lock:
+            if getattr(self, "_pricing_plans", False):
+                return
+            self._pricing_plans = True
+        threading.Thread(target=self._run_plan_pricing, args=(graph, plans),
+                         name="compass-plan-rates", daemon=True).start()
+
+    def _run_plan_pricing(self, graph: Graph, plans: list[Any]) -> None:
+        started = time.monotonic()
+        try:
+            worked, did = price_what_the_plans_spend(self.settings, graph, plans)
+            if did:
+                names = ", ".join(sorted(graph.reference.currencies.get(c, str(c)) for c in worked))
+                self.log.info("plan currency rates worked out currencies=%d (%s) seconds=%.1f",
+                              len(worked), names[:300], time.monotonic() - started)
+                # The plans were built on the old rates, so they are dropped
+                # rather than corrected: the next ask builds them on the new ones.
+                with self.lock:
+                    self._plans = self._plans_mark = None
+        except Exception as exc:                     # noqa: BLE001 - an old rate beats none
+            self.log.warning("plan currency rates could not be worked out: %s", exc)
+        finally:
+            with self.lock:
+                self._pricing_plans = False
 
     # -- reading the account on demand --------------------------------------
 
@@ -824,6 +877,8 @@ class AppState:
                                     mine=self.mine(), names=graph.reference.items,
                                     events=self.events(), spots=self.spots(), graph=graph,
                                     archive=self.settings.storage.directory,
+                                    prices_from=self.prices_behind_the_plans(graph, built["plans"]),
+                                    pricing=self.pricing_now(),
                                     lists={"wings": gamelists.wings(reference),
                                            "dungeons": gamelists.dungeons(reference),
                                            "rifts": gamelists.rifts(reference)})
@@ -1891,7 +1946,10 @@ class CompassHandler(BaseHTTPRequestHandler):
                 view = projects_screen.build(built["store"], built["plans"], built["reservations"],
                                              built["overlaps"], open_name=(query.get("open") or [""])[0],
                                              data=state.requirements(), account=graph.account,
-                                             currencies=graph.reference.currencies)
+                                             currencies=graph.reference.currencies,
+                                             prices_from=state.prices_behind_the_plans(
+                                                 graph, built["plans"]), now=now,
+                                             pricing=state.pricing_now())
                 payload = view.to_dict()
                 plan = built["plans"].get(view.open_project)
                 payload["subtitle"] = projects_screen.subtitle(plan) if plan else ""

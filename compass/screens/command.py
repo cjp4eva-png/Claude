@@ -32,6 +32,7 @@ from typing import Any, Iterable, Mapping, Sequence
 
 from ..projects import READY
 from ..projects.model import PRIORITIES, Project, ProjectStore
+from .ages import when as price_age
 from ..projects.plan import Line, Plan
 from ..sources.estreya import NO_TIME, next_window, when_words, where_words
 
@@ -1095,8 +1096,8 @@ SCREEN_TITLE = "Command Center"
 def build(store: ProjectStore, plans: Mapping[str, Plan], *, account: Any = None, mine: Any = None,
           names: Mapping[int, Any] | None = None, events: Mapping[str, Mapping[str, Any]] | None = None,
           lists: Mapping[str, Any] | None = None, spots: Mapping[str, Any] | None = None,
-          graph: Any = None, archive: Any = None,
-          now: _dt.datetime | None = None) -> dict[str, Any]:
+          graph: Any = None, archive: Any = None, prices_from: str = "",
+          pricing: bool = False, now: _dt.datetime | None = None) -> dict[str, Any]:
     """Everything the screen shows, in the order it shows it."""
     now = now or _dt.datetime.now(tz=_dt.timezone.utc)
     actions = actions_for(store, plans, account)
@@ -1107,7 +1108,11 @@ def build(store: ProjectStore, plans: Mapping[str, Plan], *, account: Any = None
             action.number = number
     return {
         "title": SCREEN_TITLE,
-        "do_next": {"title": TITLE, "subline": f"{SUBLINE} · {SHOWN} shown",
+        # Every cost on this panel is gold prices and currency rates together,
+        # and the panel says how old the oldest of them is rather than leaving
+        # him to assume they are of this minute.
+        "do_next": {"title": TITLE,
+                    "subline": f"{SUBLINE} · {SHOWN} shown · {price_age(prices_from, now, pricing)}",
                     "columns": [{"key": k, "label": l} for k, l in COLUMNS],
                     "actions": [a.to_dict() for a in actions], "shown": SHOWN,
                     "rest": the_rest(actions), "view_the_rest": VIEW_THE_REST,

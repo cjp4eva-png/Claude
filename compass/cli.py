@@ -1587,10 +1587,22 @@ class ProjectWorld:
     seen: dict
 
     def plans(self):
-        found = plan_all(self.store, graph=self.graph, earned=self.earned, data=self.data,
-                         achievements=self.achievements, index=self.index,
-                         acquisition_text=self.acquisition_text, masteries=self.masteries,
-                         events=self.events, event_facts=self.event_facts, seen=self.seen)
+        def make():
+            return plan_all(self.store, graph=self.graph, earned=self.earned, data=self.data,
+                            achievements=self.achievements, index=self.index,
+                            acquisition_text=self.acquisition_text, masteries=self.masteries,
+                            events=self.events, event_facts=self.event_facts, seen=self.seen)
+
+        found = make()
+        # What these routes pay in, worked out the way a Get more walk works it
+        # out, and the plans built again on the answer.  Typed at a prompt there
+        # is nobody to show a half-priced plan to, so this waits: without it a
+        # machine with no rates file printed "every route on record runs through
+        # something out of the game", which was never true of Conflux.
+        from .graph.factory import price_what_the_plans_spend
+
+        if price_what_the_plans_spend(self.settings, self.graph, found[0].values())[1]:
+            found = make()
         # Which events these plans named, so the wiki source knows which pages
         # are worth reading.  Written wherever the plans are built, so the list
         # is never out of step with them.
@@ -1758,6 +1770,11 @@ def cmd_check(args: argparse.Namespace) -> int:
     achievements = {int(r["id"]): r for r in _achievement_rows(settings) if r.get("id") is not None}
     earned = EarnedTable.load(settings.storage.state_directory)
     world = {"requirements": data, "graph": graph, "masteries": masteries,
+             # So a question that builds a plan can work out what that plan pays
+             # in, on demand, the way every other reader of the rates does.
+             # Without it, a machine whose rates file had never been made
+             # answered three of these questions wrongly.
+             "settings": settings,
              # Where the adopted copies live: the questions about a source read
              # that source's own file, which is the only way to ask whether its
              # rows still mean what they meant.
