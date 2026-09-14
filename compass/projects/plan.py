@@ -2746,7 +2746,13 @@ class PlanBuilder:
             line.get, line.get_copper = f"{way.wants:,} {way.currency}", None
         if way.time:
             line.time = way.time
-        line.how = _join(", ".join(p for p in (way.words, way.after) if p), PLANNED_FOR_SPEED)
+        said = ", ".join(p for p in (way.words, way.after) if p)
+        # How short he is of what this way charges travels with it.  Without it
+        # a line reads "75 Elegy Mosaic, now" when he has sixty-five of them,
+        # and the fold he chose it from was the only place that said so.
+        if way.short:
+            said = f"{said} · {way.short}"
+        line.how = _join(said, PLANNED_FOR_SPEED)
         if way.waypoint and way.waypoint not in line.waypoints:
             line.waypoints.append(way.waypoint)
 

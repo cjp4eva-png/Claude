@@ -248,6 +248,13 @@ class ThePaceOfAWayTests(unittest.TestCase):
         self.assertEqual(1, len(in_use))
         self.assertEqual(0, in_use[0].days, "the trading post is now")
 
+    def test_a_way_that_charges_a_currency_carries_how_short_he_is(self) -> None:
+        """A line planned for speed says "75 Elegy Mosaic, now"; the fold it was
+        chosen from was the only place that said he has sixty-five."""
+        found = self.ways(project="Coalescence", days=8, plan_for=ways.FASTEST)
+        vault = next(w for w in found if "Wizard's Vault" in w.words)
+        self.assertEqual("needs 2,853 Astral Acclaim, you have 405", vault.short)
+
     def test_planned_for_speed_a_pick_of_his_still_wins(self) -> None:
         found = self.ways(project="Coalescence", days=8, plan_for=ways.FASTEST,
                           picked={"key": "vendor:Manfred Njallson"})
