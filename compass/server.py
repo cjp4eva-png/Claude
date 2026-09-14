@@ -51,6 +51,7 @@ from .recipes import (DISCIPLINES, MYSTIC_FORGE, Disagreements, Input as RecipeI
                       SEEN_AND_CONFIRMED, YOU_TOLD_ME)
 from .screens import command as command_screen
 from .sources.estreya import load_events
+from .sources.wiki_events import load as load_event_facts
 from .archive import SnapshotWriter
 from .graph.book import competitive_sell, cumulative, price_for_net, sell_now
 from .graph.currencies import COIN_ID, GEM_ID
@@ -254,7 +255,8 @@ class AppState:
                                            data=self.requirements(), achievements=self.achievements(),
                                            index=self.project_index(earned),
                                            acquisition_text=self.acquisition_text(),
-                                           masteries=self.masteries(), events=self.events())
+                                           masteries=self.masteries(), events=self.events(),
+                                           event_facts=self.event_facts())
         shared = project_overlaps(plans, reservations, owned=what_he_holds(self.graph))
         # A goal that turned out to be in the account is finished, and plan_all
         # has just said so; the file has to hear about it too - but only when
@@ -545,6 +547,16 @@ class AppState:
             found = load_events(self.settings.reference.directory)
             with self.lock:
                 self._events = found
+        return found
+
+    def event_facts(self) -> dict[str, Any]:
+        """How each event starts, read once and kept with the resident data."""
+        with self.lock:
+            found = getattr(self, "_event_facts", None)
+        if found is None:
+            found = load_event_facts(self.settings.reference.directory)
+            with self.lock:
+                self._event_facts = found
         return found
 
     def mine(self) -> Mine:

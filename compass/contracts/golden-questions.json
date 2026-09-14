@@ -325,6 +325,17 @@
       ],
       "after_adoption": false,
       "note": "341,652 copper an hour on 2026-09-13, out of 50 farms, asked with the ten glyphs the site's own page asks with: Scavenger, Unbound, Volatility, Watchknight, Forester, Herbalist, Leatherworker, Prospector, Tailor, Bounty. Prices move, so the question guards the shape: a named map with a gold-per-hour figure at the top of a list of farms."
+    },
+    {
+      "id": "a-bounty-starts-at-a-bounty-board",
+      "asks": "How does a legendary bounty start, and where does he go for it?",
+      "answer": "the bounty is picked up at a Bounty Board, with the waypoint beside it",
+      "source": "GW2 Wiki",
+      "needs": [
+        "wiki-events"
+      ],
+      "after_adoption": false,
+      "note": "Measured 2026-09-14 on Defeat the Legendary bounty (Legendary Awakened Hoarder): 'The bounty can be picked up at the Bonestrand Bounty Board near Bonestrand Waypoint.', The Bonestrand, [&BNwKAAA=]. The sentence is in the page's opening paragraph and in no structured fact, and the chat code comes from api-continents, so this asks both: a count of pages would stay at three while either stopped working."
     }
   ]
 }

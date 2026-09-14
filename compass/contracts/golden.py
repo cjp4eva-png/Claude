@@ -654,6 +654,35 @@ def _peu_orichalcum(ctx: Mapping[str, Any]) -> tuple[bool, str]:
                   f"out of {len(rows)} nodes")
 
 
+def _bounty_starts_at_a_board(ctx: Mapping[str, Any]) -> tuple[bool, str]:
+    """How a legendary bounty begins, in the page's own words.
+
+    A count of event pages cannot see this go wrong: a reading that stopped
+    working would leave the same three pages with nothing in them.  So the
+    question asks for the sentence itself, and for the chat code beside it,
+    because the code comes from the map data rather than from the page.
+    """
+    from ..sources.wiki_events import load as load_events
+
+    folder = ctx.get("reference_dir")
+    if not folder:
+        return False, "nobody said where the reference folder is"
+    found = load_events(folder)
+    if not found:
+        return False, "no event pages are loaded"
+    bounties = {p: f for p, f in found.items() if "Legendary bounty" in p and f.starts}
+    if not bounties:
+        return False, (f"none of the {len(found)} event page(s) read says how a legendary "
+                       f"bounty starts")
+    page, facts = sorted(bounties.items())[0]
+    if "bounty board" not in facts.starts.lower():
+        return False, f"{page} says \"{facts.starts[:80]}\", which does not name a bounty board"
+    if not facts.waypoint:
+        return False, f"{page} names {facts.waypoint_name or 'no waypoint'} and got no chat code"
+    return True, (f"{page.split('(')[0].strip()}: \"{facts.starts}\" - "
+                  f"{facts.where or 'map not on the page'} {facts.waypoint}")
+
+
 def _peu_node_farm(ctx: Mapping[str, Any]) -> tuple[bool, str]:
     """The best farm on the board, and what it returns an hour."""
     from ..sources.peu import GLYPHS, load_peu
@@ -727,6 +756,7 @@ ASKERS: dict[str, Callable[[Mapping[str, Any]], tuple[bool, str]]] = {
     "burn-razor-heart-of-thorns": _burn_razor_expansion,
     "peu-rich-orichalcum-vein": _peu_orichalcum,
     "peu-best-node-farm": _peu_node_farm,
+    "a-bounty-starts-at-a-bounty-board": _bounty_starts_at_a_board,
     "no-developer-text-on-any-line": _no_developer_text,
     "storm-wizard-acquisition-sentence": _storm_wizard_sentence,
     "held-inputs-stay-on-the-plan": _held_inputs,

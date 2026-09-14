@@ -52,6 +52,7 @@ from .pipeline import ReferenceStore, RefreshOutcome
 from .gw2app import Gw2AppPuller
 from .sources.arenanet import read_rows as read_reference_rows
 from .sources.estreya import load_events
+from .sources.wiki_events import load as load_event_facts, write_named
 from .projects import (Earned, EarnedTable, Index as ProjectIndex, Project, ProjectStore,
                        RequirementData, collection_goals,
                        legendary_goals, load_gw2app_sources, load_minis, load_wardrobe_sources,
@@ -1548,7 +1549,8 @@ def _project_world(args: argparse.Namespace):
     masteries = ({int(r["id"]): r for r in read_reference_rows(path) if r.get("id") is not None}
                  if path.is_file() else {})
     return ProjectWorld(settings, graph, store, earned, data, achievements, index, text, masteries,
-                        load_events(settings.reference.directory))
+                        load_events(settings.reference.directory),
+                        load_event_facts(settings.reference.directory))
 
 
 @dataclass
@@ -1566,12 +1568,22 @@ class ProjectWorld:
     masteries: dict
     #: The meta-event schedule, so a line that waits for a clock says when.
     events: dict
+    #: How each event starts, read off its own wiki page.
+    event_facts: dict
 
     def plans(self):
         found = plan_all(self.store, graph=self.graph, earned=self.earned, data=self.data,
                          achievements=self.achievements, index=self.index,
                          acquisition_text=self.acquisition_text, masteries=self.masteries,
-                         events=self.events)
+                         events=self.events, event_facts=self.event_facts)
+        # Which events these plans named, so the wiki source knows which pages
+        # are worth reading.  Written wherever the plans are built, so the list
+        # is never out of step with them.
+        try:
+            write_named(self.settings.storage.state_directory,
+                        {name for plan in found[0].values() for name in plan.events_named})
+        except OSError:                              # a list of names is a courtesy
+            pass
         # A goal already in the account finishes its project, and that belongs in
         # the file rather than only in this run.
         if self.store.finished:

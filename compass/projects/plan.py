@@ -383,6 +383,9 @@ class Plan:
     unconfirmed: list[str] = field(default_factory=list)
     #: True when he already owns the goal, so the project is finished.
     goal_owned: bool = False
+    #: The event pages this plan named, so the wiki source knows which ones are
+    #: worth reading for how they start.  Nothing is kept in step by hand.
+    events_named: list[str] = field(default_factory=list)
 
     @property
     def shown(self) -> list[Line]:
@@ -737,9 +740,16 @@ class PlanBuilder:
                  index: Any = None, acquisition_text: Mapping[str, str] | None = None,
                  masteries: Mapping[int, Mapping[str, Any]] | None = None,
                  events: Mapping[str, Mapping[str, Any]] | None = None,
+                 event_facts: Mapping[str, Any] | None = None,
                  now: _dt.datetime | None = None,
                  max_lines: int = 400) -> None:
         self.graph = graph
+        #: How each event starts, read off its own wiki page.  Empty until that
+        #: dataset is loaded, and an event it does not know says so on the line
+        #: rather than being given an instruction nobody read anywhere.
+        self.event_facts = dict(event_facts or {})
+        #: The event pages this build named, gathered as the lines are made.
+        self.named_events: set[str] = set()
         #: The meta-event schedule, so a line that waits for a clock can say
         #: when the clock next comes round.  Empty reads as "nothing is on at a
         #: set time", which is what a machine without the schedule knows.
@@ -849,6 +859,7 @@ class PlanBuilder:
 
     def build(self, project: Project) -> Plan:
         plan = Plan(project=project)
+        self.named_events = set()
         item = self._item(project)
         seen: set[tuple[int | None, str]] = set()
 
@@ -919,6 +930,7 @@ class PlanBuilder:
         # line costs and the boxes must add up what the lines now say.
         self._ways(project, plan, result)
         self._summarise(plan, result)
+        plan.events_named = sorted(self.named_events)
         # Last, so "making it" quotes the same gold and the same days the boxes
         # do rather than working them out a second way.
         plan.comparison = self._compare(plan, result, bought)
@@ -1595,7 +1607,7 @@ class PlanBuilder:
         """
         if self.data is None:
             return None
-        best: tuple[tuple[int, int], str, str, str] | None = None
+        best: tuple[tuple[int, int], str, str, str, str] | None = None
         roads = 0
         kinds: list[tuple[str, str]] = []
         for fact in self.data.for_page(name, group="acquisition"):
@@ -1619,7 +1631,7 @@ class PlanBuilder:
             if odds and odds.strip().lower() != "guaranteed":
                 said += f" ({odds.strip().lower()})"
             if best is None or rank < best[0]:
-                best = (rank, kind, said, fact.property)
+                best = (rank, kind, said, fact.property, where)
         if best is None:
             return None
         # How many of the same kind there are, so "one of eighteen legendary
@@ -1631,10 +1643,37 @@ class PlanBuilder:
         others = roads - same
         if others > 0:
             said += f"; or {others} other way" + ("" if others == 1 else "s")
-        where = self.acquisition_text.get(name, "")
-        if where:
-            said += f"; the wiki says: {_shorten(where, PROSE_ON_A_LINE)}"
+        # An event is a thing he goes and does, and a name is not an
+        # instruction: what the event's own page says about starting it goes on
+        # the line, with the place and its chat code.
+        starts = ""
+        if best[3] == "Rewards item" and best[4]:
+            self.named_events.add(best[4])
+            starts = self._how_the_event_starts(best[4])
+            said = _join(said, starts)
+        # The wiki's general prose about the thing is the fallback for a line
+        # with no instruction on it.  Once the event's own page has said how to
+        # begin, quoting the prose as well makes the line longer and says less.
+        prose = self.acquisition_text.get(name, "")
+        if prose and not starts:
+            said += f"; the wiki says: {_shorten(prose, PROSE_ON_A_LINE)}"
         return best[1], said
+
+    def _how_the_event_starts(self, page: str) -> str:
+        """The event page's own sentence about starting, with where to go.
+
+        Nothing is invented here.  A page Compass has not read yet, and a page
+        that says nothing about starting, both read as the page being silent.
+        """
+        found = self.event_facts.get(page)
+        if found is None:
+            return ""
+        parts = [found.said]
+        if found.where and found.where.lower() not in found.said.lower():
+            parts.append(found.where)
+        if found.waypoint:
+            parts.append(found.waypoint)
+        return " · ".join(p for p in parts if p)
 
     def _closed_road(self, name: str) -> str:
         """The only road on record, when every road on record has closed.
@@ -2576,6 +2615,10 @@ class PlanBuilder:
                 said = _WAYPOINT.sub("", said)
                 said = re.sub(r"\s{2,}", " ", said)
                 said = re.sub(r"\s+([;,.])", r"\1", said).strip(" ;,")
+                # The code was the whole of what followed a separator, and a
+                # separator with nothing after it is a line that looks broken.
+                said = re.sub(r"\s*\u00b7\s*(?=[;,.]|$)", "", said)
+                said = said.strip(" ;,\u00b7")
                 setattr(line, field_name, said)
 
     def _roll_up(self, plan: Plan) -> None:

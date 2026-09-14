@@ -1,0 +1,23 @@
+{
+  "dataset": "wiki-events",
+  "what": "How each event a plan names actually starts, in the words of the event's own wiki page, with the map and the waypoint's chat code. Without it a plan line names a bounty and never says how to begin one, which is the difference between an instruction and a label. The wiki has no structured fact for this: the sentence lives in the page's opening paragraph and nowhere else.",
+  "unit": "event",
+  "measured_at": "2026-09-14",
+  "requires": [
+    {
+      "name": "events",
+      "minimum": 1,
+      "note": "3 on 2026-09-14, and the number is his plans' to decide: the list is exactly the events the active plans name, so it grows and shrinks with them. The floor is one because a file with no event in it means the pull read nothing, which is a fault; a bigger floor would fail the day he finishes a project."
+    },
+    {
+      "name": "with_a_start",
+      "minimum": 1,
+      "note": "1 of 3 on 2026-09-14 - the Legendary bounty page, which says the bounty is picked up at the Bonestrand Bounty Board. The other two (Skirmish reward, Traverse the Spirit Woods) say nothing about starting and read as 'not on the page'. The floor is one because a reading that stopped working would take every sentence to nothing while the page count stayed exactly the same, which is the failure a count alone cannot see."
+    },
+    {
+      "name": "with_a_waypoint",
+      "minimum": 1,
+      "note": "1 of 3 on 2026-09-14: Bonestrand Waypoint, resolved to its chat code against api-continents. The floor is one for the same reason - a chat code that stopped resolving is invisible in a count of pages."
+    }
+  ]
+}
