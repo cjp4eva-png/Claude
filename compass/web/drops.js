@@ -1,12 +1,18 @@
 /* The Drops tab.
 
-   Everything Black Box recorded, newest first, in the words of the owner's
-   board of 2026-09-13.  Every word comes down in the payload; this arranges
-   them and never writes one of its own. */
+   Everything Black Box recorded plus our own trading-post trades, newest
+   first, in the words of the owner's boards of 2026-09-13 and 2026-09-14.
+   Every word comes down in the payload; this arranges them and never writes
+   one of its own.
+
+   Four controls: a date range, a kind, a search and a floor on worth.  They
+   all go up in the same request, so what comes back has already had all four
+   applied and the counts are of what is on screen. */
 (function () {
   "use strict";
   var $ = function (id) { return document.getElementById(id); };
-  var state = { data: null, day: "", filter: "", open: false };
+  var state = { data: null, since: "", until: "", filter: "", search: "", worth: 0,
+                datesSet: false, typing: null, open: false };
 
   function api(path) {
     return fetch(path, { cache: "no-store" }).then(function (r) { return r.json(); });
@@ -24,8 +30,8 @@
     b.addEventListener("click", onClick);
     return b;
   }
-  // Gold the way every other screen writes it: the same three coins, or a dash
-  // when nobody priced the thing.  Never a nought for unknown.
+  // Gold the way every other screen writes it: the same three coins, or nothing
+  // at all when nobody priced the thing.  Never a nought for unknown.
   function money(copper) {
     if (copper === null || copper === undefined) return "";
     var neg = copper < 0, n = Math.abs(copper);
@@ -34,18 +40,34 @@
       : s ? s + "s " + String(c).padStart(2, "0") + "c" : c + "c";
     return (neg ? "-" : "") + out;
   }
+  // Three boxes, the way he types a price everywhere else in the game.
+  function coins(copper) {
+    var n = Math.max(0, copper || 0);
+    return { g: Math.floor(n / 10000), s: Math.floor((n % 10000) / 100), c: n % 100 };
+  }
 
   function load() {
     var q = [];
-    if (state.day) q.push("day=" + encodeURIComponent(state.day));
+    if (state.since) q.push("from=" + encodeURIComponent(state.since));
+    if (state.until) q.push("to=" + encodeURIComponent(state.until));
     if (state.filter) q.push("filter=" + encodeURIComponent(state.filter));
+    if (state.search) q.push("q=" + encodeURIComponent(state.search));
+    if (state.worth) q.push("worth=" + state.worth);
+    if (state.datesSet) q.push("dates=set");
     return api("/api/drops" + (q.length ? "?" + q.join("&") : "")).then(function (d) {
       state.data = d;
-      state.day = d.day;
-      state.filter = (d.filters.filter(function (f) { return f.on; })[0] || {}).key || "all";
+      state.since = d.since;
+      state.until = d.until;
+      state.filter = d.which || "all";
       render(d);
       return d;
     });
+  }
+
+  // The search runs as he types, a beat behind, so a long word is one request.
+  function later(fn) {
+    if (state.typing) window.clearTimeout(state.typing);
+    state.typing = window.setTimeout(fn, 250);
   }
 
   function render(d) {
@@ -62,6 +84,8 @@
     bar.appendChild(el("span", "spacer"));
     bar.appendChild(el("span", "muted", d.count));
 
+    renderControls(d);
+
     var head = $("drops-head");
     head.innerHTML = "";
     d.columns.forEach(function (c) { head.appendChild(el("span", "d-" + c.key, c.label)); });
@@ -69,17 +93,64 @@
     var body = $("drops-rows");
     body.innerHTML = "";
     if (d.none) { body.appendChild(el("div", "empty", d.none)); return; }
-    if (!d.rows.length) { body.appendChild(el("div", "empty", "nothing under this filter " + (d.day_words || ""))); return; }
-    d.rows.forEach(function (r) { body.appendChild(rowOf(d, r)); });
+    if (d.empty) { body.appendChild(el("div", "empty", d.empty)); return; }
+    // Grouped by day, each day with its own heading and its own counts.
+    (d.days || []).forEach(function (one) {
+      if (!one.rows.length) return;
+      body.appendChild(el("div", "dayhead", one.heading));
+      one.rows.forEach(function (r) { body.appendChild(rowOf(d, r)); });
+    });
+  }
 
-    var foot = $("drops-earlier");
-    foot.innerHTML = "";
-    (d.earlier || []).forEach(function (e) {
-      var line = el("div", "day");
-      line.appendChild(el("span", null, e.words + " · "));
-      line.appendChild(clicky("linkish", e.show, function () { state.day = e.day; load(); },
-                              "read that day"));
-      foot.appendChild(line);
+  function renderControls(d) {
+    var box = $("drops-controls");
+    if (!box) return;
+    box.innerHTML = "";
+
+    [["since", d.from_label], ["until", d.to_label]].forEach(function (pair) {
+      box.appendChild(el("span", "muted", pair[1]));
+      var picker = el("input", "datebox");
+      picker.type = "date";
+      picker.value = d[pair[0]] || "";
+      picker.setAttribute("aria-label", pair[1]);
+      picker.addEventListener("change", function () {
+        state[pair[0]] = picker.value;
+        // Once he has set a date himself, a search stays inside it.
+        state.datesSet = true;
+        load();
+      });
+      box.appendChild(picker);
+    });
+
+    var find = el("input", "searchbox");
+    find.type = "search";
+    find.placeholder = d.search_label;
+    find.value = d.search || "";
+    find.setAttribute("aria-label", d.search_label);
+    find.addEventListener("input", function () {
+      later(function () { state.search = find.value.trim(); load(); });
+    });
+    box.appendChild(find);
+    if (d.searched) box.appendChild(el("span", "muted", d.searched));
+
+    box.appendChild(el("span", "spacer"));
+    box.appendChild(el("span", "muted", d.worth_label));
+    var c = coins(d.at_least);
+    var boxes = {};
+    ["g", "s", "c"].forEach(function (unit) {
+      var one = el("input", "coinbox");
+      one.type = "number";
+      one.min = "0";
+      one.value = c[unit];
+      one.setAttribute("aria-label", d.worth_label + " " + unit);
+      boxes[unit] = one;
+      one.addEventListener("change", function () {
+        state.worth = (parseInt(boxes.g.value, 10) || 0) * 10000 +
+                      (parseInt(boxes.s.value, 10) || 0) * 100 + (parseInt(boxes.c.value, 10) || 0);
+        load();
+      });
+      box.appendChild(one);
+      box.appendChild(el("span", "muted", unit));
     });
   }
 
@@ -103,6 +174,8 @@
     }
     if (r.moved) what.appendChild(el("span", "muted", " · " + d.moved_says));
     if (r.waiting) what.appendChild(el("span", "unconf", " · " + r.waiting));
+    // Ours, not Black Box's: the one thing that says whose record a row is.
+    if (r.record) what.appendChild(el("span", "ours", " · " + r.record));
     row.appendChild(what);
     row.appendChild(el("span", "d-qty", (r.quantity > 0 ? "+" : "") + r.quantity.toLocaleString()));
     row.appendChild(el("span", "d-worth" + (r.worth === null ? " muted" : ""),

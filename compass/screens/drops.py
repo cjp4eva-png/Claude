@@ -1,27 +1,40 @@
-"""The Drops tab: everything Black Box recorded, newest first.
+"""The Drops tab: everything Black Box recorded, plus our own trades, newest first.
 
 Its own screen rather than a fold on another one, because it answers its own
 question - what actually happened while I was playing - and because the answer
 is thousands of rows a week.
 
-Every word on it comes from the owner's board of 2026-09-13.  What each row is
-was decided in ``compass.drops``; this arranges it, counts it, and says what
-the counts are of.
+Every word on it comes from the owner's boards of 2026-09-13 and 2026-09-14.
+What each row is was decided in ``compass.drops``; this arranges it, counts it,
+and says what the counts are of.
+
+**Two records, side by side.**  Black Box's rows are what it saw happen in the
+game.  Compass's rows are the trading post's own history, out of the
+transactions job that has been running every six minutes since 2026-09-10.
+They are not the same kind of thing, so a row that came from ours says so: a
+Compass row carries "Compass's record" and a Black Box row carries nothing.
+
+**Four controls, and they compose.**  A date range, a kind, a search and a
+floor on worth.  Whatever is left after all four is what the counts count: a
+subline saying one number while the list showed another would be the screen
+lying to him quietly.
 """
 
 from __future__ import annotations
 
 import datetime as _dt
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Mapping, Sequence
 
 from ..blackbox import (KIND_COIN, KIND_CURRENCY, KIND_DROP, KIND_MOVE, KIND_PURCHASE,
-                        KIND_SALE, KIND_SPENT, KIND_USED, Event, today)
+                        KIND_SALE, KIND_SPENT, Event, today)
 from ..drops import MOVED, Verdict
+from ..graph.model import format_gold
+from ..graph.valuation import net_of_a_sale
 
 TITLE = "Drops"
-SUBLINE = ("everything Black Box recorded, newest first: drops, what you sold, what you spent · "
-           "from Black Box's copy on this PC, up to a few hours behind until Compass runs "
-           "where you play")
+SUBLINE = ("everything Black Box recorded, plus your trading-post trades from Compass's own "
+           "record, newest first: drops, what you sold, what you spent · Black Box's rows from "
+           "its copy on this PC, up to a few hours behind until Compass runs where you play")
 
 #: The filters, in the board's order and the board's words.
 ALL, DROPS, SALES, COINS = "all", "drops", "sales and purchases", "coins and currencies"
@@ -42,14 +55,44 @@ COLUMNS: tuple[tuple[str, str], ...] = (
     ("worth", "worth"), ("from", "from"), ("who", "who, where"))
 
 NOT_PRICED = "not priced"
-#: What the count beside the filters says.
-COUNT = "{rows:,} recorded {when} · {drops:,} drops"
-#: A day that is not the one being read, folded to one line.
-EARLIER = "{day} · {rows:,} recorded · {drops:,} drops"
+#: What the count beside the filters says, of the rows actually shown.
+COUNT = "{rows:,} shown {when} · {drops:,} drops"
+#: One day's heading inside the range.
+DAY_ALL = "{day} · {recorded:,} recorded · {drops:,} drops"
+DAY_SOME = "{day} · {shown:,} of {recorded:,} recorded · {drops:,} drops"
+#: A day too big to read whole.  One day of Black Box's first import holds most
+#: of a million rows, and the feed reads the newest few thousand of it; a
+#: heading that said "0 of 979,541" would be claiming a search nobody ran.
+DAY_CAPPED = ("{day} · {shown:,} of the newest {read:,} read, out of {recorded:,} recorded "
+              "that day · {drops:,} drops")
 SHOW = "show"
 #: When the archive is not there at all.
 NO_ARCHIVE = ("Black Box's archive is not being read on this computer, so there is nothing "
               "to show yet.")
+#: Nothing survived the four controls.  Said, rather than shown as an empty list.
+NOTHING_MATCHES = "nothing in this range matches"
+
+# -- the four controls --------------------------------------------------------
+
+FROM_LABEL = "from"
+TO_LABEL = "to"
+SEARCH_LABEL = "search the feed: an item's name"
+WORTH_LABEL = "worth at least"
+#: What a search does to the range when he has not set one himself.
+SEARCH_EVERY_DAY = "every recorded day"
+
+#: What marks a row as ours rather than Black Box's.
+COMPASS_RECORD = "Compass's record"
+#: ...and where such a row happened, which is not a map.
+THE_TRADING_POST = "the trading post"
+BY_HAND = "recorded by hand"
+
+#: How a trade reads in the "from" column.
+SOLD = "sold {quantity:,} · {each} each · {gross}, {net} after fees"
+BOUGHT = "bought {quantity:,} · {each} each · {paid} paid"
+ARRIVED = "picked up out of the delivery box: {quantity:,}"
+LEFT = "left the account: {quantity:,}"
+NO_PRICE_SAID = "{what} {quantity:,} · no price on the record"
 
 
 def _day_words(day: str, now: _dt.datetime | None = None) -> str:
@@ -63,10 +106,17 @@ def _day_words(day: str, now: _dt.datetime | None = None) -> str:
     return f"{when:%A} {when.day} {when:%B}"
 
 
+def _range_words(since: str, until: str, now: _dt.datetime | None = None) -> str:
+    if since == until:
+        return _day_words(since, now)
+    return f"{_day_words(since, now)} to {_day_words(until, now)}"
+
+
 def row_of(event: Event, verdict: Verdict) -> dict[str, Any]:
-    """One row, in the words the board uses."""
+    """One row of Black Box's, in the words the board uses."""
     return {
         "time": event.local_time(),
+        "day": event.local_day(),
         "icon": event.icon_url,
         "name": event.name or f"{event.entity_kind} {event.entity_id}",
         # A currency has no rarity, and the board draws it with no border.
@@ -82,6 +132,69 @@ def row_of(event: Event, verdict: Verdict) -> dict[str, Any]:
         "kind": verdict.kind,
         "moved": verdict.kind == KIND_MOVE,
         "waiting": "" if verdict.confirmed or verdict.kind != KIND_DROP else verdict.waiting,
+        # Black Box's rows carry no mark: it is the record this tab is named for.
+        "record": "",
+        "at": event.occurred_at,
+    }
+
+
+def sale_words(quantity: int, unit_price: int) -> str:
+    """"sold 20 · 5s 22c each · 1g 04s 40c, 88s 74c after fees".
+
+    The fees are the game's own and fixed: 5% taken when the thing was listed
+    and 10% more when it sold, both off the whole sale rather than off each
+    unit, which is how the trading post charges them.
+    """
+    gross = int(unit_price) * int(quantity)
+    return SOLD.format(quantity=quantity, each=format_gold(unit_price), gross=format_gold(gross),
+                       net=format_gold(net_of_a_sale(unit_price, quantity)))
+
+
+def trade_row(trade: Any, item: Any = None) -> dict[str, Any]:
+    """One trade of ours, as a row of the same feed.
+
+    A sale says what it netted after the game's fees; a purchase says what was
+    paid; something out of the delivery box says that is where it came from.
+    """
+    at = getattr(trade, "at", None)
+    local = at.astimezone() if at is not None else None
+    quantity = int(getattr(trade, "quantity", 0) or 0)
+    each = getattr(trade, "unit_price", None)
+    manual = getattr(trade, "manual_kind", None)
+    is_sell = bool(getattr(trade, "is_sell", False))
+    if manual == "arrived":
+        says, kind = ARRIVED.format(quantity=quantity), KIND_PURCHASE
+    elif manual == "left":
+        says, kind = LEFT.format(quantity=quantity), KIND_SALE
+    elif each is None:
+        says = NO_PRICE_SAID.format(what="sold" if is_sell else "bought", quantity=quantity)
+        kind = KIND_SALE if is_sell else KIND_PURCHASE
+    elif is_sell:
+        says, kind = sale_words(quantity, int(each)), KIND_SALE
+    else:
+        says = BOUGHT.format(quantity=quantity, each=format_gold(each),
+                             paid=format_gold(int(each) * quantity))
+        kind = KIND_PURCHASE
+    worth = None if each is None else int(each) * quantity
+    return {
+        "time": f"{local:%H:%M}" if local is not None else "?",
+        "day": f"{local:%Y-%m-%d}" if local is not None else "",
+        "icon": getattr(item, "icon", "") or "",
+        "name": getattr(item, "name", "") or f"item {getattr(trade, 'item_id', '?')}",
+        "rarity": getattr(item, "rarity", "") or "",
+        "currency": False,
+        "item_id": int(getattr(trade, "item_id", 0) or 0) or None,
+        "quantity": quantity,
+        "worth": worth,
+        "worth_text": NOT_PRICED if worth is None else "",
+        "from": says,
+        "who": THE_TRADING_POST if getattr(trade, "source", "") == "api" else BY_HAND,
+        "kind": kind,
+        "moved": False,
+        "waiting": "",
+        # The one thing that says whose record this row is.
+        "record": COMPASS_RECORD,
+        "at": at.isoformat() if at is not None else "",
     }
 
 
@@ -92,36 +205,114 @@ def under(kind: str, which: str) -> bool:
     return kind in UNDER.get(which, ())
 
 
-def build(verdicts: Sequence[tuple[Event, Verdict]], *, day: str = "", which: str = ALL,
-          days: Iterable[tuple[str, int]] = (), now: _dt.datetime | None = None,
-          rows_that_day: int | None = None, present: bool = True,
-          drops_by_day: Mapping[str, int] | None = None) -> dict[str, Any]:
-    """The whole screen for one day and one filter."""
-    day = day or today(now)
-    rows = [row_of(event, verdict) for event, verdict in verdicts]
-    drops = sum(1 for row in rows if row["kind"] == KIND_DROP)
-    shown = [row for row in rows if under(row["kind"], which)]
-    recorded = len(rows) if rows_that_day is None else int(rows_that_day)
-    # Every folded day says how many of its rows were drops, worked out the same
-    # way this day's were.  A count that was only "rows recorded" would put the
-    # moved infusions back in by the side door.
-    counted = dict(drops_by_day or {})
-    earlier = [{"day": other,
-                "words": EARLIER.format(day=_day_words(other, now), rows=count,
-                                        drops=int(counted.get(other, 0))),
-                "rows": count, "drops": int(counted.get(other, 0)), "show": SHOW}
-               for other, count in days if other != day]
+def matches(row: Mapping[str, Any], *, which: str = ALL, search: str = "",
+            at_least: int = 0) -> bool:
+    """Whether a row survives the kind, the search and the floor.
+
+    The date range is applied before this, by only reading those days.
+    """
+    if not under(str(row.get("kind") or ""), which):
+        return False
+    if search and search.lower() not in str(row.get("name") or "").lower():
+        return False
+    if at_least > 0:
+        worth = row.get("worth")
+        # A thing nobody priced is not worth nothing, so it is not worth "at
+        # least" anything either: a floor hides it rather than letting it past.
+        if worth is None or int(worth) < at_least:
+            return False
+    return True
+
+
+def _heading(words: str, shown: int, read: int, recorded: int, drops: int) -> str:
+    """One day's line: what is on screen, out of what was looked at, out of what
+    the day holds.  The three are only ever collapsed when they are the same."""
+    if shown == recorded:
+        return DAY_ALL.format(day=words, recorded=recorded, drops=drops)
+    if read < recorded:
+        return DAY_CAPPED.format(day=words, shown=shown, read=read, recorded=recorded, drops=drops)
+    return DAY_SOME.format(day=words, shown=shown, recorded=recorded, drops=drops)
+
+
+def build(feed: Sequence[tuple[str, Sequence[tuple[Event, Verdict]]]] = (), *,
+          since: str = "", until: str = "", which: str = ALL, search: str = "",
+          at_least: int = 0, trades: Sequence[Mapping[str, Any]] = (),
+          now: _dt.datetime | None = None, recorded_by_day: Mapping[str, int] | None = None,
+          present: bool = True, searched_every_day: bool = False) -> dict[str, Any]:
+    """The whole screen for a range of days and the four controls.
+
+    ``feed`` is each day in the range with what Black Box recorded that day,
+    newest day first.  ``trades`` are our own rows, already built, and each is
+    folded into the day it happened on.
+    """
+    since = since or today(now)
+    until = until or since
+    counted = dict(recorded_by_day or {})
+    ours: dict[str, list[dict[str, Any]]] = {}
+    for row in trades:
+        day = str(row.get("day") or "")
+        if since <= day <= until:
+            ours.setdefault(day, []).append(dict(row))
+
+    days: list[dict[str, Any]] = []
+    shown_total = drops_total = 0
+    for day, verdicts in feed:
+        rows = [row_of(event, verdict) for event, verdict in verdicts]
+        mine = ours.pop(day, [])
+        rows.extend(mine)
+        rows.sort(key=lambda r: str(r.get("at") or ""), reverse=True)
+        kept = [r for r in rows if matches(r, which=which, search=search, at_least=at_least)]
+        if not kept:
+            continue                                 # a day with nothing in it needs no heading
+        drops = sum(1 for r in kept if r["kind"] == KIND_DROP)
+        # What the day holds is both records together: counting only Black Box's
+        # would put "719 of 706 recorded" on a day nothing was filtered out of.
+        recorded = int(counted.get(day, len(rows))) + len(mine)
+        shown_total += len(kept)
+        drops_total += drops
+        words = _day_words(day, now)
+        days.append({
+            "day": day, "words": words, "rows": kept, "shown": len(kept),
+            "recorded": recorded, "read": len(rows), "drops": drops,
+            "heading": _heading(words, len(kept), len(rows), recorded, drops),
+        })
+    # A trade on a day Black Box recorded nothing still happened.
+    for day in sorted(ours, reverse=True):
+        rows = sorted(ours[day], key=lambda r: str(r.get("at") or ""), reverse=True)
+        kept = [r for r in rows if matches(r, which=which, search=search, at_least=at_least)]
+        if not kept:
+            continue
+        shown_total += len(kept)
+        words = _day_words(day, now)
+        days.append({"day": day, "words": words, "rows": kept, "shown": len(kept),
+                     "recorded": len(rows), "read": len(rows), "drops": 0,
+                     "heading": _heading(words, len(kept), len(rows), len(rows), 0)})
+    days.sort(key=lambda d: d["day"], reverse=True)
+
     return {
         "title": TITLE, "subline": SUBLINE,
         "filters": [{"key": name, "label": name, "on": name == which} for name in FILTERS],
         "columns": [{"key": key, "label": label} for key, label in COLUMNS],
-        "day": day, "day_words": _day_words(day, now),
-        "count": COUNT.format(rows=recorded, when=_day_words(day, now), drops=drops),
-        "rows": shown, "shown": len(shown), "recorded": recorded, "drops": drops,
-        "earlier": earlier, "moved_says": MOVED,
+        "since": since, "until": until, "from_label": FROM_LABEL, "to_label": TO_LABEL,
+        "search": search, "search_label": SEARCH_LABEL,
+        "at_least": at_least, "worth_label": WORTH_LABEL,
+        "searched": SEARCH_EVERY_DAY if searched_every_day else "",
+        "which": which,
+        "range_words": _range_words(since, until, now),
+        "count": COUNT.format(rows=shown_total, when=_range_words(since, until, now),
+                              drops=drops_total),
+        "days": days, "shown": shown_total, "drops": drops_total,
+        # The same rows again, flat and newest first, for anything that wants
+        # the range rather than the days it falls into.
+        "rows": [row for one in days for row in one["rows"]],
+        "record_mark": COMPASS_RECORD, "moved_says": MOVED,
+        "empty": "" if shown_total else NOTHING_MATCHES,
         "none": "" if present else NO_ARCHIVE,
     }
 
 
-__all__ = ["build", "row_of", "under", "TITLE", "SUBLINE", "FILTERS", "COLUMNS", "UNDER",
-           "ALL", "DROPS", "SALES", "COINS", "NOT_PRICED", "COUNT", "EARLIER", "NO_ARCHIVE"]
+__all__ = ["build", "row_of", "trade_row", "sale_words", "under", "matches", "TITLE", "SUBLINE",
+           "FILTERS", "COLUMNS", "UNDER", "ALL", "DROPS", "SALES", "COINS", "NOT_PRICED",
+           "COUNT", "DAY_ALL", "DAY_SOME", "DAY_CAPPED", "NO_ARCHIVE", "NOTHING_MATCHES", "COMPASS_RECORD",
+           "THE_TRADING_POST", "BY_HAND", "FROM_LABEL", "TO_LABEL", "SEARCH_LABEL",
+           "WORTH_LABEL", "SEARCH_EVERY_DAY", "SOLD", "BOUGHT", "ARRIVED", "LEFT"]

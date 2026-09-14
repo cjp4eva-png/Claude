@@ -79,6 +79,21 @@ def net_after_fees(unit_price: int) -> int:
     return max(0, int(unit_price) - listing - exchange)
 
 
+def net_of_a_sale(unit_price: int, quantity: int = 1) -> int:
+    """What a whole sale pays out, fees charged on the sale and not on each unit.
+
+    The trading post takes 5% when the thing is listed and 10% more when it
+    sells, both off the price of the whole listing.  Twenty at 5s 22c is
+    1g 04s 40c, less 5s 22c and 10s 44c, so 88s 74c arrives - four copper less
+    than netting one unit and multiplying, because the rounding happens once
+    instead of twenty times.
+    """
+    gross = max(0, int(unit_price)) * max(0, int(quantity))
+    if gross <= 0:
+        return 0
+    return max(0, gross - max(1, round(gross * LISTING_FEE)) - max(1, round(gross * EXCHANGE_FEE)))
+
+
 @dataclass
 class OpenValue:
     """What opening a container is expected to give, priced through the value model."""

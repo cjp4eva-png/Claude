@@ -109,6 +109,15 @@ def _utc(stamp: _dt.datetime | None) -> str | None:
     return stamp.astimezone(_dt.timezone.utc).isoformat() if stamp else None
 
 
+def _whole(raw: Any) -> int:
+    """A number off the query string, or nought.  Never a failure: a box he is
+    halfway through typing in is not an error."""
+    try:
+        return max(0, int(str(raw).strip() or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
 # ------------------------------------------------------------------ state --
 
 class AppState:
@@ -580,62 +589,98 @@ class AppState:
         self.reader().look()
         return found
 
-    def drops_screen(self, *, day: str = "", which: str = "") -> dict[str, Any]:
-        """The Drops tab for one day and one filter.
+    #: How far back the Drops tab will list days.  The recorder started on
+    #: 2026-09-10; this is generous enough that a search across "every recorded
+    #: day" means it for a long time yet.
+    DAYS_BACK = 120
 
-        The archive is read once per day asked for and kept for the reader's own
-        interval, so switching filters costs nothing and does not go back to the
-        NAS for the same rows.
+    def drops_screen(self, *, since: str = "", until: str = "", which: str = "",
+                     search: str = "", at_least: int = 0,
+                     dates_set: bool = False) -> dict[str, Any]:
+        """The Drops tab for a range of days and the four controls.
+
+        Each day is read once and kept for the reader's own interval, so
+        changing a filter, a search or the floor costs nothing and does not go
+        back to the NAS for rows it already has.
         """
         from .blackbox import today as _today
-        from .drops import read_day
         from .screens import drops as screen
 
-        day = day or _today()
         which = which or screen.ALL
         reader = self.reader()
-        with self.lock:
-            cached = getattr(self, "_drops_day", None)
-        if cached is None or cached[0] != day or reader.due():
-            verdicts, _ = read_day(reader.archive, self.settings.storage.directory, day=day)
+        try:
+            has_rows = [day for day, _ in reader.archive.days(limit=self.DAYS_BACK)]
+        except Exception:                            # noqa: BLE001 - an archive that will not list
+            has_rows = []
+        since = since or _today()
+        until = until or since
+        if since > until:
+            since, until = until, since
+        # A search with the dates untouched looks across every recorded day,
+        # because "when did I last see one of those" is the question it asks.
+        searched_every_day = bool(search) and not dates_set and bool(has_rows)
+        if searched_every_day:
+            since, until = min(has_rows), max(has_rows)
+        wanted = sorted((d for d in has_rows if since <= d <= until), reverse=True)
+        if not wanted and since == until:
+            wanted = [since]                         # today, even before anything is recorded
+        feed = [(day, self._day_verdicts(day)) for day in wanted]
+        # Counted the local way, the way the rows themselves were read: the
+        # archive's own day list groups by the UTC date, and an evening's play
+        # would be split across two headings if that were the number shown.
+        recorded: dict[str, int] = {}
+        for day in wanted:
             try:
-                days = reader.archive.days(limit=8)
-                recorded = reader.archive.count(day)
-            except Exception:                        # noqa: BLE001 - a fold that cannot be listed
-                days, recorded = [], len(verdicts)
-            counted = self._drops_by_day(days)
-            with self.lock:
-                self._drops_day = (day, verdicts, days, recorded, counted)
-            reader.look(day=day)
-        else:
-            _, verdicts, days, recorded, counted = cached
-        return screen.build(verdicts, day=day, which=which, days=days,
-                            rows_that_day=recorded, present=reader.archive.present,
-                            drops_by_day=counted)
+                recorded[day] = reader.archive.count(day)
+            except Exception:                        # noqa: BLE001 - a day that will not count
+                continue
+        reader.look(day=until)
+        return screen.build(feed, since=since, until=until, which=which, search=search,
+                            at_least=at_least, trades=self._trade_rows(),
+                            recorded_by_day=recorded, present=reader.archive.present,
+                            searched_every_day=searched_every_day)
 
-    def _drops_by_day(self, days: Any) -> dict[str, int]:
-        """How many of each day's rows were drops, worked out once per session.
-
-        Five seconds for a week of days, and then the folded lines say something
-        true rather than a row count wearing the word "drops".
-        """
-        from .blackbox import KIND_DROP
+    def _day_verdicts(self, day: str) -> list[Any]:
+        """One day of Black Box's rows, read once and kept while the reader is fresh."""
         from .drops import read_day
 
+        reader = self.reader()
         with self.lock:
-            known = dict(getattr(self, "_drops_counted", {}))
-        for day, _ in days or ():
-            if day in known:
-                continue
-            try:
-                verdicts, _ = read_day(self.reader().archive,
-                                       self.settings.storage.directory, day=day)
-            except Exception:                        # noqa: BLE001 - a day that will not read
-                continue
-            known[day] = sum(1 for _, verdict in verdicts if verdict.kind == KIND_DROP)
+            known = {} if reader.due() else dict(getattr(self, "_drops_days", {}))
+        if day in known:
+            return known[day]
+        try:
+            verdicts, _ = read_day(reader.archive, self.settings.storage.directory, day=day)
+        except Exception:                            # noqa: BLE001 - a day that will not read
+            verdicts = []
+        known[day] = verdicts
         with self.lock:
-            self._drops_counted = known
-        return known
+            self._drops_days = known
+        return verdicts
+
+    def _trade_rows(self) -> list[dict[str, Any]]:
+        """Our own trades as feed rows, newest first.
+
+        Read off the ledger the transactions job has been filling every six
+        minutes since 2026-09-10.  Built once per ledger, because the job writes
+        a file only when something actually changed.
+        """
+        from .screens import drops as screen
+
+        with self.lock:
+            ledger, graph = self.ledger, self.graph
+            cached = getattr(self, "_trade_feed", None)
+            if cached is not None and cached[0] is ledger:
+                return cached[1]
+        if ledger is None:
+            return []
+        items = graph.reference.items if graph is not None else {}
+        rows = [screen.trade_row(trade, items.get(item_id))
+                for item_id, trades in ledger.history.items() for trade in trades]
+        rows.sort(key=lambda r: str(r.get("at") or ""), reverse=True)
+        with self.lock:
+            self._trade_feed = (ledger, rows)
+        return rows
 
     # -- the drop alerts ----------------------------------------------------
 
@@ -1883,8 +1928,13 @@ class CompassHandler(BaseHTTPRequestHandler):
             elif path.startswith("/api/alert-sound/"):
                 self._alert_sound(state, path[len("/api/alert-sound/"):])
             elif path == "/api/drops":
-                self._json(state.drops_screen(day=(query.get("day") or [""])[0],
-                                              which=(query.get("filter") or [""])[0]))
+                self._json(state.drops_screen(
+                    since=(query.get("from") or [""])[0],
+                    until=(query.get("to") or [""])[0],
+                    which=(query.get("filter") or [""])[0],
+                    search=(query.get("q") or [""])[0].strip(),
+                    at_least=_whole((query.get("worth") or ["0"])[0]),
+                    dates_set=(query.get("dates") or [""])[0] == "set"))
             elif path == "/api/command":
                 self._json(state.command_center())
             elif path == "/api/command/search":
