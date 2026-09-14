@@ -44,6 +44,8 @@ from ..graph.valuation import CostResult, Graph
 from ..sources.estreya import next_window, where_words
 from ..sources.wiki_acquisition import cap_from as _cap_from, shorten as _shorten
 from . import ways as _ways
+from ..forge import (FORGE_WHERE, any_clause_names_a_forge, forge_waypoint,
+                     names_a_forge)
 from .earned import Earned, EarnedTable
 from .model import Project
 
@@ -627,6 +629,27 @@ def _no_engine_talk(said: str) -> str:
     said = re.sub(r"\s*;\s*(?=;|$)", "", said)
     said = re.sub(r"\s{2,}", " ", said)
     return said.strip(" ;,.-") or said.strip()
+
+
+def _one_forge(line: Line, account: Any) -> None:
+    """Say "at a Mystic Forge", and put the one waypoint on it.
+
+    Every forge in the game is the same forge, so listing three of them helps
+    nobody; and Mystic Plaza, which the old words named, is a landmark in the
+    game data rather than a waypoint, so no chip for it could have been ported
+    to anyway.  Rows at "any crafting station" are left alone on purpose: there
+    is no one place, so there is nothing honest to pin.
+    """
+    if not any_clause_names_a_forge(line.how):
+        return
+    line.how = "; ".join(FORGE_WHERE if names_a_forge(clause) else clause
+                         for clause in _clauses_of(line.how))
+    where = forge_waypoint(account)
+    line.waypoints = [where] + [w for w in line.waypoints if w != where]
+
+
+def _clauses_of(said: str) -> list[str]:
+    return [part.strip() for part in str(said or "").split(";") if part.strip()]
 
 
 def _where_and_who(step: Step) -> tuple[str, list[str]]:
@@ -2051,6 +2074,11 @@ class PlanBuilder:
                     pinned=pinned,
                     other_ways=step.item_id is not None, source=step.kind)
         line.how, line.waypoints = _where_and_who(step)
+        # One place and one chip for the forge, the same on this tab as on the
+        # Command Center.  Twenty-one rows of Conflux read "any Mystic Forge,
+        # Lion's Arch, Mystic Plaza" with no chip, while the Command Center's
+        # line for those same steps carried the Mistlock one.
+        _one_forge(line, self.graph.account)
         # Whose recipe this rests on, and whether anybody has since said
         # something different about it.  Both come from what is already on disk:
         # the recipe carries its own words, and the disagreement was worked out

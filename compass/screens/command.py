@@ -33,6 +33,8 @@ from typing import Any, Iterable, Mapping, Sequence
 from ..projects import READY
 from ..projects.model import PRIORITIES, Project, ProjectStore
 from .ages import when as price_age
+from ..forge import (FORGE_WHERE, MISTLOCK_PASSKEYS, MISTLOCK_WAYPOINT,
+                     TRADERS_FORUM_WAYPOINT, forge_waypoint)
 from ..projects.plan import Line, Plan
 from ..sources.estreya import NO_TIME, next_window, when_words, where_words
 
@@ -235,27 +237,11 @@ def _one_words(line: Line) -> str:
     return f"{verb} {short:,} {line.step}" if short > 1 else f"{verb} {line.step}"
 
 
-#: The Mystic Forge he actually walks to.  Every forge in the game is the same
-#: forge, so the line says which one to use rather than listing them: Mistlock
-#: Sanctuary has a forge, a bank and a trading post within a few steps and no
-#: crowd, and the passkey that opens it is permanent.  Without a passkey the
-#: nearest forge is Lion's Arch's, beside Miyani, at the waypoint her own line
-#: already carries.  Both chat links read out of reference/api-continents on
-#: 2026-09-13; both passkeys likewise out of the item data.
-FORGE_WHERE = "at a Mystic Forge"
-#: The permanent passkey, and the two two-week ones, which count while held.
-MISTLOCK_PASSKEYS = (81664, 81832, 81912)
-MISTLOCK_WAYPOINT = "[&BPMJAAA=]"         # Mistlock Sanctuary Waypoint, Mistlock Sanctuary
-TRADERS_FORUM_WAYPOINT = "[&BBAEAAA=]"    # Trader's Forum Waypoint, Lion's Arch
-
-
-def _forge_waypoint(account: Any) -> str:
-    """The one waypoint to put on a forge line, from what he holds today."""
-    if account is not None:
-        for passkey in MISTLOCK_PASSKEYS:
-            if account.owned_anywhere(passkey) > 0:
-                return MISTLOCK_WAYPOINT
-    return TRADERS_FORUM_WAYPOINT
+#: The Mystic Forge he actually walks to.  One rule, in compass/forge.py, so
+#: this panel and the Projects tab cannot drift apart about it - which they did,
+#: this one carrying the Mistlock chip while twenty-one rows of the Conflux plan
+#: named Lion's Arch and carried no chip at all.
+_forge_waypoint = forge_waypoint
 
 
 def _where_of(key: tuple[str, str] | None, lines: Sequence[Line],
