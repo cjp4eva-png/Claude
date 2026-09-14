@@ -2754,7 +2754,7 @@ class PlanBuilder:
             found = _ways.ways_for(line, data=self.data, account=self.graph.account,
                                    currencies=currencies, project=project.name, days=days,
                                    picked=picked, graph=self.graph,
-                                   plan_for=project.plan_for)
+                                   plan_for=project.plan_for, earn_pace=self.pace)
             line.ways = [w.to_dict() for w in found] if len(found) > 1 else []
             if picked or project.plan_for != _ways.FASTEST:
                 continue

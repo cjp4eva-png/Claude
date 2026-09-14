@@ -181,11 +181,39 @@ class TheWaysOfGettingTheRestTests(unittest.TestCase):
         self.assertEqual(1, len(ways.ways_for(a_line(), data=Facts(), account=self.account,
                                               currencies=CURRENCIES)))
 
-    def test_a_way_nothing_caps_says_he_can_walk_it_now(self) -> None:
-        """With no offer on record nothing limits how many he may buy, and an
-        empty time column is a question rather than an answer."""
+    def test_a_way_he_cannot_pay_for_never_says_now(self) -> None:
+        """Nothing caps how many Manfred will sell, so the vendor is "now". The
+        vendor is not the question: he is 1,897 Magnetite Shards short, and a
+        time column reading "now" beside "you have 1,273" is a lie."""
         manfred = next(w for w in self.ways() if "Manfred" in w.words)
+        self.assertEqual("short by 1,897 Magnetite Shard", manfred.time)
+        self.assertEqual(1897, manfred.short_by)
+        self.assertEqual("Magnetite Shard", manfred.short_currency)
+        self.assertIsNone(manfred.days, "words that are not a number are not ranked")
+
+    def test_with_a_measured_pace_it_is_how_long_earning_them_takes(self) -> None:
+        """The plan knows how fast he earns it, so the way takes that long and
+        "fastest" can weigh it against every other."""
+        found = ways.ways_for(a_line(), data=self.data, account=self.account,
+                              currencies=CURRENCIES, earn_pace={"Magnetite Shard": 150})
+        manfred = next(w for w in found if "Manfred" in w.words)
+        self.assertEqual("13 d", manfred.time, "1,897 short at 150 a day, rounded up")
+        self.assertEqual(13, manfred.days)
+
+    def test_a_way_he_can_pay_for_still_says_now(self) -> None:
+        rich = ways.ways_for(a_line(), data=self.data,
+                             account=Wallet(**{"Astral Acclaim": 99999,
+                                               "Magnetite Shard": 99999}),
+                             currencies=CURRENCIES)
+        manfred = next(w for w in rich if "Manfred" in w.words)
+        self.assertEqual("", manfred.short)
         self.assertEqual("now", manfred.time)
+
+    def test_no_fold_row_says_now_while_it_says_he_is_short(self) -> None:
+        """The truth the owner asked for by name, over every way in the fold."""
+        for way in self.ways():
+            if way.short:
+                self.assertNotEqual("now", way.time, way.words)
 
     def test_no_way_in_the_fold_has_an_empty_time(self) -> None:
         for way in self.ways():
