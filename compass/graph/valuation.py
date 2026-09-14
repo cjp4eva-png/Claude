@@ -44,7 +44,7 @@ from ..account import AccountState
 from .curated import COIN, ForgeRecipe, MysticCraftingData, VendorOffer, pace_of
 from .currencies import CurrencyRates
 from .drops import ContainerDistribution, DropResearch, UNLOCK_NOTE
-from .gates import read as read_gate
+from .gates import read as read_gate, shut_now
 from .pact import PactSupply
 from .gw2app_data import Gw2AppData
 from .loaders import MarketData, ReferenceData
@@ -2075,8 +2075,8 @@ class Graph:
                     notes.append(gate.says)
                 else:
                     notes.append(gate.says)
-            elif "festival" in offer.requirement.lower():
-                blocked.append(f"only available during {offer.requirement} - not assumed to be on")
+            elif shut_now(offer.requirement):
+                blocked.append(shut_now(offer.requirement))
             elif mastery is not None:
                 mastery_id, level_index, label = mastery
                 unlocked = self.account.mastery_unlocked(mastery_id, level_index) if self.account is not None else None

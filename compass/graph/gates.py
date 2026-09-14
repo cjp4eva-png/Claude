@@ -139,4 +139,20 @@ def _rank(kind: str, label: str, wanted: int, has: int | None) -> Gate:
                 short_by=short)
 
 
-__all__ = ["Gate", "read", "ACCESS_FLAGS"]
+def shut_now(requirement: str) -> str:
+    """Why an offer cannot be used today, or "" when nothing shuts it.
+
+    One rule in one place, because two things ask it: the cost model, which
+    blocks the route and says so on the line, and a plan line's fold, which
+    leaves the way out altogether rather than offering him a vendor who is not
+    there.  A festival is the only thing shut this way today; when Compass
+    learns which festival is running, this is the one place that changes and
+    both of them change with it.
+    """
+    said = (requirement or "").strip()
+    if said and "festival" in said.lower():
+        return f"only available during {said} - not assumed to be on"
+    return ""
+
+
+__all__ = ["Gate", "read", "shut_now", "ACCESS_FLAGS"]

@@ -11,6 +11,11 @@ What it will not do is guess.  A vendor's weekly or seasonal limit is what turns
 "needs 3,170 Magnetite Shard" into "32 weeks", and the arithmetic behind it is
 ``pace_of`` in the cost model, not a second sum written here: when a route note
 and a fold disagree about a pace there is no way to tell which one is right.
+
+A vendor who is not there is not a way.  An offer the cost model shuts because a
+festival is not running never reaches the fold at all, and the next cheapest way
+takes its place.  When a festival is on, ``gates.shut_now`` says so and its ways
+count again - in the fold and on the route together, because both ask it.
 """
 
 from __future__ import annotations
@@ -21,6 +26,7 @@ from dataclasses import dataclass, field
 from typing import Any, Iterable, Mapping, Sequence
 
 from ..graph.curated import pace_of
+from ..graph.gates import shut_now
 from ..graph.model import format_gold
 
 #: The fold shows three: more than that and it stops being a glance.
@@ -250,6 +256,8 @@ def vendor_ways(step: str, short: int, *, data: Any, account: Any = None,
         if not costs:
             continue
         offer = offers.get(_same_vendor(who))
+        if offer is not None and shut_now(offer.requirement):
+            continue
         # How many he would need of each thing the vendor asks for, and how far
         # short he is of the first of them.
         said: list[str] = []

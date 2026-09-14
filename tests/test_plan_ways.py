@@ -253,6 +253,25 @@ class ThePaceOfAWayTests(unittest.TestCase):
                           picked={"key": "vendor:Manfred Njallson"})
         self.assertEqual(["vendor:Manfred Njallson"], [w.key for w in found if w.in_use])
 
+    def test_a_festival_vendor_is_not_one_of_the_three_while_the_festival_is_off(self) -> None:
+        """The route already refuses it; the fold must not offer what the route
+        will not walk, and the next cheapest way takes the place."""
+        data = Facts(**{"Mystic Coin": [
+            sells("Super Adventure Box Weekly Trader", "Astral Acclaim", 5),
+            sells("Wizard's Vault", "Astral Acclaim", 9),
+            sells("Manfred Njallson", "Magnetite Shard", 10, where="Lion's Arch Aerodrome"),
+        ]})
+        graph = FakeGraph(offer("Super Adventure Box Weekly Trader", 0, 5, weekly=3,
+                                requirement="the festival Super Adventure Festival"),
+                          offer("Wizard's Vault", 0, 9),
+                          offer("Manfred Njallson", 1, 10, weekly=10))
+        line = a_line()
+        line.item_id = 19976
+        said = [w.words for w in ways.ways_for(line, data=data, account=self.account,
+                                               currencies=CURRENCIES, graph=graph)]
+        self.assertFalse(any("Super Adventure" in w for w in said), said)
+        self.assertTrue(any("Manfred" in w for w in said), said)
+
 
 class ThePickTests(unittest.TestCase):
     def setUp(self) -> None:
