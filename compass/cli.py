@@ -51,6 +51,7 @@ from .market import InstanceLock, MarketRecorder, RecorderAlreadyRunning, read_h
 from .pipeline import ReferenceStore, RefreshOutcome
 from .gw2app import Gw2AppPuller
 from .sources.arenanet import read_rows as read_reference_rows
+from .sources.estreya import load_events
 from .projects import (Earned, EarnedTable, Index as ProjectIndex, Project, ProjectStore,
                        RequirementData, collection_goals,
                        legendary_goals, load_gw2app_sources, load_minis, load_wardrobe_sources,
@@ -1546,7 +1547,8 @@ def _project_world(args: argparse.Namespace):
     path = Path(settings.reference.directory) / "api-masteries" / "masteries.jsonl"
     masteries = ({int(r["id"]): r for r in read_reference_rows(path) if r.get("id") is not None}
                  if path.is_file() else {})
-    return ProjectWorld(settings, graph, store, earned, data, achievements, index, text, masteries)
+    return ProjectWorld(settings, graph, store, earned, data, achievements, index, text, masteries,
+                        load_events(settings.reference.directory))
 
 
 @dataclass
@@ -1562,11 +1564,14 @@ class ProjectWorld:
     index: Any
     acquisition_text: dict
     masteries: dict
+    #: The meta-event schedule, so a line that waits for a clock says when.
+    events: dict
 
     def plans(self):
         found = plan_all(self.store, graph=self.graph, earned=self.earned, data=self.data,
                          achievements=self.achievements, index=self.index,
-                         acquisition_text=self.acquisition_text, masteries=self.masteries)
+                         acquisition_text=self.acquisition_text, masteries=self.masteries,
+                         events=self.events)
         # A goal already in the account finishes its project, and that belongs in
         # the file rather than only in this run.
         if self.store.finished:

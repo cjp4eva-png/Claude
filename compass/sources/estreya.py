@@ -10,6 +10,7 @@ file is the upstream version recorded in the manifest.
 
 from __future__ import annotations
 
+import datetime as _dt
 from pathlib import Path
 from typing import Any, Iterator, Mapping
 
@@ -49,6 +50,84 @@ def load_events(reference_dir: str | Path) -> dict[str, dict[str, Any]]:
             continue
         found[name] = {**event, "category": str(category.get("name") or "")}
     return found
+
+
+# ------------------------------------------------- the schedule's own clock --
+#
+# The offset, the repeat and the duration are the only three numbers there are,
+# and every time anybody shows - the Command Center's appointments, a plan line
+# that waits for a meta - is worked out from them here.  Nothing keeps a clock
+# of its own.
+
+
+def minutes_of(text: str) -> int:
+    """The schedule's own clock: "02:00" is two hours, "01.00:00" is a day."""
+    said = str(text or "").strip()
+    if not said:
+        return 0
+    days, _, rest = said.partition(".")
+    if not rest:
+        days, rest = "0", said
+    parts = [int(p) for p in rest.split(":") if p.isdigit()]
+    hours = parts[0] if parts else 0
+    minutes = parts[1] if len(parts) > 1 else 0
+    return int(days) * 1440 + hours * 60 + minutes
+
+
+def next_window(event: Mapping[str, Any], now: _dt.datetime) -> tuple[_dt.datetime, _dt.datetime] | None:
+    """When this event next starts and ends.
+
+    The schedule gives an offset from the daily reset, how often it repeats and
+    how long it runs; everything here is worked out from those three and never
+    from a clock of our own.
+    """
+    repeat = minutes_of(event.get("repeat"))
+    duration = int(str(event.get("duration") or 0) or 0)
+    if repeat <= 0 or duration <= 0:
+        return None
+    midnight = now.astimezone(_dt.timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    start = midnight + _dt.timedelta(minutes=minutes_of(event.get("offset")))
+    while start + _dt.timedelta(minutes=duration) <= now:
+        start += _dt.timedelta(minutes=repeat)
+    return start, start + _dt.timedelta(minutes=duration)
+
+
+def how_often(event: Mapping[str, Any]) -> str:
+    """"every 2 hours", "every 30 minutes", "once a day" - how often it comes round.
+
+    Not how long it lasts.  The owner cut durations from every event line and
+    every appointment row on 2026-09-13: what he needs is when to be there.
+    """
+    repeat = minutes_of(event.get("repeat"))
+    if repeat <= 0:
+        return ""
+    if repeat % 1440 == 0:
+        days = repeat // 1440
+        return "once a day" if days == 1 else f"every {days} days"
+    if repeat % 60 == 0:
+        hours = repeat // 60
+        return "every hour" if hours == 1 else f"every {hours} hours"
+    return f"every {repeat} minutes"
+
+
+def when_words(event: Mapping[str, Any], now: _dt.datetime) -> str:
+    """"next at 22:30, every 2 hours", in his own clock and with no duration."""
+    window = next_window(event, now)
+    if window is None:
+        return NO_TIME
+    said = f"next at {window[0].astimezone():%H:%M}"
+    often = how_often(event)
+    return f"{said}, {often}" if often else said
+
+
+#: An event the schedule carries with no repeat or no length: it says so rather
+#: than showing a time nobody worked out.
+NO_TIME = "no time on record"
+
+
+def where_words(event: Mapping[str, Any]) -> tuple[str, str]:
+    """Where to go, and the chat code for it, as the schedule records them."""
+    return str(event.get("location") or "").strip(), str(event.get("waypoint") or "").strip()
 
 
 class EstreyaEventsSource(HttpFileSource):
@@ -111,4 +190,5 @@ class EstreyaEventsSource(HttpFileSource):
         return lines
 
 
-__all__ = ["EstreyaEventsSource", "walk_events"]
+__all__ = ["EstreyaEventsSource", "walk_events", "load_events", "minutes_of",
+           "next_window", "how_often", "when_words", "where_words", "NO_TIME"]

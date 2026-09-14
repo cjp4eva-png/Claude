@@ -254,7 +254,7 @@ class AppState:
                                            data=self.requirements(), achievements=self.achievements(),
                                            index=self.project_index(earned),
                                            acquisition_text=self.acquisition_text(),
-                                           masteries=self.masteries())
+                                           masteries=self.masteries(), events=self.events())
         shared = project_overlaps(plans, reservations, owned=what_he_holds(self.graph))
         # A goal that turned out to be in the account is finished, and plan_all
         # has just said so; the file has to hear about it too - but only when

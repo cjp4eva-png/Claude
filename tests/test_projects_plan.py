@@ -228,14 +228,15 @@ class ThePlanTests(unittest.TestCase):
         self.assertEqual("craft", orb.kind)
         self.assertIn("Beryl Crystal", {l.step for l in plan.lines})
 
-    def test_only_three_kinds_of_time_are_ever_shown(self) -> None:
+    def test_only_the_four_kinds_of_time_are_ever_shown(self) -> None:
         earned = EarnedTable([Earned(item="Gift of Battle", activity="WvW reward track",
                                      hours=8, confirmed=True)])
         plan = PlanBuilder(graph=self.graph(), earned=earned).build(Project(name="Aurora", item_id=5))
         for line in plan.lines:
             self.assertTrue(
-                line.time in ("instant", "under 1 min", "done", NOT_MEASURED)
-                or line.time.startswith("about ") or line.time.endswith(" d")
+                line.time in ("instant", "under 1 min", "done", "on now", NOT_MEASURED)
+                or line.time.startswith("about ") or line.time.startswith("next at ")
+                or line.time.endswith(" d")
                 or line.time.endswith(" min") or line.time.endswith(" h"),
                 f"{line.step} shows a time of an unknown kind: {line.time!r}")
 

@@ -17,14 +17,18 @@ Three sources feed it and no others:
 Where none of the three can answer, the line says so in those words.  It never
 says "not done" and never shows a zero it has invented.
 
-**Time.**  Only three kinds of time are ever shown:
+**Time.**  Only four kinds of time are ever shown:
 
 1. a wait set by arithmetic - so many a day, so many crafts a day, a weekly
    reset - counted across the whole plan;
 2. an activity of known length, from the earned-by-playing table, as "about N h";
-3. open-ended earning, at the owner's own measured pace.
+3. open-ended earning, at the owner's own measured pace;
+4. the game's own clock, for a step that waits for a meta or a timed boss:
+   "next at 22:30", or "on now" while its window is open - read off the
+   schedule and never off a clock of ours.
+   (Added 2026-09-14 with the event work; the first three were the rule before.)
 
-There is no fourth kind.  When a step is open-ended and his pace has not been
+There is no fifth kind.  When a step is open-ended and his pace has not been
 measured, the line says the pace is not measured yet rather than guessing.
 """
 
@@ -37,6 +41,7 @@ from typing import Any, Iterable, Mapping, Sequence
 
 from ..graph.model import Item, Step, format_gold
 from ..graph.valuation import CostResult, Graph
+from ..sources.estreya import next_window, where_words
 from ..sources.wiki_acquisition import cap_from as _cap_from, shorten as _shorten
 from . import ways as _ways
 from .earned import Earned, EarnedTable
@@ -197,6 +202,9 @@ class Line:
     how: str = ""
     #: Set when this line is the longest lead time in the plan.
     start_now_days: int = 0
+    #: Set when this line waits for a clock rather than for days: a meta or a
+    #: timed boss whose next window is within the hour.  "22:30", his own time.
+    start_now_at: str = ""
     #: Set when something stops this line; the words say how to unblock it.
     unblock: str = ""
     #: Whether the Item screen has other ways of getting this.
@@ -728,8 +736,17 @@ class PlanBuilder:
                  data: Any = None, achievements: Mapping[int, Mapping[str, Any]] | None = None,
                  index: Any = None, acquisition_text: Mapping[str, str] | None = None,
                  masteries: Mapping[int, Mapping[str, Any]] | None = None,
+                 events: Mapping[str, Mapping[str, Any]] | None = None,
+                 now: _dt.datetime | None = None,
                  max_lines: int = 400) -> None:
         self.graph = graph
+        #: The meta-event schedule, so a line that waits for a clock can say
+        #: when the clock next comes round.  Empty reads as "nothing is on at a
+        #: set time", which is what a machine without the schedule knows.
+        self.events = dict(events or {})
+        #: The moment this plan is being built at, passed in so a plan can be
+        #: built for a stated time and tested.
+        self.now = now or _dt.datetime.now(tz=_dt.timezone.utc)
         #: The wiki's requirement facts, and the achievement data.  Without them
         #: a collection, a story chapter or a mastery never reaches a line, and a
         #: collection project has no plan at all.
@@ -890,6 +907,9 @@ class PlanBuilder:
         self._pass_on_waiting(plan)
         self._roll_up(plan)
         self._chain(plan)
+        # Before the order, because a meta starting within the hour is a line to
+        # start now and the order is where that is decided.
+        self._timed(plan)
         self._order(plan)
         self._regroup(plan)
         self._chips(plan)
@@ -1855,6 +1875,55 @@ class PlanBuilder:
             line.chain_from = max(below, key=lambda b: b.chain_days).step if below and any(
                 b.chain_days for b in below) else ""
 
+    #: A timed event this close is something to go and do now rather than
+    #: something to plan around.
+    WITHIN = _dt.timedelta(hours=1)
+
+    def _event_for(self, line: Line) -> tuple[str, Mapping[str, Any]] | None:
+        """The scheduled event this line is asking him to go to, if it is one."""
+        if line.kind != EARN or not self.events:
+            return None
+        said = f"{line.step} {line.how}".lower()
+        for name, event in self.events.items():
+            if name and name.lower() in said:
+                return name, event
+        return None
+
+    def _timed(self, plan: Plan) -> None:
+        """A line that waits for a clock says when the clock next comes round.
+
+        The game runs metas and timed bosses on a schedule, and "pace not
+        measured yet" is the wrong answer for something that starts at half past
+        ten.  What the line gets is the next start and where to go - never how
+        long it lasts, which the owner cut from every event line on 2026-09-13.
+        """
+        for line in plan.lines:
+            if line.state != READY or line.heading:
+                continue
+            found = self._event_for(line)
+            if found is None:
+                continue
+            name, event = found
+            window = next_window(event, self.now)
+            if window is None:
+                continue
+            start = window[0]
+            # A window that has already opened is not something to be at later:
+            # it is on, and the line says so rather than quoting a time that has
+            # gone past.  Neither form is a duration.
+            line.time = ("on now" if start <= self.now
+                         else f"next at {start.astimezone():%H:%M}")
+            where, code = where_words(event)
+            if where:
+                line.how = _join(line.how, where)
+            if code and code not in line.waypoints:
+                line.waypoints.append(code)
+            if start - self.now <= self.WITHIN:
+                line.start_now_at = f"{start.astimezone():%H:%M}"
+                line.start_now_because = (
+                    f"{name} {'is on now, since' if start <= self.now else 'starts at'} "
+                    f"{line.start_now_at}; it is on a clock, so it is this window or the next")
+
     def _first_doable(self, plan: Plan, line: Line) -> Line:
         """The first thing on this line's chain that he can actually go and do."""
         by_name = {l.step: l for l in plan.lines}
@@ -2311,7 +2380,11 @@ class PlanBuilder:
 
         def where(line: Line) -> tuple:
             if line is leader:
-                return (0,)
+                return (0, 0)
+            if line.start_now_at:
+                # A window that opens within the hour is not something to plan
+                # around: it is happening, and it leads whatever else does.
+                return (0, 1)
             rank = STATE_ORDER.get(line.state, 9)
             # The goal's own line is the last thing he does, so it is the last
             # line before the finished ones whatever its chain says.

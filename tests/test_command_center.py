@@ -18,6 +18,7 @@ from compass.graph import Graph
 from compass.projects import PlanBuilder, Project, ProjectStore
 from compass.projects.plan import Line, Plan
 from compass.screens import command
+from compass.sources import estreya
 
 from tests.compass_support import make_settings, temp_root
 from tests.test_projects_plan import build_world
@@ -619,19 +620,47 @@ class TodayTests(unittest.TestCase):
         self.assertEqual([], said["needed"])
         self.assertEqual([], said["pinned"])
 
-    def test_a_pinned_event_says_when_it_next_runs(self) -> None:
+    def test_a_pinned_event_says_when_it_starts_and_where_to_go(self) -> None:
+        """The owner's row, word for word: when it starts, how often it comes
+        round, where it is - and no duration anywhere."""
         mine = Mine(path=Mine.file(self.root / "state"))
-        mine.pin("Dragon's End", kind="event")
-        events = {"Dragon's End": {"offset": "01:30", "repeat": "02:00", "duration": "25"}}
+        mine.pin("Chak Gerent", kind="event")
+        events = {"Chak Gerent": {"offset": "02:30", "repeat": "02:00", "duration": 16,
+                                  "location": "Tangled Depths", "waypoint": "[&BPUHAAA=]"}}
+        row = command.appointments(self.store, self.plans, mine, events, NOW)["pinned"][0]
+        self.assertEqual("Chak Gerent", row["what"])
+        self.assertRegex(row["when"], r"^next at \d\d:\d\d, every 2 hours$")
+        self.assertEqual("Tangled Depths", row["where"])
+        self.assertEqual("[&BPUHAAA=]", row["waypoint"])
+
+    def test_no_appointment_row_carries_a_duration(self) -> None:
+        mine = Mine(path=Mine.file(self.root / "state"))
+        mine.pin("Chak Gerent", kind="event")
+        events = {"Chak Gerent": {"offset": "02:30", "repeat": "02:00", "duration": 16,
+                                  "location": "Tangled Depths", "waypoint": "[&BPUHAAA=]"}}
         said = command.appointments(self.store, self.plans, mine, events, NOW)
-        self.assertEqual("Dragon's End", said["pinned"][0]["what"])
-        self.assertRegex(said["pinned"][0]["when"], r"^\d\d:\d\d to \d\d:\d\d$")
+        for row in said["needed"] + said["pinned"]:
+            for word in ("minute", "16", " to ", "lasts"):
+                self.assertNotIn(word, row["when"], row)
+
+    def test_an_event_the_schedule_cannot_time_says_so(self) -> None:
+        mine = Mine(path=Mine.file(self.root / "state"))
+        mine.pin("Something", kind="event")
+        row = command.appointments(self.store, self.plans, mine, {}, NOW)["pinned"][0]
+        self.assertEqual("no time on record", row["when"])
 
     def test_the_next_window_is_worked_out_from_the_schedule(self) -> None:
-        window = command.next_window({"offset": "00:25", "repeat": "02:00", "duration": "5"}, NOW)
+        window = estreya.next_window({"offset": "00:25", "repeat": "02:00", "duration": "5"}, NOW)
         self.assertEqual((_dt.datetime(2026, 9, 13, 12, 25, tzinfo=_dt.timezone.utc),
                           _dt.datetime(2026, 9, 13, 12, 30, tzinfo=_dt.timezone.utc)), window)
-        self.assertIsNone(command.next_window({"offset": "00:25"}, NOW), "no repeat, no window")
+        self.assertIsNone(estreya.next_window({"offset": "00:25"}, NOW), "no repeat, no window")
+
+    def test_how_often_it_comes_round_is_said_in_words(self) -> None:
+        self.assertEqual("every 2 hours", estreya.how_often({"repeat": "02:00"}))
+        self.assertEqual("every hour", estreya.how_often({"repeat": "01:00"}))
+        self.assertEqual("every 30 minutes", estreya.how_often({"repeat": "00:30"}))
+        self.assertEqual("once a day", estreya.how_often({"repeat": "01.00:00"}))
+        self.assertEqual("", estreya.how_often({}))
 
 
 class HisOwnFileTests(unittest.TestCase):

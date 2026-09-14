@@ -157,11 +157,12 @@
     var what = el("span", "c-what");
     // The clock goes in front of every line whose clock is already running, not
     // only the ones that jumped: the mark is about the deadline, not the order.
-    if (a.start_now) what.appendChild(clockMark());
+    if (a.start_now || a.start_now_at) what.appendChild(clockMark());
     what.appendChild(el("span", null, a.what));
-    if (a.start_now) {
-      what.appendChild(el("span", "chip startnow",
-        "START NOW · " + a.start_now + " DAY" + (a.start_now === 1 ? "" : "S")));
+    if (a.start_now || a.start_now_at) {
+      what.appendChild(el("span", "chip startnow", a.start_now_at
+        ? "START NOW · " + a.start_now_at
+        : "START NOW · " + a.start_now + " DAY" + (a.start_now === 1 ? "" : "S")));
     }
     if (a.show_the) {
       what.appendChild(clicky("fold linkish", a.show_the, function () { showBehind(wrap, a); },
@@ -286,12 +287,25 @@
     $("cc-appt-sub").textContent = a.subline;
     var mount = $("cc-appts");
     mount.innerHTML = "";
+    // A row says when it starts and where to go, and nothing else: the owner
+    // cut durations from every appointment on 2026-09-13.
+    function whereCell(row) {
+      var where = el("span", "detail");
+      if (row.where) where.appendChild(el("span", null, row.where + " "));
+      if (row.waypoint) {
+        where.appendChild(clicky("wp", row.waypoint, function (e) { copyCode(row.waypoint, e.target); },
+                                 "copy this waypoint, then paste it into chat"));
+      }
+      return where;
+    }
     if (!a.needed.length) mount.appendChild(el("div", "empty", a.none_needed));
     a.needed.forEach(function (row) {
       var line = el("div", "check");
       line.appendChild(el("span", "name", row.what));
       line.appendChild(el("span", "state", row.when));
-      line.appendChild(el("span", "detail", row.why));
+      var detail = whereCell(row);
+      detail.appendChild(el("span", null, (row.where || row.waypoint ? " · " : "") + row.why));
+      line.appendChild(detail);
       mount.appendChild(line);
     });
     if (!a.pinned.length) mount.appendChild(el("div", "empty", a.none_pinned));
@@ -299,7 +313,8 @@
       var line = el("div", "check");
       line.appendChild(el("span", "name", row.what));
       line.appendChild(el("span", "state", row.when));
-      var detail = el("span", "detail", row.kind + " · pinned by you");
+      var detail = whereCell(row);
+      detail.appendChild(el("span", null, (row.where || row.waypoint ? " · " : "") + row.kind + " · pinned by you "));
       detail.appendChild(clicky("linkish", "unpin", function () {
         post("/api/command/unpin", { id: row.id }).then(reload);
       }, "take it off the Command Center"));

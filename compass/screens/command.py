@@ -33,6 +33,7 @@ from typing import Any, Iterable, Mapping, Sequence
 from ..projects import READY
 from ..projects.model import PRIORITIES, Project, ProjectStore
 from ..projects.plan import Line, Plan
+from ..sources.estreya import NO_TIME, next_window, when_words, where_words
 
 #: How many actions the panel shows before the rest fold behind one control.
 SHOWN = 6
@@ -153,6 +154,8 @@ class Action:
     can_tick: bool = False
     said_done_at: str = ""
     start_now_days: int = 0
+    #: Set when the line waits for a clock rather than for days: "22:30".
+    start_now_at: str = ""
     #: True when this line jumped the wall: a start-now line from a project that
     #: is not the one being served first.  The clock mark says so on the screen.
     clock_mark: bool = False
@@ -171,7 +174,8 @@ class Action:
                 "where": self.where, "cost": self.cost, "why": self.why,
                 "waypoints": list(self.waypoints), "behind": list(self.behind),
                 "count": self.count, "can_tick": self.can_tick, "said_done_at": self.said_done_at,
-                "start_now": self.start_now_days, "clock_mark": self.clock_mark, "kind": self.kind,
+                "start_now": self.start_now_days, "start_now_at": self.start_now_at,
+                "clock_mark": self.clock_mark, "kind": self.kind,
                 "show_the": SHOW_THE.format(n=self.count) if self.count > 1 else ""}
 
 
@@ -337,7 +341,11 @@ def why_now(action: Action, lines: Sequence[Line], *, jumped: str = "",
             places: Mapping[str, Any] | None = None) -> str:
     """Why this is here, now, in the words of the game rather than the engine."""
     said: list[str] = []
-    if action.start_now_days and action.clock_mark:
+    if action.start_now_at:
+        # A window on a clock: the reason is the clock, and it is the same
+        # reason whether this line jumped the wall or not.
+        said.append(f"it starts at {action.start_now_at}, and it runs on the game's clock")
+    elif action.start_now_days and action.clock_mark:
         said.append(f"the clock mark means a time gate: this {_title(action.priority)} line is ahead "
                     f"of {jumped} work because its clock runs whether you look or not")
     elif action.start_now_days:
@@ -425,12 +433,13 @@ def actions_for(store: ProjectStore, plans: Mapping[str, Plan],
                 # cannot stand for six.
                 can_tick=bool(line.can_tick) and not grouped,
                 said_done_at=line.said_done_at,
-                start_now_days=line.start_now_days,
-                clock_mark=bool(line.start_now_days) and project.priority != first_priority,
+                start_now_days=line.start_now_days, start_now_at=line.start_now_at,
+                clock_mark=bool(line.start_now_days or line.start_now_at)
+                and project.priority != first_priority,
                 kind=line.kind, lines=list(group))
             made.append(action)
         for action in made:
-            (start_now if action.start_now_days else rest).append(action)
+            (start_now if (action.start_now_days or action.start_now_at) else rest).append(action)
 
     start_now.sort(key=lambda a: (PRIORITIES.index(_title(a.priority)) if _title(a.priority) in PRIORITIES else 9,
                                   -a.start_now_days))
@@ -597,38 +606,6 @@ NO_PINS = "Pinned by you: none yet."
 PIN_BOX = "pin something you always run: search"
 
 
-def _minutes(text: str) -> int:
-    """The schedule's own clock: "02:00" is two hours, "01.00:00" is a day."""
-    said = str(text or "").strip()
-    if not said:
-        return 0
-    days, _, rest = said.partition(".")
-    if not rest:
-        days, rest = "0", said
-    parts = [int(p) for p in rest.split(":") if p.isdigit()]
-    hours = parts[0] if parts else 0
-    minutes = parts[1] if len(parts) > 1 else 0
-    return int(days) * 1440 + hours * 60 + minutes
-
-
-def next_window(event: Mapping[str, Any], now: _dt.datetime) -> tuple[_dt.datetime, _dt.datetime] | None:
-    """When this event next starts and ends, in the clock the screen shows.
-
-    The schedule gives an offset from the daily reset, how often it repeats and
-    how long it runs; everything here is worked out from those three and never
-    from a clock of our own.
-    """
-    repeat = _minutes(event.get("repeat"))
-    duration = int(str(event.get("duration") or 0) or 0)
-    if repeat <= 0 or duration <= 0:
-        return None
-    midnight = now.astimezone(_dt.timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
-    start = midnight + _dt.timedelta(minutes=_minutes(event.get("offset")))
-    while start + _dt.timedelta(minutes=duration) <= now:
-        start += _dt.timedelta(minutes=repeat)
-    return start, start + _dt.timedelta(minutes=duration)
-
-
 def appointments(store: ProjectStore, plans: Mapping[str, Plan], mine: Any,
                  events: Mapping[str, Mapping[str, Any]] | None = None,
                  now: _dt.datetime | None = None) -> dict[str, Any]:
@@ -642,26 +619,22 @@ def appointments(store: ProjectStore, plans: Mapping[str, Plan], mine: Any,
                 continue
             for name, event in events.items():
                 if name.lower() in (line.how or "").lower() or name.lower() in line.step.lower():
-                    window = next_window(event, now)
+                    where, code = where_words(event)
                     needed.append({"what": name, "project": project.name,
-                                   "when": _said_window(window),
+                                   "when": when_words(event, now),
+                                   "where": where, "waypoint": code,
                                    "why": f"{project.name} needs {line.step}"})
                     break
     pinned = []
     for pin in getattr(mine, "pins", ()):
-        window = next_window(events.get(pin.what, {}), now)
+        event = events.get(pin.what, {})
+        where, code = where_words(event)
         pinned.append({"id": pin.id, "what": pin.what, "kind": pin.kind,
-                       "when": _said_window(window)})
+                       "when": when_words(event, now) if event else NO_TIME,
+                       "where": where, "waypoint": code})
     return {"title": APPOINTMENTS_TITLE, "subline": APPOINTMENTS_SUBLINE,
             "needed": needed, "pinned": pinned,
             "none_needed": NO_TIMED_META, "none_pinned": NO_PINS, "pin_box": PIN_BOX}
-
-
-def _said_window(window: tuple[_dt.datetime, _dt.datetime] | None) -> str:
-    if window is None:
-        return "no time on record"
-    start, end = window
-    return f"{start.astimezone():%H:%M} to {end.astimezone():%H:%M}"
 
 
 # --------------------------------------------------------- the checklist --
