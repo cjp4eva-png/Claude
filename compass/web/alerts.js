@@ -171,14 +171,14 @@
   }
 
   function open() {
-    ["item", "projects", "command", "welcome", "drops"].forEach(function (id) {
+    ["item", "projects", "command", "welcome", "drops", "market"].forEach(function (id) {
       var box = $(id);
       if (box) box.hidden = true;
     });
     if (window.compassCommand) window.compassCommand.show(false);
     var me = $("settings");
     if (me) me.hidden = false;
-    ["nav-command", "nav-item", "nav-projects", "nav-drops"].forEach(function (id) {
+    ["nav-command", "nav-item", "nav-projects", "nav-drops", "nav-market"].forEach(function (id) {
       var b = $(id);
       if (b) b.classList.remove("on");
     });

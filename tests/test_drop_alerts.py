@@ -12,7 +12,8 @@ import unittest
 
 from compass.alerts import (Alerts, HOW_MANY, LOUDER, NOT_A_DROP, NOT_TRADABLE, NOT_YET,
                             NO_PRICE, NO_SOUND, OFF, Rule, UNDER, evaluate, read_log, write_log)
-from compass.blackbox import Event, KIND_DROP, KIND_MOVE
+from compass.blackbox import (Event, KIND_COIN, KIND_CURRENCY, KIND_DROP, KIND_MOVE,
+                              KIND_USED)
 from compass.drops import MOVED, Verdict
 from compass.screens import settings as screen
 
@@ -94,6 +95,31 @@ class SilenceHasAReasonTests(unittest.TestCase):
         moved = an_event(classed="move")
         said = self.reason(moved, Verdict(KIND_MOVE, says=MOVED, confirmed=False))
         self.assertEqual(NOT_A_DROP.format(why=MOVED), said)
+
+    def test_a_currency_says_it_is_a_currency_rather_than_going_in_a_circle(self) -> None:
+        """"Not a drop: it is not a drop" told him nothing, and it was what
+        Astral Acclaim, Volatile Magic and Unbound Magic all read."""
+        acclaim = an_event(name="Astral Acclaim", entity_kind="currency", entity_id=63,
+                           worth=None)
+        said = self.reason(acclaim, Verdict(KIND_CURRENCY, says="", confirmed=False))
+        self.assertEqual(NOT_A_DROP.format(why="it is a currency, not an item"), said)
+        self.assertNotIn("it is not a drop", said)
+
+    def test_coin_says_it_is_coin(self) -> None:
+        coin = an_event(name="Coin", entity_kind="currency", entity_id=1, worth=None)
+        said = self.reason(coin, Verdict(KIND_COIN, says="", confirmed=False))
+        self.assertEqual(NOT_A_DROP.format(why="it is coin"), said)
+
+    def test_an_item_that_is_not_a_drop_still_says_what_it_is(self) -> None:
+        said = self.reason(an_event(), Verdict(KIND_USED, says="", confirmed=False))
+        self.assertEqual(NOT_A_DROP.format(why="it is not an item that can drop"), said)
+
+    def test_no_reason_anywhere_is_circular(self) -> None:
+        for kind, event in ((KIND_CURRENCY, an_event(entity_kind="currency", entity_id=63)),
+                            (KIND_COIN, an_event(entity_kind="currency", entity_id=1)),
+                            (KIND_USED, an_event())):
+            said = self.reason(event, Verdict(kind, says="", confirmed=False))
+            self.assertNotIn("it is not a drop", said, kind)
 
     def test_a_thing_he_already_owns_does_not_sound_before_the_read(self) -> None:
         """The one the owner cares about most: an infusion he already has must

@@ -659,6 +659,44 @@ python -m compass adopt mysticcrafting      puts the new copy into use
 python -m compass reject mysticcrafting     discards it; the current copy stays
 ```
 
+**Check the data against its contracts and the golden questions:**
+
+```
+python -m compass check
+```
+
+Every dataset is measured against what it must contain, and every golden
+question is asked of the data actually in use. It ends with
+`20 contract(s), 32 of 32 question(s) answered as written down.`
+
+**Your projects, and one project's plan as text:**
+
+```
+python -m compass projects list
+python -m compass projects plan Conflux
+```
+
+**The health window's page, as text:**
+
+```
+python -m compass health
+```
+
+**The refresh job** — the background job that watches for a new game build and
+refreshes the reference data when one lands. It runs on this PC as the
+scheduled task *Refresh Job (no window).pyw*; these are the same commands that
+task uses:
+
+```
+python -m compass refresh-job status
+python -m compass refresh-job start
+python -m compass refresh-job run
+```
+
+`status` says whether it is running and when it last looked; `start` puts it
+up if it is not; `run` is the job itself, in the foreground, which is what the
+task calls.
+
 ### How to tell whether it's working
 
 - `python -m compass status` says `[ ok ]` beside every source.

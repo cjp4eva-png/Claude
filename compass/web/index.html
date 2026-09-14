@@ -13,7 +13,7 @@
   <div class="nav">
     <button type="button" id="nav-command" class="on">Command Center</button>
     <button type="button" id="nav-item">Item</button>
-    <button type="button" disabled>Market</button>
+    <button type="button" id="nav-market">Market</button>
     <button type="button" id="nav-projects">Projects</button>
     <button type="button" id="nav-drops">Drops</button>
     <button type="button" id="nav-settings">Settings</button>
@@ -286,6 +286,16 @@
   <!-- Drops: everything Black Box recorded, newest first.  Its own screen
        because it answers its own question and because the answer is thousands
        of rows a week. -->
+  <!-- Reserved, and it says so in his own words rather than being a dead
+       button with nothing to say.  The Live map, also unbuilt, does the same. -->
+  <section id="market" hidden>
+    <div class="panel">
+      <div class="panel-head"><h2>Market</h2>
+        <div class="subline">where the opportunities are</div></div>
+      <div class="placeholder" id="market-box"></div>
+    </div>
+  </section>
+
   <section id="drops" hidden>
     <div class="panel">
       <div class="panel-head"><h2 id="drops-title">Drops</h2>
@@ -330,6 +340,7 @@
 </dialog>
 
 <script src="/static/app.js"></script>
+<script src="/static/market.js"></script>
 <script src="/static/drops.js"></script>
 <script src="/static/alerts.js"></script>
 <script src="/static/projects.js"></script>

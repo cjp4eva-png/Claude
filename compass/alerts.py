@@ -245,12 +245,27 @@ def evaluate(events: Sequence[tuple[Event, Verdict]], alerts: Alerts, *,
     return out
 
 
+#: Why a thing that is not an item never sounds.  "Not a drop: it is not a drop"
+#: told him nothing, and it was what Astral Acclaim, Volatile Magic and Unbound
+#: Magic all read.  Every other reason on that list says something; so does this.
+A_CURRENCY = "it is a currency, not an item"
+COIN_ITSELF = "it is coin"
+NOT_AN_ITEM = "it is not an item that can drop"
+
+
+def _what_it_is(event: Event) -> str:
+    """What this row is, where nothing else said why it is not a drop."""
+    if event.entity_kind == "currency":
+        return COIN_ITSELF if event.is_coin else A_CURRENCY
+    return NOT_AN_ITEM
+
+
 def _judge(event: Event, verdict: Verdict, alerts: Alerts, *, have_sound: Any = None) -> Fired:
     base = dict(at=event.occurred_at, item_id=event.entity_id, name=event.name,
                 quantity=event.quantity, worth=event.worth, character=event.character,
                 map_name=event.map_name, rarity=event.rarity, icon=event.icon_url)
     if not verdict.is_drop:
-        why = verdict.says or verdict.waiting or "it is not a drop"
+        why = verdict.says or verdict.waiting or _what_it_is(event)
         return Fired(**base, silent_because=NOT_A_DROP.format(why=why))
     if not verdict.confirmed:
         return Fired(**base, silent_because=NOT_YET)
@@ -309,4 +324,5 @@ def read_log(state_dir: str | Path, *, limit: int = 200) -> list[dict[str, Any]]
 
 __all__ = ["Alerts", "Rule", "Fired", "evaluate", "write_log", "read_log", "HOW_MANY", "BURST",
            "OFF", "UNDER", "NO_PRICE", "NOT_TRADABLE", "LOUDER", "NO_SOUND", "NOT_A_DROP",
-           "NOT_YET", "DIRNAME", "FILENAME", "LOG", "SOUNDS", "WHAT"]
+           "NOT_YET", "DIRNAME", "FILENAME", "LOG", "SOUNDS", "WHAT",
+           "A_CURRENCY", "COIN_ITSELF", "NOT_AN_ITEM"]

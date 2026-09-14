@@ -515,8 +515,11 @@
     $("loading").hidden = true;
     if (window.compassDrops) window.compassDrops.show(false);
     if (window.compassAlerts) window.compassAlerts.show(false);
-    var dropsTab = $("nav-drops");
-    if (dropsTab) dropsTab.classList.remove("on");
+    if (window.compassMarket) window.compassMarket.show(false);
+    ["nav-drops", "nav-market"].forEach(function (id) {
+      var b = $(id);
+      if (b) b.classList.remove("on");
+    });
     show(true);
     var back = null;
     try { back = JSON.parse(sessionStorage.getItem(HAND_OFF) || "null"); } catch (e) { /* ignore */ }

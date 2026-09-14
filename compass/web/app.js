@@ -200,7 +200,8 @@ window.compassMarks = (function () {
       if (state.tab === "getmore") loadGetMore();
     });
   }
-  function showLoading(text) { $("loading").hidden = false; $("stage").textContent = text || ""; $("item").hidden = true; $("welcome").hidden = true; }
+  function showLoading(text) { $("loading").hidden = false; $("stage").textContent = text || ""; $("item").hidden = true; $("welcome").hidden = true;
+    if (window.compassMarket) window.compassMarket.show(false); }
 
   // ------------------------------------------------------------- render --
   function render(d) {

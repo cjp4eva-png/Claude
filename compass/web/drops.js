@@ -190,14 +190,14 @@
 
   function open() {
     state.open = true;
-    ["item", "projects", "command", "welcome", "settings"].forEach(function (id) {
+    ["item", "projects", "command", "welcome", "settings", "market"].forEach(function (id) {
       var box = $(id);
       if (box) box.hidden = true;
     });
     var me = $("drops");
     if (window.compassAlerts) window.compassAlerts.show(false);
     if (me) me.hidden = false;
-    ["nav-command", "nav-item", "nav-projects", "nav-settings"].forEach(function (id) {
+    ["nav-command", "nav-item", "nav-projects", "nav-settings", "nav-market"].forEach(function (id) {
       var b = $(id);
       if (b) b.classList.remove("on");
     });
