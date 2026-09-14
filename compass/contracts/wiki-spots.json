@@ -1,0 +1,23 @@
+{
+  "dataset": "wiki-spots",
+  "what": "Parking spots: where a character stands so that tomorrow it can loot. Which spots exist is typed in by hand from Fast Farming's alt parking page, which is bot-protected and never read by a program; what each one gives comes from the wiki's own gathered-and-contained facts, and where it is resolves to a chat code against api-continents. Without it the Command Center's spot list is a list of names with nothing behind them.",
+  "unit": "spot",
+  "measured_at": "2026-09-14",
+  "requires": [
+    {
+      "name": "spots",
+      "minimum": 1,
+      "note": "2 on 2026-09-14 - Rich Orichalcum Vein and Large Chest of Vigilance - which is what the design session checked against the wiki, not the whole of Fast Farming's page. The floor is one: the list grows as names are checked, and a file with nothing in it means the pull read nothing."
+    },
+    {
+      "name": "with_a_waypoint",
+      "minimum": 1,
+      "note": "2 of 2 on 2026-09-14: Amnoon Waypoint [&BLsKAAA=] named by the seed, and Still Waters Speaking Waypoint [&BDkMAAA=] worked out from the Shrine of the Vigilant Eagle's own coordinates because neither page names one. A chat code that stopped resolving is invisible in a count of spots."
+    },
+    {
+      "name": "gives",
+      "minimum": 10,
+      "note": "26 on 2026-09-14 (11 for the vein, 15 for the chest). What a spot gives is the whole point of parking at it, and the facts are found by their source page: a change to how they are filed would leave the spots in place and empty them out."
+    }
+  ]
+}

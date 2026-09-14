@@ -669,6 +669,45 @@ OWN_WORDS_NOTE = ("Map chests, world bosses, fractals, dungeons and raids are ti
                   "once chosen; anything in your own words, you tick.")
 ADD_BOX = ("add an activity: search, or type your own words · daily, weekly or once · "
            "a time if it has one")
+
+# ------------------------------------------------------------ parking spots --
+#
+# A spot is somewhere a character stands so that tomorrow it can loot.  Compass
+# never says which character: he decides who stands where, and a program that
+# assigned his alts would be telling him how to play.
+
+PARKING_TITLE = "Parking spots"
+PARKING_SUB = ("spots that feed a project first, then the rest by what they give · "
+               "you choose which character stands where · \"park here\" adds the spot to Your "
+               "list, daily, ticked when the loot lands in your bags")
+#: What the gold beside a spot actually counts.  How many of each thing a spot
+#: drops is on nobody's page, so the only honest figure is one of each at
+#: today's prices - said here rather than left to look like a measurement.
+WORTH_MEANS = ("the gold is one of each thing the spot gives, at today's prices: how many of "
+               "each actually drop is not on the wiki")
+PARKING_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("name", "spot"), ("where", "where"), ("gives", "gives, once a day per character"),
+    ("feeds", "feeds"), ("park", ""))
+SHOW_THE_LIST = "show the list"
+HIDE_THE_LIST = "hide the list"
+PARK_HERE = "park here"
+PARKED = "parked · take it off"
+FEEDS_NOTHING = "none of your projects"
+#: The rest of Fast Farming's page, which nobody has checked against the wiki.
+THE_REST_OF_THE_LIST = "the rest of the list"
+THE_REST_NOT_ON_RECORD = ("every spot's own wiki page is read once, for what it gives and where; "
+                          "the names come from Fast Farming's parking page, read by hand, never "
+                          "scraped")
+#: The one line the parked spots make on Do next, however many there are.
+LOOT_YOUR_SPOTS = "loot your parked spots"
+#: What a parked spot is on his list.
+PARKING_KIND = "parking spot"
+#: What a parked spot's row says when the bags answered for him.
+LOOT_LANDED = "☑ the loot landed today"
+#: ...and when they have not, yet.  He may still tick it himself.
+LOOT_NOT_YET = "☐ nothing of it in your bags yet"
+#: The recorder has not written two readings today, so the bags cannot say.
+BAGS_CANNOT_SAY = "☐ I did this today"
 NOT_READ = "not read yet"
 VAULT_NOT_READ = "the recorder reads these every 30 minutes; nothing read yet"
 #: The Vault's meta counts every objective completed, not only the ones the meta
@@ -812,9 +851,166 @@ def api_progress(account: Any, activity: Any, lists: Any = None) -> tuple[str, b
     return NOT_READ, False
 
 
+def _worth(spot: Any, graph: Any) -> int | None:
+    """What one visit gives, at today's prices, or None when nothing can be priced.
+
+    Worked out when the screen asks rather than stored: prices move, and a
+    number written down last week is a number that is wrong today.
+    """
+    if graph is None:
+        return None
+    total = 0
+    priced = 0
+    for gives in spot.gives:
+        item_id = gives.get("item_id")
+        if item_id is None:
+            continue
+        try:
+            found = graph.reference.items.get(int(item_id))
+            if found is None:
+                continue
+            value = graph.value(found, 1)
+        except Exception:                            # noqa: BLE001 - an unpriceable thing is not a fault
+            continue
+        if value.total:
+            total += int(value.total)
+            priced += 1
+    return total if priced else None
+
+
+def _feeds(spot: Any, plans: Mapping[str, Plan], store: ProjectStore) -> str:
+    """Which active project this spot's loot is wanted by, if any."""
+    wanted: list[str] = []
+    for project in store.active:
+        plan = plans.get(project.name)
+        if plan is None:
+            continue
+        needs = {line.step for line in plan.lines if line.state != "DONE"}
+        for gives in spot.gives:
+            if gives.get("item") in needs:
+                wanted.append(f"feeds {project.name}: {gives['item']}")
+                break
+    return " · ".join(wanted)
+
+
+def _landed(spot: Any, archive: Any, now: _dt.datetime | None = None) -> bool | None:
+    """Whether what this spot gives has reached his bags since the day began."""
+    if archive is None or spot is None:
+        return None
+    from ..account import landed_today
+
+    ids = [g.get("item_id") for g in spot.gives if g.get("item_id") is not None]
+    try:
+        return landed_today(archive, ids, now)
+    except Exception:                                # noqa: BLE001 - unreadable is "cannot say"
+        return None
+
+
+def parking(mine: Any, store: ProjectStore, plans: Mapping[str, Plan],
+            spots: Mapping[str, Any] | None = None, graph: Any = None) -> dict[str, Any]:
+    """The spot list, folded under Your list.
+
+    Spots that feed a project come first, because that is why he would park at
+    one today; the rest follow by what a visit is worth.  Nothing is parked
+    until he parks it, and no row ever names a character.
+    """
+    from ..sources.wiki_spots import NOT_ON_RECORD, unmapped
+
+    parked = {a.what.lower() for a in getattr(mine, "activities", ())
+              if a.kind == PARKING_KIND}
+    rows: list[dict[str, Any]] = []
+    for spot in (spots or {}).values():
+        feeds = _feeds(spot, plans, store)
+        worth = _worth(spot, graph)
+        gives = ", ".join(g["item"] for g in spot.gives[:4])
+        if len(spot.gives) > 4:
+            gives += f", and {len(spot.gives) - 4:,} more"
+        if spot.needs:
+            gives = f"{gives} · needs {spot.needs}" if gives else f"needs {spot.needs}"
+        rows.append({"name": spot.what, "where": spot.where, "waypoint": spot.waypoint,
+                     "gives": gives, "feeds": feeds or FEEDS_NOTHING,
+                     "worth": worth, "parked": spot.what.lower() in parked,
+                     "action": PARKED if spot.what.lower() in parked else PARK_HERE,
+                     "note": spot.note})
+    rows.sort(key=lambda r: (0 if r["feeds"] != FEEDS_NOTHING else 1,
+                             -(r["worth"] or 0), r["name"]))
+    rows.append({"name": THE_REST_OF_THE_LIST, "where": NOT_ON_RECORD, "waypoint": "",
+                 "gives": THE_REST_NOT_ON_RECORD, "feeds": "", "worth": None,
+                 "parked": False, "action": "", "note": "",
+                 "muted": True})
+    return {"title": PARKING_TITLE, "subline": f"{PARKING_SUB} · {WORTH_MEANS}",
+            "columns": [{"key": k, "label": l} for k, l in PARKING_COLUMNS],
+            "rows": rows, "show": SHOW_THE_LIST, "hide": HIDE_THE_LIST,
+            "unmapped": [{"what": u.what, "why": u.why_not} for u in unmapped()]}
+
+
+def parked_spots(mine: Any, spots: Mapping[str, Any] | None = None,
+                 graph: Any = None) -> list[tuple[Any, Any]]:
+    """The spots he has parked at, with what each one knows about itself."""
+    found: list[tuple[Any, Any]] = []
+    for activity in getattr(mine, "activities", ()):
+        if activity.kind != PARKING_KIND:
+            continue
+        found.append((activity, (spots or {}).get(activity.what)))
+    return found
+
+
+def loot_your_spots(mine: Any, spots: Mapping[str, Any] | None = None, graph: Any = None,
+                    now: _dt.datetime | None = None, archive: Any = None) -> Action | None:
+    """One line for every parked spot, or none when he has parked at none.
+
+    However many spots he parks at, they are one line: a round of daily clicks
+    is one thing to go and do, and a Do next list with nine of them in it is a
+    list about parking rather than about his projects.  The spots themselves are
+    behind the fold, each with its waypoint.
+    """
+    parked = parked_spots(mine, spots, graph)
+    if not parked:
+        return None
+    behind: list[dict[str, Any]] = []
+    total = 0
+    priced = 0
+    waypoints: list[str] = []
+    done = 0
+    for activity, spot in parked:
+        # Done today means the same thing here as on his list: his own tick, or
+        # the bags having answered for him.
+        landed = _landed(spot, archive, now) if spot is not None else None
+        if activity.ticked(now) or landed:
+            done += 1
+        worth = _worth(spot, graph) if spot is not None else None
+        if worth is not None:
+            total += worth
+            priced += 1
+        code = spot.waypoint if spot is not None else ""
+        if code and code not in waypoints:
+            waypoints.append(code)
+        behind.append({"step": activity.what, "need": 1,
+                       "have": 1 if (activity.ticked(now) or landed) else 0,
+                       "get": _plainly(worth) if worth is not None else "not priced",
+                       "time": "a click", "item_id": None,
+                       "how": " · ".join(p for p in (
+                           spot.where if spot is not None else "",
+                           ", ".join(g["item"] for g in spot.gives[:3]) if spot is not None else "")
+                           if p),
+                       "waypoints": [code] if code else []})
+    what = f"{LOOT_YOUR_SPOTS}: {len(parked):,} spot" + ("" if len(parked) == 1 else "s")
+    if priced:
+        what += f", about {_plainly(total)}"
+    why = "you parked these; they reset once a day for each character"
+    if priced:
+        why = f"{why} · {WORTH_MEANS}"
+    return Action(number=0, project="", priority="Low", what=what,
+                  time="a click each", marked=f"{done} of {len(parked):,} today",
+                  step=LOOT_YOUR_SPOTS, where="", cost=_plainly(total) if priced else "",
+                  why=why, waypoints=waypoints, behind=behind, kind="earn")
+
+
 def checklist(account: Any, mine: Any, store: ProjectStore, plans: Mapping[str, Plan],
               names: Mapping[int, Any] | None = None, now: _dt.datetime | None = None,
-              lists: Mapping[str, Any] | None = None) -> dict[str, Any]:
+              lists: Mapping[str, Any] | None = None,
+              spots: Mapping[str, Any] | None = None, graph: Any = None,
+              archive: Any = None) -> dict[str, Any]:
     """Today, in two halves: what the game keeps a list of, and what he does."""
     now = now or _dt.datetime.now(tz=_dt.timezone.utc)
     # "Saturday 13 September": the day without a leading zero, which Windows
@@ -837,14 +1033,37 @@ def checklist(account: Any, mine: Any, store: ProjectStore, plans: Mapping[str, 
             detail.append(needs)
         state, ok = (api_progress(account, activity, lists) if by_api
                      else ((YOUR_TICKED if ticked else YOUR_TICK), ticked))
-        yours.append({"id": activity.id, "name": activity.what, "state": state, "ok": ok,
-                      "by_api": by_api, "ticked": ticked, "detail": " · ".join(detail)})
+        row = {"id": activity.id, "name": activity.what, "state": state, "ok": ok,
+               "by_api": by_api, "ticked": ticked, "detail": " · ".join(detail)}
+        # A parked spot says where to go and what it gives, which is the whole
+        # of why it is on the list.
+        if activity.kind == PARKING_KIND:
+            spot = (spots or {}).get(activity.what)
+            row["waypoint"] = spot.waypoint if spot is not None else ""
+            row["where"] = spot.where if spot is not None else ""
+            row["detail"] = " · ".join(
+                [p for p in (spot.where if spot is not None else "",
+                             ", ".join(g["item"] for g in spot.gives[:3]) if spot is not None else "",
+                             "parked by you") if p])
+            # The bags answer for him when they can: more of what the spot gives
+            # than there was this morning is the loot having landed.  When they
+            # cannot say - one reading today, or none - he ticks it himself, and
+            # his own tick always wins.
+            landed = _landed(spot, archive, now) if spot is not None else None
+            if not ticked and landed is not None:
+                row["state"] = LOOT_LANDED if landed else LOOT_NOT_YET
+                row["ok"] = landed
+                row["ticked"] = landed
+            elif not ticked and landed is None:
+                row["state"] = BAGS_CANNOT_SAY
+        yours.append(row)
     ages = account.ages(now) if account is not None else {}
     read = _read_ago(ages.get("account_minutes"))
     return {"title": CHECKLIST_TITLE,
             "subline": f"{CHECKLIST_SUBLINE.format(day=day)} · {read}",
             "game_lists": GAME_LISTS, "your_list": YOUR_LIST, "rows": rows, "yours": yours,
-            "note": OWN_WORDS_NOTE, "add_box": ADD_BOX}
+            "note": OWN_WORDS_NOTE, "add_box": ADD_BOX,
+            "parking": parking(mine, store, plans, spots, graph)}
 
 
 # ---------------------------------------------------------- the screen ----
@@ -854,11 +1073,17 @@ SCREEN_TITLE = "Command Center"
 
 def build(store: ProjectStore, plans: Mapping[str, Plan], *, account: Any = None, mine: Any = None,
           names: Mapping[int, Any] | None = None, events: Mapping[str, Mapping[str, Any]] | None = None,
-          lists: Mapping[str, Any] | None = None,
+          lists: Mapping[str, Any] | None = None, spots: Mapping[str, Any] | None = None,
+          graph: Any = None, archive: Any = None,
           now: _dt.datetime | None = None) -> dict[str, Any]:
     """Everything the screen shows, in the order it shows it."""
     now = now or _dt.datetime.now(tz=_dt.timezone.utc)
     actions = actions_for(store, plans, account)
+    looting = loot_your_spots(mine, spots, graph, now, archive)
+    if looting is not None:
+        actions = actions + [looting]
+        for number, action in enumerate(actions, start=1):
+            action.number = number
     return {
         "title": SCREEN_TITLE,
         "do_next": {"title": TITLE, "subline": f"{SUBLINE} · {SHOWN} shown",
@@ -870,7 +1095,8 @@ def build(store: ProjectStore, plans: Mapping[str, Plan], *, account: Any = None
         "gauges": {"title": GAUGES_TITLE, "subline": GAUGES_SUBLINE,
                    "bars": [g.to_dict() for g in gauges_for(store, plans, actions)]},
         "appointments": appointments(store, plans, mine, events, now),
-        "checklist": checklist(account, mine, store, plans, names, now, lists),
+        "checklist": checklist(account, mine, store, plans, names, now, lists, spots, graph,
+                               archive),
     }
 
 

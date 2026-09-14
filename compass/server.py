@@ -50,8 +50,10 @@ from .command import API_KINDS, CADENCES, Mine, OWN_WORDS
 from .recipes import (DISCIPLINES, MYSTIC_FORGE, Disagreements, Input as RecipeInput, RecipeBook,
                       SEEN_AND_CONFIRMED, YOU_TOLD_ME)
 from .screens import command as command_screen
+from .screens.command import PARKING_KIND
 from .sources.estreya import load_events
 from .sources.wiki_events import load as load_event_facts
+from .sources.wiki_spots import load as load_spots
 from .archive import SnapshotWriter
 from .graph.book import competitive_sell, cumulative, price_for_net, sell_now
 from .graph.currencies import COIN_ID, GEM_ID
@@ -549,6 +551,16 @@ class AppState:
                 self._events = found
         return found
 
+    def spots(self) -> dict[str, Any]:
+        """The parking spots, read once and kept with the resident data."""
+        with self.lock:
+            found = getattr(self, "_spots", None)
+        if found is None:
+            found = load_spots(self.settings.reference.directory)
+            with self.lock:
+                self._spots = found
+        return found
+
     def event_facts(self) -> dict[str, Any]:
         """How each event starts, read once and kept with the resident data."""
         with self.lock:
@@ -571,7 +583,8 @@ class AppState:
         reference = Path(self.settings.reference.directory)
         return command_screen.build(built["store"], built["plans"], account=graph.account,
                                     mine=self.mine(), names=graph.reference.items,
-                                    events=self.events(),
+                                    events=self.events(), spots=self.spots(), graph=graph,
+                                    archive=self.settings.storage.directory,
                                     lists={"wings": gamelists.wings(reference),
                                            "dungeons": gamelists.dungeons(reference),
                                            "rifts": gamelists.rifts(reference)})
@@ -664,6 +677,19 @@ class AppState:
             made = mine.add(str(body.get("what") or ""), kind=kind, cadence=cadence,
                             at=str(body.get("at") or ""), key=str(body.get("key") or ""))
             return {"ok": True, "activity": made.to_dict()}
+        if what == "park":
+            # A spot he parks at is an activity on his list, daily, so it is
+            # ticked and taken off exactly like everything else he chose.
+            name = str(body.get("what") or "").strip()
+            if name not in self.spots():
+                raise ValueError(f"there is no parking spot called \"{name}\" on record")
+            found = next((a for a in mine.activities
+                          if a.kind == PARKING_KIND and a.what.lower() == name.lower()), None)
+            if found is not None:
+                mine.remove(found.id)
+                return {"ok": True, "parked": False, "what": name}
+            made = mine.add(name, kind=PARKING_KIND, cadence="daily")
+            return {"ok": True, "parked": True, "what": name, "activity": made.to_dict()}
         if what == "remove":
             return {"ok": mine.remove(str(body.get("id") or ""))}
         if what == "tick":

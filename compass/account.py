@@ -839,6 +839,59 @@ class AccountState:
                     wanted.discard(area)
 
 
+def landed_today(archive_dir: str | Path, item_ids: Iterable[int],
+                 now: _dt.datetime | None = None) -> bool | None:
+    """Whether more of these things has reached his bags since the day began.
+
+    The recorder writes a holdings snapshot every ten minutes, so the first one
+    of the local day and the newest one are two readings of the same shelf: if
+    any of these items has gone up between them, the loot landed.  Nothing else
+    can say so - the game has no "you looted this chest today" to ask.
+
+    ``None`` when there is nothing to compare: no snapshots, or only one, which
+    is not the same as "no loot" and must never read as a no.
+    """
+    wanted = {int(i) for i in item_ids if i is not None}
+    if not wanted:
+        return None
+    files = _complete_files(Path(archive_dir) / "market" / "holdings")
+    if len(files) < 2:
+        return None
+    day = (now or _dt.datetime.now(tz=_dt.timezone.utc)).astimezone().date()
+
+    def counts(path: Path) -> tuple[dict[int, int], _dt.date | None]:
+        header, rows, _ = iter_snapshot(path)
+        started = parse_time(header.get("started_at"))
+        held: dict[int, int] = {}
+        for row in rows:
+            try:
+                item_id, count = int(row["item_id"]), int(row.get("count") or 0)
+            except (KeyError, TypeError, ValueError):
+                continue
+            if item_id in wanted:
+                held[item_id] = held.get(item_id, 0) + count
+        return held, (started.astimezone().date() if started else None)
+
+    first: dict[int, int] | None = None
+    for path in files:
+        try:
+            held, when = counts(path)
+        except (OSError, ValueError):
+            continue
+        if when == day:
+            first = held
+            break
+    if first is None:
+        return None                      # nothing recorded yet today
+    try:
+        latest, _ = counts(files[-1])
+    except (OSError, ValueError):
+        return None
+    if latest is first:
+        return None
+    return any(latest.get(i, 0) > first.get(i, 0) for i in wanted)
+
+
 def _complete_files(kind_dir: Path) -> list[Path]:
     if not kind_dir.is_dir():
         return []

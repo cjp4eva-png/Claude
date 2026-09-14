@@ -12,7 +12,7 @@
   // folds: which trips he had opened, by line number, so the way back from a
   // plan puts the screen down exactly as he left it.
   var state = { data: null, showAll: false, open: null, picked: null, pinPicked: null,
-                folds: {}, restoreScroll: 0 };
+                folds: {}, restoreScroll: 0, parkingOpen: false };
   var HAND_OFF = "compass.fromCommand";
 
   function api(path) {
@@ -331,6 +331,54 @@
     state.pinPicked = pick;
   }
 
+  // ------------------------------------------------------ parking spots --
+  // Folded under Your list: the spots that feed a project first, then the rest
+  // by what a visit is worth.  No row ever names a character - he decides who
+  // stands where.
+  function renderParking(d) {
+    var box = $("cc-parking");
+    if (!box) return;
+    var p = (d.checklist || {}).parking;
+    box.innerHTML = "";
+    if (!p) return;
+    var head = el("div", "check");
+    head.appendChild(el("span", "name", p.title));
+    var control = el("span", "state");
+    control.appendChild(clicky("linkish", state.parkingOpen ? p.hide : p.show, function () {
+      state.parkingOpen = !state.parkingOpen;
+      renderParking(d);
+    }, "the spots on record, and what each one gives"));
+    head.appendChild(control);
+    head.appendChild(el("span", "detail", p.subline));
+    box.appendChild(head);
+    if (!state.parkingOpen) return;
+    var table = el("div", "spots");
+    var header = el("div", "srow head");
+    (p.columns || []).forEach(function (c) { header.appendChild(el("span", "s-" + c.key, c.label)); });
+    table.appendChild(header);
+    (p.rows || []).forEach(function (row) {
+      var r = el("div", "srow" + (row.muted ? " muted" : ""));
+      r.appendChild(el("span", "s-name", row.name));
+      var where = el("span", "s-where", row.where + (row.waypoint ? " " : ""));
+      if (row.waypoint) {
+        where.appendChild(clicky("wp", row.waypoint, function (e) { copyCode(row.waypoint, e.target); },
+                                 "copy this waypoint, then paste it into chat"));
+      }
+      r.appendChild(where);
+      r.appendChild(el("span", "s-gives", row.gives));
+      r.appendChild(el("span", "s-feeds", row.feeds));
+      var park = el("span", "s-park");
+      if (row.action) {
+        park.appendChild(clicky("btn small" + (row.parked ? " on" : ""), row.action, function () {
+          post("/api/command/park", { what: row.name }).then(reload);
+        }, row.parked ? "take this spot off your list" : "put this spot on your list, daily"));
+      }
+      r.appendChild(park);
+      table.appendChild(r);
+    });
+    box.appendChild(table);
+  }
+
   function renderChecklist(d) {
     var c = d.checklist;
     $("cc-check-title").textContent = c.title;
@@ -362,13 +410,19 @@
         }, "the API cannot see this one, so tell it yourself"));
       }
       line.appendChild(state_);
-      var detail = el("span", "detail", row.detail);
+      var detail = el("span", "detail", row.detail + " ");
+      // A parked spot carries the waypoint he copies, on the row itself.
+      if (row.waypoint) {
+        detail.appendChild(clicky("wp", row.waypoint, function (e) { copyCode(row.waypoint, e.target); },
+                                  "copy this waypoint, then paste it into chat"));
+      }
       detail.appendChild(clicky("linkish", "remove", function () {
         post("/api/command/remove", { id: row.id }).then(reload);
       }, "take it off your list"));
       line.appendChild(detail);
       yours.appendChild(line);
     });
+    renderParking(d);
     $("cc-own-note").textContent = c.note;
     var cadence = $("cc-add-cadence");
     if (!cadence.options.length) {

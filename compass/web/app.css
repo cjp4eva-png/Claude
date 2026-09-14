@@ -389,6 +389,21 @@ dialog .err{color:var(--down);font-size:12px}
                                  border-radius:5px;padding:5px 8px;color:var(--text);font:inherit;font-size:13px}
 .pinrow .attime{width:150px}
 
+/* Parking spots, folded under Your list.  Same row grammar as the checklist
+   above it: a name column, then the rest sharing the width, so the two read as
+   one list rather than as a table dropped into a panel. */
+.spots{margin-top:2px}
+.srow{display:flex;align-items:baseline;gap:12px;padding:6px 8px;border-top:1px solid var(--line);
+      font-size:13px;line-height:1.7}
+.srow.head{color:var(--muted);font-size:12px;border-top:0}
+.srow.muted,.srow.muted .s-name{color:var(--muted)}
+.srow .s-name{flex:0 0 220px;font-weight:600}
+.srow.head .s-name,.srow.muted .s-name{font-weight:400}
+.srow .s-where{flex:1 1 220px;min-width:0;color:var(--muted)}
+.srow .s-gives{flex:1.4 1 260px;min-width:0;color:var(--muted)}
+.srow .s-feeds{flex:0 0 200px;color:var(--muted)}
+.srow .s-park{flex:0 0 130px;text-align:right}
+
 /* The step he came for, lit for a moment when a plan opens from the Command
    Center.  It fades on its own; nothing has to be dismissed. */
 .planrow.landed{background:var(--accent-soft);

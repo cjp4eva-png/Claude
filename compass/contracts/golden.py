@@ -654,6 +654,34 @@ def _peu_orichalcum(ctx: Mapping[str, Any]) -> tuple[bool, str]:
                   f"out of {len(rows)} nodes")
 
 
+def _a_parking_spot_gives_something(ctx: Mapping[str, Any]) -> tuple[bool, str]:
+    """What a parking spot gives, and where he stands to get it.
+
+    The ore is the point of a Rich Orichalcum Vein; a spot list whose rows give
+    nothing is a list of names.  So the question asks for the item by name and
+    for the chat code, which comes from the map data rather than from the page.
+    """
+    from ..sources.wiki_spots import load as load_spots
+
+    folder = ctx.get("reference_dir")
+    if not folder:
+        return False, "nobody said where the reference folder is"
+    found = load_spots(folder)
+    if not found:
+        return False, "no parking spots are loaded"
+    spot = found.get("Rich Orichalcum Vein")
+    if spot is None:
+        return False, f"no Rich Orichalcum Vein among {len(found)} spot(s)"
+    names = [g.get("item") for g in spot.gives]
+    if "Orichalcum Ore" not in names:
+        return False, (f"the vein gives {len(names)} thing(s) and Orichalcum Ore is not one of "
+                       f"them: {', '.join(str(n) for n in names[:5])}")
+    if not spot.waypoint:
+        return False, f"the vein is at {spot.where or 'nowhere on record'} with no chat code"
+    return True, (f"Orichalcum Ore, one of {len(names)} thing(s) it gives, {spot.how_often}; "
+                  f"{spot.where} {spot.waypoint}")
+
+
 def _bounty_starts_at_a_board(ctx: Mapping[str, Any]) -> tuple[bool, str]:
     """How a legendary bounty begins, in the page's own words.
 
@@ -757,6 +785,7 @@ ASKERS: dict[str, Callable[[Mapping[str, Any]], tuple[bool, str]]] = {
     "peu-rich-orichalcum-vein": _peu_orichalcum,
     "peu-best-node-farm": _peu_node_farm,
     "a-bounty-starts-at-a-bounty-board": _bounty_starts_at_a_board,
+    "a-parking-spot-gives-something": _a_parking_spot_gives_something,
     "no-developer-text-on-any-line": _no_developer_text,
     "storm-wizard-acquisition-sentence": _storm_wizard_sentence,
     "held-inputs-stay-on-the-plan": _held_inputs,

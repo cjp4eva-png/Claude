@@ -336,6 +336,17 @@
       ],
       "after_adoption": false,
       "note": "Measured 2026-09-14 on Defeat the Legendary bounty (Legendary Awakened Hoarder): 'The bounty can be picked up at the Bonestrand Bounty Board near Bonestrand Waypoint.', The Bonestrand, [&BNwKAAA=]. The sentence is in the page's opening paragraph and in no structured fact, and the chat code comes from api-continents, so this asks both: a count of pages would stay at three while either stopped working."
+    },
+    {
+      "id": "a-parking-spot-gives-something",
+      "asks": "What does a Rich Orichalcum Vein give, and where does he park for it?",
+      "answer": "Orichalcum Ore, once a day per character, in Crystal Oasis with a waypoint beside it",
+      "source": "GW2 Wiki",
+      "needs": [
+        "wiki-spots"
+      ],
+      "after_adoption": false,
+      "note": "Measured 2026-09-14: 11 things gathered from the vein, Orichalcum Ore among them, at Crystal Oasis, Amnoon Southern Outskirts, Amnoon Waypoint [&BLsKAAA=]. The items are found by the source page on the wiki's facts and the chat code comes from api-continents, so this asks both: a count of spots would stay at two while either stopped working."
     }
   ]
 }
