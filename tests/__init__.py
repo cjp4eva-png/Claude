@@ -15,3 +15,45 @@ finish, which would take a guard with them.
 import logging
 
 logging.lastResort = logging.NullHandler()
+
+
+# ---------------------------------------------------------------------------
+# A skipped test is a test that did not run, and a green suite that quietly
+# leaves seven of them out is a green suite about a smaller thing than it looks.
+# Every skip is named at the end of the run, with the reason the test itself
+# gave, so "OK (skipped=1)" can never hide which one and why.
+
+_SKIPPED: list[tuple[str, str]] = []
+
+
+def _remember(test, reason):
+    _SKIPPED.append((test.id().replace("tests.", ""), str(reason)))
+
+
+def _say_which() -> None:
+    if not _SKIPPED:
+        return
+    print()
+    print("Skipped, and why (these did not run):")
+    for name, reason in sorted(_SKIPPED):
+        print(f"  {name}")
+        print(f"      {reason}")
+    print(f"  {len(_SKIPPED)} test(s) skipped; every one of them is named above.")
+
+
+def _install() -> None:
+    """Record every skip, whoever runs the suite, and say them all at the end."""
+    import atexit
+    import unittest
+
+    original = unittest.TestResult.addSkip
+
+    def addSkip(self, test, reason):          # noqa: N802 - the base class's name
+        _remember(test, reason)
+        return original(self, test, reason)
+
+    unittest.TestResult.addSkip = addSkip
+    atexit.register(_say_which)
+
+
+_install()

@@ -34,6 +34,7 @@ import mimetypes
 import threading
 import time
 import re
+import sys
 import urllib.parse
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -2447,13 +2448,36 @@ class CompassHandler(BaseHTTPRequestHandler):
             self._json({"error": str(exc)}, 400)
 
 
+class CompassServer(ThreadingHTTPServer):
+    """The local server, with one thing to say about a closed connection.
+
+    A browser that navigates away mid-response drops the socket, and the
+    standard library prints the whole stack into the window's log for it.  It is
+    not a fault of ours and there is nothing to do about it, so it gets one
+    quiet line and the server carries on; anything else still gets its stack.
+    """
+
+    log: Any = None
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        kind, value = sys.exc_info()[:2]
+        if kind is not None and issubclass(kind, (ConnectionResetError, ConnectionAbortedError,
+                                                  BrokenPipeError)):
+            if self.log is not None:
+                self.log.debug("the browser closed a connection before the answer was sent (%s)",
+                               kind.__name__)
+            return
+        super().handle_error(request, client_address)
+
+
 def make_server(settings: Settings, state: AppState, *, port: int | None = None) -> ThreadingHTTPServer:
     handler = type("BoundHandler", (CompassHandler,), {"state": state})
-    server = ThreadingHTTPServer(("127.0.0.1", port if port is not None else settings.window.port), handler)
+    server = CompassServer(("127.0.0.1", port if port is not None else settings.window.port), handler)
     server.daemon_threads = True
+    server.log = getattr(state, "log", None)
     return server
 
 
-__all__ = ["AppState", "NotReady", "make_server", "item_payload", "position_payload", "getmore_payload",
+__all__ = ["AppState", "NotReady", "make_server", "CompassServer", "item_payload", "position_payload", "getmore_payload",
            "currencies_paid_in", "history_payload", "trades_payload", "walk", "search",
            "span_bounds", "SPANS", "WEB_DIR"]

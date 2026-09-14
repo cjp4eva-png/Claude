@@ -44,6 +44,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import json
+import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -140,6 +141,17 @@ class CurrencyRate:
                    priced_from=str(raw.get("priced_from") or ""))
 
 
+def mine(path: Path) -> Path:
+    """A temporary file no other process can be writing at the same moment.
+
+    Two windows open at once were both saving the rates through one
+    ``…json.tmp``, so one could replace the file out from under the other's
+    write.  The pid makes each writer's own, and the atomic rename after it
+    still means a reader sees the whole file or the old one, never half.
+    """
+    return path.with_suffix(f"{path.suffix}.{os.getpid()}.tmp")
+
+
 @dataclass
 class CurrencyRates:
     """Every currency's ladder (or why it has none), as priced and saved."""
@@ -172,7 +184,7 @@ class CurrencyRates:
         path.parent.mkdir(parents=True, exist_ok=True)
         payload = {"computed_at": self.computed_at, "priced_from": self.priced_from, "notes": self.notes,
                    "rates": {str(k): v.to_dict() for k, v in self.rates.items()}}
-        tmp = path.with_suffix(path.suffix + ".tmp")
+        tmp = mine(path)
         tmp.write_text(json.dumps(payload, indent=1), encoding="utf-8")
         tmp.replace(path)
         return path
@@ -236,7 +248,7 @@ class CurrencyRoutes:
                    "routes": {str(k): [r.to_dict() for r in v] for k, v in self.routes.items()},
                    "waiting": {str(k): v for k, v in self.waiting.items()},
                    "offers_seen": {str(k): v for k, v in self.offers_seen.items()}}
-        tmp = path.with_suffix(path.suffix + ".tmp")
+        tmp = mine(path)
         tmp.write_text(json.dumps(payload, indent=1), encoding="utf-8")
         tmp.replace(path)
         return path

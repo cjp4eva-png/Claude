@@ -68,5 +68,31 @@ class EveryCommandIsInTheReadmeTests(unittest.TestCase):
                             self.assertIn(f"compass refresh-job {name}", readme, name)
 
 
+class TokensCssHoldsEveryColourTests(unittest.TestCase):
+    """A colour literal outside tokens.css is a colour the design session cannot
+    change by editing one list."""
+
+    def test_no_literal_anywhere_else(self) -> None:
+        colour = re.compile(r"rgba?\(|#[0-9a-fA-F]{3,8}")
+        found: list[str] = []
+        for path in sorted(WEB.iterdir()):
+            if path.name == "tokens.css" or not path.is_file():
+                continue
+            for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                if colour.search(line):
+                    found.append(f"{path.name}:{number}")
+        self.assertEqual([], found, f"colour literals outside tokens.css: {found}")
+
+    def test_the_shadows_and_the_backdrop_are_named(self) -> None:
+        said = (WEB / "tokens.css").read_text(encoding="utf-8")
+        for token in ("--shadow:", "--shadow-deep:", "--backdrop:"):
+            self.assertIn(token, said, token)
+
+    def test_it_no_longer_calls_its_own_values_placeholders(self) -> None:
+        said = (WEB / "tokens.css").read_text(encoding="utf-8")
+        self.assertNotIn("are placeholders", said)
+        self.assertIn("until the design session hands over a new one", said)
+
+
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()

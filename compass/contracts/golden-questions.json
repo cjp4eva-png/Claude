@@ -358,6 +358,72 @@
       ],
       "after_adoption": false,
       "note": "Measured 2026-09-14: 33 rows classed as moves, 29 of them infusions - Queen Bee, Chak and Festive Confetti - the newest a Jade Bot Core on 14 September, the oldest 2026-09-11. The reason Black Box records is 'it left your bags again N seconds later, in the same play session'. The count is Black Box's to change; what this guards is that the classification reaches Compass at all, because a join that stopped matching would leave every row count exactly where it was and turn every re-socketed infusion back into a drop."
+    },
+    {
+      "id": "item-data-knows-an-ectoplasm",
+      "asks": "What does the item data say a Glob of Ectoplasm is?",
+      "answer": "Glob of Ectoplasm, Exotic, a Trophy",
+      "source": "Guild Wars 2 API",
+      "needs": [
+        "api-datasets"
+      ],
+      "after_adoption": false,
+      "note": "Read 2026-09-14 from reference/api-items/items.jsonl, row id 19721. The group contract counts the API datasets and nothing asked what a row of one of them actually says: a count holds while a name or a rarity changes underneath it."
+    },
+    {
+      "id": "gw2app-knows-where-an-ectoplasm-comes-from",
+      "asks": "What does gw2.app say obtains a Glob of Ectoplasm?",
+      "answer": "the Alpha Crafter achievement, among the ways it lists",
+      "source": "gw2.app",
+      "needs": [
+        "gw2app"
+      ],
+      "after_adoption": false,
+      "note": "Read 2026-09-14 from reference/gw2app/items/19721.json, the first entry of its acquisitionMethods: achievement 1750, Alpha Crafter. A count of cached pages says nothing about whether what is in them still means anything."
+    },
+    {
+      "id": "the-bifrosts-precursor",
+      "asks": "Which precursor does The Bifrost need?",
+      "answer": "The Legend, a generation 1 PvE legendary",
+      "source": "gw2efficiency",
+      "needs": [
+        "gw2efficiency-legendaries"
+      ],
+      "after_adoption": false,
+      "note": "Read 2026-09-14 from reference/gw2efficiency-legendaries/legendaries.jsonl, the row for The Bifrost (id 30698): precursorName The Legend, precursorId 29180, generation 1, source PvE."
+    },
+    {
+      "id": "the-wardrobe-knows-a-skin",
+      "asks": "What does the wardrobe say skin 2055 is?",
+      "answer": "the Anonymity Mask, a Medium Headgear in the Core starter set",
+      "source": "Wardrobe Unlock Analyser",
+      "needs": [
+        "wardrobe"
+      ],
+      "after_adoption": false,
+      "note": "Read 2026-09-14 from reference/wardrobe/wardrobe-unlock-analyser-content.json, in items / armor / Core / Starter. The file is one big nested document, so this also asks that its shape is still the shape the readers walk."
+    },
+    {
+      "id": "ancient-bone-promotion-range",
+      "asks": "How many Ancient Bones does the wiki's promotion recipe give?",
+      "answer": "5 to 12, 8.5 on average, and the wiki marks it random",
+      "source": "GW2 Wiki",
+      "needs": [
+        "wiki-promotions"
+      ],
+      "after_adoption": false,
+      "note": "Read 2026-09-14 from reference/wiki-promotions/promotions.jsonl, the row for Ancient Bone#recipe1. A promotion that gives a range is not a promotion that gives its average, and the cost model needs the range."
+    },
+    {
+      "id": "ascended-weapon-salvage",
+      "asks": "What does an ascended weapon salvage into?",
+      "answer": "a Ball of Dark Energy and a Vision Crystal, one each",
+      "source": "GW2 Wiki",
+      "needs": [
+        "wiki-salvage-rates"
+      ],
+      "after_adoption": false,
+      "note": "Read 2026-09-14 through the loaded salvage research for Zojja's Claymore (item 46762), which resolves to the wiki's Ball of Dark Energy/Salvage Rate page: 147 recorded salvages, a Ball of Dark Energy and a Vision Crystal each time. A count of research pages would hold while the outcomes behind them changed."
     }
   ]
 }

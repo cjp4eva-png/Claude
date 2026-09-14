@@ -27,7 +27,7 @@ a{color:var(--accent)}
 .nav button.on{color:var(--text);border-bottom-color:var(--accent)}
 .search{margin-left:auto;position:relative;width:360px}
 .search input{width:100%;background:var(--surface-2);border:1px solid var(--line);border-radius:4px;padding:6px 10px}
-.results{position:absolute;top:100%;left:0;right:0;margin:4px 0 0;padding:0;list-style:none;background:var(--surface-2);border:1px solid var(--line);border-radius:4px;max-height:420px;overflow:auto;z-index:5;box-shadow:0 8px 24px rgba(0,0,0,.4)}
+.results{position:absolute;top:100%;left:0;right:0;margin:4px 0 0;padding:0;list-style:none;background:var(--surface-2);border:1px solid var(--line);border-radius:4px;max-height:420px;overflow:auto;z-index:5;box-shadow:0 8px 24px var(--shadow)}
 .results li{display:grid;grid-template-columns:28px 1fr auto;gap:10px;align-items:center;padding:6px 10px;cursor:pointer;border-bottom:1px solid var(--line)}
 .results li:hover,.results li.sel{background:var(--surface)}
 .results img{width:28px;height:28px;border-radius:3px}
@@ -125,7 +125,7 @@ tr.fold button{background:none;border:1px solid var(--line);border-radius:3px;co
 .notes{font-size:12px;color:var(--muted);margin-top:8px}
 
 dialog{background:var(--surface);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:18px 20px;width:460px;max-width:95vw}
-dialog::backdrop{background:rgba(0,0,0,.5)}
+dialog::backdrop{background:var(--backdrop)}
 dialog form{display:grid;gap:10px}
 dialog label{display:grid;gap:4px;font-size:12px;color:var(--muted)}
 dialog input,dialog select,dialog textarea{background:var(--surface-2);border:1px solid var(--line);border-radius:3px;padding:6px 8px;color:var(--text);color-scheme:dark}
@@ -170,7 +170,7 @@ dialog .err{color:var(--down);font-size:12px}
 /* One menu control, used wherever a choice is made. */
 .menuwrap{position:relative;display:inline-block}
 .menu{position:absolute;top:calc(100% + 4px);left:0;min-width:210px;background:var(--surface-2);border:1px solid var(--line);
-      border-radius:6px;box-shadow:0 10px 28px rgba(0,0,0,.55);z-index:20;padding:4px}
+      border-radius:6px;box-shadow:0 10px 28px var(--shadow-deep);z-index:20;padding:4px}
 .menu.right{left:auto;right:0}
 .menu-item{display:flex;align-items:center;gap:10px;padding:7px 10px;border-radius:4px;cursor:pointer;font-size:13px;
            background:none;border:0;width:100%;text-align:left;color:var(--text)}
@@ -246,7 +246,7 @@ dialog .err{color:var(--down);font-size:12px}
 .planrow .cell.under { padding-left: 18px; position: relative; }
 .planrow .cell.under::before {
   content: ""; position: absolute; left: 6px; top: 0; bottom: 0;
-  border-left: 2px solid var(--t2-line, rgba(128, 128, 128, 0.35));
+  border-left: 2px solid var(--t2-line);
 }
 
 /* ---------------------------------------------------- the health window --

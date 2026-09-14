@@ -1,8 +1,15 @@
 /* Every colour the Compass window uses, defined once.  Screens refer to these
    names and never to a colour literal, so a new scheme from the design session
-   is applied by editing this list alone.  The values below are placeholders. */
+   is applied by editing this list alone.  These values are the working scheme
+   and stay that way until the design session hands over a new one. */
 :root {
   --bg: #15191f;             /* the window background */
+  /* Two colours that are not a surface: what a raised thing casts, and what
+     dims the window behind a dialog.  Both were written as rgba literals in
+     app.css, which is the one place a colour must never be. */
+  --shadow: rgba(0, 0, 0, .4);       /* under a dropdown or a menu */
+  --shadow-deep: rgba(0, 0, 0, .55); /* under something further off the page */
+  --backdrop: rgba(0, 0, 0, .5);     /* behind a dialog */
   --surface: #1d232b;        /* panels and tiles */
   --surface-2: #242c36;      /* a raised surface: inputs, hovered rows, the active tab */
   --line: #313b47;           /* borders and rules */

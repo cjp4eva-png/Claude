@@ -830,6 +830,126 @@ def _storm_wizard_sentence(ctx: Mapping[str, Any]) -> tuple[bool, str]:
     return True, said[:120]
 
 
+# ---------------------------------------------------------------------------
+# The six datasets that no question asked anything of.  Each of these asks a
+# FACT read out of the loaded data on this machine - never a count, because a
+# count can hold while the answer underneath it changes, which is the whole
+# reason these questions exist.
+
+def _the_item_data_knows_an_ectoplasm(ctx: Mapping[str, Any]) -> tuple[bool, str]:
+    """One row of api-items, read as the screens read it.
+
+    The group contract counts the API datasets; nothing asked what a row of one
+    of them actually says.
+    """
+    graph = ctx.get("graph")
+    if graph is None:
+        return False, "the item data is not loaded"
+    item = graph.reference.items.get(19721)
+    if item is None:
+        return False, "item 19721 is not in the item data"
+    rarity = str(getattr(item, "rarity", "") or "")
+    if item.name != "Glob of Ectoplasm" or rarity != "Exotic":
+        return False, f"item 19721 reads {item.name!r}, {rarity or 'no rarity'}"
+    return True, f"{item.name}, {rarity}, a {getattr(item, 'type', '?')}"
+
+
+def _gw2app_knows_where_an_ectoplasm_comes_from(ctx: Mapping[str, Any]) -> tuple[bool, str]:
+    """gw2.app's own page for one item, and one thing it says about it."""
+    graph = ctx.get("graph")
+    gw2app = getattr(graph, "gw2app", None) if graph is not None else None
+    page = (gw2app.page(19721) or {}) if gw2app is not None else {}
+    data = page.get("data") or {}
+    methods = data.get("acquisitionMethods") or []
+    names = [str(((m.get("achievement") or {}).get("name")) or "") for m in methods]
+    if "Alpha Crafter" not in names:
+        return False, (f"gw2.app lists {len(methods)} way(s) to get one and Alpha Crafter is "
+                       f"not among them")
+    return True, ("gw2.app names the Alpha Crafter achievement among the ways to a Glob of "
+                  f"Ectoplasm, one of {len(methods)} it lists")
+
+
+def _the_bifrosts_precursor(ctx: Mapping[str, Any]) -> tuple[bool, str]:
+    """What gw2efficiency's legendary list says The Bifrost is made from."""
+    folder = ctx.get("reference_dir")
+    if not folder:
+        return False, "nobody said where the reference folder is"
+    from ..sources.arenanet import read_rows
+
+    path = Path(folder) / "gw2efficiency-legendaries" / "legendaries.jsonl"
+    if not path.is_file():
+        return False, "the legendary list is not loaded"
+    for row in read_rows(path):
+        if row.get("name") == "The Bifrost":
+            said = str(row.get("precursorName") or "")
+            if said != "The Legend":
+                return False, f"it says the precursor is {said!r}"
+            return True, (f"The Legend (item {row.get('precursorId')}), a generation "
+                          f"{row.get('generation')} {row.get('source')} legendary")
+    return False, "The Bifrost is not in the legendary list"
+
+
+def _the_wardrobe_knows_a_skin(ctx: Mapping[str, Any]) -> tuple[bool, str]:
+    """One skin out of the wardrobe file, with what it is and where it sits."""
+    folder = ctx.get("reference_dir")
+    if not folder:
+        return False, "nobody said where the reference folder is"
+    path = Path(folder) / "wardrobe" / "wardrobe-unlock-analyser-content.json"
+    if not path.is_file():
+        return False, "the wardrobe file is not loaded"
+    try:
+        found = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return False, f"the wardrobe file could not be read ({exc.__class__.__name__})"
+    for section in found.get("items") or ():
+        for category in section.get("categories") or ():
+            for group in category.get("groups") or ():
+                for skin in group.get("content") or ():
+                    if str(skin.get("id")) == "2055":
+                        kind = str(skin.get("type") or "")
+                        if skin.get("name") != "Anonymity Mask" or kind != "Medium Headgear":
+                            return False, f"skin 2055 reads {skin.get('name')!r}, {kind!r}"
+                        return True, (f"Anonymity Mask, {kind}, in {section.get('id')} / "
+                                      f"{category.get('name')} / {group.get('groupName')}")
+    return False, "skin 2055 is not in the wardrobe file"
+
+
+def _how_many_ancient_bones_a_promotion_gives(ctx: Mapping[str, Any]) -> tuple[bool, str]:
+    """What the wiki's promotion recipe gives, which is a range and not a number."""
+    graph = ctx.get("graph")
+    promotions = getattr(graph, "promotions", None) if graph is not None else None
+    found = (promotions or {}).get("Ancient Bone")
+    if not found:
+        return False, "the promotion rates are not loaded"
+    floor, ceiling = found.get("floor"), found.get("ceiling")
+    if (floor, ceiling) != (5, 12):
+        return False, f"it says {floor} to {ceiling}, not 5 to 12"
+    return True, (f"{floor} to {ceiling}, {found.get('expected')} on average, and the wiki marks "
+                  f"it {'random' if found.get('random') else 'fixed'}")
+
+
+def _what_an_ascended_weapon_salvages_into(ctx: Mapping[str, Any]) -> tuple[bool, str]:
+    """The wiki's salvage research, as the cost model reads it.
+
+    A count of research pages would hold while the outcomes behind them changed;
+    this asks what one of them actually says.
+    """
+    graph = ctx.get("graph")
+    salvage = getattr(graph, "salvage", None) if graph is not None else None
+    if salvage is None:
+        return False, "the salvage research is not loaded"
+    found = salvage.get(46762)                       # Zojja's Claymore, an ascended weapon
+    if not found:
+        return False, "nothing on record says what an ascended weapon salvages into"
+    outcomes = {o.name: o.expected for d in found for o in d.outcomes}
+    for wanted in ("Ball of Dark Energy", "Vision Crystal"):
+        if wanted not in outcomes:
+            return False, f"it does not give a {wanted}: {', '.join(sorted(outcomes)) or 'nothing'}"
+    samples = max(d.samples for d in found)
+    return True, (f"a Ball of Dark Energy and a Vision Crystal, one each, over {samples:,} "
+                  f"recorded salvages")
+
+
 ASKERS: dict[str, Callable[[Mapping[str, Any]], tuple[bool, str]]] = {
     "elegy-mosaics-coalescence-needs": _elegy_mosaics,
     "which-mist-band-conflux-uses": _which_mist_band,
@@ -851,6 +971,12 @@ ASKERS: dict[str, Callable[[Mapping[str, Any]], tuple[bool, str]]] = {
     "a-parking-spot-gives-something": _a_parking_spot_gives_something,
     "a-moved-infusion-is-not-a-drop": _a_moved_infusion_is_not_a_drop,
     "no-developer-text-on-any-line": _no_developer_text,
+    "item-data-knows-an-ectoplasm": _the_item_data_knows_an_ectoplasm,
+    "gw2app-knows-where-an-ectoplasm-comes-from": _gw2app_knows_where_an_ectoplasm_comes_from,
+    "the-bifrosts-precursor": _the_bifrosts_precursor,
+    "the-wardrobe-knows-a-skin": _the_wardrobe_knows_a_skin,
+    "ancient-bone-promotion-range": _how_many_ancient_bones_a_promotion_gives,
+    "ascended-weapon-salvage": _what_an_ascended_weapon_salvages_into,
     "storm-wizard-acquisition-sentence": _storm_wizard_sentence,
     "held-inputs-stay-on-the-plan": _held_inputs,
     "meditation-logbook-forge-recipe": _meditation_logbook,

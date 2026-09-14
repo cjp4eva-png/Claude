@@ -36,19 +36,28 @@ A_CHAT_CODE = re.compile(r"\[&[A-Za-z0-9+/=]+\]")
 
 
 def the_real_plans():
-    """The three acceptance plans, or None where this machine has no data."""
+    """The three acceptance plans and the world they were built from.
+
+    The world comes back with them on purpose.  These tests compare a plan's
+    columns against the account those columns were worked out from, and the
+    recorder writes a new holdings snapshot every ten minutes: reading the
+    account a second time meant comparing a plan built at one moment against a
+    count read at another, and a line would fail for holding 289 Potent Venom
+    Sacs where the plan had been built on 286.  One world, one account, one set
+    of numbers.
+    """
     from compass.cli import _project_world
 
     try:
         world = _project_world(argparse.Namespace(config=None))
         if world.graph.account is None or not world.graph.reference.items:
-            return None, None
+            return None, None, None
         plans, reservations = world.plans()
     except Exception:                            # noqa: BLE001 - no data is a skip
-        return None, None
+        return None, None, None
     if not plans:
-        return None, None
-    return plans, reservations
+        return None, None, None
+    return plans, reservations, world
 
 
 class EveryPlanTellsTheTruthTests(unittest.TestCase):
@@ -56,12 +65,10 @@ class EveryPlanTellsTheTruthTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls) -> None:
-        cls.plans, cls.reservations = the_real_plans()
+        cls.plans, cls.reservations, cls.world = the_real_plans()
         if cls.plans is None:
             raise unittest.SkipTest("the real reference data and account snapshot are not on this machine")
-        cls.account = None
-        from compass.cli import _project_world
-        cls.world = _project_world(argparse.Namespace(config=None))
+        # The same account the plans were built from, never a second read of it.
         cls.account = cls.world.graph.account
 
     def lines(self):
