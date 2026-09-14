@@ -2,14 +2,15 @@
 
 The Item screen's Get more tab already answers "how do I get more of this"; a
 plan line asks the same question about the shortfall it is short.  This works it
-out from the same two places: the wiki's acquisition facts, which say which
-vendors sell it and what they charge, and the plan line's own route, which is
-what Compass is doing today.
+out from the same places: the wiki's acquisition facts, which say which vendors
+sell it and what they charge, the vendor offers the cost model itself walks,
+which carry the caps and the requirements, and the plan line's own route, which
+is what Compass is doing today.
 
 What it will not do is guess.  A vendor's weekly or seasonal limit is what turns
-"needs 3,170 Magnetite Shards" into "32 weeks", and where no dataset on this
-machine records that limit the way says what it costs and leaves the time blank
-rather than inventing a pace.
+"needs 3,170 Magnetite Shard" into "32 weeks", and the arithmetic behind it is
+``pace_of`` in the cost model, not a second sum written here: when a route note
+and a fold disagree about a pace there is no way to tell which one is right.
 """
 
 from __future__ import annotations
@@ -19,10 +20,15 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Mapping, Sequence
 
+from ..graph.curated import pace_of
 from ..graph.model import format_gold
 
 #: The fold shows three: more than that and it stops being a glance.
 SHOWN = 3
+
+#: What a project can be planned for.  Named here as well as on the project so
+#: a way can be chosen without loading the store.
+CHEAPEST, FASTEST = "cheapest", "fastest"
 
 IN_USE = "in use"
 LET_COMPASS_CHOOSE = "let Compass choose"
@@ -34,6 +40,13 @@ NOT_MEASURED = ""
 SHORT = "needs {need:,} {currency}, you have {have:,}"
 #: A way that takes longer than the project has is listed and never chosen.
 TOO_LONG = "longer than {project}'s {days}"
+#: The Wizard's Vault's cap is counted in seasons, and a season is not a number
+#: of days: it is set by ArenaNet and the next one's length is not published.
+A_SEASON = "season"
+MORE_THAN_ONE_SEASON = "more than one season"
+
+#: How the Wizard's Vault appears as a vendor, spelled as the cost model spells it.
+_THE_VAULT = "wizard's vault"
 
 
 @dataclass
@@ -47,12 +60,18 @@ class Way:
     short: str = ""
     place: str = ""
     waypoint: str = ""
+    #: What follows the waypoint chip: how many he may have, and what the
+    #: vendor charges.  Kept apart from ``words`` so the chip sits beside the
+    #: place it belongs to instead of at the end of the line.
+    after: str = ""
     days: int | None = None
     too_long: str = ""
     in_use: bool = False
-    #: How much of the currency this way wants, when it wants one; what orders
-    #: the ways that have no coin price at all.
+    #: How much of the currency this way wants, when it wants one, and which
+    #: currency that is: what orders the ways that have no coin price at all,
+    #: and what a line planned this way says it costs.
     wants: int = 0
+    currency: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {"key": self.key, "words": self.words, "copper": self.copper,
@@ -60,7 +79,9 @@ class Way:
                 # written here too, and one gold is spelled one way.
                 "coin": format_gold(self.copper) if self.copper is not None else NO_COIN,
                 "time": self.time, "short": self.short, "place": self.place,
-                "waypoint": self.waypoint, "days": self.days, "too_long": self.too_long,
+                "waypoint": self.waypoint, "after": self.after,
+                "wants": self.wants, "currency": self.currency,
+                "days": self.days, "too_long": self.too_long,
                 "in_use": self.in_use,
                 "action": LET_COMPASS_CHOOSE if self.in_use else USE_THIS,
                 "state": IN_USE if self.in_use else ""}
@@ -98,15 +119,122 @@ def _wallet(account: Any, currencies: Mapping[int, str], name: str) -> int | Non
     return int(account.wallet.get(found, 0)) if found is not None else None
 
 
+def _same_vendor(name: str) -> str:
+    return re.sub(r"\s+", " ", str(name or "")).strip().lower()
+
+
+def _is_the_vault(offer: Any) -> bool:
+    return _THE_VAULT in str(getattr(offer, "vendor_name", "") or "").lower()
+
+
+def offers_for(graph: Any, item_id: int | None) -> dict[str, Any]:
+    """The cost model's own offers for this thing, by vendor name.
+
+    They are what carries a cap, a requirement and the coordinates a waypoint is
+    worked out from; the wiki carries the vendor and the price and says nothing
+    about how often he may buy.
+    """
+    curated = getattr(graph, "curated", None)
+    if curated is None or item_id is None:
+        return {}
+    try:
+        found = curated.vendor_offers(int(item_id))
+    except Exception:                                   # noqa: BLE001 - no offer is an answer
+        return {}
+    return {_same_vendor(o.vendor_name): o for o in found}
+
+
+def _offer_waypoint(graph: Any, item_id: int | None, offer: Any) -> str:
+    """The chat code for where this vendor stands, from the two sources the
+    route itself uses: gw2.app's waypoint for the vendor, else the map data."""
+    if offer is None:
+        return ""
+    gw2app = getattr(graph, "gw2app", None)
+    if gw2app is not None and item_id is not None:
+        try:
+            theirs = gw2app.vendor_waypoint(int(item_id), offer.vendor_name)
+        except Exception:                               # noqa: BLE001 - no waypoint is an answer
+            theirs = None
+        if theirs is not None and getattr(theirs, "chat_link", ""):
+            return str(theirs.chat_link)
+    places = getattr(graph, "places", None)
+    if places is not None:
+        try:
+            said = places.describe(offer.locations, offer.x, offer.y) or ""
+        except Exception:                               # noqa: BLE001
+            said = ""
+        found = re.search(r"nearest waypoint .*?(\[&[^\]]+\])", said)
+        if found:
+            return found.group(1)
+    return ""
+
+
+def _a_day(many: int) -> str:
+    return "one a day" if many == 1 else f"{many:,} a day"
+
+
+def cap_words(pace: Any, vault_limit: int | None = None) -> str:
+    """"10 a week", "one a day", "60 a season" - how many of these he may have."""
+    if vault_limit is not None:
+        return f"{vault_limit:,} a {A_SEASON}"
+    if pace is None:
+        return ""
+    if pace.every == "day":
+        said = _a_day(pace.many)
+        return said if pace.sellers <= 1 else f"{said} at each of {pace.sellers:,}"
+    return f"{pace.many:,} a week"
+
+
+def _days_words(days: int) -> str:
+    return "1 day" if days == 1 else f"{days:,} days"
+
+
+def time_words(pace: Any, *, vault_limit: int | None = None, purchases: int = 0,
+               season: str = "") -> str:
+    """How long this way takes, in the pace's own words.
+
+    A way nothing caps is a way he can walk this minute, and says so rather than
+    leaving the column empty for him to wonder about.
+    """
+    if vault_limit is not None:
+        if purchases > vault_limit:
+            return f"{MORE_THAN_ONE_SEASON} · {season}" if season else MORE_THAN_ONE_SEASON
+        return NOW
+    if pace is None:
+        return NOW
+    if pace.every == "day":
+        return f"{_days_words(pace.days)}, {_a_day(pace.many)}"
+    return "1 week" if pace.periods == 1 else f"{pace.periods:,} weeks"
+
+
+def _days_of(pace: Any, vault_limit: int | None, purchases: int) -> int | None:
+    """How many days this way takes, for choosing between ways.
+
+    None where it cannot be counted: a season's length is ArenaNet's to set and
+    the next one's is not published, so "more than one season" is a length
+    nobody here knows, and a way carrying it is never called the fastest.
+    """
+    if vault_limit is not None:
+        return 0 if purchases <= vault_limit else None
+    return 0 if pace is None else pace.days
+
+
 def vendor_ways(step: str, short: int, *, data: Any, account: Any = None,
                 currencies: Mapping[int, str] | None = None,
-                waypoints: Mapping[str, str] | None = None) -> list[Way]:
+                waypoints: Mapping[str, str] | None = None,
+                graph: Any = None, item_id: int | None = None) -> list[Way]:
     """Every vendor the wiki records for this thing, and what each would cost.
 
-    Historical vendors are left out: a road that closed is not a way.
+    Historical vendors are left out: a road that closed is not a way.  So is a
+    vendor the cost model shuts today - a festival trader while the festival is
+    off - because a way he cannot take is not one of his three.
     """
     if data is None or short <= 0:
         return []
+    offers = offers_for(graph, item_id)
+    vault = getattr(graph, "vault", None)
+    season = vault.ending_words(this_one=True) if (vault is not None and vault.loaded) else ""
+    limits = (getattr(account, "vault_limits", None) or {}) if account is not None else {}
     found: list[Way] = []
     for fact in data.for_page(step, group="acquisition"):
         if fact.property != "Sells item":
@@ -121,27 +249,51 @@ def vendor_ways(step: str, short: int, *, data: Any, account: Any = None,
         costs = _costs(fact)
         if not costs:
             continue
+        offer = offers.get(_same_vendor(who))
         # How many he would need of each thing the vendor asks for, and how far
         # short he is of the first of them.
         said: list[str] = []
         asks: list[str] = []
         first = 0
+        paid_in = ""
         for currency, each in costs:
             asks.append(f"for {currency}")
             needed = each * short
-            first = first or needed
+            if not first:
+                first, paid_in = needed, currency
             held = _wallet(account, currencies or {}, currency)
             if held is not None and held < needed:
                 said.append(SHORT.format(need=needed, currency=currency, have=held))
-        words = ", ".join(w for w in ([who, where] if where else [who]) + asks[:1] if w)
-        found.append(Way(key=f"vendor:{who}", words=words, copper=None,
-                         place=where, waypoint=(waypoints or {}).get(where, ""),
-                         short="; ".join(said), wants=first))
+        purchases = short if offer is None else -(-short // max(1, offer.quantity))
+        pace = pace_of(offer, purchases) if offer is not None else None
+        vault_limit = (limits.get(int(item_id)) if offer is not None and item_id is not None
+                       and _is_the_vault(offer) else None)
+        found.append(Way(
+            key=f"vendor:{who}",
+            words=", ".join(p for p in (who, where) if p),
+            copper=None,
+            place=where,
+            waypoint=(waypoints or {}).get(where, "") or _offer_waypoint(graph, item_id, offer),
+            after=", ".join(p for p in (cap_words(pace, vault_limit), *asks[:1]) if p),
+            time=time_words(pace, vault_limit=vault_limit, purchases=purchases, season=season),
+            days=_days_of(pace, vault_limit, purchases),
+            short="; ".join(said), wants=first, currency=paid_in))
     return found
 
 
 #: How a plan line introduces the route for the part he has not got.
 _THE_REST = re.compile(r"obtaining the other [\d,]+:\s*(.+)$", re.I)
+
+
+def _line_days(line: Any) -> int | None:
+    """The wait this line already carries, when it carries one.
+
+    None where the line's own time is not a number of days - an open-ended earn
+    whose pace has never been measured takes as long as it takes, and a way that
+    long cannot be called the shortest.
+    """
+    days = int(getattr(line, "chain_days", 0) or 0) or int(getattr(line, "lead_days", 0) or 0)
+    return days or None
 
 
 def plan_way(line: Any) -> Way | None:
@@ -160,21 +312,41 @@ def plan_way(line: Any) -> Way | None:
             head = found.group(1).strip()
             break
     copper = getattr(line, "get_copper", None)
+    # A way he pays coin for is a way he can walk this minute.  Anything else
+    # keeps the line's own time, which is where its pace was already worked out;
+    # a line with neither is a way nothing holds up, and says so.
+    said = str(getattr(line, "time", "") or "").strip()
     return Way(key="plan", words=head, copper=copper,
-               time=NOW if copper is not None else "",
+               time=NOW if copper is not None else (said or NOW),
+               days=0 if copper is not None else _line_days(line),
                waypoint=(list(getattr(line, "waypoints", ()) or [""]) or [""])[0],
                in_use=True)
+
+
+def fastest_of(found: Sequence[Way], days: int | None) -> Way | None:
+    """The shortest way that fits inside what the project has, coin to break a tie.
+
+    A way whose length nobody knows cannot be called the shortest, and a way
+    longer than the project has is listed and never chosen.
+    """
+    fits = [w for w in found if w.days is not None and (days is None or w.days <= days)]
+    if not fits:
+        return None
+    return min(fits, key=lambda w: (w.days if w.days is not None else 1 << 30,
+                                    w.copper if w.copper is not None else 1 << 62))
 
 
 def ways_for(line: Any, *, data: Any = None, account: Any = None,
              currencies: Mapping[int, str] | None = None,
              waypoints: Mapping[str, str] | None = None,
              project: str = "", days: int | None = None,
-             picked: Mapping[str, Any] | None = None) -> list[Way]:
+             picked: Mapping[str, Any] | None = None,
+             graph: Any = None, plan_for: str = CHEAPEST) -> list[Way]:
     """The ways this line could be done, cheapest by coin first.
 
-    The way Compass is using leads unless he has picked another; a way that
-    takes longer than the project has says so and is never the one in use.
+    The way Compass is using leads unless he has picked another or the project
+    is planned for speed; a way that takes longer than the project has says so
+    and is never the one in use.
     """
     short = max(0, int(getattr(line, "need", 0) or 0) - int(getattr(line, "have", 0) or 0))
     found: list[Way] = []
@@ -182,7 +354,8 @@ def ways_for(line: Any, *, data: Any = None, account: Any = None,
     if mine is not None:
         found.append(mine)
     found.extend(vendor_ways(str(getattr(line, "step", "") or ""), short, data=data,
-                             account=account, currencies=currencies, waypoints=waypoints))
+                             account=account, currencies=currencies, waypoints=waypoints,
+                             graph=graph, item_id=getattr(line, "item_id", None)))
     # Cheapest by coin: the ways that have a coin price, cheapest first; then
     # the ways that cost a currency instead, by how much of it they want.  "0 in
     # coin" is not cheaper than 643 gold - it is a different question, and a
@@ -192,13 +365,19 @@ def ways_for(line: Any, *, data: Any = None, account: Any = None,
     for way in found:
         if way.days is not None and days is not None and way.days > days:
             way.too_long = TOO_LONG.format(project=project, days=days)
+    found = found[:SHOWN] if len(found) > SHOWN else found
     chosen = str((picked or {}).get("key") or "")
     if chosen:
         for way in found:
             way.in_use = way.key == chosen
+    elif plan_for == FASTEST:
+        quickest = fastest_of(found, days)
+        if quickest is not None:
+            for way in found:
+                way.in_use = way is quickest
     for number, way in enumerate(found, start=1):
         way.key = way.key or f"way:{number}"
-    return found[:SHOWN] if len(found) > SHOWN else found
+    return found
 
 
 def fold_words(short: int) -> str:
@@ -206,5 +385,7 @@ def fold_words(short: int) -> str:
     return f"the three cheapest ways for the other {short:,}, by coin"
 
 
-__all__ = ["Way", "ways_for", "vendor_ways", "plan_way", "fold_words", "SHOWN",
-           "IN_USE", "USE_THIS", "LET_COMPASS_CHOOSE", "NO_COIN", "SHORT", "TOO_LONG"]
+__all__ = ["Way", "ways_for", "vendor_ways", "plan_way", "fold_words", "fastest_of",
+           "cap_words", "time_words", "offers_for", "SHOWN", "CHEAPEST", "FASTEST",
+           "IN_USE", "USE_THIS", "LET_COMPASS_CHOOSE", "NO_COIN", "SHORT", "TOO_LONG",
+           "NOW", "MORE_THAN_ONE_SEASON"]

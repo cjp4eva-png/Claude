@@ -41,7 +41,7 @@ from typing import Any, Iterable, Mapping
 from gw2api.observability import get_logger
 
 from ..account import AccountState
-from .curated import COIN, ForgeRecipe, MysticCraftingData, VendorOffer
+from .curated import COIN, ForgeRecipe, MysticCraftingData, VendorOffer, pace_of
 from .currencies import CurrencyRates
 from .drops import ContainerDistribution, DropResearch, UNLOCK_NOTE
 from .gates import read as read_gate
@@ -2049,19 +2049,18 @@ class Graph:
         vault = self._vault_note(item, offer, purchases)
         if vault:
             notes.append(vault)
-        if offer.daily_cap:
-            # The cap is per vendor, and the same offer often stands at several:
-            # one Funerary Incense a day at each of eleven renown hearts is a
-            # round of twenty-three days, not two hundred and fifty.
-            sellers = 1 + max(0, offer.also_at)
-            days = math.ceil(purchases / (offer.daily_cap * sellers))
-            self._ledger.gated[("vendor", offer.id)] = (days, f"{item.name} at {offer.vendor_name}")
-            notes.append(f"one a day at each of {sellers}: {days} day(s)" if sellers > 1
-                         else f"daily cap {offer.daily_cap}: {days} day(s)")
-        elif offer.weekly_cap:
-            weeks = math.ceil(purchases / offer.weekly_cap)
-            self._ledger.gated[("vendor", offer.id)] = (weeks * 7, f"{item.name} at {offer.vendor_name}")
-            notes.append(f"weekly cap {offer.weekly_cap}: {weeks} week(s)")
+        # The cap is per vendor, and the same offer often stands at several:
+        # one Funerary Incense a day at each of eleven renown hearts is a round
+        # of twenty-three days, not two hundred and fifty.  The arithmetic is
+        # ``pace_of``, which the plan line's fold asks the same question of.
+        pace = pace_of(offer, purchases)
+        if pace is not None and pace.every == "day":
+            self._ledger.gated[("vendor", offer.id)] = (pace.days, f"{item.name} at {offer.vendor_name}")
+            notes.append(f"one a day at each of {pace.sellers}: {pace.periods} day(s)" if pace.sellers > 1
+                         else f"daily cap {pace.many}: {pace.periods} day(s)")
+        elif pace is not None:
+            self._ledger.gated[("vendor", offer.id)] = (pace.days, f"{item.name} at {offer.vendor_name}")
+            notes.append(f"weekly cap {pace.many}: {pace.periods} week(s)")
         if offer.requirement:
             # Three shapes the account can answer itself: an expansion, a WvW
             # rank, a fractal level.  Everything else is somebody else's job.

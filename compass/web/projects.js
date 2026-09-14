@@ -313,6 +313,10 @@
         what.appendChild(clicky("wp", way.waypoint, function (e) { copyCode(way.waypoint, e.target); },
                                 "copy this waypoint, then paste it into chat"));
       }
+      // What the vendor allows and charges follows the chip, so the code sits
+      // beside the place it belongs to rather than at the end of the row:
+      // "Manfred Njallson, Lion's Arch Aerodrome [&...], 10 a week, for ...".
+      if (way.after) what.appendChild(el("span", null, ", " + way.after));
       if (way.short) what.appendChild(el("span", "muted", " \u00b7 " + way.short));
       if (way.too_long) what.appendChild(el("span", "muted", " \u00b7 " + way.too_long));
       r.appendChild(what);

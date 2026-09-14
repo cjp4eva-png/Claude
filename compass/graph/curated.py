@@ -12,6 +12,7 @@ wiki research page (see ``research.py``).
 from __future__ import annotations
 
 import json
+import math
 import re
 import sqlite3
 from dataclasses import dataclass
@@ -93,6 +94,46 @@ class VendorOffer:
     @property
     def gold_per_purchase(self) -> int:
         return sum(c.amount for c in self.costs if c.kind == "currency" and c.id == COIN)
+
+
+@dataclass(frozen=True)
+class Pace:
+    """How fast a capped vendor offer can be walked.
+
+    One arithmetic, in one place, because two screens say it in two
+    vocabularies: the route note says "weekly cap 10: 32 week(s)" to explain
+    a price, and a plan line's fold says "10 a week" beside "32 weeks".  When
+    those two disagreed nobody could tell which was right.
+    """
+
+    #: ``day`` or ``week``: the period the cap is set on.
+    every: str
+    #: How many the offer allows in that period, at one vendor.
+    many: int
+    #: How many vendors have the identical offer: one Funerary Incense a day at
+    #: each of eleven renown hearts is eleven a day, not one.
+    sellers: int
+    #: How many periods the purchases take, and the same in days.
+    periods: int
+    days: int
+
+
+def pace_of(offer: "VendorOffer", purchases: int) -> Pace | None:
+    """How long ``purchases`` at this offer would take, or None when nothing caps it.
+
+    Daily first, as the cost model has always done: an offer with both caps is
+    held by whichever comes round sooner.
+    """
+    if purchases <= 0:
+        return None
+    if offer.daily_cap:
+        sellers = 1 + max(0, offer.also_at)
+        days = math.ceil(purchases / (offer.daily_cap * sellers))
+        return Pace(every="day", many=offer.daily_cap, sellers=sellers, periods=days, days=days)
+    if offer.weekly_cap:
+        weeks = math.ceil(purchases / offer.weekly_cap)
+        return Pace(every="week", many=offer.weekly_cap, sellers=1, periods=weeks, days=weeks * 7)
+    return None
 
 
 class MysticCraftingData:
@@ -274,4 +315,4 @@ class MysticCraftingData:
 
 
 __all__ = ["MysticCraftingData", "ForgeRecipe", "ForgeIngredient", "VendorOffer", "VendorCost",
-           "strip_wiki", "vendor_display_name", "CURATED_DIR"]
+           "Pace", "pace_of", "strip_wiki", "vendor_display_name", "CURATED_DIR"]

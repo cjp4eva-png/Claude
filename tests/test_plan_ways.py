@@ -7,6 +7,7 @@ import unittest
 from dataclasses import dataclass, field
 from typing import Any
 
+from compass.graph.curated import VendorCost, VendorOffer
 from compass.projects import ways
 from compass.projects.model import DEFAULT_PLAN_FOR, PLAN_FOR, Project, ProjectStore
 from compass.projects.plan import Line
@@ -57,6 +58,41 @@ class Wallet:
 
 
 CURRENCIES = {0: "Astral Acclaim", 1: "Magnetite Shard"}
+
+
+def offer(vendor: str, currency_id: int, each: int, *, weekly: int | None = None,
+          daily: int | None = None, requirement: str = "", also_at: int = 0,
+          where: tuple[str, ...] = ()) -> VendorOffer:
+    """A vendor offer as the cost model walks it: the thing that carries a cap."""
+    return VendorOffer(id=1, vendor_id=1, vendor_name=vendor, item_id=19976, quantity=1,
+                       costs=(VendorCost("currency", currency_id, each),),
+                       daily_cap=daily, weekly_cap=weekly, total_cap=None, character_cap=None,
+                       requirement=requirement, locations=where, x=None, y=None, also_at=also_at)
+
+
+class Offers:
+    def __init__(self, *found: VendorOffer) -> None:
+        self.found = found
+
+    def vendor_offers(self, item_id: int) -> tuple[VendorOffer, ...]:
+        return self.found
+
+
+class Season:
+    loaded = True
+
+    def ending_words(self, *, this_one: bool = False) -> str:
+        return f"{'this one' if this_one else 'this season'} ends 15 September"
+
+
+class FakeGraph:
+    """Only the parts a way asks for: the offers, and when the season ends."""
+
+    def __init__(self, *found: VendorOffer) -> None:
+        self.curated = Offers(*found)
+        self.vault = Season()
+        self.places = None
+        self.gw2app = None
 
 
 class UnreadWallet:
@@ -145,11 +181,77 @@ class TheWaysOfGettingTheRestTests(unittest.TestCase):
         self.assertEqual(1, len(ways.ways_for(a_line(), data=Facts(), account=self.account,
                                               currencies=CURRENCIES)))
 
-    def test_the_pace_is_left_blank_rather_than_invented(self) -> None:
-        """A vendor's weekly limit is what turns 3,170 shards into 32 weeks, and
-        no dataset on this machine records it."""
+    def test_a_way_nothing_caps_says_he_can_walk_it_now(self) -> None:
+        """With no offer on record nothing limits how many he may buy, and an
+        empty time column is a question rather than an answer."""
         manfred = next(w for w in self.ways() if "Manfred" in w.words)
-        self.assertEqual("", manfred.time)
+        self.assertEqual("now", manfred.time)
+
+    def test_no_way_in_the_fold_has_an_empty_time(self) -> None:
+        for way in self.ways():
+            self.assertNotEqual("", way.time, way.words)
+
+
+class ThePaceOfAWayTests(unittest.TestCase):
+    """The time column, out of the offer's own cap - never out of the air."""
+
+    def setUp(self) -> None:
+        self.data = Facts(**{"Mystic Coin": [
+            sells("Manfred Njallson", "Magnetite Shard", 10, where="Lion's Arch Aerodrome"),
+            sells("Wizard's Vault", "Astral Acclaim", 9),
+        ]})
+        self.account = Wallet(**{"Astral Acclaim": 405, "Magnetite Shard": 1273})
+        self.account.vault_limits = {19976: 60}
+        self.graph = FakeGraph(offer("Manfred Njallson", 1, 10, weekly=10,
+                                     where=("Lion's Arch Aerodrome",)),
+                               offer("Wizard's Vault", 0, 9))
+
+    def ways(self, **kw: Any) -> list[ways.Way]:
+        line = a_line()
+        line.item_id = 19976
+        return ways.ways_for(line, data=self.data, account=self.account,
+                             currencies=CURRENCIES, graph=self.graph, **kw)
+
+    def test_a_weekly_cap_becomes_weeks(self) -> None:
+        """317 to get, ten a week: thirty-two weeks, and the row says both."""
+        manfred = next(w for w in self.ways() if "Manfred" in w.words)
+        self.assertEqual("32 weeks", manfred.time)
+        self.assertIn("10 a week", manfred.after)
+        self.assertEqual(32 * 7, manfred.days)
+
+    def test_the_vaults_season_is_a_season_and_not_a_number_of_days(self) -> None:
+        vault = next(w for w in self.ways() if "Wizard's Vault" in w.words)
+        self.assertIn("60 a season", vault.after)
+        self.assertEqual("more than one season · this one ends 15 September", vault.time)
+        self.assertIsNone(vault.days, "nobody publishes how long the next season is")
+
+    def test_a_daily_cap_becomes_days(self) -> None:
+        graph = FakeGraph(offer("Whispers of Wind", 1, 1, daily=1))
+        data = Facts(**{"Mystic Coin": [sells("Whispers of Wind", "Magnetite Shard", 1)]})
+        line = a_line()
+        line.item_id = 19976
+        found = ways.ways_for(line, data=data, account=self.account,
+                              currencies=CURRENCIES, graph=graph)
+        theirs = next(w for w in found if "Whispers" in w.words)
+        self.assertEqual("317 days, one a day", theirs.time)
+        self.assertEqual(317, theirs.days)
+
+    def test_a_way_longer_than_the_project_says_so_and_is_never_chosen(self) -> None:
+        found = self.ways(project="Coalescence", days=8, plan_for=ways.FASTEST)
+        manfred = next(w for w in found if "Manfred" in w.words)
+        self.assertEqual("longer than Coalescence's 8", manfred.too_long)
+        self.assertFalse(manfred.in_use)
+
+    def test_planned_for_speed_the_quickest_way_that_fits_is_in_use(self) -> None:
+        found = self.ways(project="Coalescence", days=8, plan_for=ways.FASTEST)
+        in_use = [w for w in found if w.in_use]
+        self.assertEqual(1, len(in_use))
+        self.assertEqual(0, in_use[0].days, "the trading post is now")
+
+    def test_planned_for_speed_a_pick_of_his_still_wins(self) -> None:
+        found = self.ways(project="Coalescence", days=8, plan_for=ways.FASTEST,
+                          picked={"key": "vendor:Manfred Njallson"})
+        self.assertEqual(["vendor:Manfred Njallson"], [w.key for w in found if w.in_use])
 
 
 class ThePickTests(unittest.TestCase):

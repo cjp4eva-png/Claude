@@ -154,18 +154,16 @@ def _summary_boxes(plan: Plan) -> list[dict[str, Any]]:
     ]
 
 
-def _ways_of(line: Line, project: Project, plan: Plan, *, data: Any = None,
-             account: Any = None, currencies: Mapping[int, Any] | None = None) -> list[dict[str, Any]]:
+def _ways_of(line: Line) -> list[dict[str, Any]]:
     """The ways this line could be done, for its own fold.
 
-    Only where there is more than one: a line with a single road on record has
-    nothing to fold, and a fold that opens onto one row is a fold that wasted
-    his click.
+    Worked out where the plan is built, not here: the way in use is the way the
+    line is planned with, and a screen that worked it out a second time could
+    disagree with the line it sits under.  Only where there is more than one: a
+    line with a single road on record has nothing to fold, and a fold that opens
+    onto one row is a fold that wasted his click.
     """
-    found = ways.ways_for(line, data=data, account=account, currencies=currencies,
-                          project=project.name, days=plan.summary.days_left,
-                          picked=project.chosen.get(line.step))
-    return [w.to_dict() for w in found] if len(found) > 1 else []
+    return list(line.ways)
 
 
 def _line_row(line: Line, ways_open: Sequence[dict[str, Any]] = ()) -> dict[str, Any]:
@@ -250,9 +248,7 @@ def build(store: ProjectStore, plans: Mapping[str, Plan], reservations: Reservat
     view.summary = _summary_boxes(plan)
     view.columns = [{"key": c.key, "label": c.label, "width": c.width, "numeric": c.numeric}
                     for c in COLUMNS]
-    view.lines = [_line_row(l, _ways_of(l, project, plan, data=data, account=account,
-                                        currencies=currencies))
-                  for l in plan.lines]
+    view.lines = [_line_row(l, _ways_of(l)) for l in plan.lines]
     view.total = len(plan.lines)
     view.shown = SHOWN
     view.shared = _shared(overlaps, reservations, store, plans,

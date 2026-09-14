@@ -41,12 +41,17 @@ class VaultSeason:
         except (ValueError, AttributeError):
             return None
 
-    def ending_words(self) -> str:
-        """"this season ends 15 September", in the words a person uses."""
+    def ending_words(self, *, this_one: bool = False) -> str:
+        """"this season ends 15 September", in the words a person uses.
+
+        ``this_one`` is for a sentence that has already said the word season -
+        "more than one season, this one ends 15 September" - so the date is
+        formatted in one place however the sentence around it reads.
+        """
         when = self.ends_on()
         if when is None:
             return "this season's end is not on record"
-        return f"this season ends {when.day} {when:%B}"
+        return f"{'this one' if this_one else 'this season'} ends {when.day} {when:%B}"
 
     @classmethod
     def load(cls, reference_dir: str | Path) -> "VaultSeason":

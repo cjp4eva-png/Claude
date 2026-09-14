@@ -38,8 +38,13 @@ from typing import Any, Iterable, Mapping, Sequence
 from ..graph.model import Item, Step, format_gold
 from ..graph.valuation import CostResult, Graph
 from ..sources.wiki_acquisition import cap_from as _cap_from, shorten as _shorten
+from . import ways as _ways
 from .earned import Earned, EarnedTable
 from .model import Project
+
+#: What a line says when the project's switch, not the cheapest price, chose
+#: the way it is planned with.
+PLANNED_FOR_SPEED = "the quickest way that fits, because this project is planned for speed"
 
 #: The states, in the order the plan is read.
 #: What each word means, decided by the owner on 2026-09-12:
@@ -243,6 +248,11 @@ class Line:
     #: addon database, and not him.  The only line that offers "record how it is
     #: made", because on every other line a recipe is already on record.
     no_recipe: bool = False
+    #: The ways of getting the rest of this, for the line's own fold: what
+    #: Compass is doing and the vendors who sell it, with what each would cost
+    #: and how long it would take.  Empty where there is only one way, because a
+    #: fold that opens onto a single row wasted the click that opened it.
+    ways: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def short(self) -> int:
@@ -884,6 +894,10 @@ class PlanBuilder:
         self._regroup(plan)
         self._chips(plan)
         self._plain_words(plan)
+        # After the words are final, because a way quotes the line's own route,
+        # and before the boxes, because planning for speed can change what a
+        # line costs and the boxes must add up what the lines now say.
+        self._ways(project, plan, result)
         self._summarise(plan, result)
         # Last, so "making it" quotes the same gold and the same days the boxes
         # do rather than working them out a second way.
@@ -2559,6 +2573,67 @@ class PlanBuilder:
         return [line for line in plan.lines
                 if line.state != DONE and not any(name in here for name in line.needs)]
 
+    def _waiting(self, plan: Plan, result: CostResult | None) -> tuple[int, str]:
+        """How long this plan waits, and what sets it.
+
+        One arithmetic: the boxes say it to him, and the ways fold measures
+        every way against it, and those two must be the same number.
+        """
+        chains = [l for l in plan.lines if l.chain_days > 0 and l.state != DONE]
+        if chains:
+            worst = max(chains, key=lambda l: l.chain_days)
+            # Name the chain, not just its last link: "Orrian Pearl, behind the
+            # festival" tells him where the wait actually comes from.
+            return worst.chain_days, (f"{worst.step}, behind {worst.chain_from}"
+                                      if worst.chain_from else worst.step)
+        if result is not None and result.gated_days:
+            return result.gated_days, result.gated_by or ""
+        return 0, ""
+
+    def _ways(self, project: Project, plan: Plan, result: CostResult | None) -> None:
+        """The ways behind every line, and the way the project's switch picks.
+
+        Planned for cheapest - which is what every project starts as - the way
+        in use is the one Compass worked out, exactly as before.  Planned for
+        speed, the way in use is the quickest one that still fits inside what
+        the project has to wait anyway, and the line is planned that way.  A way
+        he picked himself beats both: he said how he wants to do it.
+        """
+        days = self._waiting(plan, result)[0] or None
+        currencies = self.graph.reference.currencies if self.graph is not None else {}
+        for line in plan.lines:
+            if line.state == DONE or line.heading or line.short <= 0:
+                continue
+            picked = self.chosen.get(line.step)
+            found = _ways.ways_for(line, data=self.data, account=self.graph.account,
+                                   currencies=currencies, project=project.name, days=days,
+                                   picked=picked, graph=self.graph,
+                                   plan_for=project.plan_for)
+            line.ways = [w.to_dict() for w in found] if len(found) > 1 else []
+            if picked or project.plan_for != _ways.FASTEST:
+                continue
+            quickest = next((w for w in found if w.in_use and w.key != "plan"), None)
+            if quickest is not None:
+                self._from_way(line, quickest)
+
+    def _from_way(self, line: Line, way: "_ways.Way") -> None:
+        """Plan this line the way the speed switch chose.
+
+        The same rewriting a pick of his does, and for the same reason: the
+        plan shows the way it is actually planning rather than quietly going
+        back to the cheapest one.
+        """
+        line.kind = BUY
+        if way.copper is not None:
+            line.get, line.get_copper = format_gold(way.copper), way.copper
+        elif way.currency:
+            line.get, line.get_copper = f"{way.wants:,} {way.currency}", None
+        if way.time:
+            line.time = way.time
+        line.how = _join(", ".join(p for p in (way.words, way.after) if p), PLANNED_FOR_SPEED)
+        if way.waypoint and way.waypoint not in line.waypoints:
+            line.waypoints.append(way.waypoint)
+
     def _summarise(self, plan: Plan, result: CostResult | None) -> None:
         summary = plan.summary
         summary.steps_total = len(plan.lines)
@@ -2582,16 +2657,7 @@ class PlanBuilder:
             goal.get_copper = summary.left_to_spend
             goal.get = format_gold(summary.left_to_spend) if summary.left_to_spend else "uses what you hold"
 
-        chains = [l for l in plan.lines if l.chain_days > 0 and l.state != DONE]
-        if chains:
-            worst = max(chains, key=lambda l: l.chain_days)
-            summary.days_left = worst.chain_days
-            # Name the chain, not just its last link: "Orrian Pearl, behind the
-            # festival" tells him where the wait actually comes from.
-            summary.days_set_by = (f"{worst.step}, behind {worst.chain_from}"
-                                   if worst.chain_from else worst.step)
-        elif result is not None and result.gated_days:
-            summary.days_left, summary.days_set_by = result.gated_days, result.gated_by or ""
+        summary.days_left, summary.days_set_by = self._waiting(plan, result)
         summary.play_seconds = sum(l.play_seconds for l in plan.lines if l.state != DONE)
         summary.play_unmeasured = sum(1 for l in plan.lines
                                       if l.state != DONE and l.time == NOT_MEASURED)
