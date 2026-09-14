@@ -292,6 +292,9 @@ dialog .err{color:var(--down);font-size:12px}
 .told{display:inline-flex;align-items:center;vertical-align:middle;line-height:1;margin:0 4px;padding:4px 9px;
       font-size:11px;border:1px solid var(--t3-line);border-radius:4px;color:var(--t3-label);background:var(--t3);
       white-space:nowrap}
+/* What the drop feed saw, beside what the recipe rests on: the same chip, in
+   the accent colour, because it is news rather than provenance. */
+.told.seen{color:var(--accent);border-color:var(--accent)}
 .recipeform{margin:8px 8px 4px;background:var(--surface-2);border:1px solid var(--line);border-radius:6px;
             padding:12px 14px;display:flex;flex-direction:column;gap:10px;font-size:13px;max-width:760px}
 .recipeform h3{margin:0}

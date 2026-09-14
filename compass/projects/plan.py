@@ -256,6 +256,11 @@ class Line:
     #: addon database, and not him.  The only line that offers "record how it is
     #: made", because on every other line a recipe is already on record.
     no_recipe: bool = False
+    #: What the drop feed has seen of this thing, and whether the account's own
+    #: reads have agreed yet: "seen in game 02:00 · confirmed by the API 02:10".
+    #: It never moves the have column - the API stays the truth about what he
+    #: holds, and this says only what was seen and when.
+    seen_in_game: str = ""
     #: The ways of getting the rest of this, for the line's own fold: what
     #: Compass is doing and the vendors who sell it, with what each would cost
     #: and how long it would take.  Empty where there is only one way, because a
@@ -274,6 +279,8 @@ class Line:
         # say the same things in the same order.
         if self.told_by:
             how = f"{how} [{self.told_by}]".strip()
+        if self.seen_in_game:
+            how = f"{how} [{self.seen_in_game}]".strip()
         if self.disagrees:
             how = f"{how} {self.disagrees} · {CHECK_IN_GAME}".strip()
         return {
@@ -741,9 +748,14 @@ class PlanBuilder:
                  masteries: Mapping[int, Mapping[str, Any]] | None = None,
                  events: Mapping[str, Mapping[str, Any]] | None = None,
                  event_facts: Mapping[str, Any] | None = None,
+                 seen: Mapping[int, Any] | None = None,
                  now: _dt.datetime | None = None,
                  max_lines: int = 400) -> None:
         self.graph = graph
+        #: What Black Box's feed has seen drop lately, by item id.  Empty when
+        #: nothing has read it, which reads as "nothing seen" rather than as a
+        #: fault: the feed is a courtesy on top of the account's own reads.
+        self.seen = dict(seen or {})
         #: How each event starts, read off its own wiki page.  Empty until that
         #: dataset is loaded, and an event it does not know says so on the line
         #: rather than being given an instruction nobody read anywhere.
@@ -928,6 +940,7 @@ class PlanBuilder:
         # After the words are final, because a way quotes the line's own route,
         # and before the boxes, because planning for speed can change what a
         # line costs and the boxes must add up what the lines now say.
+        self._seen_in_game(plan)
         self._ways(project, plan, result)
         self._summarise(plan, result)
         plan.events_named = sorted(self.named_events)
@@ -2705,6 +2718,23 @@ class PlanBuilder:
         if result is not None and result.gated_days:
             return result.gated_days, result.gated_by or ""
         return 0, ""
+
+    def _seen_in_game(self, plan: Plan) -> None:
+        """What the drop feed saw, on the lines that were waiting for it.
+
+        It never changes a number.  The account's own reads are what say how
+        many he has; this says that something arrived and when the reads caught
+        up with it, which is the difference between a plan that is a few minutes
+        stale and a plan that looks wrong.
+        """
+        if not self.seen:
+            return
+        for line in plan.lines:
+            if line.item_id is None or line.state == DONE:
+                continue
+            found = self.seen.get(int(line.item_id))
+            if found is not None:
+                line.seen_in_game = found.words()
 
     def _ways(self, project: Project, plan: Plan, result: CostResult | None) -> None:
         """The ways behind every line, and the way the project's switch picks.

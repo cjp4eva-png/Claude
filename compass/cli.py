@@ -1526,6 +1526,18 @@ def parse_money(text: str) -> int:
     return int(round(total))
 
 
+def _seen_today(settings: Settings) -> dict:
+    """What the drop feed saw today.  A courtesy on top of the account's reads:
+    an archive that cannot be reached is no drops seen, never a failure."""
+    from .blackbox import Archive
+    from .drops import seen_today
+
+    try:
+        return seen_today(Archive(settings.drops.archive_path), settings.storage.directory)
+    except Exception:                                # noqa: BLE001 - the plans do not depend on it
+        return {}
+
+
 def _project_world(args: argparse.Namespace):
     """Everything a plan is built from, loaded once.
 
@@ -1550,7 +1562,8 @@ def _project_world(args: argparse.Namespace):
                  if path.is_file() else {})
     return ProjectWorld(settings, graph, store, earned, data, achievements, index, text, masteries,
                         load_events(settings.reference.directory),
-                        load_event_facts(settings.reference.directory))
+                        load_event_facts(settings.reference.directory),
+                        _seen_today(settings))
 
 
 @dataclass
@@ -1570,12 +1583,14 @@ class ProjectWorld:
     events: dict
     #: How each event starts, read off its own wiki page.
     event_facts: dict
+    #: What Black Box's feed has seen drop today, by item id.
+    seen: dict
 
     def plans(self):
         found = plan_all(self.store, graph=self.graph, earned=self.earned, data=self.data,
                          achievements=self.achievements, index=self.index,
                          acquisition_text=self.acquisition_text, masteries=self.masteries,
-                         events=self.events, event_facts=self.event_facts)
+                         events=self.events, event_facts=self.event_facts, seen=self.seen)
         # Which events these plans named, so the wiki source knows which pages
         # are worth reading.  Written wherever the plans are built, so the list
         # is never out of step with them.

@@ -258,7 +258,7 @@ class AppState:
                                            index=self.project_index(earned),
                                            acquisition_text=self.acquisition_text(),
                                            masteries=self.masteries(), events=self.events(),
-                                           event_facts=self.event_facts())
+                                           event_facts=self.event_facts(), seen=self.seen_today())
         shared = project_overlaps(plans, reservations, owned=what_he_holds(self.graph))
         # A goal that turned out to be in the account is finished, and plan_all
         # has just said so; the file has to hear about it too - but only when
@@ -549,6 +549,35 @@ class AppState:
             found = load_events(self.settings.reference.directory)
             with self.lock:
                 self._events = found
+        return found
+
+    def reader(self):
+        """The window's own reader of Black Box's archive, started once."""
+        from .blackbox import Reader
+
+        with self.lock:
+            found = getattr(self, "_reader", None)
+            if found is None:
+                found = Reader(self.settings.drops.archive_path)
+                self._reader = found
+        return found
+
+    def seen_today(self) -> dict[int, Any]:
+        """What the feed has seen drop today, kept for as long as the reader's
+        own clock says, so a tab switch does not go back to the NAS."""
+        from .drops import seen_today
+
+        with self.lock:
+            found, at = getattr(self, "_seen", (None, None))
+        if found is not None and not self.reader().due():
+            return found
+        try:
+            found = seen_today(self.reader().archive, self.settings.storage.directory)
+        except Exception:                            # noqa: BLE001 - a courtesy, never a failure
+            found = {}
+        with self.lock:
+            self._seen = (found, None)
+        self.reader().look()
         return found
 
     def spots(self) -> dict[str, Any]:

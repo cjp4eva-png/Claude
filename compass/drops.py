@@ -58,6 +58,16 @@ MOVED = "not a drop · moved"
 #: The item type the archive gives a thing that is opened rather than sold.
 CONTAINER = "Container"
 
+#: What the kinds of thing a drop can have come out of are called, in the words
+#: the owner's board uses.  A container is opened; gear is salvaged; anything
+#: else only says what it came out of, because the feed does not say how.
+OPENED_FROM = ("Container", "Consumable")
+SALVAGED_FROM = ("Weapon", "Armor", "Trinket", "Back", "Bag")
+
+#: What a plan line says when the drop feed has seen the thing arrive.
+SEEN_IN_GAME = "seen in game {when}"
+CONFIRMED_BY_THE_API = "confirmed by the API {when}"
+
 
 @dataclass(frozen=True)
 class Verdict:
@@ -277,7 +287,7 @@ def classify(event: Event, *, siblings: Sequence[Event] = (), holdings: Holdings
     if event.quantity < 0:
         return _left(event, siblings, item_types or {})
 
-    return _arrived(event, siblings, holdings, now)
+    return _arrived(event, siblings, holdings, now, item_types)
 
 
 def _currency(event: Event, siblings: Sequence[Event]) -> Verdict:
@@ -327,10 +337,27 @@ def _left(event: Event, siblings: Sequence[Event], item_types: Mapping[int, str]
     return Verdict(KIND_USED, says="left your bags; the feed does not say where it went")
 
 
+def _how_it_arrived(event: Event, item_types: Mapping[int, str] | None = None) -> str:
+    """"opened: Torn Page", "salvaged: a greatsword", "dropped".
+
+    The feed says what it came out of, never how it was got out.  The archive's
+    own word for that thing is what decides which verb is true; where it does
+    not say, neither does this.
+    """
+    if not event.source_name:
+        return "dropped"
+    kind = str((item_types or {}).get(int(event.source_entity_id or 0), ""))
+    if kind in OPENED_FROM:
+        return f"opened: {event.source_name}"
+    if kind in SALVAGED_FROM:
+        return f"salvaged: {event.source_name}"
+    return f"out of {event.source_name}"
+
+
 def _arrived(event: Event, siblings: Sequence[Event], holdings: Holdings | None,
-             now: _dt.datetime | None) -> Verdict:
+             now: _dt.datetime | None, item_types: Mapping[int, str] | None = None) -> Verdict:
     """A thing that arrived: a drop, once the account's own reads agree."""
-    says = f"out of {event.source_name}" if event.source_name else "dropped"
+    says = _how_it_arrived(event, item_types)
     at = event.at()
     if holdings is None or at is None or holdings.reads == 0:
         # Nothing to check it against.  Not a yes and not a no: the reads are
@@ -382,5 +409,89 @@ def classify_all(events: Sequence[Event], *, holdings: Holdings | None = None,
             for event in events]
 
 
-__all__ = ["Verdict", "Holdings", "classify", "classify_all", "item_types_for",
-           "NOT_YET", "NOT_IN_THE_READS", "MOVED", "READS_BEFORE_GIVING_UP", "CONTAINER"]
+@dataclass(frozen=True)
+class Seen:
+    """What the drop feed has to say about one thing a plan needs."""
+
+    item_id: int
+    at: str                      # when the feed saw it, in his own clock
+    quantity: int = 0
+    confirmed: bool = False
+    confirmed_at: str = ""
+    waiting: str = ""
+
+    def words(self) -> str:
+        """"seen in game 02:00 · confirmed by the API 02:10"."""
+        said = SEEN_IN_GAME.format(when=self.at)
+        if self.confirmed:
+            when = self.confirmed_at or "since"
+            return f"{said} · {CONFIRMED_BY_THE_API.format(when=when)}"
+        if self.waiting:
+            return f"{said}, {self.waiting.split(', ', 1)[-1]}" if self.waiting.startswith(
+                "seen in game") else f"{said}, {self.waiting}"
+        return said
+
+
+def seen_lately(verdicts: Sequence[tuple[Event, Verdict]],
+                holdings: Holdings | None = None) -> dict[int, Seen]:
+    """The newest thing the feed saw of each item, and whether the reads agree.
+
+    Only drops: a thing sold, spent or moved is not something a plan line wants
+    to hear about.  The API stays the truth - this says what was seen and when
+    it was confirmed, and never touches what the account is known to hold.
+    """
+    found: dict[int, Seen] = {}
+    for event, verdict in verdicts:
+        if not verdict.is_drop or event.entity_id is None:
+            continue
+        item_id = int(event.entity_id)
+        if item_id in found:
+            continue                      # the feed is newest first
+        at = event.at()
+        confirmed_at = ""
+        if verdict.confirmed and holdings is not None and at is not None:
+            after = [when for when in holdings.times if when > at]
+            if after:
+                confirmed_at = f"{after[0].astimezone():%H:%M}"
+        found[item_id] = Seen(item_id=item_id, at=event.local_time(),
+                              quantity=int(event.quantity), confirmed=verdict.confirmed,
+                              confirmed_at=confirmed_at, waiting=verdict.waiting)
+    return found
+
+
+def read_day(archive: Any, archive_dir: str | Path, day: str = "",
+             now: _dt.datetime | None = None) -> tuple[list[tuple[Event, Verdict]], Holdings]:
+    """One local day of the feed, classified, with the reads it was judged by.
+
+    Everything the Drops tab, the alerts and a plan line need comes out of this
+    one pass: the archive is read once, the account's reads once, and the
+    classification once.
+    """
+    from .blackbox import today as _today
+
+    day = day or _today(now)
+    try:
+        feed = archive.feed(day=day, limit=5000)
+    except Exception:                                # noqa: BLE001 - an unreadable archive is no feed
+        return [], Holdings()
+    wanted = {e.entity_id for e in feed if e.entity_id is not None}
+    holdings = Holdings.over(archive_dir, [day], wanted)
+    try:
+        types = item_types_for(archive, wanted)
+    except Exception:                                # noqa: BLE001
+        types = {}
+    return classify_all(feed, holdings=holdings, item_types=types, now=now), holdings
+
+
+def seen_today(archive: Any, archive_dir: str | Path,
+               now: _dt.datetime | None = None) -> dict[int, Seen]:
+    """What the feed has seen drop today, by item id.  Empty when it cannot read."""
+    verdicts, holdings = read_day(archive, archive_dir, now=now)
+    return seen_lately(verdicts, holdings)
+
+
+__all__ = ["Verdict", "Holdings", "Seen", "seen_lately", "seen_today", "read_day",
+           "classify", "classify_all",
+           "item_types_for",
+           "NOT_YET", "NOT_IN_THE_READS", "MOVED", "READS_BEFORE_GIVING_UP", "CONTAINER",
+           "SEEN_IN_GAME", "CONFIRMED_BY_THE_API", "OPENED_FROM", "SALVAGED_FROM"]

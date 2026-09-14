@@ -175,6 +175,7 @@ def plan_all(store: ProjectStore, *, graph: Any, earned: EarnedTable | None = No
              masteries: Mapping[int, Mapping[str, Any]] | None = None,
              events: Mapping[str, Mapping[str, Any]] | None = None,
              event_facts: Mapping[str, Any] | None = None,
+             seen: Mapping[int, Any] | None = None,
              now: Any = None,
              max_lines: int = 400) -> tuple[dict[str, Plan], Reservations]:
     """Every active project's plan, built in the order they are served.
@@ -193,7 +194,7 @@ def plan_all(store: ProjectStore, *, graph: Any, earned: EarnedTable | None = No
                            pace=pace, chosen=project.chosen, data=data,
                            achievements=achievements, index=index, masteries=masteries,
                            acquisition_text=acquisition_text, events=events,
-                           event_facts=event_facts, now=now,
+                           event_facts=event_facts, seen=seen, now=now,
                            max_lines=max_lines).build(project)
 
     # Every project is planned, finished ones included: the screen opens a

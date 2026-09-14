@@ -412,6 +412,9 @@
         // something different.  His recipe is the one planned with either way;
         // the sentence only asks him to decide, and compare opens both in place.
         if (line.told_by) cell.appendChild(el("span", "told", line.told_by));
+        // What the drop feed saw, and whether the account's reads have caught
+        // up.  It never moves the have column: the API stays the truth.
+        if (line.seen_in_game) cell.appendChild(el("span", "told seen", line.seen_in_game));
         if (line.disagrees) {
           cell.appendChild(el("span", null, line.disagrees));
           cell.appendChild(el("span", "unconf", " · check in game"));

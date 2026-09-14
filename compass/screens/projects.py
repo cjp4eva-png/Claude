@@ -184,6 +184,7 @@ def _line_row(line: Line, ways_open: Sequence[dict[str, Any]] = ()) -> dict[str,
         "marked": line.marked, "can_tick": line.can_tick, "said_done_at": line.said_done_at,
         "unconfirmed": line.unconfirmed,
         "told_by": line.told_by, "disagrees": line.disagrees, "no_recipe": line.no_recipe,
+        "seen_in_game": line.seen_in_game,
     }
 
 
