@@ -404,7 +404,10 @@ class AppState:
     def _run_plan_pricing(self, graph: Graph, plans: list[Any]) -> None:
         started = time.monotonic()
         try:
-            worked, did = price_what_the_plans_spend(self.settings, graph, plans)
+            # Under the same lock as every other walk: pricing a currency walks
+            # a value route, which goes through the same one SQLite connection.
+            with self._engine_lock:
+                worked, did = price_what_the_plans_spend(self.settings, graph, plans)
             if did:
                 names = ", ".join(sorted(graph.reference.currencies.get(c, str(c)) for c in worked))
                 self.log.info("plan currency rates worked out currencies=%d (%s) seconds=%.1f",
@@ -992,7 +995,12 @@ class AppState:
     def _run_spot_pricing(self, graph: Graph, mark: str) -> None:
         started = time.monotonic()
         try:
-            worked = command_screen.worth_of_every_spot(self.spots(), graph)
+            # One cost walk at a time, like every other walk.  The cost model
+            # holds one SQLite connection, and two threads inside it at once
+            # raise "bad parameter or other API misuse" - which is what stopped
+            # a background plan build on this machine while these were priced.
+            with self._engine_lock:
+                worked = command_screen.worth_of_every_spot(self.spots(), graph)
             with self.lock:
                 self._spot_worths = (worked, mark)
             self.log.info("parking spots priced spots=%d seconds=%.1f",
