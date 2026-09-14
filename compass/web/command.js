@@ -494,6 +494,9 @@
 
   function open() {
     $("loading").hidden = true;
+    if (window.compassDrops) window.compassDrops.show(false);
+    var dropsTab = $("nav-drops");
+    if (dropsTab) dropsTab.classList.remove("on");
     show(true);
     var back = null;
     try { back = JSON.parse(sessionStorage.getItem(HAND_OFF) || "null"); } catch (e) { /* ignore */ }

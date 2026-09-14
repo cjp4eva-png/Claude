@@ -645,6 +645,9 @@
     $("nav-projects").classList.add("on");
     $("nav-item").classList.remove("on");
     if (window.compassCommand) window.compassCommand.show(false);
+    if (window.compassDrops) window.compassDrops.show(false);
+    var dropsTab = $("nav-drops");
+    if (dropsTab) dropsTab.classList.remove("on");
     $("proj-working").hidden = !on;
     ["proj-head", "proj-boxes", "plan-rows"].forEach(function (id) {
       $(id).style.opacity = on ? "0.35" : "";

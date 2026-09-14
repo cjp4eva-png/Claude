@@ -502,6 +502,8 @@ window.compassMarks = (function () {
   // The Item tab in the app bar: the search, and whatever item is open.
   $("nav-item").addEventListener("click", function () {
     if (window.compassCommand) window.compassCommand.show(false);
+    if (window.compassDrops) window.compassDrops.show(false);
+    $("nav-drops").classList.remove("on");
     var projects = $("projects");
     if (projects) projects.hidden = true;
     $("nav-projects").classList.remove("on");

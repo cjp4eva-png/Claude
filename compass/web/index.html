@@ -15,6 +15,7 @@
     <button type="button" id="nav-item">Item</button>
     <button type="button" disabled>Market</button>
     <button type="button" id="nav-projects">Projects</button>
+    <button type="button" id="nav-drops">Drops</button>
     <button type="button" disabled>Settings</button>
   </div>
   <div class="search">
@@ -276,6 +277,20 @@
     </div>
   </section>
 
+  <!-- Drops: everything Black Box recorded, newest first.  Its own screen
+       because it answers its own question and because the answer is thousands
+       of rows a week. -->
+  <section id="drops" hidden>
+    <div class="panel">
+      <div class="panel-head"><h2 id="drops-title">Drops</h2>
+        <div class="subline" id="drops-sub"></div></div>
+      <div class="filters" id="drops-filters"></div>
+      <div class="drow head" id="drops-head"></div>
+      <div id="drops-rows"></div>
+      <div id="drops-earlier"></div>
+    </div>
+  </section>
+
   <div id="welcome" hidden class="placeholder">Search any item above to open its screen.</div>
 </main>
 
@@ -296,6 +311,7 @@
 </dialog>
 
 <script src="/static/app.js"></script>
+<script src="/static/drops.js"></script>
 <script src="/static/projects.js"></script>
 <script src="/static/command.js"></script>
 </body>

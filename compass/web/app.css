@@ -407,6 +407,34 @@ dialog .err{color:var(--down);font-size:12px}
 .srow .s-feeds{flex:0 0 200px;color:var(--muted)}
 .srow .s-park{flex:0 0 130px;text-align:right}
 
+/* The Drops tab: the feed, newest first.  Same row grammar as every other list
+   on the app, with the item's icon bordered in its rarity colour and a
+   currency drawn plain, as the owner's board draws them. */
+.filters{display:flex;align-items:center;gap:8px;padding:6px 8px 10px;flex-wrap:wrap}
+.drow{display:flex;align-items:center;gap:12px;padding:5px 8px;border-top:1px solid var(--line);
+      font-size:13px;line-height:1.7}
+.drow.head{color:var(--muted);font-size:12px;border-top:0}
+.drow.moved{opacity:.55}
+.drow .d-time{flex:0 0 52px;color:var(--muted);font-variant-numeric:tabular-nums}
+.drow .d-icon{flex:0 0 26px;height:26px;border-radius:4px;background:var(--surface-2) center/cover no-repeat;
+              border:2px solid transparent}
+.drow .d-what{flex:1 1 280px;min-width:0}
+.drow .d-qty{flex:0 0 74px;text-align:right;font-variant-numeric:tabular-nums}
+.drow .d-worth{flex:0 0 110px;text-align:right;font-variant-numeric:tabular-nums}
+.drow .d-from{flex:1 1 240px;min-width:0}
+.drow .d-who{flex:0 0 230px}
+.drow .day,#drops-earlier .day{color:var(--muted);padding:6px 8px}
+/* Rarity, from the one token list.  The border on the icon and the ink on the
+   name are the same colour, as the game draws them. */
+.r-basic{border-color:var(--rarity-basic)} .r-basic-text{color:var(--rarity-basic)}
+.r-fine{border-color:var(--rarity-fine)} .r-fine-text{color:var(--rarity-fine)}
+.r-masterwork{border-color:var(--rarity-masterwork)} .r-masterwork-text{color:var(--rarity-masterwork)}
+.r-rare{border-color:var(--rarity-rare)} .r-rare-text{color:var(--rarity-rare)}
+.r-exotic{border-color:var(--rarity-exotic)} .r-exotic-text{color:var(--rarity-exotic)}
+.r-ascended{border-color:var(--rarity-ascended)} .r-ascended-text{color:var(--rarity-ascended)}
+.r-legendary{border-color:var(--rarity-legendary)} .r-legendary-text{color:var(--rarity-legendary)}
+.r-junk{border-color:var(--rarity-junk)} .r-junk-text{color:var(--rarity-junk)}
+
 /* The step he came for, lit for a moment when a plan opens from the Command
    Center.  It fades on its own; nothing has to be dismissed. */
 .planrow.landed{background:var(--accent-soft);

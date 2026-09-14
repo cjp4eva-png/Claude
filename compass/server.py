@@ -580,6 +580,63 @@ class AppState:
         self.reader().look()
         return found
 
+    def drops_screen(self, *, day: str = "", which: str = "") -> dict[str, Any]:
+        """The Drops tab for one day and one filter.
+
+        The archive is read once per day asked for and kept for the reader's own
+        interval, so switching filters costs nothing and does not go back to the
+        NAS for the same rows.
+        """
+        from .blackbox import today as _today
+        from .drops import read_day
+        from .screens import drops as screen
+
+        day = day or _today()
+        which = which or screen.ALL
+        reader = self.reader()
+        with self.lock:
+            cached = getattr(self, "_drops_day", None)
+        if cached is None or cached[0] != day or reader.due():
+            verdicts, _ = read_day(reader.archive, self.settings.storage.directory, day=day)
+            try:
+                days = reader.archive.days(limit=8)
+                recorded = reader.archive.count(day)
+            except Exception:                        # noqa: BLE001 - a fold that cannot be listed
+                days, recorded = [], len(verdicts)
+            counted = self._drops_by_day(days)
+            with self.lock:
+                self._drops_day = (day, verdicts, days, recorded, counted)
+            reader.look(day=day)
+        else:
+            _, verdicts, days, recorded, counted = cached
+        return screen.build(verdicts, day=day, which=which, days=days,
+                            rows_that_day=recorded, present=reader.archive.present,
+                            drops_by_day=counted)
+
+    def _drops_by_day(self, days: Any) -> dict[str, int]:
+        """How many of each day's rows were drops, worked out once per session.
+
+        Five seconds for a week of days, and then the folded lines say something
+        true rather than a row count wearing the word "drops".
+        """
+        from .blackbox import KIND_DROP
+        from .drops import read_day
+
+        with self.lock:
+            known = dict(getattr(self, "_drops_counted", {}))
+        for day, _ in days or ():
+            if day in known:
+                continue
+            try:
+                verdicts, _ = read_day(self.reader().archive,
+                                       self.settings.storage.directory, day=day)
+            except Exception:                        # noqa: BLE001 - a day that will not read
+                continue
+            known[day] = sum(1 for _, verdict in verdicts if verdict.kind == KIND_DROP)
+        with self.lock:
+            self._drops_counted = known
+        return known
+
     def spots(self) -> dict[str, Any]:
         """The parking spots, read once and kept with the resident data."""
         with self.lock:
@@ -1697,6 +1754,9 @@ class CompassHandler(BaseHTTPRequestHandler):
                 if state.loaded:
                     payload["freshness"] = freshness(state.graph, now)     # type: ignore[arg-type]
                 self._json(payload)
+            elif path == "/api/drops":
+                self._json(state.drops_screen(day=(query.get("day") or [""])[0],
+                                              which=(query.get("filter") or [""])[0]))
             elif path == "/api/command":
                 self._json(state.command_center())
             elif path == "/api/command/search":
