@@ -457,6 +457,31 @@
     $("shared-sub").textContent = s.subtitle || "";
     var body = $("shared-body");
     body.innerHTML = "";
+    var placesMount = $("shared-places");
+    if (placesMount) {
+      placesMount.innerHTML = "";
+      var rows = s.places || [];
+      if (rows.length) {
+        var head = el("div", "placerow head");
+        (s.places_columns || []).forEach(function (label, i) {
+          head.appendChild(el("span", "p" + i, label));
+        });
+        placesMount.appendChild(head);
+        rows.forEach(function (p) {
+          var r = el("div", "placerow");
+          var what = el("span", "p0");
+          what.appendChild(el("span", null, p.what));
+          if (p.waypoint) {
+            what.appendChild(clicky("wp", p.waypoint, function (e) { copyCode(p.waypoint, e.target); },
+                                    "copy this waypoint, then paste it into chat"));
+          }
+          r.appendChild(what);
+          r.appendChild(el("span", "p1", p.for_what));
+          r.appendChild(el("span", "p2", p.said));
+          placesMount.appendChild(r);
+        });
+      }
+    }
     var lines = s.sentences || [];
     if (!lines.length) {
       body.appendChild(el("div", "muted", s.none || ""));

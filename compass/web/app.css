@@ -409,3 +409,11 @@ dialog .err{color:var(--down);font-size:12px}
 .wayrow .w2{flex:0 0 150px;text-align:right;font-variant-numeric:tabular-nums}
 .wayrow .w3{flex:0 0 190px;color:var(--muted)}
 .wayrow .w4{flex:0 0 200px;text-align:right}
+
+/* The same places, under the same materials: one trip covers both plans. */
+.placerow{display:flex;align-items:baseline;gap:14px;padding:4px 0;font-size:13px;
+          border-top:1px solid var(--line)}
+.placerow.head{color:var(--muted);font-size:12px;border-top:0}
+.placerow .p0{flex:0 0 290px}
+.placerow .p1{flex:1 1 auto}
+.placerow .p2{flex:0 0 240px;color:var(--muted)}

@@ -15,7 +15,8 @@ from dataclasses import dataclass, field
 from typing import Any, Mapping, Sequence
 
 from ..graph.model import format_gold
-from ..projects import ways
+from . import command
+from ..projects import places, ways
 from ..projects.model import PLAN_FOR, PRIORITIES, Project, ProjectStore
 from ..projects.plan import COLUMNS, DONE, SHOWN, Line, Plan
 from ..projects.sharing import RULE, Overlap, Reservations
@@ -88,6 +89,13 @@ class ProjectsView:
             "empty": self.empty, "priorities": list(PRIORITIES),
             "plan_for_choices": list(PLAN_FOR),
         }
+
+
+def _has_passkey(account: Any) -> bool:
+    """The forge row's waypoint follows the same passkey the Do next line does."""
+    if account is None:
+        return False
+    return any(account.owned_anywhere(key) > 0 for key in command.MISTLOCK_PASSKEYS)
 
 
 def _steps(count: int) -> str:
@@ -180,13 +188,20 @@ def _line_row(line: Line, ways_open: Sequence[dict[str, Any]] = ()) -> dict[str,
     }
 
 
-def _shared(overlaps: Sequence[Overlap], reservations: Reservations) -> dict[str, Any]:
+def _shared(overlaps: Sequence[Overlap], reservations: Reservations,
+            store: ProjectStore | None = None, plans: Mapping[str, Plan] | None = None,
+            forge_waypoint: str = "") -> dict[str, Any]:
+    found = (places.shared_places(store, plans, forge_waypoint=forge_waypoint)
+             if store is not None and plans is not None else [])
     return {
-        "title": "Shared work",
-        "subtitle": "where projects overlap, worked out from their plans, not a separate list",
+        "title": places.TITLE,
+        "subtitle": places.SUBTITLE,
         "sentences": [o.sentence() for o in overlaps[:3]],
         "rule": RULE,
         "none": "no two projects want the same thing at the moment",
+        "places": [p.to_dict() for p in found],
+        "places_columns": [places.PLACES_TITLE, places.WHAT_FOR, places.PROJECTS],
+        "places_none": places.NONE,
     }
 
 
@@ -240,7 +255,9 @@ def build(store: ProjectStore, plans: Mapping[str, Plan], reservations: Reservat
                   for l in plan.lines]
     view.total = len(plan.lines)
     view.shown = SHOWN
-    view.shared = _shared(overlaps, reservations)
+    view.shared = _shared(overlaps, reservations, store, plans,
+                          forge_waypoint=command.MISTLOCK_WAYPOINT if _has_passkey(account)
+                          else command.TRADERS_FORUM_WAYPOINT)
     view.notes = list(plan.notes)
     view.unconfirmed = list(plan.unconfirmed)
     return view
