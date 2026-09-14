@@ -93,9 +93,18 @@ class Holdings:
     """
 
     def __init__(self, times: Sequence[_dt.datetime] = (),
-                 totals: Mapping[int, Sequence[int]] | None = None) -> None:
+                 totals: Mapping[int, Sequence[int]] | None = None,
+                 gear_times: Sequence[_dt.datetime] = (),
+                 gear_totals: Mapping[int, Sequence[int]] | None = None) -> None:
         self.times: list[_dt.datetime] = list(times)
         self.totals: dict[int, list[int]] = {int(k): list(v) for k, v in (totals or {}).items()}
+        #: Gear is read into the account snapshots, not the holdings ones, so it
+        #: keeps its own readings and is added in at the moment asked about.
+        #: Without it an infusion socketed in a ring is nowhere, and a drop of
+        #: one he already wears would look like a drop of one he does not own.
+        self.gear_times: list[_dt.datetime] = list(gear_times)
+        self.gear_totals: dict[int, list[int]] = {int(k): list(v)
+                                                  for k, v in (gear_totals or {}).items()}
 
     @property
     def reads(self) -> int:
@@ -127,34 +136,38 @@ class Holdings:
         for folder in keep:
             files += sorted(folder.glob("*.jsonl*"))
         only = {int(i) for i in wanted} if wanted is not None else None
-        times: list[_dt.datetime] = []
-        totals: dict[int, list[int]] = {}
-        for path in files:
-            try:
-                header, rows, _ = iter_snapshot(path)
-            except (OSError, ValueError):
-                continue
-            when = parse_time(header.get("started_at"))
-            if when is None:
-                continue
-            here: dict[int, int] = {}
-            for row in rows:
-                try:
-                    item_id, count = int(row["item_id"]), int(row.get("count") or 0)
-                except (KeyError, TypeError, ValueError):
-                    continue
-                if only is not None and item_id not in only:
-                    continue
-                here[item_id] = here.get(item_id, 0) + count
-            index = len(times)
-            times.append(when)
-            for item_id, count in here.items():
-                held = totals.setdefault(item_id, [])
-                held.extend([0] * (index - len(held)))
-                held.append(count)
-        for held in totals.values():
-            held.extend([0] * (len(times) - len(held)))
-        return cls(times, totals)
+        times, totals = _read(files, only, gear=False)
+        gear_files = cls._files_under(Path(archive_dir) / "market" / "account", asked)
+        gear_times, gear_totals = _read(gear_files, only, gear=True)
+        return cls(times, totals, gear_times, gear_totals)
+
+    @staticmethod
+    def _files_under(root: Path, asked: Sequence[str]) -> list[Path]:
+        """The snapshots of those days, and the last one of the day before."""
+        if not root.is_dir():
+            return []
+        folders = sorted(p for p in root.iterdir() if p.is_dir())
+        files: list[Path] = []
+        earlier = [f for f in folders if asked and f.name < asked[0]]
+        if earlier:
+            files += sorted(earlier[-1].glob("*.jsonl*"))[-1:]
+        for folder in folders:
+            if folder.name in asked:
+                files += sorted(folder.glob("*.jsonl*"))
+        return files
+
+    def _gear_at(self, item_id: int, at: _dt.datetime) -> int:
+        """What the last gear reading before this moment said, or nought."""
+        index = 0
+        for when in self.gear_times:
+            if when <= at:
+                index += 1
+            else:
+                break
+        if index == 0:
+            return 0
+        held = self.gear_totals.get(int(item_id))
+        return held[index - 1] if held else 0
 
     def _at(self, at: _dt.datetime) -> int:
         """How many reads happened before this moment."""
@@ -171,17 +184,71 @@ class Holdings:
         index = self._at(at)
         if index == 0:
             return None
-        return self.totals.get(int(item_id), [0] * len(self.times))[index - 1]
+        held = self.totals.get(int(item_id), [0] * len(self.times))[index - 1]
+        return held + self._gear_at(item_id, at)
 
     def after(self, item_id: int, at: _dt.datetime) -> int | None:
         """The highest the first reads after this moment saw, or None when none has come."""
         index = self._at(at)
         held = self.totals.get(int(item_id), [0] * len(self.times))
         rest = held[index:]
-        return max(rest) if rest else None
+        if not rest:
+            return None
+        # Gear at the moment asked about, not at the moment read: a ring taken
+        # off between two reads is not what this question is about.
+        return max(rest) + self._gear_at(item_id, at)
 
     def reads_after(self, at: _dt.datetime) -> int:
         return len(self.times) - self._at(at)
+
+
+def _read(files: Sequence[Path], only: set[int] | None,
+          *, gear: bool) -> tuple[list[_dt.datetime], dict[int, list[int]]]:
+    """Every snapshot in turn, as one timeline of totals by item.
+
+    ``gear`` reads the account snapshots' worn and socketed rows instead of the
+    holdings' own; a piece the Legendary Armory backs is left out, because it is
+    one item account-wide and the armory read has already counted it.
+    """
+    times: list[_dt.datetime] = []
+    totals: dict[int, list[int]] = {}
+    for path in files:
+        try:
+            header, rows, _ = iter_snapshot(path)
+        except (OSError, ValueError):
+            continue
+        when = parse_time(header.get("started_at"))
+        if when is None:
+            continue
+        here: dict[int, int] = {}
+        seen_any = False
+        for row in rows:
+            if gear:
+                if row.get("kind") not in ("equipped", "socketed"):
+                    continue
+                if str(row.get("location") or "") in ("LegendaryArmory",
+                                                      "EquippedFromLegendaryArmory"):
+                    seen_any = True
+                    continue
+                seen_any = True
+            try:
+                item_id, count = int(row["item_id"]), int(row.get("count") or 0)
+            except (KeyError, TypeError, ValueError):
+                continue
+            if only is not None and item_id not in only:
+                continue
+            here[item_id] = here.get(item_id, 0) + count
+        if gear and not seen_any:
+            continue                    # a snapshot that never asked about gear
+        index = len(times)
+        times.append(when)
+        for item_id, count in here.items():
+            held = totals.setdefault(item_id, [])
+            held.extend([0] * (index - len(held)))
+            held.append(count)
+    for held in totals.values():
+        held.extend([0] * (len(times) - len(held)))
+    return times, totals
 
 
 # ------------------------------------------------------------- the classifier --

@@ -64,7 +64,7 @@ SLOW_AREAS: tuple[str, ...] = ("recipes", "dailycrafting", "masteries", "achieve
 #: Which rows each area writes, so a snapshot that did not ask about an area can
 #: be filled in from the last one that did.
 AREA_ROWS: dict[str, tuple[str, ...]] = {
-    "characters": ("character", "equipped"),
+    "characters": ("character", "equipped", "socketed"),
     "recipes": ("recipes",),
     "wallet": ("wallet",),
     "dailycrafting": ("dailycrafting_done",),
@@ -120,12 +120,36 @@ def _character_rows(client: GW2Client, rows: list[dict[str, Any]], problems: lis
             # What this character is wearing.  Not a holding - it is not for
             # sale - but very much something he owns, and a plan that offers to
             # buy him a precursor he is carrying is wrong.
+            #
+            # Every slot, and what is socketed in each piece.  An infusion in a
+            # ring is not in his bags and is not in the armory: without this it
+            # is nowhere, and a drop of one he already owns would look like a
+            # drop of one he does not.  The jade bot's own slots (PowerCore and
+            # SensoryArray) are slots like any other and arrive with the rest.
+            who = str(record.get("name") or record.id)
             for slot in record.get("equipment") or ():
-                if isinstance(slot, Mapping) and slot.get("id") is not None:
-                    rows.append({"kind": "equipped", "item_id": int(slot["id"]),
-                                 "count": int(slot.get("count") or 1),
-                                 "character": str(record.get("name") or record.id),
-                                 "slot": str(slot.get("slot") or "")})
+                # No id is an empty slot; an id of nought is not an item either,
+                # and counting it would put a thing that does not exist in his
+                # gear for ever.
+                if not isinstance(slot, Mapping) or not slot.get("id"):
+                    continue
+                where = str(slot.get("location") or "")
+                name_of_slot = str(slot.get("slot") or "")
+                upgrades = [int(i) for i in (slot.get("upgrades") or ()) if str(i).isdigit()]
+                infusions = [int(i) for i in (slot.get("infusions") or ()) if str(i).isdigit()]
+                rows.append({"kind": "equipped", "item_id": int(slot["id"]),
+                             "count": int(slot.get("count") or 1),
+                             "character": who, "slot": name_of_slot,
+                             "location": where,
+                             "upgrades": upgrades, "infusions": infusions})
+                # The socketed ids get rows of their own, so the account can
+                # total them without anybody unpacking a list at read time.
+                for kind_of, ids in (("upgrade", upgrades), ("infusion", infusions)):
+                    for socketed in ids:
+                        rows.append({"kind": "socketed", "item_id": socketed, "count": 1,
+                                     "character": who, "slot": name_of_slot,
+                                     "location": where, "what": kind_of,
+                                     "in_item": int(slot["id"])})
         for name in result.missing_ids:
             problems.append(f"character {name}: did not come back")
             rows.append(area_row(f"character:{name}", False, "did not come back"))
@@ -405,6 +429,13 @@ class AccountState:
     armory: dict[int, int] = field(default_factory=dict)
     #: What characters are wearing: item id -> [(character, slot), ...].
     equipped: dict[int, list[tuple[str, str]]] = field(default_factory=dict)
+    #: What is worn and what is socketed in it, by item id.  Kept apart from
+    #: holdings: gear is not for sale, so safe-to-sell must never count it, and
+    #: it is still part of "does he have any of this at all".
+    gear: dict[int, int] = field(default_factory=dict)
+    #: False until a read has actually carried gear, so an unread account says
+    #: "not read yet" rather than "none".
+    gear_read: bool = False
     characters: list[Character] = field(default_factory=list)
     known_recipes: set[int] = field(default_factory=set)
     wallet: dict[int, int] = field(default_factory=dict)
@@ -510,6 +541,16 @@ class AccountState:
 
     def in_armory(self, item_id: int) -> int:
         return int(self.armory.get(int(item_id), 0))
+
+    def in_gear(self, item_id: int) -> int | None:
+        """How many of this are worn or socketed, or None when gear is unread.
+
+        None is not nought.  An account nobody has read for gear does not hold
+        none of a thing: nobody has looked.
+        """
+        if not self.gear_read:
+            return None
+        return int(self.gear.get(int(item_id), 0))
 
     def equipped_by(self, item_id: int) -> list[tuple[str, str]]:
         return list(self.equipped.get(int(item_id)) or ())
@@ -737,10 +778,23 @@ class AccountState:
             elif kind == "armory":
                 item_id = int(row["item_id"])
                 self.armory[item_id] = self.armory.get(item_id, 0) + int(row.get("count") or 1)
-            elif kind == "equipped":
+            elif kind in ("equipped", "socketed"):
                 item_id = int(row["item_id"])
                 self.equipped.setdefault(item_id, []).append(
                     (str(row.get("character") or ""), str(row.get("slot") or "")))
+                # Gear is kept apart from holdings on purpose - it is not for
+                # sale, and safe-to-sell must not count it - but it is the rest
+                # of the answer to "does he have any of this at all", which is
+                # what says whether a thing arriving is a drop.
+                #
+                # A piece the Legendary Armory backs is account-wide: it is one
+                # item however many characters equip it, and the armory read has
+                # already counted it.  Counting it here too would say he owns
+                # six of one ring.
+                if str(row.get("location") or "") not in ("LegendaryArmory",
+                                                          "EquippedFromLegendaryArmory"):
+                    self.gear[item_id] = self.gear.get(item_id, 0) + int(row.get("count") or 1)
+                self.gear_read = True
             elif kind == "recipes":
                 self.known_recipes = {int(i) for i in (row.get("value") or ()) if str(i).isdigit()}
             elif kind == "wallet":
