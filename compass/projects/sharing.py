@@ -177,7 +177,8 @@ def plan_all(store: ProjectStore, *, graph: Any, earned: EarnedTable | None = No
              event_facts: Mapping[str, Any] | None = None,
              seen: Mapping[int, Any] | None = None,
              now: Any = None,
-             max_lines: int = 400) -> tuple[dict[str, Plan], Reservations]:
+             max_lines: int = 400,
+             on_project: Any = None) -> tuple[dict[str, Plan], Reservations]:
     """Every active project's plan, built in the order they are served.
 
     Each plan is built against what is left after the plans above it have taken
@@ -189,6 +190,14 @@ def plan_all(store: ProjectStore, *, graph: Any, earned: EarnedTable | None = No
     projects is worth an order that matches the rule the screen states.
     """
     def make(project: Project, taken: Mapping[int, int], holders: Any = None) -> Plan:
+        # Whoever is watching gets told which project is being walked, so a
+        # screen can say "Reading Conflux's plan" rather than standing empty
+        # for the minute it takes.
+        if on_project is not None:
+            try:
+                on_project(project.name)
+            except Exception:                        # noqa: BLE001 - a progress note is a courtesy
+                pass
         return PlanBuilder(graph=graph, earned=earned, pinned=project.pinned,
                            said_done=project.said_done, reserved=taken, reserved_to=holders,
                            pace=pace, chosen=project.chosen, data=data,

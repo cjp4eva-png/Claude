@@ -240,7 +240,89 @@ class AppState:
             built = self._plans
         return (built or {}).get("reservations")
 
-    def plans(self) -> dict[str, Any]:
+    def plans_ready(self) -> dict[str, Any] | None:
+        """The plans, if they are already built; never the minute of building them.
+
+        What the Command Center asks before it draws: the panels that do not
+        need a plan go out at once, and the one that does says it is reading.
+        """
+        graph, _ = self.snapshot()
+        store = self.project_store()
+        with self.lock:
+            if self._plans is not None and self._plans_mark == self._mark_of(graph, store):
+                return {**self._plans, "store": store}
+        return None
+
+    def _mark_of(self, graph: Graph, store: Any) -> tuple[Any, ...]:
+        """What a plan is built from: the projects file, the reference data, and
+        the account snapshot.  When none of those has moved, neither has any
+        plan, and walking every cost tree again costs a minute he watches."""
+        try:
+            stamp = self.projects_path.stat().st_mtime_ns
+        except OSError:
+            stamp = 0
+        account_at = getattr(getattr(graph, "account", None), "account_at", "") or ""
+        return (stamp, self.loaded_at.isoformat() if self.loaded_at else "", len(store), account_at)
+
+    #: How long the last plan build actually took, so the screen can say it
+    #: rather than guess.  Kept on disk as well as in memory: the first look
+    #: after the window opens is the slow one, and that is exactly when he wants
+    #: to know how long it will be.
+    def plan_seconds(self) -> float | None:
+        with self.lock:
+            found = getattr(self, "_plan_seconds", None)
+        if found is not None:
+            return float(found)
+        try:
+            raw = json.loads(state_path(self.settings, "window", "plan-seconds.json")
+                             .read_text(encoding="utf-8"))
+            return float(raw.get("seconds")) if raw.get("seconds") else None
+        except (OSError, ValueError, TypeError):
+            return None
+
+    def _remember_plan_seconds(self, seconds: float) -> None:
+        with self.lock:
+            self._plan_seconds = float(seconds)
+        try:
+            path = state_path(self.settings, "window", "plan-seconds.json")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            measured = _dt.datetime.now(tz=_dt.timezone.utc).isoformat()
+            path.write_text(json.dumps({"seconds": round(float(seconds), 1),
+                                        "measured_at": measured}), encoding="utf-8")
+        except OSError:                              # a remembered figure is a courtesy
+            pass
+
+    def building_plans(self) -> tuple[bool, str]:
+        """Whether a plan build is running, and which project it is on."""
+        with self.lock:
+            return bool(getattr(self, "_building_plans", False)), str(getattr(self, "_building_now", ""))
+
+    def build_plans_later(self) -> None:
+        """Start working the plans out behind the screen, once at a time."""
+        with self.lock:
+            if getattr(self, "_building_plans", False):
+                return
+            self._building_plans = True
+        threading.Thread(target=self._run_plan_build, name="compass-plans", daemon=True).start()
+
+    def _run_plan_build(self) -> None:
+        started = time.monotonic()
+
+        def reading(name: str) -> None:
+            with self.lock:
+                self._building_now = str(name)
+
+        try:
+            self.plans(on_project=reading)
+            self._remember_plan_seconds(time.monotonic() - started)
+        except Exception as exc:                     # noqa: BLE001 - the screen says it, not a crash
+            self.log.warning("the plans could not be worked out: %s", exc, exc_info=True)
+        finally:
+            with self.lock:
+                self._building_plans = False
+                self._building_now = ""
+
+    def plans(self, on_project: Any = None) -> dict[str, Any]:
         """Every project's plan, worked out once and kept until something changes.
 
         A plan walks the cost tree, which takes seconds, so it is not rebuilt for
@@ -249,15 +331,7 @@ class AppState:
         """
         graph, _ = self.snapshot()
         store = self.project_store()
-        try:
-            stamp = self.projects_path.stat().st_mtime_ns
-        except OSError:
-            stamp = 0
-        # What a plan is built from: the projects file, the reference data, and
-        # the account snapshot.  When none of those has moved, neither has any
-        # plan, and walking every cost tree again costs a minute he watches.
-        account_at = getattr(getattr(graph, "account", None), "account_at", "") or ""
-        mark = (stamp, self.loaded_at.isoformat() if self.loaded_at else "", len(store), account_at)
+        mark = self._mark_of(graph, store)
         with self.lock:
             if self._plans is not None and self._plans_mark == mark:
                 return {**self._plans, "store": store}
@@ -269,7 +343,8 @@ class AppState:
                                            index=self.project_index(earned),
                                            acquisition_text=self.acquisition_text(),
                                            masteries=self.masteries(), events=self.events(),
-                                           event_facts=self.event_facts(), seen=self.seen_today())
+                                           event_facts=self.event_facts(), seen=self.seen_today(),
+                                           on_project=on_project)
         shared = project_overlaps(plans, reservations, owned=what_he_holds(self.graph))
         # A goal that turned out to be in the account is finished, and plan_all
         # has just said so; the file has to hear about it too - but only when
@@ -868,11 +943,60 @@ class AppState:
         """His pins and his list.  Read fresh: it is small, and only he writes it."""
         return Mine.load(self.settings.storage.state_directory)
 
+    def spot_worths(self) -> tuple[dict[str, Any] | None, bool]:
+        """What each parking spot's visit is worth, and whether it is being worked out.
+
+        Fifty-three spots between them give three hundred and sixty things, and
+        pricing the lot is half a minute of value walks.  So it is done once per
+        prices snapshot, behind the screen, and the list is drawn without it
+        meanwhile - with its worth column saying so rather than showing nought.
+        """
+        graph, _ = self.snapshot()
+        mark = graph.market.prices_at or ""
+        with self.lock:
+            found, at = getattr(self, "_spot_worths", (None, None))
+            busy = bool(getattr(self, "_pricing_spots", False))
+            if found is not None and at == mark:
+                return found, False
+            if busy:
+                return found, True
+            self._pricing_spots = True
+        threading.Thread(target=self._run_spot_pricing, args=(graph, mark),
+                         name="compass-spot-worth", daemon=True).start()
+        return found, True
+
+    def _run_spot_pricing(self, graph: Graph, mark: str) -> None:
+        started = time.monotonic()
+        try:
+            worked = command_screen.worth_of_every_spot(self.spots(), graph)
+            with self.lock:
+                self._spot_worths = (worked, mark)
+            self.log.info("parking spots priced spots=%d seconds=%.1f",
+                          len(worked), time.monotonic() - started)
+        except Exception as exc:                     # noqa: BLE001 - a worth is never a failure
+            self.log.warning("the parking spots could not be priced: %s", exc)
+        finally:
+            with self.lock:
+                self._pricing_spots = False
+
     def command_center(self) -> dict[str, Any]:
         """The whole screen, from the plans the Projects screen shows and the
-        account the recorder read."""
+        account the recorder read.
+
+        The plans take about a minute the first time and after every new account
+        snapshot.  They are not waited for: the checklist, the appointments and
+        the gauges are answered from the account snapshot and the event data at
+        once, Do next says what it is reading, and the screen asks again.
+        """
         graph, _ = self.snapshot()
-        built = self.plans()
+        built = self.plans_ready()
+        reading = built is None
+        if reading:
+            self.build_plans_later()
+            store = self.project_store()
+            built = {"plans": {}, "reservations": None, "overlaps": [], "store": store}
+        _, on_project = self.building_plans()
+        worths, still_pricing = self.spot_worths()
         reference = Path(self.settings.reference.directory)
         return command_screen.build(built["store"], built["plans"], account=graph.account,
                                     mine=self.mine(), names=graph.reference.items,
@@ -880,6 +1004,9 @@ class AppState:
                                     archive=self.settings.storage.directory,
                                     prices_from=self.prices_behind_the_plans(graph, built["plans"]),
                                     pricing=self.pricing_now(),
+                                    reading=reading, reading_seconds=self.plan_seconds(),
+                                    reading_project=on_project,
+                                    spot_worths=worths, pricing_spots=still_pricing,
                                     lists={"wings": gamelists.wings(reference),
                                            "dungeons": gamelists.dungeons(reference),
                                            "rifts": gamelists.rifts(reference)})

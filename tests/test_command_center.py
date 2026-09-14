@@ -699,6 +699,49 @@ class HisOwnFileTests(unittest.TestCase):
         self.assertEqual([], Mine.load(self.root / "state").activities)
 
 
+class WhileItIsStillReadingTests(unittest.TestCase):
+    """A plan is about a minute's work, and he watched five empty boxes for it."""
+
+    def screen(self, **kw):
+        return command.build(ProjectStore([]), {}, reading=True, now=NOW, **kw)
+
+    def test_the_intro_says_how_long_it_took_last_time(self) -> None:
+        said = self.screen(reading_seconds=58.4)["intro"]
+        self.assertEqual("Working out what to do next. This reads every project's plan; "
+                         "last time it took 58 seconds.", said)
+
+    def test_with_nothing_measured_it_says_that_rather_than_a_number(self) -> None:
+        """"a few seconds" was sixty-nine on his machine; a typed number is a
+        guess wearing a measurement's clothes."""
+        said = self.screen(reading_seconds=None)["intro"]
+        self.assertIn("this is the first time, so how long is not on record yet", said)
+        self.assertNotIn("seconds.", said)
+
+    def test_do_next_says_which_plan_it_is_on(self) -> None:
+        store = ProjectStore([Project(name="Conflux", kind="item"),
+                              Project(name="Coalescence", kind="item")])
+        said = command.build(store, {}, reading=True, reading_project="Conflux", now=NOW)
+        self.assertEqual("Reading Conflux's plan, 1 of 2", said["reading_what"])
+
+    def test_with_no_project_named_it_still_says_what_it_is_doing(self) -> None:
+        self.assertEqual("Reading your projects' plans", self.screen()["reading_what"])
+
+    def test_the_gauges_say_they_are_waiting_rather_than_standing_empty(self) -> None:
+        self.assertIn("filled in when the plans are read", self.screen()["gauges"]["subline"])
+
+    def test_the_three_panels_that_need_no_plan_are_answered_anyway(self) -> None:
+        said = self.screen()
+        self.assertIn("checklist", said)
+        self.assertIn("appointments", said)
+        self.assertIn("gauges", said)
+
+    def test_once_they_are_read_nothing_says_it_is_reading(self) -> None:
+        said = command.build(ProjectStore([]), {}, now=NOW)
+        self.assertFalse(said["reading"])
+        self.assertEqual("", said["intro"])
+        self.assertNotIn("filled in when the plans are read", said["gauges"]["subline"])
+
+
 class TheWholeScreenTests(unittest.TestCase):
     def test_it_builds_every_panel_the_board_draws(self) -> None:
         root = temp_root()
@@ -707,8 +750,11 @@ class TheWholeScreenTests(unittest.TestCase):
         built = command.build(store, plans, account=None, mine=Mine(), names=ref.items,
                               events={}, now=NOW)
         self.assertEqual("Command Center", built["title"])
-        self.assertEqual({"title", "do_next", "map", "gauges", "appointments", "checklist"},
-                         set(built))
+        self.assertEqual({"title", "do_next", "map", "gauges", "appointments", "checklist",
+                          "reading", "intro", "reading_what"}, set(built))
+        self.assertFalse(built["reading"], "the plans are built, so nothing is being read")
+        self.assertEqual("", built["intro"])
+        self.assertEqual("", built["reading_what"])
         self.assertEqual("Do next", built["do_next"]["title"])
         self.assertIn("· 6 shown", built["do_next"]["subline"])
         # Every cost on this panel rests on prices, and the panel says how old

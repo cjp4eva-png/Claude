@@ -838,6 +838,23 @@ def api_progress(account: Any, activity: Any, lists: Any = None) -> tuple[str, b
     return NOT_READ, False
 
 
+#: What the worth column says while the spots are being priced.  Fifty-three
+#: spots and three hundred and sixty things between them: the walk takes half a
+#: minute, so it runs behind the screen and the rows appear without it.
+WORTH_BEING_WORKED_OUT = "worth of each visit being worked out"
+
+
+def worth_of_every_spot(spots: Mapping[str, Any], graph: Any) -> dict[str, Any]:
+    """Every spot priced once: what a visit is worth, and what it gives dearest first.
+
+    One walk for the lot, so the screen can be handed the answer rather than
+    working it out while he waits.  Kept by whoever asked for it, for as long as
+    the prices behind it stand.
+    """
+    return {name: {"worth": _worth(spot, graph), "dearest": _by_worth(spot, graph)}
+            for name, spot in (spots or {}).items()}
+
+
 def _worth(spot: Any, graph: Any) -> int | None:
     """What one visit gives, at today's prices, or None when nothing can be priced.
 
@@ -913,7 +930,9 @@ def _landed(spot: Any, archive: Any, now: _dt.datetime | None = None) -> bool | 
 
 
 def parking(mine: Any, store: ProjectStore, plans: Mapping[str, Plan],
-            spots: Mapping[str, Any] | None = None, graph: Any = None) -> dict[str, Any]:
+            spots: Mapping[str, Any] | None = None, graph: Any = None,
+            priced: Mapping[str, Any] | None = None,
+            pricing: bool = False) -> dict[str, Any]:
     """The spot list, folded under Your list.
 
     Spots that feed a project come first, because that is why he would park at
@@ -927,8 +946,17 @@ def parking(mine: Any, store: ProjectStore, plans: Mapping[str, Plan],
     rows: list[dict[str, Any]] = []
     for spot in (spots or {}).values():
         feeds = _feeds(spot, plans, store)
-        worth = _worth(spot, graph)
-        dearest = _by_worth(spot, graph)
+        # Priced once for the lot where somebody has already done it.  While
+        # that walk is still running this loop does not do it again: fifty-three
+        # spots is half a minute, and he would be waiting on a fold he has not
+        # opened.  The worth column says so meanwhile.
+        already = (priced or {}).get(spot.what)
+        if already is not None:
+            worth, dearest = already["worth"], already["dearest"]
+        elif pricing:
+            worth, dearest = None, list(spot.gives)
+        else:
+            worth, dearest = _worth(spot, graph), _by_worth(spot, graph)
         gives = ", ".join(g["item"] for g in dearest[:4])
         if len(dearest) > 4:
             gives += f", and {len(dearest) - 4:,} more"
@@ -944,7 +972,10 @@ def parking(mine: Any, store: ProjectStore, plans: Mapping[str, Plan],
                      "also_called": ", ".join(spot.also_called), "note": spot.note})
     rows.sort(key=lambda r: (0 if r["feeds"] != FEEDS_NOTHING else 1,
                              -(r["worth"] or 0), r["name"]))
-    return {"title": PARKING_TITLE, "subline": f"{PARKING_SUB} · {WORTH_MEANS}",
+    said = f"{PARKING_SUB} · {WORTH_MEANS}"
+    if pricing:
+        said = f"{said} · {WORTH_BEING_WORKED_OUT}"
+    return {"title": PARKING_TITLE, "subline": said,
             "columns": [{"key": k, "label": l} for k, l in PARKING_COLUMNS],
             "rows": rows, "show": SHOW_THE_LIST, "hide": HIDE_THE_LIST,
             "unmapped": [{"what": u.what, "why": u.why_not} for u in unmapped()]}
@@ -1017,7 +1048,8 @@ def checklist(account: Any, mine: Any, store: ProjectStore, plans: Mapping[str, 
               names: Mapping[int, Any] | None = None, now: _dt.datetime | None = None,
               lists: Mapping[str, Any] | None = None,
               spots: Mapping[str, Any] | None = None, graph: Any = None,
-              archive: Any = None) -> dict[str, Any]:
+              archive: Any = None, priced: Mapping[str, Any] | None = None,
+              pricing: bool = False) -> dict[str, Any]:
     """Today, in two halves: what the game keeps a list of, and what he does."""
     now = now or _dt.datetime.now(tz=_dt.timezone.utc)
     # "Saturday 13 September": the day without a leading zero, which Windows
@@ -1071,7 +1103,7 @@ def checklist(account: Any, mine: Any, store: ProjectStore, plans: Mapping[str, 
             "subline": f"{CHECKLIST_SUBLINE.format(day=day)} · {read}",
             "game_lists": GAME_LISTS, "your_list": YOUR_LIST, "rows": rows, "yours": yours,
             "note": OWN_WORDS_NOTE, "add_box": ADD_BOX,
-            "parking": parking(mine, store, plans, spots, graph)}
+            "parking": parking(mine, store, plans, spots, graph, priced, pricing)}
 
 
 # ---------------------------------------------------------- the screen ----
@@ -1079,12 +1111,49 @@ def checklist(account: Any, mine: Any, store: ProjectStore, plans: Mapping[str, 
 SCREEN_TITLE = "Command Center"
 
 
+#: What the intro says while the plans are being worked out.  With a measured
+#: number, never a typed one: "a few seconds" was sixty-nine on his machine.
+STILL_READING = "Working out what to do next. This reads every project's plan"
+STILL_READING_SECONDS = "; last time it took {seconds:.0f} seconds."
+STILL_READING_UNMEASURED = "; this is the first time, so how long is not on record yet."
+#: ...and what the Do next panel itself says meanwhile.
+READING_PLAN = "Reading {project}'s plan, {done} of {total}"
+READING_PLANS = "Reading your projects' plans"
+#: The two panels that cannot be filled in until the plans exist say so, rather
+#: than standing empty and looking like an answer.
+WAITING_FOR_PLANS = "filled in when the plans are read"
+
+
+def reading_words(seconds: float | None = None) -> str:
+    """The intro sentence, with the last measured duration or without one."""
+    if seconds is None:
+        return STILL_READING + STILL_READING_UNMEASURED
+    return STILL_READING + STILL_READING_SECONDS.format(seconds=seconds)
+
+
+def reading_which(project: str = "", done: int = 0, total: int = 0) -> str:
+    """What the Do next panel says while it waits."""
+    if project and total:
+        return READING_PLAN.format(project=project, done=max(1, done), total=total)
+    return READING_PLANS
+
+
 def build(store: ProjectStore, plans: Mapping[str, Plan], *, account: Any = None, mine: Any = None,
           names: Mapping[int, Any] | None = None, events: Mapping[str, Mapping[str, Any]] | None = None,
           lists: Mapping[str, Any] | None = None, spots: Mapping[str, Any] | None = None,
           graph: Any = None, archive: Any = None, prices_from: str = "",
-          pricing: bool = False, now: _dt.datetime | None = None) -> dict[str, Any]:
-    """Everything the screen shows, in the order it shows it."""
+          pricing: bool = False, reading: bool = False, reading_seconds: float | None = None,
+          reading_project: str = "", reading_done: int = 0,
+          spot_worths: Mapping[str, Any] | None = None, pricing_spots: bool = False,
+          now: _dt.datetime | None = None) -> dict[str, Any]:
+    """Everything the screen shows, in the order it shows it.
+
+    With ``reading`` set the plans are not built yet.  The three panels that do
+    not need one - the checklist, the appointments and the gauges - are answered
+    from the account snapshot and the event data straight away, and Do next says
+    what it is doing instead of standing empty.  A plan is a minute's work and
+    he watched it as five blank boxes.
+    """
     now = now or _dt.datetime.now(tz=_dt.timezone.utc)
     actions = actions_for(store, plans, account)
     looting = loot_your_spots(mine, spots, graph, now, archive)
@@ -1094,6 +1163,12 @@ def build(store: ProjectStore, plans: Mapping[str, Plan], *, account: Any = None
             action.number = number
     return {
         "title": SCREEN_TITLE,
+        # What the screen is doing, in words that were measured rather than
+        # typed, and empty while there is nothing to wait for.
+        "reading": bool(reading),
+        "intro": reading_words(reading_seconds) if reading else "",
+        "reading_what": (reading_which(reading_project, reading_done, len(store.active))
+                         if reading else ""),
         # Every cost on this panel is gold prices and currency rates together,
         # and the panel says how old the oldest of them is rather than leaving
         # him to assume they are of this minute.
@@ -1104,11 +1179,13 @@ def build(store: ProjectStore, plans: Mapping[str, Plan], *, account: Any = None
                     "rest": the_rest(actions), "view_the_rest": VIEW_THE_REST,
                     "plan_link": PLAN_LINK, "tick": TICK},
         "map": map_panel(),
-        "gauges": {"title": GAUGES_TITLE, "subline": GAUGES_SUBLINE,
+        "gauges": {"title": GAUGES_TITLE,
+                   "subline": (f"{GAUGES_SUBLINE} · {WAITING_FOR_PLANS}" if reading
+                               else GAUGES_SUBLINE),
                    "bars": [g.to_dict() for g in gauges_for(store, plans, actions)]},
         "appointments": appointments(store, plans, mine, events, now),
         "checklist": checklist(account, mine, store, plans, names, now, lists, spots, graph,
-                               archive),
+                               archive, spot_worths, pricing_spots),
     }
 
 
@@ -1122,4 +1199,7 @@ __all__ = ["Action", "actions_for", "the_rest", "why_now", "short_cap", "group_k
            "CHECKLIST_TITLE", "CHECKLIST_SUBLINE", "GAME_LISTS", "YOUR_LIST", "YOUR_TICK",
            "YOUR_TICKED", "OWN_WORDS_NOTE", "ADD_BOX", "NOT_READ", "VAULT_NOT_READ",
            "VAULT_META", "VAULT_META_DONE", "FORGE_WHERE", "MISTLOCK_PASSKEYS",
-           "api_progress", "RIFT_UNSTARTED"]
+           "api_progress", "RIFT_UNSTARTED", "reading_words", "reading_which",
+           "worth_of_every_spot", "WORTH_BEING_WORKED_OUT",
+           "STILL_READING", "STILL_READING_SECONDS", "STILL_READING_UNMEASURED",
+           "READING_PLAN", "READING_PLANS", "WAITING_FOR_PLANS"]

@@ -12,6 +12,7 @@
   // folds: which trips he had opened, by line number, so the way back from a
   // plan puts the screen down exactly as he left it.
   var state = { data: null, showAll: false, open: null, picked: null, pinPicked: null,
+               readingTimer: 0,
                 folds: {}, restoreScroll: 0, parkingOpen: false };
   var HAND_OFF = "compass.fromCommand";
 
@@ -125,6 +126,9 @@
     panel.columns.forEach(function (c) { head.appendChild(el("span", "c-" + c.key, c.label)); });
     var mount = $("cc-actions");
     mount.innerHTML = "";
+    // Never a blank box: while the plans are read the panel says which one it
+    // is on, and the rows appear under it when the reading is done.
+    if (d.reading_what) mount.appendChild(el("div", "placeholder", d.reading_what));
     var actions = state.showAll ? panel.actions : panel.actions.slice(0, panel.shown);
     actions.forEach(function (a) {
       var wrap = actionRow(d, a);
@@ -464,20 +468,32 @@
     }
   }
 
-  function working(on) {
-    $("cc-working").hidden = !on;
+  function working(on, said) {
+    var box = $("cc-working");
+    box.hidden = !on;
+    if (said !== undefined) box.textContent = said;
+  }
+
+  // While the plans are being read the answer comes back at once with the
+  // panels that do not need one, and the screen asks again in a moment.  It
+  // never sits on a blank waiting: a plan is a minute's work.
+  function askAgainSoon() {
+    if (state.readingTimer) window.clearTimeout(state.readingTimer);
+    state.readingTimer = window.setTimeout(function () {
+      state.readingTimer = 0;
+      reload();
+    }, 2000);
   }
 
   function reload() {
-    working(true);
     return api("/api/command").then(function (d) {
-      working(false);
       if (d.error) {
-        working(true);
-        $("cc-working").textContent = d.error === "loading"
-          ? "Still reading your data." : "Could not work out what to do next: " + d.error;
+        working(true, d.error === "loading"
+          ? "Still reading your data." : "Could not work out what to do next: " + d.error);
+        askAgainSoon();
         return;
       }
+      working(!!d.reading, d.intro || "");
       state.data = d;
       renderDoNext(d);
       renderMap(d);
@@ -489,9 +505,9 @@
         state.restoreScroll = 0;
         window.scrollTo(0, back);
       }
+      if (d.reading) askAgainSoon();
     }).catch(function () {
-      working(true);
-      $("cc-working").textContent = "The local server did not answer.  Is Compass still running?";
+      working(true, "The local server did not answer.  Is Compass still running?");
     });
   }
 
