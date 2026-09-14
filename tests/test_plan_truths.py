@@ -21,7 +21,10 @@ import re
 import unittest
 
 #: What the engine says to whoever is building it, which no line says to him.
-DEVELOPER_TEXT = ("python -m", "graph.", "extrapolated", "not priced: ", "currency_values",
+#: "not priced: " came off this list on 2026-09-14: the engine used to follow it
+#: with a list of item names, and it now says why in plain words, which the
+#: owner asked for.  What it says is checked by its own test below.
+DEVELOPER_TEXT = ("python -m", "graph.", "extrapolated", "currency_values",
                   "no gold value on record", "priced routes", "cannot be bought with gold",
                   "short of ")
 
@@ -112,6 +115,19 @@ class EveryPlanTellsTheTruthTests(unittest.TestCase):
                 said = (getattr(line, field, "") or "").lower()
                 for mark in DEVELOPER_TEXT:
                     self.assertNotIn(mark.lower(), said, f"{name}/{line.step}/{field}")
+
+    def test_nothing_says_not_priced_without_saying_why(self) -> None:
+        """Unknown has to say why it is unknown.  The reason used to be stripped
+        off the line and left one click away under "3 ways"."""
+        why = ("it is earned, not bought", "no price on record for",
+               "it is no longer in the game", "nothing on record prices it",
+               "nothing on this plan has a gold figure")
+        for name, _, line in self.lines():
+            for field in ("how", "unblock", "get", "time"):
+                said = getattr(line, field, "") or ""
+                if "not priced" in said:
+                    self.assertTrue(any(w in said for w in why),
+                                    f"{name}/{line.step}/{field}: {said}")
 
     def test_no_count_in_the_words_that_the_columns_do_not_account_for(self) -> None:
         for name, _, line in self.lines():

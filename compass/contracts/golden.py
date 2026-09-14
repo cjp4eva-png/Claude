@@ -783,8 +783,15 @@ def _peu_node_farm(ctx: Mapping[str, Any]) -> tuple[bool, str]:
 
 
 #: Words the engine says to whoever is building it, which no plan line says to him.
-_DEVELOPER_TEXT = ("python -m", "graph.", "extrapolated", "not priced: ", "currency_values",
+_DEVELOPER_TEXT = ("python -m", "graph.", "extrapolated", "currency_values",
                    "no gold value on record", "priced routes")
+#: "not priced: " was on that list because the engine used to follow it with a
+#: list of item names.  It now says why, in plain words, and the owner asked for
+#: exactly that on 2026-09-14 - so the rule is what follows it, not the words
+#: themselves: a reason a person can read, and nothing else.
+_WHY_NOT_PRICED = ("it is earned, not bought", "no price on record for",
+                   "it is no longer in the game", "nothing on record prices it",
+                   "nothing on this plan has a gold figure")
 
 
 def _no_developer_text(ctx: Mapping[str, Any]) -> tuple[bool, str]:
@@ -792,6 +799,7 @@ def _no_developer_text(ctx: Mapping[str, Any]) -> tuple[bool, str]:
     if ctx.get("graph") is None:
         return False, "the item data is not loaded"
     found: list[str] = []
+    unexplained: list[str] = []
     for name in ("Conflux", "Coalescence"):
         for line in _a_plan(ctx, name).lines:
             for field in ("how", "unblock", "get", "time"):
@@ -800,9 +808,14 @@ def _no_developer_text(ctx: Mapping[str, Any]) -> tuple[bool, str]:
                     if mark in said:
                         found.append(f"{name}/{line.step}/{field}: {mark}")
                         break
+                if "not priced" in said and not any(why in said for why in _WHY_NOT_PRICED):
+                    unexplained.append(f"{name}/{line.step}/{field}: {said[:40]}")
     if found:
         return False, f"{len(found)} line(s): " + "; ".join(found[:3])
-    return True, "none, on either acceptance plan"
+    if unexplained:
+        return False, (f"{len(unexplained)} line(s) say 'not priced' without saying why: "
+                       + "; ".join(unexplained[:3]))
+    return True, "none, on either acceptance plan; and every unpriced cell says why"
 
 
 def _storm_wizard_sentence(ctx: Mapping[str, Any]) -> tuple[bool, str]:

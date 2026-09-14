@@ -196,7 +196,7 @@ class Line:
     item_id: int | None = None
     achievement_id: int | None = None
     #: What the rest costs, in the currency it is paid in.  Never converted.
-    get: str = "not priced"
+    get: str = "not priced: nothing on record prices it"
     get_copper: int | None = None
     time: str = ""
     #: How, where and who: vendor and map with a waypoint chat code, or the
@@ -319,7 +319,7 @@ class Summary:
 
     def spend_text(self) -> str:
         if self.left_to_spend is None:
-            return "not priced"
+            return "not priced: nothing on this plan has a gold figure"
         if not self.left_to_spend:
             return "nothing"          # "0c" reads as a price; this is no price
         return format_gold(self.left_to_spend)
@@ -430,6 +430,33 @@ def _craft_time(milliseconds: int) -> str:
     return _hours(int(milliseconds / 1000))
 
 
+#: Why a thing has no price, in plain words.  "Not priced" on its own is the one
+#: thing the screen must never say: unknown has to say why it is unknown, and
+#: the reason was being stripped off the line and left one click away.
+NOT_PRICED = "not priced: {why}"
+EARNED_NOT_BOUGHT = "it is earned, not bought"
+NO_LISTING = "no price on record for {what}"
+OUT_OF_THE_GAME = "it is no longer in the game"
+NOT_PRICED_AT_ALL = "nothing on record prices it"
+
+
+def not_priced(why: str) -> str:
+    return NOT_PRICED.format(why=why)
+
+
+def why_not_priced(step: Any) -> str:
+    """Why this step has no gold figure, in the plan's own words.
+
+    A currency is not sold, it is earned, and the engine says so in its own
+    language ("cannot be bought with gold", "no gold value on record"); anything
+    else with no figure has no listing anybody has recorded.
+    """
+    if getattr(step, "kind", "") == "currency" or _NOT_FOR_GOLD.search(str(getattr(step, "note", "") or "")):
+        return EARNED_NOT_BOUGHT
+    name = str(getattr(step, "name", "") or "")
+    return NO_LISTING.format(what=name) if name else NOT_PRICED_AT_ALL
+
+
 def _currency_cost(step: Step, total: int | None = None) -> str:
     """What the rest costs, in the currency it is actually paid in.
 
@@ -446,7 +473,7 @@ def _currency_cost(step: Step, total: int | None = None) -> str:
         # 481 Festival Tokens are 481 Festival Tokens.
         return f"{step.shortfall:,} {step.name}"
     if total is None:
-        return "not priced"
+        return not_priced(why_not_priced(step))
     if total > 0:
         return format_gold(total)
 
@@ -622,9 +649,24 @@ def _the_activity(said: str) -> str:
     return said.strip(" ;,.")
 
 
-def _no_engine_talk(said: str) -> str:
-    """The same sentence with the notes-to-self taken out of it."""
-    for pattern in _ENGINE_NOTES:
+#: The developer's own words, and only those.  A cell this module writes on
+#: purpose - "not priced: it is earned, not bought" - is plain English and must
+#: survive; stripping it left the cell empty, which is worse than the jargon.
+_ENGINE_WORDS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"\s*-?\s*run '?python -m [^'\";)]*'?(?:\s*\(or set [^)]*\))?", re.I),
+    re.compile(r"\s*\(or set [^)]*\)", re.I),
+    re.compile(r"graph\.[a-z_]+", re.I),
+)
+
+
+def _no_engine_talk(said: str, *, only_jargon: bool = False) -> str:
+    """The same sentence with the notes-to-self taken out of it.
+
+    ``only_jargon`` takes out the developer's words and nothing else: for a cell
+    whose whole content this module wrote, where the rest of the rules would
+    strip the answer along with the jargon.
+    """
+    for pattern in (_ENGINE_WORDS if only_jargon else _ENGINE_NOTES):
         said = pattern.sub("", said)
     said = re.sub(r"\s*;\s*(?=;|$)", "", said)
     said = re.sub(r"\s{2,}", " ", said)
@@ -905,7 +947,7 @@ class PlanBuilder:
                     f"{item.name} is {why}, so there is nothing to plan towards")
                 plan.lines.append(Line(
                     state=BLOCKED, kind=EARN, step=item.name, need=max(1, project.quantity),
-                    have=0, item_id=item.id, get="not priced", time="",
+                    have=0, item_id=item.id, get=not_priced(OUT_OF_THE_GAME), time="",
                     unblock=f"no longer in the game: {why}",
                     how=f"no longer in the game: {why}",
                     marked=SEEN_BY_THE_API, source="the goal itself"))
@@ -985,7 +1027,9 @@ class PlanBuilder:
         return Line(state=DONE if held >= project.quantity else READY,
                     kind=KIND_OF.get(result.method, EARN), step=item.name,
                     need=project.quantity, have=held, item_id=item.id,
-                    get=format_gold(result.total) if result.total is not None else "not priced",
+                    get=(format_gold(result.total) if result.total is not None
+                         else not_priced(why_not_priced(step) if step is not None
+                                         else NOT_PRICED_AT_ALL)),
                     get_copper=result.total, how="the goal itself",
                     marked=SEEN_BY_THE_API, source="the goal itself")
 
@@ -1375,7 +1419,8 @@ class PlanBuilder:
         line = Line(state=READY if step.resolved else BLOCKED, kind=kind, step=step.what,
                     need=need, have=have, item_id=step.item_id,
                     achievement_id=getattr(step, "achievement_id", None),
-                    get="not priced", how=step.source or "", source=f"walk:{step.kind}",
+                    get=not_priced(why_not_priced(step)), how=step.source or "",
+                    source=f"walk:{step.kind}",
                     marked=SEEN_BY_THE_API)
         if have >= need:
             line.state, line.marked, line.get, line.time = DONE, "done", "nothing", "done"
@@ -1498,7 +1543,7 @@ class PlanBuilder:
         line = Line(state=DONE if done else READY, kind=COLLECT, step=name,
                     need=max(1, total), have=current if not done else max(1, total),
                     achievement_id=int(record["id"]) if record.get("id") else None,
-                    get="not priced", source="walk:collection",
+                    get=not_priced(NOT_PRICED_AT_ALL), source="walk:collection",
                     how=f"the collection that rewards {because}")
         if done:
             line.marked, line.get, line.time = "done", "nothing", "done"
@@ -2184,7 +2229,7 @@ class PlanBuilder:
             # there is no road to it and no route above it can be walked.
             line.state, line.unblock = BLOCKED, f"no longer in the game: {gone}"
             line.how = line.unblock
-            line.get, line.get_copper = "not priced", None
+            line.get, line.get_copper = not_priced(OUT_OF_THE_GAME), None
             line.time = ""
             line.marked = SEEN_BY_THE_API
             return line
@@ -2231,7 +2276,9 @@ class PlanBuilder:
                 # route or it is two halves of two.
                 line.source = "open-road"
                 line.kind, line.how = open_road[0], open_road[1]
-                line.get, line.get_copper = ("not priced", None) if open_road[0] == EARN                     else (line.get, line.get_copper)
+                line.get, line.get_copper = ((not_priced(EARNED_NOT_BOUGHT), None)
+                                             if open_road[0] == EARN
+                                             else (line.get, line.get_copper))
                 line.state = READY
                 line.unblock = ""
                 self._time(line, step)
@@ -2311,7 +2358,7 @@ class PlanBuilder:
             line.state, line.unblock = READY, ""
         elif line.state != BLOCKED:
             line.state = READY
-        line.get, line.get_copper = "not priced", None
+        line.get, line.get_copper = not_priced(EARNED_NOT_BOUGHT), None
         # He goes and plays for this one, which the API cannot see - but the
         # thing he comes back with, it counts.  Gift of Battle is an item in his
         # bank; the have column reads it every ten minutes.  Only a step with
@@ -2519,7 +2566,11 @@ class PlanBuilder:
             for field_name in ("how", "unblock", "get", "time"):
                 said = getattr(line, field_name) or ""
                 if said:
-                    setattr(line, field_name, _no_engine_talk(said))
+                    # The get cell is written here, in plain words, and says why
+                    # when it has no figure; the full rules would strip that
+                    # reason off and leave the cell blank.
+                    setattr(line, field_name,
+                            _no_engine_talk(said, only_jargon=field_name == "get"))
             if not (line.how or "").strip() and line.state != DONE:
                 # Taking the engine's notes off a line must never leave it with
                 # nothing at all to say.
@@ -2571,7 +2622,7 @@ class PlanBuilder:
             # The road is something he goes and does, not a purchase: the
             # purchase was the replacement.
             line.kind = EARN
-            line.get, line.get_copper = "not priced", None
+            line.get, line.get_copper = not_priced(EARNED_NOT_BOUGHT), None
             line.state = WAITING if line.state == READY else line.state
             line.needs = [n for n in line.needs if n.strip() != asked]
             return
@@ -2710,7 +2761,7 @@ class PlanBuilder:
                 line.get_copper = total
                 line.get = (format_gold(total) if total
                             else "uses what you hold" if total == 0
-                            else "not priced")
+                            else not_priced(NO_LISTING.format(what=line.step)))
             settled[line.step] = line.get_copper
             walking.discard(line.step)
             return line.get_copper

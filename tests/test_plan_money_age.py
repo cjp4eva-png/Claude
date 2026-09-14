@@ -129,5 +129,48 @@ class WhatTheScreensCarryTests(unittest.TestCase):
         self.assertIn("currency values being worked out", built["do_next"]["subline"])
 
 
+
+class WhyItIsNotPricedTests(unittest.TestCase):
+    """"Not priced" on its own is the one thing the screen must never say."""
+
+    def why(self, **kw):
+        from compass.projects.plan import why_not_priced
+
+        return why_not_priced(type("S", (), {"kind": "", "name": "", "note": "", **kw})())
+
+    def test_a_currency_is_earned_not_bought(self) -> None:
+        self.assertEqual("it is earned, not bought", self.why(kind="currency"))
+
+    def test_the_engines_own_words_for_it_count_too(self) -> None:
+        self.assertEqual("it is earned, not bought",
+                         self.why(note="cannot be bought with gold"))
+        self.assertEqual("it is earned, not bought",
+                         self.why(note="no gold value on record for Elegy Mosaic"))
+
+    def test_anything_else_has_no_listing_anybody_recorded(self) -> None:
+        self.assertEqual("no price on record for Essence of Annihilation",
+                         self.why(name="Essence of Annihilation"))
+
+    def test_with_no_name_at_all_it_still_says_something(self) -> None:
+        self.assertEqual("nothing on record prices it", self.why())
+
+    def test_the_reason_survives_the_engine_word_stripper(self) -> None:
+        """It used to be stripped with the jargon, leaving the cell blank."""
+        from compass.projects.plan import _no_engine_talk
+
+        self.assertEqual("not priced: it is earned, not bought",
+                         _no_engine_talk("not priced: it is earned, not bought",
+                                         only_jargon=True))
+
+    def test_the_engines_own_list_of_names_is_still_stripped_from_a_how(self) -> None:
+        from compass.projects.plan import _no_engine_talk
+
+        self.assertEqual("", _no_engine_talk("not priced: Agate Orb, Sapphire Orb"))
+
+    def test_the_summary_tile_says_why_as_well(self) -> None:
+        from compass.projects.plan import Summary
+
+        self.assertEqual("not priced: nothing on this plan has a gold figure",
+                         Summary(left_to_spend=None).spend_text())
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()

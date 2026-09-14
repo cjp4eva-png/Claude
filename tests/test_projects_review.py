@@ -352,7 +352,10 @@ class ACollectionProjectTests(unittest.TestCase):
     def test_nothing_to_spend_says_nothing_rather_than_a_price_of_zero(self) -> None:
         from compass.projects.plan import Summary
         self.assertEqual("nothing", Summary(left_to_spend=0).spend_text())
-        self.assertEqual("not priced", Summary(left_to_spend=None).spend_text())
+        # "Not priced" on its own is the one thing the screen must never say:
+        # unknown has to say why it is unknown.
+        self.assertEqual("not priced: nothing on this plan has a gold figure",
+                         Summary(left_to_spend=None).spend_text())
 
 
 class OwnershipTests(unittest.TestCase):

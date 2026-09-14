@@ -183,15 +183,15 @@
     },
     {
       "id": "no-developer-text-on-any-line",
-      "asks": "Does any line of any plan carry developer text?",
-      "answer": "none",
+      "asks": "Does any line of any plan carry developer text, or say “not priced” without saying why?",
+      "answer": "none, on either acceptance plan; and every unpriced cell says why",
       "source": "api",
       "needs": [
         "mysticcrafting",
         "api-items"
       ],
       "after_adoption": true,
-      "note": "\"Run 'python -m compass currencies'\", \"graph.currency_values\", \"not extrapolated\", \"not priced: Lodestone, Crystal, Hidden Treasure (item)\" - all notes from the engine to whoever is building it."
+      "note": "\"Run 'python -m compass currencies'\", \"graph.currency_values\", \"not extrapolated\", \"not priced: Lodestone, Crystal, Hidden Treasure (item)\" - all notes from the engine to whoever is building it. Changed 2026-09-14: \"not priced: \" came off the developer-text list, because the engine used to follow it with a list of item names and it now says why in plain words - \"it is earned, not bought\", \"no price on record for Essence of Annihilation\". The question asks for that reason instead: unknown has to say why it is unknown."
     },
     {
       "id": "storm-wizard-acquisition-sentence",
