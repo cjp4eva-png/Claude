@@ -503,7 +503,10 @@ window.compassMarks = (function () {
   $("nav-item").addEventListener("click", function () {
     if (window.compassCommand) window.compassCommand.show(false);
     if (window.compassDrops) window.compassDrops.show(false);
+    if (window.compassAlerts) window.compassAlerts.show(false);
     $("nav-drops").classList.remove("on");
+    var setTab = $("nav-settings");
+    if (setTab) setTab.classList.remove("on");
     var projects = $("projects");
     if (projects) projects.hidden = true;
     $("nav-projects").classList.remove("on");

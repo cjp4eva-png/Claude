@@ -646,6 +646,7 @@
     $("nav-item").classList.remove("on");
     if (window.compassCommand) window.compassCommand.show(false);
     if (window.compassDrops) window.compassDrops.show(false);
+    if (window.compassAlerts) window.compassAlerts.show(false);
     var dropsTab = $("nav-drops");
     if (dropsTab) dropsTab.classList.remove("on");
     $("proj-working").hidden = !on;

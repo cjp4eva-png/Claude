@@ -637,6 +637,114 @@ class AppState:
             self._drops_counted = known
         return known
 
+    # -- the drop alerts ----------------------------------------------------
+
+    def alerts(self):
+        """His five rules.  Read fresh: small, and only he writes it."""
+        from .alerts import Alerts
+
+        return Alerts.load(self.settings.storage.state_directory)
+
+    def _have_sound(self, rule) -> bool:
+        from .alerts import Alerts
+
+        if not rule.sound:
+            return False
+        return (Alerts.sounds_dir(self.settings.storage.state_directory) / rule.sound).is_file()
+
+    def judge_today(self) -> list:
+        """What the alerts made of today's drops, written down as it goes.
+
+        Every drop is judged once.  What has already been judged is remembered
+        for as long as the reader's own clock says, so opening three screens in
+        a minute does not write the log three times or sound the same drop
+        again.
+        """
+        from .alerts import evaluate, write_log
+        from .blackbox import today as _today
+        from .drops import read_day
+
+        day = _today()
+        reader = self.reader()
+        with self.lock:
+            cached = getattr(self, "_judged", None)
+        if cached is not None and cached[0] == day and not reader.due():
+            return cached[1]
+        verdicts, _ = read_day(reader.archive, self.settings.storage.directory, day=day)
+        alerts = self.alerts()
+        fired = evaluate(verdicts, alerts, have_sound=self._have_sound)
+        with self.lock:
+            known = set(getattr(self, "_judged_keys", set()))
+        fresh = [one for one in fired if f"{one.at}|{one.item_id}" not in known]
+        if fresh:
+            try:
+                write_log(self.settings.storage.state_directory, fresh)
+            except OSError:
+                pass
+        with self.lock:
+            self._judged = (day, fired)
+            self._judged_keys = known | {f"{one.at}|{one.item_id}" for one in fired}
+        reader.look(day=day)
+        return fired
+
+    def band(self) -> dict[str, Any] | None:
+        """The alert band for every screen, unless he has dismissed this one."""
+        from .screens.settings import band
+
+        said = band(self.judge_today())
+        if said is None:
+            return None
+        with self.lock:
+            if getattr(self, "_dismissed", "") == said["key"]:
+                return None
+        return said
+
+    def dismiss_band(self, key: str) -> dict[str, Any]:
+        with self.lock:
+            self._dismissed = str(key or "")
+        return {"ok": True}
+
+    def settings_screen(self) -> dict[str, Any]:
+        from .alerts import Alerts, read_log
+        from .screens import settings as screen
+
+        alerts = self.alerts()
+        folder = Alerts.sounds_dir(self.settings.storage.state_directory)
+        sounds = {rule.sound: (folder / rule.sound).is_file()
+                  for rule in alerts.rules if rule.sound}
+        return screen.build(alerts, sounds=sounds,
+                            log=read_log(self.settings.storage.state_directory, limit=40))
+
+    def set_alert(self, body: Mapping[str, Any]) -> dict[str, Any]:
+        alerts = self.alerts()
+        number = int(body.get("number") or 0)
+        rule = alerts.set(number,
+                          on=body.get("on") if "on" in body else None,
+                          threshold=(int(body["threshold"]) if body.get("threshold") is not None
+                                     else None),
+                          sound=(str(body["sound"]) if body.get("sound") is not None else None))
+        return {"ok": True, "rule": rule.to_dict()}
+
+    def import_sound(self, number: int, name: str, data: bytes) -> dict[str, Any]:
+        """Keep the .wav he chose, and point that alert at it.
+
+        Only a .wav, and only into the alerts folder: a sound is a file the
+        window plays, and nothing here writes anywhere else.
+        """
+        from .alerts import Alerts
+
+        clean = "".join(c for c in str(name) if c.isalnum() or c in " ._-").strip()
+        if not clean.lower().endswith(".wav"):
+            raise ValueError("an alert sound has to be a .wav file")
+        if not data:
+            raise ValueError("that file is empty")
+        folder = Alerts.sounds_dir(self.settings.storage.state_directory)
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / clean).write_bytes(data)
+        alerts = self.alerts()
+        alerts.set(int(number), sound=clean)
+        return {"ok": True, "sound": clean}
+
     def spots(self) -> dict[str, Any]:
         """The parking spots, read once and kept with the resident data."""
         with self.lock:
@@ -1694,6 +1802,20 @@ class CompassHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _alert_sound(self, state: "AppState", name: str) -> None:
+        """The .wav he imported, served to the page that plays it.
+
+        Only out of the alerts folder, and only by its own bare name: a page
+        asking for a sound must never be able to ask for anything else.
+        """
+        from .alerts import Alerts
+
+        clean = urllib.parse.unquote(name or "")
+        if not clean or "/" in clean or "\\" in clean or ".." in clean:
+            self._json({"error": "not found"}, 404)
+            return
+        self._file(Alerts.sounds_dir(state.settings.storage.state_directory) / clean)
+
     def _item(self, graph: Graph, raw: str) -> Item | None:
         try:
             return graph.reference.items.get(int(raw))
@@ -1754,6 +1876,12 @@ class CompassHandler(BaseHTTPRequestHandler):
                 if state.loaded:
                     payload["freshness"] = freshness(state.graph, now)     # type: ignore[arg-type]
                 self._json(payload)
+            elif path == "/api/settings":
+                self._json(state.settings_screen())
+            elif path == "/api/band":
+                self._json({"band": state.band()})
+            elif path.startswith("/api/alert-sound/"):
+                self._alert_sound(state, path[len("/api/alert-sound/"):])
             elif path == "/api/drops":
                 self._json(state.drops_screen(day=(query.get("day") or [""])[0],
                                               which=(query.get("filter") or [""])[0]))
@@ -1916,6 +2044,16 @@ class CompassHandler(BaseHTTPRequestHandler):
         parsed = urllib.parse.urlparse(self.path)
         length = int(self.headers.get("Content-Length") or 0)
         raw = self.rfile.read(length) if length else b""
+        # The one request that is not JSON: the sound file itself, sent as it
+        # is, with which alert it belongs to and its name in the query.
+        if parsed.path == "/api/alert-sound":
+            asked = urllib.parse.parse_qs(parsed.query)
+            try:
+                self._json(self.state.import_sound(int((asked.get("number") or ["0"])[0]),
+                                                   (asked.get("name") or [""])[0], raw))
+            except (KeyError, ValueError, TypeError, OSError) as exc:
+                self._json({"error": str(exc)}, 400)
+            return
         try:
             body = json.loads(raw.decode("utf-8")) if raw else {}
         except (UnicodeDecodeError, json.JSONDecodeError):
@@ -1948,6 +2086,15 @@ class CompassHandler(BaseHTTPRequestHandler):
                 self._json({"error": str(exc)}, 400)
             except NotReady as exc:
                 self._json({"error": f"the data is still loading ({exc})"}, 503)
+            return
+        if parsed.path == "/api/alerts":
+            try:
+                self._json(self.state.set_alert(body))
+            except (KeyError, ValueError, TypeError) as exc:
+                self._json({"error": str(exc)}, 400)
+            return
+        if parsed.path == "/api/alerts/dismiss":
+            self._json(self.state.dismiss_band(str(body.get("key") or "")))
             return
         if parsed.path == "/api/forge-seen":
             try:

@@ -1,0 +1,312 @@
+"""The five drop alerts, and why one did not sound.
+
+Five rules, each with its own switch, its own threshold and its own sound.  They
+are not tiers and never were: the numbers beside them are labels, nothing more,
+and one being louder than another is only ever a fact about the two thresholds
+he typed.  This is carried over from GW2 Black Box, where the same five have
+been sounding for months.
+
+**Silence has a reason, always.**  Black Box's own rule, and the one thing that
+makes an alert trustworthy: a drop that made no sound must be able to say why
+it made none - the rule was off, it was under every threshold, nobody could
+price it, it cannot be sold, a louder one was already playing, the sound file
+is missing, it was a move, or the account's own read has not confirmed it yet.
+"Did not fire" and "was never even looked at" must never be the same thing, so
+every evaluation is written down, the silent ones with their reason.
+
+**One sound per burst.**  Sixteen things land in one second when a chest opens.
+That is one sound, for the most valuable of them, and the rest are in the fold
+under the band.
+"""
+
+from __future__ import annotations
+
+import datetime as _dt
+import json
+import uuid
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Iterable, Mapping, Sequence
+
+from .blackbox import Event
+from .drops import Verdict
+
+DIRNAME = "alerts"
+FILENAME = "alerts.json"
+LOG = "log.jsonl"
+SOUNDS = "sounds"
+
+#: How many rules there are.  Five, as in Black Box, and five is the number he
+#: has always had: it is not a limit anybody reasoned to, it is his set.
+HOW_MANY = 5
+
+#: How close together two drops have to be to count as one burst.  A chest
+#: opening lands its whole contents inside a second; a minute is generous and
+#: still nothing like two separate drops.
+BURST = _dt.timedelta(seconds=60)
+
+#: Why an alert stayed silent.  Every one of these is written to the log beside
+#: the drop it is about, because a silent alert nobody can explain is an alert
+#: he stops trusting.
+OFF = "the alert is switched off"
+UNDER = "under every threshold that is on"
+NO_PRICE = "nothing on record prices it"
+NOT_TRADABLE = "it cannot be sold, so there is no price to clear a threshold"
+LOUDER = "a louder one was already sounding for this burst"
+NO_SOUND = "the sound file for this alert is missing"
+NOT_A_DROP = "not a drop: {why}"
+NOT_YET = "seen in game, and the account's own read has not confirmed it yet"
+
+WHAT = ("Your drop alerts: five rules, each on or off on its own, each with its own "
+        "threshold and its own sound. Yours: nothing Compass fetches ever changes this file.")
+
+
+@dataclass
+class Rule:
+    """One alert.  Its number is a label, not a rank."""
+
+    number: int
+    on: bool = False
+    #: What a drop has to be worth to clear it, in copper.
+    threshold: int = 0
+    #: The file he imported, by name, inside the sounds folder.
+    sound: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"number": self.number, "on": self.on, "threshold": self.threshold,
+                "sound": self.sound}
+
+    @classmethod
+    def read(cls, raw: Mapping[str, Any], number: int) -> "Rule":
+        return cls(number=int(raw.get("number") or number), on=bool(raw.get("on")),
+                   threshold=max(0, int(raw.get("threshold") or 0)),
+                   sound=str(raw.get("sound") or ""))
+
+
+@dataclass(frozen=True)
+class Fired:
+    """One evaluation: the drop, the rule that sounded, or the reason none did."""
+
+    at: str
+    item_id: int | None
+    name: str
+    quantity: int
+    worth: int | None
+    character: str
+    map_name: str
+    rarity: str = ""
+    icon: str = ""
+    rule: int | None = None
+    sound: str = ""
+    silent_because: str = ""
+
+    @property
+    def sounded(self) -> bool:
+        return self.rule is not None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"at": self.at, "item_id": self.item_id, "name": self.name,
+                "quantity": self.quantity, "worth": self.worth, "character": self.character,
+                "map": self.map_name, "rarity": self.rarity, "icon": self.icon,
+                "rule": self.rule, "sound": self.sound,
+                "silent_because": self.silent_because}
+
+
+class Alerts:
+    """His five rules, in one file he can read, and the log of what they did."""
+
+    def __init__(self, rules: Iterable[Rule] = (), path: Path | None = None) -> None:
+        found = {r.number: r for r in rules}
+        self.rules: list[Rule] = [found.get(n) or Rule(number=n) for n in range(1, HOW_MANY + 1)]
+        self.path = path
+
+    # -- the file ------------------------------------------------------------
+
+    @classmethod
+    def file(cls, state_dir: str | Path) -> Path:
+        return Path(state_dir) / DIRNAME / FILENAME
+
+    @classmethod
+    def sounds_dir(cls, state_dir: str | Path) -> Path:
+        return Path(state_dir) / DIRNAME / SOUNDS
+
+    @classmethod
+    def log_file(cls, state_dir: str | Path) -> Path:
+        return Path(state_dir) / DIRNAME / LOG
+
+    @classmethod
+    def load(cls, state_dir: str | Path) -> "Alerts":
+        path = cls.file(state_dir)
+        if not path.is_file():
+            return cls(path=path)
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return cls(path=path)
+        rows = raw.get("rules") if isinstance(raw, Mapping) else raw
+        return cls([Rule.read(r, n) for n, r in enumerate(rows or (), start=1)
+                    if isinstance(r, Mapping)], path=path)
+
+    def save(self) -> Path | None:
+        if self.path is None:
+            return None
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {"what": WHAT,
+                   "written_at": _dt.datetime.now(tz=_dt.timezone.utc).isoformat(),
+                   "rules": [r.to_dict() for r in self.rules]}
+        tmp = self.path.with_suffix(self.path.suffix + ".tmp")
+        tmp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        tmp.replace(self.path)
+        return self.path
+
+    def set(self, number: int, *, on: bool | None = None, threshold: int | None = None,
+            sound: str | None = None) -> Rule:
+        rule = self.rule(number)
+        if on is not None:
+            rule.on = bool(on)
+        if threshold is not None:
+            rule.threshold = max(0, int(threshold))
+        if sound is not None:
+            rule.sound = str(sound)
+        self.save()
+        return rule
+
+    def rule(self, number: int) -> Rule:
+        number = int(number)
+        if not 1 <= number <= HOW_MANY:
+            raise ValueError(f"there are {HOW_MANY} alerts, numbered 1 to {HOW_MANY}")
+        return self.rules[number - 1]
+
+    @property
+    def any_on(self) -> bool:
+        return any(r.on for r in self.rules)
+
+    # -- deciding ------------------------------------------------------------
+
+    def which(self, worth: int | None, *, have_sound: Any = None) -> tuple[Rule | None, str]:
+        """The rule a drop of this worth clears, or why none did.
+
+        The highest threshold it clears is the one that sounds.  "Highest" is
+        about the numbers he typed and says nothing about which alert matters:
+        they are five separate rules, and their numbers are labels.
+        """
+        on = [r for r in self.rules if r.on]
+        if not on:
+            return None, OFF
+        if worth is None:
+            return None, NO_PRICE
+        cleared = [r for r in on if worth >= r.threshold]
+        if not cleared:
+            return None, UNDER
+        best = max(cleared, key=lambda r: (r.threshold, r.number))
+        if have_sound is not None and not have_sound(best):
+            return None, NO_SOUND
+        return best, ""
+
+
+def evaluate(events: Sequence[tuple[Event, Verdict]], alerts: Alerts, *,
+             have_sound: Any = None) -> list[Fired]:
+    """What the alerts did about each of these drops, sounding included.
+
+    Every row is judged, and a row that sounded nothing carries the reason it
+    did not.  The list comes back oldest first, which is the order it happened
+    in and the order the log is written in.
+    """
+    ordered = sorted(events, key=lambda pair: (pair[0].occurred_at, pair[0].id))
+    out = [_judge(event, verdict, alerts, have_sound=have_sound) for event, verdict in ordered]
+
+    # One sound per burst.  Which one it is cannot be decided as they arrive:
+    # the best of a burst may be its last.  So the burst is gathered first, and
+    # then all but its most valuable are silenced.
+    burst: list[int] = []
+    started: _dt.datetime | None = None
+
+    def settle(group: list[int]) -> None:
+        if len(group) < 2:
+            return
+        best = max(group, key=lambda i: (out[i].worth or 0, i))
+        for index in group:
+            if index != best:
+                out[index] = Fired(**{**out[index].to_dict_kwargs(), "rule": None, "sound": "",
+                                      "silent_because": LOUDER})
+
+    for index, (event, _) in enumerate(ordered):
+        if not out[index].sounded:
+            continue
+        at = event.at()
+        if at is None:
+            continue
+        if started is None or (at - started) > BURST:
+            settle(burst)
+            burst, started = [index], at
+        else:
+            burst.append(index)
+    settle(burst)
+    return out
+
+
+def _judge(event: Event, verdict: Verdict, alerts: Alerts, *, have_sound: Any = None) -> Fired:
+    base = dict(at=event.occurred_at, item_id=event.entity_id, name=event.name,
+                quantity=event.quantity, worth=event.worth, character=event.character,
+                map_name=event.map_name, rarity=event.rarity, icon=event.icon_url)
+    if not verdict.is_drop:
+        why = verdict.says or verdict.waiting or "it is not a drop"
+        return Fired(**base, silent_because=NOT_A_DROP.format(why=why))
+    if not verdict.confirmed:
+        return Fired(**base, silent_because=NOT_YET)
+    if event.tradable is False and event.worth is None:
+        return Fired(**base, silent_because=NOT_TRADABLE)
+    rule, why = alerts.which(event.worth, have_sound=have_sound)
+    if rule is None:
+        return Fired(**base, silent_because=why)
+    return Fired(**base, rule=rule.number, sound=rule.sound)
+
+
+def _kwargs(self: Fired) -> dict[str, Any]:
+    return {"at": self.at, "item_id": self.item_id, "name": self.name,
+            "quantity": self.quantity, "worth": self.worth, "character": self.character,
+            "map_name": self.map_name, "rarity": self.rarity, "icon": self.icon,
+            "rule": self.rule, "sound": self.sound, "silent_because": self.silent_because}
+
+
+Fired.to_dict_kwargs = _kwargs        # type: ignore[attr-defined]
+
+
+def write_log(state_dir: str | Path, fired: Sequence[Fired]) -> Path:
+    """Append every evaluation, the silent ones included.
+
+    Append-only: what the alerts did is a record, and a record that is rewritten
+    is not one.
+    """
+    path = Alerts.log_file(state_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    when = _dt.datetime.now(tz=_dt.timezone.utc).isoformat()
+    with path.open("a", encoding="utf-8") as out:
+        for one in fired:
+            out.write(json.dumps({**one.to_dict(), "written_at": when}) + "\n")
+    return path
+
+
+def read_log(state_dir: str | Path, *, limit: int = 200) -> list[dict[str, Any]]:
+    """The last evaluations, newest first."""
+    path = Alerts.log_file(state_dir)
+    if not path.is_file():
+        return []
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    out: list[dict[str, Any]] = []
+    for line in reversed(lines[-limit * 2:]):
+        try:
+            out.append(json.loads(line))
+        except ValueError:
+            continue
+        if len(out) >= limit:
+            break
+    return out
+
+
+__all__ = ["Alerts", "Rule", "Fired", "evaluate", "write_log", "read_log", "HOW_MANY", "BURST",
+           "OFF", "UNDER", "NO_PRICE", "NOT_TRADABLE", "LOUDER", "NO_SOUND", "NOT_A_DROP",
+           "NOT_YET", "DIRNAME", "FILENAME", "LOG", "SOUNDS", "WHAT"]

@@ -495,6 +495,7 @@
   function open() {
     $("loading").hidden = true;
     if (window.compassDrops) window.compassDrops.show(false);
+    if (window.compassAlerts) window.compassAlerts.show(false);
     var dropsTab = $("nav-drops");
     if (dropsTab) dropsTab.classList.remove("on");
     show(true);

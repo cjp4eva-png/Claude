@@ -435,6 +435,25 @@ dialog .err{color:var(--down);font-size:12px}
 .r-legendary{border-color:var(--rarity-legendary)} .r-legendary-text{color:var(--rarity-legendary)}
 .r-junk{border-color:var(--rarity-junk)} .r-junk-text{color:var(--rarity-junk)}
 
+/* The alert band: on every screen, above everything, until he dismisses it. */
+.alertband{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:0 0 12px;padding:10px 14px;
+           background:var(--t5);border:1px solid var(--t5-line);border-radius:6px;font-size:13px}
+.alertband .lbl{color:var(--t5-label);font-weight:600;letter-spacing:.04em;text-transform:uppercase;
+                font-size:11px}
+.alertband .coin{font-variant-numeric:tabular-nums}
+.alertband .spacer{flex:1}
+.bandmore{flex:1 1 100%;border-top:1px solid var(--t5-line);margin-top:6px;padding-top:6px}
+.bandrow{display:flex;align-items:center;gap:12px;padding:3px 0;font-size:13px}
+
+/* Drop alerts, in Settings: five rows, each its own rule. */
+.alertrow{display:flex;align-items:center;gap:8px;padding:8px;border-top:1px solid var(--line);
+          font-size:13px;flex-wrap:wrap}
+.alertrow .lbl{flex:0 0 70px;font-weight:600}
+.alertrow .coinbox{width:74px;background:var(--surface-2);border:1px solid var(--line);
+                   border-radius:5px;padding:4px 8px;color:var(--text);font:inherit;font-size:13px}
+.alertrow .spacer{flex:1}
+.alertrow input[type=file]{font-size:12px;color:var(--muted);max-width:210px}
+
 /* The step he came for, lit for a moment when a plan opens from the Command
    Center.  It fades on its own; nothing has to be dismissed. */
 .planrow.landed{background:var(--accent-soft);

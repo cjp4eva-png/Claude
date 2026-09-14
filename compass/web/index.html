@@ -16,7 +16,7 @@
     <button type="button" disabled>Market</button>
     <button type="button" id="nav-projects">Projects</button>
     <button type="button" id="nav-drops">Drops</button>
-    <button type="button" disabled>Settings</button>
+    <button type="button" id="nav-settings">Settings</button>
   </div>
   <div class="search">
     <input id="search" type="search" placeholder="Search any item" autocomplete="off" spellcheck="false">
@@ -26,6 +26,10 @@
 
 <main class="page">
   <div id="game-update" class="updateband" hidden></div>
+  <!-- A drop cleared one of his five alert thresholds.  On every screen, never
+       a pop-up, and it stays until he dismisses it: a band that goes away on
+       its own is a band he can miss. -->
+  <div id="alert-band" class="alertband" hidden></div>
   <!-- The same band control, for the one thing Compass cannot work out by
        itself: it saw a legendary arrive while other things left, and only he
        knows whether that was a forge.  On every screen, never a pop-up, and it
@@ -291,6 +295,19 @@
     </div>
   </section>
 
+  <section id="settings" hidden>
+    <div class="panel">
+      <div class="panel-head"><h2 id="set-alerts-title">Drop alerts</h2>
+        <div class="subline" id="set-alerts-sub"></div></div>
+      <div id="set-alerts"></div>
+    </div>
+    <div class="panel">
+      <div class="panel-head"><h2 id="set-silence-title">What the alerts did</h2>
+        <div class="subline" id="set-silence-sub"></div></div>
+      <div id="set-silence"></div>
+    </div>
+  </section>
+
   <div id="welcome" hidden class="placeholder">Search any item above to open its screen.</div>
 </main>
 
@@ -312,6 +329,7 @@
 
 <script src="/static/app.js"></script>
 <script src="/static/drops.js"></script>
+<script src="/static/alerts.js"></script>
 <script src="/static/projects.js"></script>
 <script src="/static/command.js"></script>
 </body>
