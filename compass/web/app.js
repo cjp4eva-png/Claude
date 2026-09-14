@@ -324,8 +324,12 @@ window.compassMarks = (function () {
       });
     }
     var cm = p.committed;
+    // The sentence, always.  reserved_names is a list of objects, and joining
+    // it printed "[object Object], [object Object]" where his projects belong;
+    // reserved_note is the same claims already written out as
+    // "132 to Conflux; 583 to Coalescence", with each claim's own mark on it.
     $("p-committed").innerHTML =
-      "<tr><td>Reserved by projects</td><td class=\"n num\">" + cm.reserved.toLocaleString() + '</td><td class="note">' + (cm.reserved_names.length ? cm.reserved_names.join(", ") : cm.reserved_note) + "</td></tr>" +
+      "<tr><td>Reserved by projects</td><td class=\"n num\">" + cm.reserved.toLocaleString() + '</td><td class="note">' + cm.reserved_note + "</td></tr>" +
       "<tr><td>Held back by you</td><td class=\"n num\">" + cm.held_back.toLocaleString() + '</td><td class="note"><span class="holdback"><input id="holdback-units" type="number" min="0" step="1" value="' + cm.held_back + '"> <input id="holdback-note" type="text" placeholder="why (optional)" value="' + (cm.held_back_note || "").replace(/"/g, "&quot;") + '" style="width:200px"> <button type="button" id="holdback-save">hold back</button></span></td></tr>' +
       '<tr class="total"><td>Safe to sell</td><td class="n num">' + cm.safe_to_sell.toLocaleString() + '</td><td class="note">held ' + (held === null ? "not recorded" : held.toLocaleString()) + " − reserved − held back</td></tr>";
     $("holdback-save").addEventListener("click", function () {
