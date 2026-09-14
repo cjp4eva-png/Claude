@@ -41,10 +41,16 @@ class FakeClock:
         self._mono += delta.total_seconds()
 
 
-def make_settings(root: Path, **reference_overrides: Any) -> Settings:
-    """Settings whose every folder lives under ``root``."""
+def make_settings(root: Path, *, archive_path: str = "", **reference_overrides: Any) -> Settings:
+    """Settings whose every folder lives under ``root``.
+
+    ``archive_path`` is Black Box's archive: one setting for the whole of
+    Compass, read by the Drops tab and by the health window alike, so a test
+    that wants them to agree names it once here.
+    """
     raw = {
         "features": [],
+        "drops": {"archive_path": archive_path} if archive_path else {},
         "storage": {
             "directory": str(root / "archive"),
             "gap_database": str(root / "archive" / "gaps.sqlite"),

@@ -57,10 +57,12 @@ def days_before(now: _dt.datetime, back: int, hour: int, minute: int) -> str:
 class HealthBase(unittest.TestCase):
     def setUp(self) -> None:
         self.root = temp_root()
-        self.settings = make_settings(self.root)
+        self.archive = self.root / "archive.db"
+        # One archive for the whole of Compass: the window reads the same
+        # setting the Drops tab reads, so the fixture names it once.
+        self.settings = make_settings(self.root, archive_path=str(self.archive))
         self.state = Path(self.settings.storage.state_directory)
         self.nas = self.root / "nas"
-        self.archive = self.root / "archive.db"
         self.running = {"recorder": Running(1, _dt.datetime(2026, 9, 12, 21, 2, tzinfo=_dt.timezone.utc), 84.0),
                         "puller": Running(2, None, 93.0),
                         "refresh": Running(3, None, 32.0)}
@@ -235,17 +237,41 @@ class EverythingRunningTests(HealthBase):
 
 
 class TheProgramsStopTests(HealthBase):
-    def test_a_program_that_stopped_answering(self) -> None:
+    def test_a_program_that_is_gone_says_its_task_will_put_it_back(self) -> None:
         # The whole reason this window exists: silence is a fault, not quiet.
-        self.write_recorder(checked_at=stamp(23, 37))
+        self.write_recorder(checked_at=stamp(23, 50))
+        self.running["recorder"] = None
         row = self.row(self.picture(), "recorder")
         self.assertEqual("not answering", row["chip"])
         self.assertTrue(row["problem"])
-        self.assertEqual(f"Nothing heard since {at(23, 37)}, 14 minutes ago", row["saying"])
+        self.assertEqual(f"Nothing heard since {at(23, 50)}, 1 minutes ago", row["saying"])
         self.assertEqual(f"Its task restarts it within 5 minutes. If this line is still red at "
-                         f"{at(23, 42)}, something else is wrong.", row["notes"][0])
-        self.assertEqual(f"Last price sweep {at(23, 47)} · log stopped {at(23, 37)}", row["notes"][1])
+                         f"{at(23, 56)}, something else is wrong.", row["notes"][0])
+        self.assertEqual(f"Last price sweep {at(23, 47)} · log stopped {at(23, 50)}", row["notes"][1])
         self.assertEqual("1 problem", self.picture()["header"])
+
+    def test_a_program_that_is_alive_and_silent_is_frozen_not_gone(self) -> None:
+        """The 10 September fault: a hung recorder holds its lock, so the task's
+        new copy is refused and no restart can ever come.  Telling him to wait
+        for one was advice that could not work."""
+        self.write_recorder(checked_at=stamp(23, 37))
+        row = self.row(self.picture(), "recorder")
+        self.assertEqual("frozen", row["chip"])
+        self.assertEqual("bad", row["tone"], "red and flashing, like the other")
+        self.assertTrue(row["problem"])
+        self.assertIn(f"but nothing heard since {at(23, 37)}, 14 minutes ago", row["saying"])
+        self.assertEqual("Its task cannot replace it while it is frozen: end pythonw.exe PID 1 "
+                         "in Task Manager, and the task starts a fresh copy within 5 minutes.",
+                         row["notes"][0])
+
+    def test_a_deadline_that_has_already_passed_says_so_instead(self) -> None:
+        """The window said "still red at 12:17" at 12:39.  Now, once a restart
+        should have happened and has not, the note says that."""
+        self.write_recorder(checked_at=stamp(23, 30))
+        self.running["recorder"] = None
+        row = self.row(self.picture(), "recorder")
+        self.assertEqual("It should have been restarted by now; something else is wrong.",
+                         row["notes"][0])
 
     def test_a_program_whose_process_has_gone(self) -> None:
         # The health file is fresh and the process is not there: a file says
@@ -256,10 +282,27 @@ class TheProgramsStopTests(HealthBase):
         self.assertTrue(row["problem"])
 
     def test_the_refresh_job_is_restarted_by_the_puller_not_a_task(self) -> None:
-        self.write_refresh(written_at=stamp(23, 37))
+        self.write_refresh(written_at=stamp(23, 51))
+        self.running["refresh"] = None
         row = self.row(self.picture(), "refresh")
         self.assertEqual(f"The puller restarts it within a minute. If this line is still red at "
-                         f"{at(23, 42)}, something else is wrong.", row["notes"][0])
+                         f"{at(23, 52)}, something else is wrong.", row["notes"][0])
+
+    def test_every_deadline_is_in_the_future_not_the_past(self) -> None:
+        """Counted forward from the window's own clock at every refresh."""
+        import re
+
+        self.write_recorder(checked_at=stamp(23, 50))
+        self.write_puller(written_at=stamp(23, 50))
+        self.write_refresh(written_at=stamp(23, 50))
+        for key in ("recorder", "puller", "refresh"):
+            self.running[key] = None
+        picture = self.picture()
+        for key in ("recorder", "puller", "refresh"):
+            note = self.row(picture, key)["notes"][0]
+            found = re.search(r"still red at (\d\d:\d\d)", note)
+            self.assertIsNotNone(found, note)
+            self.assertGreaterEqual(found.group(1), NOW.astimezone().strftime("%H:%M"), note)
 
     def test_two_problems_are_counted(self) -> None:
         self.write_recorder(checked_at=stamp(23, 30))
@@ -485,6 +528,46 @@ class TheDropFeedTests(HealthBase):
         row = self.row(self.picture(), "recording")
         self.assertTrue(row["problem"])
         self.assertIn("could not be read", row["saying"])
+
+
+class OneArchiveForTheWholeOfCompassTests(HealthBase):
+    """The window read %LOCALAPPDATA% while the Drops tab read the setting, so
+    the two disagreed about the newest drop and neither said which file it
+    meant."""
+
+    def test_the_setting_is_what_the_window_reads(self) -> None:
+        self.assertEqual(Path(self.settings.drops.archive_path),
+                         health.archive_path(self.settings))
+
+    def test_with_no_setting_it_falls_back_to_the_local_copy(self) -> None:
+        class NoDrops:
+            drops = None
+
+        said = str(health.archive_path(NoDrops()))
+        self.assertTrue(said.endswith(str(Path(*health.ARCHIVE_PARTS))), said)
+
+    def test_the_recording_row_names_the_file_it_read(self) -> None:
+        row = self.row(self.picture(), "recording")
+        self.assertEqual([f"read from {self.archive}"], row["notes"])
+
+    def test_the_window_and_the_drops_tab_name_the_same_newest_drop(self) -> None:
+        """Read at the same moment, off the same file, for the same machine."""
+        from compass.blackbox import Archive
+
+        mine, trouble = health.newest_drop_per_machine(health.archive_path(self.settings))
+        self.assertEqual("", trouble)
+        archive = Archive(self.settings.drops.archive_path)
+        with archive.open() as conn:
+            theirs = {str(m): str(at) for m, at in conn.execute(
+                "SELECT machine, MAX(occurred_at) FROM events GROUP BY machine")}
+        for machine, held in mine.items():
+            self.assertEqual(theirs[machine], held["newest"], machine)
+
+    def test_a_missing_archive_names_the_path_it_tried(self) -> None:
+        missing = self.root / "nowhere" / "archive.db"
+        found, trouble = health.newest_drop_per_machine(missing)
+        self.assertEqual({}, found)
+        self.assertIn(str(missing), trouble)
 
 
 class ItWritesNothingTests(HealthBase):

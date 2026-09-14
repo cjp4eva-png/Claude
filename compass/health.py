@@ -45,7 +45,11 @@ HEARTBEAT_ALLOWANCE = _dt.timedelta(minutes=3)
 #: flashes the taskbar do not read the archive twice a minute between them.
 CACHE_SECONDS = 5.0
 
-#: Where the drops are combined to, and where each computer's copy is kept.
+#: Where each computer keeps its own copy, used only when no setting says
+#: otherwise.  Which archive Compass reads is one decision, and it is
+#: ``drops.archive_path`` - the same setting the Drops tab reads, whose default
+#: is the NAS copy of the combined archive.  This window used to hard-code the
+#: local copy, so the two screens could and did disagree about the newest drop.
 ARCHIVE_ENV = "LOCALAPPDATA"
 ARCHIVE_PARTS = ("BlackBoxArchive", "archive.db")
 NAS_ARCHIVES = r"\\192.168.1.88\NAZ\GW2BlackBox-rebuild\archives"
@@ -160,21 +164,69 @@ def _read_json(path: Path) -> tuple[dict[str, Any] | None, str]:
 
 # ------------------------------------------------------------ the programs --
 
+#: What the note says once the deadline it gave has itself gone by.  A window
+#: that keeps promising a restart which never came is one he stops reading.
+OVERDUE = "It should have been restarted by now; something else is wrong."
+#: ...and what a frozen program's note says instead.  A hung process still holds
+#: the OS lock, so its task's new copy is refused and no restart can ever come:
+#: the only thing that helps is ending it.  This is the shape of the 10
+#: September freeze, when the line stayed red for hours promising a restart.
+FROZEN_NOTE = ("Its task cannot replace it while it is frozen: end pythonw.exe PID {pid} in "
+               "Task Manager, and the task starts a fresh copy within 5 minutes.")
+#: The chip on that row.  Red and flashing like the other, and not the same word,
+#: because it is not the same fault and it does not want the same thing done.
+FROZEN = "frozen"
+
+
 def _stopped_row(key: str, name: str, last_heard: Any, restart: str, trailing: str,
-                 now: _dt.datetime) -> Row:
-    """A program that is not answering, in the board's words."""
+                 now: _dt.datetime, *, minutes_to_restart: int = 5) -> Row:
+    """A program that is not running at all, in the board's words.
+
+    No process for the pid, or no pid file: nothing holds the lock, so its task
+    really can put a fresh copy up.  The deadline in the note counts forward
+    from now at every refresh - it used to be worked out from when the program
+    last spoke and never moved, so at 12:39 the window was still telling him to
+    check back at 12:17, twenty-two minutes into the past.
+    """
     parsed = parse_time(str(last_heard)) if last_heard else None
     if parsed is None:
         saying = "Nothing heard at all; it has never written a health file"
-        by = ""
+        notes = [restart.format(by=(now + _dt.timedelta(minutes=minutes_to_restart))
+                                .astimezone().strftime("%H:%M"))]
     else:
         minutes = max(0, int((now - parsed).total_seconds() // 60))
         saying = f"Nothing heard since {when(last_heard)}, {minutes} minutes ago"
-        by = (parsed + _dt.timedelta(minutes=5)).astimezone().strftime("%H:%M")
-    notes = [restart.format(by=by)] if by else [restart.format(by="shortly")]
+        if minutes > minutes_to_restart:
+            # The promise has already failed; making it again would be a lie.
+            notes = [OVERDUE]
+        else:
+            by = (now + _dt.timedelta(minutes=minutes_to_restart)).astimezone().strftime("%H:%M")
+            notes = [restart.format(by=by)]
     if trailing:
         notes.append(trailing)
     return Row(key, name, Chip("not answering", "bad"), saying, notes, problem=True)
+
+
+def _frozen_row(key: str, name: str, last_heard: Any, running: Any, trailing: str,
+                now: _dt.datetime) -> Row:
+    """A program that is alive and has stopped speaking.
+
+    Different from gone, and the difference is the whole point: a hung process
+    holds its lock for the life of the process, so its task's new copy is
+    refused and the line stays red for ever while the old note kept promising a
+    restart.  He has to end it himself, and this says so with the number he
+    needs to do it.
+    """
+    parsed = parse_time(str(last_heard)) if last_heard else None
+    minutes = max(0, int((now - parsed).total_seconds() // 60)) if parsed is not None else 0
+    since = (f"Alive since {running.started_at.astimezone():%H:%M}"
+             if getattr(running, "started_at", None) is not None else "Alive")
+    saying = (f"{since}, but nothing heard since {when(last_heard)}, {minutes} minutes ago"
+              if parsed is not None else f"{since}, but it has never written a health file")
+    notes = [FROZEN_NOTE.format(pid=getattr(running, "pid", "?"))]
+    if trailing:
+        notes.append(trailing)
+    return Row(key, name, Chip(FROZEN, "bad"), saying, notes, problem=True)
 
 
 def _recorder_row(settings: Settings, now: _dt.datetime) -> Row:
@@ -200,12 +252,18 @@ def _recorder_row(settings: Settings, now: _dt.datetime) -> Row:
         requests += f" since {running.started_at.astimezone():%H:%M}"
     notes = [cadences, f"API key {health.get('api_key') or 'not checked'} · {requests} · "
                        f"{_megabytes(running.memory_mb if running else None)}"]
-    if running is None or _too_quiet(health.get("checked_at"), now):
+    quiet = _too_quiet(health.get("checked_at"), now)
+    if running is None or quiet:
+        trailing = (f"Last price sweep {when(last.get('finished_at'))} · "
+                    f"log stopped {when(health.get('checked_at'))}")
+        # Alive and silent is not the same fault as gone, and it does not want
+        # the same thing done about it.
+        if running is not None:
+            return _frozen_row("recorder", "Market recorder", health.get("checked_at"),
+                               running, trailing, now)
         return _stopped_row("recorder", "Market recorder", health.get("checked_at"),
                             "Its task restarts it within 5 minutes. If this line is still red at "
-                            "{by}, something else is wrong.",
-                            f"Last price sweep {when(last.get('finished_at'))} · "
-                            f"log stopped {when(health.get('checked_at'))}", now)
+                            "{by}, something else is wrong.", trailing, now)
     return Row("recorder", "Market recorder", Chip("alive"), saying, notes)
 
 
@@ -244,11 +302,14 @@ def _puller_row(settings: Settings, now: _dt.datetime) -> Row:
                  "Everything cached; checking again within the hour"
         chip = Chip("idle")
     if running is None or _too_quiet(health.get("written_at"), now):
+        trailing = (f"{int(health.get('requests') or 0):,} pages read · "
+                    f"log stopped {when(health.get('written_at'))}")
+        if running is not None:
+            return _frozen_row("puller", "gw2.app puller", health.get("written_at"),
+                               running, trailing, now)
         return _stopped_row("puller", "gw2.app puller", health.get("written_at"),
                             "Its task restarts it within 5 minutes. If this line is still red at "
-                            "{by}, something else is wrong.",
-                            f"{int(health.get('requests') or 0):,} pages read · "
-                            f"log stopped {when(health.get('written_at'))}", now)
+                            "{by}, something else is wrong.", trailing, now)
     return Row("puller", "gw2.app puller", chip, saying, notes)
 
 
@@ -280,11 +341,16 @@ def _refresh_row(settings: Settings, now: _dt.datetime) -> Row:
     notes = [f"{build_words} · {adopted} · {_megabytes(running.memory_mb if running else None)}"]
 
     if running is None or _too_quiet(health.get("written_at"), now):
+        trailing = (f"{int(health.get('passes') or 0):,} checks · "
+                    f"log stopped {when(health.get('written_at'))}")
+        if running is not None:
+            return _frozen_row("refresh", "Refresh job", health.get("written_at"),
+                               running, trailing, now)
+        # A minute, not five: the puller is what puts this one back up.
         return _stopped_row("refresh", "Refresh job", health.get("written_at"),
                             "The puller restarts it within a minute. If this line is still red at "
-                            "{by}, something else is wrong.",
-                            f"{int(health.get('passes') or 0):,} checks · "
-                            f"log stopped {when(health.get('written_at'))}", now)
+                            "{by}, something else is wrong.", trailing, now,
+                            minutes_to_restart=1)
     standing_off = health.get("backoff_until")
     if standing_off:
         until = now + _dt.timedelta(seconds=float(standing_off))
@@ -395,8 +461,30 @@ def _reference_cell(settings: Settings, now: _dt.datetime, refresh: Mapping[str,
 
 # ------------------------------------------------------- the drop live feed --
 
-def archive_path() -> Path:
+def archive_path(settings: Settings | None = None) -> Path:
+    """Which Black Box archive this computer reads: the setting, or the local copy.
+
+    One source for the whole of Compass.  ``drops.archive_path`` is what the
+    Drops tab reads and what the settings page documents, so it is what this
+    window reads too.
+    """
+    said = str(getattr(getattr(settings, "drops", None), "archive_path", "") or "")
+    if said:
+        return Path(said)
     return Path(os.environ.get(ARCHIVE_ENV, "")).joinpath(*ARCHIVE_PARTS)
+
+
+def _read_only_uri(path: Path) -> str:
+    """A read-only SQLite URI for this archive, network share included.
+
+    Asked of the Drops tab's own reader rather than worked out a second time
+    here: a share has to be spelled with four slashes or SQLite reads the
+    machine name as a URI authority and refuses it, and two copies of that rule
+    are two chances to get it wrong.
+    """
+    from .blackbox import Archive
+
+    return Archive(path).uri()
 
 
 def real_name(machine: Any) -> str:
@@ -440,16 +528,18 @@ def newest_drop_per_machine(path: Path | None = None) -> tuple[dict[str, dict[st
     """
     path = path or archive_path()
     if not path.is_file():
-        return {}, f"no combined archive at {path.name} yet"
+        # Named in full, because which file it looked for is the whole question
+        # when two screens disagree about the newest drop.
+        return {}, f"no drop archive at {path} yet"
     try:
-        conn = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=2.0)
+        conn = sqlite3.connect(_read_only_uri(path), uri=True, timeout=2.0)
     except sqlite3.Error as exc:
-        return {}, f"the drop archive could not be opened ({exc.__class__.__name__})"
+        return {}, f"the drop archive at {path} could not be opened ({exc.__class__.__name__})"
     try:
         rows = conn.execute("SELECT machine, COUNT(*), MAX(occurred_at) "
                             "FROM events GROUP BY machine").fetchall()
     except sqlite3.Error as exc:
-        return {}, f"the drop archive could not be read ({exc.__class__.__name__})"
+        return {}, f"the drop archive at {path} could not be read ({exc.__class__.__name__})"
     finally:
         conn.close()
     return fold_renames(rows), ""
@@ -510,12 +600,12 @@ def _which_copy(pc: str, backups: Mapping[str, _dt.datetime] | None,
                 combine: Mapping[str, Any] | None, backup: Mapping[str, Any] | None = None) -> str:
     """Which copy of the archive those times were read from.
 
-    This window reads the combined archive on this computer.  A drop recorded
-    on another one reaches it by that computer's backup to the NAS and then this
-    computer's combine, so the line can never be fresher than the two of them
-    together - every two hours and every three.  Saying so is the honesty: a
-    line that looked live would be claiming something no copy on this disk can
-    support.
+    This window reads whichever archive ``drops.archive_path`` names, which is
+    the one the Drops tab reads.  A drop recorded on another computer reaches it
+    by that computer's backup to the NAS and then the combine, so the line can
+    never be fresher than the two of them together - every two hours and every
+    three.  Saying so is the honesty: a line that looked live would be claiming
+    something no copy anywhere can support.
     """
     combined = parse_time(str((combine or {}).get("last_run") or ""))
     at = _fed_the_combine((backups or {}).get(pc), combined, _every(backup))
@@ -529,8 +619,9 @@ def _which_copy(pc: str, backups: Mapping[str, _dt.datetime] | None,
 
 def _recording_row(now: _dt.datetime, backups: Mapping[str, _dt.datetime] | None = None,
                    combine: Mapping[str, Any] | None = None,
-                   backup: Mapping[str, Any] | None = None) -> Row:
-    per_machine, trouble = newest_drop_per_machine()
+                   backup: Mapping[str, Any] | None = None,
+                   settings: Settings | None = None) -> Row:
+    per_machine, trouble = newest_drop_per_machine(archive_path(settings))
     if trouble:
         return Row("recording", "Recording", Chip("cannot say", "bad"), trouble, [], problem=True)
     if not per_machine:
@@ -548,7 +639,10 @@ def _recording_row(now: _dt.datetime, backups: Mapping[str, _dt.datetime] | None
     copy = _which_copy(ordered[0][0], backups, combine, backup)
     if copy:
         parts.append(copy)
-    return Row("recording", "Recording", Chip("working", "busy"), " · ".join(parts), [])
+    # Which file these figures came out of, so this row and the Drops tab can be
+    # held to the same answer rather than quietly reading different archives.
+    notes = [f"read from {archive_path(settings)}"]
+    return Row("recording", "Recording", Chip("working", "busy"), " · ".join(parts), notes)
 
 
 def nas_backups(root: str | None = None) -> tuple[dict[str, _dt.datetime], str]:
@@ -693,7 +787,7 @@ def _build(settings: Settings, now: _dt.datetime) -> dict[str, Any]:
     # by the three rows that need them.
     backups, nas_trouble = nas_backups()
     backup_task, combine_task = task_info(BACKUP_TASK), task_info(COMBINE_TASK)
-    drops = [_recording_row(now, backups, combine_task, backup_task),
+    drops = [_recording_row(now, backups, combine_task, backup_task, settings),
              _backup_row(now, backups, nas_trouble, backup_task),
              _combine_row(now, combine_task)]
     problems = [r.key for r in programs + drops if r.problem] + [c.key for c in cells if c.problem]
