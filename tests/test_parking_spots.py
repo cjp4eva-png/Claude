@@ -95,6 +95,22 @@ class TheSpotListTests(unittest.TestCase):
     def test_the_gold_says_what_it_counts(self) -> None:
         self.assertIn("one of each thing the spot gives", self.said()["subline"])
 
+    def test_what_it_gives_leads_with_the_dearest_thing(self) -> None:
+        """The reason to stand at a Rich Orichalcum Vein is the orichalcum;
+        alphabetical order put Agate Orb in front of it."""
+        class Prices:
+            class reference:
+                items = {19701: type("I", (), {"id": 19701, "name": "Orichalcum Ore"})(),
+                         24507: type("I", (), {"id": 24507, "name": "Sapphire Orb"})()}
+
+            def value(self, item, qty):
+                worth = {19701: 2000, 24507: 30}.get(getattr(item, "id", 0), 0)
+                return type("V", (), {"total": worth})()
+
+        rows = command.parking(self.mine, self.store, self.plans, SPOTS, Prices())["rows"]
+        vein = next(r for r in rows if r["name"] == "Rich Orichalcum Vein")
+        self.assertTrue(vein["gives"].startswith("Orichalcum Ore"), vein["gives"])
+
 
 class ParkingAtOneTests(unittest.TestCase):
     def setUp(self) -> None:

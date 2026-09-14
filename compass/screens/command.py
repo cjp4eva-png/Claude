@@ -878,6 +878,25 @@ def _worth(spot: Any, graph: Any) -> int | None:
     return total if priced else None
 
 
+def _by_worth(spot: Any, graph: Any) -> list[dict[str, Any]]:
+    """What the spot gives, dearest first.
+
+    Alphabetical put Agate Orb at the front of a Rich Orichalcum Vein and the
+    orichalcum itself behind a fold, which is the wrong way round: the reason to
+    stand there is the thing that is worth the most.
+    """
+    def worth(gives: Mapping[str, Any]) -> int:
+        item_id = gives.get("item_id")
+        if graph is None or item_id is None:
+            return 0
+        try:
+            found = graph.reference.items.get(int(item_id))
+            return int(graph.value(found, 1).total or 0) if found is not None else 0
+        except Exception:                            # noqa: BLE001 - unpriceable sorts last
+            return 0
+    return sorted(spot.gives, key=lambda g: (-worth(g), str(g.get("item") or "")))
+
+
 def _feeds(spot: Any, plans: Mapping[str, Plan], store: ProjectStore) -> str:
     """Which active project this spot's loot is wanted by, if any."""
     wanted: list[str] = []
@@ -922,9 +941,10 @@ def parking(mine: Any, store: ProjectStore, plans: Mapping[str, Plan],
     for spot in (spots or {}).values():
         feeds = _feeds(spot, plans, store)
         worth = _worth(spot, graph)
-        gives = ", ".join(g["item"] for g in spot.gives[:4])
-        if len(spot.gives) > 4:
-            gives += f", and {len(spot.gives) - 4:,} more"
+        dearest = _by_worth(spot, graph)
+        gives = ", ".join(g["item"] for g in dearest[:4])
+        if len(dearest) > 4:
+            gives += f", and {len(dearest) - 4:,} more"
         if spot.needs:
             gives = f"{gives} · needs {spot.needs}" if gives else f"needs {spot.needs}"
         rows.append({"name": spot.what, "where": spot.where, "waypoint": spot.waypoint,
@@ -991,7 +1011,8 @@ def loot_your_spots(mine: Any, spots: Mapping[str, Any] | None = None, graph: An
                        "time": "a click", "item_id": None,
                        "how": " · ".join(p for p in (
                            spot.where if spot is not None else "",
-                           ", ".join(g["item"] for g in spot.gives[:3]) if spot is not None else "")
+                           ", ".join(g["item"] for g in _by_worth(spot, graph)[:3])
+                           if spot is not None else "")
                            if p),
                        "waypoints": [code] if code else []})
     what = f"{LOOT_YOUR_SPOTS}: {len(parked):,} spot" + ("" if len(parked) == 1 else "s")
@@ -1043,7 +1064,8 @@ def checklist(account: Any, mine: Any, store: ProjectStore, plans: Mapping[str, 
             row["where"] = spot.where if spot is not None else ""
             row["detail"] = " · ".join(
                 [p for p in (spot.where if spot is not None else "",
-                             ", ".join(g["item"] for g in spot.gives[:3]) if spot is not None else "",
+                             ", ".join(g["item"] for g in _by_worth(spot, graph)[:3])
+                             if spot is not None else "",
                              "parked by you") if p])
             # The bags answer for him when they can: more of what the spot gives
             # than there was this morning is the loot having landed.  When they
