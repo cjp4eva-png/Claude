@@ -35,6 +35,7 @@ from ..projects.model import PRIORITIES, Project, ProjectStore
 from .ages import when as price_age
 from ..forge import (FORGE_WHERE, MISTLOCK_PASSKEYS, MISTLOCK_WAYPOINT,
                      TRADERS_FORUM_WAYPOINT, forge_waypoint)
+from ..projects.plan import earn_words  # noqa: F401 - the one place these words are built
 from ..projects.plan import Line, Plan
 from ..sources.estreya import NO_TIME, next_window, when_words, where_words
 
@@ -80,10 +81,6 @@ def _crafter(line: Line) -> str:
     """``Babyrasta, Weaponsmith 500`` - who can make it and at what rating."""
     first = _clauses(line.how)[:1]
     return first[0].split(", any crafting station")[0].strip() if first else ""
-
-
-def _money(text: str) -> bool:
-    return bool(re.match(r"^\d", str(text or "")) and re.search(r"\d[gsc]\b", str(text or "")))
 
 
 def _held(text: str) -> bool:
@@ -228,9 +225,13 @@ def _one_words(line: Line) -> str:
     """
     short = max(0, line.need - line.have)
     if line.kind == "earn":
-        if line.get and line.get != "not priced" and not _money(line.get):
-            return f"Earn {line.get}"
-        return f"Earn {short:,} {line.step}" if short else f"Earn {line.step}"
+        # Asked of the plan, never worked out here.  This screen used to read the
+        # plan's get cell and guess from its exact spelling, so the day that cell
+        # started saying why a thing has no price - "not priced: it is earned,
+        # not bought" - the guard stopped matching and the line read "Earn not
+        # priced: it is earned, not bought" where it had read "Earn 3 Gift of
+        # Battle".  One place decides these words now, and it is not this one.
+        return earn_words(line)
     verb = {"buy": "Buy", "craft": "Craft", "forge": "Forge", "collect": "Collect"}.get(line.kind, "")
     if not verb:
         return line.step

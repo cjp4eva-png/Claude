@@ -457,6 +457,31 @@ def why_not_priced(step: Any) -> str:
     return NO_LISTING.format(what=name) if name else NOT_PRICED_AT_ALL
 
 
+def is_a_reason(said: Any) -> bool:
+    """Whether this cell is a reason a thing has no price rather than a figure.
+
+    A get cell that begins with "not priced" answers the Projects tab's get
+    column and nothing else.  It is never words for a *what* on any screen, and
+    a screen that guessed at that from the cell's exact spelling is how "Earn 3
+    Gift of Battle" became "Earn not priced: it is earned, not bought" the day
+    the cell started saying why.
+    """
+    return str(said or "").strip().lower().startswith("not priced")
+
+
+def earn_words(line: Any) -> str:
+    """What an earn step says it is, on whichever screen shows it.
+
+    Built here, beside the get cell, so that one place decides both and neither
+    screen has to read the other's words and guess.  How many are still short,
+    and the step's own name - never the get cell, which is a price when there is
+    one and a reason when there is not.
+    """
+    short = max(0, int(getattr(line, "need", 0) or 0) - int(getattr(line, "have", 0) or 0))
+    step = str(getattr(line, "step", "") or "")
+    return f"Earn {short:,} {step}" if short else f"Earn {step}"
+
+
 def _currency_cost(step: Step, total: int | None = None) -> str:
     """What the rest costs, in the currency it is actually paid in.
 
@@ -2928,4 +2953,7 @@ def build_plan(project: Project, *, graph: Graph, **kwargs: Any) -> Plan:
 
 __all__ = ["Column", "Line", "Plan", "PlanBuilder", "Summary", "build_plan", "COLUMNS", "SHOWN",
            "READY", "WAITING", "BLOCKED", "DONE", "BUY", "CRAFT", "EARN", "FORGE",
-           "SEEN_BY_THE_API", "NOT_MEASURED", "CHECK_IN_GAME"]
+           "SEEN_BY_THE_API", "NOT_MEASURED", "CHECK_IN_GAME",
+           "earn_words", "is_a_reason", "not_priced", "why_not_priced",
+           "NOT_PRICED", "EARNED_NOT_BOUGHT", "NO_LISTING", "OUT_OF_THE_GAME",
+           "NOT_PRICED_AT_ALL"]
