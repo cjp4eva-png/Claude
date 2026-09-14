@@ -17,6 +17,11 @@ from compass.transactions import Transaction
 DAY = "2026-09-14"
 AT = "2026-09-14T06:00:00+00:00"
 
+#: The two shapes of archive path, so the subline can be held to naming the one
+#: actually in use.  His is the first of them.
+NAS_COPY = r"\\192.168.1.88\NAZ\GW2BlackBox-rebuild\archives\DEDICATED-PC\archive.db"
+LOCAL_COPY = r"C:\Users\Alvar\AppData\Local\BlackBoxArchive\archive.db"
+
 
 def an_event(**kw) -> Event:
     base = dict(id=1, dedup_key="k", occurred_at=AT, character="Babyrasta",
@@ -75,8 +80,17 @@ class WhatItSaysTests(unittest.TestCase):
         self.assertEqual(
             "everything Black Box recorded, plus your trading-post trades from Compass's own "
             "record, newest first: drops, what you sold, what you spent · Black Box's rows from "
-            "its copy on this PC, up to a few hours behind until Compass runs where you play",
+            "the archive on this PC, up to a few hours behind until Compass runs where you play",
             self.said["subline"])
+
+    def test_the_subline_names_the_source_actually_in_use(self) -> None:
+        """It was a constant saying "its copy on this PC" whatever path was
+        configured, which was untrue on his machine: his is the NAS copy."""
+        nas = screen.build(one_day(), since=DAY, until=DAY,
+                           archive_path=NAS_COPY)
+        self.assertIn("the NAS copy of the combined archive", nas["subline"])
+        here = screen.build(one_day(), since=DAY, until=DAY, archive_path=LOCAL_COPY)
+        self.assertIn("the archive on this PC", here["subline"])
 
     def test_the_filters_are_the_four_he_chose_in_his_order(self) -> None:
         self.assertEqual(["all", "drops", "sales and purchases", "coins and currencies"],
@@ -281,6 +295,24 @@ class WhatItNeverDoesTests(unittest.TestCase):
     def test_with_no_archive_it_says_so_rather_than_showing_an_empty_list(self) -> None:
         said = screen.build([], since=DAY, until=DAY, present=False)
         self.assertIn("not being read on this computer", said["none"])
+
+    def test_the_rows_it_does_have_are_kept_when_the_other_record_is_gone(self) -> None:
+        """Black Box unreachable: the payload held thirteen of his own
+        trading-post rows and the screen threw all thirteen away."""
+        said = screen.build([], since=DAY, until=DAY, present=False,
+                            trades=[screen.trade_row(a_sale(), Named("Mystic Coin"))])
+        self.assertEqual(["Mystic Coin"], [r["name"] for r in said["rows"]])
+        self.assertIn("not being read on this computer", said["none"])
+        self.assertEqual("", said["empty"], "there is something to show")
+
+    def test_the_count_says_what_is_shown_and_what_is_missing(self) -> None:
+        said = screen.build([], since=DAY, until=DAY, present=False,
+                            trades=[screen.trade_row(a_sale(), Named("Mystic Coin"))])
+        self.assertEqual("1 shown today · 0 drops · Black Box's rows missing", said["count"])
+
+    def test_with_both_records_read_the_count_says_nothing_is_missing(self) -> None:
+        said = screen.build(one_day(), since=DAY, until=DAY)
+        self.assertNotIn("missing", said["count"])
 
 
 if __name__ == "__main__":  # pragma: no cover

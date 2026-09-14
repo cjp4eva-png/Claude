@@ -32,9 +32,37 @@ from ..graph.model import format_gold
 from ..graph.valuation import net_of_a_sale
 
 TITLE = "Drops"
-SUBLINE = ("everything Black Box recorded, plus your trading-post trades from Compass's own "
-           "record, newest first: drops, what you sold, what you spent · Black Box's rows from "
-           "its copy on this PC, up to a few hours behind until Compass runs where you play")
+#: The subline, in two halves: what the tab is, and where Black Box's half of it
+#: is read from.  The second half used to be a constant saying "its copy on this
+#: PC" whatever path was configured, which was simply untrue on his machine.
+SUBLINE_WHAT = ("everything Black Box recorded, plus your trading-post trades from Compass's own "
+                "record, newest first: drops, what you sold, what you spent")
+SUBLINE_WHERE = ("Black Box's rows from {source}, up to a few hours behind until Compass runs "
+                 "where you play")
+#: What each kind of path is called, in his words rather than as a file name.
+ON_THE_NAS = "the NAS copy of the combined archive"
+ON_THIS_PC = "the archive on this PC"
+
+
+def source_words(archive_path: Any = "") -> str:
+    """Which copy Black Box's rows are being read from, named by its kind.
+
+    A share is the combined archive every computer backs up into; anything else
+    is a copy sitting on this one.  Named by what it is, because a file path on
+    a subline tells him nothing he wants to know.
+    """
+    said = str(archive_path or "")
+    on_the_nas = said.startswith("\\\\") or said.startswith("//")
+    return SUBLINE_WHERE.format(source=ON_THE_NAS if on_the_nas else ON_THIS_PC)
+
+
+def subline(archive_path: Any = "") -> str:
+    return f"{SUBLINE_WHAT} · {source_words(archive_path)}"
+
+
+#: What the tab said before any path was known.  Kept so a caller that names no
+#: archive still gets a whole sentence rather than half of one.
+SUBLINE = subline()
 
 #: The filters, in the board's order and the board's words.
 ALL, DROPS, SALES, COINS = "all", "drops", "sales and purchases", "coins and currencies"
@@ -57,6 +85,10 @@ COLUMNS: tuple[tuple[str, str], ...] = (
 NOT_PRICED = "not priced"
 #: What the count beside the filters says, of the rows actually shown.
 COUNT = "{rows:,} shown {when} · {drops:,} drops"
+#: ...and what it adds when one of the two records could not be read at all.  A
+#: count that quietly dropped a whole record would be the screen understating
+#: the day without saying so.
+MISSING = "Black Box's rows missing"
 #: One day's heading inside the range.
 DAY_ALL = "{day} · {recorded:,} recorded · {drops:,} drops"
 DAY_SOME = "{day} · {shown:,} of {recorded:,} recorded · {drops:,} drops"
@@ -238,7 +270,8 @@ def build(feed: Sequence[tuple[str, Sequence[tuple[Event, Verdict]]]] = (), *,
           since: str = "", until: str = "", which: str = ALL, search: str = "",
           at_least: int = 0, trades: Sequence[Mapping[str, Any]] = (),
           now: _dt.datetime | None = None, recorded_by_day: Mapping[str, int] | None = None,
-          present: bool = True, searched_every_day: bool = False) -> dict[str, Any]:
+          present: bool = True, searched_every_day: bool = False,
+          archive_path: Any = "") -> dict[str, Any]:
     """The whole screen for a range of days and the four controls.
 
     ``feed`` is each day in the range with what Black Box recorded that day,
@@ -290,7 +323,7 @@ def build(feed: Sequence[tuple[str, Sequence[tuple[Event, Verdict]]]] = (), *,
     days.sort(key=lambda d: d["day"], reverse=True)
 
     return {
-        "title": TITLE, "subline": SUBLINE,
+        "title": TITLE, "subline": subline(archive_path),
         "filters": [{"key": name, "label": name, "on": name == which} for name in FILTERS],
         "columns": [{"key": key, "label": label} for key, label in COLUMNS],
         "since": since, "until": until, "from_label": FROM_LABEL, "to_label": TO_LABEL,
@@ -299,19 +332,25 @@ def build(feed: Sequence[tuple[str, Sequence[tuple[Event, Verdict]]]] = (), *,
         "searched": SEARCH_EVERY_DAY if searched_every_day else "",
         "which": which,
         "range_words": _range_words(since, until, now),
-        "count": COUNT.format(rows=shown_total, when=_range_words(since, until, now),
-                              drops=drops_total),
+        "count": (COUNT.format(rows=shown_total, when=_range_words(since, until, now),
+                               drops=drops_total)
+                  + ("" if present else f" · {MISSING}")),
         "days": days, "shown": shown_total, "drops": drops_total,
         # The same rows again, flat and newest first, for anything that wants
         # the range rather than the days it falls into.
         "rows": [row for one in days for row in one["rows"]],
         "record_mark": COMPASS_RECORD, "moved_says": MOVED,
+        # Nothing to show at all is a different thing from one record missing:
+        # with Black Box unreachable the rows Compass has are still shown, under
+        # the sentence that says which half is gone.
         "empty": "" if shown_total else NOTHING_MATCHES,
         "none": "" if present else NO_ARCHIVE,
     }
 
 
-__all__ = ["build", "row_of", "trade_row", "sale_words", "under", "matches", "TITLE", "SUBLINE",
+__all__ = ["build", "row_of", "trade_row", "sale_words", "under", "matches", "subline",
+           "source_words", "TITLE", "SUBLINE", "SUBLINE_WHAT", "SUBLINE_WHERE", "ON_THE_NAS",
+           "ON_THIS_PC", "MISSING",
            "FILTERS", "COLUMNS", "UNDER", "ALL", "DROPS", "SALES", "COINS", "NOT_PRICED",
            "COUNT", "DAY_ALL", "DAY_SOME", "DAY_CAPPED", "NO_ARCHIVE", "NOTHING_MATCHES", "COMPASS_RECORD",
            "THE_TRADING_POST", "BY_HAND", "FROM_LABEL", "TO_LABEL", "SEARCH_LABEL",

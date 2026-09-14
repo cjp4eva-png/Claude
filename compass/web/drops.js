@@ -92,7 +92,10 @@
 
     var body = $("drops-rows");
     body.innerHTML = "";
-    if (d.none) { body.appendChild(el("div", "empty", d.none)); return; }
+    // What is missing is said ABOVE what is here, never instead of it: with
+    // Black Box unreachable the payload still held thirteen of his own
+    // trading-post rows, and the screen used to throw all thirteen away.
+    if (d.none) body.appendChild(el("div", "empty", d.none));
     if (d.empty) { body.appendChild(el("div", "empty", d.empty)); return; }
     // Grouped by day, each day with its own heading and its own counts.
     (d.days || []).forEach(function (one) {

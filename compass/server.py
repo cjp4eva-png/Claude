@@ -691,7 +691,8 @@ class AppState:
         return screen.build(feed, since=since, until=until, which=which, search=search,
                             at_least=at_least, trades=self._trade_rows(),
                             recorded_by_day=recorded, present=reader.archive.present,
-                            searched_every_day=searched_every_day)
+                            searched_every_day=searched_every_day,
+                            archive_path=self.settings.drops.archive_path)
 
     def _day_verdicts(self, day: str) -> list[Any]:
         """One day of Black Box's rows, read once and kept while the reader is fresh."""
