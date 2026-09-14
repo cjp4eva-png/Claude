@@ -1722,7 +1722,8 @@ def cmd_check(args: argparse.Namespace) -> int:
     for name in sorted(contracts):
         contract = contracts[name]
         counts = measure(contract, rows=rows, reference_dir=settings.reference.directory,
-                         state_dir=settings.storage.state_directory)
+                         state_dir=settings.storage.state_directory,
+                         archive_path=settings.drops.archive_path)
         row = rows.get(name) or {}
         line = _contract_line(name, counts, row.get("fetched_at") or "")
         mark = OK if line.startswith("contract satisfied") else INFO if "not checked" in line else BAD
@@ -1747,6 +1748,8 @@ def cmd_check(args: argparse.Namespace) -> int:
              # rows still mean what they meant.
              "reference_dir": settings.reference.directory,
              "state_dir": settings.storage.state_directory,
+             # Black Box's archive, which Compass reads and never writes.
+             "archive_path": settings.drops.archive_path,
              "account": AccountState.load(settings.storage.directory),
              "achievements": achievements, "earned": earned,
              "acquisition_text": load_acquisition_text(settings.reference.directory),

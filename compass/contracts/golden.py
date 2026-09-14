@@ -654,6 +654,41 @@ def _peu_orichalcum(ctx: Mapping[str, Any]) -> tuple[bool, str]:
                   f"out of {len(rows)} nodes")
 
 
+def _a_moved_infusion_is_not_a_drop(ctx: Mapping[str, Any]) -> tuple[bool, str]:
+    """An infusion taken out of one character and put into another.
+
+    It left his bags and came back, so the drop feed shows it arriving; it is
+    not a drop, and an alert that sounded for it would sound every time he
+    re-socketed a thousand-gold infusion.  Black Box classes these itself, and
+    this asks whether that classification is reaching Compass at all - a join
+    that quietly stopped matching would leave every count exactly where it is.
+    """
+    from ..blackbox import Archive
+
+    archive = Archive(ctx.get("archive_path") or None)
+    if not archive.present:
+        return False, f"no drop archive at {archive.path}"
+    try:
+        counts = archive.table_counts()
+        with archive.open() as conn:
+            rows = conn.execute(
+                "SELECT i.name, e.occurred_at, k.class, k.reason "
+                "FROM event_class k JOIN events e ON e.dedup_key = k.dedup_key "
+                "LEFT JOIN items i ON i.id = e.entity_id AND e.entity_kind = 'item' "
+                "WHERE k.class = 'move' ORDER BY e.occurred_at DESC").fetchall()
+    except Exception as exc:                         # noqa: BLE001
+        return False, f"the drop archive could not be read ({exc.__class__.__name__})"
+    if not rows:
+        return False, "nothing in the archive is classed as a move"
+    infusions = [r for r in rows if "Infusion" in str(r["name"] or "")]
+    if not infusions:
+        return False, (f"{len(rows)} move(s) on record and not one of them an infusion: "
+                       f"{', '.join(str(r['name']) for r in rows[:4])}")
+    first = infusions[0]
+    return True, (f"no: {len(rows)} row(s) classed as moves, {len(infusions)} of them infusions - "
+                  f"{first['name']} on {str(first['occurred_at'])[:10]}, \"{first['reason']}\"")
+
+
 def _a_parking_spot_gives_something(ctx: Mapping[str, Any]) -> tuple[bool, str]:
     """What a parking spot gives, and where he stands to get it.
 
@@ -786,6 +821,7 @@ ASKERS: dict[str, Callable[[Mapping[str, Any]], tuple[bool, str]]] = {
     "peu-best-node-farm": _peu_node_farm,
     "a-bounty-starts-at-a-bounty-board": _bounty_starts_at_a_board,
     "a-parking-spot-gives-something": _a_parking_spot_gives_something,
+    "a-moved-infusion-is-not-a-drop": _a_moved_infusion_is_not_a_drop,
     "no-developer-text-on-any-line": _no_developer_text,
     "storm-wizard-acquisition-sentence": _storm_wizard_sentence,
     "held-inputs-stay-on-the-plan": _held_inputs,

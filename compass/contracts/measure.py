@@ -24,7 +24,8 @@ from .contract import Contract
 
 
 def measure(contract: Contract, *, rows: Mapping[str, Mapping[str, Any]],
-            reference_dir: str | Path = "", state_dir: str | Path = "") -> dict[str, int]:
+            reference_dir: str | Path = "", state_dir: str | Path = "",
+            archive_path: str | Path = "") -> dict[str, int]:
     """What this contract's dataset holds, in the names the contract uses."""
     if contract.unit == "dataset":
         # A group: each requirement names a dataset of its own.
@@ -42,6 +43,8 @@ def measure(contract: Contract, *, rows: Mapping[str, Mapping[str, Any]],
         return _earned(state_dir)
     if contract.dataset == "gw2app":
         return _gw2app(reference_dir)
+    if contract.dataset == "blackbox-archive":
+        return _blackbox(archive_path)
 
     row = rows.get(contract.dataset)
     return dict((row or {}).get("record_counts") or {})
@@ -64,6 +67,25 @@ def _earned(state_dir: str | Path) -> dict[str, int]:
         if isinstance(row, Mapping) and row.get("item"):
             found[str(row["item"])] = found.get(str(row["item"]), 0) + 1
     return found
+
+
+def _blackbox(archive_path: str | Path = "") -> dict[str, int]:
+    """Black Box's archive counts its own tables.
+
+    It is not a dataset Compass fetches - it belongs to the recorder on the
+    computer he plays on - so nothing in the manifest knows anything about it,
+    and the only way to say what it holds is to ask it.  Read-only, like every
+    other read of that file.
+    """
+    from ..blackbox import Archive
+
+    archive = Archive(archive_path or None)
+    if not archive.present:
+        return {}
+    try:
+        return archive.table_counts()
+    except Exception:                                # noqa: BLE001 - an unreadable archive is no counts
+        return {}
 
 
 def _gw2app(reference_dir: str | Path) -> dict[str, int]:

@@ -347,6 +347,17 @@
       ],
       "after_adoption": false,
       "note": "Measured 2026-09-14: 11 things gathered from the vein, Orichalcum Ore among them, at Crystal Oasis, Amnoon Southern Outskirts, Amnoon Waypoint [&BLsKAAA=]. The items are found by the source page on the wiki's facts and the chat code comes from api-continents, so this asks both: a count of spots would stay at two while either stopped working."
+    },
+    {
+      "id": "a-moved-infusion-is-not-a-drop",
+      "asks": "Is an infusion moved from one character to another a drop?",
+      "answer": "no: Black Box classes it as a move, and a move is never a drop",
+      "source": "GW2 Black Box",
+      "needs": [
+        "blackbox-archive"
+      ],
+      "after_adoption": false,
+      "note": "Measured 2026-09-14: 33 rows classed as moves, 29 of them infusions - Queen Bee, Chak and Festive Confetti - the newest a Jade Bot Core on 14 September, the oldest 2026-09-11. The reason Black Box records is 'it left your bags again N seconds later, in the same play session'. The count is Black Box's to change; what this guards is that the classification reaches Compass at all, because a join that stopped matching would leave every row count exactly where it was and turn every re-socketed infusion back into a drop."
     }
   ]
 }

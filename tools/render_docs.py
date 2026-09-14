@@ -32,6 +32,7 @@ SECTION_TITLES = {
     "logging": "`logging` — what gets written down",
     "reference": "`reference` — the curated datasets Compass loads from files and websites",
     "market": "`market` — the market recorder: how often to snapshot prices, order books and holdings",
+    "drops": "`drops` — where GW2 Black Box's drop archive is",
     "graph": "`graph` — the conversion graph: what you choose to override",
     "window": "`window` — the Compass window: which engine opens it, which port the local server uses",
 }

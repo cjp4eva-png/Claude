@@ -79,6 +79,10 @@ WEB_REFERENCE_SOURCES: tuple[str, ...] = (
     "wiki-promotions", "wiki-events", "wiki-spots", "gw2efficiency-legendaries", "blacklion-odds", "gemstore",
     "gw2efficiency-blacklist", "gw2app-psna", "peu-research",
 )
+#: Black Box's combined drop archive, as it is published to the NAS.  Compass
+#: reads it and never writes it; see compass/blackbox.py for why this copy and
+#: not the one under %LocalAppData%.
+DEFAULT_DROP_ARCHIVE = r"\\192.168.1.88\NAZ\GW2BlackBox-rebuild\archives\DEDICATED-PC\archive.db"
 DEFAULT_USER_AGENT = "GW2Compass/0.1 (+https://github.com/cjp4eva-png/Claude)"
 DEFAULT_WIKI_API_URL = "https://wiki.guildwars2.com/api.php"
 #: ArenaNet datasets the reference store can load.  Build-triggered rather than
@@ -337,6 +341,12 @@ OPTIONS: tuple[Option, ...] = (
     Option("logging.log_response_bodies", YESNO, False,
            "Log the full contents of every response. Off by default: the files "
            "are enormous and can contain your account data."),
+
+    Option("drops.archive_path", TEXT, DEFAULT_DROP_ARCHIVE,
+           "GW2 Black Box's drop archive, which Compass reads and never writes. "
+           "The default is the combined copy Black Box publishes to the NAS, which "
+           "is a few hours behind; point this at the archive on the computer you "
+           "play on and the drop feed becomes live."),
 
     Option("reference.directory", TEXT, DEFAULT_REFERENCE_DIR,
            "Folder holding the local copy of every reference dataset (vendors, "
@@ -738,6 +748,13 @@ class SweepSettings:
 
 
 @dataclass(frozen=True)
+class DropsSettings:
+    """Where Black Box's archive is.  Read-only, always."""
+
+    archive_path: str = DEFAULT_DROP_ARCHIVE
+
+
+@dataclass(frozen=True)
 class ReferenceSettings:
     """The reference store: where curated datasets live and how they refresh."""
 
@@ -807,6 +824,7 @@ class Settings:
     storage: StorageSettings = field(default_factory=StorageSettings)
     sweep: SweepSettings = field(default_factory=SweepSettings)
     reference: ReferenceSettings = field(default_factory=ReferenceSettings)
+    drops: DropsSettings = field(default_factory=DropsSettings)
     market: MarketSettings = field(default_factory=MarketSettings)
     graph: GraphSettings = field(default_factory=GraphSettings)
     window: WindowSettings = field(default_factory=WindowSettings)
@@ -943,6 +961,9 @@ def settings_from_values(
             watchlist=tuple(values["sweep.watchlist"]),
             ids_per_request=values["sweep.ids_per_request"],
             resume_interrupted=values["sweep.resume_interrupted"],
+        ),
+        drops=DropsSettings(
+            archive_path=expand_path(str(values["drops.archive_path"]), env),
         ),
         reference=ReferenceSettings(
             directory=expand_path(str(values["reference.directory"]), env),

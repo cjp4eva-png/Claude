@@ -1,0 +1,43 @@
+{
+  "dataset": "blackbox-archive",
+  "what": "GW2 Black Box's drop archive, which Compass reads and never writes. It is the only record of what actually dropped: the game's API says what the account holds now, never what arrived or where. The Drops tab, the alert band, the Item screen's 'Where you got it' and a plan line's 'seen in game' all read this file, so a table that lost its names or its classes would empty every one of them while the row count stayed exactly where it was.",
+  "unit": "table",
+  "measured_at": "2026-09-14",
+  "requires": [
+    {
+      "name": "events",
+      "minimum": 1000000,
+      "note": "1,504,695 on 2026-09-14, from 2026-08-11 onwards. It only grows: Black Box never rewrites a row."
+    },
+    {
+      "name": "items",
+      "minimum": 60000,
+      "note": "74,074. The archive's own name, rarity and icon for every item it has seen; without it a feed row has an id and nothing a person could read."
+    },
+    {
+      "name": "maps",
+      "minimum": 1000,
+      "note": "1,064. Where a drop happened."
+    },
+    {
+      "name": "currencies",
+      "minimum": 70,
+      "note": "79. Coin and the rest, so a currency row reads as its name."
+    },
+    {
+      "name": "sources",
+      "minimum": 1,
+      "note": "22. Which import each row came from."
+    },
+    {
+      "name": "event_class",
+      "minimum": 1,
+      "note": "77 on 2026-09-14: 44 classed as drops, 33 as moves. This is the table that keeps an infusion moved between characters out of the drops, and Black Box adds to it as it classes more. A floor of one guards the join: were the table to vanish, every move would read as a drop and a thousand-gold infusion would sound an alert every time he re-socketed it."
+    },
+    {
+      "name": "classed_move",
+      "minimum": 1,
+      "note": "33 on 2026-09-14, the oldest 2026-09-11 and the newest 2026-09-14: Queen Bee, Chak and Festive Confetti Infusions, two Jade Bot Cores, a Jade Assistant and a Karma Recycler. The count is Black Box's to change; the floor says the classification is reaching Compass at all."
+    }
+  ]
+}

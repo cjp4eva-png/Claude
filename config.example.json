@@ -64,6 +64,9 @@
     "keep_files": 7,
     "log_response_bodies": false
   },
+  "drops": {
+    "archive_path": "\\\\192.168.1.88\\NAZ\\GW2BlackBox-rebuild\\archives\\DEDICATED-PC\\archive.db"
+  },
   "reference": {
     "directory": "%UserProfile%/GW2Compass/reference",
     "local_files_directory": "N:/GW2 Compass",
