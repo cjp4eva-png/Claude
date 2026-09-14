@@ -1706,6 +1706,23 @@ def cmd_projects_priority(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_projects_do_next(args: argparse.Namespace) -> int:
+    """Print the Command Center's Do next panel as text.
+
+    The Projects tab and this panel share the plan's words, and a change to one
+    can silently change the other: an earn line read "Earn not priced: it is
+    earned, not bought" for a day because only the plan was re-read.  So the
+    pre-commit hook prints this beside the three plans it already prints, and a
+    commit that moves one screen shows the other before it can land.
+    """
+    from .screens.command import print_do_next
+
+    world = _project_world(args)
+    plans, _ = world.plans()
+    print(print_do_next(world.store, plans, world.graph.account))
+    return 0
+
+
 def cmd_projects_plan(args: argparse.Namespace) -> int:
     """Print one project's plan as text: the same columns the screen shows."""
     world = _project_world(args)
@@ -2130,6 +2147,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("name")
     p.add_argument("priority", choices=list(PRIORITIES))
     p.set_defaults(func=cmd_projects_priority)
+    p = projects_sub.add_parser("do-next",
+                                help="print the Command Center's Do next lines as text")
+    p.set_defaults(func=cmd_projects_do_next)
     p = projects_sub.add_parser("plan", help="print a project's plan as text, exactly as the screen shows it")
     p.add_argument("name")
     p.add_argument("--out", help="also write it to a file")

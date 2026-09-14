@@ -1190,7 +1190,29 @@ def build(store: ProjectStore, plans: Mapping[str, Plan], *, account: Any = None
     }
 
 
-__all__ = ["Action", "actions_for", "the_rest", "why_now", "short_cap", "group_key",
+def print_do_next(store: ProjectStore, plans: Mapping[str, Plan], account: Any = None,
+                  shown: int = SHOWN) -> str:
+    """The Do next panel as text: the lines shown, and how many follow.
+
+    The same words the screen draws, out of the same ``actions_for``, so a
+    commit can show this panel beside the plans it already prints.  These two
+    screens share the plan's words, and the one time only one of them was
+    re-read after those words changed, "Earn 3 Gift of Battle" became "Earn not
+    priced: it is earned, not bought" and nothing caught it.
+    """
+    actions = actions_for(store, plans, account)
+    lines = [f"{TITLE}: {len(actions):,} in all, {min(shown, len(actions))} shown"]
+    for action in actions[:shown]:
+        chips = " ".join(action.waypoints)
+        lines.append(f"  {action.number}. {action.what}")
+        where = action.where or "(nowhere named)"
+        lines.append(f"     {where}{(' ' + chips) if chips else ''}")
+    rest = max(0, len(actions) - shown)
+    lines.append(f"  and {rest:,} more" if rest else "  and nothing after them")
+    return chr(10).join(lines)
+
+
+__all__ = ["Action", "actions_for", "print_do_next", "the_rest", "why_now", "short_cap", "group_key",
            "Gauge", "gauges_for", "map_panel", "appointments", "checklist", "daily_crafts",
            "vault_row", "next_window", "build",
            "SHOWN", "TITLE", "SUBLINE", "COLUMNS", "VIEW_THE_REST", "PLAN_LINK", "TICK",

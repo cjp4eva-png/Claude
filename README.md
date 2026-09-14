@@ -669,12 +669,17 @@ Every dataset is measured against what it must contain, and every golden
 question is asked of the data actually in use. It ends with
 `20 contract(s), 32 of 32 question(s) answered as written down.`
 
-**Your projects, and one project's plan as text:**
+**Your projects, one project's plan, and what to do next, as text:**
 
 ```
 python -m compass projects list
 python -m compass projects plan Conflux
+python -m compass projects do-next
 ```
+
+`do-next` prints the Command Center's Do next panel. The pre-commit hook prints
+it beside the three plans, so a commit that changes one screen shows the other
+before it can land.
 
 **The health window's page, as text:**
 

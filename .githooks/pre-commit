@@ -19,7 +19,7 @@
 set -e
 
 TOUCHES=$(git diff --cached --name-only --diff-filter=ACMR | grep -E \
-    '^(compass/projects/|compass/screens/projects\.py|compass/cli\.py|compass/server\.py|compass/account\.py|compass/graph/)' || true)
+    '^(compass/projects/|compass/screens/|compass/cli\.py|compass/server\.py|compass/account\.py|compass/forge\.py|compass/graph/)' || true)
 [ -z "$TOUCHES" ] && exit 0
 
 if [ -n "$SKIP_PLAN_CHECK" ]; then
@@ -27,8 +27,8 @@ if [ -n "$SKIP_PLAN_CHECK" ]; then
     exit 0
 fi
 
-echo "pre-commit: this commit touches the plan, so the three acceptance plans are"
-echo "            being run from a clean checkout."
+echo "pre-commit: this commit touches the plan, so the three acceptance plans and the"
+echo "            Command Center's Do next panel are being run from a clean checkout."
 
 WORKTREE=$(mktemp -d 2>/dev/null || echo "${TMPDIR:-/tmp}/compass-plan-check.$$")
 TREE=$(git write-tree)
@@ -61,6 +61,27 @@ for GOAL in Aurora Conflux Coalescence; do
     fi
     echo "pre-commit: $GOAL still prints."
 done
+
+# And the Command Center's own panel, from the same checkout.  The two screens
+# share the plan's words, and the one time only one of them was re-read after
+# those words changed, "Earn 3 Gift of Battle" became "Earn not priced: it is
+# earned, not bought" and every test still passed.  Printing it here means a
+# commit that moves one screen shows the other before it can land.
+DONEXT="$WORKTREE/.do-next.txt"
+if ! (cd "$WORKTREE" && python -m compass projects do-next > "$DONEXT" 2>&1); then
+    echo
+    echo "pre-commit: REFUSED - the Command Center's Do next panel failed on what you are committing."
+    tail -n 25 "$DONEXT"
+    exit 1
+fi
+if ! grep -q "^Do next: " "$DONEXT"; then
+    echo
+    echo "pre-commit: REFUSED - Do next ran but printed no panel."
+    tail -n 25 "$DONEXT"
+    exit 1
+fi
+echo "pre-commit: the Command Center's Do next, from the same checkout:"
+sed "s/^/pre-commit:   /" "$DONEXT"
 
 # And then the truths, against those same real plans.  Printing is the floor;
 # this is the list of things every line has to be true about, and it is the only
