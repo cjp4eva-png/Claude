@@ -8,10 +8,12 @@ Built from the plan lines themselves - their source, their how, their where - so
 a count here is the count of the lines it was built from and can never drift
 away from them.
 
-A place needs two projects to be shared: a vendor only one project visits is
-that project's errand, not shared work.  An activity is different.  World versus
-World and raids are not errands but standing commitments, hours a week for as
-long as the project lasts, and one project is enough to be worth naming.
+A place needs two projects to be shared, and so does an activity: a vendor only
+one project visits is that project's errand, and World versus World for Conflux
+alone is Conflux's own work.  The panel answers one question - what do these
+projects have in common - and a row naming one project is not an answer to it.
+(Activities were named for one project when this was written; the owner had it
+removed on 2026-09-14.)
 """
 
 from __future__ import annotations
@@ -55,12 +57,14 @@ class Place:
     for_what: str = ""
     waypoint: str = ""
     projects: list[tuple[str, int]] = field(default_factory=list)
-    #: Places need two projects; activities are named for one.
+    #: Whether this is an activity rather than a place to walk to.  It changes
+    #: nothing about being shared - two projects either way - and is kept
+    #: because the row reads as an activity, not as somewhere to go.
     activity: bool = False
 
     @property
     def shared(self) -> bool:
-        return self.activity or len(self.projects) > 1
+        return len(self.projects) > 1
 
     def to_dict(self) -> dict[str, Any]:
         return {"what": self.what, "for_what": self.for_what, "waypoint": self.waypoint,

@@ -101,20 +101,38 @@ class OnlySharedPlacesTests(unittest.TestCase):
             ("Coalescence", [a_line("Large Bone", source="tp_buy")]))
         self.assertEqual([], [p.what for p in places.shared_places(store, plans)])
 
-    def test_an_activity_is_named_for_one_project_because_it_is_hours_a_week(self) -> None:
+    def test_an_activity_one_project_does_is_that_projects_work(self) -> None:
+        """The panel answers what these projects have in common.  World versus
+        World for Conflux alone, and raids for Coalescence alone, are each one
+        project's own work, and a row naming one project answers nothing."""
         store, plans = a_world(
             ("Conflux", [a_line("WvW Skirmish Claim Ticket", source="currency",
                                 how="WvW skirmish rewards"),
                          a_line("Gift of Battle", source="unknown",
                                 how="the Gift of Battle reward track in WvW - World versus World")]),
             ("Coalescence", [a_line("Legendary Insight", source="currency", how="raids")]))
+        self.assertEqual([], [p.what for p in places.shared_places(store, plans)])
+
+    def test_an_activity_both_projects_do_is_shared_like_any_other_place(self) -> None:
+        store, plans = a_world(
+            ("Conflux", [a_line("WvW Skirmish Claim Ticket", source="currency",
+                                how="WvW skirmish rewards")]),
+            ("Coalescence", [a_line("Memory of Battle", source="currency",
+                                    how="WvW skirmish rewards")]))
         found = {p.what: p for p in places.shared_places(store, plans)}
         self.assertIn("WvW - World versus World", found)
-        self.assertEqual(["Conflux"], [n for n, _ in found["WvW - World versus World"].projects])
-        self.assertEqual("Gift of Battle, WvW Skirmish Claim Ticket",
-                         found["WvW - World versus World"].for_what)
-        self.assertIn("raids", found)
-        self.assertEqual(["Coalescence"], [n for n, _ in found["raids"].projects])
+        self.assertEqual({"Conflux", "Coalescence"},
+                         {n for n, _ in found["WvW - World versus World"].projects})
+
+    def test_every_row_names_at_least_two_projects(self) -> None:
+        store, plans = a_world(
+            ("Conflux", [a_line("Ancient Bone", source="forge", how=FORGE),
+                         a_line("WvW Skirmish Claim Ticket", source="currency",
+                                how="WvW skirmish rewards")]),
+            ("Coalescence", [a_line("Mystic Clover", source="forge", how=FORGE),
+                             a_line("Legendary Insight", source="currency", how="raids")]))
+        for place in places.shared_places(store, plans):
+            self.assertGreater(len(place.projects), 1, place.what)
 
     def test_one_project_on_its_own_shares_no_place(self) -> None:
         store, plans = a_world(("Conflux", [a_line("Ancient Bone", source="forge", how=FORGE)]))
