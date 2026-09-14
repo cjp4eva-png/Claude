@@ -490,7 +490,43 @@ def seen_today(archive: Any, archive_dir: str | Path,
     return seen_lately(verdicts, holdings)
 
 
+#: The Item screen's section, and what it says when nothing ever dropped.
+WHERE_YOU_GOT_IT = "Where you got it"
+WHERE_SUB = "every time this dropped on your account, newest first"
+NEVER_SEEN = "never seen dropping on your account since Black Box began recording, {since}"
+
+
+def where_you_got_it(archive: Any, item_id: int, *, limit: int = 50) -> dict[str, Any]:
+    """Every time this thing dropped: when, who, where, out of what, how many.
+
+    Moves are left out by the reader itself - a ring moved between characters is
+    not somewhere he got one.  Nothing here is confirmed against the account's
+    reads: this is the history of what the feed saw, and it says so by being
+    called what it is.
+    """
+    from .blackbox import today as _today
+
+    try:
+        found = archive.history_for(int(item_id), limit=limit)
+        since = archive.first_day()
+    except Exception:                                # noqa: BLE001 - no archive is no history
+        return {"title": WHERE_YOU_GOT_IT, "subline": WHERE_SUB, "rows": [],
+                "none": NEVER_SEEN.format(since="the archive could not be read"), "since": ""}
+    types = item_types_for(archive, {e.source_entity_id for e in found
+                                     if e.source_entity_id}) if found else {}
+    rows = [{"when": f"{e.at().astimezone():%Y-%m-%d %H:%M}" if e.at() else e.occurred_at[:16],
+             "day": e.local_day(), "time": e.local_time(),
+             "character": e.character, "map": e.map_name or "not on record",
+             "from": _how_it_arrived(e, types), "quantity": e.quantity,
+             "worth": e.worth}
+            for e in found]
+    said = f"which begins on {since}" if since else "and the archive says no date"
+    return {"title": WHERE_YOU_GOT_IT, "subline": WHERE_SUB, "rows": rows,
+            "none": NEVER_SEEN.format(since=said), "since": since}
+
+
 __all__ = ["Verdict", "Holdings", "Seen", "seen_lately", "seen_today", "read_day",
+           "where_you_got_it", "WHERE_YOU_GOT_IT", "NEVER_SEEN",
            "classify", "classify_all",
            "item_types_for",
            "NOT_YET", "NOT_IN_THE_READS", "MOVED", "READS_BEFORE_GIVING_UP", "CONTAINER",

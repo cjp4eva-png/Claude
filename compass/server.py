@@ -565,7 +565,7 @@ class AppState:
     def seen_today(self) -> dict[int, Any]:
         """What the feed has seen drop today, kept for as long as the reader's
         own clock says, so a tab switch does not go back to the NAS."""
-        from .drops import seen_today
+        from .drops import seen_today, where_you_got_it
 
         with self.lock:
             found, at = getattr(self, "_seen", (None, None))
@@ -1468,7 +1468,10 @@ def position_payload(graph: Graph, ledger: Ledger, item: Item, basis: CostBasis,
 
 def item_payload(graph: Graph, ledger: Ledger, series: SeriesStore, item: Item, *, quantity: int | None,
                  now: _dt.datetime | None = None, holdback: dict[str, Any] | None = None,
-                 material_ids: set[int] | None = None, reservations: Any = None) -> dict[str, Any]:
+                 material_ids: set[int] | None = None, reservations: Any = None,
+                 archive: Any = None) -> dict[str, Any]:
+    from .drops import where_you_got_it
+
     now = now or _dt.datetime.now(tz=_dt.timezone.utc)
     ok, reason = graph.tradable(item)
     price = graph.market.prices.get(item.id)
@@ -1525,6 +1528,12 @@ def item_payload(graph: Graph, ledger: Ledger, series: SeriesStore, item: Item, 
                                              waiting_listings=waiting_sells),
                    "since": ledger.since_text()},
         "basis_notes": basis.notes,
+        # Where he got it: the only record of a thing arriving, which the API
+        # has never been able to answer.
+        "where_you_got_it": (where_you_got_it(archive, item.id) if archive is not None
+                             else {"title": "Where you got it", "rows": [],
+                                   "none": "the drop archive is not being read on this computer",
+                                   "subline": "", "since": ""}),
     }
 
 
@@ -1729,7 +1738,8 @@ class CompassHandler(BaseHTTPRequestHandler):
                     self._json(item_payload(graph, ledger, state.series, item, quantity=int(qty) if qty else None, now=now,
                                             holdback=state.holdbacks().get(str(item.id)),
                                             material_ids=state.material_ids,
-                                            reservations=state.reservations()))
+                                            reservations=state.reservations(),
+                                            archive=state.reader().archive))
                 elif sub == "walk":
                     qty = int((query.get("qty") or ["0"])[0])
                     ok, _ = graph.tradable(item)

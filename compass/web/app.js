@@ -247,6 +247,27 @@ window.compassMarks = (function () {
     renderTrades(d.trades.summary, d.trades.rows, d.trades.count);
     $("trades-head").textContent = "Every trade · " + d.trades.count.toLocaleString() + (d.trades.count === 1 ? " on record" : " on record");
     renderPosition(d.position_tab);
+    renderWhereYouGotIt(d.where_you_got_it);
+  }
+
+  // Where he got it: the only record of a thing arriving.  The API says what
+  // the account holds now and has never been able to say where any of it came
+  // from; this is Black Box's feed, and moves are already out of it.
+  var GOT_CAP = 10;
+  function renderWhereYouGotIt(w) {
+    if (!w) return;
+    $("p-got-head").textContent = w.title || "Where you got it";
+    $("p-got-sub").textContent = w.subline || "";
+    var body = $("p-got");
+    if (!w.rows || !w.rows.length) {
+      body.innerHTML = '<tr><td class="empty">' + (w.none || "") + "</td></tr>";
+      return;
+    }
+    var html = w.rows.map(function (r) {
+      return "<tr><td>" + r.when + "</td><td>" + (r.quantity > 0 ? "+" : "") + r.quantity.toLocaleString() +
+        "</td><td>" + r.character + "</td><td>" + r.map + '</td><td class="muted">' + r["from"] + "</td></tr>";
+    });
+    fold(body, html, GOT_CAP, function (n) { return n.toLocaleString() + " more"; }, 5);
   }
   var BOOK_CAP = 10, TRADES_CAP = 10, CHARACTERS_CAP = 5;
   function bookRows(tbody, rows) {
