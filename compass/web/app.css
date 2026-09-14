@@ -396,3 +396,16 @@ dialog .err{color:var(--down);font-size:12px}
 .planrow.landed.fading{transition:background 900ms ease,box-shadow 900ms ease;
                        background:transparent;box-shadow:inset 3px 0 0 transparent}
 @media (prefers-reduced-motion:reduce){.planrow.landed.fading{transition:none}}
+
+/* The ways fold, under its plan row and across the whole width: the ways are
+   about the step, not about one cell of it, so its left edge is the rows'. */
+.waysfold{border-left:3px solid var(--accent);background:var(--surface-2);
+          padding:8px 12px 10px;margin:0 0 6px}
+.waysfold .wayssub{color:var(--muted);font-size:12px;margin-bottom:6px}
+.wayrow{display:flex;align-items:baseline;gap:12px;padding:3px 0;font-size:13px}
+.wayrow.head{color:var(--muted);font-size:12px;border-bottom:1px solid var(--line);padding-bottom:4px}
+.wayrow .w0{flex:0 0 18px;color:var(--muted);font-variant-numeric:tabular-nums}
+.wayrow .w1{flex:1 1 auto}
+.wayrow .w2{flex:0 0 150px;text-align:right;font-variant-numeric:tabular-nums}
+.wayrow .w3{flex:0 0 190px;color:var(--muted)}
+.wayrow .w4{flex:0 0 200px;text-align:right}

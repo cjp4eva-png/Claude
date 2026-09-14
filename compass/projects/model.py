@@ -30,6 +30,12 @@ DEFAULT_PRIORITY = "Medium"
 #: What a goal can be.
 KINDS: tuple[str, ...] = ("item", "skin", "collection", "achievement")
 
+#: What a project optimises for.  Cheapest is what Compass has always done and
+#: stays the default, so adding this changes no plan he already has: a project
+#: saved before this existed has no such field and loads as cheapest.
+PLAN_FOR: tuple[str, ...] = ("cheapest", "fastest")
+DEFAULT_PLAN_FOR = "cheapest"
+
 
 @dataclass
 class Project:
@@ -52,6 +58,8 @@ class Project:
     #: The way he picked for a step, chosen on the Item screen's Get more tab
     #: and carried back here.  Step name -> what he chose.
     chosen: dict[str, dict[str, Any]] = field(default_factory=dict)
+    #: Cheapest or fastest.  His to flip; nothing flips it for him.
+    plan_for: str = DEFAULT_PLAN_FOR
 
     @property
     def done(self) -> bool:
@@ -124,6 +132,8 @@ class ProjectStore:
             project.started_at = _dt.datetime.now(tz=_dt.timezone.utc).isoformat()
         if project.priority not in PRIORITIES:
             project.priority = DEFAULT_PRIORITY
+        if project.plan_for not in PLAN_FOR:
+            project.plan_for = DEFAULT_PLAN_FOR
         self.projects.append(project)
         return project
 
@@ -139,6 +149,13 @@ class ProjectStore:
         if project is None or priority not in PRIORITIES:
             return False
         project.priority = priority
+        return True
+
+    def set_plan_for(self, name: str, plan_for: str) -> bool:
+        project = self.get(name)
+        if project is None or plan_for not in PLAN_FOR:
+            return False
+        project.plan_for = plan_for
         return True
 
     # -- the file -------------------------------------------------------------
@@ -160,7 +177,10 @@ class ProjectStore:
         for entry in raw.get("projects") or ():
             if isinstance(entry, Mapping) and entry.get("name"):
                 known = {k: v for k, v in entry.items() if k in Project.__dataclass_fields__}
-                projects.append(Project(**known))
+                project = Project(**known)
+                if project.plan_for not in PLAN_FOR:
+                    project.plan_for = DEFAULT_PLAN_FOR
+                projects.append(project)
         return cls(projects)
 
     def save(self, state_dir: str | Path) -> Path:

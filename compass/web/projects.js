@@ -144,6 +144,18 @@
     wrap.appendChild(prio);
     head.appendChild(wrap);
 
+    // Cheapest or fastest, beside the priority and in the same menu: what the
+    // plan optimises for is his choice, one project at a time.
+    var forwrap = el("div", "menuwrap");
+    var planfor = el("button", "btnish", "Plan for: " + (h.plan_for || "cheapest") + " ▾");
+    planfor.type = "button";
+    menu(planfor, (d.plan_for_choices || []).map(function (p) {
+      return { label: p, chosen: p === h.plan_for,
+               pick: function () { post("/api/projects/plan-for", { name: h.name, plan_for: p }).then(reload); } };
+    }), { right: true });
+    forwrap.appendChild(planfor);
+    head.appendChild(forwrap);
+
     // Remove asks in place.  The button becomes the question; there is no pop-up.
     var slot = el("span", "asks");
     var remove = el("button", "btnish warn", "Remove");
@@ -277,6 +289,53 @@
     }
   }
 
+  // The ways fold, under the row it belongs to and across the whole width: the
+  // ways are about the step, not about one cell of it.
+  function waysFold(d, line, row) {
+    var open = row.nextSibling;
+    if (open && open.classList && open.classList.contains("waysfold")) {
+      open.parentNode.removeChild(open);
+      return;
+    }
+    var box = el("div", "waysfold");
+    box.appendChild(el("div", "wayssub", line.ways_sub));
+    var head = el("div", "wayrow head");
+    ["", "", "coin", "time", ""].forEach(function (label, i) {
+      head.appendChild(el("span", "w" + i + (label ? "" : " blank"), label));
+    });
+    box.appendChild(head);
+    (line.ways || []).forEach(function (way, i) {
+      var r = el("div", "wayrow");
+      r.appendChild(el("span", "w0", String(i + 1)));
+      var what = el("span", "w1");
+      what.appendChild(el("span", null, way.words));
+      if (way.waypoint) {
+        what.appendChild(clicky("wp", way.waypoint, function (e) { copyCode(way.waypoint, e.target); },
+                                "copy this waypoint, then paste it into chat"));
+      }
+      if (way.short) what.appendChild(el("span", "muted", " \u00b7 " + way.short));
+      if (way.too_long) what.appendChild(el("span", "muted", " \u00b7 " + way.too_long));
+      r.appendChild(what);
+      r.appendChild(el("span", "w2", way.coin));
+      r.appendChild(el("span", "w3", way.time));
+      var pick = el("span", "w4");
+      if (way.in_use) {
+        pick.appendChild(el("span", "muted", way.state + " \u00b7 "));
+        pick.appendChild(clicky("linkish", way.action, function () {
+          post("/api/projects/way", { name: d.header.name, step: line.step, key: "" }).then(reload);
+        }, "go back to the way Compass works out"));
+      } else {
+        pick.appendChild(clicky("linkish", way.action, function () {
+          post("/api/projects/way", { name: d.header.name, step: line.step, key: way.key,
+                                      words: way.words, copper: way.copper, time: way.time }).then(reload);
+        }, "plan this step this way until you say otherwise"));
+      }
+      r.appendChild(pick);
+      box.appendChild(r);
+    });
+    row.parentNode.insertBefore(box, row.nextSibling);
+  }
+
   function planRow(d, line) {
     var row = el("div", "planrow");
     // The Command Center hands over a step by name; the row carries it so the
@@ -300,6 +359,11 @@
         // whose clock is already running says so on whichever screen he reads.
         if (line.start_now) cell.appendChild(window.compassMarks.clock());
         cell.appendChild(el("span", null, line.step));
+        if (line.ways_label) {
+          cell.appendChild(clicky("fold linkish", line.ways_label + " \u25be", function () {
+            waysFold(d, line, row);
+          }, "the ways of getting the rest of this, cheapest by coin"));
+        }
         if (line.start_now) {
           var chip = el("span", "chip startnow",
                         "START NOW · " + line.start_now + " DAY" + (line.start_now === 1 ? "" : "S"));

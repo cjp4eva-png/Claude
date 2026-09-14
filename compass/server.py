@@ -1587,8 +1587,11 @@ class CompassHandler(BaseHTTPRequestHandler):
                 self._file(WEB_DIR / "index.html")
             elif path == "/api/projects":
                 built = state.plans()
+                graph, _ = state.snapshot()
                 view = projects_screen.build(built["store"], built["plans"], built["reservations"],
-                                             built["overlaps"], open_name=(query.get("open") or [""])[0])
+                                             built["overlaps"], open_name=(query.get("open") or [""])[0],
+                                             data=state.requirements(), account=graph.account,
+                                             currencies=graph.reference.currencies)
                 payload = view.to_dict()
                 plan = built["plans"].get(view.open_project)
                 payload["subtitle"] = projects_screen.subtitle(plan) if plan else ""
@@ -1724,6 +1727,11 @@ class CompassHandler(BaseHTTPRequestHandler):
                 raise ValueError("a priority is High, Medium or Low")
             state.save_projects(store)
             return {"ok": True, "open": project.name, "priority": project.priority}
+        if what == "plan-for":
+            if not store.set_plan_for(project.name, str(body.get("plan_for") or "")):
+                raise ValueError("plan for cheapest or fastest")
+            state.save_projects(store)
+            return {"ok": True, "open": project.name, "plan_for": project.plan_for}
         if what == "pin":
             pin_stack(project, str(body.get("step") or ""), int(body.get("units") or 0))
             state.save_projects(store)
@@ -1739,6 +1747,21 @@ class CompassHandler(BaseHTTPRequestHandler):
             project.said_done.pop(step, None)
             state.save_projects(store)
             return {"ok": True, "open": project.name, "step": step, "said_done_at": ""}
+        if what == "way":
+            # The same pick the Get more tab makes, made from the plan line's own
+            # fold: it is kept until he says "let Compass choose".
+            step = str(body.get("step") or "")
+            if not step:
+                raise ValueError("say which step")
+            key = str(body.get("key") or "")
+            if key:
+                project.chosen[step] = {"key": key, "text": str(body.get("words") or ""),
+                                        "copper": body.get("copper"),
+                                        "time": str(body.get("time") or "")}
+            else:
+                project.chosen.pop(step, None)
+            state.save_projects(store)
+            return {"ok": True, "open": project.name, "step": step, "chosen": project.chosen.get(step)}
         if what == "chose":
             step = str(body.get("step") or "")
             if not step:

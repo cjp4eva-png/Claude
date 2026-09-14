@@ -15,7 +15,8 @@ from dataclasses import dataclass, field
 from typing import Any, Mapping, Sequence
 
 from ..graph.model import format_gold
-from ..projects.model import PRIORITIES, Project, ProjectStore
+from ..projects import ways
+from ..projects.model import PLAN_FOR, PRIORITIES, Project, ProjectStore
 from ..projects.plan import COLUMNS, DONE, SHOWN, Line, Plan
 from ..projects.sharing import RULE, Overlap, Reservations
 
@@ -85,6 +86,7 @@ class ProjectsView:
             "lines": self.lines, "shown": self.shown, "total": self.total,
             "shared": self.shared, "notes": self.notes, "unconfirmed": self.unconfirmed,
             "empty": self.empty, "priorities": list(PRIORITIES),
+            "plan_for_choices": list(PLAN_FOR),
         }
 
 
@@ -144,8 +146,25 @@ def _summary_boxes(plan: Plan) -> list[dict[str, Any]]:
     ]
 
 
-def _line_row(line: Line) -> dict[str, Any]:
+def _ways_of(line: Line, project: Project, plan: Plan, *, data: Any = None,
+             account: Any = None, currencies: Mapping[int, Any] | None = None) -> list[dict[str, Any]]:
+    """The ways this line could be done, for its own fold.
+
+    Only where there is more than one: a line with a single road on record has
+    nothing to fold, and a fold that opens onto one row is a fold that wasted
+    his click.
+    """
+    found = ways.ways_for(line, data=data, account=account, currencies=currencies,
+                          project=project.name, days=plan.summary.days_left,
+                          picked=project.chosen.get(line.step))
+    return [w.to_dict() for w in found] if len(found) > 1 else []
+
+
+def _line_row(line: Line, ways_open: Sequence[dict[str, Any]] = ()) -> dict[str, Any]:
     return {
+        "ways": list(ways_open),
+        "ways_label": (f"{len(ways_open)} ways" if ways_open else ""),
+        "ways_sub": ways.fold_words(max(0, line.need - line.have)) if ways_open else "",
         "state": line.state, "kind": line.kind, "step": line.step, "item_id": line.item_id,
         "need": line.need, "have": line.have, "short": line.short,
         "get": line.get, "time": line.time, "how": line.how,
@@ -174,7 +193,9 @@ def _shared(overlaps: Sequence[Overlap], reservations: Reservations) -> dict[str
 # ------------------------------------------------------------------- build ---
 
 def build(store: ProjectStore, plans: Mapping[str, Plan], reservations: Reservations,
-          overlaps: Sequence[Overlap] = (), *, open_name: str = "") -> ProjectsView:
+          overlaps: Sequence[Overlap] = (), *, open_name: str = "",
+          data: Any = None, account: Any = None,
+          currencies: Mapping[int, Any] | None = None) -> ProjectsView:
     """The whole screen for one open project."""
     view = ProjectsView()
     active = store.active
@@ -198,6 +219,7 @@ def build(store: ProjectStore, plans: Mapping[str, Plan], reservations: Reservat
 
     view.header = {
         "name": project.name, "priority": project.priority,
+        "plan_for": project.plan_for,
         "chip": project.priority.upper(),
         "what": _what_it_is(project),
         "started": project.started_at[:10] if project.started_at else "",
@@ -213,7 +235,9 @@ def build(store: ProjectStore, plans: Mapping[str, Plan], reservations: Reservat
     view.summary = _summary_boxes(plan)
     view.columns = [{"key": c.key, "label": c.label, "width": c.width, "numeric": c.numeric}
                     for c in COLUMNS]
-    view.lines = [_line_row(l) for l in plan.lines]
+    view.lines = [_line_row(l, _ways_of(l, project, plan, data=data, account=account,
+                                        currencies=currencies))
+                  for l in plan.lines]
     view.total = len(plan.lines)
     view.shown = SHOWN
     view.shared = _shared(overlaps, reservations)
