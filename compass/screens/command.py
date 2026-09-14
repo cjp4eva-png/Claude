@@ -679,25 +679,25 @@ ADD_BOX = ("add an activity: search, or type your own words · daily, weekly or 
 PARKING_TITLE = "Parking spots"
 PARKING_SUB = ("spots that feed a project first, then the rest by what they give · "
                "you choose which character stands where · \"park here\" adds the spot to Your "
-               "list, daily, ticked when the loot lands in your bags")
+               "list, daily, ticked when the loot lands in your bags · the names come from Fast "
+               "Farming's parking page, read by hand and never scraped; everything beside them "
+               "is off the spot's own wiki page")
 #: What the gold beside a spot actually counts.  How many of each thing a spot
 #: drops is on nobody's page, so the only honest figure is one of each at
 #: today's prices - said here rather than left to look like a measurement.
 WORTH_MEANS = ("the gold is one of each thing the spot gives, at today's prices: how many of "
                "each actually drop is not on the wiki")
 PARKING_COLUMNS: tuple[tuple[str, str], ...] = (
-    ("name", "spot"), ("where", "where"), ("gives", "gives, once a day per character"),
+    ("name", "spot"), ("where", "where"), ("gives", "gives"), ("often", "how often"),
     ("feeds", "feeds"), ("park", ""))
 SHOW_THE_LIST = "show the list"
 HIDE_THE_LIST = "hide the list"
 PARK_HERE = "park here"
 PARKED = "parked · take it off"
 FEEDS_NOTHING = "none of your projects"
-#: The rest of Fast Farming's page, which nobody has checked against the wiki.
-THE_REST_OF_THE_LIST = "the rest of the list"
-THE_REST_NOT_ON_RECORD = ("every spot's own wiki page is read once, for what it gives and where; "
-                          "the names come from Fast Farming's parking page, read by hand, never "
-                          "scraped")
+#: A spot whose page never says what it holds.  Said out loud: an empty column
+#: reads like a spot that gives nothing, which is a different claim.
+GIVES_NOT_ON_THE_PAGE = "what it gives is not on its wiki page"
 #: The one line the parked spots make on Do next, however many there are.
 LOOT_YOUR_SPOTS = "loot your parked spots"
 #: What a parked spot is on his list.
@@ -933,7 +933,7 @@ def parking(mine: Any, store: ProjectStore, plans: Mapping[str, Plan],
     one today; the rest follow by what a visit is worth.  Nothing is parked
     until he parks it, and no row ever names a character.
     """
-    from ..sources.wiki_spots import NOT_ON_RECORD, unmapped
+    from ..sources.wiki_spots import unmapped
 
     parked = {a.what.lower() for a in getattr(mine, "activities", ())
               if a.kind == PARKING_KIND}
@@ -945,19 +945,18 @@ def parking(mine: Any, store: ProjectStore, plans: Mapping[str, Plan],
         gives = ", ".join(g["item"] for g in dearest[:4])
         if len(dearest) > 4:
             gives += f", and {len(dearest) - 4:,} more"
+        if not gives:
+            gives = GIVES_NOT_ON_THE_PAGE
         if spot.needs:
-            gives = f"{gives} · needs {spot.needs}" if gives else f"needs {spot.needs}"
+            gives = f"{gives} · needs {spot.needs}"
         rows.append({"name": spot.what, "where": spot.where, "waypoint": spot.waypoint,
-                     "gives": gives, "feeds": feeds or FEEDS_NOTHING,
+                     "gives": gives, "often": spot.how_often,
+                     "feeds": feeds or FEEDS_NOTHING,
                      "worth": worth, "parked": spot.what.lower() in parked,
                      "action": PARKED if spot.what.lower() in parked else PARK_HERE,
-                     "note": spot.note})
+                     "also_called": ", ".join(spot.also_called), "note": spot.note})
     rows.sort(key=lambda r: (0 if r["feeds"] != FEEDS_NOTHING else 1,
                              -(r["worth"] or 0), r["name"]))
-    rows.append({"name": THE_REST_OF_THE_LIST, "where": NOT_ON_RECORD, "waypoint": "",
-                 "gives": THE_REST_NOT_ON_RECORD, "feeds": "", "worth": None,
-                 "parked": False, "action": "", "note": "",
-                 "muted": True})
     return {"title": PARKING_TITLE, "subline": f"{PARKING_SUB} · {WORTH_MEANS}",
             "columns": [{"key": k, "label": l} for k, l in PARKING_COLUMNS],
             "rows": rows, "show": SHOW_THE_LIST, "hide": HIDE_THE_LIST,

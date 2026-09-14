@@ -1,23 +1,28 @@
 {
   "dataset": "wiki-spots",
-  "what": "Parking spots: where a character stands so that tomorrow it can loot. Which spots exist is typed in by hand from Fast Farming's alt parking page, which is bot-protected and never read by a program; what each one gives comes from the wiki's own gathered-and-contained facts, and where it is resolves to a chat code against api-continents. Without it the Command Center's spot list is a list of names with nothing behind them.",
+  "what": "Parking spots: where a character stands so that tomorrow it can loot. Which spots exist is typed in by hand from Fast Farming's alt parking page, which is bot-protected and never read by a program; what each one gives comes from the wiki's own gathered-and-contained facts, where it is resolves to a chat code against api-continents, and how often comes off the spot's own page or is said to be missing. Without it the Command Center's spot list is a list of names with nothing behind them.",
   "unit": "spot",
   "measured_at": "2026-09-14",
   "requires": [
     {
       "name": "spots",
-      "minimum": 1,
-      "note": "2 on 2026-09-14 - Rich Orichalcum Vein and Large Chest of Vigilance - which is what the design session checked against the wiki, not the whole of Fast Farming's page. The floor is one: the list grows as names are checked, and a file with nothing in it means the pull read nothing."
+      "minimum": 45,
+      "note": "53 on 2026-09-14: all 57 rows of Fast Farming's page, less the two that are row 43's spot with its key bought another way, less the second Grand Chest row which is the same wiki page, and less Elder Wood Log, which no single node page covers. The floor is well under 53 because one page being renamed is one row lost, not a broken pull; a file that has lost a third of its spots is."
     },
     {
       "name": "with_a_waypoint",
-      "minimum": 1,
-      "note": "2 of 2 on 2026-09-14: Amnoon Waypoint [&BLsKAAA=] named by the seed, and Still Waters Speaking Waypoint [&BDkMAAA=] worked out from the Shrine of the Vigilant Eagle's own coordinates because neither page names one. A chat code that stopped resolving is invisible in a count of spots."
+      "minimum": 12,
+      "note": "18 of 53 on 2026-09-14. The other 35 are node types that spawn all over the world, and chests whose page names no one place, so there is nothing to resolve. A chat code that stopped resolving is invisible in a count of spots, which is why it is counted on its own."
     },
     {
       "name": "gives",
-      "minimum": 10,
-      "note": "26 on 2026-09-14 (11 for the vein, 15 for the chest). What a spot gives is the whole point of parking at it, and the facts are found by their source page: a change to how they are filed would leave the spots in place and empty them out."
+      "minimum": 200,
+      "note": "360 on 2026-09-14 across 34 spots; the other 19 are jumping puzzles and chests whose pages never say what is in them. What a spot gives is the whole point of parking at it, and the facts are found by their source page: a change to how they are filed would leave every spot in place and empty them all out."
+    },
+    {
+      "name": "how_often_on_the_page",
+      "minimum": 1,
+      "note": "6 of 53 on 2026-09-14 - Greater Arcane Chest, Hero challenge, Inquest Hologram, Quartz Crystal Formation, Varietal Cilantro and Varietal Peppercorn. The other 47 read \"how often: not on the page\", which is the truth about those pages and not a fault. The floor is one because that sentence is found by reading prose off the page: if the reading broke, every spot would go silent at once and nothing else would notice."
     }
   ]
 }

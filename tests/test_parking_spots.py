@@ -8,6 +8,7 @@ he owns.
 from __future__ import annotations
 
 import datetime as _dt
+import re
 import unittest
 from pathlib import Path
 
@@ -21,15 +22,21 @@ from tests.compass_support import temp_root
 
 NOW = _dt.datetime(2026, 9, 14, 12, 0, tzinfo=_dt.timezone.utc)
 
+#: A price the way the game writes one, which is how Fast Farming writes its
+#: profit.  Nothing off his page may appear anywhere in ours.
+GOLD = re.compile(r"\d+\s*[gsc](?![a-z])")
+
 VEIN = wiki_spots.Spot(
     what="Rich Orichalcum Vein", page="Rich Orichalcum Vein", map_name="Crystal Oasis",
     area="Amnoon Southern Outskirts", waypoint_name="Amnoon Waypoint", waypoint="[&BLsKAAA=]",
+    also_called=["Orichalcum Ore"],
     gives=[{"item": "Orichalcum Ore", "item_id": 19701, "how": "gathered"},
            {"item": "Sapphire Orb", "item_id": 24507, "how": "gathered"}])
 CHEST = wiki_spots.Spot(
     what="Large Chest of Vigilance", page="Large Chest of Vigilance", map_name="Bjora Marches",
     area="Shrine of the Vigilant Eagle", waypoint="[&BDkMAAA=]",
-    needs="Essence of Valor, tier 2",
+    needs="Essence of Valor Tier 2", also_called=["Large Chest of Essence"],
+    how_often="Each chest can be opened once per day per account.",
     gives=[{"item": "Eternal Ice Shard", "item_id": 88045, "how": "contained"}])
 SPOTS = {VEIN.what: VEIN, CHEST.what: CHEST}
 
@@ -73,11 +80,36 @@ class TheSpotListTests(unittest.TestCase):
         for row in rows[:2]:
             self.assertEqual("none of your projects", row["feeds"])
 
-    def test_the_rest_of_the_list_says_it_is_not_on_record(self) -> None:
-        last = self.said()["rows"][-1]
-        self.assertEqual("the rest of the list", last["name"])
-        self.assertEqual("not on record yet", last["where"])
-        self.assertEqual("", last["action"], "there is nothing to park at yet")
+    def test_every_row_is_a_spot_he_can_park_at(self) -> None:
+        """The whole of Fast Farming's page is mapped now, so there is no
+        placeholder row left saying the rest of it has not been read."""
+        rows = self.said()["rows"]
+        self.assertEqual(2, len(rows))
+        for row in rows:
+            self.assertEqual("park here", row["action"])
+
+    def test_a_spot_carries_what_fast_farming_calls_it(self) -> None:
+        """His own list says "Orichalcum Ore"; the wiki says "Rich Orichalcum
+        Vein". Both are on the row so the two lists can be read together."""
+        vein = next(r for r in self.said()["rows"] if r["name"] == "Rich Orichalcum Vein")
+        self.assertEqual("Orichalcum Ore", vein["also_called"])
+
+    def test_how_often_is_the_page_word_or_it_says_the_page_is_silent(self) -> None:
+        rows = {r["name"]: r for r in self.said()["rows"]}
+        self.assertEqual("Each chest can be opened once per day per account.",
+                         rows["Large Chest of Vigilance"]["often"])
+        self.assertEqual("how often: not on the page",
+                         rows["Rich Orichalcum Vein"]["often"],
+                         "the vein's page never says, and nothing is invented for it")
+
+    def test_a_spot_whose_page_never_says_what_it_holds_says_so(self) -> None:
+        """An empty column reads like a chest that gives nothing, which is a
+        different claim from a page that never listed its contents."""
+        empty = wiki_spots.Spot(what="Magnificent Chest", page="Magnificent Chest")
+        row = command.parking(self.mine, self.store, self.plans,
+                              {"Magnificent Chest": empty})["rows"][0]
+        self.assertEqual("what it gives is not on its wiki page", row["gives"])
+        self.assertEqual("wherever one spawns: the page names no single place", row["where"])
 
     def test_no_row_names_a_character(self) -> None:
         """He decides who stands where; a program that assigned his alts would
@@ -89,8 +121,8 @@ class TheSpotListTests(unittest.TestCase):
 
     def test_a_name_that_maps_to_no_wiki_page_is_left_off_with_its_reason(self) -> None:
         unmapped = self.said()["unmapped"]
-        self.assertEqual(["Large Chest of Essence"], [u["what"] for u in unmapped])
-        self.assertIn("no wiki page", unmapped[0]["why"])
+        self.assertEqual(["Elder Wood Log"], [u["what"] for u in unmapped])
+        self.assertIn("no one node page", unmapped[0]["why"])
 
     def test_the_gold_says_what_it_counts(self) -> None:
         self.assertIn("one of each thing the spot gives", self.said()["subline"])
@@ -123,7 +155,7 @@ class ParkingAtOneTests(unittest.TestCase):
 
     def test_nothing_is_parked_until_he_parks_it(self) -> None:
         rows = command.parking(self.mine, self.store, self.plans, SPOTS)["rows"]
-        self.assertEqual(["park here", "park here", ""], [r["action"] for r in rows])
+        self.assertEqual(["park here", "park here"], [r["action"] for r in rows])
         self.assertIsNone(command.loot_your_spots(self.mine, SPOTS))
 
     def test_parking_puts_it_on_his_list_and_on_do_next(self) -> None:
@@ -169,6 +201,92 @@ class ParkingAtOneTests(unittest.TestCase):
         row = next(r for r in said["yours"] if r["name"] == "Rich Orichalcum Vein")
         self.assertEqual("☐ I did this today", row["state"])
         self.assertFalse(row["ticked"])
+
+
+class ReadingTheWikiPageTests(unittest.TestCase):
+    """Everything on a spot row bar its name comes off its own wiki page."""
+
+    def test_an_infobox_is_read_whole_even_when_a_value_holds_a_template(self) -> None:
+        """A pattern that stops at the first "}}" cuts the box in half and
+        loses every field after the nested one."""
+        kind, box = wiki_spots.infobox("""{{Object infobox
+| location = {{icon|chest}} [[Bjora Marches]]
+| req = Essence of Valor Tier 2
+}}
+Some prose.""")
+        self.assertEqual("object infobox", kind)
+        self.assertEqual("Bjora Marches", wiki_spots.plain(box["location"]))
+        self.assertEqual("Essence of Valor Tier 2", box["req"])
+
+    def test_how_often_is_the_sentence_the_page_wrote(self) -> None:
+        said = wiki_spots.how_often_of("""{{Object infobox
+| type = chest
+}}
+[[Greater Arcane Chest]]s are chests. Each chest can be opened once per day per account. More.""")
+        self.assertEqual("Each chest can be opened once per day per account.", said)
+
+    def test_a_page_that_never_says_how_often_says_that_instead(self) -> None:
+        """Forty-seven of these pages never mention a reset. Answering "once a
+        day per character" for all of them would be our guess in the wiki's
+        mouth."""
+        said = wiki_spots.how_often_of("""{{Object infobox
+| gives = Orichalcum Ore
+}}
+[[Rich Orichalcum Vein]]s can be mined 10 times.""")
+        self.assertEqual("how often: not on the page", said)
+
+    def test_a_heading_or_a_bullet_is_never_read_as_a_sentence(self) -> None:
+        said = wiki_spots.how_often_of("== Rewards ==\n* a chest, once per day\nNo prose here")
+        self.assertEqual("how often: not on the page", said)
+
+    def test_coordinates_come_back_as_two_numbers(self) -> None:
+        self.assertEqual((35227.0, 31798.0), wiki_spots.coordinates("[35227,31798,2]"))
+        self.assertEqual((None, None), wiki_spots.coordinates(""))
+
+    def test_the_infobox_fills_in_what_the_wiki_facts_never_knew(self) -> None:
+        gives = wiki_spots.from_the_infobox({"gives": "[[Clam]], [[Pearl]]"})
+        self.assertEqual(["Clam", "Pearl"], [g["item"] for g in gives])
+
+    def test_a_chat_code_is_only_taken_when_the_map_data_knows_it(self) -> None:
+        class Places:
+            places = [type("P", (), {"chat_link": "[&BA4MAAA=]", "name": "Dalada Forest Waypoint"})()]
+
+        self.assertIsNotNone(wiki_spots.find_code(Places(), "[&BA4MAAA=]"))
+        self.assertIsNone(wiki_spots.find_code(Places(), "[&NOPE=]"))
+        self.assertIsNone(wiki_spots.find_code(Places(), ""))
+
+
+class TheSeedListTests(unittest.TestCase):
+    """Fast Farming's page, read by hand, and what may and may not come off it."""
+
+    def test_every_name_off_his_list_is_mapped_or_carries_its_reason(self) -> None:
+        for seed in wiki_spots.SEEDS:
+            self.assertTrue(seed.page or seed.why_not,
+                            f"{seed.what} is neither mapped nor explained")
+            self.assertTrue(seed.also_called, f"{seed.what} does not say what Fast calls it")
+
+    def test_all_fifty_seven_of_his_rows_are_accounted_for(self) -> None:
+        """Fifty-seven rows, fifty-four spots: rows 56 and 57 are row 43 with
+        its key bought another way, and Fast lists the one Grand Chest twice."""
+        names = [n for s in wiki_spots.SEEDS for n in s.also_called]
+        self.assertEqual(57, len(names))
+        self.assertEqual(57, len(set(names)), "no row is counted twice")
+
+    def test_no_spot_carries_fast_farmings_profit(self) -> None:
+        """His figures are his to read. Compass shows its own worth, out of its
+        own prices, and never repeats a number it did not work out."""
+        source = Path(wiki_spots.__file__).read_text(encoding="utf-8")
+        self.assertNotRegex(source, GOLD,
+                            "a figure off Fast Farming's page is in the file")
+        for seed in wiki_spots.SEEDS:
+            for said in (seed.note, seed.why_not):
+                self.assertNotRegex(said, GOLD, f"{seed.what}: {said}")
+
+    def test_every_chat_code_on_the_list_is_a_real_one(self) -> None:
+        """A chip that pastes a dead code into chat is worse than no chip."""
+        for seed in wiki_spots.SEEDS:
+            if seed.code:
+                self.assertRegex(seed.code, r"^\[&[A-Za-z0-9+/=]+\]$", seed.what)
 
 
 class WhatLandedInTheBagsTests(unittest.TestCase):

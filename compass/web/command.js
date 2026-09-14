@@ -365,7 +365,10 @@
                                  "copy this waypoint, then paste it into chat"));
       }
       r.appendChild(where);
-      r.appendChild(el("span", "s-gives", row.gives));
+      var gives = el("span", "s-gives", row.gives);
+      if (row.also_called) gives.title = "Fast Farming calls it: " + row.also_called;
+      r.appendChild(gives);
+      r.appendChild(el("span", "s-often", row.often || ""));
       r.appendChild(el("span", "s-feeds", row.feeds));
       var park = el("span", "s-park");
       if (row.action) {

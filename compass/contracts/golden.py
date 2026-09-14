@@ -712,9 +712,13 @@ def _a_parking_spot_gives_something(ctx: Mapping[str, Any]) -> tuple[bool, str]:
         return False, (f"the vein gives {len(names)} thing(s) and Orichalcum Ore is not one of "
                        f"them: {', '.join(str(n) for n in names[:5])}")
     if not spot.waypoint:
-        return False, f"the vein is at {spot.where or 'nowhere on record'} with no chat code"
-    return True, (f"Orichalcum Ore, one of {len(names)} thing(s) it gives, {spot.how_often}; "
-                  f"{spot.where} {spot.waypoint}")
+        return False, f"the vein is at {spot.where} with no chat code"
+    if "Orichalcum Ore" not in spot.also_called:
+        return False, ("the vein carries no name off Fast Farming's list: "
+                       f"{', '.join(spot.also_called) or 'nothing'}")
+    return True, (f"Orichalcum Ore, one of {len(names)} thing(s) it gives; {spot.where} "
+                  f"{spot.waypoint}; Fast Farming calls it {', '.join(spot.also_called)}; "
+                  f"{spot.how_often}")
 
 
 def _bounty_starts_at_a_board(ctx: Mapping[str, Any]) -> tuple[bool, str]:
