@@ -378,6 +378,13 @@ window.compassMarks = (function () {
       '<span><b style="background:' + token("--buy") + '"></b>quantity wanted</span>' +
       (h.daily.length ? '<span><i class="dash" style="border-color:' + token("--muted") + '"></i>dashed: gw2.app daily (kept apart from the recorder)</span>' : "") +
       '<span class="muted">recorder: ' + h.recorder.length + " point(s), gw2.app: " + h.daily.length + " day(s)</span>";
+    // An empty chart with a count beside it never said whether nothing happened
+    // or nothing was recorded.  The sentence says which, and since when.
+    var box = document.getElementById("history-nothing");
+    if (box) {
+      box.textContent = h.nothing || "";
+      box.hidden = !h.nothing;
+    }
   }
   function drawChart(canvas, h) {
     var dpr = window.devicePixelRatio || 1, W = canvas.clientWidth, H = canvas.clientHeight;

@@ -103,6 +103,29 @@ NO_ARCHIVE = ("Black Box's archive is not being read on this computer, so there 
               "to show yet.")
 #: Nothing survived the four controls.  Said, rather than shown as an empty list.
 NOTHING_MATCHES = "nothing in this range matches"
+#: ...and when the range itself is the reason, what is not there and since when.
+#: "Nothing in this range matches" never said whether nothing happened or
+#: nothing was recorded, which are different answers to his question.
+NOTHING_BETWEEN = "Nothing recorded between {since} and {until}."
+BLACK_BOX_BEGINS = " Black Box's recording begins on {day}"
+BLACK_BOX_NOT_READ = " Black Box's archive is not being read here"
+OUR_TRADES_BEGIN = ", and Compass's own trades on {day}."
+NO_TRADES_YET = ", and Compass has recorded no trades yet."
+#: A range that has not happened yet.
+AFTER_TODAY = " That is after today."
+#: A date the boxes cannot produce but a hand-made address can.
+NOT_A_DATE = "'{said}' is not a date; showing today"
+#: ...and a range the wrong way round, which used to be swapped without a word.
+WRONG_WAY_ROUND = "the dates were the wrong way round"
+
+
+def nothing_between(since: str, until: str, *, black_box_from: str = "",
+                    trades_from: str = "", after_today: bool = False) -> str:
+    """What the feed says when the range holds nothing, and since when."""
+    said = NOTHING_BETWEEN.format(since=since, until=until)
+    said += BLACK_BOX_BEGINS.format(day=black_box_from) if black_box_from else BLACK_BOX_NOT_READ
+    said += OUR_TRADES_BEGIN.format(day=trades_from) if trades_from else NO_TRADES_YET
+    return said + (AFTER_TODAY if after_today else "")
 
 # -- the four controls --------------------------------------------------------
 
@@ -271,7 +294,8 @@ def build(feed: Sequence[tuple[str, Sequence[tuple[Event, Verdict]]]] = (), *,
           at_least: int = 0, trades: Sequence[Mapping[str, Any]] = (),
           now: _dt.datetime | None = None, recorded_by_day: Mapping[str, int] | None = None,
           present: bool = True, searched_every_day: bool = False,
-          archive_path: Any = "") -> dict[str, Any]:
+          archive_path: Any = "", black_box_from: str = "", trades_from: str = "",
+          swapped: bool = False, bad_date: str = "") -> dict[str, Any]:
     """The whole screen for a range of days and the four controls.
 
     ``feed`` is each day in the range with what Black Box recorded that day,
@@ -334,7 +358,11 @@ def build(feed: Sequence[tuple[str, Sequence[tuple[Event, Verdict]]]] = (), *,
         "range_words": _range_words(since, until, now),
         "count": (COUNT.format(rows=shown_total, when=_range_words(since, until, now),
                                drops=drops_total)
-                  + ("" if present else f" · {MISSING}")),
+                  + ("" if present else f" · {MISSING}")
+                  # A range given the wrong way round used to be swapped in
+                  # silence, so the answer was about a range he never asked for.
+                  + (f" · {WRONG_WAY_ROUND}" if swapped else "")
+                  + (f" · {NOT_A_DATE.format(said=bad_date)}" if bad_date else "")),
         "days": days, "shown": shown_total, "drops": drops_total,
         # The same rows again, flat and newest first, for anything that wants
         # the range rather than the days it falls into.
@@ -342,15 +370,21 @@ def build(feed: Sequence[tuple[str, Sequence[tuple[Event, Verdict]]]] = (), *,
         "record_mark": COMPASS_RECORD, "moved_says": MOVED,
         # Nothing to show at all is a different thing from one record missing:
         # with Black Box unreachable the rows Compass has are still shown, under
-        # the sentence that says which half is gone.
-        "empty": "" if shown_total else NOTHING_MATCHES,
+        # the sentence that says which half is gone.  And an empty range says
+        # what is not there and since when, rather than only that it is empty.
+        "empty": ("" if shown_total else
+                  (NOTHING_MATCHES if (search or at_least or which != ALL)
+                   else nothing_between(since, until, black_box_from=black_box_from,
+                                        trades_from=trades_from,
+                                        after_today=since > today(now)))),
         "none": "" if present else NO_ARCHIVE,
     }
 
 
 __all__ = ["build", "row_of", "trade_row", "sale_words", "under", "matches", "subline",
            "source_words", "TITLE", "SUBLINE", "SUBLINE_WHAT", "SUBLINE_WHERE", "ON_THE_NAS",
-           "ON_THIS_PC", "MISSING",
+           "ON_THIS_PC", "MISSING", "nothing_between", "NOTHING_BETWEEN", "BLACK_BOX_BEGINS",
+           "OUR_TRADES_BEGIN", "AFTER_TODAY", "NOT_A_DATE", "WRONG_WAY_ROUND",
            "FILTERS", "COLUMNS", "UNDER", "ALL", "DROPS", "SALES", "COINS", "NOT_PRICED",
            "COUNT", "DAY_ALL", "DAY_SOME", "DAY_CAPPED", "NO_ARCHIVE", "NOTHING_MATCHES", "COMPASS_RECORD",
            "THE_TRADING_POST", "BY_HAND", "FROM_LABEL", "TO_LABEL", "SEARCH_LABEL",

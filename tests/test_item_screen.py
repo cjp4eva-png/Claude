@@ -126,3 +126,33 @@ class MoneyParsingTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AnEmptyChartSaysSinceWhenTests(unittest.TestCase):
+    """An empty chart with "0 point(s)" beside it is a question, not an answer."""
+
+    def words(self, **kw):
+        from compass.server import history_words
+
+        base = {"recorder": [], "daily": [], "since": "2013-01-01", "until": "2013-06-01",
+                "first_recorded": "2026-08-14", "first_daily": "2014-04-08"}
+        base.update(kw)
+        return history_words(base.pop("recorder"), base.pop("daily"), **base)
+
+    def test_it_says_what_is_missing_and_since_when(self) -> None:
+        self.assertEqual("No prices recorded between 2013-01-01 and 2013-06-01. Compass's "
+                         "recording begins on 2026-08-14; gw2.app's daily history for it "
+                         "begins on 2014-04-08.", self.words())
+
+    def test_with_points_to_draw_it_says_nothing(self) -> None:
+        self.assertEqual("", self.words(recorder=[{"t": "2026-09-14T00:00:00+00:00"}]))
+        self.assertEqual("", self.words(daily=[{"t": "2026-09-14T00:00:00+00:00"}]))
+
+    def test_it_never_invents_a_date_it_does_not_have(self) -> None:
+        said = self.words(first_recorded="", first_daily="")
+        self.assertIn("Compass has not recorded any prices yet", said)
+        self.assertIn("gw2.app has no daily history for it", said)
+
+
+if __name__ == "__main__":  # pragma: no cover
+    unittest.main()

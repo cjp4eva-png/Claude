@@ -265,6 +265,44 @@ class TheFourControlsComposeTests(unittest.TestCase):
         self.assertEqual("nothing in this range matches", said["empty"])
 
 
+class AnEmptyAnswerSaysSinceWhenTests(unittest.TestCase):
+    """"Nothing in this range matches" never said whether nothing happened or
+    nothing was recorded, which are different answers to his question."""
+
+    def empty(self, since, until, **kw):
+        return screen.build([], since=since, until=until,
+                            black_box_from="2026-08-11", trades_from="2026-06-16", **kw)["empty"]
+
+    def test_a_range_before_anything_was_recorded(self) -> None:
+        self.assertEqual("Nothing recorded between 2020-01-01 and 2020-06-01. Black Box's "
+                         "recording begins on 2026-08-11, and Compass's own trades on "
+                         "2026-06-16.", self.empty("2020-01-01", "2020-06-01"))
+
+    def test_a_range_that_has_not_happened_yet_says_so(self) -> None:
+        said = self.empty("2027-01-01", "2027-06-01")
+        self.assertTrue(said.endswith("That is after today."), said)
+
+    def test_with_neither_record_read_it_says_that_rather_than_a_date(self) -> None:
+        said = screen.build([], since="2020-01-01", until="2020-06-01")["empty"]
+        self.assertIn("Black Box's archive is not being read here", said)
+        self.assertIn("Compass has recorded no trades yet", said)
+
+    def test_a_filter_that_matched_nothing_is_still_about_the_filter(self) -> None:
+        """The range holds rows; the search is what emptied it."""
+        said = screen.build(one_day(), since=DAY, until=DAY, search="nothing like this")["empty"]
+        self.assertEqual("nothing in this range matches", said)
+
+    def test_a_date_that_is_not_a_date_is_refused_in_the_count(self) -> None:
+        said = screen.build(one_day(), since=DAY, until=DAY, bad_date="banana")["count"]
+        self.assertIn("'banana' is not a date; showing today", said)
+
+    def test_a_backwards_range_says_it_was_the_wrong_way_round(self) -> None:
+        """It used to be swapped in silence, so the answer was about a range he
+        never asked for."""
+        said = screen.build(one_day(), since=DAY, until=DAY, swapped=True)["count"]
+        self.assertIn("the dates were the wrong way round", said)
+
+
 class WhatItNeverDoesTests(unittest.TestCase):
     def test_a_move_is_never_under_drops(self) -> None:
         said = screen.build(one_day(), since=DAY, until=DAY, which=screen.DROPS)

@@ -111,6 +111,10 @@ def _utc(stamp: _dt.datetime | None) -> str | None:
     return stamp.astimezone(_dt.timezone.utc).isoformat() if stamp else None
 
 
+#: A date as the boxes send one.  Anything else came from a hand-made address.
+_A_DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
 def _whole(raw: Any) -> int:
     """A number off the query string, or nought.  Never a failure: a box he is
     halfway through typing in is not an error."""
@@ -740,9 +744,18 @@ class AppState:
             has_rows = [day for day, _ in reader.archive.days(limit=self.DAYS_BACK)]
         except Exception:                            # noqa: BLE001 - an archive that will not list
             has_rows = []
+        # A date the boxes cannot produce, but a hand-made address can: it used
+        # to be printed back as though it were a date ("today to banana").
+        bad_date = ""
+        for raw in (since, until):
+            if raw and not _A_DAY.match(raw):
+                bad_date = raw
+        if bad_date:
+            since = until = ""
         since = since or _today()
         until = until or since
-        if since > until:
+        swapped = since > until
+        if swapped:
             since, until = until, since
         # A search with the dates untouched looks across every recorded day,
         # because "when did I last see one of those" is the question it asks.
@@ -763,11 +776,21 @@ class AppState:
             except Exception:                        # noqa: BLE001 - a day that will not count
                 continue
         reader.look(day=until)
+        # Since when each record begins, read off the records themselves, so an
+        # empty range can say what is not there rather than only that it is.
+        try:
+            first_event = reader.archive.first_day() or ""
+        except Exception:                            # noqa: BLE001 - an unread archive says nothing
+            first_event = ""
+        ours = self._trade_rows()
+        trades_from = min((str(r.get("day") or "") for r in ours if r.get("day")), default="")
         return screen.build(feed, since=since, until=until, which=which, search=search,
-                            at_least=at_least, trades=self._trade_rows(),
+                            at_least=at_least, trades=ours,
                             recorded_by_day=recorded, present=reader.archive.present,
                             searched_every_day=searched_every_day,
-                            archive_path=self.settings.drops.archive_path)
+                            archive_path=self.settings.drops.archive_path,
+                            black_box_from=first_event, trades_from=trades_from,
+                            swapped=swapped, bad_date=bad_date)
 
     def _day_verdicts(self, day: str) -> list[Any]:
         """One day of Black Box's rows, read once and kept while the reader is fresh."""
@@ -1955,6 +1978,33 @@ def trades_payload(graph: Graph, ledger: Ledger, item: Item, *, since: _dt.datet
             "rows": trade_rows(ledger, book, item.id, basis), "count": len(transactions)}
 
 
+#: What an empty price history says, with the dates read off the data itself
+#: rather than typed.  An empty chart with "0 point(s)" beside it is a question,
+#: not an answer: it never says whether nothing happened or nothing was recorded.
+NO_PRICES_BETWEEN = "No prices recorded between {since} and {until}."
+RECORDING_BEGINS = " Compass's recording begins on {day}"
+NOTHING_RECORDED_YET = " Compass has not recorded any prices yet"
+GW2APP_BEGINS = "; gw2.app's daily history for it begins on {day}."
+NO_GW2APP = "; gw2.app has no daily history for it."
+
+
+def _first_day(days: list[str]) -> str:
+    return days[0] if days else ""
+
+
+def history_words(recorder: list[dict[str, Any]], daily: list[dict[str, Any]],
+                  *, since: Any, until: Any, first_recorded: str, first_daily: str) -> str:
+    """What the chart says when it has nothing to draw."""
+    if recorder or daily:
+        return ""
+    said = NO_PRICES_BETWEEN.format(since=str(since or "the beginning")[:10],
+                                    until=str(until or "today")[:10])
+    said += (RECORDING_BEGINS.format(day=first_recorded) if first_recorded
+             else NOTHING_RECORDED_YET)
+    said += GW2APP_BEGINS.format(day=first_daily) if first_daily else NO_GW2APP
+    return said
+
+
 def history_payload(series: SeriesStore, reference_dir: Path, item_id: int, *, since: _dt.datetime | None,
                     until: _dt.datetime | None, now: _dt.datetime) -> dict[str, Any]:
     points = series.read(item_id, since)
@@ -1962,12 +2012,15 @@ def history_payload(series: SeriesStore, reference_dir: Path, item_id: int, *, s
         points = [p for p in points if p.at <= until]
     recorder = [{"t": _utc(p.at), "buy": p.buy, "sell": p.sell, "wanted": p.demand, "listed": p.supply} for p in points]
     daily: list[dict[str, Any]] = []
+    first_daily = ""
     path = Path(reference_dir) / "gw2app" / "prices" / f"{int(item_id)}.json.gz"
     if path.is_file():
         try:
             with gzip.open(path, "rt", encoding="utf-8") as handle:
                 columns = (json.load(handle).get("columns") or {})
             dates = columns.get("date") or []
+            if dates:
+                first_daily = f"{_dt.datetime.fromtimestamp(int(dates[0]), tz=_dt.timezone.utc):%Y-%m-%d}"
             cols = {k: columns.get(k) or [] for k in ("buy_price", "sell_price", "buy_count", "sell_count")}
             for index, raw in enumerate(dates):
                 at = _dt.datetime.fromtimestamp(int(raw), tz=_dt.timezone.utc)
@@ -1978,8 +2031,14 @@ def history_payload(series: SeriesStore, reference_dir: Path, item_id: int, *, s
                               "wanted": get("buy_count") or 0, "listed": get("sell_count") or 0})
         except (OSError, EOFError, ValueError, json.JSONDecodeError):
             daily = []
-    return {"recorder": recorder, "daily": daily, "recorder_days": len(series.days()),
-            "from": _utc(since), "to": _utc(until or now)}
+    days = series.days()
+    return {"recorder": recorder, "daily": daily, "recorder_days": len(days),
+            "from": _utc(since), "to": _utc(until or now),
+            # What is not there, and since when.  Never an empty chart on its own.
+            "nothing": history_words(recorder, daily, since=_utc(since),
+                                     until=_utc(until or now),
+                                     first_recorded=_first_day(days), first_daily=first_daily),
+            "begins": _first_day(days), "daily_begins": first_daily}
 
 
 def span_bounds(query: dict[str, list[str]], now: _dt.datetime) -> tuple[_dt.datetime | None, _dt.datetime | None]:
