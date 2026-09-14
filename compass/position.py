@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from typing import Iterable
 
 from .graph.book import price_for_net
-from .graph.valuation import net_after_fees
+from .graph.valuation import net_of_a_sale, share_of_a_sale
 from .transactions import Transaction
 
 
@@ -104,24 +104,38 @@ def fifo(transactions: Iterable[Transaction], *, held_now: int | None = None) ->
             continue
         remaining = t.quantity
         used = t.manual_kind == "left"
-        proceeds_each = (net_after_fees(t.unit_price) if t.through_trading_post else t.unit_price) if t.unit_price is not None else None
-        fee_each = (t.unit_price - net_after_fees(t.unit_price)) if (t.through_trading_post and t.unit_price is not None) else 0
+        # What this sale actually paid out, netted on the whole sale, because
+        # that is how the trading post charges: the wiki says both fees are
+        # "based on the total sale price".  One sale, one figure - and the lots
+        # it was matched against take shares of that one figure, so the Item
+        # screen and the Drops tab can never print two different nets for it.
+        if t.unit_price is None:
+            whole = None
+        elif t.through_trading_post:
+            whole = net_of_a_sale(t.unit_price, t.quantity)
+        else:
+            whole = t.quantity * t.unit_price
+        fee_total = ((t.quantity * t.unit_price - whole)
+                     if (t.through_trading_post and whole is not None) else 0)
         sale = Sale(t, t.quantity, 0, 0, 0, 0, used)
-        if proceeds_each is not None and not used:
+        if whole is not None and not used:
             basis.sold_units += t.quantity
-            basis.sold_net += t.quantity * proceeds_each
-            basis.fees += t.quantity * fee_each
-            sale.fee = t.quantity * fee_each
+            basis.sold_net += whole
+            basis.fees += fee_total
+            sale.fee = fee_total
+        taken = 0
         while remaining > 0 and lots:
             lot = lots[0]
             take = min(remaining, lot.quantity)
             if lot.unit_price is not None:
                 sale.with_basis += take
                 sale.cost += take * lot.unit_price
-                if proceeds_each is not None and not used:
-                    sale.proceeds += take * proceeds_each
-                    basis.realised += take * (proceeds_each - lot.unit_price)
+                if whole is not None and not used:
+                    share = share_of_a_sale(whole, t.quantity, taken, take)
+                    sale.proceeds += share
+                    basis.realised += share - take * lot.unit_price
                     basis.realised_units += take
+            taken += take
             lot.quantity -= take
             remaining -= take
             if lot.quantity == 0:

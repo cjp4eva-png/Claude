@@ -30,6 +30,8 @@ when nothing unblocked exists.  Confidence propagates as the minimum.
 
 from __future__ import annotations
 
+from decimal import Decimal as _Decimal, ROUND_HALF_UP as _ROUND_HALF_UP
+
 import datetime as _dt
 import json
 import math
@@ -55,6 +57,12 @@ from .salvage import SalvageDistribution, SalvageResearch
 
 #: The trading post takes 5% on listing and 10% on sale, each at least 1c.
 #: Applied here, once, at the edge definition - never at a call site.
+#: Rounding a fee: to the nearest copper, half up, because banker's rounding
+#: on money surprises anybody who checks a figure by hand.
+_decimal = _Decimal
+_ONE = _Decimal(1)
+_HALF_UP = _ROUND_HALF_UP
+
 LISTING_FEE = 0.05
 EXCHANGE_FEE = 0.10
 COIN_CURRENCY_ID = 1
@@ -72,26 +80,77 @@ CRAFT_CANDIDATES = 6
 CRAFT_TRIES = 24
 
 
-def net_after_fees(unit_price: int) -> int:
-    """What one unit sold at ``unit_price`` actually pays out."""
-    listing = max(1, round(unit_price * LISTING_FEE))
-    exchange = max(1, round(unit_price * EXCHANGE_FEE))
-    return max(0, int(unit_price) - listing - exchange)
+def _fee(gross: int, rate: float) -> int:
+    """One fee off a whole sale, rounded to the nearest copper, never under one.
+
+    The wiki gives the two percentages, says they are "based on the total sale
+    price", and says each "has a minimum of 1 copper".  It says nothing about
+    which way a fraction of a copper goes, so it is rounded to the nearest and
+    said here rather than assumed somewhere else.  Half is rounded up, not to
+    the even copper, because banker's rounding on money surprises everybody who
+    checks it by hand.
+    """
+    return max(1, int(_decimal(gross * rate).quantize(_ONE, rounding=_HALF_UP)))
 
 
 def net_of_a_sale(unit_price: int, quantity: int = 1) -> int:
-    """What a whole sale pays out, fees charged on the sale and not on each unit.
+    """What a whole sale pays out: the one arithmetic for a recorded sale.
 
     The trading post takes 5% when the thing is listed and 10% more when it
-    sells, both off the price of the whole listing.  Twenty at 5s 22c is
-    1g 04s 40c, less 5s 22c and 10s 44c, so 88s 74c arrives - four copper less
-    than netting one unit and multiplying, because the rounding happens once
-    instead of twenty times.
+    sells, and the wiki says both are "based on the total sale price" - the
+    whole listing, not each unit in it.  Twenty at 5s 22c is 1g 04s 40c, less
+    5s 22c and 10s 44c, so 88s 74c arrives.
+
+    Every recorded sale goes through here, on the Drops tab and on the Item
+    screen alike, which is the point of it: the same sale used to print
+    88s 74c on one screen and 88s 80c on the other, because one netted the
+    whole sale and the other netted a unit and multiplied.
+
+    ``net_after_fees`` below is the other question and keeps its own arithmetic:
+    walking a book of buy orders, where each level really is a separate sale at
+    its own price, so each level is netted on its own.
     """
     gross = max(0, int(unit_price)) * max(0, int(quantity))
     if gross <= 0:
         return 0
-    return max(0, gross - max(1, round(gross * LISTING_FEE)) - max(1, round(gross * EXCHANGE_FEE)))
+    return max(0, gross - _fee(gross, LISTING_FEE) - _fee(gross, EXCHANGE_FEE))
+
+
+def listing_fee(unit_price: int, quantity: int = 1) -> int:
+    """What was taken from the wallet the moment this listing went up.
+
+    Off the whole listing, like the rest: the wiki says the fee is "immediately
+    taken from your wallet when you list or instantly sell an item".
+    """
+    gross = max(0, int(unit_price)) * max(0, int(quantity))
+    return _fee(gross, LISTING_FEE) if gross > 0 else 0
+
+
+def net_after_fees(unit_price: int) -> int:
+    """What one unit sold at ``unit_price`` pays out, netted on its own.
+
+    For an estimate that walks a book of buy orders: each price level is its own
+    sale, so each is netted on its own and the levels are added up.  A recorded
+    sale is not this - it is one sale at one price, and it goes through
+    ``net_of_a_sale`` above.
+    """
+    return max(0, int(unit_price) - _fee(int(unit_price), LISTING_FEE)
+               - _fee(int(unit_price), EXCHANGE_FEE))
+
+
+def share_of_a_sale(total: int, units: int, taken_before: int, take: int) -> int:
+    """One slice's share of a whole-sale figure, so the slices add back to it.
+
+    A sale of twenty may be matched against three different lots it was bought
+    in, and each lot wants its share of what the sale netted.  Worked out as the
+    difference between two running totals, so the shares always sum to the whole
+    and never to a copper more or less.
+    """
+    if units <= 0 or total == 0:
+        return 0
+    before = total * taken_before // units
+    after = total * (taken_before + take) // units
+    return after - before
 
 
 @dataclass

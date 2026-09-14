@@ -62,7 +62,7 @@ from .graph.factory import (build_graph, currencies_a_plan_pays_in, ensure_rates
                             stale_currencies, state_path)
 from .graph.loaders import SnapshotIndex, _latest_complete
 from .graph.model import Book, Item, Step, format_gold
-from .graph.valuation import Graph, net_after_fees
+from .graph.valuation import Graph, listing_fee, net_after_fees, net_of_a_sale
 from .holdings import fetch_holdings
 from .manifest import MANIFEST_FILENAME, parse_time
 from .position import CostBasis, Sale, fifo
@@ -1380,8 +1380,12 @@ def walk(book: Book | None, quantity: int) -> dict[str, Any]:
         "sell_now": {"net": sold.net, "filled": sold.walk.filled, "unfilled": sold.walk.unfilled,
                      "tiers": len(sold.walk.fills), "each_net": (sold.net / sold.walk.filled) if sold.walk.filled else None,
                      "worst_price": sold.walk.worst_price},
-        "list_at": ({"price": listing.price, "net_each": net_after_fees(listing.price),
-                     "net": quantity * net_after_fees(listing.price), "ahead": listing.ahead, "note": listing.note}
+        # One listing is one sale, so it is netted as one sale; the each-figure
+        # beside it is only the whole divided back, never a second sum.
+        "list_at": ({"price": listing.price,
+                     "net_each": net_of_a_sale(listing.price, quantity) // max(1, quantity),
+                     "net": net_of_a_sale(listing.price, quantity),
+                     "ahead": listing.ahead, "note": listing.note}
                     if listing else None),
     }
 
@@ -1412,7 +1416,10 @@ def trade_rows(ledger: Ledger, book: Book | None, item_id: int, basis: CostBasis
         if t.source == "api":
             what = "Bought" if t.kind == "history_buy" else "Sold"
             each = t.unit_price
-            total = (t.quantity * (net_after_fees(each) if what == "Sold" else each)) if each is not None else None
+            # A recorded sale, netted on the whole sale like every other recorded
+            # sale: the Drops tab prints the same figure for this same row.
+            total = ((net_of_a_sale(each, t.quantity) if what == "Sold" else t.quantity * each)
+                     if each is not None else None)
             rows.append({"when": _utc(t.at), "what": what, "units": t.quantity, "each": each, "total": total,
                          "status": "done", "source": "trading post", "kind": "api"})
         else:
@@ -1444,12 +1451,16 @@ def trades_summary(transactions: list[Transaction], basis: CostBasis, *, since: 
     bought_gold = sum(t.quantity * t.unit_price for t in buys)          # type: ignore[operator]
     sales = [s for s in basis.sales if not s.used and s.transaction.unit_price is not None and _within(s.transaction, since, until)]
     sold_units = sum(s.units for s in sales)
-    sold_net = sum(s.units * (net_after_fees(s.transaction.unit_price) if s.transaction.through_trading_post else s.transaction.unit_price)
+    # Netted on the whole sale, the one arithmetic every recorded sale uses:
+    # here, on the Drops tab, and in the FIFO walk behind My trades.
+    sold_net = sum(net_of_a_sale(s.transaction.unit_price, s.units)
+                   if s.transaction.through_trading_post
+                   else s.units * s.transaction.unit_price
                    for s in sales)                                          # type: ignore[arg-type]
     made = sum(s.gain for s in sales)
     made_units = sum(s.with_basis for s in sales)
     fees = sum(s.fee for s in sales)
-    listing_fees = sum(t.quantity * max(1, round((t.unit_price or 0) * 0.05)) for t in waiting_listings)
+    listing_fees = sum(listing_fee(t.unit_price or 0, t.quantity) for t in waiting_listings)
     cost_held = basis.basis
     return {
         "bought": {"units": bought_units, "gold": bought_gold, "count": len(buys),
