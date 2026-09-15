@@ -762,7 +762,67 @@ class AppState:
         graph.market.ages(now)                       # reads the depth headers alone
         book_at = graph.market.watch_at or graph.market.listings_at or ""
         return screen.build(prices_at=graph.market.prices_at or "", book_at=book_at, now=now,
-                            watch=self.watch_box(graph, ledger, now))
+                            watch=self.watch_box(graph, ledger, now),
+                            flips=self.flips_box(graph, now))
+
+    # ------------------------------------------------- what is worth flipping --
+
+    def flips_key(self) -> str:
+        """Which two sweeps a list would rest on, so a stale one can be told."""
+        from .flips import latest_snapshot
+
+        archive = Path(self.settings.storage.directory) / "market"
+        return "|".join(str(latest_snapshot(archive, kind) or "") for kind in ("prices", "listings"))
+
+    def flips_box(self, graph: Any, now: _dt.datetime) -> dict[str, Any]:
+        """The flips list for the sweeps in hand, worked out behind the screen.
+
+        The gate reads every priced item, a day of the recorder's own snapshots
+        and the whole 20 MB order book, which is a few seconds - too long to sit
+        on when he opens the screen, and pointless to repeat until a new sweep
+        lands.  So: worked out once per pair of sweeps, on a thread, and the
+        screen says what it is doing while it happens.
+        """
+        from .screens import market as screen
+
+        key = self.flips_key()
+        with self.lock:
+            found = getattr(self, "_flips", None)
+            running = bool(getattr(self, "_flips_running", False))
+            if found is not None and found[0] == key:
+                return screen.flips_box([screen.flip_row(f, now) for f in found[1]], found[2])
+            if not running:
+                self._flips_running = True
+                start = True
+            else:
+                start = False
+        if start:
+            threading.Thread(target=self._run_flips, args=(key, now), name="compass-flips",
+                             daemon=True).start()
+        return screen.flips_box([], {}, working=True)
+
+    def _run_flips(self, key: str, now: _dt.datetime) -> None:
+        from .flips import find
+
+        started = time.monotonic()
+        rows: list[Any] = []
+        looked: dict[str, Any] = {}
+        try:
+            graph, _ = self.snapshot()
+            rows, looked = find(archive_dir=Path(self.settings.storage.directory) / "market",
+                                series=self.series,
+                                reference_dir=self.settings.reference.directory,
+                                items=graph.reference.items, now=now)
+            self.log.info("worth flipping %s", fields(
+                passed=looked.get("passed"), priced=looked.get("priced"),
+                uncertain=looked.get("uncertain"),
+                seconds=round(time.monotonic() - started, 1)))
+        except Exception as exc:                 # noqa: BLE001 - one box, never the screen
+            self.log.warning("could not work out what is worth flipping: %s", exc, exc_info=True)
+        finally:
+            with self.lock:
+                self._flips = (key, rows, looked)
+                self._flips_running = False
 
     # ------------------------------------------------------- his watch list --
 

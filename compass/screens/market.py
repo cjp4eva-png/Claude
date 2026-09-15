@@ -64,6 +64,39 @@ FLIPS_SUB = ("buy low, sell high, only where the market can take it: real buy or
              "listings on both sides, and real movement · fees taken out · buy at = one copper "
              "over the highest buy order, sell at = one copper under the lowest listing")
 
+#: The columns of a flip row, in the board's order and its words.
+FLIP_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("item", "item"),
+    ("buy", "buy at"),
+    ("sell", "sell at"),
+    ("each", "you would make, each"),
+    ("aday", "how many a day"),
+    ("could", "you could do"),
+    ("tied", "money tied up"),
+)
+#: The footnote, in the board's shape with the proper measure in place of its
+#: rough first draft.
+FLIPS_NOTE = ("how many a day: sold, from the recorder's last 24 hours · you could do: the "
+              "smallest of the buy orders, the listings and a day's movement · {passed:,} items "
+              "pass today out of {priced:,} priced")
+#: ...and what is said about the ones a second measure disagrees about.
+FLIPS_UNCERTAIN = (" · {count:,} more pass the gate but two measures of their movement disagree "
+                   "by more than a factor of two, so they are shown without a figure and are "
+                   "not ranked")
+FLIPS_EMPTY = ("Nothing passes the whole test right now. All four parts have to hold at once: a "
+               "gain worth having, two sides of one market, real depth on both of them, and real "
+               "movement on both of them.")
+FLIPS_NO_READS = ("Nothing to work from yet: this needs a prices sweep and a full book sweep, "
+                  "and one of them has not landed on this computer.")
+#: What it says while it is working the list out.  Never a blank: the gate reads
+#: 28,000 prices, a day of the recorder's own snapshots and a 20 MB book, and
+#: that takes a few seconds the first time after each sweep.
+FLIPS_WORKING = ("Working out what the market would take today. This reads every priced item, a "
+                 "day of the recorder's own snapshots and the whole order book, so it takes a "
+                 "few seconds after each sweep.")
+#: The fold, in the board's words.
+FLIPS_MORE = "{count:,} more that pass the same test · show"
+
 GEMS_TITLE = "What changed in the gem store"
 GEMS_SUB = ("new · back after a while · price down · sale ends · last 30 days, newest first · "
             "{rate} at today's rate ({clock})")
@@ -169,17 +202,15 @@ def watch_box(rows: Sequence[dict[str, Any]], *, example: dict[str, Any] | None 
     he is really watching.
     """
     ordered = sorted(rows, key=lambda r: (0 if r.get("met") else 1, str(r.get("added_at") or "")))
-    head = ordered[:shown]
     empty = ""
     if not ordered:
-        head = [example] if example else []
+        ordered = [example] if example else []
         empty = WATCH_EMPTY if example else WATCH_EMPTY_PLAIN
+    more = max(0, len(ordered) - shown)
     return {"key": "watch", "title": WATCH_TITLE, "subline": WATCH_SUB,
             "columns": [{"key": k, "label": l} for k, l in WATCH_COLUMNS],
-            "rows": head, "empty": empty, "note": "",
-            "more": max(0, len(ordered) - len(head)),
-            "more_words": (f"{len(ordered) - len(head)} more · show"
-                           if len(ordered) > len(head) else ""),
+            "rows": ordered, "shown": shown, "empty": empty, "note": "", "more": more,
+            "more_words": f"{more:,} more · show" if more else "",
             "remove_asks": REMOVE_ASKS}
 
 
@@ -203,8 +234,55 @@ def example_watch(item: Any, decision: Any, condition: str,
 
 
 def empty_flips() -> dict[str, Any]:
+    return flips_box([], {})
+
+
+def flip_row(flip: Any, now: _dt.datetime | None = None) -> dict[str, Any]:
+    """One row of the flips list, in the board's seven columns."""
+    from ..flips import UNCERTAIN
+
+    return {
+        "item_id": int(flip.item_id),
+        "item": flip.name,
+        "icon": flip.icon,
+        "rarity": flip.rarity,
+        "buy": flip.buy_at,
+        "sell": flip.sell_at,
+        "each": flip.each,
+        "each_note": f"({flip.percent * 100:.0f}%)",
+        "aday": UNCERTAIN if flip.uncertain else f"about {int(flip.a_day):,}",
+        "could": f"{flip.could:,}",
+        "tied": flip.tied_up,
+        "tone": "uncertain" if flip.uncertain else "",
+        "uncertain": bool(flip.uncertain),
+        "read": read_words(flip.book_at, now),
+        "book_at": flip.book_at,
+    }
+
+
+def flips_box(rows: Sequence[dict[str, Any]], looked: Any = None,
+              shown: int = SHOWN, working: bool = False) -> dict[str, Any]:
+    """What is worth flipping now: ten rows, the rest folded, and what was looked at."""
+    looked = dict(looked or {})
+    if working:
+        return {"key": "flips", "title": FLIPS_TITLE, "subline": FLIPS_SUB, "columns": [],
+                "rows": [], "shown": shown, "empty": FLIPS_WORKING, "note": "", "more": 0,
+                "more_words": "", "working": True}
+    note = ""
+    if looked.get("priced"):
+        note = FLIPS_NOTE.format(passed=int(looked.get("passed") or 0),
+                                 priced=int(looked.get("priced") or 0))
+        if looked.get("uncertain"):
+            note += FLIPS_UNCERTAIN.format(count=int(looked["uncertain"]))
+    empty = ""
+    if not rows:
+        empty = FLIPS_EMPTY if looked.get("priced") else FLIPS_NO_READS
+    more = max(0, len(rows) - shown)
     return {"key": "flips", "title": FLIPS_TITLE, "subline": FLIPS_SUB,
-            "columns": [], "rows": [], "empty": "", "note": "", "more": 0}
+            "columns": [{"key": k, "label": l, "money": k in ("buy", "sell", "each", "tied")}
+                        for k, l in FLIP_COLUMNS],
+            "rows": list(rows), "shown": shown, "empty": empty, "note": note, "more": more,
+            "more_words": FLIPS_MORE.format(count=more) if more else "", "working": False}
 
 
 def empty_gems() -> dict[str, Any]:
@@ -215,6 +293,8 @@ def empty_gems() -> dict[str, Any]:
 __all__ = ["TITLE", "INTRO", "INTRO_NO_READS", "WATCH_TITLE", "WATCH_SUB", "WATCH_EMPTY",
            "WATCH_EMPTY_PLAIN", "WATCH_COLUMNS", "REMOVE", "REMOVE_ASKS", "EXAMPLE",
            "EXAMPLE_ITEM", "watch_row", "watch_box", "example_watch",
+           "FLIP_COLUMNS", "FLIPS_NOTE", "FLIPS_UNCERTAIN", "FLIPS_EMPTY",
+           "FLIPS_NO_READS", "FLIPS_MORE", "FLIPS_WORKING", "flip_row", "flips_box",
            "FLIPS_TITLE", "FLIPS_SUB", "GEMS_TITLE", "GEMS_SUB", "GEMS_SUB_NO_RATE",
            "GEMS_NOTE", "SHOWN", "intro", "gem_subline", "read_words", "minutes_old", "build",
            "empty_watch", "empty_flips", "empty_gems"]

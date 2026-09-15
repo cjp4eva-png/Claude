@@ -555,3 +555,6 @@ dialog .err{color:var(--down);font-size:12px}
                  color:var(--text);padding:4px 8px;font:inherit;font-size:13px;width:150px}
 .watchform .err{color:var(--down);font-size:12px;min-height:16px}
 .watchform .btns{display:flex;gap:8px}
+#market .fold{background:none;border:0;color:var(--accent);cursor:pointer;font:inherit;
+              font-size:12px;padding:8px;text-align:left}
+#market .fold:hover{text-decoration:underline}

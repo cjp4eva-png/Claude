@@ -14,7 +14,7 @@
   "use strict";
   var $ = function (id) { return document.getElementById(id); };
 
-  var state = { open: false, data: null, form: null };
+  var state = { open: false, data: null, form: null, timer: 0, showAll: {} };
 
   //: The three kinds of condition, as the menu says them.  The keys are the
   //  server's own names for them.
@@ -302,9 +302,24 @@
       });
       panel.appendChild(heading);
     }
-    (box.rows || []).forEach(function (row) { panel.appendChild(rowNode(box, row)); });
+    // Ten rows, and the rest behind his own "show".  Every row is already here:
+    // showing them is opening a fold, not another question to the server.
+    var shown = box.shown || (box.rows || []).length;
+    var all = box.rows || [];
+    var wide = !!state.showAll[box.key];
+    (wide ? all : all.slice(0, shown)).forEach(function (row) {
+      panel.appendChild(rowNode(box, row));
+    });
     if (box.empty) panel.appendChild(el("div", "empty", box.empty));
-    if (box.more) panel.appendChild(el("div", "fold", box.more_words || (box.more + " more")));
+    if (box.more && !wide) {
+      var fold = el("button", "fold", box.more_words || (box.more + " more"));
+      fold.type = "button";
+      fold.addEventListener("click", function () {
+        state.showAll[box.key] = true;
+        render(state.data);
+      });
+      panel.appendChild(fold);
+    }
     if (box.note) panel.appendChild(el("div", "footnote", box.note));
     return panel;
   }
@@ -317,11 +332,20 @@
     (data.boxes || []).forEach(function (box) { boxes.appendChild(boxNode(box)); });
   }
 
+  // While a box is still being worked out the screen comes back at once with
+  // the boxes that are ready and asks again in a moment.  It never sits on a
+  // blank: the flips gate is a few seconds after each sweep.
+  function askAgainSoon() {
+    if (state.timer) window.clearTimeout(state.timer);
+    state.timer = window.setTimeout(function () { state.timer = 0; load(); }, 2000);
+  }
+
   function load() {
     return fetch("/api/market").then(function (r) { return r.json(); }).then(function (j) {
       if (!state.open) return;
       if (j.error) { $("market-intro").textContent = j.error; return; }
       render(j);
+      if ((j.boxes || []).some(function (b) { return b.working; })) askAgainSoon();
     }).catch(function () {});
   }
 

@@ -207,6 +207,41 @@ class SeriesStore:
             points = ([before[-1]] if before else []) + [p for p in points if p.at >= since]
         return points
 
+    def points_in(self, bucket: int, since: _dt.datetime) -> dict[int, list[Point]]:
+        """Every item in one bucket, with its points from ``since``, oldest first.
+
+        One pass over the bucket's files for all of its items at once.  Asking
+        item by item would re-read the same file 400 times, which is what made
+        "what moved today" a question nobody could afford to ask.
+
+        The last point before the window is kept for each item, because between
+        two points nothing changed: it is the value in force when the window
+        opens, and a fall is only a fall against something.
+        """
+        first = _day(since)
+        days = self.days()
+        earlier = [d for d in days if d < first]
+        wanted = ([earlier[-1]] if earlier else []) + [d for d in days if d >= first]
+        found: dict[int, list[Point]] = {}
+        for day in wanted:
+            for line in self._lines(day, bucket):
+                at = parse_time(line.get("t"))
+                if at is None:
+                    continue
+                for key, values in (line.get("i") or {}).items():
+                    try:
+                        item_id = int(key)
+                    except (TypeError, ValueError):
+                        continue
+                    found.setdefault(item_id, []).append(
+                        Point(at, values[0], values[1], int(values[2] or 0), int(values[3] or 0)))
+        out: dict[int, list[Point]] = {}
+        for item_id, points in found.items():
+            points.sort(key=lambda p: p.at)
+            before = [p for p in points if p.at < since]
+            out[item_id] = ([before[-1]] if before else []) + [p for p in points if p.at >= since]
+        return out
+
     def usage(self) -> dict[str, Any]:
         total = 0
         files = 0

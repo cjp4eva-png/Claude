@@ -310,7 +310,8 @@ class TheRowTheScreenDrawsTests(unittest.TestCase):
     def test_ten_rows_and_the_rest_folded(self) -> None:
         rows = [{"met": False, "added_at": str(n), "id": str(n)} for n in range(14)]
         built = screen.watch_box(rows)
-        self.assertEqual(10, len(built["rows"]))
+        self.assertEqual(10, built["shown"], "ten are drawn")
+        self.assertEqual(14, len(built["rows"]), "and the rest travel with them, for the fold")
         self.assertEqual(4, built["more"])
         self.assertIn("4 more", built["more_words"])
 
