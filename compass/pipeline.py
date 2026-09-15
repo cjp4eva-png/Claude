@@ -51,6 +51,14 @@ FETCHING = "fetching"
 VERIFYING = "verifying"
 PUTTING_IN_USE = "putting it in use"
 
+#: Where the last game build anybody saw is remembered.  A program starting up
+#: knows nothing, and "nothing" used to read as "the build changed": on
+#: 14 September a reboot with no game update behind it sent the job off to pull
+#: two wiki sources, and a source adopted while nobody had asked the build kept
+#: refreshing every hour for ever after.  It is kept under the refresh job's own
+#: folder because that is the program whose question it answers.
+LAST_BUILD_FILENAME = "last-build.json"
+
 STAGING_DIRNAME = "staging"
 PENDING_SUFFIX = ".pending"
 #: The copy that was in use, kept beside the new one until the golden questions
@@ -235,6 +243,34 @@ def contract_problems(dataset: str, counts: Mapping[str, int]) -> list[str]:
     return problems
 
 
+def last_build_path(settings: Settings) -> Path:
+    return Path(settings.storage.state_directory) / "refresh" / LAST_BUILD_FILENAME
+
+
+def read_last_build(settings: Settings) -> int | None:
+    """The last build anybody wrote down here, or None on a machine with none."""
+    path = last_build_path(settings)
+    if not path.is_file():
+        return None
+    try:
+        said = json.loads(path.read_text(encoding="utf-8")).get("game_build")
+        return int(said) if said is not None else None
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def write_last_build(settings: Settings, build: int | None, when: str) -> None:
+    if build is None:
+        return
+    path = last_build_path(settings)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        path.write_text(json.dumps({"game_build": int(build), "seen_at": when}, indent=2),
+                        encoding="utf-8")
+    except OSError:      # remembering is a courtesy, not a gate
+        pass
+
+
 class ReferenceStore:
     """The reference folder, its manifest, and the refresh pipeline over them."""
 
@@ -267,6 +303,11 @@ class ReferenceStore:
         #: say so out loud while it runs.  A single wiki pull can take eight
         #: minutes, and eight minutes of silence reads as a dead program.
         self.on_step: Callable[[str, str], None] | None = None
+        #: The last build written down on this machine, by this program or any
+        #: other run of it.  Not knowing the build is not the same as the build
+        #: having changed, and reading the two the same way is what sent a
+        #: rebooted job off to re-pull sources nothing had touched.
+        self.last_build_seen: int | None = read_last_build(settings)
 
     def _step(self, name: str, step: str) -> None:
         if self.on_step is None:
@@ -301,6 +342,8 @@ class ReferenceStore:
         if build is None:
             return False
         self.game_build = int(build)
+        write_last_build(self.settings, build, self.clock.now().isoformat())
+        self.last_build_seen = int(build)
         changed = self.manifest.note_game_build(build, self.clock.now())
         if changed:
             update = self.manifest.game_update or {}
@@ -441,7 +484,11 @@ class ReferenceStore:
         A web source cannot report a build; the store can, and the fact is true
         of the copy either way.
         """
-        return reported if reported is not None else self.game_build
+        # And if nobody asked the API this time - the owner running a refresh by
+        # hand does not - the last build written down on this machine is the one
+        # the copy was taken under.  Left empty, that copy would be refreshed
+        # every hour for ever, because an empty build reads as a changed one.
+        return reported if reported is not None else (self.game_build or self.last_build_seen)
 
     def follows_the_build(self, name: str) -> bool:
         """Whether a game update is a reason to refresh this one."""
@@ -471,7 +518,14 @@ class ReferenceStore:
         """What a game update means for a source that asked to hear about one."""
         if source is None or not source.refresh_on_game_build or self.game_build is None:
             return None
-        if entry.game_build is None or int(entry.game_build) != int(self.game_build):
+        if entry.game_build is None:
+            # A copy taken before anybody wrote the build down.  If the build
+            # has not moved since this machine last saw one, nothing has
+            # changed and its own clock decides when it is next due.
+            if self.last_build_seen is not None and int(self.last_build_seen) == int(self.game_build):
+                return None
+            return True, f"game build changed {entry.game_build} -> {self.game_build}"
+        if int(entry.game_build) != int(self.game_build):
             return True, f"game build changed {entry.game_build} -> {self.game_build}"
         window = float(source.daily_for_days_after_a_build_change or 0)
         if window <= 0:
@@ -863,4 +917,5 @@ __all__ = [
     "Fetched", "Validation", "sha256_of", "count_changes", "GROUPS",
     "HISTORY_DIRNAME", "CHANGES_FILENAME",
     "FETCHING", "VERIFYING", "PUTTING_IN_USE",
+    "LAST_BUILD_FILENAME", "last_build_path", "read_last_build", "write_last_build",
 ]
