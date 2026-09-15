@@ -84,7 +84,7 @@ def rates_are_current(settings: Settings, graph: Graph) -> bool:
 
 
 def ensure_rates(settings: Settings, graph: Graph, *, only: Iterable[int] | None = None,
-                 force: bool = False) -> tuple[CurrencyRates, bool]:
+                 force: bool = False, save: bool = True) -> tuple[CurrencyRates, bool]:
     """What the wallet currencies are worth, worked out from the prices this graph
     already holds.
 
@@ -99,6 +99,10 @@ def ensure_rates(settings: Settings, graph: Graph, *, only: Iterable[int] | None
     road usually pays in one or two, or none.  Without it every currency is priced,
     which is what the typed command does when run by hand.
 
+    ``save`` off works the figures out into this graph and writes nothing at
+    all.  That is for a reader who is only asking - the golden questions - and
+    must not leave a mark on the owner's store for having asked.
+
     Returns the rates and whether anything was worked out afresh.
     """
     from .currencies import CurrencyRoutes, find_routes, price_routes, reference_fingerprint
@@ -112,7 +116,8 @@ def ensure_rates(settings: Settings, graph: Graph, *, only: Iterable[int] | None
     routes = CurrencyRoutes.load(routes_path(settings))
     if routes is None or routes.fingerprint != reference_fingerprint(graph):
         routes = find_routes(graph)
-        routes.save(routes_path(settings))
+        if save:
+            routes.save(routes_path(settings))
     priced = price_routes(graph, routes, only=wanted)
     stamp = graph.market.prices_at or ""
     for rate in priced.rates.values():
@@ -123,7 +128,8 @@ def ensure_rates(settings: Settings, graph: Graph, *, only: Iterable[int] | None
     if wanted is None:
         merged.priced_from = stamp
         merged.notes = priced.notes
-    merged.save(rates_path(settings))
+    if save:
+        merged.save(rates_path(settings))
     graph.currency_rates = merged
     return merged, True
 
@@ -166,8 +172,8 @@ def currencies_a_plan_pays_in(plans: Iterable[Any], graph: Graph) -> set[int]:
     return found
 
 
-def price_what_the_plans_spend(settings: Settings, graph: Graph,
-                               plans: Iterable[Any]) -> tuple[set[int], bool]:
+def price_what_the_plans_spend(settings: Settings, graph: Graph, plans: Iterable[Any],
+                               *, save: bool = True) -> tuple[set[int], bool]:
     """Work out what these plans pay in, where the saved figure is older than the
     prices in hand.
 
@@ -180,6 +186,9 @@ def price_what_the_plans_spend(settings: Settings, graph: Graph,
     afresh, so the caller can decide whether the plan is worth rebuilding.  A
     failure here is never raised: the last saved figure with its age beats no
     answer at all, and no screen waits on this.
+
+    ``save`` off keeps the figures in this graph and writes nothing: asking a
+    question about the owner's data must not change the owner's data.
     """
     rates = graph.currency_rates
     first_run = rates is None or not rates.rates
@@ -195,7 +204,8 @@ def price_what_the_plans_spend(settings: Settings, graph: Graph,
         # a different route from one built on a full file, and two machines
         # would disagree about the same project.  After that first minute it is
         # only ever the ones this plan pays in, and only the stale ones.
-        _, worked_out = ensure_rates(settings, graph, only=None if first_run else stale)
+        _, worked_out = ensure_rates(settings, graph, only=None if first_run else stale,
+                                     save=save)
     except Exception:                    # noqa: BLE001 - an old rate with its age beats none
         return stale, False
     return (set(graph.currency_rates.rates) if first_run else stale), worked_out

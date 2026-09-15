@@ -343,7 +343,11 @@ def _a_plan(ctx: Mapping[str, Any], name: str):
     settings = ctx.get("settings")
     if settings is None:
         return plan
-    return make() if price_what_the_plans_spend(settings, ctx["graph"], [plan])[1] else plan
+    # Worked out and kept in this graph, never written down.  A check is a
+    # reader: it used to rewrite the owner's currency-rates.json for having
+    # asked, which it did at 21:43:22 on 14 September from inside a commit.
+    return make() if price_what_the_plans_spend(settings, ctx["graph"], [plan],
+                                                save=False)[1] else plan
 
 
 def _elegy_mosaics(ctx: Mapping[str, Any]) -> tuple[bool, str]:
