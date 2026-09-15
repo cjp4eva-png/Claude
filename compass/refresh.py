@@ -131,6 +131,9 @@ class RefreshJob:
         self._build_provider = build_provider
         self._client: Any = None
         self.started_at: str | None = None
+        #: The datasets whose clock includes a game update, learned from the
+        #: store on every pass.  None until the first pass has started.
+        self.follows_the_build: set[str] | None = None
         self.passes = 0
         self.adoptions = 0
         self.last_pass: Pass | None = None
@@ -237,6 +240,15 @@ class RefreshJob:
             self._finish(result, started)
             return result
 
+        # Which datasets a game update is a reason to refresh.  Only the store
+        # knows - it holds the source definitions - and the health file is
+        # written every minute by a thread that must not build one, so the
+        # answer is kept here as each pass learns it.
+        try:
+            self.follows_the_build = {name for name in store.sources
+                                      if store.follows_the_build(name)}
+        except AttributeError:                   # noqa: PERF203 - a store that cannot say
+            pass                                 # leaves the last answer standing
         result.game_build = self.game_build()
         result.build_changed = store.note_game_build(result.game_build)
         if result.build_changed:
@@ -456,9 +468,18 @@ class RefreshJob:
                     "game_build": entry.game_build,
                     "failure_reason": entry.failure_reason,
                 }
-            if manifest_build is not None:
+            if manifest_build is not None and self.follows_the_build is not None:
+                # "Behind the update" is not "older than the current build".
+                # The gem store rotates on a daily clock and the wardrobe is a
+                # file on the NAS read every thirty days; neither has ever
+                # cared what ArenaNet shipped, and both sat in this list under
+                # the words "still from before the update" where they would
+                # have stayed for ever.  A source is behind only if a game
+                # update is a reason to refresh it and its own recorded build
+                # is older than the current one.
                 behind = sorted(n for n, e in manifest.sources.items()
-                                if e.game_build and int(e.game_build) != int(manifest_build))
+                                if n in self.follows_the_build and e.game_build
+                                and int(e.game_build) != int(manifest_build))
         except Exception:  # noqa: BLE001 - health must never be the thing that fails
             pass
         return {

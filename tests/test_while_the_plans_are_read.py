@@ -129,7 +129,7 @@ class TheWatchFormSaysSoTests(unittest.TestCase):
         said = self.JOINS.sub("", (WEB / "market.js").read_text(encoding="utf-8"))
         self.assertIn('var COUNT_IS = "your safe-to-sell count";', said)
         self.assertIn("your safe-to-sell count · plans being read, so this is everything you "
-                      "hold for now", said)
+                      "hold, less what you hold back, for now", said)
 
     def test_it_is_chosen_by_what_the_payload_says(self) -> None:
         said = (WEB / "market.js").read_text(encoding="utf-8")

@@ -387,13 +387,15 @@
     }).catch(function () {});
   }
 
-  // Safe to sell is what he holds less what his projects have claimed, and
-  // until the plans are read nothing has claimed anything: for the first minute
-  // and a half the count is everything he holds.  The note says so rather than
-  // letting a figure move under him.
+  // Safe to sell is what he holds, less what he has held back, less what his
+  // projects have claimed; and until the plans are read nothing has claimed
+  // anything.  So for the first minute and a half the count is everything he
+  // holds less his holdback, and the note says exactly that: it used to say
+  // "everything you hold", which is a different number the moment a holdback
+  // is set, and he sets them.
   var COUNT_IS = "your safe-to-sell count";
-  var COUNT_UNREAD = "your safe-to-sell count · plans being read, so this is everything you hold "
-                   + "for now";
+  var COUNT_UNREAD = "your safe-to-sell count · plans being read, so this is everything you hold, "
+                   + "less what you hold back, for now";
 
   function defaultsFrom(payload) {
     var cost = (payload.position_tab || {}).cost || {};
