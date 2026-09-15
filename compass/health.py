@@ -454,6 +454,16 @@ def _data_cells(settings: Settings, now: _dt.datetime) -> list[Cell]:
     return cells
 
 
+def _daily_after_an_update(settings: Settings, now: _dt.datetime) -> str:
+    """"daily until 22 September, after the update of the 15th", or ""."""
+    try:
+        from .refresh import daily_words
+
+        return daily_words(settings, now=now)
+    except Exception:  # noqa: BLE001 - a clause on a screen is not worth a crash
+        return ""
+
+
 def _vault_short_words(settings: Settings) -> str:
     """The Vault clause for the account row, or "" when the read was whole.
 
@@ -508,6 +518,9 @@ def _reference_cell(settings: Settings, now: _dt.datetime, refresh: Mapping[str,
         oldest = min(looked, key=lambda pair: pair[1])
         detail = (f"newest: {newest[0]}, {ago(newest[1].isoformat(), now)} · "
                   f"oldest: {oldest[0]}, {ago(oldest[1].isoformat(), now)}")
+    week = _daily_after_an_update(settings, now)
+    if week:
+        detail += f" · {week}"
     problem = any(e.status in ("stale", "failed") for e in entries.values())
     return Cell("reference", "Reference data", value, detail, problem=problem)
 

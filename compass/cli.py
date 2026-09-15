@@ -200,6 +200,14 @@ def cmd_status(args: argparse.Namespace) -> int:
     print(f"  hand-loaded files      {settings.reference.local_files_directory}")
     print(f"  manifest               {store.manifest.path}"
           f"{'' if store.manifest.path.is_file() else '  (not created yet - run refresh)'}")
+    # The week after a patch, while it lasts: everything a game update touches
+    # is read daily as well as on its own clock, and a screen that does not say
+    # so leaves him wondering why yesterday's source was read again today.
+    from .refresh import daily_words
+
+    said = daily_words(settings)
+    if said:
+        print(f"  after a game update    {said}")
     print()
     rows = store.status_rows()
     attention = 0

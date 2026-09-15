@@ -53,6 +53,16 @@ RETIRED: frozenset[str] = frozenset({"psna", "wiki-pact-supply",
 #: The three steps of a refresh, in the words whoever is watching would use.
 #: Said out loud while they run, because the fetch of one wiki source took
 #: 8 minutes 49 seconds on 14 September and said nothing at all in that time.
+#: For this many days after a game build changes, every source whose clock
+#: includes the build change is refreshed daily as well as on its own clock.
+#: The game is patched and then filled in: the wiki's pages are written over the
+#: days that follow, and ArenaNet's own lists are too - at 17:5x on 15 September
+#: the legendaryarmory endpoint still answered with the entries it had before
+#: the patch while the wiki's weapon table already carried the new sword.  One
+#: rule, one number, for everything build-bound; four wiki sources used to carry
+#: a fourteen-day window of their own and nothing else had one at all.
+DAILY_AFTER_A_BUILD_CHANGE_DAYS = 7.0
+
 FETCHING = "fetching"
 VERIFYING = "verifying"
 PUTTING_IN_USE = "putting it in use"
@@ -136,10 +146,6 @@ class ReferenceSource(ABC):
     #: a web source cannot ask, so the store tells it (``ReferenceStore.game_build``)
     #: and stamps the build on the entry when the copy is adopted.
     refresh_on_game_build: bool = False
-    #: For the days just after a game update, refresh daily instead of on the
-    #: usual clock.  The wiki is filled in over days, not in the first hour.
-    daily_for_days_after_a_build_change: float = 0
-
     @abstractmethod
     def fetch(self, staging: Path, settings: Settings) -> Fetched:
         """Obtain the dataset and write it under ``staging``.  Raise on failure."""
@@ -477,6 +483,12 @@ class ReferenceStore:
             # The build was asked for once and handed to the store, so an answer
             # of "unchanged" really is a look at the upstream.
             return build_due[0], build_due[1], not build_due[0]
+        # And then the week after an update, which is the days in between: a
+        # build change is a stronger reason than this and is asked first, so
+        # "you looked an hour ago" can never quiet a real patch.
+        daily = self._daily_after_an_update(name, entry, now)
+        if daily is not None:
+            return daily[0], daily[1], False
         cadence = self.cadence_days(name)
         if entry.status == "needs_review":
             stamp = parse_time((entry.pending or {}).get("fetched_at"))
@@ -528,6 +540,39 @@ class ReferenceStore:
                 out.append(name)
         return sorted(out)
 
+    def days_left_of_the_week(self, now: _dt.datetime) -> float | None:
+        """How much of the week of daily refreshes is left, or None outside it."""
+        seen = parse_time((self.manifest.game_update or {}).get("seen_at"))
+        if seen is None:
+            return None
+        left = DAILY_AFTER_A_BUILD_CHANGE_DAYS - (now - seen).total_seconds() / 86400.0
+        return left if left > 0 else None
+
+    def daily_until(self, now: _dt.datetime) -> _dt.datetime | None:
+        """When the ordinary clocks resume, or None when they already have."""
+        seen = parse_time((self.manifest.game_update or {}).get("seen_at"))
+        if seen is None or self.days_left_of_the_week(now) is None:
+            return None
+        return seen + _dt.timedelta(days=DAILY_AFTER_A_BUILD_CHANGE_DAYS)
+
+    def _daily_after_an_update(self, name: str, entry: SourceEntry,
+                               now: _dt.datetime) -> tuple[bool, str] | None:
+        """The week of daily refreshes, for one source.
+
+        Every source a game update is a reason to refresh, not only the four
+        wiki ones that carried a window of their own: the API's lists are
+        filled in over the days after a patch exactly as the wiki's pages are.
+        """
+        if entry.status != "current" or not self.follows_the_build(name):
+            return None
+        if self.days_left_of_the_week(now) is None:
+            return None
+        age = entry.age_days(now)
+        if age is None or age >= 1.0:
+            return True, (f"refreshed daily for the week after the update "
+                          f"({DAILY_AFTER_A_BUILD_CHANGE_DAYS:g} days)")
+        return False, f"refreshed daily while the update is new; last looked {age * 24:.0f} h ago"
+
     def _build_change_due(self, source: ReferenceSource | None, entry: SourceEntry,
                           now: _dt.datetime) -> tuple[bool, str] | None:
         """What a game update means for a source that asked to hear about one."""
@@ -542,16 +587,9 @@ class ReferenceStore:
             return True, f"game build changed {entry.game_build} -> {self.game_build}"
         if int(entry.game_build) != int(self.game_build):
             return True, f"game build changed {entry.game_build} -> {self.game_build}"
-        window = float(source.daily_for_days_after_a_build_change or 0)
-        if window <= 0:
-            return None                        # its ordinary clock decides
-        seen = parse_time((self.manifest.game_update or {}).get("seen_at"))
-        if seen is None or (now - seen).total_seconds() > window * 86400:
-            return None
-        age = entry.age_days(now)
-        if age is None or age >= 1.0:
-            return True, f"refreshed daily for {window:g} days after a game update"
-        return False, f"refreshed daily while the update is new; last looked {age * 24:.0f} h ago"
+        # The week of daily refreshes is decided in one place, for every source
+        # a game update touches; ``decide`` has already asked.
+        return None
 
     def overdue(self, entry: SourceEntry, now: _dt.datetime) -> bool:
         cadence = self.cadence_days(entry.name)
@@ -944,6 +982,7 @@ class ReferenceStore:
 
 
 __all__ = [
+    "DAILY_AFTER_A_BUILD_CHANGE_DAYS",
     "ReferenceSource", "ReferenceStore", "RefreshOutcome", "RefreshError",
     "Fetched", "Validation", "sha256_of", "count_changes", "GROUPS",
     "HISTORY_DIRNAME", "CHANGES_FILENAME",

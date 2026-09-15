@@ -43,7 +43,8 @@ from gw2api.settings import Settings
 from gw2api.storage import write_json_atomically
 
 from .manifest import parse_time
-from .pipeline import RETIRED, ReferenceStore, RefreshOutcome
+from .pipeline import (DAILY_AFTER_A_BUILD_CHANGE_DAYS, RETIRED, ReferenceStore,
+                       RefreshOutcome)
 from .processes import machine_name
 from .sources.wiki import PROGRESS_FILENAME as WIKI_PROGRESS_FILENAME
 
@@ -686,6 +687,45 @@ def _plainly(name: str) -> str:
     return name.replace("api-", "").replace("-", " ")
 
 
+def daily_words(settings: Settings, *, now: _dt.datetime | None = None) -> str:
+    """"daily until 22 September, after the update of the 15th", while it lasts.
+
+    The game is patched and then filled in over the days that follow - the
+    wiki's pages by people, ArenaNet's own lists by ArenaNet - so for a week
+    after a build change everything a game update touches is refreshed daily as
+    well as on its own clock.  A screen that does not say so leaves him
+    wondering why a source he saw yesterday was read again today.
+    """
+    from .manifest import MANIFEST_FILENAME, Manifest
+
+    now = now or _dt.datetime.now(tz=_dt.timezone.utc)
+    try:
+        manifest = Manifest.load(Path(settings.reference.directory) / MANIFEST_FILENAME)
+    except Exception:  # noqa: BLE001 - a line on a screen is not worth a crash
+        return ""
+    update = manifest.game_update or {}
+    seen = parse_time(update.get("seen_at")) if update.get("seen_at") else None
+    if seen is None:
+        return ""
+    until = seen + _dt.timedelta(days=DAILY_AFTER_A_BUILD_CHANGE_DAYS)
+    if now >= until:
+        return ""
+    return (f"daily until {_day_and_month(until)}, after the update of "
+            f"{_the_nth(seen)}")
+
+
+def _day_and_month(at: _dt.datetime) -> str:
+    local = at.astimezone()
+    return f"{local.day} {local:%B}"
+
+
+def _the_nth(at: _dt.datetime) -> str:
+    """"the 15th", the way a person says a day of this month."""
+    day = at.astimezone().day
+    suffix = "th" if 11 <= day % 100 <= 13 else {1: "st", 2: "nd", 3: "rd"}.get(day % 10, "th")
+    return f"the {day}{suffix}"
+
+
 def update_words(settings: Settings, *, now: _dt.datetime | None = None) -> str | None:
     """"The game updated on Tuesday. Loading what's new: items done, maps done,
     achievements 3 of 5" - or None when there is nothing to say.
@@ -726,6 +766,6 @@ def update_words(settings: Settings, *, now: _dt.datetime | None = None) -> str 
 
 
 __all__ = ["RefreshJob", "Pass", "SourceRun", "read_health", "health_age_minutes", "looks_alive",
-           "is_running", "update_words", "HEALTH_FILENAME", "LOCK_FILENAME", "STATE_DIRNAME",
+           "is_running", "update_words", "daily_words", "HEALTH_FILENAME", "LOCK_FILENAME", "STATE_DIRNAME",
            "MARKER_FILENAME", "read_marker",
            "DEAD_AFTER_MINUTES"]

@@ -80,7 +80,6 @@ class FakeWikiSource(ReferenceSource):
     default_cadence_days = 7
     default_auto_adopt = True
     refresh_on_game_build = True
-    daily_for_days_after_a_build_change = 14
 
     def __init__(self) -> None:
         #: page -> the facts it carries right now, as the wiki has them.

@@ -333,13 +333,17 @@ class DroppedPropertiesTests(unittest.TestCase):
 
 
 class ItsClockTests(unittest.TestCase):
-    def test_it_tops_up_weekly_at_a_build_change_and_daily_for_a_fortnight_after(self) -> None:
+    def test_it_tops_up_weekly_and_at_a_build_change(self) -> None:
         # Decided by the owner on 2026-09-12, replacing "loaded once and
         # refreshed by hand": the refresh runs by itself now, and the wiki is
         # where a patch is written down - over days, not in the first hour.
+        # The days in between are the store's to decide, for every source a
+        # game update touches and not for four wiki ones alone.
+        from compass.pipeline import DAILY_AFTER_A_BUILD_CHANGE_DAYS
+
         self.assertEqual(7, WikiRequirementsSource.default_cadence_days)
         self.assertTrue(WikiRequirementsSource.refresh_on_game_build)
-        self.assertEqual(14, WikiRequirementsSource.daily_for_days_after_a_build_change)
+        self.assertEqual(7.0, DAILY_AFTER_A_BUILD_CHANGE_DAYS)
         self.assertTrue(WikiRequirementsSource.default_auto_adopt,
                         "it adopts under its own 35-property contract, with nobody waiting")
 

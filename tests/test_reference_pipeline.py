@@ -147,11 +147,13 @@ class PipelineTests(unittest.TestCase):
         finally:
             self.source.refresh_on_game_build = False
 
-    def test_the_wiki_is_topped_up_daily_for_a_fortnight_after_an_update(self) -> None:
-        # Editors fill a patch in over days, so a weekly clock would miss most
-        # of it; a fortnight later the weekly clock takes over again.
+    def test_it_is_topped_up_daily_for_the_week_after_an_update(self) -> None:
+        # Editors fill a patch in over days, and so does ArenaNet, so a weekly
+        # clock would miss most of it; a week later the weekly clock takes over
+        # again.  Seven days, one rule, for everything a game update touches -
+        # four wiki sources used to carry a fortnight of their own and nothing
+        # else had any window at all.
         self.source.refresh_on_game_build = True
-        self.source.daily_for_days_after_a_build_change = 14
         try:
             store = self.store(cadence_days={"estreya": 7})
             store.note_game_build(205780)
@@ -167,16 +169,15 @@ class PipelineTests(unittest.TestCase):
             self.clock.advance(days=0.6)
             due, why = store.is_due("estreya")
             self.assertTrue(due, why)
-            self.assertIn("daily for 14 days after a game update", why)
+            self.assertIn("daily for the week after the update", why)
 
             store.refresh("estreya", force=True)
-            self.clock.advance(days=15)
+            self.clock.advance(days=8)
             due, why = store.is_due("estreya")
             self.assertTrue(due, why)
-            self.assertIn("refreshed every 7", why, "past the fortnight, the weekly clock again")
+            self.assertIn("refreshed every 7", why, "past the week, the weekly clock again")
         finally:
             self.source.refresh_on_game_build = False
-            self.source.daily_for_days_after_a_build_change = 0
 
     def test_a_source_that_ignores_the_build_keeps_its_own_clock(self) -> None:
         store = self.store(cadence_days={"estreya": 7})

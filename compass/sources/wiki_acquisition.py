@@ -134,7 +134,6 @@ class WikiAcquisitionSource(ReferenceSource):
     default_cadence_days = 7
     default_auto_adopt = True
     refresh_on_game_build = True
-    daily_for_days_after_a_build_change = 14
     floor = 0
 
     def __init__(self, http: HttpClient | None = None, wanted: Any = None) -> None:
