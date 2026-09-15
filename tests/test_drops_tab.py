@@ -344,7 +344,11 @@ class WhatItNeverDoesTests(unittest.TestCase):
         self.assertEqual("", said["empty"], "there is something to show")
 
     def test_the_count_says_what_is_shown_and_what_is_missing(self) -> None:
-        said = screen.build([], since=DAY, until=DAY, present=False,
+        # Left to the real clock this passed on 14 September and failed on the
+        # 15th, because the day it names stopped being today.  Which day it is
+        # read on is part of what it says, so it is said here.
+        now = _dt.datetime(2026, 9, 14, 12, 0).astimezone()
+        said = screen.build([], since=DAY, until=DAY, present=False, now=now,
                             trades=[screen.trade_row(a_sale(), Named("Mystic Coin"))])
         self.assertEqual("1 shown today · 0 drops · Black Box's rows missing", said["count"])
 
