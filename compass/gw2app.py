@@ -70,6 +70,10 @@ BACKOFF_FIRST = 30.0
 BACKOFF_MAX = 1800.0
 HEALTH_FILENAME = "health.json"
 PROGRESS_FILENAME = "progress.json"
+#: Where the refresh job writes down the game build it last saw.  The puller
+#: reads it rather than asking ArenaNet itself: one program asks the build on
+#: this computer, and it is the one whose whole job is noticing updates.
+LAST_BUILD_FILE = ("refresh", "last-build.json")
 
 
 @dataclass(frozen=True)
@@ -94,6 +98,14 @@ class Progress:
     backoff_seconds: float = 0.0
     backoff_until: str | None = None
     recent: list[float] = field(default_factory=list)                 # monotonic stamps of the last requests
+    #: The game build whose re-read is under way, the item pages left to re-read
+    #: for it in the order they will be done, how many there were to begin with,
+    #: and the last build whose re-read finished.  Saved between runs, so a
+    #: re-read that takes hours survives a restart and carries on where it was.
+    reread_build: int | None = None
+    reread_left: list[int] = field(default_factory=list)
+    reread_total: int = 0
+    reread_done_build: int | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {k: v for k, v in self.__dict__.items() if k != "recent"}
@@ -108,7 +120,9 @@ class Gw2AppPuller:
     def __init__(self, settings: Settings, *, http: HttpClient | None = None, clock: Clock | None = None,
                  logger: Any = None, item_ids: Callable[[], Iterable[int]] | None = None,
                  tradable_ids: Callable[[], Iterable[int]] | None = None,
-                 priority_ids: Callable[[], Iterable[int]] | None = None, base_url: str = BASE_URL) -> None:
+                 priority_ids: Callable[[], Iterable[int]] | None = None,
+                 plan_ids: Callable[[], Iterable[int]] | None = None,
+                 base_url: str = BASE_URL) -> None:
         self.settings = settings
         self.clock = clock or SystemClock()
         self.log = logger or get_logger("gw2app")
@@ -120,6 +134,9 @@ class Gw2AppPuller:
         self.item_ids = item_ids or (lambda: ())
         self.tradable_ids = tradable_ids or (lambda: ())
         self.priority_ids = priority_ids or (lambda: ())
+        #: What his current plans need.  Asked once, when a re-read starts,
+        #: because working it out means building every plan.
+        self.plan_ids = plan_ids or (lambda: ())
         #: When it will look again once everything is cached.  None while there
         #: is anything left to fetch: then the queue is what there is to say.
         self.next_check_at: str | None = None
@@ -268,11 +285,135 @@ class Gw2AppPuller:
         self._plan_built_at = self.clock.monotonic()
         return plan
 
+    # ------------------------------------------------ after a game update --
+
+    def last_build_seen(self) -> int | None:
+        """The game build the refresh job last wrote down, or None."""
+        path = Path(self.settings.storage.state_directory).joinpath(*LAST_BUILD_FILE)
+        if not path.is_file():
+            return None
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        build = raw.get("game_build")
+        try:
+            return int(build) if build is not None else None
+        except (TypeError, ValueError):
+            return None
+
+    def _reread_order(self, build: int) -> list[int]:
+        """Every cached item page, in the order he would want them read again.
+
+        What his plans need first, then what he holds or watches, then the rest.
+        A page is only worth re-reading if it is already cached: anything else
+        is fetched for the first time by the ordinary queue anyway.
+
+        Asking what the plans need means building every plan, which is a minute
+        of work.  It happens once per game update, in a program that is
+        otherwise asleep, and a plan that will not build is not a reason to
+        skip the re-read: then it is holdings first and the rest after.
+        """
+        cached = set(self._done["items"])
+        order: list[int] = []
+        seen: set[int] = set()
+
+        def take(ids: Iterable[int]) -> None:
+            for item_id in ids:
+                item_id = int(item_id)
+                if item_id in cached and item_id not in seen:
+                    seen.add(item_id)
+                    order.append(item_id)
+
+        try:
+            take(sorted(self.plan_ids()))
+        except Exception as exc:                 # noqa: BLE001 - never a reason to skip the re-read
+            self.log.warning("could not ask what the plans need for the build %s re-read: %s",
+                             build, exc)
+        take(sorted(self.priority_ids()))
+        take(sorted(cached))
+        return order
+
+    def start_reread(self, build: int | None = None) -> bool:
+        """Queue every cached item page for a re-read, once per game update.
+
+        gw2.app's pages are its own reading of the game's data; after a patch
+        they say something different, and nothing here had any notion of a game
+        build.  After the 12:32 update on 15 September the 13:43 idle check
+        re-read no item page at all and only noticed that gw2.app was missing
+        forty-one more items than before.
+        """
+        build = build if build is not None else self.last_build_seen()
+        if build is None:
+            return False
+        if self.progress.reread_build == build and self.progress.reread_left:
+            return False                         # already under way, and resumable
+        if self.progress.reread_done_build == build and not self.progress.reread_left:
+            return False                         # this build has been read for
+        order = self._reread_order(build)
+        self.progress.reread_build = build
+        self.progress.reread_left = order
+        self.progress.reread_total = len(order)
+        if not order:
+            self.progress.reread_done_build = build
+            self._save_progress()
+            return False
+        self.log.info("gw2app re-read %s", fields(
+            build=build, pages=len(order),
+            first=", ".join(str(i) for i in order[:3]),
+            note="the game updated; every cached item page is read again, plans first"))
+        self._save_progress()
+        return True
+
+    def _next_reread(self) -> Task | None:
+        """The head of the re-read queue, skipping anything no longer cached."""
+        while self.progress.reread_left:
+            item_id = int(self.progress.reread_left[0])
+            if item_id not in self._done["items"]:
+                self.progress.reread_left.pop(0)
+                continue
+            return Task("item", str(item_id), f"{self.base_url}/items/{item_id}?lang=en",
+                        self.item_path(item_id))
+        return None
+
+    def _reread_note(self) -> str | None:
+        """"re-read for build 207032: 412 of 11,904 pages", for the health row."""
+        if self.progress.reread_build is None or not self.progress.reread_total:
+            return None
+        left = len(self.progress.reread_left)
+        done = max(0, self.progress.reread_total - left)
+        if not left and self.progress.reread_done_build == self.progress.reread_build:
+            return (f"re-read for build {self.progress.reread_build}: "
+                    f"{self.progress.reread_total:,} of {self.progress.reread_total:,} pages, done")
+        return (f"re-read for build {self.progress.reread_build}: "
+                f"{done:,} of {self.progress.reread_total:,} pages")
+
+    def _reread_finished(self, item_id: int) -> None:
+        """One page done.  The queue is the record, so it is saved as it shrinks."""
+        left = self.progress.reread_left
+        if left and int(left[0]) == int(item_id):
+            left.pop(0)
+        elif int(item_id) in left:
+            left.remove(int(item_id))
+        else:
+            return
+        if not left and self.progress.reread_build is not None:
+            self.progress.reread_done_build = self.progress.reread_build
+            self.log.info("gw2app re-read done %s", fields(
+                build=self.progress.reread_build, pages=self.progress.reread_total))
+        self._save_progress()
+
     def next_task(self) -> Task | None:
         for name in FEEDS:
             if self._feed_due(name):
                 path, _ = FEEDS[name]
                 return Task("feed", name, f"{self.base_url}{path}", self.feed_path(name))
+        # After the daily feeds - those are unchanged - and before the ordinary
+        # queue, which is first-time fetching and can wait for a patch to be
+        # read through.
+        reread = self._next_reread()
+        if reread is not None:
+            return reread
         if not self._plan or (self._plan_built_at is not None and self.clock.monotonic() - self._plan_built_at > 3600):
             self.build_plan()
         while self._plan:
@@ -358,6 +499,8 @@ class Gw2AppPuller:
     def _mark_done(self, task: Task) -> None:
         if task.kind in ("prices", "hourly", "item") and task.key.isdigit():
             self._done["items" if task.kind == "item" else task.kind].add(int(task.key))
+        if task.kind == "item" and task.key.isdigit():
+            self._reread_finished(int(task.key))
         if self._plan and self._plan[0] is task:
             self._plan.pop(0)
 
@@ -420,6 +563,11 @@ class Gw2AppPuller:
                 continue
             task = self.step()
             if task is None:
+                # The idle check: has the game updated since the last re-read?
+                if self.start_reread():
+                    idle_logged = False
+                    self.next_check_at = None
+                    continue
                 due = self.clock.now() + _dt.timedelta(seconds=self.IDLE_SECONDS)
                 self.next_check_at = due.isoformat()
                 if not idle_logged:
@@ -460,6 +608,10 @@ class Gw2AppPuller:
                        "feeds": sum(1 for name in FEEDS if self.feed_path(name).is_file())},
             "missing": {k: len(set(v)) for k, v in self.progress.missing.items()},
             "queued": remaining,
+            "re_read": self._reread_note(),
+            "re_read_build": self.progress.reread_build,
+            "re_read_left": len(self.progress.reread_left),
+            "re_read_total": self.progress.reread_total,
             "eta_hours": round(remaining / max(rate, 0.01) / 3600.0, 1) if remaining else 0.0,
             "passes": self.progress.passes,
             "next_check_at": self.next_check_at,

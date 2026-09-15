@@ -282,16 +282,28 @@ def _puller_row(settings: Settings, now: _dt.datetime) -> Row:
     if health is None:
         return Row("puller", "gw2.app puller", Chip("not answering", "bad"), trouble, [], problem=True)
     queued = int(health.get("queued") or 0)
+    rate = health.get("requests_per_second_last_5_min") or 0
+    # After a game update gw2.app's pages say something different, so every
+    # cached one is read again.  That is the puller's work for hours, and it is
+    # what this row should say it is doing.
+    re_read = str(health.get("re_read") or "")
+    left = int(health.get("re_read_left") or 0)
     cached = health.get("cached") or {}
     missing = int((health.get("missing") or {}).get("item") or 0)
     notes = [f"{int(health.get('requests') or 0):,} pages read · "
              f"{missing:,} items gw2.app does not have · "
              f"{_megabytes(running.memory_mb if running else None)}"]
+    if re_read and not left:
+        notes.insert(0, re_read)                 # the one that just finished
     lane = health.get("peu") or {}
     if lane:
         notes.insert(0, _peu_words(lane))
-    if queued:
-        rate = health.get("requests_per_second_last_5_min") or 0
+    if left:
+        saying = re_read[0].upper() + re_read[1:] if re_read else f"Re-reading {left:,} pages"
+        if rate:
+            saying += f", at {rate:.1f} a second"
+        chip = Chip("working", "busy")
+    elif queued:
         hours = health.get("eta_hours")
         saying = (f"Fetching what is missing: {queued:,} left"
                   + (f", about {hours:g} h at {rate:.1f} a second" if hours else ""))

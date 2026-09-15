@@ -523,6 +523,9 @@ def cmd_gw2app_run(args: argparse.Namespace) -> int:
         item_ids=lambda: sorted(ReferenceData.load(settings.reference.directory).items),
         tradable_ids=lambda: sorted(_tradable_ids(settings)),
         priority_ids=lambda: sorted(_priority_ids(settings)),
+        # Asked once, when a game update starts a re-read: what his plans need
+        # is read again before what he merely holds, and that before the rest.
+        plan_ids=lambda: sorted(_plan_item_ids(args)),
     )
     print(f"{OK} Pulling gw2.app into {puller.root} at up to "
           f"{settings.market.gw2app_rate_per_second:g} requests a second. Press Ctrl+C to stop.")
@@ -602,6 +605,26 @@ def _priority_ids(settings: Settings) -> set[int]:
     except Exception:  # noqa: BLE001
         pass
     return ids
+
+
+def _plan_item_ids(args: argparse.Namespace) -> set[int]:
+    """Every item his current plans name, for the puller to read first.
+
+    The plans are built unpriced on purpose: which items a plan names barely
+    moves with the hour's prices, and pricing them writes his currency rates
+    and his named-events file - side effects a background puller has no
+    business having.  A world that will not build is no answer and no failure;
+    the caller falls back to what he holds.
+    """
+    from .projects import plan_all
+
+    world = _project_world(args)
+    plans, _ = plan_all(world.store, graph=world.graph, earned=world.earned, data=world.data,
+                        achievements=world.achievements, index=world.index,
+                        acquisition_text=world.acquisition_text, masteries=world.masteries,
+                        events=world.events, event_facts=world.event_facts, seen=world.seen)
+    return {int(line.item_id) for plan in plans.values() for line in plan.lines
+            if line.item_id is not None}
 
 
 def cmd_refresh_job_run(args: argparse.Namespace) -> int:
