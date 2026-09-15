@@ -194,12 +194,12 @@ FAST_ROW: dict[str, int] = {
 def fast_profit_for(seed: "Seed") -> int | None:
     """Fast's figure for the row this spot's name came from.
 
-    Three of his rows fold into one spot and two more into another, so one spot
-    can stand for several of his.  The row whose name is the spot's own is the
-    one taken where there is one - the wiki's "Grand Chest" is his row of that
-    name - and otherwise the first row the spot was mapped from, which is the
-    one it is really about.  Nothing is added up: two of his rows added together
-    would be a figure he never wrote.
+    Three of his rows fold into one spot - row 43's Gauntlet of the Khan-Ur with
+    its key bought two other ways - so one spot can stand for several of his.
+    The row whose name is the spot's own is the one taken where there is one,
+    and otherwise the first row the spot was mapped from, which is the one it is
+    really about.  Nothing is added up: two of his rows added together would be
+    a figure he never wrote.
     """
     return _his_row(seed, FAST_PROFIT)
 
@@ -251,8 +251,10 @@ class Seed:
 #: All 57 rows off Fast Farming's alt parking page as the owner showed them on
 #: 2026-09-14, mapped name by name to the wiki.  Rows 56 and 57 are row 43's
 #: spot with its key bought two different ways, so they are that one spot and
-#: not three.  Rows 8 and 32 are both the wiki's one Grand Chest page, so they
-#: are one row here with both of Fast's names on it.
+#: not three.  Rows 8 and 32 are two different chests with the same name, and
+#: they are two spots here: his row 8 is the four Echovald Wilds chests, which
+#: the wiki keeps on their own page, and his row 32 the jumping-puzzle chest of
+#: the core world.
 SEEDS: tuple[Seed, ...] = (
     # -- the chests and the one-off spots -------------------------------------
     Seed(what="Magic Mirror", page="Magic Mirror", also_called=("Magic Mirror",),
@@ -275,10 +277,13 @@ SEEDS: tuple[Seed, ...] = (
          also_called=("Greater Arcane Chest",)),
     Seed(what="Old Kaineng Vault Chest", page="Old Kaineng Vault Chest",
          also_called=("New Kaineng City - Old Kaineng Vault",), code="[&BCANAAA=]"),
-    Seed(what="Grand Chest", page="Grand Chest",
-         also_called=("Grand Chest (End of Dragons)", "Grand Chest"),
-         note="one wiki page for the whole world; Fast lists it twice, once for the "
-              "End of Dragons maps and once for the rest"),
+    Seed(what="Grand Chest (The Echovald Wilds)", page="Grand Chest (The Echovald Wilds)",
+         also_called=("Grand Chest (End of Dragons)",), map_name="The Echovald Wilds",
+         note="Fast's End of Dragons row: the four chests standing in the Echovald "
+              "Wilds, which is where his four a day comes from"),
+    Seed(what="Grand Chest", page="Grand Chest", also_called=("Grand Chest",),
+         note="the chest at the end of a jumping puzzle, in the core world and the "
+              "Heart of Maguuma; Fast's other Grand Chest row"),
     Seed(what="Splendid Chest", page="Splendid Chest", also_called=("Splendid Chest",)),
     Seed(what="Magnificent Chest", page="Magnificent Chest", also_called=("Magnificent Chest",)),
     Seed(what="Hero challenge", page="Hero challenge", also_called=("Hero Point",),

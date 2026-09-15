@@ -271,8 +271,8 @@ class TheSeedListTests(unittest.TestCase):
             self.assertTrue(seed.also_called, f"{seed.what} does not say what Fast calls it")
 
     def test_all_fifty_seven_of_his_rows_are_accounted_for(self) -> None:
-        """Fifty-seven rows, fifty-four spots: rows 56 and 57 are row 43 with
-        its key bought another way, and Fast lists the one Grand Chest twice."""
+        """Fifty-seven rows, fifty-five spots: rows 56 and 57 are row 43 with
+        its key bought another way, and one name maps to no page at all."""
         names = [n for s in wiki_spots.SEEDS for n in s.also_called]
         self.assertEqual(57, len(names))
         self.assertEqual(57, len(set(names)), "no row is counted twice")
@@ -286,14 +286,24 @@ class TheSeedListTests(unittest.TestCase):
             self.assertIsNotNone(wiki_spots.fast_profit_for(seed), seed.what)
 
     def test_a_folded_spot_takes_the_row_its_name_came_from(self) -> None:
-        """Three of his rows are one spot, and two more are another. Adding two
-        of his figures together would be a number he never wrote."""
-        grand = next(s for s in wiki_spots.SEEDS if s.what == "Grand Chest")
-        self.assertEqual(2886, wiki_spots.fast_profit_for(grand),
-                         "his row named Grand Chest, not the End of Dragons one")
+        """Three of his rows are one spot. Adding two of his figures together
+        would be a number he never wrote."""
         gauntlet = next(s for s in wiki_spots.SEEDS if s.what == "Gauntlet of the Khan-Ur")
         self.assertEqual(1785, wiki_spots.fast_profit_for(gauntlet),
                          "the run, not either way of buying the key")
+
+    def test_his_two_grand_chests_are_two_spots_with_their_own_figures(self) -> None:
+        """Decided by the owner on 2026-09-15, undoing the fold of prompt 7.
+        They are not one chest listed twice: his row 8 is the four chests of the
+        Echovald Wilds, which the wiki keeps on their own page, and his row 32
+        is the jumping-puzzle chest of the core world."""
+        eod = next(s for s in wiki_spots.SEEDS if s.what == "Grand Chest (The Echovald Wilds)")
+        core = next(s for s in wiki_spots.SEEDS if s.what == "Grand Chest")
+        self.assertEqual(9752, wiki_spots.fast_profit_for(eod), "his row 8")
+        self.assertEqual(8, wiki_spots.fast_row_for(eod))
+        self.assertEqual(2886, wiki_spots.fast_profit_for(core), "his row 32")
+        self.assertEqual(32, wiki_spots.fast_row_for(core))
+        self.assertNotEqual(eod.page, core.page, "each reads its own page")
 
     def test_nothing_in_compass_prices_a_spot(self) -> None:
         """The walk is gone: not in the screen, not behind it."""
