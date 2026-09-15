@@ -2243,6 +2243,14 @@ class CompassHandler(BaseHTTPRequestHandler):
                 self._json({"error": "not found"}, 404)
         except NotReady as exc:
             self._json({"error": "loading", "stage": str(exc)}, 503)
+        except DROPPED as exc:
+            # A browser that navigated away while a page or a file was being
+            # written to it.  The server's own handler quiets these, but a write
+            # that raises inside this try never reaches it - so the static page
+            # path printed a whole socketserver stack for every one.  There is
+            # nothing to answer and nothing to do: one line, and carry on.
+            state.log.debug("the browser closed a connection while %s was being sent (%s)",
+                            path, type(exc).__name__)
         except Exception as exc:  # noqa: BLE001 - the window shows the message; the log keeps the detail
             state.log.warning("request failed path=%s error=%s", path, exc, exc_info=True)
             self._json({"error": str(exc)}, 500)
@@ -2435,6 +2443,13 @@ class CompassHandler(BaseHTTPRequestHandler):
             self._json({"error": str(exc)}, 400)
 
 
+#: What a browser dropping a connection looks like, whichever way it drops it.
+#: Windows raises 10054 when the peer resets and 10053 when it aborts; a pipe
+#: that has gone is the third.  Named once, so the two places that have to know
+#: cannot disagree about it.
+DROPPED = (ConnectionResetError, ConnectionAbortedError, BrokenPipeError)
+
+
 class CompassServer(ThreadingHTTPServer):
     """The local server, with one thing to say about a closed connection.
 
@@ -2448,8 +2463,7 @@ class CompassServer(ThreadingHTTPServer):
 
     def handle_error(self, request: Any, client_address: Any) -> None:
         kind, value = sys.exc_info()[:2]
-        if kind is not None and issubclass(kind, (ConnectionResetError, ConnectionAbortedError,
-                                                  BrokenPipeError)):
+        if kind is not None and issubclass(kind, DROPPED):
             if self.log is not None:
                 self.log.debug("the browser closed a connection before the answer was sent (%s)",
                                kind.__name__)
@@ -2465,6 +2479,6 @@ def make_server(settings: Settings, state: AppState, *, port: int | None = None)
     return server
 
 
-__all__ = ["AppState", "NotReady", "make_server", "CompassServer", "item_payload", "position_payload", "getmore_payload",
+__all__ = ["AppState", "NotReady", "make_server", "CompassServer", "DROPPED", "item_payload", "position_payload", "getmore_payload",
            "currencies_paid_in", "history_payload", "trades_payload", "walk", "search",
            "span_bounds", "SPANS", "WEB_DIR"]

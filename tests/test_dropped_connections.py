@@ -18,6 +18,8 @@ from unittest import mock
 
 from compass.server import CompassServer
 
+from tests.compass_support import temp_root
+
 #: One plain request.  Built from parts rather than written as one literal,
 #: so the blank line that ends a set of HTTP headers cannot be lost in an edit.
 CRLF = bytes((13, 10))              # spelled by code, so no edit can eat it
@@ -144,6 +146,81 @@ class ARealConnectionDroppedMidResponseTests(unittest.TestCase):
         said, printed = self.drop(reset=False)
         self.assertEqual(1, len(said), said)
         self.assertIn("closed a connection", said[0])
+        self.assertNotIn("Traceback", printed)
+
+
+class TheStaticPagePathTests(unittest.TestCase):
+    """The path the real window is on when he navigates away.
+
+    do_GET wraps everything in a try whose generic except logs with a stack, so
+    a write that failed while a page was being sent never reached the server's
+    quiet handler: it printed a whole socketserver traceback into the log for
+    every browser that moved on.
+    """
+
+    def drop(self, reset: bool) -> tuple[list[str], str]:
+        import socket
+        import struct
+        import threading
+        import time
+        from contextlib import redirect_stderr
+        from unittest import mock
+
+        from compass import server as server_module
+
+        big = temp_root() / "web"
+        big.mkdir(parents=True, exist_ok=True)
+        (big / "big.js").write_bytes(b"x" * 8_000_000)
+
+        class State:
+            log = Log()
+            lock = threading.Lock()
+            loaded = True
+            stage = ""
+            error = ""
+            loaded_at = None
+            load_seconds = 0.0
+
+        state = State()
+        handler = type("BoundHandler", (server_module.CompassHandler,), {"state": state})
+        served = server_module.CompassServer(("127.0.0.1", 0), handler)
+        served.log = state.log
+        served.daemon_threads = True
+        port = served.server_address[1]
+        threading.Thread(target=served.serve_forever, daemon=True).start()
+        caught = io.StringIO()
+        try:
+            with mock.patch.object(server_module, "WEB_DIR", big), redirect_stderr(caught):
+                sock = socket.create_connection(("127.0.0.1", port))
+                if reset:
+                    sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER,
+                                    struct.pack("ii", 1, 0))
+                sock.sendall(CRLF.join([b"GET /static/big.js HTTP/1.1", b"Host: x", b"", b""]))
+                sock.recv(100)
+                sock.close()
+                time.sleep(1.5)
+        finally:
+            served.shutdown()
+            served.server_close()
+        return state.log.lines, caught.getvalue()
+
+    def test_a_page_dropped_mid_write_is_one_line_and_no_stack(self) -> None:
+        said, printed = self.drop(reset=True)
+        # The page path names the path it was sending, which is the line this
+        # section is about.  Tearing the socket down afterwards can raise once
+        # more and the server quiets that too, so a reset leaves two plain lines
+        # and never a stack.
+        self.assertIn("the browser closed a connection while /static/big.js was being sent "
+                      "(ConnectionResetError)", said)
+        self.assertNotIn("Traceback", printed)
+        for line in said:
+            self.assertNotIn("request failed", line, "it was logged as a fault of ours")
+        self.assertTrue(all("closed a connection" in line for line in said), said)
+
+    def test_the_same_when_it_is_aborted_rather_than_reset(self) -> None:
+        said, printed = self.drop(reset=False)
+        self.assertTrue(any("was being sent" in line for line in said), said)
+        self.assertTrue(all("closed a connection" in line for line in said), said)
         self.assertNotIn("Traceback", printed)
 
 
