@@ -33,7 +33,7 @@ import platform
 import threading
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Sequence
+from typing import Any, Callable, Mapping, Sequence
 
 from gw2api.client import GW2Client, chunked
 from gw2api.clock import Clock, SystemClock
@@ -170,6 +170,11 @@ class MarketRecorder:
         #: The rows of the last sweep for the items he is watching, kept as they
         #: went past so his conditions can be decided without re-reading a file.
         self._watched_rows: dict[str, dict[int, dict[str, Any]]] = {}
+        #: The last read of each depth lane, as one small number per item, so
+        #: the next read can be told apart from it.
+        self._book_marks: dict[str, dict[int, int]] = {}
+        self._book_said: dict[str, str] = {}
+        self._sweep_marks: dict[str, dict[int, int]] = {}
         self._holdings_reason: str | None = None
         self._holdings_checked = False
 
@@ -311,6 +316,9 @@ class MarketRecorder:
                 self._record_exchange(run)
             if job.name in ("prices", "listings-watch") and run.ok:
                 self._check_his_conditions(job.name)
+            if job.name in ("listings", "listings-watch") and run.ok:
+                self._note_book_pace(job.name, self._sweep_marks.pop(job.name, {}),
+                                     run.started_at)
         finished = self.clock.now()
         run.finished_at = finished.isoformat()
         run.overran = run.seconds > job.interval_seconds
@@ -504,6 +512,92 @@ class MarketRecorder:
                                                  seconds=round(run.seconds, 1)))
         return run
 
+    # ------------------------------------------------- the book's real pace --
+
+    #: Where the measurement is kept.  Its own small file: it is a measurement
+    #: about the recorder, not a record of the market.
+    BOOK_CADENCE = "book-cadence.json"
+    #: How many reads of each lane are kept.  A day of the fast lane is 288.
+    CADENCE_KEEPS = 400
+
+    def _book_mark(self, row: Mapping[str, Any]) -> int:
+        """A small stand-in for one item's whole book, for telling two reads apart.
+
+        The whole book, not its top: a read that moved a tier three deep is a
+        read that changed, and counting only the top would say the book stood
+        still while somebody's order moved.
+        """
+        def side(raw: Any) -> tuple[tuple[int, int], ...]:
+            return tuple((int(t.get("unit_price") or 0), int(t.get("quantity") or 0))
+                         for t in (raw or ()))
+
+        return hash((side(row.get("buys")), side(row.get("sells"))))
+
+    def _note_book_pace(self, job_name: str, marks: dict, at: str) -> None:
+        """How much of this lane's book actually changed since its last read.
+
+        The owner's question, measured rather than assumed: the API served four
+        identical 5-minute reads of commerce/listings on 15 September while
+        commerce/prices moved the lowest listing five times in the same window.
+        Nothing is changed by this - the lane's clock is his to set - it is
+        written down so there is something to decide from.
+        """
+        before = self._book_marks.get(job_name)
+        self._book_marks[job_name] = marks
+        if not marks:
+            return
+        read: dict[str, Any] = {"at": at, "items": len(marks)}
+        if before:
+            both = marks.keys() & before.keys()
+            changed = sum(1 for i in both if marks[i] != before[i])
+            read["compared"] = len(both)
+            read["changed"] = changed
+            read["share"] = round(changed / len(both), 4) if both else None
+        try:
+            self._save_book_pace(job_name, read)
+        except OSError as exc:                  # noqa: BLE001 - never stops a sweep
+            self.log.warning("could not write the book cadence: %s", exc)
+            return
+        if read.get("share") is not None and self._say_pace(job_name, at):
+            share = "{:.1%}".format(read["share"])
+            self.log.info("book pace %s", fields(
+                lane=job_name, items=read["compared"], changed=read["changed"], share=share))
+
+    def _say_pace(self, job_name: str, at: str) -> bool:
+        """Once an hour per lane: a line every five minutes is not a measurement."""
+        said = self._book_said.get(job_name)
+        if said and str(at)[:13] == said[:13]:
+            return False
+        self._book_said[job_name] = str(at)
+        return True
+
+    def _save_book_pace(self, job_name: str, read: dict) -> None:
+        path = Path(self.settings.storage.state_directory) / "market" / self.BOOK_CADENCE
+        found: dict[str, Any] = {}
+        if path.is_file():
+            try:
+                found = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                found = {}
+        lanes = found.get("lanes") or {}
+        lane = lanes.get(job_name) or {"reads": []}
+        lane.setdefault("measuring_since", read["at"])
+        reads = list(lane.get("reads") or []) + [read]
+        lane["reads"] = reads[-self.CADENCE_KEEPS:]
+        shares = [r["share"] for r in lane["reads"] if r.get("share") is not None]
+        lane["reads_compared"] = len(shares)
+        lane["share_average"] = round(sum(shares) / len(shares), 4) if shares else None
+        lane["share_last"] = shares[-1] if shares else None
+        lane["unchanged_reads"] = sum(1 for s in shares if s == 0)
+        lanes[job_name] = lane
+        write_json_atomically(path, {
+            "what": "How much of the order book really changes between one read of it and the "
+                    "next, per lane. Measured, not assumed: nothing here changes how often "
+                    "anything is read.",
+            "written_at": self.clock.now().isoformat(),
+            "lanes": lanes,
+        })
+
     def _check_his_conditions(self, job_name: str) -> None:
         """His watch list, against the read that has just landed.
 
@@ -646,6 +740,9 @@ class MarketRecorder:
         watched = self.condition_ids() if job.name in ("prices", "listings-watch") else set()
         if watched:
             self._watched_rows[job.name] = {}
+        # How much of this lane's book changed since its last read, measured as
+        # the rows go past rather than by opening the file again afterwards.
+        marks = {} if job.name in ("listings", "listings-watch") else None
         state = self.progress.load(job.name)
         part = Path(state.output_file) if state and state.output_file else None
         resumed = bool(state and not state.complete and state.fingerprint == print_id
@@ -687,6 +784,8 @@ class MarketRecorder:
                     # against this read without re-opening a 28,000-row file.
                     if watched and int(row.get("id") or 0) in watched:
                         self._watched_rows.setdefault(job.name, {})[int(row["id"])] = row
+                    if marks is not None and row.get("id") is not None:
+                        marks[int(row["id"])] = self._book_mark(row)
                 writer.write_rows(rows)
                 missing.extend(result.missing_ids)
                 state.completed_chunks.append(index)
@@ -713,6 +812,8 @@ class MarketRecorder:
             self.log.error("sweep stopped job=%s error=%s", job.name, exc)
 
         run.seconds = self.clock.monotonic() - started
+        if marks is not None:
+            self._sweep_marks[job.name] = marks
         if not run.interrupted and len(state.completed_chunks) == len(chunks):
             final = writer.finish({
                 "finished_at": self.clock.now().isoformat(),
