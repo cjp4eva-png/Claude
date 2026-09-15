@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import json
+import os
 import threading
 import time
 from contextlib import contextmanager
@@ -43,11 +44,16 @@ from gw2api.storage import write_json_atomically
 
 from .manifest import parse_time
 from .pipeline import RETIRED, ReferenceStore, RefreshOutcome
+from .processes import machine_name
 from .sources.wiki import PROGRESS_FILENAME as WIKI_PROGRESS_FILENAME
 
 HEALTH_FILENAME = "health.json"
 LOCK_FILENAME = "refresh.lock"
 STATE_DIRNAME = "refresh"
+#: The job's own mark, beside the data it owns rather than in its state folder.
+#: Whoever is looking at a reference directory can see who is working on it,
+#: whatever state directory the looker happens to be pointed at.
+MARKER_FILENAME = "refresh-job.json"
 
 #: How long to stand off after the API says it has had enough.  Doubled on each
 #: further refusal, up to an hour: whatever is wrong, hammering it is not the fix.
@@ -383,6 +389,7 @@ class RefreshJob:
                 break
         self.doing = "stopped"
         self.write_health()
+        self.remove_marker()
         self.log.info("refresh job stopped %s", fields(passes=self.passes, adoptions=self.adoptions))
         return done
 
@@ -456,6 +463,7 @@ class RefreshJob:
             pass
         return {
             "written_at": self.clock.now().isoformat(),
+            "machine": machine_name(),
             "started_at": self.started_at,
             "alive": self.doing != "stopped",
             "doing": self._doing_now(),
@@ -479,6 +487,51 @@ class RefreshJob:
             "sources": store_rows,
         }
 
+    @property
+    def marker_path(self) -> Path:
+        return Path(self.settings.reference.directory) / MARKER_FILENAME
+
+    def write_marker(self) -> None:
+        """Leave a mark in the reference folder saying who is working on it.
+
+        The health file lives in the *state* directory, and the folder being
+        written to is the *reference* directory.  A window pointed at a scratch
+        state and at his real reference found no job in its own state, decided
+        nobody was looking after the data, and caught up into his live reference
+        while the real job was in the middle of the same work: on 15 September
+        at 12:32:45 that happened for 34 datasets while pid 14704 was alive
+        throughout.  The data came out right and the mechanism raced the job
+        that owns the folder.
+
+        Never the thing that ends a pass: a folder that cannot be written is a
+        debug line and nothing more.
+        """
+        try:
+            path = self.marker_path
+            path.parent.mkdir(parents=True, exist_ok=True)
+            write_json_atomically(path, {
+                "what": "The refresh job working on this folder. Written every minute while it "
+                        "runs, and removed when it stops. Anything else that might refresh this "
+                        "data reads this first and leaves it alone.",
+                "machine": machine_name(),
+                "pid": os.getpid(),
+                "written_at": self.clock.now().isoformat(),
+                "doing": self._doing_now(),
+            })
+        except OSError as exc:
+            self.log.debug("could not write the refresh marker: %s", exc)
+
+    def remove_marker(self) -> None:
+        """Take the mark away when the job stops cleanly.
+
+        A job that is killed leaves it behind; that is what the five minutes
+        are for.
+        """
+        try:
+            self.marker_path.unlink()
+        except OSError:
+            pass
+
     def write_health(self) -> Path:
         """Say "still here", and never be the thing that ends a pass.
 
@@ -489,6 +542,7 @@ class RefreshJob:
         try and then nothing at all, because the next beat is a minute away.
         """
         self.state_dir.mkdir(parents=True, exist_ok=True)
+        self.write_marker()
         path = self.state_dir / HEALTH_FILENAME
         with self._health_lock:
             for attempt in range(3):
@@ -505,6 +559,17 @@ class RefreshJob:
 def read_health(settings: Settings) -> dict[str, Any] | None:
     """The refresh job's health file, or None if it has never run here."""
     path = Path(settings.storage.state_directory) / STATE_DIRNAME / HEALTH_FILENAME
+    if not path.is_file():
+        return None
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def read_marker(settings: Settings) -> dict[str, Any] | None:
+    """The mark left in the reference folder by whoever is refreshing it."""
+    path = Path(settings.reference.directory) / MARKER_FILENAME
     if not path.is_file():
         return None
     try:
@@ -542,8 +607,23 @@ def looks_alive(settings: Settings, now: _dt.datetime | None = None) -> bool:
     what ``is_running`` is for.
     """
     now = now or _dt.datetime.now(tz=_dt.timezone.utc)
+    # The folder first.  The question being asked is "is somebody already
+    # refreshing this reference data", and the only honest place to ask it is
+    # beside the data: a state directory is the asker's, and a scratch one knows
+    # nothing about the job that owns his reference folder.
+    marker = read_marker(settings)
+    if marker is not None:
+        age = minutes_since(marker.get("written_at"), now)
+        if age is not None and age < DEAD_AFTER_MINUTES:
+            return True
     health = read_health(settings)
     if not health or not health.get("alive"):
+        return False
+    # And the health file only speaks for the computer that wrote it.  An older
+    # job wrote no name; then this is the only answer there is, and the rule is
+    # the one it has always been.
+    said = str(health.get("machine") or "")
+    if said and said != machine_name():
         return False
     age = health_age_minutes(health, now)
     return age is not None and age < DEAD_AFTER_MINUTES
@@ -626,4 +706,5 @@ def update_words(settings: Settings, *, now: _dt.datetime | None = None) -> str 
 
 __all__ = ["RefreshJob", "Pass", "SourceRun", "read_health", "health_age_minutes", "looks_alive",
            "is_running", "update_words", "HEALTH_FILENAME", "LOCK_FILENAME", "STATE_DIRNAME",
+           "MARKER_FILENAME", "read_marker",
            "DEAD_AFTER_MINUTES"]
