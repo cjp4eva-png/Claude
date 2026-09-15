@@ -108,6 +108,13 @@ WAYPOINT = re.compile(r"\[&[A-Za-z0-9+/=]+\]")
 SAMPLES = re.compile(r"([\d,]+) recorded (salvages|openings|forges|attempts)")
 
 
+#: What the page says when the check at open could not run at all.  It is not
+#: the same thing as "the game has not updated", and saying nothing let two days
+#: of never checking pass unnoticed.
+BUILD_CHECK_FAILED = ("Compass could not check whether the game has updated: {why}. "
+                      "The data on screen is whatever was last loaded.")
+
+
 def _utc(stamp: _dt.datetime | None) -> str | None:
     return stamp.astimezone(_dt.timezone.utc).isoformat() if stamp else None
 
@@ -1320,6 +1327,7 @@ class AppState:
         here to do it.  Two of them refreshing the same folder would be two
         processes writing one file.
         """
+        from .pipeline import ReferenceStore
         from .refresh import RefreshJob, looks_alive
         from .sources import all_sources
         from .verify import verifier
@@ -1363,7 +1371,13 @@ class AppState:
             try:
                 self.check_the_game_build()
             except Exception as exc:  # noqa: BLE001 - the window opens whatever the API says
-                self.log.warning("the game-build check at open failed: %s", exc)
+                # Loud enough to be seen next time.  It failed on every open for
+                # two days - a name that was never imported - and the only trace
+                # was one warning in a log nobody reads, so the window never
+                # once noticed a game update it was written to notice.
+                self.log.warning("the game-build check at open failed: %s", exc, exc_info=True)
+                with self.lock:
+                    self.build_check_failed = BUILD_CHECK_FAILED.format(why=exc)
             while not self._stop.wait(REFRESH_SECONDS):
                 try:
                     self.refresh_if_changed()
@@ -2141,6 +2155,9 @@ class CompassHandler(BaseHTTPRequestHandler):
                 # "The game updated on Tuesday. Loading what's new: items done,
                 # maps done, achievements 3 of 5" - on the page, never a pop-up.
                 payload["game_update"] = update_words(state.settings)
+                # A build check that could not run is a status line on the page,
+                # never only a hidden log line.
+                payload["build_check_failed"] = getattr(state, "build_check_failed", "")
                 # And the one question Compass is waiting on: a legendary it saw
                 # arrive while other things left.  The band is on every screen,
                 # one at a time, and it stays until he answers it.

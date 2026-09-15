@@ -851,11 +851,15 @@ window.compassMarks = (function () {
   // achievements 3 of 5."  On the page, never a pop-up: a pop-up has to be
   // dismissed before he can read the screen it is covering, and this is not a
   // question - it is the app saying what it is doing.
-  function showGameUpdate(said) {
+  function showGameUpdate(said, failed) {
     var band = $("game-update");
     if (!band) return;
-    band.textContent = said || "";
-    band.hidden = !said;
+    // A check that could not run is not the same thing as "nothing has
+    // changed", and it says so rather than leaving the band empty.
+    var words = said || failed || "";
+    band.textContent = words;
+    band.classList.toggle("warn", !said && !!failed);
+    band.hidden = !words;
   }
 
   // ------------------------------------ a forge Compass saw on the account --
@@ -1001,7 +1005,7 @@ window.compassMarks = (function () {
     var m = location.pathname.match(/^\/item\/(\d+)/);
     api("/api/status").then(function (s) {
       state.loadedAt = s.loaded_at;
-      showGameUpdate(s.game_update);
+      showGameUpdate(s.game_update, s.build_check_failed);
       showForgeQuestion(s.forge_question);
       if (!s.loaded) { showLoading(s.error || s.stage); setTimeout(boot, 1000); return; }
       if (m) { state.id = parseInt(m[1], 10); history.replaceState({ id: state.id }, "", location.pathname); loadItem(); }
@@ -1015,7 +1019,7 @@ window.compassMarks = (function () {
   boot();
   setInterval(function () {
     api("/api/status").then(function (s) {
-      showGameUpdate(s.game_update);
+      showGameUpdate(s.game_update, s.build_check_failed);
       showForgeQuestion(s.forge_question);
       if (s.loaded && s.loaded_at !== state.loadedAt) { state.loadedAt = s.loaded_at; if (state.id) loadItem(); }
     }).catch(function () {});
