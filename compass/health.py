@@ -423,9 +423,17 @@ def _data_cells(settings: Settings, now: _dt.datetime) -> list[Cell]:
     account = (jobs.get("account") or {})
     read_at = (account.get("last") or {}).get("finished_at")
     due = account.get("next_due")
-    cells.append(Cell("account", "Account read", ago(read_at, now),
-                      f"{when(read_at)} · next {when(due)}",
-                      problem=_overdue(due, now)))
+    detail = f"{when(read_at)} · next {when(due)}"
+    # And whether the last read of the Wizard's Vault carried the whole list.
+    # After a season rolls over ArenaNet answers with part of it until a
+    # character logs in, and a plan reading a missing cap as "no cap" says
+    # something false.  The row says so in one clause rather than sitting there
+    # looking healthy.
+    short = _vault_short_words(settings)
+    if short:
+        detail += f" · {short}"
+    cells.append(Cell("account", "Account read", ago(read_at, now), detail,
+                      problem=_overdue(due, now) or bool(short)))
 
     prices = (jobs.get("prices") or {})
     last = prices.get("last") or {}
@@ -444,6 +452,22 @@ def _data_cells(settings: Settings, now: _dt.datetime) -> list[Cell]:
 
     cells.append(_reference_cell(settings, now, refresh or {}))
     return cells
+
+
+def _vault_short_words(settings: Settings) -> str:
+    """The Vault clause for the account row, or "" when the read was whole.
+
+    Read from the archive and the reference folder, both of which this window
+    only ever reads; a folder it cannot open is no clause at all.
+    """
+    try:
+        from .account import AccountState, vault_short_words
+        from .graph.vault import VaultSeason
+
+        season = VaultSeason.load(settings.reference.directory)
+        return vault_short_words(AccountState.load(settings.storage.directory), season.listings)
+    except Exception:  # noqa: BLE001 - a clause on a screen is not worth a crash
+        return ""
 
 
 def _today_or_day(stamp: Any, now: _dt.datetime) -> str:

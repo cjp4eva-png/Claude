@@ -20,6 +20,8 @@ count again - in the fold and on the route together, because both ask it.
 
 from __future__ import annotations
 
+from ..account import vault_short_words
+
 import json
 import re
 from dataclasses import dataclass, field
@@ -251,6 +253,10 @@ def vendor_ways(step: str, short: int, *, data: Any, account: Any = None,
     vault = getattr(graph, "vault", None)
     season = vault.ending_words(this_one=True) if (vault is not None and vault.loaded) else ""
     limits = (getattr(account, "vault_limits", None) or {}) if account is not None else {}
+    # And whether the read those caps came from was the whole list.  A cap that
+    # is missing because ArenaNet answered short is not "no cap", and a line
+    # that shows the difference as though it were a fact is the fault here.
+    short_read = vault_short_words(account, getattr(vault, "listings", 0) if vault is not None else 0)
     found: list[Way] = []
     for fact in data.for_page(step, group="acquisition"):
         if fact.property != "Sells item":
@@ -304,7 +310,10 @@ def vendor_ways(step: str, short: int, *, data: Any, account: Any = None,
             copper=None,
             place=where,
             waypoint=(waypoints or {}).get(where, "") or _offer_waypoint(graph, item_id, offer),
-            after=", ".join(p for p in (cap_words(pace, vault_limit), *asks[:1]) if p),
+            after=", ".join(p for p in (cap_words(pace, vault_limit),
+                                        short_read if (short_read and offer is not None
+                                                       and _is_the_vault(offer)) else "",
+                                        *asks[:1]) if p),
             time=when, days=waiting,
             short="; ".join(said), wants=first, currency=paid_in,
             short_by=missing, short_currency=missing_currency))

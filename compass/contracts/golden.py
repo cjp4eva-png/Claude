@@ -665,11 +665,44 @@ def _vault_mystic_clover(ctx: Mapping[str, Any]) -> tuple[bool, str]:
     # a question that fails for want of a snapshot is not a question about data.
     account = ctx.get("account")
     if account is not None and getattr(account, "area_observed", None) and account.area_observed("wizardsvault"):
+        # A read that came back short is not an answer.  After the season rolled
+        # over on 15 September the 17:04:38Z read carried 65 of the 97 rows, all
+        # of them Legacy; the clover is Normal, so its cap was simply not there
+        # and this question failed for something nobody could act on.  The
+        # 17:34:34Z read was whole again.
+        from ..account import vault_short, vault_short_words
+
+        rows = _season_listings(ctx)
+        short = vault_short(account, rows)
+        if short is not None:
+            # Nothing in "got": the printed line shows the skipped words, and a
+            # half-answer beside them would read as though it had been checked.
+            return False, "", (f"not checked: the account's Vault list is short "
+                               f"({short[0]:,} of {short[1]:,} rows) - "
+                               + vault_short_words(account, rows))
         limit = account.vault_limits.get(19675)
         if limit is None:
             return False, said + "; the account's listings were read and say no cap for it"
         said += f", up to {limit:,} a season"
     return True, said
+
+
+def _season_listings(ctx: Mapping[str, Any]) -> int:
+    """How many listings this Wizard's Vault season has, from the public file."""
+    path = _reference(ctx, "api-wizardsvault", "wizardsvault.jsonl")
+    if path is None:
+        return 0
+    try:
+        with path.open(encoding="utf-8") as handle:
+            for line in handle:
+                if not line.strip():
+                    continue
+                row = json.loads(line)
+                if row.get("title"):
+                    return len(row.get("listings") or ())
+    except (OSError, ValueError):
+        return 0
+    return 0
 
 
 def _vault_season(ctx: Mapping[str, Any]) -> tuple[bool, str]:
@@ -1080,11 +1113,16 @@ def ask_all(ctx: Mapping[str, Any], *, include_pending: bool = False,
         if question.after_adoption and not include_pending:
             answers.append(Answer(question, True, skipped="waiting on a load that is not adopted yet"))
             continue
+        skipped = ""
         try:
-            ok, got = asker(ctx)
+            answered = asker(ctx)
+            # An asker may say "not checked, and here is why": the data it rests
+            # on came back short or unreadable, which is worth his attention and
+            # is not the code answering wrongly.
+            ok, got, skipped = answered if len(answered) == 3 else (*answered, "")
         except Exception as exc:  # noqa: BLE001 - a question that cannot be asked has failed
             ok, got = False, f"could not be asked: {exc}"
-        answers.append(Answer(question, ok, got=got))
+        answers.append(Answer(question, ok, got=got, skipped=skipped))
     return answers
 
 

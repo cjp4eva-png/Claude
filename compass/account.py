@@ -483,6 +483,13 @@ class AccountState:
     #: Only the account's own listings carry this; the public ones do not, and
     #: the addon database records no cap for the clover offer at all.
     vault_limits: dict[int, int] = field(default_factory=dict)
+    #: How many listings that read actually carried.  ArenaNet's answer is
+    #: stale until a character logs in during a season (gw2-api issue 126), and
+    #: on 15 September, after the season rolled over at 12:32, the 17:04:38Z
+    #: read carried 65 of the 97 rows - listings 1 to 65, every one of them
+    #: Legacy.  The Mystic Clover is Normal, so its cap simply was not there,
+    #: and a plan that reads a missing cap as "no cap" says something false.
+    vault_rows: int = 0
     areas: dict[str, AreaStatus] = field(default_factory=dict)
     holdings_at: str | None = None
     account_at: str | None = None
@@ -778,6 +785,7 @@ class AccountState:
     def _account_values(self, rows: list[Mapping[str, Any]], only: set[str] | None = None) -> None:
         """Fold one account snapshot's rows in, optionally only certain areas."""
         kinds = None if only is None else {k for area in only for k in AREA_ROWS.get(area, ())}
+        seen_vault_rows = 0
         for row in rows:
             kind = row.get("kind")
             if kind == "area" or (kinds is not None and kind not in kinds):
@@ -852,8 +860,12 @@ class AccountState:
                 if isinstance(value, Mapping):
                     self.account_record = dict(value)
             elif kind == "wizardsvault_listing":
+                seen_vault_rows += 1
                 if row.get("item_id") is not None and row.get("purchase_limit") is not None:
                     self.vault_limits[int(row["item_id"])] = int(row["purchase_limit"])
+        # How long the answer was, so a plan can tell a missing cap from no cap.
+        if seen_vault_rows:
+            self.vault_rows = seen_vault_rows
 
     def _carry_forward(self, older: list[Path], missing: set[str]) -> None:
         """Areas the latest snapshot did not ask about, from the last one that did.
@@ -984,7 +996,40 @@ def vault_limit(account: "AccountState | None", item_id: int | None) -> int | No
     return account.vault_limits.get(int(item_id))
 
 
+#: What a line says when the read it rests on was short.  Not "there is no cap":
+#: the cap is there, and the answer Compass was given did not carry it.
+VAULT_SHORT = ("the account's Vault list was short at {clock} ({rows:,} of {expected:,} rows); "
+               "ArenaNet's answer is stale until a character logs in this season")
+
+
+def vault_short(account: "AccountState | None", expected: int | None) -> tuple[int, int] | None:
+    """(rows read, rows the season has) when the account's Vault list came back short.
+
+    ``expected`` is the public season's own listing count, which is the only
+    thing that can say how long the list should be.  A read that happened and
+    carried nothing at all is a different state - the area says it failed - and
+    is not this one.
+    """
+    if account is None or not expected:
+        return None
+    if not account.area_observed("wizardsvault"):
+        return None
+    rows = int(getattr(account, "vault_rows", 0) or 0)
+    return (rows, int(expected)) if 0 < rows < int(expected) else None
+
+
+def vault_short_words(account: "AccountState | None", expected: int | None) -> str:
+    """That sentence, with the clock of the read that was short, or ""."""
+    short = vault_short(account, expected)
+    if short is None:
+        return ""
+    status = account.areas.get("wizardsvault") if account is not None else None
+    return VAULT_SHORT.format(clock=_when(getattr(status, "at", None)),
+                              rows=short[0], expected=short[1])
+
+
 __all__ = ["AccountState", "AchievementProgress", "AreaStatus", "Character", "Holding", "vault_limit",
+           "vault_short", "vault_short_words", "VAULT_SHORT",
            "FAST_AREAS", "SLOW_AREAS", "AREA_ROWS",
            "fetch_characters", "fetch_account_rows",
            "DAILY_CRAFT_ITEMS", "DAILY_ITEM_SLUGS", "ACCOUNT_FEATURES"]
