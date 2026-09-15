@@ -14,8 +14,7 @@ JOINS = re.compile(r'"\s*\+\s*\n\s*"')
 
 
 class TheMarketButtonSaysItsSentenceTests(unittest.TestCase):
-    """Every other unbuilt thing explains itself; this one was disabled and
-    silent."""
+    """It was a dead button; then it explained itself; now it opens a screen."""
 
     def test_the_button_can_be_clicked(self) -> None:
         markup = (WEB / "index.html").read_text(encoding="utf-8")
@@ -24,22 +23,21 @@ class TheMarketButtonSaysItsSentenceTests(unittest.TestCase):
         self.assertNotIn("disabled", found.group(0))
         self.assertIn('id="nav-market"', found.group(0))
 
-    def test_it_opens_a_panel_that_says_what_is_coming(self) -> None:
+    def test_it_opens_the_screen_rather_than_a_note_about_it(self) -> None:
         markup = (WEB / "index.html").read_text(encoding="utf-8")
         self.assertIn('id="market"', markup)
-        self.assertIn('id="market-box"', markup)
-        # The sentence is one string split over two lines of source, so the
-        # joins come out before it is read.
+        self.assertIn('id="market-intro"', markup)
+        self.assertIn('id="market-boxes"', markup)
+        self.assertNotIn('id="market-box"', markup, "the placeholder is gone")
         said = JOINS.sub("", (WEB / "market.js").read_text(encoding="utf-8"))
-        self.assertIn("Not built yet. This is the Market: where the opportunities are; "
-                      "the scanner and the price alerts come here.", said)
+        self.assertNotIn("Not built yet", said)
+        self.assertIn("/api/market", said, "it asks the server for its three boxes")
 
-    def test_it_reads_like_the_live_maps_treatment(self) -> None:
+    def test_the_live_map_still_has_its_own_treatment(self) -> None:
+        """The one thing here that really is unbuilt still says so."""
         from compass.screens.command import MAP_BOX
 
-        said = (WEB / "market.js").read_text(encoding="utf-8")
         self.assertTrue(MAP_BOX.startswith("Not built yet."))
-        self.assertIn("Not built yet.", said)
 
 
 class EveryCommandIsInTheReadmeTests(unittest.TestCase):

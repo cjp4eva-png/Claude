@@ -499,3 +499,32 @@ dialog .err{color:var(--down);font-size:12px}
 .placerow .p0{flex:0 0 290px}
 .placerow .p1{flex:1 1 auto}
 .placerow .p2{flex:0 0 240px;color:var(--muted)}
+
+/* ------------------------------------------------------------- the Market --
+   Three boxes, one row shape.  Every column's width is named by the column's
+   own key, so a box can carry whichever columns it has without the stylesheet
+   having to know how many they are. */
+.screentitle{font-size:18px;margin:0 0 2px}
+#market .intro{color:var(--muted);font-size:13px;margin:0 0 14px}
+.mrow{display:flex;align-items:center;gap:12px;padding:6px 8px;
+      border-top:1px solid var(--line);font-size:13px}
+.mrow.head{color:var(--muted);font-size:11px;text-transform:uppercase;letter-spacing:.04em;
+           border-top:0}
+.mrow .m-cell{flex:1 1 auto;min-width:0}
+.mrow .m-item{flex:1 1 240px;display:flex;align-items:center;gap:6px}
+.mrow .m-item img{width:22px;height:22px;border-radius:3px}
+.mrow .m-condition{flex:1 1 260px}
+.mrow .m-now{flex:0 0 90px}
+.mrow .m-decides{flex:1 1 320px;color:var(--muted)}
+.mrow .m-read{flex:0 0 100px;text-align:right;color:var(--muted)}
+.mrow .m-remove{flex:0 0 90px;text-align:right}
+.mrow .m-buy,.mrow .m-sell,.mrow .m-each,.mrow .m-aday,.mrow .m-could,.mrow .m-tied{
+  flex:0 0 118px;text-align:right;font-variant-numeric:tabular-nums}
+.mrow .m-each{flex:0 0 170px;color:var(--up)}
+.mrow .m-what{flex:1 1 260px}
+.mrow .m-where{flex:0 0 150px;color:var(--muted)}
+.mrow .m-gems{flex:0 0 100px;text-align:right;font-variant-numeric:tabular-nums}
+.mrow .m-gold{flex:0 0 130px;text-align:right;font-variant-numeric:tabular-nums}
+.mrow .m-owned{flex:0 0 120px;color:var(--muted)}
+#market .fold{color:var(--muted);padding:8px;font-size:12px}
+#market .empty{color:var(--muted);padding:8px 8px 4px}

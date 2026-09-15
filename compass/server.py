@@ -737,6 +737,24 @@ class AppState:
     #: day" means it for a long time yet.
     DAYS_BACK = 120
 
+    # --------------------------------------------------------- the Market --
+
+    def market_screen(self) -> dict[str, Any]:
+        """The Market screen: three boxes, in the owner's order.
+
+        The two reads it rests on are not one read: prices come off the
+        5-minute sweep and depth off the listings sweep, which the API serves on
+        a schedule of its own.  Both stamps are handed to the screen, which says
+        so when they differ.
+        """
+        from .screens import market as screen
+
+        graph, _ = self.snapshot()
+        now = _dt.datetime.now(tz=_dt.timezone.utc)
+        graph.market.ages(now)                       # reads the depth headers alone
+        book_at = graph.market.watch_at or graph.market.listings_at or ""
+        return screen.build(prices_at=graph.market.prices_at or "", book_at=book_at, now=now)
+
     def drops_screen(self, *, since: str = "", until: str = "", which: str = "",
                      search: str = "", at_least: int = 0,
                      dates_set: bool = False) -> dict[str, Any]:
@@ -2179,6 +2197,8 @@ class CompassHandler(BaseHTTPRequestHandler):
                     search=(query.get("q") or [""])[0].strip(),
                     at_least=_whole((query.get("worth") or ["0"])[0]),
                     dates_set=(query.get("dates") or [""])[0] == "set"))
+            elif path == "/api/market":
+                self._json(state.market_screen())
             elif path == "/api/command":
                 self._json(state.command_center())
             elif path == "/api/command/search":

@@ -10,6 +10,7 @@ state the audit found the plan's money in.
 from __future__ import annotations
 
 import datetime as _dt
+from typing import Any
 
 #: What a money line says while a currency it spends is still being worked out.
 #: Never a blank and never nought: nought is a price, and this is an absence.
@@ -31,6 +32,21 @@ def age_words(minutes: float | None) -> str:
     if minutes < 48 * 60:
         return f"{minutes / 60:.1f} h ago"
     return f"{minutes / 1440:.1f} days ago"
+
+
+def clock(stamp: Any) -> str:
+    """"22:55", on his own clock, off a stamp the data carries itself.
+
+    Empty when there is no stamp: a screen that invented a time for a read that
+    never happened would be the worst kind of wrong.
+    """
+    try:
+        taken = _dt.datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return ""
+    if taken.tzinfo is None:
+        taken = taken.replace(tzinfo=_dt.timezone.utc)
+    return f"{taken.astimezone():%H:%M}"
 
 
 def when(stamp: str, now: _dt.datetime | None = None, working: bool = False) -> str:
@@ -55,4 +71,4 @@ def when(stamp: str, now: _dt.datetime | None = None, working: bool = False) -> 
     return FROM.format(clock=f"{taken.astimezone():%H:%M}", age=age_words(minutes))
 
 
-__all__ = ["age_words", "when", "NO_PRICES", "FROM", "BEING_WORKED_OUT"]
+__all__ = ["age_words", "clock", "when", "NO_PRICES", "FROM", "BEING_WORKED_OUT"]

@@ -62,7 +62,7 @@ window.compassMarks = (function () {
   }
 
   // -------------------------------------------------- the shared range bar --
-  // Built here, once; used on the Market tab and the My trades tab.  Same
+  // Built here, once; used on the Item Prices tab and the My trades tab.  Same
   // buttons, same order, same spacing, same from/to boxes.
   var SPANS = ["1h", "6h", "12h", "1d", "7d", "30d", "1y", "all"];
   function rangeBar(mount, initial, onChange) {

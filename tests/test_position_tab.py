@@ -126,7 +126,7 @@ class PositionTabTests(unittest.TestCase):
         self.assertEqual(70, p["committed"]["safe_to_sell"])
         view = item_payload(graph, ledger, AppState(make_settings(self.root)).series, self.ref.items[1], quantity=None, now=NOW,
                             holdback={"units": 50}, material_ids={1})
-        self.assertEqual(70, view["walk"]["quantity"], "the Market tab's quantity box starts from safe to sell")
+        self.assertEqual(70, view["walk"]["quantity"], "the Item Prices tab's quantity box starts from safe to sell")
         self.assertEqual(70, view["safe_to_sell"])
 
     def test_the_holdback_is_set_through_the_server_and_kept(self) -> None:

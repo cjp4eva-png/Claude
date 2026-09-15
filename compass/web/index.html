@@ -194,7 +194,7 @@
         <div class="panel-head"><h2>Committed and free</h2>
           <div class="subline">what your saved projects have claimed, and what is left to sell</div></div>
         <table class="places"><tbody id="p-committed"></tbody></table>
-        <div class="footnote">Safe to sell is the number the quantity box on the Market tab starts from.</div>
+        <div class="footnote">Safe to sell is the number the quantity box on the Item Prices tab starts from.</div>
       </div>
       <div class="panel">
         <div class="panel-head"><h2 id="p-got-head">Where you got it</h2>
@@ -286,14 +286,14 @@
   <!-- Drops: everything Black Box recorded, newest first.  Its own screen
        because it answers its own question and because the answer is thousands
        of rows a week. -->
-  <!-- Reserved, and it says so in his own words rather than being a dead
-       button with nothing to say.  The Live map, also unbuilt, does the same. -->
+  <!-- The Market screen: three boxes in the owner's order - his watch list,
+       what is worth flipping now, and what changed in the gem store.  Nothing
+       on it sounds and nothing pops up: it is a list to read when he sits
+       down.  Every word of every box comes down in the payload. -->
   <section id="market" hidden>
-    <div class="panel">
-      <div class="panel-head"><h2>Market</h2>
-        <div class="subline">where the opportunities are</div></div>
-      <div class="placeholder" id="market-box"></div>
-    </div>
+    <h1 class="screentitle">Market</h1>
+    <div class="intro" id="market-intro"></div>
+    <div id="market-boxes"></div>
   </section>
 
   <section id="drops" hidden>
