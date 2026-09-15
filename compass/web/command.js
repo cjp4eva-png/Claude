@@ -483,6 +483,28 @@
     }
   }
 
+  // "Since you last looked, 23:00: 2 watch conditions met · 1 store change".
+  // Each part opens its own box on the Market screen.  Nothing sounds and
+  // nothing pops up: this line is the whole of how he is told.
+  function renderQuiet(quiet) {
+    var line = $("cc-quiet");
+    if (!line) return;
+    if (!quiet) { line.hidden = true; return; }
+    line.innerHTML = "";
+    line.hidden = false;
+    line.appendChild(el("span", "lead", quiet.lead));
+    (quiet.parts || []).forEach(function (part, at) {
+      if (at) line.appendChild(el("span", "sep", "·"));
+      var link = el("button", "linkish", part.words);
+      link.type = "button";
+      link.addEventListener("click", function () {
+        if (window.compassMarket) window.compassMarket.open(part.opens);
+      });
+      line.appendChild(link);
+    });
+    line.appendChild(el("span", "muted", "· " + quiet.note));
+  }
+
   function working(on, said) {
     var box = $("cc-working");
     box.hidden = !on;
@@ -509,6 +531,7 @@
         return;
       }
       working(!!d.reading, d.intro || "");
+      renderQuiet(d.quiet);
       state.data = d;
       renderDoNext(d);
       renderMap(d);

@@ -561,3 +561,13 @@ dialog .err{color:var(--down);font-size:12px}
 .mrow .m-check{flex:0 0 96px;text-align:right}
 .mrow .checkfailed{color:var(--warn);font-size:11px;padding-top:2px}
 .mrow.checked{box-shadow:inset 3px 0 0 var(--accent)}
+
+/* The one quiet line on the Command Center: what happened while he was not
+   looking.  A line, not a band and not a pop-up; each part opens its own box
+   on the Market screen. */
+.quietline{background:var(--surface);border:1px solid var(--line);border-radius:6px;
+           padding:10px 14px;margin:0 0 14px;font-size:13px;display:flex;
+           align-items:baseline;gap:6px;flex-wrap:wrap}
+.quietline .sep{color:var(--muted)}
+.quietline .muted{color:var(--muted);font-size:12px}
+#market .panel.lit{box-shadow:inset 3px 0 0 var(--accent)}

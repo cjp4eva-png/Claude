@@ -751,7 +751,7 @@ class TheWholeScreenTests(unittest.TestCase):
                               events={}, now=NOW)
         self.assertEqual("Command Center", built["title"])
         self.assertEqual({"title", "do_next", "map", "gauges", "appointments", "checklist",
-                          "reading", "intro", "reading_what"}, set(built))
+                          "reading", "intro", "reading_what", "quiet"}, set(built))
         self.assertFalse(built["reading"], "the plans are built, so nothing is being read")
         self.assertEqual("", built["intro"])
         self.assertEqual("", built["reading_what"])

@@ -1076,12 +1076,65 @@ def reading_which(project: str = "", done: int = 0, total: int = 0) -> str:
     return READING_PLANS
 
 
+# ------------------------------------------------------- the quiet line --
+# One line under the intro, from his board of 2026-09-14.  It counts what
+# happened while he was not looking and it does nothing else: nothing sounds,
+# nothing pops up, and each part opens its own box on the Market screen.
+
+SINCE = "Since you last looked, {clock}:"
+#: ...and what it says on a window that has never had this screen open.
+SINCE_FIRST = "Since Compass started:"
+NOTHING_WATCHED = "nothing on your watch list"
+NO_STORE_CHANGES = "no store changes"
+MET = "{count:,} watch condition met"
+MET_MANY = "{count:,} watch conditions met"
+STORE_CHANGE = "{count:,} store change"
+STORE_CHANGES = "{count:,} store changes"
+QUIET_NOTE = "each part opens its box on the Market screen · nothing sounds, nothing pops up"
+
+
+def met_words(count: int) -> str:
+    if not count:
+        return NOTHING_WATCHED
+    return (MET if count == 1 else MET_MANY).format(count=count)
+
+
+def store_words(count: int) -> str:
+    if not count:
+        return NO_STORE_CHANGES
+    return (STORE_CHANGE if count == 1 else STORE_CHANGES).format(count=count)
+
+
+def quiet_line(*, last_looked: str = "", met: int = 0, store: int = 0) -> dict[str, Any]:
+    """"Since you last looked, 23:00: 2 watch conditions met · 1 store change".
+
+    Both halves are links to their own box on the Market screen, and both say
+    so when there is nothing: an empty line would read as a screen that had
+    forgotten to say anything.
+    """
+    from .ages import clock
+
+    said = clock(last_looked)
+    return {
+        "lead": SINCE.format(clock=said) if said else SINCE_FIRST,
+        "since": str(last_looked or ""),
+        "parts": [
+            {"key": "watch", "words": met_words(int(met)), "count": int(met), "opens": "watch"},
+            {"key": "gems", "words": store_words(int(store)), "count": int(store),
+             "opens": "gems"},
+        ],
+        "note": QUIET_NOTE,
+        "anything": bool(met or store),
+    }
+
+
 def build(store: ProjectStore, plans: Mapping[str, Plan], *, account: Any = None, mine: Any = None,
           names: Mapping[int, Any] | None = None, events: Mapping[str, Mapping[str, Any]] | None = None,
           lists: Mapping[str, Any] | None = None, spots: Mapping[str, Any] | None = None,
           graph: Any = None, archive: Any = None, prices_from: str = "",
           pricing: bool = False, reading: bool = False, reading_seconds: float | None = None,
           reading_project: str = "", reading_done: int = 0,
+          quiet: dict[str, Any] | None = None,
           now: _dt.datetime | None = None) -> dict[str, Any]:
     """Everything the screen shows, in the order it shows it.
 
@@ -1092,6 +1145,7 @@ def build(store: ProjectStore, plans: Mapping[str, Plan], *, account: Any = None
     he watched it as five blank boxes.
     """
     now = now or _dt.datetime.now(tz=_dt.timezone.utc)
+    quiet = quiet if quiet is not None else quiet_line()
     actions = actions_for(store, plans, account)
     looting = loot_your_spots(mine, spots, graph, now, archive)
     if looting is not None:
@@ -1104,6 +1158,9 @@ def build(store: ProjectStore, plans: Mapping[str, Plan], *, account: Any = None
         # typed, and empty while there is nothing to wait for.
         "reading": bool(reading),
         "intro": reading_words(reading_seconds) if reading else "",
+        # The one quiet line, under the intro: what happened while he was not
+        # looking, counted and never announced.
+        "quiet": quiet,
         "reading_what": (reading_which(reading_project, reading_done, len(store.active))
                          if reading else ""),
         # Every cost on this panel is gold prices and currency rates together,

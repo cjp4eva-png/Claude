@@ -14,7 +14,7 @@
   "use strict";
   var $ = function (id) { return document.getElementById(id); };
 
-  var state = { open: false, data: null, form: null, timer: 0, showAll: {} };
+  var state = { open: false, data: null, form: null, timer: 0, showAll: {}, lights: "" };
 
   //: The three kinds of condition, as the menu says them.  The keys are the
   //  server's own names for them.
@@ -414,8 +414,12 @@
     return watchForm(payload.item, defaultsFrom(payload), host, done);
   }
 
-  function open() {
+  // ``lights`` is a box key: the Command Center's quiet line opens this screen
+  // straight at the box its half is about, and marks it for a moment so he can
+  // see which one he was sent to.
+  function open(lights) {
     state.open = true;
+    state.lights = typeof lights === "string" ? lights : "";
     ["item", "projects", "command", "welcome", "settings", "drops"].forEach(function (id) {
       var box = $(id);
       if (box) box.hidden = true;
@@ -431,7 +435,15 @@
     });
     $("nav-market").classList.add("on");
     document.title = "Market - GW2 Compass";
-    load();
+    load().then(function () {
+      if (!state.lights) return;
+      var box = $("market-" + state.lights);
+      state.lights = "";
+      if (!box) return;
+      box.classList.add("lit");
+      box.scrollIntoView({ block: "start" });
+      window.setTimeout(function () { box.classList.remove("lit"); }, 2500);
+    });
   }
 
   function show(on) {

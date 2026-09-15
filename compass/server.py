@@ -1406,7 +1406,9 @@ class AppState:
             built = {"plans": {}, "reservations": None, "overlaps": [], "store": store}
         _, on_project = self.building_plans()
         reference = Path(self.settings.reference.directory)
+        quiet = self.quiet_line(looked=not reading)
         return command_screen.build(built["store"], built["plans"], account=graph.account,
+                                    quiet=quiet,
                                     mine=self.mine(), names=graph.reference.items,
                                     events=self.events(), spots=self.spots(), graph=graph,
                                     archive=self.settings.storage.directory,
@@ -1417,6 +1419,52 @@ class AppState:
                                     lists={"wings": gamelists.wings(reference),
                                            "dungeons": gamelists.dungeons(reference),
                                            "rifts": gamelists.rifts(reference)})
+
+    # -------------------------------------------------------- the quiet line --
+
+    #: Where the last time he had this screen open is kept.  The window's own
+    #: folder: it is a fact about this window, not about the market.
+    LAST_LOOKED = "last-looked.json"
+
+    def last_looked_path(self) -> Path:
+        return Path(self.settings.storage.state_directory) / "window" / self.LAST_LOOKED
+
+    def last_looked(self) -> str:
+        try:
+            said = json.loads(self.last_looked_path().read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return ""
+        return str(said.get("at") or "")
+
+    def quiet_line(self, *, looked: bool = True) -> dict[str, Any]:
+        """What happened while he was not looking, counted and never announced.
+
+        Counted against the last time this screen was really shown - not
+        against every poll while it is still reading, or the count would be
+        wiped before he had read it.
+        """
+        from .alerts import KIND_WATCH, read_log
+        from .gemstore import read_changes
+
+        since = self.last_looked()
+        met = len(read_log(self.settings.storage.state_directory, kind=KIND_WATCH, since=since))
+        store = len(read_changes(self.settings.storage.state_directory, since=since))
+        line = command_screen.quiet_line(last_looked=since, met=met, store=store)
+        if looked:
+            self._looked_now()
+        return line
+
+    def _looked_now(self) -> None:
+        """He has this screen in front of him, so this is the moment to count from."""
+        path = self.last_looked_path()
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            write_json_atomically(path, {
+                "what": "The last time the Command Center was open on this window. What its one "
+                        "quiet line counts from.",
+                "at": _dt.datetime.now(tz=_dt.timezone.utc).isoformat()})
+        except OSError as exc:                  # noqa: BLE001 - a line is not the screen
+            self.log.debug("could not write when he last looked: %s", exc)
 
     def command_search(self, text: str) -> dict[str, Any]:
         """What he can pin or add, from what the data already knows.
