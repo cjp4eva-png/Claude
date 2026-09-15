@@ -61,6 +61,15 @@ def _an(name: str) -> str:
     return f"{'an' if name[:1].lower() in 'aeiou' else 'a'} {name}"
 
 
+def _inputs_of(recipe: Any) -> tuple[Any, ...]:
+    """One recipe's inputs, whichever kind of recipe it is.
+
+    His own recorded recipes call them ``inputs``; the addon's forge recipes
+    call them ``ingredients``.  Both are on record, so both are read.
+    """
+    return tuple(getattr(recipe, "inputs", None) or getattr(recipe, "ingredients", None) or ())
+
+
 def name_list(left: Sequence["Left"], fold_at: int = FOLD_AT) -> str:
     """The things that left, as a person would say them out loud."""
     said = [(_an(l.name) if l.quantity == 1 else f"{l.quantity:,} {l.name}") for l in left[:fold_at]]
@@ -399,15 +408,44 @@ class ForgeWatch:
 
     def _name_what_left(self, made: int, gone: list[Left]) -> tuple[list[Left], bool]:
         """What the question names: the recipe's own inputs where one is on
-        record, and everything that left where none is."""
+        record, and everything that left where none is.
+
+        "On record" is his own recorded recipes *and* the ones the data already
+        knows - the Mystic Crafting addon's forge recipes.  It used to be his
+        alone, which is why a Gift of Janthir Wanderlust made from four gifts
+        was announced as eighteen kinds of thing: he had crafted other gifts and
+        opened bags in the same ten minutes, and the addon's recipe for it was
+        never consulted.
+
+        A recipe only explains the arrival if **all** of its inputs left: three
+        of four is a different thing happening.
+        """
+        by_id = {l.item_id: l for l in gone}
         for recipe in (self.recipes_for(made) if self.recipes_for is not None else ()):
+            inputs = list(_inputs_of(recipe))
+            if not inputs:
+                continue
+            if not all(int(i.item_id) in by_id for i in inputs):
+                continue
             # In the recipe's own order, because that is the order he knows it in.
-            by_id = {l.item_id: l for l in gone}
-            matching = [by_id[int(i.item_id)] for i in getattr(recipe, "inputs", ())
-                        if int(i.item_id) in by_id]
-            if matching:
-                return matching, True
+            return [by_id[int(i.item_id)] for i in inputs], True
         return sorted(gone, key=lambda l: (-l.quantity, l.name)), False
+
+    def name_again(self, question: "Question") -> bool:
+        """Re-read a question that is still waiting, with the rule as it is now.
+
+        A question asked before the addon's recipes counted named everything
+        that left; the rule changed under it, and it should not have to be
+        answered on the old one.  True when the naming changed.
+        """
+        if question.answered or question.from_recipe:
+            return False
+        named, from_recipe = self._name_what_left(question.item_id, list(question.left))
+        if not from_recipe or [l.item_id for l in named] == [l.item_id for l in question.left]:
+            return False
+        question.left = named
+        question.from_recipe = True
+        return True
 
     def _worth_asking(self, item_id: int) -> bool:
         """Only a legendary, or something a project is working towards."""
@@ -435,6 +473,7 @@ class ForgeWatch:
         return found[1] if found else ""
 
 
-__all__ = ["ForgeWatch", "Question", "Questions", "Left", "counts_from", "armory_counts",
+__all__ = [
+    "_inputs_of","ForgeWatch", "Question", "Questions", "Left", "counts_from", "armory_counts",
            "bought_on_the_trading_post", "name_list", "LEAD", "ASKS", "SUB", "YES", "NO",
            "LAST_SEEN", "QUESTIONS", "FOLD_AT"]

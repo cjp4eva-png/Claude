@@ -31,6 +31,7 @@ import datetime as _dt
 import json
 import platform
 import threading
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
@@ -420,16 +421,74 @@ class MarketRecorder:
             for item_id, count in armory_counts(self.settings.storage.directory).items():
                 held[item_id] = held.get(item_id, 0) + count
             store = ProjectStore.load(state_dir)
-            watch = ForgeWatch(state_dir, archive_root=self.settings.storage.directory,
-                               reference_dir=self.settings.reference.directory,
-                               goals={p.item_id for p in store.projects if p.item_id},
-                               recipes_for=RecipeBook.load(state_dir).for_output)
-            question = watch.look(held, now=self.clock.now())
-            if question is not None:
-                self.log.info("forge seen %s", fields(item=question.item, id=question.item_id,
-                                                      left=len(question.left)))
+            with self._recipes_on_record(state_dir) as recipes_for:
+                watch = ForgeWatch(state_dir, archive_root=self.settings.storage.directory,
+                                   reference_dir=self.settings.reference.directory,
+                                   goals={p.item_id for p in store.projects if p.item_id},
+                                   recipes_for=recipes_for)
+                question = watch.look(held, now=self.clock.now())
+                if question is not None:
+                    self.log.info("forge seen %s", fields(item=question.item, id=question.item_id,
+                                                          left=len(question.left),
+                                                          named_by="a recipe on record"
+                                                          if question.from_recipe else "what left"))
+                # A question asked before the addon's recipes counted named
+                # everything that left.  The rule changed under it, so it is
+                # read again rather than left to be answered on the old one.
+                self._name_waiting_again(watch, state_dir)
         except Exception as exc:  # noqa: BLE001 - never the reason a holdings cycle fails
             self.log.warning("could not look for a forge on the account: %s", exc, exc_info=True)
+
+    @contextmanager
+    def _recipes_on_record(self, state_dir: Path) -> Any:
+        """Every recipe for an item that anybody has written down.
+
+        His own recorded recipes first, because they are his, and then the
+        Mystic Crafting addon's forge recipes.  The addon's database is opened
+        for this one look and closed after it: one connection, on one thread,
+        which is the only way that library is safe to use.
+        """
+        from .graph.curated import MysticCraftingData
+        from .recipes import RecipeBook
+
+        book = RecipeBook.load(state_dir)
+        addon = None
+        try:
+            addon = MysticCraftingData.load(self.settings.reference.directory)
+        except Exception as exc:                 # noqa: BLE001 - his own recipes still count
+            self.log.warning("could not read the addon's recipes: %s", exc)
+
+        def on_record(item_id: int) -> tuple[Any, ...]:
+            mine = tuple(book.for_output(int(item_id)))
+            if addon is None:
+                return mine
+            try:
+                theirs = tuple(r for r in addon.forge_recipes(int(item_id)) if not r.random)
+            except Exception:                    # noqa: BLE001
+                theirs = ()
+            return mine + theirs
+
+        try:
+            yield on_record
+        finally:
+            if addon is not None:
+                try:
+                    addon._conn.close()
+                except Exception:                # noqa: BLE001 - closing is a courtesy
+                    pass
+
+    def _name_waiting_again(self, watch: Any, state_dir: Path) -> None:
+        from .forgewatch import Questions
+
+        questions = Questions.load(state_dir)
+        changed = [q for q in questions.waiting if watch.name_again(q)]
+        if not changed:
+            return
+        questions.save()
+        for question in changed:
+            self.log.info("forge question re-read %s", fields(
+                item=question.item, names=len(question.left),
+                note="a recipe on record explains it"))
 
     def _run_account(self, job: Job) -> JobRun:
         """What he has unlocked, trained and finished.
