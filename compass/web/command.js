@@ -254,7 +254,6 @@
     if (window.compassProjects) {
       history.pushState({ projects: true }, "", "/projects");
       window.compassProjects.open(a.project);
-      show(false);
     } else {
       window.location.href = "/projects";
     }
@@ -470,18 +469,8 @@
   }
 
   // ---------------------------------------------------------- the screen --
-  function show(on) {
-    $("command").hidden = !on;
-    $("nav-command").classList.toggle("on", on);
-    if (on) {
-      ["item", "projects"].forEach(function (id) { var s = $(id); if (s) s.hidden = true; });
-      var welcome = $("welcome");
-      if (welcome) welcome.hidden = true;
-      $("nav-item").classList.remove("on");
-      $("nav-projects").classList.remove("on");
-      document.title = "Command Center - GW2 Compass";
-    }
-  }
+  // Told by the one function that decides which screen is shown.
+  function shown(name) { state.showing = name === "command"; }
 
   // "Since you last looked, 23:00: 2 watch conditions met · 1 store change".
   // Each part opens its own box on the Market screen.  Nothing sounds and
@@ -524,6 +513,8 @@
 
   function reload() {
     return api("/api/command").then(function (d) {
+      // Rendered whether or not this screen is the one being shown; never
+      // shown by arriving.  He may have moved on a minute ago.
       if (d.error) {
         working(true, d.error === "loading"
           ? "Still reading your data." : "Could not work out what to do next: " + d.error);
@@ -550,15 +541,7 @@
   }
 
   function open() {
-    $("loading").hidden = true;
-    if (window.compassDrops) window.compassDrops.show(false);
-    if (window.compassAlerts) window.compassAlerts.show(false);
-    if (window.compassMarket) window.compassMarket.show(false);
-    ["nav-drops", "nav-market"].forEach(function (id) {
-      var b = $(id);
-      if (b) b.classList.remove("on");
-    });
-    show(true);
+    window.compassScreens.show("command");
     var back = null;
     try { back = JSON.parse(sessionStorage.getItem(HAND_OFF) || "null"); } catch (e) { /* ignore */ }
     if (back) {
@@ -584,8 +567,8 @@
   });
   window.addEventListener("popstate", function () {
     var path = location.pathname;
-    if (path === "/" || path.indexOf("/command") === 0) open(); else show(false);
+    if (path === "/" || path.indexOf("/command") === 0) open();
   });
 
-  window.compassCommand = { open: open, reload: reload, show: show };
+  window.compassCommand = { open: open, reload: reload, shown: shown };
 })();

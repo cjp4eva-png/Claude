@@ -632,23 +632,15 @@
   function openProject(name) {
     state.open = name;
     state.showAll = false;
+    window.compassScreens.show("projects");
     reload();
   }
 
   function working(on) {
     // The first plan walks the whole cost tree of every project, which takes
-    // seconds.  An empty screen for that long looks broken.
-    $("loading").hidden = true;
-    $("welcome").hidden = true;
-    $("item").hidden = true;
-    $("projects").hidden = false;
-    $("nav-projects").classList.add("on");
-    $("nav-item").classList.remove("on");
-    if (window.compassCommand) window.compassCommand.show(false);
-    if (window.compassDrops) window.compassDrops.show(false);
-    if (window.compassAlerts) window.compassAlerts.show(false);
-    var dropsTab = $("nav-drops");
-    if (dropsTab) dropsTab.classList.remove("on");
+    // seconds.  An empty screen for that long looks broken - but a plan that
+    // arrives a minute after he has moved on must not take the screen he moved
+    // to, which is what this used to do.
     $("proj-working").hidden = !on;
     ["proj-head", "proj-boxes", "plan-rows"].forEach(function (id) {
       $(id).style.opacity = on ? "0.35" : "";
@@ -703,7 +695,11 @@
     fromCommand(d);
     // The tab in the browser says what is on the screen.  Coming back from an
     // item should not leave it saying "Ancient Bone".
-    document.title = (d.header.name ? d.header.name + " - " : "") + "Projects - GW2 Compass";
+    // Only while this is the screen being shown: a plan that arrives after he
+    // has moved on renders into a hidden screen, and must not rename the window.
+    if (window.compassScreens.showing() === "projects") {
+      document.title = (d.header.name ? d.header.name + " - " : "") + "Projects - GW2 Compass";
+    }
     if (state.restoreScroll) {
       var back = state.restoreScroll;
       state.restoreScroll = 0;
@@ -717,10 +713,14 @@
   // The Projects tab in the app bar, and the /projects address.
   $("nav-projects").addEventListener("click", function () {
     history.pushState({ projects: true }, "", "/projects");
+    window.compassScreens.show("projects");
     reload();
   });
   window.addEventListener("popstate", function () {
-    if (location.pathname.indexOf("/projects") === 0) reload();
+    if (location.pathname.indexOf("/projects") === 0) {
+      window.compassScreens.show("projects");
+      reload();
+    }
   });
 
   // ------------------------------------------ arriving from the Command Center

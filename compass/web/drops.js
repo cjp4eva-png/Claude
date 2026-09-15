@@ -189,29 +189,13 @@
   }
 
   function open() {
-    state.open = true;
-    ["item", "projects", "command", "welcome", "settings", "market"].forEach(function (id) {
-      var box = $(id);
-      if (box) box.hidden = true;
-    });
-    var me = $("drops");
-    if (window.compassAlerts) window.compassAlerts.show(false);
-    if (me) me.hidden = false;
-    ["nav-command", "nav-item", "nav-projects", "nav-settings", "nav-market"].forEach(function (id) {
-      var b = $(id);
-      if (b) b.classList.remove("on");
-    });
-    $("nav-drops").classList.add("on");
-    document.title = "Drops - GW2 Compass";
+    window.compassScreens.show("drops");
     load();
   }
 
-  function show(on) {
-    var me = $("drops");
-    if (me) me.hidden = !on;
-    state.open = !!on;
-  }
+  // Told by the one function that decides which screen is shown.
+  function shown(name) { state.open = name === "drops"; }
 
   $("nav-drops").addEventListener("click", open);
-  window.compassDrops = { open: open, show: show, reload: load };
+  window.compassDrops = { open: open, shown: shown, reload: load };
 })();

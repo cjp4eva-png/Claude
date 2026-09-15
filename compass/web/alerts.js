@@ -6,7 +6,7 @@
 (function () {
   "use strict";
   var $ = function (id) { return document.getElementById(id); };
-  var state = { data: null, band: null, played: "", timer: null };
+  var state = { data: null, band: null, played: "", timer: null, open: false };
 
   function api(path) {
     return fetch(path, { cache: "no-store" }).then(function (r) { return r.json(); });
@@ -171,31 +171,17 @@
   }
 
   function open() {
-    ["item", "projects", "command", "welcome", "drops", "market"].forEach(function (id) {
-      var box = $(id);
-      if (box) box.hidden = true;
-    });
-    if (window.compassCommand) window.compassCommand.show(false);
-    var me = $("settings");
-    if (me) me.hidden = false;
-    ["nav-command", "nav-item", "nav-projects", "nav-drops", "nav-market"].forEach(function (id) {
-      var b = $(id);
-      if (b) b.classList.remove("on");
-    });
-    $("nav-settings").classList.add("on");
-    document.title = "Settings - GW2 Compass";
+    window.compassScreens.show("settings");
     load();
   }
 
-  function show(on) {
-    var me = $("settings");
-    if (me) me.hidden = !on;
-  }
+  // Told by the one function that decides which screen is shown.
+  function shown(name) { state.open = name === "settings"; }
 
   $("nav-settings").addEventListener("click", open);
   // The band is asked for on every screen, every minute: the reader itself only
   // goes back to the archive on its own clock, so this is cheap.
   checkBand();
   state.timer = setInterval(checkBand, 60000);
-  window.compassAlerts = { open: open, show: show, band: checkBand };
+  window.compassAlerts = { open: open, shown: shown, band: checkBand };
 })();

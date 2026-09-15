@@ -418,23 +418,8 @@
   // straight at the box its half is about, and marks it for a moment so he can
   // see which one he was sent to.
   function open(lights) {
-    state.open = true;
     state.lights = typeof lights === "string" ? lights : "";
-    ["item", "projects", "command", "welcome", "settings", "drops"].forEach(function (id) {
-      var box = $(id);
-      if (box) box.hidden = true;
-    });
-    if (window.compassAlerts) window.compassAlerts.show(false);
-    if (window.compassCommand) window.compassCommand.show(false);
-    if (window.compassDrops) window.compassDrops.show(false);
-    var me = $("market");
-    if (me) me.hidden = false;
-    ["nav-command", "nav-item", "nav-projects", "nav-settings", "nav-drops"].forEach(function (id) {
-      var b = $(id);
-      if (b) b.classList.remove("on");
-    });
-    $("nav-market").classList.add("on");
-    document.title = "Market - GW2 Compass";
+    window.compassScreens.show("market");
     load().then(function () {
       if (!state.lights) return;
       var box = $("market-" + state.lights);
@@ -446,13 +431,11 @@
     });
   }
 
-  function show(on) {
-    var me = $("market");
-    if (me) me.hidden = !on;
-    state.open = !!on;
-  }
+  // Told by the one function that decides which screen is shown, so what this
+  // module thinks it is doing cannot drift from what is on the page.
+  function shown(name) { state.open = name === "market"; }
 
-  $("nav-market").addEventListener("click", open);
-  window.compassMarket = { open: open, show: show, reload: load, wantsSearch: wantsSearch,
-                           openFormForItem: openFormForItem };
+  $("nav-market").addEventListener("click", function () { open(); });
+  window.compassMarket = { open: open, shown: shown, reload: load,
+                           wantsSearch: wantsSearch, openFormForItem: openFormForItem };
 })();

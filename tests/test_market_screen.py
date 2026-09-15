@@ -118,15 +118,22 @@ class TheGemStoreSublineTests(unittest.TestCase):
 
 
 class TheScreenIsWiredIntoTheWindowTests(unittest.TestCase):
-    def test_the_nav_button_opens_it_and_marks_itself(self) -> None:
+    def test_the_nav_button_opens_it(self) -> None:
         said = (WEB / "market.js").read_text(encoding="utf-8")
-        self.assertIn('$("nav-market").addEventListener("click", open)', said)
-        self.assertIn('$("nav-market").classList.add("on")', said)
+        self.assertIn('$("nav-market").addEventListener("click"', said)
+        self.assertIn('window.compassScreens.show("market")', said)
 
-    def test_it_puts_every_other_screen_away(self) -> None:
+    def test_it_keeps_no_list_of_its_own_about_what_to_hide(self) -> None:
+        """One function shows a screen and hides every other; a module with its
+        own list is a list that will be missing something."""
         said = (WEB / "market.js").read_text(encoding="utf-8")
-        for other in ("item", "projects", "command", "settings", "drops"):
-            self.assertIn(f'"{other}"', said, other)
+        self.assertNotIn('$("nav-command").classList', said)
+        self.assertNotIn("compassCommand.show", said)
+        app = (WEB / "app.js").read_text(encoding="utf-8")
+        for screen in ("command", "item", "market", "projects", "drops", "settings", "welcome",
+                       "loading"):
+            self.assertIn(f'"{screen}"', app[app.index("var SCREENS"):app.index("var NAV_OF")],
+                          screen)
 
     def test_the_server_answers_for_it(self) -> None:
         said = (Path(__file__).resolve().parent.parent / "compass" / "server.py").read_text(

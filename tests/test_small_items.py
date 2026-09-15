@@ -55,13 +55,14 @@ class ASearchPickShowsOnlyTheItemScreenTests(unittest.TestCase):
 
     ``open(id)`` showed ``#item`` and hid nothing, so a pick from the Command
     Center left both sections on the page with the nav still marking Command
-    Center.  Seen on 89bf084.  The screens are put away in one place now, and
-    both doors into the Item screen go through it.
-    """
+    Center.  Seen on 89bf084.
 
-    #: Every screen the window can be on when he picks something from the
-    #: search box, and the nav button that marks it.
-    SCREENS = ("command", "projects", "market", "drops", "settings")
+    The fix was a function that put every other screen away - and on
+    2026-09-15 the same fault turned up in a second place, because that
+    function was one of several, each with its own list.  There is one now, in
+    app.js, and correction 7's own tests hold it to the rule; these hold the
+    two doors into the Item screen to going through it.
+    """
 
     def app(self) -> str:
         return (WEB / "app.js").read_text(encoding="utf-8")
@@ -71,36 +72,19 @@ class ASearchPickShowsOnlyTheItemScreenTests(unittest.TestCase):
         at = said.index(start)
         return said[at:said.index(chr(10) + end, at)]
 
-    def only(self) -> str:
-        return self.body_of("function onlyTheItemScreen()", "  }")
-
     def test_the_search_pick_puts_the_other_screens_away(self) -> None:
         body = self.body_of("function open(id, push)", "  }")
-        self.assertIn("onlyTheItemScreen();", body,
+        self.assertIn('showScreen("item")', body,
                       "a pick from the search box still leaves the old screen showing")
 
     def test_the_item_nav_button_goes_through_the_same_door(self) -> None:
         body = self.body_of('$("nav-item").addEventListener', "  });")
-        self.assertIn("onlyTheItemScreen();", body)
+        self.assertIn("showScreen(", body)
 
-    def test_every_screen_is_hidden_and_every_other_nav_mark_cleared(self) -> None:
-        said = self.app()
-        for screen in self.SCREENS:
-            self.assertIn(f'"{screen}"', said[said.index("var OTHER_SCREENS"):
-                                              said.index("function onlyTheItemScreen")], screen)
-            self.assertIn(f'"nav-{screen}"', said[said.index("var OTHER_NAV"):
-                                                  said.index("function onlyTheItemScreen")], screen)
-        self.assertIn("welcome", said[said.index("var OTHER_SCREENS"):
-                                      said.index("var OTHER_NAV")])
-
-    def test_and_the_item_is_the_one_marked(self) -> None:
-        self.assertIn('$("nav-item").classList.add("on")', self.only())
-
-    def test_the_screens_that_keep_state_are_told_not_only_hidden(self) -> None:
-        """A screen hidden behind its own back goes on thinking it is open."""
-        body = self.only()
-        for module in ("compassCommand", "compassDrops", "compassMarket"):
-            self.assertIn(f"window.{module}.show(false)", body, module)
+    def test_and_it_is_the_one_function_that_owns_the_screens(self) -> None:
+        self.assertIn("window.compassScreens = { show: showScreen", self.app())
+        self.assertNotIn("onlyTheItemScreen", self.app(),
+                         "one function, not one per screen")
 
 
 if __name__ == "__main__":  # pragma: no cover

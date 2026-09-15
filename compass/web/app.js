@@ -175,36 +175,63 @@ window.compassMarks = (function () {
   });
   searchBox.addEventListener("blur", function () { setTimeout(function () { results.hidden = true; }, 150); });
 
-  // ------------------------------------------------ only the Item screen --
-  // Every other screen put away, and the nav marking this one.  A search pick
-  // from the Command Center used to leave that screen on the page underneath
-  // the item, with the nav still marking it: two screens shown at once, and no
-  // way to tell which one the window thought he was on.
-  var OTHER_SCREENS = ["command", "projects", "market", "drops", "settings", "welcome"];
-  var OTHER_NAV = ["nav-command", "nav-projects", "nav-market", "nav-drops", "nav-settings"];
+  // --------------------------------------------------------- one screen --
+  // Exactly one screen is shown, and one function decides which.  Every module
+  // used to keep its own list of what to hide, and every list was missing
+  // something: the Item screen showed on top of the Command Center, and then
+  // the Projects screen came back on top of the Market screen when its plans
+  // arrived a minute after he had left it.  Two screens at once, twice, in two
+  // different places.  So: one list, in one place, and every screen's own
+  // open, working and render path goes through it.
+  //
+  // A late answer renders into its own screen whether or not that screen is
+  // shown.  It never shows it: he left.
+  var SCREENS = ["command", "item", "market", "projects", "drops", "settings", "welcome",
+                 "loading"];
+  var NAV_OF = { command: "nav-command", item: "nav-item", market: "nav-market",
+                 projects: "nav-projects", drops: "nav-drops", settings: "nav-settings",
+                 welcome: "nav-item" };
+  var TITLE_OF = { command: "Command Center - GW2 Compass", market: "Market - GW2 Compass",
+                   projects: "Projects - GW2 Compass", drops: "Drops - GW2 Compass",
+                   settings: "Settings - GW2 Compass" };
+  var showing = "";
 
-  function onlyTheItemScreen() {
-    // The screens that keep their own state are told, rather than just hidden,
-    // so what they think they are doing matches what is on the page.
-    if (window.compassCommand) window.compassCommand.show(false);
-    if (window.compassDrops) window.compassDrops.show(false);
-    if (window.compassMarket) window.compassMarket.show(false);
-    if (window.compassAlerts) window.compassAlerts.show(false);
-    OTHER_SCREENS.forEach(function (id) { var box = $(id); if (box) box.hidden = true; });
-    OTHER_NAV.forEach(function (id) { var b = $(id); if (b) b.classList.remove("on"); });
-    $("nav-item").classList.add("on");
+  function showScreen(name) {
+    showing = name;
+    SCREENS.forEach(function (id) {
+      var box = $(id);
+      if (box) box.hidden = id !== name;
+    });
+    Object.keys(NAV_OF).forEach(function (screen) {
+      var button = $(NAV_OF[screen]);
+      if (button) button.classList.remove("on");
+    });
+    var mark = NAV_OF[name] && $(NAV_OF[name]);
+    if (mark) mark.classList.add("on");
+    // The screens that keep their own state are told, rather than only hidden,
+    // so what each one thinks it is doing matches what is on the page.
+    ["compassCommand", "compassMarket", "compassDrops", "compassAlerts"].forEach(function (mod) {
+      var module = window[mod];
+      if (module && module.shown) module.shown(name);
+    });
+    if (TITLE_OF[name]) document.title = TITLE_OF[name];
+    else document.title = "GW2 Compass";
+    return name;
   }
+
+  function whichScreen() { return showing; }
+
+  window.compassScreens = { show: showScreen, showing: whichScreen };
 
   // --------------------------------------------------------------- open --
   function open(id, push) {
     results.hidden = true; searchBox.value = "";
-    // On the Market screen a pick is a watch, not a visit: that screen's own
-    // board calls the search box its second door onto the watch list, and it is
-    // the only way on for an item he does not hold.  Everywhere else a pick
-    // opens the item.
+    // On the Market screen a pick is a watch, not a visit.  (Section 5 of
+    // correction 7 takes this door out again; it is here so that this commit
+    // changes who owns the screens and nothing else.)
     if (window.compassMarket && window.compassMarket.wantsSearch
         && window.compassMarket.wantsSearch(id)) return;
-    onlyTheItemScreen();
+    showScreen("item");
     state.id = id; state.qty = null; state.getQty = null;
     working("Working out the routes. This walks every way the game offers, so it can take a few seconds.");
     // Keep the plan context in the address.  Without it the "use for <project>"
@@ -227,14 +254,17 @@ window.compassMarks = (function () {
       if (state.tab === "getmore") loadGetMore();
     });
   }
-  function showLoading(text) { $("loading").hidden = false; $("stage").textContent = text || ""; $("item").hidden = true; $("welcome").hidden = true;
-    if (window.compassMarket) window.compassMarket.show(false); }
+  function showLoading(text) { showScreen("loading"); $("stage").textContent = text || ""; }
 
   // ------------------------------------------------------------- render --
   function render(d) {
-    $("loading").hidden = true; $("welcome").hidden = true; $("item").hidden = false;
+    // A late answer renders into the Item screen whether or not it is the one
+    // being shown; it never takes the screen he moved to.
+    if (whichScreen() === "item" || whichScreen() === "loading") showScreen("item");
     var it = d.item, t = d.tiles;
-    document.title = it.name + " — GW2 Compass";
+    // The same rule: an item that loads after he has left renders, and does
+    // not rename the window.
+    if (whichScreen() === "item") document.title = it.name + " — GW2 Compass";
     $("icon").src = it.icon || ""; $("name").textContent = it.name; $("name").className = "rarity-" + it.rarity.toLowerCase();
     $("rarity").textContent = it.rarity; $("type").textContent = it.type; $("chat").textContent = it.chat_link || "no chat code";
     $("prices-age").textContent = "prices " + d.freshness.prices_text;
@@ -586,10 +616,8 @@ window.compassMarks = (function () {
 
   // The Item tab in the app bar: the search, and whatever item is open.
   $("nav-item").addEventListener("click", function () {
-    onlyTheItemScreen();
-    if (state.id) { $("item").hidden = false; $("welcome").hidden = true; }
-    else { $("item").hidden = true; $("welcome").hidden = false; searchBox.focus(); }
-    document.title = "GW2 Compass";
+    showScreen(state.id ? "item" : "welcome");
+    if (!state.id) searchBox.focus();
   });
 
   // ------------------------------------------------------------ get more --
@@ -1073,11 +1101,11 @@ window.compassMarks = (function () {
       showForgeQuestion(s.forge_question);
       if (!s.loaded) { showLoading(s.error || s.stage); setTimeout(boot, 1000); return; }
       if (m) { state.id = parseInt(m[1], 10); history.replaceState({ id: state.id }, "", location.pathname); loadItem(); }
-      else if (location.pathname.indexOf("/projects") === 0) { $("loading").hidden = true; }
+      else if (location.pathname.indexOf("/projects") === 0) { /* Projects opens itself */ }
       // The app opens on the Command Center: it is the screen that answers the
       // question he has when he sits down.
       else if (window.compassCommand) { window.compassCommand.open(); }
-      else { $("loading").hidden = true; $("welcome").hidden = false; searchBox.focus(); }
+      else { showScreen("welcome"); searchBox.focus(); }
     }).catch(function () { showLoading("waiting for the local server"); setTimeout(boot, 1000); });
   }
   boot();
