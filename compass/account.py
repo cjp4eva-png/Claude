@@ -59,13 +59,18 @@ FAST_AREAS: tuple[str, ...] = ("characters", "wallet")
 SLOW_AREAS: tuple[str, ...] = ("recipes", "dailycrafting", "masteries", "achievements",
                                "mastery_points", "armory", "story", "hero_points",
                                "wizardsvault", "wizardsvault_daily", "wizardsvault_weekly",
-                               "mapchests", "worldbosses", "dungeons", "raids", "account")
+                               "mapchests", "worldbosses", "dungeons", "raids", "skins",
+                               "account")
 
 #: Which rows each area writes, so a snapshot that did not ask about an area can
 #: be filled in from the last one that did.
 AREA_ROWS: dict[str, tuple[str, ...]] = {
     "characters": ("character", "equipped", "socketed"),
     "recipes": ("recipes",),
+    # Which skins the wardrobe has unlocked.  The one thing the API can confirm
+    # about a gem store offer: for an outfit, an emote or a tome it says
+    # nothing, and "cannot tell" is then the whole truth.
+    "skins": ("skins",),
     "wallet": ("wallet",),
     "dailycrafting": ("dailycrafting_done",),
     "masteries": ("masteries",),
@@ -200,6 +205,8 @@ def fetch_account_rows(client: GW2Client, *, characters: BulkResult | None = Non
 
     if "recipes" in wanted:
         area("unlocked recipes", "account/recipes", "recipes", "recipes")
+    if "skins" in wanted:
+        area("unlocked skins", "account/skins", "skins", "skins")
     if "wallet" in wanted:
         area("wallet", "account/wallet", "wallet", "wallet")
     if "dailycrafting" in wanted:
@@ -438,6 +445,13 @@ class AccountState:
     gear_read: bool = False
     characters: list[Character] = field(default_factory=list)
     known_recipes: set[int] = field(default_factory=set)
+    #: The skins the wardrobe has unlocked.  The only thing the API can confirm
+    #: about a gem store offer, which is why "you own this" is shown for skins
+    #: and for nothing else.
+    skins: set[int] = field(default_factory=set)
+    #: False until a read has actually carried them, so unread and none-owned
+    #: never read the same.
+    skins_read: bool = False
     wallet: dict[int, int] = field(default_factory=dict)
     daily_done: set[str] = field(default_factory=set)
     #: The Wizard's Vault panels, as the game shows them.  None until read -
@@ -797,6 +811,9 @@ class AccountState:
                 self.gear_read = True
             elif kind == "recipes":
                 self.known_recipes = {int(i) for i in (row.get("value") or ()) if str(i).isdigit()}
+            elif kind == "skins":
+                self.skins = {int(i) for i in (row.get("value") or ()) if str(i).isdigit()}
+                self.skins_read = True
             elif kind == "wallet":
                 self.wallet = {int(c["id"]): int(c.get("value") or 0) for c in (row.get("value") or ())
                                if isinstance(c, Mapping) and "id" in c}

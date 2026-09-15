@@ -146,6 +146,15 @@ class ReferenceSource(ABC):
         """A short, human-readable sample of what changed.  Optional."""
         return []
 
+    def after_adopt(self, store: Any, live: Path, previous: Path | None,
+                    now: _dt.datetime) -> None:
+        """Whatever this source wants written down about what just changed.
+
+        Called once the new copy is in use and the one it replaced is still on
+        disk.  Optional, and never a reason for an adoption to fail.
+        """
+        return None
+
     def content_hash(self, path: Path) -> str:
         """What 'unchanged' means for this source.  Default: the bytes."""
         return sha256_of(path)
@@ -694,6 +703,7 @@ class ReferenceStore:
                 now, started,
             )
 
+        self._after_adopt(source, live, previous if previous.is_file() else None, now)
         refused = self._questions_refuse(name, live, previous)
         if refused:
             return self._failure(
@@ -763,11 +773,11 @@ class ReferenceStore:
         live = self.live_path(source)
         previous = dict(entry.record_counts)
         changes = list(entry.pending.get("changes") or [])
-        if source.keep_history and live.is_file():
-            self._archive(source, entry, live)
+        kept = self._archive(source, entry, live) if (source.keep_history and live.is_file()) else None
         os.replace(pending, live)
         if source.keep_history:
             self._record_changes(source, now, entry.pending.get("upstream_version"), changes)
+        self._after_adopt(source, live, kept, now)
         info = entry.pending
         self._apply(entry, live, info["content_hash"], info.get("bytes"), info.get("upstream_version"),
                     dict(info.get("record_counts") or {}), info.get("origin", entry.origin), now,
@@ -874,14 +884,29 @@ class ReferenceStore:
         return RefreshOutcome(entry.name, "rejected" if rejected else "failed", message, cause=cause,
                               counts=dict(counts or {}), previous_counts=dict(entry.record_counts), seconds=seconds)
 
-    def _archive(self, source: ReferenceSource, entry: SourceEntry, live: Path) -> None:
-        """Copy the outgoing live file under history/, named by when it was adopted."""
+    def _archive(self, source: ReferenceSource, entry: SourceEntry, live: Path) -> Path:
+        """Copy the outgoing live file under history/, named by the day it was adopted.
+
+        One per day at most: what these are for is answering "when did this
+        first appear" and "how long was it away", and a day is the resolution
+        those questions have.  A second adoption on the same day would replace
+        a copy that still answers them, so it does not.
+        """
         history = self.source_dir(source.name) / HISTORY_DIRNAME
         history.mkdir(parents=True, exist_ok=True)
-        stamp = (entry.adopted_at or entry.fetched_at or "unknown").replace(":", "").replace("+0000", "Z")[:20]
-        target = history / f"{stamp}-{live.name}"
+        day = str(entry.adopted_at or entry.fetched_at or "unknown")[:10]
+        target = history / f"{day}{live.suffix or '.json'}"
         if not target.exists():
             shutil.copy2(live, target)
+        return target
+
+    def _after_adopt(self, source: ReferenceSource, live: Path, previous: Path | None,
+                     now: _dt.datetime) -> None:
+        """Let the source write down what changed.  Never a reason to fail."""
+        try:
+            source.after_adopt(self, live, previous, now)
+        except Exception as exc:  # noqa: BLE001 - a note about a copy is not the copy
+            self.log.warning("could not note what %s changed: %s", source.name, exc)
 
     def _record_changes(self, source: ReferenceSource, now: _dt.datetime, version: str | None,
                         changes: list[str]) -> None:

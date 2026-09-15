@@ -51,6 +51,9 @@ class MarketBase(unittest.TestCase):
             "crafting": [{"discipline": "Armorsmith", "rating": 500, "active": True}],
             "bags": [{"id": 8932, "size": 20, "inventory": [{"id": 9, "count": 7}, None, {"id": 19721, "count": 5}]}]}]))
         self.transport.handle("/v2/account/recipes", lambda c: Stub(body=[101, 102]))
+        # Which skins the wardrobe has unlocked: the one thing the API can
+        # confirm about a gem store offer.
+        self.transport.handle("/v2/account/skins", lambda c: Stub(body=[1, 2, 3]))
         self.transport.handle("/v2/account/wizardsvault/listings", lambda c: Stub(body=[
             {"id": 28, "item_id": 19675, "item_count": 1, "type": "Normal", "cost": 60,
              "purchased": 0, "purchase_limit": 20},
@@ -220,9 +223,9 @@ class HoldingsAndWatchlistTests(MarketBase):
                          "the wallet, and an area row for each")
         slow = recorder.run_job(recorder.jobs["account"])
         self.assertTrue(slow.ok, slow.error)
-        self.assertEqual(6 * 2 + 4 + 3 + 2 + 6, slow.records,
-                         "recipes, dailies, masteries, achievements, the armory and mastery points, "
-                         "with an area row each; one story and one hero-point row for the one "
+        self.assertEqual(7 * 2 + 4 + 3 + 2 + 6, slow.records,
+                         "recipes, skins, dailies, masteries, achievements, the armory and mastery "
+                         "points, with an area row each; one story and one hero-point row for the one "
                          "character, with an area row each; two Wizard's Vault listings and the "
                          "account record, with an area row each; and an area row each for the six "
                          "the checklist reads - the Vault's daily and weekly objectives, map "

@@ -770,7 +770,123 @@ class AppState:
         book_at = graph.market.watch_at or graph.market.listings_at or ""
         return screen.build(prices_at=graph.market.prices_at or "", book_at=book_at, now=now,
                             watch=self.watch_box(graph, ledger, now),
-                            flips=self.flips_box(graph, now))
+                            flips=self.flips_box(graph, now),
+                            gems=self.gems_box(graph, now))
+
+    # ------------------------------------------------------- the gem store --
+
+    def gems_box(self, graph: Any, now: _dt.datetime) -> dict[str, Any]:
+        """What changed in the gem store, over the last 30 days.
+
+        Every figure here is a fact about two kept copies of the wiki's list;
+        nothing is worked out from one.  What he owns is shown only for skins,
+        which the API can confirm, and reads "cannot tell" for everything else.
+        """
+        from .gemstore import GONE, owns, read_changes, skins_by_name
+        from .screens import market as screen
+
+        since = (now - _dt.timedelta(days=screen.GEM_DAYS)).isoformat()
+        changes = read_changes(self.settings.storage.state_directory, since=since)
+        exchange = getattr(graph.market, "exchange", None)
+        by_name = self.skin_names()
+        account = getattr(graph, "account", None)
+        owned = getattr(account, "skins", None) if getattr(account, "skins_read", False) else None
+        rows = []
+        for change in changes:
+            # What it would cost him, so the buy side of the ladder: an offer
+            # priced in gems costs the gold it takes to get those gems.
+            gold = (exchange.coins_to_buy_gems(change.gems)
+                    if (exchange is not None and change.gems and change.kind != GONE) else None)
+            rows.append(screen.gem_row(change, gold=gold,
+                                       owned=owns(change.item, by_name, owned), now=now))
+        listed, on_sale, checked = self._gem_store_counts()
+        return screen.gems_box(rows, rate_words=self._gem_rate_words(exchange),
+                               rate_at=getattr(exchange, "observed_at", ""),
+                               since=self._gem_history_began(), listed=listed, on_sale=on_sale,
+                               checked=checked)
+
+    def skin_names(self) -> dict[str, int]:
+        """Skin ids by name, for the names that belong to exactly one skin.
+
+        Read once and kept: the file is ten thousand rows and the answer does
+        not change between game updates.
+        """
+        with self.lock:
+            found = getattr(self, "_skin_names", None)
+        if found is not None:
+            return found
+        from .gemstore import skins_by_name
+
+        rows: dict[int, dict[str, Any]] = {}
+        path = Path(self.settings.reference.directory) / "api-skins" / "skins.jsonl"
+        try:
+            for line in path.read_text(encoding="utf-8").splitlines():
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                if row.get("id") is not None and row.get("name"):
+                    rows[int(row["id"])] = row
+        except OSError:
+            rows = {}
+        found = skins_by_name(rows)
+        with self.lock:
+            self._skin_names = found
+        return found
+
+    def _gem_rate_words(self, exchange: Any) -> str:
+        """"100 gems = 40g 00s 00c", off the exchange ladder the recorder saved."""
+        from .graph.model import format_gold
+
+        coins = exchange.coins_to_buy_gems(100) if exchange is not None else None
+        return f"100 gems = {format_gold(coins)}" if coins else ""
+
+    def _gem_store_counts(self) -> tuple[int, int, str]:
+        """How many offers the list holds, how many are on sale, and when it was read."""
+        path = Path(self.settings.reference.directory) / "gemstore" / "gemstore.json"
+        try:
+            document = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return 0, 0, ""
+        entries = document.get("entries") or []
+        on_sale = sum(1 for e in entries
+                      if str(e.get("availability") or "").lower() == "available")
+        # When it was last *checked*, not when this copy was taken: the wiki's
+        # list is looked at every day and the copy only changes when it moves.
+        read_at = self._gemstore_checked_at() or str(
+            (document.get("_compass") or {}).get("fetched_at") or "")
+        from .screens.market import _day_words
+
+        clock = _clock(read_at)
+        return len(entries), on_sale, f"{_day_words(read_at)} {clock}".strip()
+
+    def _gemstore_checked_at(self) -> str:
+        from .manifest import MANIFEST_FILENAME, Manifest
+
+        try:
+            manifest = Manifest.load(Path(self.settings.reference.directory) / MANIFEST_FILENAME)
+        except Exception:                    # noqa: BLE001 - a date is not worth a crash
+            return ""
+        entry = manifest.sources.get("gemstore")
+        return str(getattr(entry, "last_checked", "") or getattr(entry, "last_verified", "")
+                   or "") if entry else ""
+
+    def _gem_history_began(self) -> str:
+        """The day the first kept copy is from: what "since" means in the empty state."""
+        from .screens.market import _day_words
+
+        history = Path(self.settings.reference.directory) / "gemstore" / "history"
+        days = sorted(p.stem[:10] for p in history.glob("*.json")) if history.is_dir() else []
+        if not days:
+            # No copy kept yet, so the only date anybody can stand behind is the
+            # day the one copy in use was taken.
+            path = Path(self.settings.reference.directory) / "gemstore" / "gemstore.json"
+            try:
+                document = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                return ""
+            return _day_words(str((document.get("_compass") or {}).get("fetched_at") or ""))
+        return _day_words(days[0] + "T00:00:00+00:00")
 
     # ------------------------------------------------------------ check now --
 
