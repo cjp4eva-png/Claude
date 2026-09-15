@@ -13,6 +13,15 @@
 # exercises almost nothing.  Conflux and Coalescence are the ones with the
 # collections, the forge routes and the shared materials in them.
 #
+# It runs on a scratch settings file, never his own.  With no settings file it
+# found %UserProfile%/GW2Compass/config/config.local.json and ran against his
+# live store: every commit re-saved state/projects/projects.json and re-priced
+# state/graph/currency-rates.json under him, and the stamp moved three times on
+# 15 September without anyone touching a project.  tools/plan_check_settings.py
+# writes his settings with the key taken out, his reference data and archive
+# still his to read, and a throwaway state directory holding a copy of the
+# folders a plan reads.  The lines printed are the same real lines.
+#
 # Install once:   git config core.hooksPath .githooks
 # Skip on purpose (say why in the commit message):   SKIP_PLAN_CHECK=1 git commit
 
@@ -31,10 +40,12 @@ echo "pre-commit: this commit touches the plan, so the three acceptance plans an
 echo "            Command Center's Do next panel are being run from a clean checkout."
 
 WORKTREE=$(mktemp -d 2>/dev/null || echo "${TMPDIR:-/tmp}/compass-plan-check.$$")
+SCRATCH=$(mktemp -d 2>/dev/null || echo "${TMPDIR:-/tmp}/compass-plan-state.$$")
 TREE=$(git write-tree)
 
 cleanup() {
     git worktree remove --force "$WORKTREE" >/dev/null 2>&1 || rm -rf "$WORKTREE"
+    rm -rf "$SCRATCH"
 }
 trap cleanup EXIT
 
@@ -45,9 +56,21 @@ git worktree add --detach --quiet "$WORKTREE" "$TREE" 2>/dev/null || {
     git checkout-index -a -f --prefix="$WORKTREE/"
 }
 
+# His settings, with the key taken out and the state directory a copy in
+# $SCRATCH that goes away with this run.  Nothing under his state is opened for
+# writing by anything below.
+rm -rf "$SCRATCH"
+mkdir -p "$SCRATCH"
+CONFIG=$(cd "$WORKTREE" && python tools/plan_check_settings.py "$SCRATCH") || {
+    echo
+    echo "pre-commit: REFUSED - could not write the plan check's own settings."
+    exit 1
+}
+echo "pre-commit: running on a scratch store, not yours."
+
 for GOAL in Aurora Conflux Coalescence; do
     OUT="$WORKTREE/.plan-check-$GOAL.txt"
-    if ! (cd "$WORKTREE" && python -m compass projects plan "$GOAL" > "$OUT" 2>&1); then
+    if ! (cd "$WORKTREE" && python -m compass --config "$CONFIG" projects plan "$GOAL" > "$OUT" 2>&1); then
         echo
         echo "pre-commit: REFUSED - 'projects plan $GOAL' failed on what you are committing."
         tail -n 25 "$OUT"
@@ -68,7 +91,7 @@ done
 # earned, not bought" and every test still passed.  Printing it here means a
 # commit that moves one screen shows the other before it can land.
 DONEXT="$WORKTREE/.do-next.txt"
-if ! (cd "$WORKTREE" && python -m compass projects do-next > "$DONEXT" 2>&1); then
+if ! (cd "$WORKTREE" && python -m compass --config "$CONFIG" projects do-next > "$DONEXT" 2>&1); then
     echo
     echo "pre-commit: REFUSED - the Command Center's Do next panel failed on what you are committing."
     tail -n 25 "$DONEXT"
@@ -88,7 +111,9 @@ sed "s/^/pre-commit:   /" "$DONEXT"
 # check that would have caught most of what three rounds of review found - every
 # one of those was true of the real plans and of no fixture.
 TRUTHS="$WORKTREE/.plan-truths.txt"
-if ! (cd "$WORKTREE" && python -m unittest tests.test_plan_truths -q > "$TRUTHS" 2>&1); then
+# The truths take no --config: they build the world the typed command builds,
+# so they are told which settings through the environment.
+if ! (cd "$WORKTREE" && GW2_CONFIG="$CONFIG" python -m unittest tests.test_plan_truths -q > "$TRUTHS" 2>&1); then
     echo
     echo "pre-commit: REFUSED - a plan broke one of the truths it has to satisfy."
     tail -n 30 "$TRUTHS"
