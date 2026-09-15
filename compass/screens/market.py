@@ -49,12 +49,16 @@ WATCH_COLUMNS: tuple[tuple[str, str], ...] = (
     ("now", "now"),
     ("decides", "what decides it today"),
     ("read", "prices read"),
+    ("check", ""),
     ("remove", ""),
 )
 #: What the remove control says, and what it asks when he presses it.  In place,
 #: never a pop-up: a dialog over the list hides the row he is deciding about.
 REMOVE = "remove"
 REMOVE_ASKS = "Remove?"
+#: The control on every row that reads that one item from the game this second.
+#: Small, because it costs two requests and he presses it when he means it.
+CHECK_NOW = "check now"
 #: The example row's tag, so it can never be mistaken for one of his.
 EXAMPLE = "example"
 EXAMPLE_ITEM = 19721            # Glob of Ectoplasm, as on his board
@@ -73,6 +77,7 @@ FLIP_COLUMNS: tuple[tuple[str, str], ...] = (
     ("aday", "how many a day"),
     ("could", "you could do"),
     ("tied", "money tied up"),
+    ("check", ""),
 )
 #: The footnote, in the board's shape with the proper measure in place of its
 #: rough first draft.
@@ -186,6 +191,7 @@ def watch_row(watch: Any, decision: Any, *, item: Any = None,
         "read": read_words(decision.read_at, now),
         "read_at": decision.read_at,
         "remove": REMOVE,
+        "check": CHECK_NOW,
         "met": bool(decision.met),
         "known": bool(decision.known),
         "added_at": getattr(watch, "added_at", ""),
@@ -229,7 +235,8 @@ def example_watch(item: Any, decision: Any, condition: str,
             "condition": condition, "now": decision.chip,
             "tone": "example", "decides": decision.decides,
             "read": read_words(decision.read_at, now), "read_at": decision.read_at,
-            "remove": "", "met": bool(decision.met), "known": bool(decision.known),
+            "remove": "", "check": "", "met": bool(decision.met),
+            "known": bool(decision.known),
             "added_at": "", "example": True, "tag": EXAMPLE}
 
 
@@ -257,6 +264,8 @@ def flip_row(flip: Any, now: _dt.datetime | None = None) -> dict[str, Any]:
         "uncertain": bool(flip.uncertain),
         "read": read_words(flip.book_at, now),
         "book_at": flip.book_at,
+        "check": CHECK_NOW,
+        "still_passes": bool(getattr(flip, "still_passes", True)),
     }
 
 
@@ -292,7 +301,7 @@ def empty_gems() -> dict[str, Any]:
 
 __all__ = ["TITLE", "INTRO", "INTRO_NO_READS", "WATCH_TITLE", "WATCH_SUB", "WATCH_EMPTY",
            "WATCH_EMPTY_PLAIN", "WATCH_COLUMNS", "REMOVE", "REMOVE_ASKS", "EXAMPLE",
-           "EXAMPLE_ITEM", "watch_row", "watch_box", "example_watch",
+           "EXAMPLE_ITEM", "CHECK_NOW", "watch_row", "watch_box", "example_watch",
            "FLIP_COLUMNS", "FLIPS_NOTE", "FLIPS_UNCERTAIN", "FLIPS_EMPTY",
            "FLIPS_NO_READS", "FLIPS_MORE", "FLIPS_WORKING", "flip_row", "flips_box",
            "FLIPS_TITLE", "FLIPS_SUB", "GEMS_TITLE", "GEMS_SUB", "GEMS_SUB_NO_RATE",

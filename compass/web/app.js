@@ -557,6 +557,33 @@ window.compassMarks = (function () {
     });
   }
 
+  // Two requests to the game for this one item, now.  The tiles and the book
+  // come back with the second they were read; a read that did not happen keeps
+  // the figures it had and says why, in place.
+  var checkButton = $("check-now");
+  if (checkButton) {
+    checkButton.addEventListener("click", function () {
+      if (!state.id) return;
+      var was = checkButton.textContent;
+      checkButton.textContent = "reading…";
+      checkButton.disabled = true;
+      fetch("/api/check-now", { method: "POST", headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify({ item_id: state.id }) })
+        .then(function (r) { return r.json(); })
+        .then(function (j) {
+          checkButton.disabled = false;
+          checkButton.textContent = was;
+          if (j && j.ok) { loadItem(); return; }
+          $("check-note").textContent = (j && (j.problem || j.error)) || "the API did not answer";
+        })
+        .catch(function () {
+          checkButton.disabled = false;
+          checkButton.textContent = was;
+          $("check-note").textContent = "the local server did not answer";
+        });
+    });
+  }
+
   // The Item tab in the app bar: the search, and whatever item is open.
   $("nav-item").addEventListener("click", function () {
     onlyTheItemScreen();

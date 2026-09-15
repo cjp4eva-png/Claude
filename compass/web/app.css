@@ -558,3 +558,6 @@ dialog .err{color:var(--down);font-size:12px}
 #market .fold{background:none;border:0;color:var(--accent);cursor:pointer;font:inherit;
               font-size:12px;padding:8px;text-align:left}
 #market .fold:hover{text-decoration:underline}
+.mrow .m-check{flex:0 0 96px;text-align:right}
+.mrow .checkfailed{color:var(--warn);font-size:11px;padding-top:2px}
+.mrow.checked{box-shadow:inset 3px 0 0 var(--accent)}

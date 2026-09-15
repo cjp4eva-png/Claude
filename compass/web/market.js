@@ -243,6 +243,10 @@
       if (value) holder.appendChild(el("span", "chip " + (row.met ? "met" : "notyet"), value));
       return holder;
     }
+    if (column.key === "check" && value) {
+      holder.appendChild(checkNow(row.item_id, value));
+      return holder;
+    }
     if (column.key === "remove" && value) {
       var button = el("button", "linkish", value);
       button.type = "button";
@@ -260,6 +264,39 @@
     }
     holder.textContent = value === null || value === undefined ? "" : String(value);
     return holder;
+  }
+
+  // Two requests to the game for one item, at the moment he asks.  The answer
+  // is the window's own: nothing is written to the recorder's archive, and it
+  // is kept only until the next sweep overtakes it.
+  function checkNow(itemId, words) {
+    var button = el("button", "linkish", words);
+    button.type = "button";
+    button.addEventListener("click", function () {
+      var said = button.textContent;
+      button.textContent = "reading…";
+      button.disabled = true;
+      fetch("/api/check-now", { method: "POST", headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify({ item_id: itemId }) })
+        .then(function (r) { return r.json(); })
+        .then(function (j) {
+          if (j && j.ok) { load(); return; }
+          // A read that did not happen keeps the figures it had and says why,
+          // in place: an empty row would be worse than an old one.
+          button.disabled = false;
+          button.textContent = said;
+          var line = button.parentNode;
+          if (line) {
+            var note = el("div", "checkfailed", (j && (j.problem || j.error)) || "the API did not answer");
+            line.appendChild(note);
+          }
+        })
+        .catch(function () {
+          button.disabled = false;
+          button.textContent = said;
+        });
+    });
+    return button;
   }
 
   // In place, never a pop-up: a dialog over the list hides the row he is

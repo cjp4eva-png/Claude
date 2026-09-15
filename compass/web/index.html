@@ -120,7 +120,11 @@
          form opens in place under them, never as a pop-up. -->
     <div class="watchrow">
       <button type="button" class="btnish" id="watch-this">Watch this item</button>
-      <span class="muted">tell me when the market does something, on the Market screen</span>
+      <!-- Two requests to the game for this one item, at the moment he asks.
+           Nothing is written to the recorder's archive: the window keeps the
+           answer for its own screens until the next sweep overtakes it. -->
+      <button type="button" class="btnish" id="check-now">Check now</button>
+      <span class="muted" id="check-note">tell me when the market does something, on the Market screen</span>
     </div>
     <div id="watch-form" hidden></div>
 

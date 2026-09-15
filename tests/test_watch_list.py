@@ -286,7 +286,10 @@ class TheRowTheScreenDrawsTests(unittest.TestCase):
         return screen.watch_row(watch, decision, now=NOW, **over)
 
     def test_the_six_columns_of_the_board(self) -> None:
-        self.assertEqual(["item", "condition", "now", "what decides it today", "prices read", ""],
+        """The board's six, and the check-now control between the age and the
+        remove: both are buttons, and neither has a heading."""
+        self.assertEqual(["item", "condition", "now", "what decides it today", "prices read",
+                          "", ""],
                          [label for _, label in screen.WATCH_COLUMNS])
 
     def test_the_row_carries_every_one_of_them(self) -> None:

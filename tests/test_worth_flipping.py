@@ -191,8 +191,10 @@ class TheRowsTheScreenDrawsTests(unittest.TestCase):
         return flips.Flip(**base)
 
     def test_the_seven_columns_of_the_board(self) -> None:
+        """The board's seven, and then the check-now control, which has no
+        heading because it is a button rather than a figure."""
         self.assertEqual(["item", "buy at", "sell at", "you would make, each", "how many a day",
-                          "you could do", "money tied up"],
+                          "you could do", "money tied up", ""],
                          [label for _, label in screen.FLIP_COLUMNS])
 
     def test_a_row_carries_every_one_of_them(self) -> None:

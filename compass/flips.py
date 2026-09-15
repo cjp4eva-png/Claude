@@ -281,6 +281,9 @@ class Flip:
     each: int = 0
     percent: float = 0.0
     a_day: float = 0.0
+    #: What the buy side took over the same window, kept so a row read again by
+    #: hand can be worked out afresh without measuring the day twice.
+    filled_a_day: float = 0.0
     could: int = 0
     tied_up: int = 0
     sides: Sides = Sides()
@@ -289,11 +292,37 @@ class Flip:
     theirs: float | None = None
     uncertain: bool = False
     book_at: str = ""
+    #: Whether it still passes the gate.  Only a row read again by hand can say
+    #: no: the list itself is only ever built from rows that pass.
+    still_passes: bool = True
 
     @property
     def rank(self) -> int:
         """What he would make if he did all of it: the gain times the count."""
         return int(self.each) * int(self.could)
+
+
+def again(flip: Flip, price: Any, book: Any) -> Flip:
+    """One row, worked out again from a read he asked for by hand.
+
+    The day's movement is not measured again - a minute later it is the same
+    day - but everything the read itself decides is: the two prices, the gain,
+    how deep each side is now, and therefore how much he could do.
+    """
+    ok, buy_at, sell_at, gain = prices_pass(getattr(price, "buy_price", None),
+                                            getattr(price, "sell_price", None))
+    sides = Sides(buy=near_the_top(getattr(book, "buys", ()) or (), best_first=True),
+                  sell=near_the_top(getattr(book, "sells", ()) or (), best_first=False))
+    moved = Movement(sold=int(flip.a_day), filled=int(flip.filled_a_day), hours=24.0)
+    count = could_do(sides, moved)
+    return Flip(item_id=flip.item_id, name=flip.name, icon=flip.icon, rarity=flip.rarity,
+                buy_at=buy_at, sell_at=sell_at, each=gain,
+                percent=gain / buy_at if buy_at else 0.0, a_day=flip.a_day,
+                filled_a_day=flip.filled_a_day, could=max(0, count),
+                tied_up=buy_at * max(0, count), sides=sides, theirs=flip.theirs,
+                uncertain=flip.uncertain, book_at=str(getattr(book, "observed_at", "") or ""),
+                still_passes=bool(ok and sides.buy >= DEPTH_FLOOR and sides.sell >= DEPTH_FLOOR
+                                  and count > 0))
 
 
 def latest_snapshot(archive_dir: str | Path, kind: str) -> Path | None:
@@ -405,7 +434,8 @@ def find(*, archive_dir: str | Path, series: Any, reference_dir: str | Path, ite
                         rarity=(getattr(item, "rarity", "") or "").lower(),
                         buy_at=buy_at, sell_at=sell_at, each=gain,
                         percent=gain / buy_at if buy_at else 0.0,
-                        a_day=one.sold_a_day, could=count, tied_up=buy_at * count,
+                        a_day=one.sold_a_day, filled_a_day=one.filled_a_day,
+                        could=count, tied_up=buy_at * count,
                         sides=side, theirs=theirs,
                         uncertain=not agree(one.sold_a_day, theirs), book_at=book_at))
     looked["passed"] = len(out)
@@ -417,7 +447,7 @@ def find(*, archive_dir: str | Path, series: Any, reference_dir: str | Path, ite
 
 
 __all__ = ["Movement", "Sides", "Flip", "movement_over", "gw2app_a_day", "agree", "near_the_top",
-           "latest_snapshot", "read_prices", "read_books", "find",
+           "latest_snapshot", "read_prices", "read_books", "find", "again",
            "sides_of", "gain_of", "prices_pass", "could_do",
            "GAIN_FLOOR", "GAIN_SHARE", "SPREAD_CAP", "NEAR_TOP", "DEPTH_FLOOR",
            "MOVEMENT_FLOOR", "DISAGREE", "UNCERTAIN", "WINDOW"]

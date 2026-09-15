@@ -132,6 +132,13 @@ def _whole(raw: Any) -> int:
         return 0
 
 
+def _clock(stamp: Any) -> str:
+    """"22:55", off a stamp, for a sentence that names a read he can see."""
+    from .screens.ages import clock
+
+    return clock(stamp)
+
+
 def _a_number(raw: Any) -> float:
     """A margin off a form, or nought.  Same rule as _whole, one decimal place."""
     try:
@@ -765,6 +772,83 @@ class AppState:
                             watch=self.watch_box(graph, ledger, now),
                             flips=self.flips_box(graph, now))
 
+    # ------------------------------------------------------------ check now --
+
+    #: What a row says when the API would not answer.  It keeps the figures it
+    #: had, because an old read with its age on it beats a blank.
+    DID_NOT_ANSWER = "the API did not answer; showing the {clock} read"
+
+    def checked(self, item_id: int) -> Any:
+        """The one-item read he asked for by hand, while it is still the newest.
+
+        Kept by the window for its own screens and written nowhere: the
+        recorder's archive is a record of the recorder's own sweeps, and a row
+        he pressed a button on is not one of them.  It is dropped the moment a
+        sweep lands that is newer than it.
+        """
+        with self.lock:
+            found = (getattr(self, "_checked", None) or {}).get(int(item_id))
+        if found is None:
+            return None
+        graph = self.graph
+        landed = str(getattr(getattr(graph, "market", None), "prices_at", "") or "")
+        if landed and landed >= found.get("at", ""):
+            with self.lock:
+                (getattr(self, "_checked", None) or {}).pop(int(item_id), None)
+            return None
+        return found
+
+    def check_now(self, body: Mapping[str, Any]) -> dict[str, Any]:
+        """Read one item's prices and book from the game, this second.
+
+        Two requests at interactive priority, and nothing else: not the whole
+        market, not the account, and nothing written to the archive.  The window
+        keeps the answer for its own screens until the recorder's next sweep
+        overtakes it.
+        """
+        from gw2api.client import Priority
+
+        from .conditions import book_read, price_read
+
+        try:
+            item_id = int(body.get("item_id") or 0)
+        except (TypeError, ValueError):
+            item_id = 0
+        graph, _ = self.snapshot()
+        item = graph.reference.items.get(item_id)
+        if item is None:
+            return {"error": f"no item with id {item_id}"}
+        client = self.client()
+        before = int(getattr(client, "requests_made", 0) or 0)
+        now = _dt.datetime.now(tz=_dt.timezone.utc)
+        rows: dict[str, Any] = {}
+        for endpoint in ("commerce/prices", "commerce/listings"):
+            try:
+                result = client.get_ids(endpoint, [item_id], priority=Priority.INTERACTIVE,
+                                        use_cache=False, raise_on_error=True)
+            except Exception as exc:                 # noqa: BLE001 - it says so in place
+                said = self.DID_NOT_ANSWER.format(
+                    clock=_clock(getattr(graph.market, "prices_at", "")) or "last")
+                self.log.info("check now failed %s", fields(item=item.name, error=str(exc)))
+                return {"ok": False, "item_id": item_id, "problem": said, "why": str(exc),
+                        "requests": int(getattr(client, "requests_made", 0) or 0) - before}
+            found = [dict(r.payload) for r in result.records]
+            if not found:
+                return {"ok": False, "item_id": item_id,
+                        "problem": f"the game has no {endpoint.split('/')[-1]} for {item.name}",
+                        "requests": int(getattr(client, "requests_made", 0) or 0) - before}
+            rows[endpoint] = {**found[0], "observed_at": now.isoformat()}
+        spent = int(getattr(client, "requests_made", 0) or 0) - before
+        read = {"at": now.isoformat(), "price": price_read(rows["commerce/prices"]),
+                "book": book_read(rows["commerce/listings"]), "requests": spent}
+        with self.lock:
+            if getattr(self, "_checked", None) is None:
+                self._checked = {}
+            self._checked[item_id] = read
+        self.log.info("check now %s", fields(item=item.name, requests=spent))
+        return {"ok": True, "item_id": item_id, "at": read["at"], "requests": spent,
+                "name": item.name}
+
     # ------------------------------------------------- what is worth flipping --
 
     def flips_key(self) -> str:
@@ -788,18 +872,33 @@ class AppState:
         key = self.flips_key()
         with self.lock:
             found = getattr(self, "_flips", None)
-            running = bool(getattr(self, "_flips_running", False))
             if found is not None and found[0] == key:
-                return screen.flips_box([screen.flip_row(f, now) for f in found[1]], found[2])
-            if not running:
-                self._flips_running = True
-                start = True
+                keep = found
             else:
-                start = False
+                keep = None
+        if keep is not None:
+            return screen.flips_box([self._flip_row(f, now) for f in keep[1]], keep[2])
+        with self.lock:
+            running = bool(getattr(self, "_flips_running", False))
+            start = not running
+            if start:
+                self._flips_running = True
         if start:
             threading.Thread(target=self._run_flips, args=(key, now), name="compass-flips",
                              daemon=True).start()
         return screen.flips_box([], {}, working=True)
+
+    def _flip_row(self, flip: Any, now: _dt.datetime) -> dict[str, Any]:
+        """One row, worked out again if he pressed check now on it."""
+        from .flips import again
+        from .screens import market as screen
+
+        fresh = self.checked(int(flip.item_id))
+        if fresh is None:
+            return screen.flip_row(flip, now)
+        row = screen.flip_row(again(flip, fresh["price"], fresh["book"]), now)
+        row["checked"] = True
+        return row
 
     def _run_flips(self, key: str, now: _dt.datetime) -> None:
         from .flips import find
@@ -851,13 +950,19 @@ class AppState:
         rows = []
         for watch in watches:
             item = graph.reference.items.get(int(watch.item_id))
+            # A read he asked for by hand beats the sweep, until the sweep
+            # overtakes it: that is the whole point of pressing the button.
+            fresh = self.checked(int(watch.item_id))
             decision = decide(
                 watch,
-                price=graph.market.prices.get(int(watch.item_id)),
-                book=graph.market.book(int(watch.item_id)) if watch.kind == DEPTH else None,
+                price=(fresh["price"] if fresh else graph.market.prices.get(int(watch.item_id))),
+                book=((fresh["book"] if fresh else graph.market.book(int(watch.item_id)))
+                      if watch.kind == DEPTH else None),
                 average_cost=(self._average_cost(ledger, int(watch.item_id))
                               if watch.kind == OVER_COST else None))
-            rows.append(screen.watch_row(watch, decision, item=item, now=now))
+            row = screen.watch_row(watch, decision, item=item, now=now)
+            row["checked"] = bool(fresh)
+            rows.append(row)
         return rows
 
     def watch_box(self, graph: Any, ledger: Any, now: _dt.datetime) -> dict[str, Any]:
@@ -2066,13 +2171,14 @@ def position_payload(graph: Graph, ledger: Ledger, item: Item, basis: CostBasis,
 def item_payload(graph: Graph, ledger: Ledger, series: SeriesStore, item: Item, *, quantity: int | None,
                  now: _dt.datetime | None = None, holdback: dict[str, Any] | None = None,
                  material_ids: set[int] | None = None, reservations: Any = None,
-                 archive: Any = None) -> dict[str, Any]:
+                 archive: Any = None, checked: Any = None) -> dict[str, Any]:
     from .drops import where_you_got_it
 
     now = now or _dt.datetime.now(tz=_dt.timezone.utc)
     ok, reason = graph.tradable(item)
-    price = graph.market.prices.get(item.id)
-    book = graph.market.book(item.id) if ok else None
+    # A read he asked for by hand beats the sweep until the sweep overtakes it.
+    price = (checked["price"] if checked else graph.market.prices.get(item.id))
+    book = (checked["book"] if checked else (graph.market.book(item.id) if ok else None))
     account = graph.account
     held = account.owned(item.id) if account is not None else None
     holdings_note = account.holdings_note(item.id) if account is not None else "holdings not recorded"
@@ -2084,6 +2190,11 @@ def item_payload(graph: Graph, ledger: Ledger, series: SeriesStore, item: Item, 
     priced_worth = sell_now(book, basis.priced).net if (book is not None and basis.priced) else None
     up_down = (priced_worth - basis.basis) if (priced_worth is not None and basis.priced) else None
     ages = freshness(graph, now)
+    if checked:
+        # His own read, so its age is its own and not the sweep's.
+        minutes = max(0.0, (now - _dt.datetime.fromisoformat(checked["at"])).total_seconds() / 60.0)
+        ages = {**ages, "prices_minutes": minutes, "listings_minutes": minutes,
+                "watch_minutes": minutes}
     tiles = {
         "price": ({"buy": price.buy_price, "sell": price.sell_price, "wanted": price.buy_quantity, "listed": price.sell_quantity}
                   if price is not None else None),
@@ -2120,6 +2231,8 @@ def item_payload(graph: Graph, ledger: Ledger, series: SeriesStore, item: Item, 
         "position": {"held": held, "listed": ledger.listed(item.id), "on_order": ledger.on_order(item.id),
                      "in_delivery": ledger.in_delivery(item.id), "holdings_note": holdings_note,
                      "ledger_note": ledger.since_text() if ledger.loaded else "trading post history not recorded yet"},
+        "checked": bool(checked),
+        "checked_at": str(checked["at"]) if checked else "",
         "trades": {"rows": trade_rows(ledger, book, item.id, basis), "count": len(transactions),
                    "summary": trades_summary(transactions, basis, since=None, until=None, held=held or 0, worth_now=worth,
                                              waiting_listings=waiting_sells),
@@ -2405,6 +2518,7 @@ class CompassHandler(BaseHTTPRequestHandler):
                 if sub == "":
                     qty = query.get("qty", [None])[0]
                     self._json(item_payload(graph, ledger, state.series, item, quantity=int(qty) if qty else None, now=now,
+                                            checked=state.checked(item.id),
                                             holdback=state.holdbacks().get(str(item.id)),
                                             material_ids=state.material_ids,
                                             reservations=state.reservations(),
@@ -2561,6 +2675,14 @@ class CompassHandler(BaseHTTPRequestHandler):
             except Exception as exc:  # noqa: BLE001 - the board says what went wrong, and stays up
                 self.state.log.warning("account refresh failed: %s", exc, exc_info=True)
                 self._json({"ok": False, "problem": str(exc)})
+            return
+        if parsed.path == "/api/check-now":
+            try:
+                self._json(self.state.check_now(body))
+            except (KeyError, ValueError, TypeError) as exc:
+                self._json({"error": str(exc)}, 400)
+            except NotReady as exc:
+                self._json({"error": f"the data is still loading ({exc})"}, 503)
             return
         if parsed.path == "/api/watch":
             try:
