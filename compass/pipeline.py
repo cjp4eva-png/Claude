@@ -44,6 +44,13 @@ from .manifest import MANIFEST_FILENAME, Manifest, SourceEntry, parse_time
 #: nothing can ever refresh would sit on the screen for ever needing attention.
 RETIRED: frozenset[str] = frozenset({"psna", "wiki-pact-supply"})
 
+#: The three steps of a refresh, in the words whoever is watching would use.
+#: Said out loud while they run, because the fetch of one wiki source took
+#: 8 minutes 49 seconds on 14 September and said nothing at all in that time.
+FETCHING = "fetching"
+VERIFYING = "verifying"
+PUTTING_IN_USE = "putting it in use"
+
 STAGING_DIRNAME = "staging"
 PENDING_SUFFIX = ".pending"
 #: The copy that was in use, kept beside the new one until the golden questions
@@ -256,6 +263,18 @@ class ReferenceStore:
         #: name this dataset.  Anything it returns puts the old copy back.  None
         #: means nobody is asking, which is what a unit test wants.
         self.verify = verify
+        #: Told which step of a refresh is running, so whoever is driving can
+        #: say so out loud while it runs.  A single wiki pull can take eight
+        #: minutes, and eight minutes of silence reads as a dead program.
+        self.on_step: Callable[[str, str], None] | None = None
+
+    def _step(self, name: str, step: str) -> None:
+        if self.on_step is None:
+            return
+        try:
+            self.on_step(name, step)
+        except Exception:  # noqa: BLE001 - saying what it is doing never fails the work
+            pass
 
     def _drop_retired(self) -> None:
         """Take entries no source answers for out of the manifest.
@@ -504,6 +523,7 @@ class ReferenceStore:
         staging.mkdir(parents=True, exist_ok=True)
         self.log.info("refresh start %s", fields(source=name, reason="forced" if force and not due else why))
         source.has_live_copy = entry.has_copy
+        self._step(name, FETCHING)
         try:
             fetched = source.fetch(staging, self.settings)
         except Exception as exc:  # noqa: BLE001 - every failure is a recorded outcome
@@ -511,6 +531,7 @@ class ReferenceStore:
                                  cause=type(exc).__name__)
 
         # 3. validate
+        self._step(name, VERIFYING)
         try:
             validation = source.validate(fetched.path)
         except Exception as exc:  # noqa: BLE001
@@ -538,6 +559,7 @@ class ReferenceStore:
             )
 
         # 4/5. stage + diff
+        self._step(name, PUTTING_IN_USE)
         content_hash = source.content_hash(fetched.path)
         size = fetched.path.stat().st_size
         version = fetched.upstream_version or validation.version
@@ -840,4 +862,5 @@ __all__ = [
     "ReferenceSource", "ReferenceStore", "RefreshOutcome", "RefreshError",
     "Fetched", "Validation", "sha256_of", "count_changes", "GROUPS",
     "HISTORY_DIRNAME", "CHANGES_FILENAME",
+    "FETCHING", "VERIFYING", "PUTTING_IN_USE",
 ]

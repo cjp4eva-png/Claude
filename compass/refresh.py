@@ -29,6 +29,8 @@ from __future__ import annotations
 import datetime as _dt
 import json
 import threading
+import time
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable, Sequence
@@ -130,7 +132,13 @@ class RefreshJob:
         self.last_adoption: dict[str, Any] | None = None
         self.doing: str = "starting"
         self.working_on: str | None = None
+        #: Which step of that source is running, and when it started, so a long
+        #: pull says what it is doing rather than going quiet for eight minutes.
+        self.step: str = ""
+        self.working_since: str | None = None
         self.backoff_until: float = 0.0
+        #: Two writers now: the pass, and the heartbeat behind a long pull.
+        self._health_lock = threading.Lock()
         self._backoff_seconds = BACKOFF_SECONDS
         self.next_check_at: str | None = None
 
@@ -167,6 +175,13 @@ class RefreshJob:
             self.log.warning("could not ask the game build: %s", exc)
             return None
 
+    def say_step(self, name: str, step: str) -> None:
+        """The store, telling us which step of a refresh has begun."""
+        if name != self.working_on:
+            return
+        self.step = step
+        self.write_health()
+
     def store(self) -> ReferenceStore:
         """A store built fresh for each pass.
 
@@ -175,7 +190,9 @@ class RefreshJob:
         previous pass.  Building it fresh is how the job sees that.
         """
         if self._store_provider is not None:
-            return self._store_provider()
+            store = self._store_provider()
+            store.on_step = self.say_step
+            return store
         from .http import HttpClient
         from .sources import all_sources
 
@@ -186,6 +203,7 @@ class RefreshJob:
                                clock=self.clock, logger=self.log,
                                verify=(verifier(self.settings, logger=self.log)
                                        if self.settings.reference.check_contracts else None))
+        store.on_step = self.say_step
         return store
 
     # ------------------------------------------------------------- one pass --
@@ -237,14 +255,19 @@ class RefreshJob:
                 break
             self.doing = f"refreshing {name}"
             self.working_on = name
+            self.step = ""
+            self.working_since = self.clock.now().isoformat()
             self.write_health()
-            run = self._refresh_one(store, name)
+            with self._beating(name):
+                run = self._refresh_one(store, name)
             result.runs.append(run)
             if run.action == "adopted":
                 self.adoptions += 1
                 self.last_adoption = {"source": name, "at": self.clock.now().isoformat(),
                                       "counts": run.counts, "changes": run.changes[:5]}
             self.working_on = None
+            self.step = ""
+            self.working_since = None
             self.write_health()
             self.clock.wait(PAUSE_BETWEEN_SOURCES, threading.Event())
 
@@ -297,6 +320,36 @@ class RefreshJob:
         self._backoff_seconds = min(self._backoff_seconds * 2, MAX_BACKOFF_SECONDS)
 
     # ---------------------------------------------------------------- loop --
+
+    @contextmanager
+    def _beating(self, name: str) -> Any:
+        """A heartbeat while one source is pulled, so a long pull is not silence.
+
+        The heartbeat used to be written only between sources.  wiki-events took
+        8 minutes 49 seconds to adopt on 14 September and wrote nothing at all in
+        that time, so the health window - which calls three minutes of quiet a
+        frozen program - called a working one frozen.  The file moves every
+        minute now, and says which source and which step it is on.
+
+        On the wall clock rather than the job's, because the point of it is to
+        be seen from outside while the thread doing the work is busy.
+        """
+        stop = threading.Event()
+
+        def beat() -> None:
+            while not stop.wait(self.HEARTBEAT_SECONDS):
+                try:
+                    self.write_health()
+                except Exception:  # noqa: BLE001 - health is never what fails the work
+                    pass
+
+        thread = threading.Thread(target=beat, name=f"refresh-heartbeat-{name}", daemon=True)
+        thread.start()
+        try:
+            yield
+        finally:
+            stop.set()
+            thread.join(timeout=5.0)
 
     def _heartbeat_wait(self, seconds: float, stop: threading.Event) -> bool:
         """Wait, writing the health file as it goes.  True when asked to stop."""
@@ -364,6 +417,16 @@ class RefreshJob:
                 return f"{len(pages):,} pages read"
         return None
 
+    def _doing_now(self) -> str:
+        """"refreshing wiki-events: verifying, 3 min", while it is happening."""
+        if not self.working_on:
+            return self.doing
+        said = f"refreshing {self.working_on}"
+        if self.step:
+            said += f": {self.step}"
+        minutes = int(minutes_since(self.working_since, self.clock.now()) or 0)
+        return said + (f", {minutes} min" if minutes else "")
+
     def health_payload(self) -> dict[str, Any]:
         """Everything the status screen and the health window need, in one file."""
         store_rows: dict[str, Any] = {}
@@ -395,8 +458,10 @@ class RefreshJob:
             "written_at": self.clock.now().isoformat(),
             "started_at": self.started_at,
             "alive": self.doing != "stopped",
-            "doing": self.doing,
+            "doing": self._doing_now(),
             "source": self.working_on,
+            "step": self.step or None,
+            "source_since": self.working_since,
             "progress": self._progress_of(self.working_on) if self.working_on else None,
             "passes": self.passes,
             "adoptions": self.adoptions,
@@ -415,8 +480,26 @@ class RefreshJob:
         }
 
     def write_health(self) -> Path:
+        """Say "still here", and never be the thing that ends a pass.
+
+        Two writers now - the pass itself and the heartbeat behind a long pull -
+        so they take a lock rather than racing each other's rename.  And on
+        Windows a rename over a file somebody is reading fails outright, which
+        the health window does every second: losing that race is worth another
+        try and then nothing at all, because the next beat is a minute away.
+        """
         self.state_dir.mkdir(parents=True, exist_ok=True)
-        return write_json_atomically(self.state_dir / HEALTH_FILENAME, self.health_payload())
+        path = self.state_dir / HEALTH_FILENAME
+        with self._health_lock:
+            for attempt in range(3):
+                try:
+                    return write_json_atomically(path, self.health_payload())
+                except OSError as exc:
+                    if attempt == 2:
+                        self.log.debug("could not write the health file: %s", exc)
+                        return path
+                    time.sleep(0.05)
+        return path
 
 
 def read_health(settings: Settings) -> dict[str, Any] | None:
@@ -428,6 +511,14 @@ def read_health(settings: Settings) -> dict[str, Any] | None:
         return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
+
+
+def minutes_since(stamp: Any, now: _dt.datetime) -> float | None:
+    """How long since a moment, in minutes, or None if there is no moment."""
+    written = parse_time(str(stamp)) if stamp else None
+    if written is None:
+        return None
+    return max(0.0, (now - written).total_seconds() / 60.0)
 
 
 def health_age_minutes(health: dict[str, Any] | None, now: _dt.datetime) -> float | None:

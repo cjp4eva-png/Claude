@@ -361,10 +361,27 @@ def _refresh_row(settings: Settings, now: _dt.datetime) -> Row:
     source = health.get("source")
     if source:
         progress = str(health.get("progress") or "").replace(" chunks", " parts").replace(" queries", " parts")
-        saying = f"Loading {_plainly(source)}" + (f", {progress}" if progress else "")
+        saying = f"Working on {_plainly(source)}"
+        step = str(health.get("step") or "")
+        if step:
+            saying += f", {step}"
+        if progress:
+            saying += f", {progress}"
+        # How long it has been on this one.  A pull that takes eight minutes is
+        # not a fault, but a screen that says only "working" for eight minutes
+        # tells him nothing about whether to worry.
+        minutes = int(_minutes_since(health.get("source_since"), now) or 0)
+        if minutes:
+            saying += f", {minutes} min"
         return Row("refresh", "Refresh job", Chip("working", "busy"), saying, notes)
     saying = f"Waiting for the next hourly check at {when(health.get('next_due'))}"
     return Row("refresh", "Refresh job", Chip("waiting"), saying, notes)
+
+
+def _minutes_since(stamp: Any, now: _dt.datetime) -> float | None:
+    """How long since a moment, in minutes, or None if there is no moment."""
+    parsed = parse_time(str(stamp)) if stamp else None
+    return None if parsed is None else max(0.0, (now - parsed).total_seconds() / 60.0)
 
 
 def _too_quiet(stamp: Any, now: _dt.datetime) -> bool:

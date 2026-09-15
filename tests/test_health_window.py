@@ -323,7 +323,7 @@ class TheOtherStatesTests(HealthBase):
                            progress="3 of 5 chunks")
         row = self.row(self.picture(), "refresh")
         self.assertEqual("working", row["chip"])
-        self.assertEqual("Loading achievements, 3 of 5 parts", row["saying"])
+        self.assertEqual("Working on achievements, 3 of 5 parts", row["saying"])
 
     def test_the_puller_working(self) -> None:
         self.write_puller(queued=1200, eta_hours=2.0, requests_per_second_last_5_min=1.5)
