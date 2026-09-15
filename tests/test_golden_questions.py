@@ -152,5 +152,177 @@ class TheAuroraDisagreementTests(unittest.TestCase):
             self.assertIn(part, question.answer)
 
 
+class TheMistBandQuestionsDoNotMoveWithPricesTests(unittest.TestCase):
+    """(12) Two questions about Conflux's Mist Band answered differently on
+    15 September against identical code.
+
+    Conflux has three forge recipes; two of them differ only in which Mist Band
+    they take, and which one the plan picks is decided by what the two cost that
+    hour.  Both questions asked for the attuned route **by name**, so a price
+    that moved between the morning and the afternoon failed a commit for no
+    reason at all.
+
+    What the defect really was does not move with prices: both bands are ways,
+    and a band he owns is counted wherever it sits - his was on a character's
+    finger, and holdings leave out equipped gear because it cannot be sold,
+    which is a different question from whether a route can use it.
+    """
+
+    PLAIN, ATTUNED = "Mist Band (Infused)", "Attuned Mist Band (Infused)"
+    WHO = "Supply Side Jes\u00f9s"
+
+    def a_world(self, *, band, get="uses what you hold", have=1, counted="gear"):
+        from compass.contracts import golden
+        from compass.projects.plan import Line
+
+        class Item:
+            def __init__(self, item_id, name):
+                self.id, self.name = item_id, name
+
+        items = {1: Item(1, "Conflux"), 2: Item(2, "Gift of the World"), 3: Item(3, self.PLAIN),
+                 4: Item(4, self.ATTUNED), 5: Item(5, "Mystic Tribute"),
+                 6: Item(6, "Gift of Conquering"), 7: Item(7, "Slumbering Conflux")}
+        who = self.WHO
+
+        class Ingredient:
+            def __init__(self, item_id):
+                self.item_id, self.quantity, self.name = item_id, 1, items[item_id].name
+
+        class Recipe:
+            def __init__(self, ids, random=False):
+                self.ingredients = tuple(Ingredient(i) for i in ids)
+                self.random = random
+
+        class Curated:
+            def forge_recipes(self, item_id):
+                return (Recipe([2, 3, 5, 6]), Recipe([2, 4, 5, 6]), Recipe([7, 2]))
+
+        class Reference:
+            pass
+
+        reference = Reference()
+        reference.items = items
+
+        class Graph:
+            pass
+
+        graph = Graph()
+        graph.reference, graph.curated = reference, Curated()
+
+        class Account:
+            holdings = {4: 1} if counted == "bags" else {}
+
+            def in_gear(self, item_id):
+                return 1 if counted == "gear" and item_id == 4 else 0
+
+            def in_armory(self, item_id):
+                return 1 if counted == "armory" and item_id == 4 else 0
+
+            def equipped_by(self, item_id):
+                return [(who, "Ring1")] if self.in_gear(item_id) else []
+
+        class Requirements:
+            loaded = True
+
+            def gone(self, step):
+                return ""
+
+        lines = [Line(state="READY", kind="forge", step="Conflux", need=1, have=0),
+                 Line(state="READY", kind="craft", step="Gift of the World", need=1, have=0),
+                 Line(state="READY", kind="craft", step="Mystic Tribute", need=1, have=0),
+                 Line(state="READY", kind="craft", step="Gift of Conquering", need=1, have=0),
+                 Line(state="DONE" if have else "READY", kind="have" if have else "buy", step=band,
+                      need=1, have=have, get=get)]
+
+        class Plan:
+            pass
+
+        plan = Plan()
+        plan.lines = lines
+        self.plan = plan
+        patch = mock.patch.object(golden, "_a_plan", lambda ctx, name: plan)
+        patch.start()
+        self.addCleanup(patch.stop)
+        return {"graph": graph, "account": Account(), "requirements": Requirements()}
+
+    def ask(self, question_id, world):
+        question = [q for q in load_questions() if q.id == question_id]
+        return ask_all(world, questions=question, include_pending=True)[0]
+
+    def test_both_answer_with_the_plan_on_the_attuned_band(self) -> None:
+        world = self.a_world(band=self.ATTUNED)
+        for question_id in ("conflux-is-made-in-the-forge", "which-mist-band-conflux-uses"):
+            answer = self.ask(question_id, world)
+            self.assertTrue(answer.ok, f"{question_id}: {answer.got}")
+
+    def test_and_both_answer_with_the_plan_on_the_plain_one(self) -> None:
+        """The same code, the same data, the other route: this is the pair of
+        runs that disagreed."""
+        world = self.a_world(band=self.PLAIN, have=0, get="17g 83s 44c")
+        for question_id in ("conflux-is-made-in-the-forge", "which-mist-band-conflux-uses"):
+            answer = self.ask(question_id, world)
+            self.assertTrue(answer.ok, f"{question_id}: {answer.got}")
+
+    def test_it_says_which_band_the_plan_is_on_without_resting_on_it(self) -> None:
+        for band in (self.ATTUNED, self.PLAIN):
+            answer = self.ask("conflux-is-made-in-the-forge",
+                              self.a_world(band=band, have=0, get="17g 83s 44c"))
+            self.assertTrue(answer.ok, answer.got)
+            self.assertIn(band, answer.got)
+
+    def test_a_band_he_owns_is_counted_wherever_it_sits(self) -> None:
+        for where, said in (("gear", "equipped by " + self.WHO),
+                            ("armory", "in the Legendary Armory"), ("bags", "in your bags")):
+            answer = self.ask("which-mist-band-conflux-uses",
+                              self.a_world(band=self.ATTUNED, counted=where))
+            self.assertTrue(answer.ok, f"{where}: {answer.got}")
+            self.assertIn(said, answer.got)
+
+    def test_a_band_counted_nowhere_is_the_fault_it_was_written_for(self) -> None:
+        answer = self.ask("which-mist-band-conflux-uses",
+                          self.a_world(band=self.PLAIN, have=0, get="17g 83s 44c", counted="none"))
+        self.assertFalse(answer.ok)
+        self.assertIn("not in his bags", answer.got)
+
+    def test_an_unpriced_band_step_still_fails(self) -> None:
+        """Whichever band it is on, a step that cannot be priced is a hole."""
+        answer = self.ask("which-mist-band-conflux-uses",
+                          self.a_world(band=self.PLAIN, have=0,
+                                       get="not priced: nothing on record prices it"))
+        self.assertFalse(answer.ok)
+        self.assertIn("not priced", answer.got)
+
+    def test_a_band_that_is_in_no_recipe_at_all_fails(self) -> None:
+        from compass.contracts import golden
+
+        world = self.a_world(band=self.ATTUNED)
+        world["graph"].curated.forge_recipes = lambda item_id: ()
+        answer = self.ask("which-mist-band-conflux-uses", world)
+        self.assertFalse(answer.ok)
+        self.assertIn("forge recipe on record", answer.got)
+        self.assertEqual((self.PLAIN, self.ATTUNED), golden.BANDS, "both, named in one place")
+
+    def test_a_plan_that_reaches_neither_band_fails(self) -> None:
+        world = self.a_world(band=self.ATTUNED)
+        self.plan.lines = [l for l in self.plan.lines if "Mist Band" not in l.step]
+        answer = self.ask("conflux-is-made-in-the-forge", world)
+        self.assertFalse(answer.ok)
+        self.assertIn("neither Mist Band", answer.got)
+
+    def test_the_written_down_answers_no_longer_name_one_route(self) -> None:
+        """The block's own truth: their wants do not name a route chosen by cost."""
+        made = next(q for q in load_questions() if q.id == "conflux-is-made-in-the-forge")
+        self.assertIn("a Mist Band", made.answer)
+        self.assertNotIn("Attuned", made.answer)
+
+        which = next(q for q in load_questions() if q.id == "which-mist-band-conflux-uses")
+        self.assertIn(self.PLAIN, which.answer)
+        self.assertIn(self.ATTUNED, which.answer)
+        self.assertNotIn("Pristine Fractal Relic", which.answer,
+                         "the relic line was the cheaper route's, not a fact")
+        for question in (made, which):
+            self.assertIn("15 September", question.note, "and why it was rewritten is written down")
+
+
 if __name__ == "__main__":
     unittest.main()

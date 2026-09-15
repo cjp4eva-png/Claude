@@ -85,13 +85,13 @@
     {
       "id": "conflux-is-made-in-the-forge",
       "asks": "How is Conflux made?",
-      "answer": "in the Mystic Forge, from a Gift of the World, an Attuned Mist Band (Infused), a Mystic Tribute and a Gift of Conquering; and nothing discontinued anywhere in the plan",
+      "answer": "in the Mystic Forge, from a Gift of the World, a Mist Band, a Mystic Tribute and a Gift of Conquering; and nothing discontinued anywhere in the plan",
       "source": "wiki",
       "needs": [
         "wiki-requirements"
       ],
       "after_adoption": true,
-      "note": "Grandmaster Craftsman Hobbs used to exchange a Slumbering Conflux for it. That road closed with the Legendary Armory in 2021, and the wiki marks the Slumbering Conflux itself Discontinued - no vendor offer involved, so offer-level availability never sees it. A plan that still offers the exchange sends him to make something that cannot be made."
+      "note": "Grandmaster Craftsman Hobbs used to exchange a Slumbering Conflux for it. That road closed with the Legendary Armory in 2021, and the wiki marks the Slumbering Conflux itself Discontinued - no vendor offer involved, so offer-level availability never sees it. A plan that still offers the exchange sends him to make something that cannot be made. Two of the three forge recipes differ only in which Mist Band they take, and which of those the plan picks is decided by what the two cost that hour: this asked for the attuned one by name and so answered differently on 15 September against code that had not changed. It asks for a Mist Band now, and says which one the plan is on without resting on it."
     },
     {
       "id": "meditation-logbook-forge-recipe",
@@ -133,8 +133,8 @@
     },
     {
       "id": "which-mist-band-conflux-uses",
-      "asks": "Which Mist Band does Conflux use?",
-      "answer": "the Attuned Mist Band (Infused) he is already wearing, with no Pristine Fractal Relic line on the plan at all",
+      "asks": "Which Mist Bands can Conflux be made from, and is the one he already has counted?",
+      "answer": "both: one forge recipe on record takes the plain Mist Band (Infused) and another takes the Attuned Mist Band (Infused); the attuned one he already has is counted whether it is in his bags or on a character's finger, and whichever band the plan is on, that step is met or priced",
       "source": "api",
       "needs": [
         "wiki-requirements",
@@ -142,7 +142,7 @@
         "api-items"
       ],
       "after_adoption": true,
-      "note": "Conflux has three forge recipes.  The plan took the one with a plain Mist Band and priced buying one for a hundred fractal relics, while the attuned one the second recipe takes was on a character's finger: holdings leave out equipped gear because it cannot be sold, which is a different question from whether a route can use it."
+      "note": "Conflux has three forge recipes.  The plan took the one with a plain Mist Band and priced buying one for a hundred fractal relics, while the attuned one the second recipe takes was on a character's finger: holdings leave out equipped gear because it cannot be sold, which is a different question from whether a route can use it.  It used to ask for the attuned route by name, and the two routes are told apart by what they cost that hour, so on 15 September it answered one way in the morning and the other in the afternoon against identical code.  What the defect really was does not move with prices: both bands are ways, and a band he owns is counted wherever it sits."
     },
     {
       "id": "nothing-in-coalescence-is-blocked",

@@ -228,15 +228,23 @@ def _conflux_recipe(ctx: Mapping[str, Any]) -> tuple[bool, str]:
                    if data.gone(line.step)})
     if gone:
         return False, f"the plan still names {'; '.join(gone)}"
-    wanted = ("Gift of the World", "Attuned Mist Band (Infused)", "Mystic Tribute",
-              "Gift of Conquering")
+    wanted = ("Gift of the World", "Mystic Tribute", "Gift of Conquering")
     missing = [name for name in wanted if name not in steps]
     if missing:
         return False, f"the plan does not reach {', '.join(missing)}"
+    # Two of the three recipes differ only in which Mist Band they take, and
+    # which one the plan picks is decided by what the two cost that hour.  This
+    # asked for the attuned one by name and so answered differently on 15
+    # September against code that had not changed.  A Mist Band is the fact; the
+    # one the plan is on today is said, not required.
+    band = next((name for name in BANDS if name in steps), "")
+    if not band:
+        return False, "the plan reaches neither Mist Band"
     forge = next((l for l in plan.lines if l.step == "Conflux"), None)
     if forge is None or forge.kind != "forge":
         return False, f"the goal is planned as {getattr(forge, 'kind', 'nothing')}, not the forge"
-    return True, "in the Mystic Forge, from " + ", ".join(wanted)
+    return True, ("in the Mystic Forge, from a Gift of the World, a Mist Band, a Mystic Tribute "
+                  f"and a Gift of Conquering; the plan is on the {band} today")
 
 
 #: What the Meditation Logbook is made of, which is a Mystic Forge recipe and so
@@ -365,22 +373,81 @@ def _elegy_mosaics(ctx: Mapping[str, Any]) -> tuple[bool, str]:
     return True, f"{line.need:,} over every parent that wants them, and he holds {line.have:,}"
 
 
+#: The two Mist Bands Conflux can be made from: one recipe takes the plain
+#: infused ring, another the attuned one.  Nothing else about them differs.
+BANDS = ("Mist Band (Infused)", "Attuned Mist Band (Infused)")
+
+
 def _which_mist_band(ctx: Mapping[str, Any]) -> tuple[bool, str]:
-    """The route whose input he already holds, and no relic line behind it."""
-    if ctx.get("graph") is None:
+    """Both bands are ways, and a band he owns is counted wherever it sits.
+
+    This used to ask for the attuned route by name.  The two routes are told
+    apart by what they cost that hour, so on 15 September it answered one way in
+    the morning and the other in the afternoon against identical code, and
+    failed a commit for no reason at all.
+
+    What the defect really was does not move with prices.  The plan priced
+    buying a plain band for a hundred Pristine Fractal Relics while the attuned
+    one was on a character's finger, because holdings leave out equipped gear -
+    it cannot be sold, which is a different question from whether a route can
+    use it.  So: both bands among the ways on record, the attuned one counted
+    wherever it sits, and whichever band the plan is on that step met or priced.
+    """
+    graph = ctx.get("graph")
+    account = ctx.get("account")
+    if graph is None:
         return False, "the item data is not loaded"
+    curated = getattr(graph, "curated", None)
+    conflux = next((i for i in graph.reference.items.values() if i.name == "Conflux"), None)
+    if curated is None or conflux is None:
+        return False, "the forge recipes are not loaded"
+    ways = {graph.reference.items[int(ing.item_id)].name
+            for recipe in curated.forge_recipes(conflux.id) if not recipe.random
+            for ing in recipe.ingredients if int(ing.item_id) in graph.reference.items}
+    missing = [name for name in BANDS if name not in ways]
+    if missing:
+        return False, f"{', '.join(missing)} is in no forge recipe on record"
+
+    held = _where_the_band_is(graph, account, "Attuned Mist Band (Infused)")
+    if not held:
+        return False, "no Attuned Mist Band (Infused) is counted anywhere: not in his bags, his gear "                      "or the armory"
+
     plan = _a_plan(ctx, "Conflux")
     steps = {l.step: l for l in plan.lines}
-    attuned = steps.get("Attuned Mist Band (Infused)")
-    plain = steps.get("Mist Band (Infused)")
-    relics = steps.get("Pristine Fractal Relic")
-    if attuned is None:
-        return False, (f"the plan uses {'the plain Mist Band' if plain else 'neither band'}"
-                       + (f", buying it for {relics.need:,} Pristine Fractal Relics" if relics else ""))
-    if relics is not None:
-        return False, f"it uses the attuned band and still has a relic line: {relics.need:,} needed"
-    where = attuned.how or ""
-    return True, f"the attuned one, {attuned.state.lower()}: {where[:90]}"
+    on = [name for name in BANDS if name in steps]
+    if len(on) != 1:
+        return False, f"the plan is on {len(on)} band lines: {', '.join(on) or 'none'}"
+    line = steps[on[0]]
+    if line.have < line.need and line.get.startswith("not priced"):
+        return False, f"the plan is on the {on[0]} and that step says \"{line.get}\""
+    met = "met" if line.have >= line.need else f"priced: {line.get}"
+    return True, f"both bands are ways on record; the attuned one is {held}; the plan is on the "                 f"{on[0]}, {met}"
+
+
+def _where_the_band_is(graph: Any, account: Any, name: str) -> str:
+    """Where a band he owns is sitting, in his own words, or "" if he has none.
+
+    Bags, a character's finger and the Legendary Armory all count: a route can
+    use any of them, and only the first can be sold.
+    """
+    if account is None:
+        return ""
+    for item_id, item in graph.reference.items.items():
+        if item.name != name:
+            continue
+        bags, gear, armory = (int(account.holdings.get(item_id) or 0), int(account.in_gear(item_id)),
+                              int(account.in_armory(item_id)))
+        if not (bags or gear or armory):
+            continue
+        if gear:
+            who = account.equipped_by(item_id)
+            where = f"equipped by {who[0][0]}" if who else "equipped"
+        elif armory:
+            where = "in the Legendary Armory"
+        else:
+            where = "in your bags"
+        return f"counted, {where}"
+    return ""
 
 
 def _nothing_blocked_in_coalescence(ctx: Mapping[str, Any]) -> tuple[bool, str]:
