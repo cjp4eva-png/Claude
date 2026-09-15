@@ -1,13 +1,13 @@
 {
   "dataset": "legendaries",
-  "what": "Compass's own list of every legendary: its type, its skin, a weapon's generation and precursor, and which side of the game it comes from. Built from the Legendary Armory, the item data, the wiki's four maintained tables and the Mystic Crafting addon's forge recipes, because gw2efficiency stopped publishing theirs on 2026-09-14. It is used to cross-check that the walk's goal list covers every legendary of every kind: one here that the walk never visited is a defect in the walk.",
+  "what": "Compass's own list of every legendary: its type, its skin, a weapon's generation, its precursor, and which side of the game it comes from. The wiki's four lists say what a legendary is - they are kept by people on the day of a patch - and the item data says which item; the Legendary Armory is the cross-check, because ArenaNet's lists are filled in over the days after a patch. It is used to cross-check that the walk's goal list covers every legendary of every kind: one here that the walk never visited is a defect in the walk.",
   "unit": "field",
   "measured_at": "2026-09-15",
   "requires": [
     {
       "name": "legendaries",
       "minimum": 180,
-      "note": "202 on 2026-09-15: every Legendary Armory id that the item data calls legendary equipment."
+      "note": "201 on 2026-09-15: every row of the wiki's four lists that the item data has an item for."
     },
     {
       "name": "weapons",
@@ -22,7 +22,7 @@
     {
       "name": "trinkets",
       "minimum": 8,
-      "note": "  10 on 2026-09-15."
+      "note": "  9 on 2026-09-15."
     },
     {
       "name": "backs",
@@ -32,7 +32,7 @@
     {
       "name": "with a precursor",
       "minimum": 45,
-      "note": "  54 on 2026-09-15, every one of them an ingredient of the forge recipe that makes the legendary."
+      "note": "  171 on 2026-09-15 once the job has rebuilt the list: the wiki's weapon table for weapons, and for every other kind the ascended piece the addon's forge recipe is made from. The floor stays at 45 until that copy is the adopted one - a floor that refuses the copy on disk today refuses a commit for something nobody can act on."
     }
   ]
 }

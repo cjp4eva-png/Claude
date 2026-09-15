@@ -23,7 +23,8 @@ from pathlib import Path
 from compass.sources.legendaries import (EQUIPMENT, LIST_PAGES, PAGES, WEAPON_TABLE,
                                          LegendariesSource, build_rows, load_legendaries,
                                          names_in, plain_words, read_list_table,
-                                         read_weapon_table, resolve_precursor, set_prefix,
+                                         precursor_from_recipe, read_weapon_table,
+                                         resolve_precursor, set_prefix,
                                          tables_in, which_side)
 
 from tests.compass_support import temp_root
@@ -196,6 +197,23 @@ class ReadingTheWeaponTableTests(unittest.TestCase):
         off where the name is looked up, not where it is read."""
         self.assertEqual("Storm (weapon)", self.read["Meteorlogicus"]["precursor_name"])
 
+    def test_a_table_with_no_name_column_names_nothing(self) -> None:
+        """"Generation 3 Variants" has weapon types down its first column, so
+        reading it the same way filed sixteen legendaries called Axe, Dagger and
+        the rest - harmless while nothing looked for them, and wrong the moment
+        the header says what the wiki lists and the game has no item for."""
+        variants = WEAPONS + """
+=== Generation 3 Variants ===
+{| {{STDT|crafting sortable left}}
+! Weapon type !! Zhaitan !! Mordremoth
+|-
+| [[Axe]] || {{item icon|Aurene's Rending}} || {{item icon|Aurene's Argute}}
+|}
+"""
+        read = read_weapon_table(variants)
+        self.assertNotIn("Axe", read)
+        self.assertEqual(read_weapon_table(WEAPONS).keys(), read.keys())
+
     def test_large_is_a_template_parameter_and_not_a_name(self) -> None:
         self.assertEqual(["The Bifrost"], names_in("{{item icon|The Bifrost|large=1}}"))
         self.assertEqual("The Bifrost", plain_words("{{item icon|The Bifrost|large=1}}"))
@@ -245,7 +263,15 @@ def an_item(item_id: int, name: str, kind: str, skin: int | None = None) -> dict
 
 
 class BuildingTheListTests(unittest.TestCase):
-    """Membership is the game's own answer, and everything else says who said so."""
+    """Membership is the wiki's; the armory is the cross-check.
+
+    It was the armory's, and on the day of a patch that got two things wrong:
+    it took 95093 "Legendary Equipment Unlocked!", a token the game hands out,
+    because the armory holds it and the item data calls it a legendary Trinket;
+    and it could not take Wages of Stars, which the owner could see in his own
+    armory in the game while ArenaNet's endpoint still answered with the 205
+    entries it had before the patch.
+    """
 
     def setUp(self) -> None:
         self.items = {
@@ -262,37 +288,74 @@ class BuildingTheListTests(unittest.TestCase):
             80387: an_item(80387, "Perfected Envoy Helmet", "Armor", 2),
             91505: {"id": 91505, "name": "Legendary Sigil", "type": "UpgradeComponent",
                     "rarity": "Legendary"},
+            95093: {"id": 95093, "name": "Legendary Equipment Unlocked!", "type": "Trinket",
+                    "rarity": "Legendary"},
             101582: {"id": 101582, "name": "Legendary Relic", "type": "Relic",
                      "rarity": "Legendary"},
             88567: an_item(88567, "The Bifrost", "Weapon", 4683),     # the duplicate row
         }
         self.armory = [{"id": i} for i in (30698, 106273, 105653, 93105, 81462, 83348, 84481,
-                                           80387, 91505, 101582)]
+                                           80387, 91505, 95093, 101582)]
         self.by_name = {}
         for item in self.items.values():
             name = str(item["name"])
             if name not in self.by_name or int(item["id"]) < self.by_name[name]:
                 self.by_name[name] = int(item["id"])
+        self.lists = {"armor": read_list_table(ARMOR), "trinket": read_list_table(TRINKETS),
+                      "back": read_list_table(BACKS)}
         self.rows, self.left_out = build_rows(
             armory=self.armory, items=self.items, weapons=read_weapon_table(WEAPONS),
-            lists={"armor": read_list_table(ARMOR), "trinket": read_list_table(TRINKETS),
-                   "back": read_list_table(BACKS)},
-            by_name=self.by_name)
+            lists=self.lists, by_name=self.by_name)
         self.by_id = {r["id"]: r for r in self.rows}
 
-    def test_every_armory_id_that_is_equipment_is_in_the_list(self) -> None:
+    def test_every_wiki_row_with_an_item_is_in_the_list(self) -> None:
         self.assertEqual({30698, 106273, 105653, 93105, 81462, 83348, 84481, 80387},
                          set(self.by_id))
 
-    def test_and_the_ones_that_are_not_are_written_down_rather_than_dropped(self) -> None:
-        said = {r["id"]: r["why"] for r in self.left_out["armory_ids_that_are_not_equipment"]}
-        self.assertEqual({91505, 101582}, set(said))
-        self.assertIn("not equipment", said[91505])
+    def test_a_token_the_armory_holds_and_no_wiki_list_names_is_not(self) -> None:
+        """95093 on his data: "of no further consequence and will disappear in
+        time", and in the list for a day because the armory holds it."""
+        self.assertNotIn(95093, self.by_id)
+        said = {r["id"]: r["why"] for r in self.left_out["armory_ids_no_wiki_list_names"]}
+        self.assertEqual({91505, 95093, 101582}, set(said))
+        self.assertIn("no wiki list names it", said[95093])
+        self.assertIn("Legendary Trinket", said[95093])
 
-    def test_so_is_legendary_equipment_the_armory_does_not_take(self) -> None:
-        """The duplicate Bifrost row, and the Slumbering trinkets on his data."""
-        said = self.left_out["legendary_equipment_with_no_armory_id"]
-        self.assertEqual([{"id": 88567, "name": "The Bifrost", "type": "Weapon"}], said)
+    def test_a_wiki_row_with_no_item_yet_is_in_the_header_and_not_the_list(self) -> None:
+        """The block's own truth, and today it is Wages of Stars."""
+        said = self.left_out["on_the_wiki_with_no_item_yet"]
+        self.assertIn({"name": "Wages of Stars", "kind": "weapon",
+                       "where": f"{WEAPON_TABLE}, Standalone weapons"}, said)
+        self.assertNotIn("Wages of Stars", {r["name"] for r in self.rows})
+
+    def test_and_joins_the_list_the_day_its_item_arrives(self) -> None:
+        """No code change and nobody watching for it: the item data is asked
+        again at every adoption."""
+        items = dict(self.items)
+        items[107777] = an_item(107777, "Wages of Stars", "Weapon", 99)
+        rows, left_out = build_rows(armory=self.armory, items=items,
+                                    weapons=read_weapon_table(WEAPONS), lists=self.lists,
+                                    by_name=self.by_name)
+        self.assertIn("Wages of Stars", {r["name"] for r in rows})
+        self.assertNotIn("Wages of Stars",
+                         {r["name"] for r in left_out["on_the_wiki_with_no_item_yet"]})
+
+    def test_the_armory_is_the_cross_check_and_says_so_on_every_row(self) -> None:
+        """A patch-day row is in the list and not yet in the armory, which is
+        worth knowing and is not a reason to leave it out."""
+        items = dict(self.items)
+        items[107777] = an_item(107777, "Wages of Stars", "Weapon", 99)
+        rows, _ = build_rows(armory=self.armory, items=items,
+                             weapons=read_weapon_table(WEAPONS), lists=self.lists,
+                             by_name=self.by_name)
+        by_id = {r["id"]: r for r in rows}
+        self.assertFalse(by_id[107777]["in_armory"])
+        self.assertTrue(by_id[30698]["in_armory"])
+        self.assertEqual("api-legendaryarmory", by_id[30698]["from"]["in_armory"])
+
+    def test_the_row_says_the_wiki_listed_it(self) -> None:
+        self.assertEqual("wiki", self.by_id[30698]["from"]["listed"])
+        self.assertEqual("api-items", self.by_id[30698]["from"]["id"])
 
     def test_a_weapon_carries_its_generation_and_precursor(self) -> None:
         row = self.by_id[30698]
@@ -304,7 +367,7 @@ class BuildingTheListTests(unittest.TestCase):
 
     def test_and_says_where_each_of_those_came_from(self) -> None:
         said = self.by_id[30698]["from"]
-        self.assertEqual("api-legendaryarmory", said["id"])
+        self.assertEqual("wiki", said["listed"])
         self.assertEqual("api-items", said["name"])
         self.assertIn(WEAPON_TABLE, said["generation"])
         self.assertIn(WEAPON_TABLE, said["precursor"])
@@ -347,6 +410,124 @@ class BuildingTheListTests(unittest.TestCase):
     def test_a_weapon_with_no_side_named_anywhere_is_PvE(self) -> None:
         self.assertEqual("PvE", self.by_id[30698]["source"])
         self.assertIn(WEAPON_TABLE, self.by_id[30698]["from"]["source"])
+
+
+class PrecursorsForEveryKindTests(unittest.TestCase):
+    """(9.2) The wiki's armour, trinket and back pages have no precursor column.
+
+    The recipe that makes one of those names the ascended piece it is made
+    from, the same way a weapon's recipe names its precursor: Aurora from a
+    Spark of Sentience, Warbringer from a Warcry, a Perfected Envoy Helmet from
+    a Refined Envoy Helmet.
+    """
+
+    def items(self) -> dict:
+        return {
+            81908: an_item(81908, "Aurora", "Trinket"),
+            81729: {"id": 81729, "name": "Spark of Sentience", "type": "Trinket",
+                    "rarity": "Ascended", "details": {"type": "Accessory"}},
+            71820: {"id": 71820, "name": "Mystic Tribute", "type": "Trophy",
+                    "rarity": "Legendary"},
+            81462: an_item(81462, "Warbringer", "Back", 7272),
+            81467: {"id": 81467, "name": "Warcry", "type": "Back", "rarity": "Ascended"},
+            80384: {"id": 80384, "name": "Perfected Envoy Helmet", "type": "Armor",
+                    "rarity": "Legendary",
+                    "details": {"type": "Helm", "weight_class": "Heavy"}},
+            80387: {"id": 80387, "name": "Refined Envoy Helmet", "type": "Armor",
+                    "rarity": "Ascended",
+                    "details": {"type": "Helm", "weight_class": "Heavy"}},
+            80388: {"id": 80388, "name": "Refined Envoy Cowl", "type": "Armor",
+                    "rarity": "Ascended",
+                    "details": {"type": "Helm", "weight_class": "Light"}},
+            78866: {"id": 78866, "name": "Gift of Prosperity", "type": "CraftingMaterial",
+                    "rarity": "Exotic"},
+        }
+
+    def recipes(self, made: int, *ingredients: int, recipe_id: int = 8190801):
+        class Ingredient:
+            def __init__(self, item_id):
+                self.item_id = item_id
+
+        class Recipe:
+            id = recipe_id
+            random = False
+
+            def __init__(self):
+                self.ingredients = tuple(Ingredient(i) for i in ingredients)
+
+        return lambda item_id: (Recipe(),) if int(item_id) == made else ()
+
+    def found(self, item_id: int, recipes):      # type: ignore[no-untyped-def]
+        items = self.items()
+        return precursor_from_recipe(items[item_id], recipes, items)
+
+    def test_a_trinket_is_made_from_an_ascended_trinket(self) -> None:
+        got = self.found(81908, self.recipes(81908, 81729, 71820))
+        self.assertEqual((81729, "Spark of Sentience", "addon recipe 8190801"), got)
+
+    def test_a_back_item_from_an_ascended_back_item(self) -> None:
+        got = self.found(81462, self.recipes(81462, 81467, 71820, recipe_id=8146201))
+        self.assertEqual((81467, "Warcry", "addon recipe 8146201"), got)
+
+    def test_armour_from_the_same_slot_and_the_same_weight(self) -> None:
+        got = self.found(80384, self.recipes(80384, 80388, 80387, 78866, recipe_id=8038401))
+        self.assertEqual((80387, "Refined Envoy Helmet", "addon recipe 8038401"), got,
+                         "a heavy helmet is made from a heavy helmet, not a light one")
+
+    def test_a_gift_beside_it_is_not_a_precursor(self) -> None:
+        self.assertIsNone(self.found(80384, self.recipes(80384, 78866, recipe_id=8038401)))
+
+    def test_nor_is_anything_that_is_not_ascended(self) -> None:
+        items = self.items()
+        items[81729] = {**items[81729], "rarity": "Exotic"}
+        self.assertIsNone(precursor_from_recipe(items[81908], self.recipes(81908, 81729), items))
+
+    def test_with_no_recipe_at_all_there_is_no_precursor(self) -> None:
+        """Selachimorpha on his data: the addon carries no recipe for it."""
+        self.assertIsNone(self.found(81908, lambda item_id: ()))
+        self.assertIsNone(self.found(81908, None))
+
+    def test_a_random_recipe_is_never_read(self) -> None:
+        class Recipe:
+            id = 1
+            random = True
+            ingredients = ()
+
+        self.assertIsNone(self.found(81908, lambda item_id: (Recipe(),)))
+
+    def test_the_row_says_which_recipe_said_so(self) -> None:
+        items = self.items()
+        rows, _ = build_rows(armory=[{"id": 81462}], items=items, weapons={},
+                             lists={"back": [("Warbringer", "World vs World")]},
+                             by_name={"Warbringer": 81462},
+                             forge_recipes=self.recipes(81462, 81467, recipe_id=8146201))
+        row = rows[0]
+        self.assertEqual(81467, row["precursor_id"])
+        self.assertEqual("Warcry", row["precursor_name"])
+        self.assertEqual("addon recipe 8146201", row["from"]["precursor"])
+        self.assertIs(True, row["precursor_in_the_recipe"])
+
+    def test_and_says_so_when_there_is_none(self) -> None:
+        items = self.items()
+        rows, _ = build_rows(armory=[{"id": 81462}], items=items, weapons={},
+                             lists={"back": [("Warbringer", "World vs World")]},
+                             by_name={"Warbringer": 81462}, forge_recipes=lambda i: ())
+        self.assertIsNone(rows[0]["precursor_name"])
+        self.assertIn("no recipe on record", rows[0]["from"]["precursor"])
+
+    def test_a_weapons_wiki_precursor_still_wins(self) -> None:
+        """The wiki's table is the weapons' answer; the recipe cross-checks it."""
+        items = {30698: an_item(30698, "The Bifrost", "Weapon", 4683),
+                 29180: {"id": 29180, "name": "The Legend", "type": "Weapon",
+                         "rarity": "Exotic"},
+                 99999: {"id": 99999, "name": "Something Ascended", "type": "Weapon",
+                         "rarity": "Ascended"}}
+        rows, _ = build_rows(armory=[{"id": 30698}], items=items,
+                             weapons=read_weapon_table(WEAPONS), lists={},
+                             by_name={"The Legend": 29180},
+                             forge_recipes=self.recipes(30698, 29180, 99999))
+        self.assertEqual("The Legend", rows[0]["precursor_name"])
+        self.assertIn(WEAPON_TABLE, rows[0]["from"]["precursor"])
 
 
 class ThePrecursorCrossCheckTests(unittest.TestCase):
@@ -432,7 +613,7 @@ class WhatTheFileMustHoldTests(unittest.TestCase):
 
     def test_an_id_both_in_the_list_and_left_out_of_it_is_refused(self) -> None:
         rows = self.enough()
-        path = self.a_file(rows, header={"armory_ids_that_are_not_equipment": [{"id": rows[0]["id"]}]})
+        path = self.a_file(rows, header={"armory_ids_no_wiki_list_names": [{"id": rows[0]["id"]}]})
         problems = self.source.validate(path).problems
         self.assertTrue(any("both in the list and left out" in p for p in problems), problems)
 
