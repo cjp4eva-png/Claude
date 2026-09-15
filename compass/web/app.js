@@ -29,7 +29,7 @@ window.compassMarks = (function () {
 (function () {
   "use strict";
   var $ = function (id) { return document.getElementById(id); };
-  var state = { id: null, data: null, tab: "market", qty: null, historySpan: "30d", historyFrom: "", historyTo: "",
+  var state = { id: null, data: null, tab: "item-prices", qty: null, historySpan: "30d", historyFrom: "", historyTo: "",
                 tradesSpan: "all", tradesFrom: "", tradesTo: "", filter: "all", loadedAt: null, getQty: null };
 
   // ---------------------------------------------------------------- money --
@@ -842,7 +842,7 @@ window.compassMarks = (function () {
     $("tabbar").querySelectorAll("button").forEach(function (x) { x.classList.remove("on"); }); b.classList.add("on");
     state.tab = b.dataset.tab;
     document.querySelectorAll(".tab").forEach(function (s) { s.hidden = s.dataset.tab !== state.tab; });
-    if (state.tab === "market" && state.data) loadHistory();
+    if (state.tab === "item-prices" && state.data) loadHistory();
     if (state.tab === "getmore" && state.data) loadGetMore();
   });
 
