@@ -25,6 +25,17 @@
     return fetch(path, { method: "POST", headers: { "Content-Type": "application/json" },
                          body: JSON.stringify(body || {}) }).then(function (r) { return r.json(); });
   }
+  // Gold the way the game writes it, for Fast Farming's own figure on a spot.
+  // His page carries a loss on two rows, so a minus is spelled rather than lost.
+  function money(copper) {
+    if (copper === null || copper === undefined) return "";
+    var neg = copper < 0, n = Math.abs(copper);
+    var g = Math.floor(n / 10000), s = Math.floor((n % 10000) / 100), c = n % 100;
+    var out = g ? g.toLocaleString() + "g " + String(s).padStart(2, "0") + "s " + String(c).padStart(2, "0") + "c"
+      : s ? s + "s " + String(c).padStart(2, "0") + "c" : c + "c";
+    return (neg ? "-" : "") + out;
+  }
+
   function el(tag, cls, text) {
     var e = document.createElement(tag);
     if (cls) e.className = cls;
@@ -373,6 +384,10 @@
       if (row.also_called) gives.title = "Fast Farming calls it: " + row.also_called;
       r.appendChild(gives);
       r.appendChild(el("span", "s-often", row.often || ""));
+      // Fast Farming's own figure, with his name on the column heading.  Never
+      // a nought where he has no figure: that would be a claim he never made.
+      r.appendChild(el("span", "s-worth", row.worth === null || row.worth === undefined
+                       ? "not on his page" : money(row.worth)));
       r.appendChild(el("span", "s-feeds", row.feeds));
       var park = el("span", "s-park");
       if (row.action) {

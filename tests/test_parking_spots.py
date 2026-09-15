@@ -29,13 +29,13 @@ GOLD = re.compile(r"\d+\s*[gsc](?![a-z])")
 VEIN = wiki_spots.Spot(
     what="Rich Orichalcum Vein", page="Rich Orichalcum Vein", map_name="Crystal Oasis",
     area="Amnoon Southern Outskirts", waypoint_name="Amnoon Waypoint", waypoint="[&BLsKAAA=]",
-    also_called=["Orichalcum Ore"],
+    also_called=["Orichalcum Ore"], fast_profit=15758, fast_row=4,
     gives=[{"item": "Orichalcum Ore", "item_id": 19701, "how": "gathered"},
            {"item": "Sapphire Orb", "item_id": 24507, "how": "gathered"}])
 CHEST = wiki_spots.Spot(
     what="Large Chest of Vigilance", page="Large Chest of Vigilance", map_name="Bjora Marches",
     area="Shrine of the Vigilant Eagle", waypoint="[&BDkMAAA=]",
-    needs="Essence of Valor Tier 2", also_called=["Large Chest of Essence"],
+    needs="Essence of Valor Tier 2", also_called=["Large Chest of Essence"], fast_profit=16557, fast_row=3,
     how_often="Each chest can be opened once per day per account.",
     gives=[{"item": "Eternal Ice Shard", "item_id": 88045, "how": "contained"}])
 SPOTS = {VEIN.what: VEIN, CHEST.what: CHEST}
@@ -64,19 +64,13 @@ class TheSpotListTests(unittest.TestCase):
         self.assertEqual("feeds Coalescence: Sapphire Orb", rows[0]["feeds"])
         self.assertEqual("none of your projects", rows[1]["feeds"])
 
-    def test_with_nothing_fed_the_order_is_what_they_give(self) -> None:
+    def test_with_nothing_fed_the_order_is_fasts_own(self) -> None:
+        """His page's order, which needs nothing worked out to know."""
         store, plans = a_store_and_plans(needs="Something else")
-
-        class Prices:
-            class reference:
-                items = {}
-
-            def value(self, item, qty):        # noqa: D401 - a stand-in
-                raise AssertionError("not asked")
-
         rows = command.parking(self.mine, store, plans, SPOTS)["rows"]
-        self.assertEqual({"Large Chest of Vigilance", "Rich Orichalcum Vein"},
-                         {r["name"] for r in rows[:2]})
+        self.assertEqual(["Large Chest of Vigilance", "Rich Orichalcum Vein"],
+                         [r["name"] for r in rows[:2]],
+                         "his row 3 before his row 4")
         for row in rows[:2]:
             self.assertEqual("none of your projects", row["feeds"])
 
@@ -124,23 +118,34 @@ class TheSpotListTests(unittest.TestCase):
         self.assertEqual(["Elder Wood Log"], [u["what"] for u in unmapped])
         self.assertIn("no one node page", unmapped[0]["why"])
 
-    def test_the_gold_says_what_it_counts(self) -> None:
-        self.assertIn("one of each thing the spot gives", self.said()["subline"])
+    def test_the_gold_says_whose_it_is(self) -> None:
+        """Reversed by the owner on 2026-09-14: Compass does not price these.
+        The gold is Fast Farming's own figure, labelled as his."""
+        said = self.said()
+        self.assertIn("Fast Farming's own figure for that row of his page", said["subline"])
+        self.assertIn("Compass does not price these spots", said["subline"])
+        self.assertIn("Fast's profit", [c["label"] for c in said["columns"]])
 
-    def test_what_it_gives_leads_with_the_dearest_thing(self) -> None:
-        """The reason to stand at a Rich Orichalcum Vein is the orichalcum;
-        alphabetical order put Agate Orb in front of it."""
-        class Prices:
+    def test_every_row_carries_fasts_figure_for_its_own_row(self) -> None:
+        rows = {r["name"]: r for r in self.said()["rows"]}
+        self.assertEqual(15758, rows["Rich Orichalcum Vein"]["worth"], "his row 4")
+        self.assertEqual(16557, rows["Large Chest of Vigilance"]["worth"], "his row 3")
+
+    def test_nothing_on_this_screen_prices_a_spot(self) -> None:
+        """Decided by the owner on 2026-09-14, overriding prompt 7: fifty-three
+        spots was fifty-three value walks for a fold he opens now and then."""
+        class Explodes:
             class reference:
-                items = {19701: type("I", (), {"id": 19701, "name": "Orichalcum Ore"})(),
-                         24507: type("I", (), {"id": 24507, "name": "Sapphire Orb"})()}
+                items: dict = {}
 
             def value(self, item, qty):
-                worth = {19701: 2000, 24507: 30}.get(getattr(item, "id", 0), 0)
-                return type("V", (), {"total": worth})()
+                raise AssertionError("a spot was priced")
 
-        rows = command.parking(self.mine, self.store, self.plans, SPOTS, Prices())["rows"]
-        vein = next(r for r in rows if r["name"] == "Rich Orichalcum Vein")
+        said = command.parking(self.mine, self.store, self.plans, SPOTS, Explodes())
+        self.assertEqual(2, len(said["rows"]))
+
+    def test_the_gives_column_is_the_datasets_own_order(self) -> None:
+        vein = next(r for r in self.said()["rows"] if r["name"] == "Rich Orichalcum Vein")
         self.assertTrue(vein["gives"].startswith("Orichalcum Ore"), vein["gives"])
 
 
@@ -272,15 +277,31 @@ class TheSeedListTests(unittest.TestCase):
         self.assertEqual(57, len(names))
         self.assertEqual(57, len(set(names)), "no row is counted twice")
 
-    def test_no_spot_carries_fast_farmings_profit(self) -> None:
-        """His figures are his to read. Compass shows its own worth, out of its
-        own prices, and never repeats a number it did not work out."""
-        source = Path(wiki_spots.__file__).read_text(encoding="utf-8")
-        self.assertNotRegex(source, GOLD,
-                            "a figure off Fast Farming's page is in the file")
+    def test_every_row_of_his_page_has_its_figure(self) -> None:
+        """Reversed by the owner on 2026-09-14. Compass no longer prices these
+        spots, so his own figure is what the gold column shows - his number,
+        with his name on the heading, and nothing computed from it."""
+        self.assertEqual(57, len(wiki_spots.FAST_PROFIT), "one per row of his page")
         for seed in wiki_spots.SEEDS:
-            for said in (seed.note, seed.why_not):
-                self.assertNotRegex(said, GOLD, f"{seed.what}: {said}")
+            self.assertIsNotNone(wiki_spots.fast_profit_for(seed), seed.what)
+
+    def test_a_folded_spot_takes_the_row_its_name_came_from(self) -> None:
+        """Three of his rows are one spot, and two more are another. Adding two
+        of his figures together would be a number he never wrote."""
+        grand = next(s for s in wiki_spots.SEEDS if s.what == "Grand Chest")
+        self.assertEqual(2886, wiki_spots.fast_profit_for(grand),
+                         "his row named Grand Chest, not the End of Dragons one")
+        gauntlet = next(s for s in wiki_spots.SEEDS if s.what == "Gauntlet of the Khan-Ur")
+        self.assertEqual(1785, wiki_spots.fast_profit_for(gauntlet),
+                         "the run, not either way of buying the key")
+
+    def test_nothing_in_compass_prices_a_spot(self) -> None:
+        """The walk is gone: not in the screen, not behind it."""
+        root = Path(wiki_spots.__file__).parent.parent.parent
+        for name in ("compass/screens/command.py", "compass/server.py"):
+            said = (root / name).read_text(encoding="utf-8")
+            self.assertNotIn("worth_of_every_spot", said, name)
+            self.assertNotIn("_run_spot_pricing", said, name)
 
     def test_every_chat_code_on_the_list_is_a_real_one(self) -> None:
         """A chip that pastes a dead code into chat is worse than no chip."""

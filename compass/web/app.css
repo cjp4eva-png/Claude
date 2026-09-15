@@ -404,7 +404,8 @@ dialog .err{color:var(--down);font-size:12px}
 .srow.head .s-name,.srow.muted .s-name{font-weight:400}
 .srow .s-where{flex:1 1 220px;min-width:0;color:var(--muted)}
 .srow .s-gives{flex:1.4 1 240px;min-width:0;color:var(--muted)}
-.srow .s-often{flex:0 0 190px;min-width:0;color:var(--muted)}
+.srow .s-often{flex:0 0 170px;min-width:0;color:var(--muted)}
+.srow .s-worth{flex:0 0 110px;text-align:right;color:var(--muted);font-variant-numeric:tabular-nums}
 .srow .s-feeds{flex:0 0 200px;color:var(--muted)}
 .srow .s-park{flex:0 0 130px;text-align:right}
 

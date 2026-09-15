@@ -8,13 +8,17 @@ typed in below, because that page is bot-protected and reading it with a
 program is neither polite nor reliable.  Nothing here is scraped and nothing
 links to it as data.
 
-**Fast's names are not the wiki's, and Fast's numbers are not ours.**  Every
-name below is mapped to a wiki page that exists, or left off with the reason it
-could not be.  What the spot gives, how often it can be had, and where it is
-all come off that page and out of the wiki's own facts - never off Fast's page,
-which is a reference the owner reads himself and not a source Compass computes
-from.  Fast's profit figures are nowhere in this file and nowhere in the
-dataset: Compass shows its own worth, out of its own prices.
+**Fast's names are not the wiki's.**  Every name below is mapped to a wiki page
+that exists, or left off with the reason it could not be.  What the spot gives,
+how often it can be had, and where it is all come off that page and out of the
+wiki's own facts.
+
+**The gold beside a spot is Fast's own figure, and it is labelled as his.**  The
+owner decided on 2026-09-14 that Compass does not price these: it would be
+fifty-three value walks for a fold he opens now and then, and his own reference
+figure is the one he already trusts.  So the figure is copied out of his seed
+list, shown beside the spot with Fast's name on it, and nothing is computed from
+it and no conclusion drawn from it.
 
 **How often is the page's word or nobody's.**  Most of these pages simply do
 not say how often their spot comes back.  A spot whose page is silent reads
@@ -55,6 +59,163 @@ ONCE_A_DAY = "once a day per character"
 
 #: A spot whose page nobody has read yet.
 NOT_ON_RECORD = "not on record yet"
+
+
+#: Fast Farming's own profit figure for every row of his page, in copper,
+#: typed in by hand from the owner's seed list on 2026-09-14 - the same way
+#: the names were, and out of the same file.  Compass computes nothing from
+#: these and draws no conclusion from them: they are his own reference
+#: figure, shown beside the spot and labelled as his.
+FAST_PROFIT: dict[str, int] = {
+    'Magic Mirror': 18880,                                                      # row 1
+    'Verdant Brink - Wyvern Matriarch': 17088,                                  # row 2
+    'Large Chest of Essence': 16557,                                            # row 3
+    'Orichalcum Ore': 15758,                                                    # row 4
+    'Greater Arcane Chest': 14860,                                              # row 5
+    'New Kaineng City - Old Kaineng Vault': 12973,                              # row 6
+    'Mount Maelstrom - Hidden Garden': 10519,                                   # row 7
+    'Grand Chest (End of Dragons)': 9752,                                       # row 8
+    "Lowland Shore - Queen's Confidence JP": 9206,                              # row 9
+    'New Kaineng City - Wind through the Walls': 9170,                          # row 10
+    'Hero Point': 8007,                                                         # row 11
+    'Bava Nisos - Traversing the Titan JP': 6998,                               # row 12
+    'Medium Chest of Essence': 6638,                                            # row 13
+    'Small Chest of Essence': 5797,                                             # row 14
+    'Crystal Oasis - Sanctum of Nabkha': 5708,                                  # row 15
+    'Seitung Province - Seitung Harbor': 5642,                                  # row 16
+    'Pile of Flax Seeds': 5165,                                                 # row 17
+    'Varietal Cilantro Seed': 5165,                                             # row 18
+    'Artichoke': 5160,                                                          # row 19
+    'Handful of Red Lentils': 5160,                                             # row 20
+    'Head of Cabbage': 5160,                                                    # row 21
+    'Iron Ore': 4602,                                                           # row 22
+    'Carrot': 4556,                                                             # row 23
+    'Head of Lettuce': 4556,                                                    # row 24
+    'Potato': 4019,                                                             # row 25
+    'Varietal Peppercorn Seed': 4019,                                           # row 26
+    'Butternut Squash': 3985,                                                   # row 27
+    'Head of Cauliflower': 3985,                                                # row 28
+    'Desert Highlands - Tombs of the Primeval Kings': 3940,                     # row 29
+    'Clam': 2979,                                                               # row 30
+    'Seaweed': 2900,                                                            # row 31
+    'Grand Chest': 2886,                                                        # row 32
+    'Draconis Mons - Searing Ascent JP': 2851,                                  # row 33
+    'Platinum Ore': 2742,                                                       # row 34
+    'Strawberry': 2495,                                                         # row 35
+    'Sugar Pumpkin': 2495,                                                      # row 36
+    'Spinach Leaf': 2482,                                                       # row 37
+    'Splendid Chest': 2191,                                                     # row 38
+    'Grape': 2182,                                                              # row 39
+    "Siren's Landing - Abbadon's Ascent JP": 1907,                              # row 40
+    'Starlit Weald - Inquest Hologram JP': 1853,                                # row 41
+    'Shipwreck Strand - Orb Cavern JP': 1853,                                   # row 42
+    'Grothmar Valley - Gauntlet of the Khan-Ur - 5 Chests': 1785,               # row 43
+    'Blackberry': 1734,                                                         # row 44
+    'Quartz Crystal': 1599,                                                     # row 45
+    'Magnificent Chest': 1404,                                                  # row 46
+    'Elder Wood Log': 1298,                                                     # row 47
+    'Saffron Thread': 1225,                                                     # row 48
+    'Ancient Wood Log': 962,                                                    # row 49
+    'Snow Truffle': 962,                                                        # row 50
+    'Raspberry': 934,                                                           # row 51
+    "Jahai Bluffs - Displaced Vizier's Tower JP": 697,                          # row 52
+    'Mithril Ore': 534,                                                         # row 53
+    'Copper Ore': 458,                                                          # row 54
+    'Silver Ore': 304,                                                          # row 55
+    'Grothmar Valley - Gauntlet of the Khan-Ur (Key Instant Buy)': -6813,       # row 56
+    'Grothmar Valley - Gauntlet of the Khan-Ur (Key Listing)': -16821,          # row 57
+}
+
+
+#: Where each of his rows sits on his page, which is the order he reads them
+#: in.  Carried so the list can be shown in Fast's own order without doing
+#: any arithmetic on his gold at all.
+FAST_ROW: dict[str, int] = {
+    'Magic Mirror': 1,
+    'Verdant Brink - Wyvern Matriarch': 2,
+    'Large Chest of Essence': 3,
+    'Orichalcum Ore': 4,
+    'Greater Arcane Chest': 5,
+    'New Kaineng City - Old Kaineng Vault': 6,
+    'Mount Maelstrom - Hidden Garden': 7,
+    'Grand Chest (End of Dragons)': 8,
+    "Lowland Shore - Queen's Confidence JP": 9,
+    'New Kaineng City - Wind through the Walls': 10,
+    'Hero Point': 11,
+    'Bava Nisos - Traversing the Titan JP': 12,
+    'Medium Chest of Essence': 13,
+    'Small Chest of Essence': 14,
+    'Crystal Oasis - Sanctum of Nabkha': 15,
+    'Seitung Province - Seitung Harbor': 16,
+    'Pile of Flax Seeds': 17,
+    'Varietal Cilantro Seed': 18,
+    'Artichoke': 19,
+    'Handful of Red Lentils': 20,
+    'Head of Cabbage': 21,
+    'Iron Ore': 22,
+    'Carrot': 23,
+    'Head of Lettuce': 24,
+    'Potato': 25,
+    'Varietal Peppercorn Seed': 26,
+    'Butternut Squash': 27,
+    'Head of Cauliflower': 28,
+    'Desert Highlands - Tombs of the Primeval Kings': 29,
+    'Clam': 30,
+    'Seaweed': 31,
+    'Grand Chest': 32,
+    'Draconis Mons - Searing Ascent JP': 33,
+    'Platinum Ore': 34,
+    'Strawberry': 35,
+    'Sugar Pumpkin': 36,
+    'Spinach Leaf': 37,
+    'Splendid Chest': 38,
+    'Grape': 39,
+    "Siren's Landing - Abbadon's Ascent JP": 40,
+    'Starlit Weald - Inquest Hologram JP': 41,
+    'Shipwreck Strand - Orb Cavern JP': 42,
+    'Grothmar Valley - Gauntlet of the Khan-Ur - 5 Chests': 43,
+    'Blackberry': 44,
+    'Quartz Crystal': 45,
+    'Magnificent Chest': 46,
+    'Elder Wood Log': 47,
+    'Saffron Thread': 48,
+    'Ancient Wood Log': 49,
+    'Snow Truffle': 50,
+    'Raspberry': 51,
+    "Jahai Bluffs - Displaced Vizier's Tower JP": 52,
+    'Mithril Ore': 53,
+    'Copper Ore': 54,
+    'Silver Ore': 55,
+    'Grothmar Valley - Gauntlet of the Khan-Ur (Key Instant Buy)': 56,
+    'Grothmar Valley - Gauntlet of the Khan-Ur (Key Listing)': 57,
+}
+
+
+def fast_profit_for(seed: "Seed") -> int | None:
+    """Fast's figure for the row this spot's name came from.
+
+    Three of his rows fold into one spot and two more into another, so one spot
+    can stand for several of his.  The row whose name is the spot's own is the
+    one taken where there is one - the wiki's "Grand Chest" is his row of that
+    name - and otherwise the first row the spot was mapped from, which is the
+    one it is really about.  Nothing is added up: two of his rows added together
+    would be a figure he never wrote.
+    """
+    return _his_row(seed, FAST_PROFIT)
+
+
+def fast_row_for(seed: "Seed") -> int | None:
+    """Which row of his page this spot's name came from."""
+    return _his_row(seed, FAST_ROW)
+
+
+def _his_row(seed: "Seed", table: dict) -> int | None:
+    if seed.what in table:
+        return table[seed.what]
+    for name in seed.also_called:
+        if name in table:
+            return table[name]
+    return None
 
 
 @dataclass(frozen=True)
@@ -223,6 +384,11 @@ class Spot:
     note: str = ""
     #: What Fast Farming calls it, so his own list and this one read together.
     also_called: list[str] = field(default_factory=list)
+    #: Fast's own profit figure for this row, in copper.  His, not ours: shown
+    #: beside the spot with his name on it, never computed from.
+    fast_profit: int | None = None
+    #: Where that row sits on his page, so the list can be shown in his order.
+    fast_row: int | None = None
     #: What the wiki says it gives, by item name, with the id where the item
     #: data knows one.
     gives: list[dict[str, Any]] = field(default_factory=list)
@@ -237,7 +403,8 @@ class Spot:
         return {"what": self.what, "page": self.page, "map": self.map_name, "area": self.area,
                 "waypoint_name": self.waypoint_name, "waypoint": self.waypoint,
                 "how_often": self.how_often, "needs": self.needs, "note": self.note,
-                "also_called": list(self.also_called), "gives": list(self.gives)}
+                "also_called": list(self.also_called), "fast_profit": self.fast_profit,
+                "fast_row": self.fast_row, "gives": list(self.gives)}
 
 
 # -- reading a wiki page ------------------------------------------------------
@@ -389,6 +556,10 @@ def load(reference_dir: str | Path) -> dict[str, Spot]:
                                how_often=str(row.get("how_often") or NOT_ON_THE_PAGE),
                                needs=str(row.get("needs") or ""), note=str(row.get("note") or ""),
                                also_called=list(row.get("also_called") or ()),
+                               fast_profit=(int(row["fast_profit"])
+                                            if row.get("fast_profit") is not None else None),
+                               fast_row=(int(row["fast_row"])
+                                         if row.get("fast_row") is not None else None),
                                gives=list(row.get("gives") or ()))
     except (OSError, ValueError):
         return {}
@@ -577,6 +748,9 @@ class WikiSpotsSource(ReferenceSource):
             "waypoint": found.chat_link if found is not None else "",
             "how_often": how_often_of(text), "needs": plain(box.get("req")), "note": seed.note,
             "also_called": list(seed.also_called),
+            # Fast's own figure for the row this spot's name came from, copied
+            # across rather than worked out.  His number, labelled as his.
+            "fast_profit": fast_profit_for(seed), "fast_row": fast_row_for(seed),
             "gives": gives_of(seed.page, requirements, items) or from_the_infobox(box, items),
             "lead": flatten(text)[:MAX_LEAD],
         }
@@ -592,6 +766,7 @@ class WikiSpotsSource(ReferenceSource):
         with_a_waypoint = 0
         gives = 0
         how_often = 0
+        fasts = 0
         for row in read_rows(path):
             if not row.get("what"):
                 continue
@@ -600,13 +775,18 @@ class WikiSpotsSource(ReferenceSource):
                 with_a_waypoint += 1
             if row.get("how_often") and row["how_often"] != NOT_ON_THE_PAGE:
                 how_often += 1
+            if row.get("fast_profit") is not None:
+                fasts += 1
             gives += len(row.get("gives") or ())
         result.counts = {"spots": spots, "with_a_waypoint": with_a_waypoint, "gives": gives,
-                         "how_often_on_the_page": how_often}
+                         "how_often_on_the_page": how_often,
+                         "with_fasts_profit": fasts}
         return result
 
 
-__all__ = ["WikiSpotsSource", "Spot", "Seed", "SEEDS", "load", "gives_of", "from_the_infobox",
+__all__ = ["WikiSpotsSource", "Spot", "Seed", "SEEDS", "FAST_PROFIT", "FAST_ROW",
+           "fast_profit_for", "fast_row_for",
+           "load", "gives_of", "from_the_infobox",
            "unmapped", "infobox", "plain", "coordinates", "prose", "how_often_of", "where_of",
            "find_code", "FILENAME", "ONCE_A_DAY", "NOT_ON_RECORD", "NOT_ON_THE_PAGE",
            "NO_ONE_PLACE"]

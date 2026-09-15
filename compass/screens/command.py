@@ -670,14 +670,16 @@ PARKING_SUB = ("spots that feed a project first, then the rest by what they give
                "list, daily, ticked when the loot lands in your bags · the names come from Fast "
                "Farming's parking page, read by hand and never scraped; everything beside them "
                "is off the spot's own wiki page")
-#: What the gold beside a spot actually counts.  How many of each thing a spot
-#: drops is on nobody's page, so the only honest figure is one of each at
-#: today's prices - said here rather than left to look like a measurement.
-WORTH_MEANS = ("the gold is one of each thing the spot gives, at today's prices: how many of "
-               "each actually drop is not on the wiki")
+#: Whose gold it is.  Fast Farming's own figure, copied out of the owner's seed
+#: list and shown with Fast's name on it: Compass does not price these spots and
+#: works nothing out from his number.  Said on the list rather than left to look
+#: like a figure of ours.
+WORTH_MEANS = ("the gold is Fast Farming's own figure for that row of his page, copied across "
+               "for your reference: Compass does not price these spots and works nothing out "
+               "from it")
 PARKING_COLUMNS: tuple[tuple[str, str], ...] = (
     ("name", "spot"), ("where", "where"), ("gives", "gives"), ("often", "how often"),
-    ("feeds", "feeds"), ("park", ""))
+    ("worth", "Fast's profit"), ("feeds", "feeds"), ("park", ""))
 SHOW_THE_LIST = "show the list"
 HIDE_THE_LIST = "hide the list"
 PARK_HERE = "park here"
@@ -839,67 +841,11 @@ def api_progress(account: Any, activity: Any, lists: Any = None) -> tuple[str, b
     return NOT_READ, False
 
 
-#: What the worth column says while the spots are being priced.  Fifty-three
-#: spots and three hundred and sixty things between them: the walk takes half a
-#: minute, so it runs behind the screen and the rows appear without it.
-WORTH_BEING_WORKED_OUT = "worth of each visit being worked out"
-
-
-def worth_of_every_spot(spots: Mapping[str, Any], graph: Any) -> dict[str, Any]:
-    """Every spot priced once: what a visit is worth, and what it gives dearest first.
-
-    One walk for the lot, so the screen can be handed the answer rather than
-    working it out while he waits.  Kept by whoever asked for it, for as long as
-    the prices behind it stand.
-    """
-    return {name: {"worth": _worth(spot, graph), "dearest": _by_worth(spot, graph)}
-            for name, spot in (spots or {}).items()}
-
-
-def _worth(spot: Any, graph: Any) -> int | None:
-    """What one visit gives, at today's prices, or None when nothing can be priced.
-
-    Worked out when the screen asks rather than stored: prices move, and a
-    number written down last week is a number that is wrong today.
-    """
-    if graph is None:
-        return None
-    total = 0
-    priced = 0
-    for gives in spot.gives:
-        item_id = gives.get("item_id")
-        if item_id is None:
-            continue
-        try:
-            found = graph.reference.items.get(int(item_id))
-            if found is None:
-                continue
-            value = graph.value(found, 1)
-        except Exception:                            # noqa: BLE001 - an unpriceable thing is not a fault
-            continue
-        if value.total:
-            total += int(value.total)
-            priced += 1
-    return total if priced else None
-
-
-def _by_worth(spot: Any, graph: Any) -> list[dict[str, Any]]:
-    """What the spot gives, dearest first.
-
-    Alphabetical put Agate Orb at the front of a Rich Orichalcum Vein and the
-    orichalcum itself behind a fold, which is the wrong way round: the reason to
-    stand there is the thing that is worth the most.
-    """
-    def worth(gives: Mapping[str, Any]) -> int:
-        item_id = gives.get("item_id")
-        if graph is None or item_id is None:
-            return 0
-        try:
-            found = graph.reference.items.get(int(item_id))
-            return int(graph.value(found, 1).total or 0) if found is not None else 0
-        except Exception:                            # noqa: BLE001 - unpriceable sorts last
-            return 0
-    return sorted(spot.gives, key=lambda g: (-worth(g), str(g.get("item") or "")))
+#: Compass does not price a parking spot.  The owner decided on 2026-09-14
+#: that the gold beside one is Fast Farming's own figure, copied out of his
+#: seed list and labelled as his: pricing fifty-three spots was fifty-three
+#: value walks, half a minute of them, for a fold he opens now and then.
+#: The figure rides on the spot itself, from compass.sources.wiki_spots.
 
 
 def _feeds(spot: Any, plans: Mapping[str, Plan], store: ProjectStore) -> str:
@@ -931,9 +877,7 @@ def _landed(spot: Any, archive: Any, now: _dt.datetime | None = None) -> bool | 
 
 
 def parking(mine: Any, store: ProjectStore, plans: Mapping[str, Plan],
-            spots: Mapping[str, Any] | None = None, graph: Any = None,
-            priced: Mapping[str, Any] | None = None,
-            pricing: bool = False) -> dict[str, Any]:
+            spots: Mapping[str, Any] | None = None, graph: Any = None) -> dict[str, Any]:
     """The spot list, folded under Your list.
 
     Spots that feed a project come first, because that is why he would park at
@@ -947,20 +891,12 @@ def parking(mine: Any, store: ProjectStore, plans: Mapping[str, Plan],
     rows: list[dict[str, Any]] = []
     for spot in (spots or {}).values():
         feeds = _feeds(spot, plans, store)
-        # Priced once for the lot where somebody has already done it.  While
-        # that walk is still running this loop does not do it again: fifty-three
-        # spots is half a minute, and he would be waiting on a fold he has not
-        # opened.  The worth column says so meanwhile.
-        already = (priced or {}).get(spot.what)
-        if already is not None:
-            worth, dearest = already["worth"], already["dearest"]
-        elif pricing:
-            worth, dearest = None, list(spot.gives)
-        else:
-            worth, dearest = _worth(spot, graph), _by_worth(spot, graph)
-        gives = ", ".join(g["item"] for g in dearest[:4])
-        if len(dearest) > 4:
-            gives += f", and {len(dearest) - 4:,} more"
+        # Fast's own figure, carried on the spot.  Nothing here prices anything:
+        # fifty-three spots was fifty-three value walks, half a minute of them,
+        # for a fold he opens now and then.
+        gives = ", ".join(g["item"] for g in spot.gives[:4])
+        if len(spot.gives) > 4:
+            gives += f", and {len(spot.gives) - 4:,} more"
         if not gives:
             gives = GIVES_NOT_ON_THE_PAGE
         if spot.needs:
@@ -968,15 +904,17 @@ def parking(mine: Any, store: ProjectStore, plans: Mapping[str, Plan],
         rows.append({"name": spot.what, "where": spot.where, "waypoint": spot.waypoint,
                      "gives": gives, "often": spot.how_often,
                      "feeds": feeds or FEEDS_NOTHING,
-                     "worth": worth, "parked": spot.what.lower() in parked,
+                     "worth": spot.fast_profit, "parked": spot.what.lower() in parked,
                      "action": PARKED if spot.what.lower() in parked else PARK_HERE,
-                     "also_called": ", ".join(spot.also_called), "note": spot.note})
-    rows.sort(key=lambda r: (0 if r["feeds"] != FEEDS_NOTHING else 1,
-                             -(r["worth"] or 0), r["name"]))
-    said = f"{PARKING_SUB} · {WORTH_MEANS}"
-    if pricing:
-        said = f"{said} · {WORTH_BEING_WORKED_OUT}"
-    return {"title": PARKING_TITLE, "subline": said,
+                     "also_called": ", ".join(spot.also_called), "note": spot.note,
+                     "order": spot.fast_row if spot.fast_row is not None else 999})
+    # What feeds a project first, because that is why he would park at one today;
+    # then Fast's own order, which is the order of the rows on his page.  His
+    # row number, not his gold: nothing here does arithmetic on his figure.
+    rows.sort(key=lambda r: (0 if r["feeds"] != FEEDS_NOTHING else 1, r["order"], r["name"]))
+    for row in rows:
+        row.pop("order", None)
+    return {"title": PARKING_TITLE, "subline": f"{PARKING_SUB} · {WORTH_MEANS}",
             "columns": [{"key": k, "label": l} for k, l in PARKING_COLUMNS],
             "rows": rows, "show": SHOW_THE_LIST, "hide": HIDE_THE_LIST,
             "unmapped": [{"what": u.what, "why": u.why_not} for u in unmapped()]}
@@ -1016,7 +954,7 @@ def loot_your_spots(mine: Any, spots: Mapping[str, Any] | None = None, graph: An
         landed = _landed(spot, archive, now) if spot is not None else None
         if activity.ticked(now) or landed:
             done += 1
-        worth = _worth(spot, graph) if spot is not None else None
+        worth = spot.fast_profit if spot is not None else None
         if worth is not None:
             total += worth
             priced += 1
@@ -1029,7 +967,7 @@ def loot_your_spots(mine: Any, spots: Mapping[str, Any] | None = None, graph: An
                        "time": "a click", "item_id": None,
                        "how": " · ".join(p for p in (
                            spot.where if spot is not None else "",
-                           ", ".join(g["item"] for g in _by_worth(spot, graph)[:3])
+                           ", ".join(g["item"] for g in spot.gives[:3])
                            if spot is not None else "")
                            if p),
                        "waypoints": [code] if code else []})
@@ -1049,8 +987,7 @@ def checklist(account: Any, mine: Any, store: ProjectStore, plans: Mapping[str, 
               names: Mapping[int, Any] | None = None, now: _dt.datetime | None = None,
               lists: Mapping[str, Any] | None = None,
               spots: Mapping[str, Any] | None = None, graph: Any = None,
-              archive: Any = None, priced: Mapping[str, Any] | None = None,
-              pricing: bool = False) -> dict[str, Any]:
+              archive: Any = None) -> dict[str, Any]:
     """Today, in two halves: what the game keeps a list of, and what he does."""
     now = now or _dt.datetime.now(tz=_dt.timezone.utc)
     # "Saturday 13 September": the day without a leading zero, which Windows
@@ -1083,7 +1020,7 @@ def checklist(account: Any, mine: Any, store: ProjectStore, plans: Mapping[str, 
             row["where"] = spot.where if spot is not None else ""
             row["detail"] = " · ".join(
                 [p for p in (spot.where if spot is not None else "",
-                             ", ".join(g["item"] for g in _by_worth(spot, graph)[:3])
+                             ", ".join(g["item"] for g in spot.gives[:3])
                              if spot is not None else "",
                              "parked by you") if p])
             # The bags answer for him when they can: more of what the spot gives
@@ -1104,7 +1041,7 @@ def checklist(account: Any, mine: Any, store: ProjectStore, plans: Mapping[str, 
             "subline": f"{CHECKLIST_SUBLINE.format(day=day)} · {read}",
             "game_lists": GAME_LISTS, "your_list": YOUR_LIST, "rows": rows, "yours": yours,
             "note": OWN_WORDS_NOTE, "add_box": ADD_BOX,
-            "parking": parking(mine, store, plans, spots, graph, priced, pricing)}
+            "parking": parking(mine, store, plans, spots, graph)}
 
 
 # ---------------------------------------------------------- the screen ----
@@ -1145,7 +1082,6 @@ def build(store: ProjectStore, plans: Mapping[str, Plan], *, account: Any = None
           graph: Any = None, archive: Any = None, prices_from: str = "",
           pricing: bool = False, reading: bool = False, reading_seconds: float | None = None,
           reading_project: str = "", reading_done: int = 0,
-          spot_worths: Mapping[str, Any] | None = None, pricing_spots: bool = False,
           now: _dt.datetime | None = None) -> dict[str, Any]:
     """Everything the screen shows, in the order it shows it.
 
@@ -1186,7 +1122,7 @@ def build(store: ProjectStore, plans: Mapping[str, Plan], *, account: Any = None
                    "bars": [g.to_dict() for g in gauges_for(store, plans, actions)]},
         "appointments": appointments(store, plans, mine, events, now),
         "checklist": checklist(account, mine, store, plans, names, now, lists, spots, graph,
-                               archive, spot_worths, pricing_spots),
+                               archive),
     }
 
 
@@ -1223,6 +1159,5 @@ __all__ = ["Action", "actions_for", "print_do_next", "the_rest", "why_now", "sho
            "YOUR_TICKED", "OWN_WORDS_NOTE", "ADD_BOX", "NOT_READ", "VAULT_NOT_READ",
            "VAULT_META", "VAULT_META_DONE", "FORGE_WHERE", "MISTLOCK_PASSKEYS",
            "api_progress", "RIFT_UNSTARTED", "reading_words", "reading_which",
-           "worth_of_every_spot", "WORTH_BEING_WORKED_OUT",
            "STILL_READING", "STILL_READING_SECONDS", "STILL_READING_UNMEASURED",
            "READING_PLAN", "READING_PLANS", "WAITING_FOR_PLANS"]

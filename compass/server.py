@@ -970,46 +970,10 @@ class AppState:
         """His pins and his list.  Read fresh: it is small, and only he writes it."""
         return Mine.load(self.settings.storage.state_directory)
 
-    def spot_worths(self) -> tuple[dict[str, Any] | None, bool]:
-        """What each parking spot's visit is worth, and whether it is being worked out.
-
-        Fifty-three spots between them give three hundred and sixty things, and
-        pricing the lot is half a minute of value walks.  So it is done once per
-        prices snapshot, behind the screen, and the list is drawn without it
-        meanwhile - with its worth column saying so rather than showing nought.
-        """
-        graph, _ = self.snapshot()
-        mark = graph.market.prices_at or ""
-        with self.lock:
-            found, at = getattr(self, "_spot_worths", (None, None))
-            busy = bool(getattr(self, "_pricing_spots", False))
-            if found is not None and at == mark:
-                return found, False
-            if busy:
-                return found, True
-            self._pricing_spots = True
-        threading.Thread(target=self._run_spot_pricing, args=(graph, mark),
-                         name="compass-spot-worth", daemon=True).start()
-        return found, True
-
-    def _run_spot_pricing(self, graph: Graph, mark: str) -> None:
-        started = time.monotonic()
-        try:
-            # One cost walk at a time, like every other walk.  The cost model
-            # holds one SQLite connection, and two threads inside it at once
-            # raise "bad parameter or other API misuse" - which is what stopped
-            # a background plan build on this machine while these were priced.
-            with self._engine_lock:
-                worked = command_screen.worth_of_every_spot(self.spots(), graph)
-            with self.lock:
-                self._spot_worths = (worked, mark)
-            self.log.info("parking spots priced spots=%d seconds=%.1f",
-                          len(worked), time.monotonic() - started)
-        except Exception as exc:                     # noqa: BLE001 - a worth is never a failure
-            self.log.warning("the parking spots could not be priced: %s", exc)
-        finally:
-            with self.lock:
-                self._pricing_spots = False
+    #: Nothing prices a parking spot any more.  The owner decided on
+    #: 2026-09-14 that the gold beside one is Fast Farming's own figure,
+    #: which rides on the spot itself - so there is no walk to run behind
+    #: the screen and no engine lock taken on the spots' behalf.
 
     def command_center(self) -> dict[str, Any]:
         """The whole screen, from the plans the Projects screen shows and the
@@ -1028,7 +992,6 @@ class AppState:
             store = self.project_store()
             built = {"plans": {}, "reservations": None, "overlaps": [], "store": store}
         _, on_project = self.building_plans()
-        worths, still_pricing = self.spot_worths()
         reference = Path(self.settings.reference.directory)
         return command_screen.build(built["store"], built["plans"], account=graph.account,
                                     mine=self.mine(), names=graph.reference.items,
@@ -1038,7 +1001,6 @@ class AppState:
                                     pricing=self.pricing_now(),
                                     reading=reading, reading_seconds=self.plan_seconds(),
                                     reading_project=on_project,
-                                    spot_worths=worths, pricing_spots=still_pricing,
                                     lists={"wings": gamelists.wings(reference),
                                            "dungeons": gamelists.dungeons(reference),
                                            "rifts": gamelists.rifts(reference)})

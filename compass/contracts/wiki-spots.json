@@ -1,6 +1,6 @@
 {
   "dataset": "wiki-spots",
-  "what": "Parking spots: where a character stands so that tomorrow it can loot. Which spots exist is typed in by hand from Fast Farming's alt parking page, which is bot-protected and never read by a program; what each one gives comes from the wiki's own gathered-and-contained facts, where it is resolves to a chat code against api-continents, and how often comes off the spot's own page or is said to be missing. Without it the Command Center's spot list is a list of names with nothing behind them.",
+  "what": "Parking spots: where a character stands so that tomorrow it can loot. Which spots exist is typed in by hand from Fast Farming's alt parking page, which is bot-protected and never read by a program; what each one gives comes from the wiki's own gathered-and-contained facts, where it is resolves to a chat code against api-continents, and how often comes off the spot's own page or is said to be missing. The gold beside a spot is Fast Farming's own figure for that row of his page, copied out of the owner's seed list: Compass does not price these spots and works nothing out from his number. Without it the Command Center's spot list is a list of names with nothing behind them.",
   "unit": "spot",
   "measured_at": "2026-09-14",
   "requires": [
@@ -23,6 +23,11 @@
       "name": "how_often_on_the_page",
       "minimum": 1,
       "note": "6 of 53 on 2026-09-14 - Greater Arcane Chest, Hero challenge, Inquest Hologram, Quartz Crystal Formation, Varietal Cilantro and Varietal Peppercorn. The other 47 read \"how often: not on the page\", which is the truth about those pages and not a fault. The floor is one because that sentence is found by reading prose off the page: if the reading broke, every spot would go silent at once and nothing else would notice."
+    },
+    {
+      "name": "with_fasts_profit",
+      "minimum": 45,
+      "note": "53 of 53 on 2026-09-14. Every spot carries Fast Farming's own figure for the row its name came from, typed in by hand from the owner's seed list on the day the names were. It is his number and nothing is computed from it, but a spot that quietly lost it would show a blank where his reference figure belongs, and the floor is what would notice."
     }
   ]
 }
