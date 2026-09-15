@@ -198,6 +198,12 @@ window.compassMarks = (function () {
   // --------------------------------------------------------------- open --
   function open(id, push) {
     results.hidden = true; searchBox.value = "";
+    // On the Market screen a pick is a watch, not a visit: that screen's own
+    // board calls the search box its second door onto the watch list, and it is
+    // the only way on for an item he does not hold.  Everywhere else a pick
+    // opens the item.
+    if (window.compassMarket && window.compassMarket.wantsSearch
+        && window.compassMarket.wantsSearch(id)) return;
     onlyTheItemScreen();
     state.id = id; state.qty = null; state.getQty = null;
     working("Working out the routes. This walks every way the game offers, so it can take a few seconds.");
@@ -531,6 +537,25 @@ window.compassMarks = (function () {
       .then(function (r) { return r.json(); })
       .then(function (j) { if (j.error) { $("record-err").textContent = j.error; return; } dialog.close(); loadItem(); });
   });
+
+  // The first door onto the watch list: beside the price tiles, where he is
+  // already looking at what the thing is worth.  The form opens in place under
+  // the tiles, pre-filled with the depth condition for what he holds.
+  var watchButton = $("watch-this");
+  if (watchButton) {
+    watchButton.addEventListener("click", function () {
+      if (!state.data || !window.compassMarket) return;
+      var host = $("watch-form");
+      if (!host) return;
+      host.hidden = false;
+      host.innerHTML = "";
+      watchButton.disabled = true;
+      window.compassMarket.openFormForItem(state.data, host, function () {
+        watchButton.disabled = false;
+        host.hidden = true;
+      });
+    });
+  }
 
   // The Item tab in the app bar: the search, and whatever item is open.
   $("nav-item").addEventListener("click", function () {

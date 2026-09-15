@@ -167,6 +167,9 @@ class MarketRecorder:
         self.cycles = 0
         self._tradable: tuple[list[int], float] | None = None
         self._holdings_ids: set[int] = set(self.schedule.get("_holdings", {}).get("ids", []))
+        #: The rows of the last sweep for the items he is watching, kept as they
+        #: went past so his conditions can be decided without re-reading a file.
+        self._watched_rows: dict[str, dict[int, dict[str, Any]]] = {}
         self._holdings_reason: str | None = None
         self._holdings_checked = False
 
@@ -183,9 +186,24 @@ class MarketRecorder:
         return ids
 
     def watch_ids(self) -> list[int]:
-        """Manual watchlist plus current holdings, restricted to tradable items."""
+        """Manual watchlist, current holdings and everything he is watching for.
+
+        A watch condition about depth is a question about the order book, and
+        the order book is only read for the fast lane: an item he asked to be
+        told about joins it for as long as he is asking.
+        """
         tradable = set(self.tradable_ids())
-        return sorted((self.watchlist.ids() | self._holdings_ids) & tradable)
+        return sorted((self.watchlist.ids() | self._holdings_ids | self.condition_ids())
+                      & tradable)
+
+    def condition_ids(self) -> set[int]:
+        """The items on his Market watch list.  Read, never written."""
+        from .conditions import WatchList
+
+        try:
+            return WatchList(self.settings.storage.state_directory).ids()
+        except Exception:                # noqa: BLE001 - his list is never a reason to stop
+            return set()
 
     def holdings_available(self) -> tuple[bool, str | None]:
         """Whether holdings can be read with this key, checked once against /v2/tokeninfo."""
@@ -291,6 +309,8 @@ class MarketRecorder:
             if job.name == "prices" and run.ok:
                 self._fold_series(run)
                 self._record_exchange(run)
+            if job.name in ("prices", "listings-watch") and run.ok:
+                self._check_his_conditions(job.name)
         finished = self.clock.now()
         run.finished_at = finished.isoformat()
         run.overran = run.seconds > job.interval_seconds
@@ -484,6 +504,72 @@ class MarketRecorder:
                                                  seconds=round(run.seconds, 1)))
         return run
 
+    def _check_his_conditions(self, job_name: str) -> None:
+        """His watch list, against the read that has just landed.
+
+        Nothing sounds and nothing pops up.  A condition that has just come true
+        is written to the alert log with the numbers that decided it, so the
+        Command Center's one quiet line can count it; a condition that was
+        already true is not news again five minutes later.
+
+        His own file is read and never written: the note of what was true last
+        time lives beside it, in a file this program owns.
+        """
+        from .conditions import (DEPTH, OVER_COST, Seen, WatchList, book_read, decide,
+                                 price_read)
+
+        try:
+            watches = WatchList(self.settings.storage.state_directory).watches
+        except Exception as exc:                 # noqa: BLE001 - never stops a sweep
+            self.log.warning("could not read the watch list: %s", exc)
+            return
+        if not watches:
+            return
+        prices = self._watched_rows.get("prices") or {}
+        books = self._watched_rows.get("listings-watch") or {}
+        met: dict[str, bool] = {}
+        numbers: dict[str, Any] = {}
+        for watch in watches:
+            price_row = prices.get(int(watch.item_id))
+            book_row = books.get(int(watch.item_id))
+            if watch.kind == DEPTH and book_row is None:
+                continue                          # no new book: nothing has changed for it
+            if watch.kind != DEPTH and price_row is None:
+                continue
+            if watch.kind == OVER_COST:
+                continue                          # what he paid is the Item screen's question
+            decision = decide(watch,
+                              price=price_read(price_row) if price_row else None,
+                              book=book_read(book_row) if book_row else None)
+            met[watch.id] = bool(decision.met)
+            numbers[watch.id] = (watch, decision)
+        if not met:
+            return
+        try:
+            seen = Seen(self.settings.storage.state_directory)
+            flipped = seen.flips(met, keep=[w.id for w in watches])
+        except Exception as exc:                 # noqa: BLE001
+            self.log.warning("could not write down what the conditions did: %s", exc)
+            return
+        if not flipped:
+            return
+        from .alerts import write_watch_met
+
+        rows = []
+        for key in flipped:
+            watch, decision = numbers[key]
+            rows.append({"watch_id": watch.id, "item_id": watch.item_id, "name": watch.name,
+                         "condition": watch.words(), "decided_by": decision.decides,
+                         "read_at": decision.read_at, "from": job_name})
+        try:
+            write_watch_met(self.settings.storage.state_directory, rows)
+        except OSError as exc:
+            self.log.warning("could not write down a watch condition: %s", exc)
+            return
+        for row in rows:
+            self.log.info("watch met %s", fields(item=row["name"], condition=row["condition"],
+                                                 decided=row["decided_by"]))
+
     def _fold_series(self, prices_run: JobRun) -> None:
         """Fold every prices snapshot not yet in the per-item series (normally just the one
         that finished).  A failure is logged and never fails the prices job."""
@@ -557,6 +643,9 @@ class MarketRecorder:
         chunks = list(chunked(ids, size))
         print_id = fingerprint(ids, size)
 
+        watched = self.condition_ids() if job.name in ("prices", "listings-watch") else set()
+        if watched:
+            self._watched_rows[job.name] = {}
         state = self.progress.load(job.name)
         part = Path(state.output_file) if state and state.output_file else None
         resumed = bool(state and not state.complete and state.fingerprint == print_id
@@ -594,6 +683,10 @@ class MarketRecorder:
                     row = dict(record.payload)
                     row["observed_at"] = record.provenance.observed_at.isoformat()
                     rows.append(row)
+                    # Kept as it goes past, so his conditions can be decided
+                    # against this read without re-opening a 28,000-row file.
+                    if watched and int(row.get("id") or 0) in watched:
+                        self._watched_rows.setdefault(job.name, {})[int(row["id"])] = row
                 writer.write_rows(rows)
                 missing.extend(result.missing_ids)
                 state.completed_chunks.append(index)

@@ -287,6 +287,32 @@ def _kwargs(self: Fired) -> dict[str, Any]:
 Fired.to_dict_kwargs = _kwargs        # type: ignore[attr-defined]
 
 
+#: What a row of the log is about.  Every row written before 2026-09-15 is a
+#: drop, and rows with no kind at all are read as drops for that reason.
+KIND_DROP = "drop"
+#: ...and a watch condition on the Market screen coming true.  The same file
+#: because it is the same question - "what happened while I was not looking" -
+#: and the Command Center's quiet line counts both out of it.
+KIND_WATCH = "watch"
+
+
+def write_watch_met(state_dir: str | Path, rows: Sequence[Mapping[str, Any]]) -> Path:
+    """Append a watch condition coming true, with the numbers that decided it.
+
+    Nothing sounds and nothing pops up.  This is written down so the Command
+    Center's one quiet line can say "since you last looked, 2 watch conditions
+    met", and for no other reason.
+    """
+    path = Alerts.log_file(state_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    when = _dt.datetime.now(tz=_dt.timezone.utc).isoformat()
+    with path.open("a", encoding="utf-8") as out:
+        for row in rows:
+            out.write(json.dumps({"kind": KIND_WATCH, "at": when, **dict(row),
+                                  "written_at": when}) + chr(10))
+    return path
+
+
 def write_log(state_dir: str | Path, fired: Sequence[Fired]) -> Path:
     """Append every evaluation, the silent ones included.
 
@@ -302,8 +328,15 @@ def write_log(state_dir: str | Path, fired: Sequence[Fired]) -> Path:
     return path
 
 
-def read_log(state_dir: str | Path, *, limit: int = 200) -> list[dict[str, Any]]:
-    """The last evaluations, newest first."""
+def read_log(state_dir: str | Path, *, limit: int = 200,
+             kind: str = KIND_DROP, since: str = "") -> list[dict[str, Any]]:
+    """The last evaluations of one kind, newest first.
+
+    ``kind`` because two different things are written down here now, and the
+    screen that shows what the drop alerts did must not find a watch condition
+    among them.  A row with no kind is a drop: every row written before
+    2026-09-15 is one.
+    """
     path = Alerts.log_file(state_dir)
     if not path.is_file():
         return []
@@ -312,17 +345,23 @@ def read_log(state_dir: str | Path, *, limit: int = 200) -> list[dict[str, Any]]
     except OSError:
         return []
     out: list[dict[str, Any]] = []
-    for line in reversed(lines[-limit * 2:]):
+    for line in reversed(lines):
         try:
-            out.append(json.loads(line))
+            row = json.loads(line)
         except ValueError:
             continue
+        if str(row.get("kind") or KIND_DROP) != kind:
+            continue
+        if since and str(row.get("at") or "") <= since:
+            break
+        out.append(row)
         if len(out) >= limit:
             break
     return out
 
 
-__all__ = ["Alerts", "Rule", "Fired", "evaluate", "write_log", "read_log", "HOW_MANY", "BURST",
+__all__ = ["Alerts", "Rule", "Fired", "evaluate", "write_log", "write_watch_met", "read_log",
+           "KIND_DROP", "KIND_WATCH", "HOW_MANY", "BURST",
            "OFF", "UNDER", "NO_PRICE", "NOT_TRADABLE", "LOUDER", "NO_SOUND", "NOT_A_DROP",
            "NOT_YET", "DIRNAME", "FILENAME", "LOG", "SOUNDS", "WHAT",
            "A_CURRENCY", "COIN_ITSELF", "NOT_AN_ITEM"]

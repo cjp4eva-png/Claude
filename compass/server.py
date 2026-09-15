@@ -132,6 +132,14 @@ def _whole(raw: Any) -> int:
         return 0
 
 
+def _a_number(raw: Any) -> float:
+    """A margin off a form, or nought.  Same rule as _whole, one decimal place."""
+    try:
+        return max(0.0, float(str(raw).strip() or 0))
+    except (TypeError, ValueError):
+        return 0.0
+
+
 # ------------------------------------------------------------------ state --
 
 class AppState:
@@ -749,11 +757,110 @@ class AppState:
         """
         from .screens import market as screen
 
-        graph, _ = self.snapshot()
+        graph, ledger = self.snapshot()
         now = _dt.datetime.now(tz=_dt.timezone.utc)
         graph.market.ages(now)                       # reads the depth headers alone
         book_at = graph.market.watch_at or graph.market.listings_at or ""
-        return screen.build(prices_at=graph.market.prices_at or "", book_at=book_at, now=now)
+        return screen.build(prices_at=graph.market.prices_at or "", book_at=book_at, now=now,
+                            watch=self.watch_box(graph, ledger, now))
+
+    # ------------------------------------------------------- his watch list --
+
+    def watches(self) -> Any:
+        """His list, read fresh: it is a small file and his own clicks change it."""
+        from .conditions import WatchList
+
+        return WatchList(self.settings.storage.state_directory)
+
+    def _average_cost(self, ledger: Any, item_id: int) -> int | None:
+        """What he paid a unit, the way the Item screen works it out."""
+        rows = ledger.transactions(item_id)
+        return fifo(rows).average if rows else None
+
+    def watch_rows(self, graph: Any, ledger: Any, now: _dt.datetime) -> list[dict[str, Any]]:
+        """Every row of his list, decided against the reads in hand."""
+        from .conditions import DEPTH, OVER_COST, decide
+        from .screens import market as screen
+
+        watches = self.watches().watches
+        if not watches:
+            return []
+        wanted = [w.item_id for w in watches if w.kind == DEPTH]
+        if wanted:
+            graph.market.ensure_books(wanted)        # one pass for all of them
+        rows = []
+        for watch in watches:
+            item = graph.reference.items.get(int(watch.item_id))
+            decision = decide(
+                watch,
+                price=graph.market.prices.get(int(watch.item_id)),
+                book=graph.market.book(int(watch.item_id)) if watch.kind == DEPTH else None,
+                average_cost=(self._average_cost(ledger, int(watch.item_id))
+                              if watch.kind == OVER_COST else None))
+            rows.append(screen.watch_row(watch, decision, item=item, now=now))
+        return rows
+
+    def watch_box(self, graph: Any, ledger: Any, now: _dt.datetime) -> dict[str, Any]:
+        from .screens import market as screen
+
+        rows = self.watch_rows(graph, ledger, now)
+        return screen.watch_box(rows, example=None if rows else self._example_watch(graph, now))
+
+    def _example_watch(self, graph: Any, now: _dt.datetime) -> dict[str, Any] | None:
+        """The board's labelled example, off a real read of a real item.
+
+        Built only when the recorder has really read that item: a row of made-up
+        numbers on a screen of real ones is the one thing this list must never
+        carry, and an example nobody can check is made-up numbers.
+        """
+        from .conditions import DEPTH, Watch, decide
+        from .screens import market as screen
+
+        item = graph.reference.items.get(screen.EXAMPLE_ITEM)
+        if item is None:
+            return None
+        book = graph.market.book(screen.EXAMPLE_ITEM)
+        if book is None or not book.buys:
+            return None
+        # A round figure above the top of the book, so the example reads as one:
+        # it is what a condition he has not met yet looks like.
+        price = int(book.buys[0].unit_price) * 2
+        watch = Watch(item_id=item.id, name=item.name, kind=DEPTH, price=price, units=1000)
+        return screen.example_watch(item, decide(watch, book=book), watch.words(), now)
+
+    def watch_add(self, body: Mapping[str, Any]) -> dict[str, Any]:
+        """One row, from one of his two doors.  Refusals come back as a sentence."""
+        from .conditions import KINDS, Watch
+
+        graph, _ = self.snapshot()
+        try:
+            item_id = int(body.get("item_id") or 0)
+        except (TypeError, ValueError):
+            item_id = 0
+        item = graph.reference.items.get(item_id)
+        if item is None:
+            return {"error": f"no item with id {item_id}"}
+        kind = str(body.get("kind") or "")
+        if kind not in KINDS:
+            return {"error": f"{kind or 'that'} is not one of the three kinds of condition."}
+        watch = Watch(item_id=item.id, name=item.name, kind=kind,
+                      price=_whole(body.get("price")), margin=_a_number(body.get("margin")),
+                      units=_whole(body.get("units")),
+                      price_from=str(body.get("price_from") or ""))
+        watches = self.watches()
+        try:
+            added = watches.add(watch)
+        except ValueError as exc:
+            return {"error": str(exc)}
+        self.log.info("watching %s", fields(item=item.name, condition=added.words()))
+        return {"ok": True, "id": added.id, "condition": added.words()}
+
+    def watch_remove(self, body: Mapping[str, Any]) -> dict[str, Any]:
+        watches = self.watches()
+        gone = watches.remove(str(body.get("id") or ""))
+        if gone is None:
+            return {"error": "that row is not on your list any more"}
+        return {"ok": True, "id": gone.id}
 
     def drops_screen(self, *, since: str = "", until: str = "", which: str = "",
                      search: str = "", at_least: int = 0,
@@ -2394,6 +2501,20 @@ class CompassHandler(BaseHTTPRequestHandler):
             except Exception as exc:  # noqa: BLE001 - the board says what went wrong, and stays up
                 self.state.log.warning("account refresh failed: %s", exc, exc_info=True)
                 self._json({"ok": False, "problem": str(exc)})
+            return
+        if parsed.path == "/api/watch":
+            try:
+                self._json(self.state.watch_add(body))
+            except (KeyError, ValueError, TypeError) as exc:
+                self._json({"error": str(exc)}, 400)
+            except NotReady as exc:
+                self._json({"error": f"the data is still loading ({exc})"}, 503)
+            return
+        if parsed.path == "/api/watch/remove":
+            try:
+                self._json(self.state.watch_remove(body))
+            except (KeyError, ValueError, TypeError) as exc:
+                self._json({"error": str(exc)}, 400)
             return
         if parsed.path.startswith("/api/projects"):
             try:

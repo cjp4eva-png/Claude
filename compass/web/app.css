@@ -528,3 +528,30 @@ dialog .err{color:var(--down);font-size:12px}
 .mrow .m-owned{flex:0 0 120px;color:var(--muted)}
 #market .fold{color:var(--muted);padding:8px;font-size:12px}
 #market .empty{color:var(--muted);padding:8px 8px 4px}
+
+/* The watch list's two chips, in the board's two tints: met in the green one,
+   not yet in the amber one.  They carry no ranking - a condition is true or it
+   is not - and the tints are the design session's, not a judgement. */
+.mrow .chip.met{background:var(--t4);border:1px solid var(--t4-line);color:var(--t4-label)}
+.mrow .chip.notyet{background:var(--t3);border:1px solid var(--t3-line);color:var(--t3-label)}
+.mrow.example{color:var(--muted);font-style:italic}
+.mrow .tag{font-style:normal;font-size:11px;border:1px dashed var(--line);border-radius:4px;
+           padding:1px 6px;margin-right:6px;color:var(--muted)}
+.mrow .asks{color:var(--muted);font-size:12px}
+
+/* The watch form: in place under the panel's head on the Market screen, and
+   under the price tiles on the Item screen.  Never a pop-up: a form that covers
+   the screen hides the thing he is deciding about. */
+.watchrow{display:flex;align-items:center;gap:10px;margin:0 0 12px;font-size:12px}
+.watchform{background:var(--surface-2);border:1px solid var(--line);border-radius:6px;
+           padding:10px 12px;margin:0 0 10px}
+.watchform .frow{display:flex;align-items:center;gap:10px;margin-bottom:8px;flex-wrap:wrap}
+.watchform label{flex:0 0 60px;color:var(--muted);font-size:12px}
+.watchform .what{color:var(--text)}
+.watchform .fieldwrap{display:flex;align-items:center;gap:6px}
+.watchform .flabel{color:var(--muted);font-size:12px}
+.watchform .fnote{color:var(--muted);font-size:11px}
+.watchform .fbox{background:var(--bg);border:1px solid var(--line);border-radius:4px;
+                 color:var(--text);padding:4px 8px;font:inherit;font-size:13px;width:150px}
+.watchform .err{color:var(--down);font-size:12px;min-height:16px}
+.watchform .btns{display:flex;gap:8px}

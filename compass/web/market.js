@@ -5,12 +5,25 @@
    in the payload, the way every other screen here works.
 
    Nothing on this screen sounds and nothing pops up.  It is a list to read
-   when he sits down. */
+   when he sits down.
+
+   The watch form lives here and is opened from two places: the Item screen's
+   own button, and a search pick while this screen is open.  One form, so the
+   two doors cannot drift apart. */
 (function () {
   "use strict";
   var $ = function (id) { return document.getElementById(id); };
 
-  var state = { open: false, data: null };
+  var state = { open: false, data: null, form: null };
+
+  //: The three kinds of condition, as the menu says them.  The keys are the
+  //  server's own names for them.
+  var KINDS = [
+    { key: "enough_buy_orders", label: "enough buy orders to sell a quantity above a price" },
+    { key: "buy_orders_at_least", label: "buy orders at or above a price" },
+    { key: "listings_at_most", label: "listings at or below a price" },
+    { key: "over_my_cost", label: "above my average cost plus a margin" }
+  ];
 
   function el(tag, cls, text) {
     var node = document.createElement(tag);
@@ -36,24 +49,241 @@
     return wrap;
   }
 
-  function cell(column, row) {
-    var box = el("span", "m-cell m-" + column.key);
-    var value = row[column.key];
-    if (column.money && value !== null && value !== undefined && value !== "") {
-      box.appendChild(money(value));
-      if (row[column.key + "_note"]) {
-        box.appendChild(document.createTextNode(" "));
-        box.appendChild(el("span", "muted", row[column.key + "_note"]));
-      }
-      return box;
+  function moneyText(copper) {
+    var left = Math.abs(Math.round(copper || 0));
+    var gold = Math.floor(left / 10000), silver = Math.floor((left % 10000) / 100), c = left % 100;
+    var out = [];
+    if (gold) out.push(gold + "g");
+    if (gold || silver) out.push((gold && silver < 10 ? "0" : "") + silver + "s");
+    out.push(((gold || silver) && c < 10 ? "0" : "") + c + "c");
+    return out.join(" ");
+  }
+
+  function parseMoney(text) {
+    var raw = (text || "").trim().toLowerCase().replace(/,/g, "");
+    if (!raw) return null;
+    if (/^\d+$/.test(raw)) return parseInt(raw, 10);
+    var total = 0, m, re = /(\d+(?:\.\d+)?)\s*([gsc])/g, matched = false;
+    while ((m = re.exec(raw))) { matched = true; total += parseFloat(m[1]) * { g: 10000, s: 100, c: 1 }[m[2]]; }
+    if (!matched || raw.replace(/(\d+(?:\.\d+)?)\s*([gsc])\s*/g, "")) {
+      throw new Error("write the price like 24s 50c, 1g 2s, or a number of copper");
     }
-    box.textContent = value === null || value === undefined ? "" : String(value);
-    return box;
+    return Math.round(total);
+  }
+
+  // ------------------------------------------------- the one menu control --
+  // The current value on the face, one small menu, applies on click.  Opening
+  // one closes any other; a click anywhere else closes it.
+  var openMenu = null;
+  function closeMenu() {
+    if (!openMenu) return;
+    if (openMenu.menu.parentNode) openMenu.menu.parentNode.removeChild(openMenu.menu);
+    if (openMenu.scrim.parentNode) openMenu.scrim.parentNode.removeChild(openMenu.scrim);
+    openMenu = null;
+  }
+  function menu(button, options) {
+    button.addEventListener("click", function (e) {
+      e.stopPropagation();
+      var wasMine = openMenu && openMenu.button === button;
+      closeMenu();
+      if (wasMine) return;
+      var box = el("div", "menu");
+      options().forEach(function (o) {
+        var row = el("button", "menu-item");
+        row.type = "button";
+        row.appendChild(el("span", "tick", o.chosen ? "✓" : ""));
+        row.appendChild(el("span", "label", o.label));
+        row.addEventListener("click", function (ev) { ev.stopPropagation(); closeMenu(); o.pick(); });
+        box.appendChild(row);
+      });
+      var scrim = el("div", "scrim");
+      scrim.addEventListener("click", closeMenu);
+      document.body.appendChild(scrim);
+      button.parentNode.appendChild(box);
+      openMenu = { button: button, menu: box, scrim: scrim };
+    });
+    return button;
+  }
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape") closeMenu(); });
+
+  // ------------------------------------------------------- the watch form --
+  // In place, never a pop-up, and the same form from both doors.  It opens on
+  // the depth condition pre-filled with what he holds, because that is the one
+  // the other two cannot say; the other two are one click away on the menu.
+  function watchForm(item, defaults, host, done) {
+    defaults = defaults || {};
+    var chosen = {
+      kind: defaults.units && defaults.price ? "enough_buy_orders" : "buy_orders_at_least",
+      price: defaults.price || null,
+      units: defaults.units || null,
+      margin: 10,
+      price_from: defaults.price_from || ""
+    };
+    var form = el("div", "watchform");
+    var head = el("div", "frow");
+    head.appendChild(el("label", null, "Watch"));
+    head.appendChild(el("span", "what", item.name || ("item " + item.id)));
+    form.appendChild(head);
+
+    var kindRow = el("div", "frow");
+    kindRow.appendChild(el("label", null, "when"));
+    var wrap = el("div", "menuwrap");
+    var face = el("button", "btnish", "");
+    face.type = "button";
+    menu(face, function () {
+      return KINDS.map(function (k) {
+        return { label: k.label, chosen: k.key === chosen.kind,
+                 pick: function () { chosen.kind = k.key; draw(); } };
+      });
+    });
+    wrap.appendChild(face);
+    kindRow.appendChild(wrap);
+    form.appendChild(kindRow);
+
+    var fields = el("div", "frow");
+    form.appendChild(fields);
+    var err = el("div", "err");
+    form.appendChild(err);
+
+    var buttons = el("div", "btns");
+    var save = el("button", "btn", "Watch it");
+    save.type = "button";
+    var cancel = el("button", "btn quiet", "Cancel");
+    cancel.type = "button";
+    cancel.addEventListener("click", function () { shut(); });
+    buttons.appendChild(save);
+    buttons.appendChild(cancel);
+    form.appendChild(buttons);
+
+    function box(label, value, note) {
+      var holder = el("span", "fieldwrap");
+      holder.appendChild(el("span", "flabel", label));
+      var input = el("input", "fbox");
+      input.type = "text";
+      input.value = value === null || value === undefined ? "" : String(value);
+      holder.appendChild(input);
+      if (note) holder.appendChild(el("span", "fnote", note));
+      fields.appendChild(holder);
+      return input;
+    }
+
+    var priceBox = null, unitsBox = null, marginBox = null;
+    function draw() {
+      var words = KINDS.filter(function (k) { return k.key === chosen.kind; })[0];
+      face.textContent = (words ? words.label : "") + " ▾";
+      fields.innerHTML = "";
+      priceBox = unitsBox = marginBox = null;
+      if (chosen.kind === "enough_buy_orders") {
+        unitsBox = box("how many to sell", chosen.units,
+                       defaults.units ? "your safe-to-sell count" : "");
+        priceBox = box("above", chosen.price === null ? "" : moneyText(chosen.price),
+                       defaults.price_from || "");
+      } else if (chosen.kind === "over_my_cost") {
+        marginBox = box("per cent above your average cost", chosen.margin,
+                        defaults.average ? "you paid " + moneyText(defaults.average) : "");
+      } else {
+        priceBox = box(chosen.kind === "buy_orders_at_least" ? "buy orders at or above"
+                                                            : "listings at or below",
+                       chosen.price === null ? "" : moneyText(chosen.price), "");
+      }
+    }
+    draw();
+
+    function shut() {
+      if (form.parentNode) form.parentNode.removeChild(form);
+      state.form = null;
+      if (done) done(false);
+    }
+
+    save.addEventListener("click", function () {
+      err.textContent = "";
+      var body = { item_id: item.id, kind: chosen.kind, price_from: chosen.price_from };
+      try {
+        if (priceBox) body.price = parseMoney(priceBox.value);
+        if (unitsBox) body.units = parseInt((unitsBox.value || "").replace(/,/g, ""), 10);
+        if (marginBox) body.margin = parseFloat(marginBox.value);
+      } catch (e) { err.textContent = e.message; return; }
+      if (priceBox && !body.price) { err.textContent = "A price is needed, in gold, silver and copper."; return; }
+      if (unitsBox && !(body.units > 0)) { err.textContent = "How many to sell is needed, and it has to be more than nothing."; return; }
+      fetch("/api/watch", { method: "POST", headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify(body) })
+        .then(function (r) { return r.json(); })
+        .then(function (j) {
+          if (j.error) { err.textContent = j.error; return; }
+          if (form.parentNode) form.parentNode.removeChild(form);
+          state.form = null;
+          if (done) done(true);
+          if (state.open) load();
+        })
+        .catch(function () { err.textContent = "the local server did not answer"; });
+    });
+
+    if (state.form && state.form.parentNode) state.form.parentNode.removeChild(state.form);
+    state.form = form;
+    host.appendChild(form);
+    return form;
+  }
+
+  // ----------------------------------------------------------- the boxes --
+  function cell(column, row, box) {
+    var holder = el("span", "m-cell m-" + column.key);
+    var value = row[column.key];
+    if (column.key === "item") {
+      if (row.tag) holder.appendChild(el("span", "tag", row.tag));
+      if (row.icon) {
+        var img = el("img");
+        img.src = row.icon;
+        img.alt = "";
+        holder.appendChild(img);
+      }
+      holder.appendChild(el("span", row.rarity ? "rarity-" + row.rarity : null, value || ""));
+      return holder;
+    }
+    if (column.key === "now") {
+      if (value) holder.appendChild(el("span", "chip " + (row.met ? "met" : "notyet"), value));
+      return holder;
+    }
+    if (column.key === "remove" && value) {
+      var button = el("button", "linkish", value);
+      button.type = "button";
+      button.addEventListener("click", function () { askToRemove(holder, row, box); });
+      holder.appendChild(button);
+      return holder;
+    }
+    if (column.money && value !== null && value !== undefined && value !== "") {
+      holder.appendChild(money(value));
+      if (row[column.key + "_note"]) {
+        holder.appendChild(document.createTextNode(" "));
+        holder.appendChild(el("span", "muted", row[column.key + "_note"]));
+      }
+      return holder;
+    }
+    holder.textContent = value === null || value === undefined ? "" : String(value);
+    return holder;
+  }
+
+  // In place, never a pop-up: a dialog over the list hides the row he is
+  // deciding about.
+  function askToRemove(holder, row, box) {
+    holder.innerHTML = "";
+    holder.appendChild(el("span", "asks", box.remove_asks || "Remove?"));
+    var yes = el("button", "linkish", "Yes");
+    yes.type = "button";
+    yes.addEventListener("click", function () {
+      fetch("/api/watch/remove", { method: "POST", headers: { "Content-Type": "application/json" },
+                                   body: JSON.stringify({ id: row.id }) })
+        .then(function () { load(); });
+    });
+    var no = el("button", "linkish", "No");
+    no.type = "button";
+    no.addEventListener("click", function () { load(); });
+    holder.appendChild(yes);
+    holder.appendChild(no);
   }
 
   function rowNode(box, row) {
     var line = el("div", "mrow" + (row.tone ? " " + row.tone : ""));
-    box.columns.forEach(function (column) { line.appendChild(cell(column, row)); });
+    box.columns.forEach(function (column) { line.appendChild(cell(column, row, box)); });
     return line;
   }
 
@@ -64,6 +294,7 @@
     head.appendChild(el("h2", null, box.title));
     head.appendChild(el("div", "subline", box.subline));
     panel.appendChild(head);
+    if (box.key === "watch") panel.appendChild(el("div", "formhost"));
     if (box.columns && box.columns.length) {
       var heading = el("div", "mrow head");
       box.columns.forEach(function (column) {
@@ -87,11 +318,39 @@
   }
 
   function load() {
-    fetch("/api/market").then(function (r) { return r.json(); }).then(function (j) {
+    return fetch("/api/market").then(function (r) { return r.json(); }).then(function (j) {
       if (!state.open) return;
       if (j.error) { $("market-intro").textContent = j.error; return; }
       render(j);
     }).catch(function () {});
+  }
+
+  // The second door: a pick from the search box while this screen is open is a
+  // watch, not a visit.  His board says so - "watch an item from its own
+  // screen, or search one above" - and it is the only way onto the list for an
+  // item he does not hold.
+  function wantsSearch(id) {
+    if (!state.open) return false;
+    fetch("/api/item/" + id).then(function (r) { return r.json(); }).then(function (j) {
+      if (j.error) return;
+      var host = document.querySelector("#market-watch .formhost");
+      if (!host) return;
+      watchForm(j.item, defaultsFrom(j), host);
+      host.scrollIntoView({ block: "center" });
+    }).catch(function () {});
+    return true;
+  }
+
+  function defaultsFrom(payload) {
+    var cost = (payload.position_tab || {}).cost || {};
+    return { units: payload.safe_to_sell || 0, price: cost.break_even || null,
+             average: cost.average || null,
+             price_from: cost.break_even ? "your break-even" : "" };
+  }
+
+  // The first door: the button beside the Item screen's price tiles.
+  function openFormForItem(payload, host, done) {
+    return watchForm(payload.item, defaultsFrom(payload), host, done);
   }
 
   function open() {
@@ -121,5 +380,6 @@
   }
 
   $("nav-market").addEventListener("click", open);
-  window.compassMarket = { open: open, show: show, reload: load };
+  window.compassMarket = { open: open, show: show, reload: load, wantsSearch: wantsSearch,
+                           openFormForItem: openFormForItem };
 })();
