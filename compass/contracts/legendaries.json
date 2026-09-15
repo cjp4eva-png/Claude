@@ -1,0 +1,38 @@
+{
+  "dataset": "legendaries",
+  "what": "Compass's own list of every legendary: its type, its skin, a weapon's generation and precursor, and which side of the game it comes from. Built from the Legendary Armory, the item data, the wiki's four maintained tables and the Mystic Crafting addon's forge recipes, because gw2efficiency stopped publishing theirs on 2026-09-14. It is used to cross-check that the walk's goal list covers every legendary of every kind: one here that the walk never visited is a defect in the walk.",
+  "unit": "field",
+  "measured_at": "2026-09-15",
+  "requires": [
+    {
+      "name": "legendaries",
+      "minimum": 180,
+      "note": "202 on 2026-09-15: every Legendary Armory id that the item data calls legendary equipment."
+    },
+    {
+      "name": "weapons",
+      "minimum": 50,
+      "note": "  56 on 2026-09-15."
+    },
+    {
+      "name": "armors",
+      "minimum": 120,
+      "note": "  132 on 2026-09-15."
+    },
+    {
+      "name": "trinkets",
+      "minimum": 8,
+      "note": "  10 on 2026-09-15."
+    },
+    {
+      "name": "backs",
+      "minimum": 4,
+      "note": "  4 on 2026-09-15."
+    },
+    {
+      "name": "with a precursor",
+      "minimum": 45,
+      "note": "  54 on 2026-09-15, every one of them an ingredient of the forge recipe that makes the legendary."
+    }
+  ]
+}

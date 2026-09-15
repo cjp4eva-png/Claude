@@ -43,6 +43,7 @@ class TheQuestionsAreWrittenDownTests(unittest.TestCase):
                           "elegy-mosaics-coalescence-needs", "which-mist-band-conflux-uses",
                           "nothing-in-coalescence-is-blocked", "coalescence-collections",
                           "no-developer-text-on-any-line",
+                          "the-newest-legendary-weapons",
                           "storm-wizard-acquisition-sentence"}, pending)
 
 

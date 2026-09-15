@@ -42,7 +42,13 @@ from .manifest import MANIFEST_FILENAME, Manifest, SourceEntry, parse_time
 #: in the code reads either name.  Their files stay on disk - dropping a row is
 #: not a reason to delete data - but with the refresh running by itself, a row
 #: nothing can ever refresh would sit on the screen for ever needing attention.
-RETIRED: frozenset[str] = frozenset({"psna", "wiki-pact-supply"})
+RETIRED: frozenset[str] = frozenset({"psna", "wiki-pact-supply",
+                                     # gw2efficiency stopped publishing its static data:
+                                     # the repository is deleted and the npm package was
+                                     # unpublished on 2026-09-14.  Compass builds the
+                                     # legendary list itself now ("legendaries").  The old
+                                     # copy stays on disk as a record of what it said.
+                                     "gw2efficiency-legendaries"})
 
 #: The three steps of a refresh, in the words whoever is watching would use.
 #: Said out loud while they run, because the fetch of one wiki source took

@@ -973,24 +973,71 @@ def _gw2app_knows_where_an_ectoplasm_comes_from(ctx: Mapping[str, Any]) -> tuple
                   f"Ectoplasm, one of {len(methods)} it lists")
 
 
-def _the_bifrosts_precursor(ctx: Mapping[str, Any]) -> tuple[bool, str]:
-    """What gw2efficiency's legendary list says The Bifrost is made from."""
+def _legendary_rows(ctx: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Compass's own legendary list, or nothing when it has not been built."""
     folder = ctx.get("reference_dir")
     if not folder:
-        return False, "nobody said where the reference folder is"
-    from ..sources.arenanet import read_rows
+        return []
+    from ..sources.legendaries import load_legendaries
 
-    path = Path(folder) / "gw2efficiency-legendaries" / "legendaries.jsonl"
-    if not path.is_file():
-        return False, "the legendary list is not loaded"
-    for row in read_rows(path):
+    return load_legendaries(folder)
+
+
+def _the_bifrosts_precursor(ctx: Mapping[str, Any]) -> tuple[bool, str]:
+    """What the legendary list says The Bifrost is made from.
+
+    It used to read gw2efficiency's published copy.  They stopped publishing it,
+    so the list is Compass's own now - built from the Legendary Armory, the item
+    data, the wiki's weapon table and the addon's forge recipes - and this asks
+    the same question of it, in the same words.
+    """
+    if not ctx.get("reference_dir"):
+        return False, "nobody said where the reference folder is"
+    rows = _legendary_rows(ctx)
+    if not rows:
+        # Not checked, rather than answered wrongly: the dataset is new and the
+        # refresh job builds it.  Until it has, there is nothing to be right or
+        # wrong about.
+        return False, "", ("not checked: the legendary list has not been built yet; the refresh job builds it "
+                           "on its next pass")
+    for row in rows:
         if row.get("name") == "The Bifrost":
-            said = str(row.get("precursorName") or "")
+            said = str(row.get("precursor_name") or "")
             if said != "The Legend":
                 return False, f"it says the precursor is {said!r}"
-            return True, (f"The Legend (item {row.get('precursorId')}), a generation "
-                          f"{row.get('generation')} {row.get('source')} legendary")
+            agrees = row.get("precursor_in_the_recipe")
+            return True, (f"The Legend (item {row.get('precursor_id')}), a generation "
+                          f"{row.get('generation')} {row.get('source')} legendary"
+                          + ("; the forge recipe takes it" if agrees else ""))
     return False, "The Bifrost is not in the legendary list"
+
+
+def _the_newest_legendary_weapons(ctx: Mapping[str, Any]) -> tuple[bool, str]:
+    """The two newest weapons, as the wiki's own table places them.
+
+    They are the shape a list built from a table has to get right: one table
+    row holding two legendaries, in the standalone section so no generation,
+    and a dash in the precursor column - beside which the wiki shows the gifts
+    one column to the left, so a reader counting columns finds "Gift of the
+    Survivors" where a precursor would be.
+    """
+    rows = {str(r.get("name")): r for r in _legendary_rows(ctx)}
+    if not rows:
+        return False, "", ("not checked: the legendary list has not been built yet; the refresh job builds it "
+                           "on its next pass")
+    said = []
+    for name in ("Ancora Bellum", "Ancora Pax"):
+        row = rows.get(name)
+        if row is None:
+            return False, f"{name} is not in the legendary list"
+        if row.get("type") != "weapon":
+            return False, f"{name} is listed as a {row.get('type')}"
+        if row.get("generation") is not None:
+            return False, f"{name} is listed as generation {row.get('generation')}"
+        if row.get("precursor_name"):
+            return False, f"{name} is given a precursor: {row.get('precursor_name')!r}"
+        said.append(f"{name} (item {row.get('id')})")
+    return True, ", ".join(said) + ": weapons, no generation, no precursor"
 
 
 def _the_wardrobe_knows_a_skin(ctx: Mapping[str, Any]) -> tuple[bool, str]:
@@ -1078,6 +1125,7 @@ ASKERS: dict[str, Callable[[Mapping[str, Any]], tuple[bool, str]]] = {
     "item-data-knows-an-ectoplasm": _the_item_data_knows_an_ectoplasm,
     "gw2app-knows-where-an-ectoplasm-comes-from": _gw2app_knows_where_an_ectoplasm_comes_from,
     "the-bifrosts-precursor": _the_bifrosts_precursor,
+    "the-newest-legendary-weapons": _the_newest_legendary_weapons,
     "the-wardrobe-knows-a-skin": _the_wardrobe_knows_a_skin,
     "ancient-bone-promotion-range": _how_many_ancient_bones_a_promotion_gives,
     "ascended-weapon-salvage": _what_an_ascended_weapon_salvages_into,

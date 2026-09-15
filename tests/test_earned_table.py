@@ -102,7 +102,7 @@ class StaleSourceGuardTests(unittest.TestCase):
         (root / "manifest.json").write_text(json.dumps({"sources": {
             name: {"status": "current"} for name in
             ("wiki-requirements", "api-items", "api-achievements", "api-minis", "api-skins",
-             "wardrobe", "mysticcrafting", "gw2efficiency-legendaries")}}), encoding="utf-8")
+             "wardrobe", "mysticcrafting", "legendaries")}}), encoding="utf-8")
         stale = _stale_walk_sources(settings)
         self.assertEqual([("wiki-requirements", "a refresh is part-way through writing it")], stale)
 
@@ -113,7 +113,7 @@ class StaleSourceGuardTests(unittest.TestCase):
         settings.reference.directory = str(root)
         entries = {name: {"status": "current"} for name in
                    ("wiki-requirements", "api-items", "api-achievements", "api-minis", "api-skins",
-                    "wardrobe", "mysticcrafting", "gw2efficiency-legendaries")}
+                    "wardrobe", "mysticcrafting", "legendaries")}
         entries["wardrobe"] = {"status": "stale"}
         (root / "manifest.json").write_text(json.dumps({"sources": entries}), encoding="utf-8")
         self.assertEqual([("wardrobe", "stale")], _stale_walk_sources(settings))

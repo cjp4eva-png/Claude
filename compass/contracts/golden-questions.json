@@ -385,12 +385,23 @@
       "id": "the-bifrosts-precursor",
       "asks": "Which precursor does The Bifrost need?",
       "answer": "The Legend, a generation 1 PvE legendary",
-      "source": "gw2efficiency",
+      "source": "Compass's own legendary list, built from api-legendaryarmory, api-items, the wiki's Legendary weapon/table and the Mystic Crafting addon's forge recipes",
       "needs": [
-        "gw2efficiency-legendaries"
+        "legendaries"
       ],
       "after_adoption": false,
-      "note": "Read 2026-09-14 from reference/gw2efficiency-legendaries/legendaries.jsonl, the row for The Bifrost (id 30698): precursorName The Legend, precursorId 29180, generation 1, source PvE."
+      "note": "Read 2026-09-14 from reference/gw2efficiency-legendaries/legendaries.jsonl, the row for The Bifrost (id 30698): precursorName The Legend, precursorId 29180, generation 1, source PvE. It used to read gw2efficiency's published copy. They stopped publishing it on 2026-09-14 - the repository deleted, the npm package unpublished - so the list is Compass's own now. The wants are unchanged on purpose: the same fact, out of four sources on this machine instead of one website."
+    },
+    {
+      "id": "the-newest-legendary-weapons",
+      "asks": "Where do Ancora Bellum and Ancora Pax sit in the legendary list?",
+      "answer": "both are legendary weapons, in the standalone section so with no generation, and with no precursor",
+      "source": "wiki: Legendary weapon/table, Standalone weapons (measured 2026-09-15)",
+      "needs": [
+        "legendaries"
+      ],
+      "after_adoption": true,
+      "note": "The two newest weapons, and the shape a list built from a wiki table has to get right: one table row holds both of them, the standalone section has no generation, and the precursor column holds a dash - beside which the wiki shifts the gifts one column to the left, so a reader counting columns finds 'Gift of the Survivors' where a precursor would be. A precursor is a weapon; that is not one."
     },
     {
       "id": "the-wardrobe-knows-a-skin",

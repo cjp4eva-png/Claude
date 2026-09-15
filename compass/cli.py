@@ -58,7 +58,7 @@ from .projects import (Earned, EarnedTable, Index as ProjectIndex, Project, Proj
                        legendary_goals, load_gw2app_sources, load_minis, load_wardrobe_sources,
                        load_wiki_item_ids, matches as project_matches, overlaps, plan_all,
                        rank_dead_ends, walk_all, what_he_holds, PRIORITIES, RULE)
-from .sources.gw2efficiency_legendaries import load_legendaries
+from .sources.legendaries import load_legendaries
 from .screens import item as item_screen
 from .screens.projects import print_plan
 from .sources.wiki_acquisition import load_acquisition_text
@@ -1169,7 +1169,7 @@ def cmd_cost(args: argparse.Namespace) -> int:
 #: walk would be reporting gaps in data that is being replaced as it reads it.
 WALK_SOURCES: tuple[str, ...] = (
     "wiki-requirements", "api-items", "api-achievements", "api-minis", "api-skins",
-    "wardrobe", "mysticcrafting", "gw2efficiency-legendaries",
+    "wardrobe", "mysticcrafting", "legendaries",
 )
 
 
@@ -1425,12 +1425,12 @@ def _legendary_cross_check(settings: Settings, walks: list) -> None:
     """Did the goal list actually cover every legendary of every kind?"""
     published = load_legendaries(settings.reference.directory)
     if not published:
-        print(f"{INFO} The published legendary list is not loaded, so the goal list was not cross-checked. "
-              f"Run:  python -m compass refresh gw2efficiency-legendaries")
+        print(f"{INFO} The legendary list has not been built yet, so the goal list was not cross-checked. "
+              f"Run:  python -m compass refresh legendaries")
         return
     visited = {w.goal.item_id for w in walks if w.goal.item_id is not None}
     missed = [r for r in published if int(r["id"]) not in visited]
-    print(f"Cross-check against the published list of {len(published):,} legendaries:")
+    print(f"Cross-check against the list of {len(published):,} legendaries:")
     if not missed:
         print(f"  {OK} every one of them was walked.")
         return
@@ -1440,7 +1440,8 @@ def _legendary_cross_check(settings: Settings, walks: list) -> None:
     print(f"  {len(missed):,} were not walked - a defect in the goal list, not a gap in the data:")
     print("    by kind: " + ", ".join(f"{k} {n}" for k, n in sorted(kinds.items())))
     for row in missed[:10]:
-        print(f"    {row['id']:>7}  {str(row.get('name'))[:40]:40} {row.get('type')} gen {row.get('generation')}")
+        print(f"    {row['id']:>7}  {str(row.get('name'))[:40]:40} {row.get('type')}"
+              + (f" gen {row.get('generation')}" if row.get("generation") else ""))
     if len(missed) > 10:
         print(f"    ... and {len(missed) - 10} more")
 
