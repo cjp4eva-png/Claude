@@ -382,9 +382,9 @@ def _which_mist_band(ctx: Mapping[str, Any]) -> tuple[bool, str]:
     """Both bands are ways, and a band he owns is counted wherever it sits.
 
     This used to ask for the attuned route by name.  The two routes are told
-    apart by what they cost that hour, so on 15 September it answered one way in
-    the morning and the other in the afternoon against identical code, and
-    failed a commit for no reason at all.
+    apart by what they cost that hour, so twice in one day it answered "the plan
+    uses the plain Mist Band" against identical code and then answered correctly
+    again, failing a commit for no reason anybody could act on.
 
     What the defect really was does not move with prices.  The plan priced
     buying a plain band for a hundred Pristine Fractal Relics while the attuned

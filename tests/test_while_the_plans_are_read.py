@@ -139,7 +139,25 @@ class TheWatchFormSaysSoTests(unittest.TestCase):
         said = (Path(__file__).resolve().parent.parent / "compass" / "server.py").read_text(
             encoding="utf-8")
         self.assertIn('"plans_reading": bool(plans_reading),', said)
-        self.assertIn("plans_reading=state.plans_ready() is None,", said)
+        self.assertIn("plans_reading=state.reservations() is None,", said)
+
+    def test_the_note_follows_the_figure_and_not_a_fresher_plan(self) -> None:
+        """It asked plans_ready(), which is False again the moment the account is
+        read: the count already had the projects' claims taken out of it and the
+        note still said "plans being read, so this is everything you hold".
+
+        Seen on a served export at 13:07 on 15 September: safe_to_sell 2,715 out
+        of 3,423 held, reserved_note "125 to Conflux; 583 to Coalescence", and
+        plans_reading true.  The screen reads one thing - the reservations - so
+        the note reads the same thing.
+        """
+        said = (Path(__file__).resolve().parent.parent / "compass" / "server.py").read_text(
+            encoding="utf-8")
+        at = said.index("plans_reading=state.")
+        window = said[at - 1200:at + 400]
+        self.assertIn("reservations=state.reservations()", window,
+                      "the figure and the note are read in the same breath")
+        self.assertNotIn("plans_reading=state.plans_ready()", said)
 
 
 class TheParkingListSaysSoTests(unittest.TestCase):

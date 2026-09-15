@@ -142,7 +142,7 @@
         "api-items"
       ],
       "after_adoption": true,
-      "note": "Conflux has three forge recipes.  The plan took the one with a plain Mist Band and priced buying one for a hundred fractal relics, while the attuned one the second recipe takes was on a character's finger: holdings leave out equipped gear because it cannot be sold, which is a different question from whether a route can use it.  It used to ask for the attuned route by name, and the two routes are told apart by what they cost that hour, so on 15 September it answered one way in the morning and the other in the afternoon against identical code.  What the defect really was does not move with prices: both bands are ways, and a band he owns is counted wherever it sits."
+      "note": "Conflux has three forge recipes.  The plan took the one with a plain Mist Band and priced buying one for a hundred fractal relics, while the attuned one the second recipe takes was on a character's finger: holdings leave out equipped gear because it cannot be sold, which is a different question from whether a route can use it.  It used to ask for the attuned route by name, and the two routes are told apart by what they cost that hour, so on 15 September it twice answered \"the plan uses the plain Mist Band\" against identical code and then answered correctly again.  What the defect really was does not move with prices: both bands are ways, and a band he owns is counted wherever it sits."
     },
     {
       "id": "nothing-in-coalescence-is-blocked",

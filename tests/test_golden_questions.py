@@ -158,9 +158,9 @@ class TheMistBandQuestionsDoNotMoveWithPricesTests(unittest.TestCase):
 
     Conflux has three forge recipes; two of them differ only in which Mist Band
     they take, and which one the plan picks is decided by what the two cost that
-    hour.  Both questions asked for the attuned route **by name**, so a price
-    that moved between the morning and the afternoon failed a commit for no
-    reason at all.
+    hour.  Both questions asked for the attuned route **by name**, so twice in one day they
+    said "the plan uses the plain Mist Band" and then said the right thing
+    again, failing a commit for no reason anybody could act on.
 
     What the defect really was does not move with prices: both bands are ways,
     and a band he owns is counted wherever it sits - his was on a character's

@@ -2776,7 +2776,13 @@ class CompassHandler(BaseHTTPRequestHandler):
                     qty = query.get("qty", [None])[0]
                     self._json(item_payload(graph, ledger, state.series, item, quantity=int(qty) if qty else None, now=now,
                                             checked=state.checked(item.id),
-                                            plans_reading=state.plans_ready() is None,
+                                            # What this screen's own figure was built from,
+                                            # not whether a *fresh* plan is ready: the two
+                                            # differ the moment the account is read again,
+                                            # and then the note said "plans being read" over
+                                            # a count that already had the projects' claims
+                                            # taken out of it.
+                                            plans_reading=state.reservations() is None,
                                             holdback=state.holdbacks().get(str(item.id)),
                                             material_ids=state.material_ids,
                                             reservations=state.reservations(),
