@@ -113,16 +113,26 @@ def _walk(points: Sequence[Any], hours: float) -> Movement:
     * the demand falls and the highest buy order did not fall -> those orders
       were filled;
     * the demand falls with a lower highest buy order -> an order was pulled.
+
+    **And an empty side is no evidence about that side at all.**  The prices
+    sweep of 14 September 19:54:42Z answered every one of its 27,987 ids and
+    carried nothing on both sides for 2,674 of them - 17,473,787 listed units
+    that were there five minutes before and back five minutes later.  Read as a
+    fall with no price to compare, that one read "sold" the whole listed supply
+    of 2,674 items: Nightmare Coil showed "about 131 a day" against 3 units
+    really sold, and Rabid Pearl Bludgeoner "about 2,262" against 20.  So a
+    pair of reads where either one carries no price on that side is skipped for
+    that side, in both directions and for pulls as well as sales.
     """
     sold = filled = withdrawn = cancelled = 0
     for before, after in zip(points, points[1:]):
-        if after.supply < before.supply:
+        if after.supply < before.supply and _both_priced(before.sell, after.sell):
             gone = before.supply - after.supply
             if _fell(before.sell, after.sell):
                 withdrawn += gone
             else:
                 sold += gone
-        if after.demand < before.demand:
+        if after.demand < before.demand and _both_priced(before.buy, after.buy):
             gone = before.demand - after.demand
             if _fell(before.buy, after.buy):
                 cancelled += gone
@@ -130,6 +140,15 @@ def _walk(points: Sequence[Any], hours: float) -> Movement:
                 filled += gone
     return Movement(sold=sold, filled=filled, withdrawn=withdrawn, cancelled=cancelled,
                     hours=hours)
+
+
+def _both_priced(before: Any, after: Any) -> bool:
+    """Whether both reads carry a price on that side, so the two can be compared.
+
+    Either one empty and there is nothing to compare: an absence is not a low
+    price, and it is not a sale.
+    """
+    return before is not None and after is not None
 
 
 def _fell(before: Any, after: Any) -> bool:
@@ -404,8 +423,14 @@ def find(*, archive_dir: str | Path, series: Any, reference_dir: str | Path, ite
     prices_at, prices = read_prices(prices_file)
     looked["priced"] = len(prices)
     looked["prices_at"] = prices_at
-    moved = movement_over(series, now - WINDOW, now)
+    since = now - WINDOW
+    moved = movement_over(series, since, now)
     looked["hours"] = WINDOW.total_seconds() / 3600.0
+    # The window the day's movement was measured over, written down with the
+    # figures: a list worked out once per pair of sweeps is read minutes later,
+    # and "the last 24 hours" has to mean the same 24 hours to whoever checks it.
+    looked["since"] = since.isoformat()
+    looked["until"] = now.isoformat()
 
     first: list[tuple[int, int, int, int, Movement]] = []
     for item_id, (buy, sell, demand, supply) in prices.items():
@@ -450,4 +475,4 @@ __all__ = ["Movement", "Sides", "Flip", "movement_over", "gw2app_a_day", "agree"
            "latest_snapshot", "read_prices", "read_books", "find", "again",
            "sides_of", "gain_of", "prices_pass", "could_do",
            "GAIN_FLOOR", "GAIN_SHARE", "SPREAD_CAP", "NEAR_TOP", "DEPTH_FLOOR",
-           "MOVEMENT_FLOOR", "DISAGREE", "UNCERTAIN", "WINDOW"]
+           "MOVEMENT_FLOOR", "DISAGREE", "UNCERTAIN", "WINDOW", "_both_priced"]

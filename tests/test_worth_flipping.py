@@ -250,5 +250,54 @@ class TheRowsTheScreenDrawsTests(unittest.TestCase):
         self.assertIn("Working out what the market would take today", box["empty"])
 
 
+class AnEmptyReadIsNotASaleTests(unittest.TestCase):
+    """The failure the gate exists to stop, and it got through.
+
+    The prices sweep of 14 September 19:54:42Z answered every one of its 27,987
+    ids and carried nothing on either side for 2,674 of them - 17,473,787
+    listed units that were there five minutes before and back five minutes
+    later.  Read as a fall against no price, that one read "sold" every one of
+    them: Nightmare Coil showed "about 131 a day" against 3 really sold.
+    """
+
+    def test_a_fall_into_an_empty_side_is_no_sale(self) -> None:
+        moved = flips._walk([Point(10, 100, 200, 500, 900), Point(5, None, None, 0, 0)], 24.0)
+        self.assertEqual(0, moved.sold)
+        self.assertEqual(0, moved.filled)
+        self.assertEqual(0, moved.withdrawn)
+        self.assertEqual(0, moved.cancelled)
+
+    def test_and_the_rise_back_out_of_it_is_nothing_either(self) -> None:
+        moved = flips._walk([Point(10, 100, 200, 500, 900), Point(5, None, None, 0, 0),
+                             Point(0, 100, 200, 500, 900)], 24.0)
+        self.assertEqual(0, moved.sold)
+        self.assertEqual(0, moved.filled)
+
+    def test_the_real_day_of_the_two_rows_it_inflated(self) -> None:
+        """Nightmare Coil's real day, with one empty read in the middle of it:
+        4 units sold, not the 1,663 the empty read would have counted."""
+        day = [Point(30, 2007, 5954, 1663, 128),
+               Point(25, None, None, 0, 0),
+               Point(20, 2007, 5954, 1663, 128),
+               Point(15, 2007, 5954, 1663, 124)]
+        self.assertEqual(4, flips._walk(day, 24.0).sold)
+
+    def test_a_side_that_is_empty_in_both_reads_says_nothing(self) -> None:
+        moved = flips._walk([Point(10, 100, None, 500, 0), Point(5, 100, None, 400, 0)], 24.0)
+        self.assertEqual(0, moved.sold, "there was never anything listed")
+        self.assertEqual(100, moved.filled, "but the buy side was priced in both")
+
+    def test_an_ordinary_pair_is_still_counted(self) -> None:
+        """Quieting the wrong thing is how a real measure goes silent."""
+        moved = flips._walk([Point(10, 100, 200, 500, 900), Point(5, 100, 200, 500, 700)], 24.0)
+        self.assertEqual(200, moved.sold)
+
+    def test_the_window_it_measured_is_written_down_with_the_figures(self) -> None:
+        box = screen.flips_box([], {"priced": 1, "passed": 0, "since": "2026-09-14T14:00:00+00:00",
+                                    "until": "2026-09-15T14:00:00+00:00"})
+        self.assertEqual("2026-09-14T14:00:00+00:00", box["measured_since"])
+        self.assertEqual("2026-09-15T14:00:00+00:00", box["measured_until"])
+
+
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()

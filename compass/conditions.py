@@ -237,6 +237,23 @@ class BookRead:
     observed_at: str = ""
 
 
+def carries_a_price(read: Any) -> bool:
+    """Whether a read says anything at all about this item.
+
+    The API sometimes answers a sweep with nothing on either side for an item
+    that had thousands of units five minutes before and has them again five
+    minutes later: 2,674 items in one read on 14 September.  A condition is not
+    judged on a read like that.  Nothing changes and nothing is written down;
+    it is judged again at the next read that carries a price.
+    """
+    if read is None:
+        return False
+    if isinstance(read, BookRead):
+        return bool(read.buys or read.sells)
+    return getattr(read, "buy_price", None) is not None or \
+        getattr(read, "sell_price", None) is not None
+
+
 def price_read(row: Mapping[str, Any]) -> PriceRead:
     """One ``commerce/prices`` row as the conditions read it."""
     buys, sells = row.get("buys") or {}, row.get("sells") or {}
@@ -409,7 +426,7 @@ def read_log(state_dir: str | Path, *, limit: int = 500) -> list[dict[str, Any]]
 
 
 __all__ = ["Watch", "WatchList", "Seen", "Decision", "decide", "wanted_price", "read_log",
-           "Level", "PriceRead", "BookRead", "price_read", "book_read",
+           "Level", "PriceRead", "BookRead", "price_read", "book_read", "carries_a_price",
            "AT_LEAST", "AT_MOST", "OVER_COST", "DEPTH", "KINDS", "KIND_WORDS",
            "MET", "NOT_YET", "NO_PRICE", "NO_BOOK", "NO_COST", "ALREADY",
            "NOT_A_PRICE", "NOT_A_QUANTITY", "NOT_A_KIND", "YOUR_BREAK_EVEN",

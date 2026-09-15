@@ -344,5 +344,66 @@ class TheRowTheScreenDrawsTests(unittest.TestCase):
         self.assertNotIn("example", built["empty"])
 
 
+class AnEmptyReadJudgesNothingTests(unittest.TestCase):
+    """The API answers a sweep with both sides empty now and then - 2,674 items
+    in one read on 14 September - and a condition judged on one of those would
+    turn on an absence."""
+
+    def setUp(self) -> None:
+        from unittest import mock
+
+        from compass.market import MarketRecorder
+        from compass.watchlist import Watchlist
+
+        self.root = temp_root()
+        self.settings = make_settings(self.root)
+        client = mock.Mock(requests_made=0, has_key=True,
+                           limiter=mock.Mock(snapshot=lambda: {"level": 300, "capacity": 300,
+                                                               "rate_limit_hits": 0}))
+        self.recorder = MarketRecorder(client, self.settings,
+                                       watchlist=Watchlist(self.settings.market.watchlist_file))
+        self.list = c.WatchList(self.settings.storage.state_directory)
+        self.watch = self.list.add(c.Watch(item_id=ECTO, name="Glob of Ectoplasm", kind=c.DEPTH,
+                                           price=2000, units=500))
+
+    def feed(self, row: dict) -> None:
+        self.recorder._watched_rows["listings-watch"] = {ECTO: row}
+        self.recorder._check_his_conditions("listings-watch")
+
+    def test_a_read_with_nothing_on_it_writes_nothing(self) -> None:
+        from compass.alerts import KIND_WATCH, read_log
+
+        self.feed({"id": ECTO, "buys": [], "sells": [], "observed_at": READ})
+        self.assertEqual([], read_log(self.settings.storage.state_directory, kind=KIND_WATCH))
+        self.assertEqual({}, c.Seen(self.settings.storage.state_directory).met,
+                         "and nothing was written down about it either")
+
+    def test_and_the_state_it_had_is_not_changed(self) -> None:
+        met = {"id": ECTO, "buys": [{"unit_price": 2007, "quantity": 900}], "observed_at": READ}
+        self.feed(met)
+        was = dict(c.Seen(self.settings.storage.state_directory).met)
+        self.feed({"id": ECTO, "buys": [], "sells": [], "observed_at": READ})
+        self.assertEqual(was, c.Seen(self.settings.storage.state_directory).met)
+
+    def test_it_is_judged_again_at_the_next_read_that_carries_a_price(self) -> None:
+        from compass.alerts import KIND_WATCH, read_log
+
+        self.feed({"id": ECTO, "buys": [], "sells": [], "observed_at": READ})
+        self.feed({"id": ECTO, "buys": [{"unit_price": 2007, "quantity": 900}],
+                   "observed_at": READ})
+        rows = read_log(self.settings.storage.state_directory, kind=KIND_WATCH)
+        self.assertEqual(1, len(rows))
+        self.assertIn("buy orders take 900 above that price", rows[0]["decided_by"])
+
+    def test_a_read_that_carries_a_price_is_a_read(self) -> None:
+        self.assertTrue(c.carries_a_price(c.book_read(
+            {"buys": [{"unit_price": 1, "quantity": 1}]})))
+        self.assertFalse(c.carries_a_price(c.book_read({"buys": [], "sells": []})))
+        self.assertTrue(c.carries_a_price(c.price_read(
+            {"buys": {"unit_price": 1, "quantity": 1}})))
+        self.assertFalse(c.carries_a_price(c.price_read({"buys": {}, "sells": {}})))
+        self.assertFalse(c.carries_a_price(None))
+
+
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()

@@ -173,8 +173,12 @@ class MarketRecorder:
         #: The last read of each depth lane, as one small number per item, so
         #: the next read can be told apart from it.
         self._book_marks: dict[str, dict[int, int]] = {}
+        #: What each item had on each side at the last prices sweep, so a sweep
+        #: that comes back empty for a crowd of them can be seen for what it is.
+        self._price_marks: dict[int, tuple[int, int]] = {}
         self._book_said: dict[str, str] = {}
         self._sweep_marks: dict[str, dict[int, int]] = {}
+        self._sweep_counts: dict[int, tuple[int, int]] = {}
         self._holdings_reason: str | None = None
         self._holdings_checked = False
 
@@ -312,6 +316,8 @@ class MarketRecorder:
         else:
             run = self._run_sweep(job, stop=stop)
             if job.name == "prices" and run.ok:
+                self._note_empty_prices(self._sweep_counts, run.run_id)
+                self._sweep_counts = {}
                 self._fold_series(run)
                 self._record_exchange(run)
             if job.name in ("prices", "listings-watch") and run.ok:
@@ -512,6 +518,40 @@ class MarketRecorder:
                                                  seconds=round(run.seconds, 1)))
         return run
 
+    # --------------------------------------------- a sweep that came back empty --
+
+    #: How much of a prices sweep may come back with nothing on either side -
+    #: for items that had units in the read before - before it is worth a line
+    #: in the log.  One item losing every buy order and every listing in five
+    #: minutes happens; a fortieth of the market doing it at once does not.
+    EMPTY_SHARE = 0.01
+    EMPTY_SWEEP = ("the prices sweep answered every id and carried no buy orders and no listings "
+                   "for {count:,} of {total:,} items ({share:.1%}) that had units in the read "
+                   "before; nothing is rewritten and the rows stand as the API sent them")
+
+    def _note_empty_prices(self, marks: dict, run_id: str) -> None:
+        """Say so when a sweep comes back empty for a crowd of items at once.
+
+        On 14 September at 19:54:42Z one sweep did this for 2,674 of 27,987
+        items - 17,473,787 listed units that were there five minutes before and
+        back five minutes later.  Nothing here changes the archive: the row is
+        what the API said, and this is the note that says it was strange.
+        """
+        before = self._price_marks
+        self._price_marks = marks
+        if not before or not marks:
+            return
+        both = marks.keys() & before.keys()
+        if not both:
+            return
+        gone = [i for i in both if marks[i] == (0, 0) and before[i] != (0, 0)]
+        if len(gone) <= len(both) * self.EMPTY_SHARE:
+            return
+        self.log.warning("empty prices sweep %s", fields(
+            run=run_id[:8], items=len(gone), swept=len(both),
+            note=self.EMPTY_SWEEP.format(count=len(gone), total=len(both),
+                                         share=len(gone) / len(both))))
+
     # ------------------------------------------------- the book's real pace --
 
     #: Where the measurement is kept.  Its own small file: it is a measurement
@@ -609,8 +649,8 @@ class MarketRecorder:
         His own file is read and never written: the note of what was true last
         time lives beside it, in a file this program owns.
         """
-        from .conditions import (DEPTH, OVER_COST, Seen, WatchList, book_read, decide,
-                                 price_read)
+        from .conditions import (DEPTH, OVER_COST, Seen, WatchList, book_read, carries_a_price,
+                                 decide, price_read)
 
         try:
             watches = WatchList(self.settings.storage.state_directory).watches
@@ -623,6 +663,7 @@ class MarketRecorder:
         books = self._watched_rows.get("listings-watch") or {}
         met: dict[str, bool] = {}
         numbers: dict[str, Any] = {}
+        empty: list[str] = []
         for watch in watches:
             price_row = prices.get(int(watch.item_id))
             book_row = books.get(int(watch.item_id))
@@ -632,11 +673,23 @@ class MarketRecorder:
                 continue
             if watch.kind == OVER_COST:
                 continue                          # what he paid is the Item screen's question
-            decision = decide(watch,
-                              price=price_read(price_row) if price_row else None,
-                              book=book_read(book_row) if book_row else None)
+            price = price_read(price_row) if price_row else None
+            book = book_read(book_row) if book_row else None
+            # A read that carries nothing at all is not a read: the API answers
+            # a sweep with both sides empty now and then, and a condition judged
+            # on one of those would flip on an absence.  Left alone until the
+            # next read that carries a price.
+            wanted = book if watch.kind == DEPTH else price
+            if not carries_a_price(wanted):
+                empty.append(watch.name or str(watch.item_id))
+                continue
+            decision = decide(watch, price=price, book=book)
             met[watch.id] = bool(decision.met)
             numbers[watch.id] = (watch, decision)
+        if empty:
+            self.log.info("watch conditions left alone %s",
+                          fields(read=job_name, items=", ".join(sorted(empty)[:5]),
+                                 why="that read carried no price for them"))
         if not met:
             return
         try:
@@ -743,6 +796,8 @@ class MarketRecorder:
         # How much of this lane's book changed since its last read, measured as
         # the rows go past rather than by opening the file again afterwards.
         marks = {} if job.name in ("listings", "listings-watch") else None
+        # And what each item had on each side, for the prices lane alone.
+        counts = {} if job.name == "prices" else None
         state = self.progress.load(job.name)
         part = Path(state.output_file) if state and state.output_file else None
         resumed = bool(state and not state.complete and state.fingerprint == print_id
@@ -786,6 +841,10 @@ class MarketRecorder:
                         self._watched_rows.setdefault(job.name, {})[int(row["id"])] = row
                     if marks is not None and row.get("id") is not None:
                         marks[int(row["id"])] = self._book_mark(row)
+                    if counts is not None and row.get("id") is not None:
+                        buys, sells = row.get("buys") or {}, row.get("sells") or {}
+                        counts[int(row["id"])] = (int(buys.get("quantity") or 0),
+                                                  int(sells.get("quantity") or 0))
                 writer.write_rows(rows)
                 missing.extend(result.missing_ids)
                 state.completed_chunks.append(index)
@@ -814,6 +873,8 @@ class MarketRecorder:
         run.seconds = self.clock.monotonic() - started
         if marks is not None:
             self._sweep_marks[job.name] = marks
+        if counts is not None:
+            self._sweep_counts = counts
         if not run.interrupted and len(state.completed_chunks) == len(chunks):
             final = writer.finish({
                 "finished_at": self.clock.now().isoformat(),

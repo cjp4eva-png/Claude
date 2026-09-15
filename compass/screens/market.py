@@ -313,7 +313,11 @@ def flips_box(rows: Sequence[dict[str, Any]], looked: Any = None,
             "columns": [{"key": k, "label": l, "money": k in ("buy", "sell", "each", "tied")}
                         for k, l in FLIP_COLUMNS],
             "rows": list(rows), "shown": shown, "empty": empty, "note": note, "more": more,
-            "more_words": FLIPS_MORE.format(count=more) if more else "", "working": False}
+            "more_words": FLIPS_MORE.format(count=more) if more else "", "working": False,
+            # The window the movement figures were measured over, so anybody
+            # checking them by hand can measure the same day.
+            "measured_since": str(looked.get("since") or ""),
+            "measured_until": str(looked.get("until") or "")}
 
 
 def empty_gems() -> dict[str, Any]:
