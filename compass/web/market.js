@@ -176,7 +176,7 @@
       priceBox = unitsBox = marginBox = null;
       if (chosen.kind === "enough_buy_orders") {
         unitsBox = box("how many to sell", chosen.units,
-                       defaults.units ? "your safe-to-sell count" : "");
+                       defaults.units ? (defaults.count_note || COUNT_IS) : "");
         priceBox = box("above", chosen.price === null ? "" : moneyText(chosen.price),
                        defaults.price_from || "");
       } else if (chosen.kind === "over_my_cost") {
@@ -387,10 +387,19 @@
     }).catch(function () {});
   }
 
+  // Safe to sell is what he holds less what his projects have claimed, and
+  // until the plans are read nothing has claimed anything: for the first minute
+  // and a half the count is everything he holds.  The note says so rather than
+  // letting a figure move under him.
+  var COUNT_IS = "your safe-to-sell count";
+  var COUNT_UNREAD = "your safe-to-sell count · plans being read, so this is everything you hold "
+                   + "for now";
+
   function defaultsFrom(payload) {
     var cost = (payload.position_tab || {}).cost || {};
     return { units: payload.safe_to_sell || 0, price: cost.break_even || null,
              average: cost.average || null,
+             count_note: payload.plans_reading ? COUNT_UNREAD : COUNT_IS,
              price_from: cost.break_even ? "your break-even" : "" };
   }
 

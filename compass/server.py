@@ -795,7 +795,12 @@ class AppState:
         graph, ledger = self.snapshot()
         now = _dt.datetime.now(tz=_dt.timezone.utc)
         graph.market.ages(now)                       # reads the depth headers alone
-        book_at = graph.market.watch_at or graph.market.listings_at or ""
+        # "The full book" is the hourly sweep of all 27,987 items, which is what
+        # the flips list rests on.  The fast lane reads 669 of them every five
+        # minutes; naming its time here said the book was newer than it was, and
+        # the rows underneath carried the right one.  The fast lane's time stays
+        # where it belongs: on the rows that use it.
+        book_at = graph.market.listings_at or ""
         return screen.build(prices_at=graph.market.prices_at or "", book_at=book_at, now=now,
                             watch=self.watch_box(graph, ledger, now),
                             flips=self.flips_box(graph, now),
@@ -1118,16 +1123,50 @@ class AppState:
         from .screens import market as screen
 
         rows = self.watch_rows(graph, ledger, now)
-        return screen.watch_box(rows, example=None if rows else self._example_watch(graph, now))
+        return screen.watch_box(rows,
+                                example=None if rows else self._example_watch(graph, ledger, now))
 
-    def _example_watch(self, graph: Any, now: _dt.datetime) -> dict[str, Any] | None:
+    def watch_defaults(self, graph: Any, ledger: Any, item: Any,
+                       now: _dt.datetime | None = None) -> dict[str, Any]:
+        """What the watch form fills itself in with for one item.
+
+        His safe-to-sell count and his break-even, worked out the way the Item
+        screen works them out, because that is where the form is opened and
+        those are the figures it shows him.
+        """
+        # The cost basis the Item screen builds, held_now and all: without it the
+        # average is worked out over a different number of units and the
+        # break-even comes out somewhere else, which is how the example row came
+        # to offer 30s 22c while the form offered 35s 63c.
+        account = graph.account
+        held = account.owned(item.id) if account is not None else None
+        transactions = ledger.transactions(item.id) if ledger is not None else []
+        held_total = ((held or 0) + ledger.listed(item.id) + ledger.in_delivery(item.id)
+                      if (ledger is not None and held is not None) else None)
+        basis = (fifo(transactions, held_now=held_total)
+                 if (transactions or held_total) else CostBasis())
+        position = position_payload(graph, ledger, item, basis,
+                                    holdback=self.holdbacks().get(str(item.id)),
+                                    reservations=self.reservations(),
+                                    material_ids=self.material_ids,
+                                    now=now or _dt.datetime.now(tz=_dt.timezone.utc))
+        return {"units": int(position["committed"]["safe_to_sell"] or 0),
+                "price": position["cost"]["break_even"],
+                "average": basis.average}
+
+    def _example_watch(self, graph: Any, ledger: Any, now: _dt.datetime) -> dict[str, Any] | None:
         """The board's labelled example, off a real read of a real item.
 
-        Built only when the recorder has really read that item: a row of made-up
-        numbers on a screen of real ones is the one thing this list must never
-        carry, and an example nobody can check is made-up numbers.
+        The same row the form would fill in for it: the depth kind, his
+        safe-to-sell count, his break-even.  It used to be a round thousand
+        units at twice the top of the book, which is a made-up row on a screen
+        of real ones - the one thing this list must never carry.
+
+        Built only when the recorder has really read that item and he really
+        has a count and a break-even for it; otherwise there is no example and
+        the empty words stand on their own.
         """
-        from .conditions import DEPTH, Watch, decide
+        from .conditions import DEPTH, YOUR_BREAK_EVEN, Watch, decide
         from .screens import market as screen
 
         item = graph.reference.items.get(screen.EXAMPLE_ITEM)
@@ -1136,10 +1175,17 @@ class AppState:
         book = graph.market.book(screen.EXAMPLE_ITEM)
         if book is None or not book.buys:
             return None
-        # A round figure above the top of the book, so the example reads as one:
-        # it is what a condition he has not met yet looks like.
-        price = int(book.buys[0].unit_price) * 2
-        watch = Watch(item_id=item.id, name=item.name, kind=DEPTH, price=price, units=1000)
+        try:
+            defaults = self.watch_defaults(graph, ledger, item, now)
+        except Exception as exc:                 # noqa: BLE001 - an example is never a failure
+            # ...but it is never a silence either: this swallowed a missing
+            # argument once and the row simply stopped appearing.
+            self.log.warning("could not work out the example watch row: %s", exc, exc_info=True)
+            return None
+        if not defaults["units"] or not defaults["price"]:
+            return None
+        watch = Watch(item_id=item.id, name=item.name, kind=DEPTH, price=int(defaults["price"]),
+                      units=int(defaults["units"]), price_from=YOUR_BREAK_EVEN)
         return screen.example_watch(item, decide(watch, book=book), watch.words(), now)
 
     def watch_add(self, body: Mapping[str, Any]) -> dict[str, Any]:
@@ -2377,7 +2423,8 @@ def position_payload(graph: Graph, ledger: Ledger, item: Item, basis: CostBasis,
 def item_payload(graph: Graph, ledger: Ledger, series: SeriesStore, item: Item, *, quantity: int | None,
                  now: _dt.datetime | None = None, holdback: dict[str, Any] | None = None,
                  material_ids: set[int] | None = None, reservations: Any = None,
-                 archive: Any = None, checked: Any = None) -> dict[str, Any]:
+                 archive: Any = None, checked: Any = None,
+                 plans_reading: bool = False) -> dict[str, Any]:
     from .drops import where_you_got_it
 
     now = now or _dt.datetime.now(tz=_dt.timezone.utc)
@@ -2439,6 +2486,10 @@ def item_payload(graph: Graph, ledger: Ledger, series: SeriesStore, item: Item, 
                      "ledger_note": ledger.since_text() if ledger.loaded else "trading post history not recorded yet"},
         "checked": bool(checked),
         "checked_at": str(checked["at"]) if checked else "",
+        # Safe to sell is what he holds less what his projects have claimed, and
+        # until the plans are read nothing has claimed anything.  The screens
+        # that show it say so rather than showing a figure that will move.
+        "plans_reading": bool(plans_reading),
         "trades": {"rows": trade_rows(ledger, book, item.id, basis), "count": len(transactions),
                    "summary": trades_summary(transactions, basis, since=None, until=None, held=held or 0, worth_now=worth,
                                              waiting_listings=waiting_sells),
@@ -2725,6 +2776,7 @@ class CompassHandler(BaseHTTPRequestHandler):
                     qty = query.get("qty", [None])[0]
                     self._json(item_payload(graph, ledger, state.series, item, quantity=int(qty) if qty else None, now=now,
                                             checked=state.checked(item.id),
+                                            plans_reading=state.plans_ready() is None,
                                             holdback=state.holdbacks().get(str(item.id)),
                                             material_ids=state.material_ids,
                                             reservations=state.reservations(),

@@ -43,8 +43,8 @@ WATCH_EMPTY = ("Nothing watched yet. The example row shows what a watched item l
 #: ...and the same thing said without one, on a machine whose recorder has not
 #: read the example item yet.  A sentence pointing at a row that is not there
 #: would be worse than no example.
-WATCH_EMPTY_PLAIN = ("Nothing watched yet. Watch an item from its own screen, or search one "
-                     "above.")
+WATCH_EMPTY_PLAIN = ("Nothing watched yet. Search an item above, open it, and press Watch this "
+                     "item.")
 #: The columns of a watch row, in the board's order and its words.
 WATCH_COLUMNS: tuple[tuple[str, str], ...] = (
     ("item", "item"),

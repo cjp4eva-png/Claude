@@ -590,13 +590,16 @@ APPOINTMENTS_SUBLINE = ("things done at a set time or once a day: metas, timed b
                         "convergences, festival events, fractals, dungeons · the ones your plans "
                         "need, and the ones you pinned")
 NO_TIMED_META = "None of your plans needs a timed meta today."
+#: ...and what that line says before the plans exist, because "none of your
+#: plans needs one" is a claim about plans nobody has read yet.
+NO_TIMED_META_UNREAD = "Plans being read; what they need at a set time is filled in after that."
 NO_PINS = "Pinned by you: none yet."
 PIN_BOX = "pin something you always run: search"
 
 
 def appointments(store: ProjectStore, plans: Mapping[str, Plan], mine: Any,
                  events: Mapping[str, Mapping[str, Any]] | None = None,
-                 now: _dt.datetime | None = None) -> dict[str, Any]:
+                 now: _dt.datetime | None = None, reading: bool = False) -> dict[str, Any]:
     """What today asks of him at a set time: his plans' needs, and his pins."""
     now = now or _dt.datetime.now(tz=_dt.timezone.utc)
     events = events or {}
@@ -622,7 +625,8 @@ def appointments(store: ProjectStore, plans: Mapping[str, Plan], mine: Any,
                        "where": where, "waypoint": code})
     return {"title": APPOINTMENTS_TITLE, "subline": APPOINTMENTS_SUBLINE,
             "needed": needed, "pinned": pinned,
-            "none_needed": NO_TIMED_META, "none_pinned": NO_PINS, "pin_box": PIN_BOX}
+            "none_needed": NO_TIMED_META_UNREAD if reading else NO_TIMED_META,
+            "none_pinned": NO_PINS, "pin_box": PIN_BOX}
 
 
 # --------------------------------------------------------- the checklist --
@@ -665,7 +669,7 @@ ADD_BOX = ("add an activity: search, or type your own words · daily, weekly or 
 # assigned his alts would be telling him how to play.
 
 PARKING_TITLE = "Parking spots"
-PARKING_SUB = ("spots that feed a project first, then the rest by what they give · "
+PARKING_SUB = ("spots that feed a project first, then the rest in Fast Farming's order · "
                "you choose which character stands where · \"park here\" adds the spot to Your "
                "list, daily, ticked when the loot lands in your bags · the names come from Fast "
                "Farming's parking page, read by hand and never scraped; everything beside them "
@@ -685,6 +689,10 @@ HIDE_THE_LIST = "hide the list"
 PARK_HERE = "park here"
 PARKED = "parked · take it off"
 FEEDS_NOTHING = "none of your projects"
+#: ...and what it says before the plans are read, when nothing has been matched
+#: to a project yet.  "None of your projects" would be a claim; this is the
+#: truth about a column that cannot be filled in yet.
+FEEDS_UNREAD = "plans being read"
 #: A spot whose page never says what it holds.  Said out loud: an empty column
 #: reads like a spot that gives nothing, which is a different claim.
 GIVES_NOT_ON_THE_PAGE = "what it gives is not on its wiki page"
@@ -877,7 +885,8 @@ def _landed(spot: Any, archive: Any, now: _dt.datetime | None = None) -> bool | 
 
 
 def parking(mine: Any, store: ProjectStore, plans: Mapping[str, Plan],
-            spots: Mapping[str, Any] | None = None, graph: Any = None) -> dict[str, Any]:
+            spots: Mapping[str, Any] | None = None, graph: Any = None,
+            reading: bool = False) -> dict[str, Any]:
     """The spot list, folded under Your list.
 
     Spots that feed a project come first, because that is why he would park at
@@ -903,7 +912,7 @@ def parking(mine: Any, store: ProjectStore, plans: Mapping[str, Plan],
             gives = f"{gives} · needs {spot.needs}"
         rows.append({"name": spot.what, "where": spot.where, "waypoint": spot.waypoint,
                      "gives": gives, "often": spot.how_often,
-                     "feeds": feeds or FEEDS_NOTHING,
+                     "feeds": feeds or (FEEDS_UNREAD if reading else FEEDS_NOTHING),
                      "worth": spot.fast_profit, "parked": spot.what.lower() in parked,
                      "action": PARKED if spot.what.lower() in parked else PARK_HERE,
                      "also_called": ", ".join(spot.also_called), "note": spot.note,
@@ -911,7 +920,8 @@ def parking(mine: Any, store: ProjectStore, plans: Mapping[str, Plan],
     # What feeds a project first, because that is why he would park at one today;
     # then Fast's own order, which is the order of the rows on his page.  His
     # row number, not his gold: nothing here does arithmetic on his figure.
-    rows.sort(key=lambda r: (0 if r["feeds"] != FEEDS_NOTHING else 1, r["order"], r["name"]))
+    rows.sort(key=lambda r: (0 if r["feeds"] not in (FEEDS_NOTHING, FEEDS_UNREAD) else 1,
+                             r["order"], r["name"]))
     for row in rows:
         row.pop("order", None)
     return {"title": PARKING_TITLE, "subline": f"{PARKING_SUB} · {WORTH_MEANS}",
@@ -987,7 +997,7 @@ def checklist(account: Any, mine: Any, store: ProjectStore, plans: Mapping[str, 
               names: Mapping[int, Any] | None = None, now: _dt.datetime | None = None,
               lists: Mapping[str, Any] | None = None,
               spots: Mapping[str, Any] | None = None, graph: Any = None,
-              archive: Any = None) -> dict[str, Any]:
+              archive: Any = None, reading: bool = False) -> dict[str, Any]:
     """Today, in two halves: what the game keeps a list of, and what he does."""
     now = now or _dt.datetime.now(tz=_dt.timezone.utc)
     # "Saturday 13 September": the day without a leading zero, which Windows
@@ -1041,7 +1051,7 @@ def checklist(account: Any, mine: Any, store: ProjectStore, plans: Mapping[str, 
             "subline": f"{CHECKLIST_SUBLINE.format(day=day)} · {read}",
             "game_lists": GAME_LISTS, "your_list": YOUR_LIST, "rows": rows, "yours": yours,
             "note": OWN_WORDS_NOTE, "add_box": ADD_BOX,
-            "parking": parking(mine, store, plans, spots, graph)}
+            "parking": parking(mine, store, plans, spots, graph, reading)}
 
 
 # ---------------------------------------------------------- the screen ----
@@ -1177,9 +1187,9 @@ def build(store: ProjectStore, plans: Mapping[str, Plan], *, account: Any = None
                    "subline": (f"{GAUGES_SUBLINE} · {WAITING_FOR_PLANS}" if reading
                                else GAUGES_SUBLINE),
                    "bars": [g.to_dict() for g in gauges_for(store, plans, actions)]},
-        "appointments": appointments(store, plans, mine, events, now),
+        "appointments": appointments(store, plans, mine, events, now, reading),
         "checklist": checklist(account, mine, store, plans, names, now, lists, spots, graph,
-                               archive),
+                               archive, reading),
     }
 
 
@@ -1211,7 +1221,7 @@ __all__ = ["Action", "actions_for", "print_do_next", "the_rest", "why_now", "sho
            "SHOWN", "TITLE", "SUBLINE", "COLUMNS", "VIEW_THE_REST", "PLAN_LINK", "TICK",
            "GAUGES_TITLE", "GAUGES_SUBLINE", "MAP_TITLE", "MAP_SUBLINE", "MAP_BOX", "MAP_PIN",
            "MAP_BUTTON", "MAP_LATER", "NOT_MEASURED", "SCREEN_TITLE",
-           "APPOINTMENTS_TITLE", "APPOINTMENTS_SUBLINE", "NO_TIMED_META", "NO_PINS", "PIN_BOX",
+           "APPOINTMENTS_TITLE", "APPOINTMENTS_SUBLINE", "NO_TIMED_META", "NO_TIMED_META_UNREAD", "NO_PINS", "PIN_BOX",
            "CHECKLIST_TITLE", "CHECKLIST_SUBLINE", "GAME_LISTS", "YOUR_LIST", "YOUR_TICK",
            "YOUR_TICKED", "OWN_WORDS_NOTE", "ADD_BOX", "NOT_READ", "VAULT_NOT_READ",
            "VAULT_META", "VAULT_META_DONE", "FORGE_WHERE", "MISTLOCK_PASSKEYS",
