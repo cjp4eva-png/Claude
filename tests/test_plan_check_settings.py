@@ -152,5 +152,58 @@ class TheHookAsksForThemTests(unittest.TestCase):
         self.assertIn("$SCRATCH", said)
 
 
+class TheTruthsRunOnAStoreOfTheirOwnTests(unittest.TestCase):
+    """The hook was not the only writer.
+
+    ``tests.test_plan_truths`` builds the three real plans the way the typed
+    command builds them, and building a plan saves things: the projects file is
+    re-stamped and the currency rates are re-priced and written back.  It took
+    no settings at all, so it found his ``config.local.json`` and did that to his
+    store on every single run of the suite - measured on 15 September, `python
+    -m unittest tests.test_plan_truths` on its own moved his projects.json and
+    currency-rates.json to 14:56.
+    """
+
+    def source(self) -> str:
+        return (Path(__file__).resolve().parent / "test_plan_truths.py").read_text(encoding="utf-8")
+
+    def test_it_no_longer_builds_the_world_with_no_settings(self) -> None:
+        said = self.source()
+        self.assertNotIn("argparse.Namespace(config=None)", said)
+        self.assertIn("argparse.Namespace(config=config)", said)
+
+    def test_it_makes_its_own_store_from_the_same_tool_the_hook_uses(self) -> None:
+        said = self.source()
+        self.assertIn("from tools.plan_check_settings import write_scratch_settings", said)
+        self.assertIn("a_store_of_our_own", said)
+
+    def test_it_takes_the_hooks_settings_when_the_hook_has_set_them(self) -> None:
+        from tests.test_plan_truths import a_store_of_our_own
+        from unittest import mock
+
+        with mock.patch.dict("os.environ", {"GW2_CONFIG": "somewhere.json"}):
+            with a_store_of_our_own() as config:
+                self.assertIsNone(config, "nothing new is made; the CLI reads GW2_CONFIG itself")
+
+    def test_and_makes_one_when_it_has_not_and_takes_it_away_after(self) -> None:
+        from tests.test_plan_truths import a_store_of_our_own
+        from unittest import mock
+
+        root = temp_root()
+        config = his_config(root)
+        with mock.patch.dict("os.environ", {}, clear=False):
+            import os
+
+            os.environ.pop("GW2_CONFIG", None)
+            with mock.patch("tests.test_plan_truths.write_scratch_settings",
+                            lambda into: write_scratch_settings(into, config=config)):
+                with a_store_of_our_own() as written:
+                    self.assertIsNotNone(written)
+                    made = Path(written)
+                    self.assertTrue(made.is_file())
+                    self.assertTrue((made.parent / "state" / "projects").is_dir())
+        self.assertFalse(made.exists(), "the folder goes away with the run")
+
+
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()

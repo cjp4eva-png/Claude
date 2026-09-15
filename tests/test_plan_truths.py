@@ -17,8 +17,15 @@ Run in the pre-commit hook beside the "still prints" check.
 from __future__ import annotations
 
 import argparse
+import os
 import re
+import shutil
+import tempfile
 import unittest
+from contextlib import contextmanager
+from pathlib import Path
+
+from tools.plan_check_settings import write_scratch_settings
 
 #: What the engine says to whoever is building it, which no line says to him.
 #: "not priced: " came off this list on 2026-09-14: the engine used to follow it
@@ -49,15 +56,43 @@ def the_real_plans():
     from compass.cli import _project_world
 
     try:
-        world = _project_world(argparse.Namespace(config=None))
-        if world.graph.account is None or not world.graph.reference.items:
-            return None, None, None
-        plans, reservations = world.plans()
+        with a_store_of_our_own() as config:
+            world = _project_world(argparse.Namespace(config=config))
+            if world.graph.account is None or not world.graph.reference.items:
+                return None, None, None
+            plans, reservations = world.plans()
     except Exception:                            # noqa: BLE001 - no data is a skip
         return None, None, None
     if not plans:
         return None, None, None
     return plans, reservations, world
+
+
+@contextmanager
+def a_store_of_our_own():
+    """Settings for this run: his data to read, a throwaway folder to write to.
+
+    Building a plan saves things - the projects file is re-stamped and the
+    currency rates are re-priced and written back.  This test took no settings
+    at all, so it found the owner's own config.local.json and did that to *his*
+    store, every time the suite ran; on 15 September his projects.json and
+    currency-rates.json were re-written at 14:56 by nothing but `python -m
+    unittest tests.test_plan_truths`.
+
+    The plans are still the real plans: his reference data and his archive are
+    read exactly as they were.  Only the writing moves.
+
+    The pre-commit hook sets GW2_CONFIG to settings of its own; when it has,
+    that is used and nothing else is made.
+    """
+    if os.environ.get("GW2_CONFIG"):
+        yield None                               # the hook already said where
+        return
+    root = Path(tempfile.mkdtemp(prefix="compass-plan-truths-"))
+    try:
+        yield str(write_scratch_settings(root))
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
 
 
 class EveryPlanTellsTheTruthTests(unittest.TestCase):
@@ -420,7 +455,10 @@ class TheEarnedTableTests(unittest.TestCase):
         from compass.cli import _project_world
 
         try:
-            cls.world = _project_world(argparse.Namespace(config=None))
+            # The same store of our own: this reads his data and must not write
+            # to it either, however little it means to.
+            with a_store_of_our_own() as config:
+                cls.world = _project_world(argparse.Namespace(config=config))
         except Exception:                        # noqa: BLE001 - no data is a skip
             raise unittest.SkipTest("the real reference data is not on this machine")
         if not cls.world.earned.rows:
