@@ -126,10 +126,16 @@ class TwoRequestsAndNothingElseTests(unittest.TestCase):
         self.assertEqual(4000, kept["book"].buys[0].quantity)
 
     def test_a_sweep_that_is_newer_takes_its_place(self) -> None:
-        """The window keeps it until the recorder overtakes it, and no longer."""
+        """The window keeps it until the recorder overtakes it, and no longer.
+
+        The sweep's time is worked out from the read's own, not typed: this
+        said "2026-09-15T23:00" and passed until the clock really reached
+        23:00 UTC on 15 September, which it did while this block was being
+        built.
+        """
         state = a_state(Client())
         state.check_now({"item_id": 19721})
-        state.graph.market.prices_at = "2026-09-15T23:00:00+00:00"
+        state.graph.market.prices_at = _a_minute_after(state.checked(19721)["at"])
         self.assertIsNone(state.checked(19721))
 
     def test_an_item_the_data_does_not_know_is_refused_before_any_request(self) -> None:
@@ -282,9 +288,23 @@ class ItMustNotBreakTheItemScreenTests(unittest.TestCase):
     def test_a_read_a_sweep_has_overtaken_is_dropped_for_good(self) -> None:
         state = a_state(Client())
         state.check_now({"item_id": 19721})
-        state.graph.market.prices_at = "2026-09-15T23:00:00+00:00"
+        state.graph.market.prices_at = _a_minute_after(state.checked(19721)["at"])
         self.assertIsNone(state.checked(19721))
         self.assertEqual({}, state._checked, "and not kept about the place either")
+
+
+def _a_minute_after(stamp: str) -> str:
+    """A sweep time later than the read this test just made.
+
+    Worked out rather than typed.  A date written into a test is true until the
+    clock reaches it: these two read "2026-09-15T23:00" and began failing at
+    23:00 UTC on 15 September, which is the same fault the Wizard's Vault
+    question had - an answer that names a date goes stale the day it passes.
+    """
+    import datetime as _dt
+
+    at = _dt.datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+    return (at + _dt.timedelta(minutes=1)).isoformat()
 
 
 if __name__ == "__main__":  # pragma: no cover

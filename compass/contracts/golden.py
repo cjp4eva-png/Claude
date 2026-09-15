@@ -13,6 +13,7 @@ says so, and is reported rather than silently skipped.
 
 from __future__ import annotations
 
+import datetime as _dt
 import json
 import re
 from dataclasses import dataclass, field
@@ -706,7 +707,15 @@ def _season_listings(ctx: Mapping[str, Any]) -> int:
 
 
 def _vault_season(ctx: Mapping[str, Any]) -> tuple[bool, str]:
-    """Which season is running, and when it ends."""
+    """That a season is loaded and has not already ended - never which season.
+
+    The written answer used to name one: "The Only Way Season, ending
+    2026-09-15".  That season ended, a new one began with the patch of the 15th,
+    and the question went on passing because the asker only looked for a loaded
+    season - so its wants and its answer named different seasons and nothing
+    said so.  The owner's rule: the data says the date, the date is never typed
+    in.
+    """
     path = _reference(ctx, "api-wizardsvault", "wizardsvault.jsonl")
     if path is None:
         return False, "the Wizard's Vault season is not loaded"
@@ -717,10 +726,33 @@ def _vault_season(ctx: Mapping[str, Any]) -> tuple[bool, str]:
         return False, "the season file has no season in it"
     listings, objectives = season.get("listings") or (), season.get("objectives") or ()
     if not listings or not objectives:
-        return False, f"{season.get('title')} with {len(listings)} listings and {len(objectives)} objectives"
+        return False, (f"{season.get('title')} with {len(listings)} listings and "
+                       f"{len(objectives)} objectives")
+    # A season that ended before the copy was taken is a stale copy, which is
+    # the thing a date typed into the answer could never catch.
+    ends = _a_time(season.get("end"))
+    taken = _a_time(season.get("observed_at"))
+    if ends is None:
+        return False, f"{season.get('title')} has no end date"
+    if taken is not None and ends <= taken:
+        return False, (f"{season.get('title')} ended {str(season.get('end'))[:10]}, before this "
+                       f"copy was taken on {str(season.get('observed_at'))[:10]}")
     return True, (f"{season.get('title')}, {str(season.get('start'))[:10]} to "
                   f"{str(season.get('end'))[:10]}, {len(listings)} listings and "
-                  f"{len(objectives)} objectives")
+                  f"{len(objectives)} objectives, read on "
+                  f"{str(season.get('observed_at'))[:10]} under game build "
+                  f"{season.get('game_build')}")
+
+
+def _a_time(stamp: Any) -> _dt.datetime | None:
+    text = str(stamp or "").strip().replace("Z", "+00:00")
+    if not text:
+        return None
+    try:
+        parsed = _dt.datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=_dt.timezone.utc)
 
 
 def _burn_razor_expansion(ctx: Mapping[str, Any]) -> tuple[bool, str]:
