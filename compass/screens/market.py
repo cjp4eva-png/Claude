@@ -32,9 +32,12 @@ INTRO_NO_READS = ("where the opportunities are · nothing recorded yet, so there
                   "compare · nothing here sounds or pops up: a list to read when you sit down")
 
 WATCH_TITLE = "Your watch list"
+#: The board said "watch an item from its own screen, or search one above";
+#: the owner took the second door out on 15 September, so it says the one way
+#: onto this list and how to get there.
 WATCH_SUB = ("items you named with a condition · met rows first · watch an item from its own "
-             "screen, or search one above · a plain price, what you paid plus a margin, or "
-             "enough buy orders to sell N units above your break-even")
+             "screen: search it above, open it, press Watch this item · a plain price, what you "
+             "paid plus a margin, or enough buy orders to sell N units above your break-even")
 WATCH_EMPTY = ("Nothing watched yet. The example row shows what a watched item looks like; "
                "it is not on your list.")
 #: ...and the same thing said without one, on a machine whose recorder has not

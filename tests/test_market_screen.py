@@ -41,10 +41,12 @@ class TheThreeBoxesAreTheBoardsTests(unittest.TestCase):
         self.assertNotIn("rare item", said)
 
     def test_the_watch_list_subline_is_his(self) -> None:
+        """The board said "or search one above"; the owner took that door out on
+        15 September, so the subline says the one way on and how to walk it."""
         self.assertEqual(
             "items you named with a condition · met rows first · watch an item from its own "
-            "screen, or search one above · a plain price, what you paid plus a margin, or "
-            "enough buy orders to sell N units above your break-even",
+            "screen: search it above, open it, press Watch this item · a plain price, what you "
+            "paid plus a margin, or enough buy orders to sell N units above your break-even",
             self.built["boxes"][0]["subline"])
 
     def test_the_flips_subline_is_his(self) -> None:
@@ -163,10 +165,22 @@ class TheBoardIsWhereTheWordsCameFromTests(unittest.TestCase):
         for title in (screen.WATCH_TITLE, screen.FLIPS_TITLE, screen.GEMS_TITLE):
             self.assertIn(title, self.board, title)
 
-    def test_the_two_sublines_the_board_writes_out_in_full(self) -> None:
-        flat = self.text(self.board)
-        for sub in (screen.WATCH_SUB, screen.FLIPS_SUB):
-            self.assertIn(self.text(sub), flat, sub[:40])
+    def test_the_flips_subline_is_the_boards_word_for_word(self) -> None:
+        self.assertIn(self.text(screen.FLIPS_SUB), self.text(self.board))
+
+    def test_the_watch_sublines_one_changed_clause_is_the_only_change(self) -> None:
+        """The owner changed one clause of it on 15 September and nothing else."""
+        was = ("watch an item from its own screen, or search one above")
+        now = ("watch an item from its own screen: search it above, open it, press "
+               "Watch this item")
+        self.assertIn(self.text(was), self.text(self.board), "the board's clause")
+        self.assertNotIn(was, screen.WATCH_SUB)
+        self.assertIn(now, screen.WATCH_SUB)
+        self.assertEqual(self.text(screen.WATCH_SUB.replace(now, was)),
+                         self.text([line for line in self.board.splitlines()
+                                    if "items you named with a condition" in line][0]
+                                   .replace("<div class=\"subline\">", "")
+                                   .replace("</div>", "")))
 
 
 if __name__ == "__main__":  # pragma: no cover

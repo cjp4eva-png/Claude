@@ -7,9 +7,10 @@
    Nothing on this screen sounds and nothing pops up.  It is a list to read
    when he sits down.
 
-   The watch form lives here and is opened from two places: the Item screen's
-   own button, and a search pick while this screen is open.  One form, so the
-   two doors cannot drift apart. */
+   The watch form lives here and is opened from one place: the Item screen's
+   own "Watch this item" button.  There was a second door - a search pick while
+   this screen was open - and the owner took it out on 15 September: the search
+   box does one thing on every screen, and that thing is opening the item. */
 (function () {
   "use strict";
   var $ = function (id) { return document.getElementById(id); };
@@ -386,22 +387,6 @@
     }).catch(function () {});
   }
 
-  // The second door: a pick from the search box while this screen is open is a
-  // watch, not a visit.  His board says so - "watch an item from its own
-  // screen, or search one above" - and it is the only way onto the list for an
-  // item he does not hold.
-  function wantsSearch(id) {
-    if (!state.open) return false;
-    fetch("/api/item/" + id).then(function (r) { return r.json(); }).then(function (j) {
-      if (j.error) return;
-      var host = document.querySelector("#market-watch .formhost");
-      if (!host) return;
-      watchForm(j.item, defaultsFrom(j), host);
-      host.scrollIntoView({ block: "center" });
-    }).catch(function () {});
-    return true;
-  }
-
   function defaultsFrom(payload) {
     var cost = (payload.position_tab || {}).cost || {};
     return { units: payload.safe_to_sell || 0, price: cost.break_even || null,
@@ -437,5 +422,5 @@
 
   $("nav-market").addEventListener("click", function () { open(); });
   window.compassMarket = { open: open, shown: shown, reload: load,
-                           wantsSearch: wantsSearch, openFormForItem: openFormForItem };
+                           openFormForItem: openFormForItem };
 })();

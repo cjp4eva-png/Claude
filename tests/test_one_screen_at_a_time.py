@@ -128,5 +128,31 @@ class AndItDoesNotRenameTheWindowEitherTests(unittest.TestCase):
         self.assertIn('whichScreen() === "item"', said[at - 200:at])
 
 
+class TheSearchBoxDoesOneThingTests(unittest.TestCase):
+    """His decision, 15 September: on every screen a pick opens the item.  The
+    only door onto the watch list is the Item screen's own button."""
+
+    def test_the_second_door_is_gone(self) -> None:
+        self.assertNotIn("wantsSearch", read("market.js"))
+        self.assertNotIn("wantsSearch", read("app.js"))
+
+    def test_a_pick_shows_the_item_screen_and_nothing_else(self) -> None:
+        said = read("app.js")
+        body = said[said.index("function open(id, push)"):said.index("window.addEventListener(\"popstate\"")]
+        self.assertIn('showScreen("item")', body)
+
+    def test_the_one_door_is_still_the_item_screens_button(self) -> None:
+        self.assertIn('id="watch-this"', (WEB / "index.html").read_text(encoding="utf-8"))
+        self.assertIn("openFormForItem", read("market.js"))
+        self.assertIn("compassMarket.openFormForItem", read("app.js"))
+
+    def test_the_subline_says_how_to_get_there(self) -> None:
+        from compass.screens.market import WATCH_SUB
+
+        self.assertIn("watch an item from its own screen: search it above, open it, press "
+                      "Watch this item", WATCH_SUB)
+        self.assertNotIn("or search one above", WATCH_SUB)
+
+
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()

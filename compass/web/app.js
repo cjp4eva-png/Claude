@@ -226,11 +226,6 @@ window.compassMarks = (function () {
   // --------------------------------------------------------------- open --
   function open(id, push) {
     results.hidden = true; searchBox.value = "";
-    // On the Market screen a pick is a watch, not a visit.  (Section 5 of
-    // correction 7 takes this door out again; it is here so that this commit
-    // changes who owns the screens and nothing else.)
-    if (window.compassMarket && window.compassMarket.wantsSearch
-        && window.compassMarket.wantsSearch(id)) return;
     showScreen("item");
     state.id = id; state.qty = null; state.getQty = null;
     working("Working out the routes. This walks every way the game offers, so it can take a few seconds.");
