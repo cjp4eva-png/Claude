@@ -175,9 +175,30 @@ window.compassMarks = (function () {
   });
   searchBox.addEventListener("blur", function () { setTimeout(function () { results.hidden = true; }, 150); });
 
+  // ------------------------------------------------ only the Item screen --
+  // Every other screen put away, and the nav marking this one.  A search pick
+  // from the Command Center used to leave that screen on the page underneath
+  // the item, with the nav still marking it: two screens shown at once, and no
+  // way to tell which one the window thought he was on.
+  var OTHER_SCREENS = ["command", "projects", "market", "drops", "settings", "welcome"];
+  var OTHER_NAV = ["nav-command", "nav-projects", "nav-market", "nav-drops", "nav-settings"];
+
+  function onlyTheItemScreen() {
+    // The screens that keep their own state are told, rather than just hidden,
+    // so what they think they are doing matches what is on the page.
+    if (window.compassCommand) window.compassCommand.show(false);
+    if (window.compassDrops) window.compassDrops.show(false);
+    if (window.compassMarket) window.compassMarket.show(false);
+    if (window.compassAlerts) window.compassAlerts.show(false);
+    OTHER_SCREENS.forEach(function (id) { var box = $(id); if (box) box.hidden = true; });
+    OTHER_NAV.forEach(function (id) { var b = $(id); if (b) b.classList.remove("on"); });
+    $("nav-item").classList.add("on");
+  }
+
   // --------------------------------------------------------------- open --
   function open(id, push) {
     results.hidden = true; searchBox.value = "";
+    onlyTheItemScreen();
     state.id = id; state.qty = null; state.getQty = null;
     working("Working out the routes. This walks every way the game offers, so it can take a few seconds.");
     // Keep the plan context in the address.  Without it the "use for <project>"
@@ -513,16 +534,7 @@ window.compassMarks = (function () {
 
   // The Item tab in the app bar: the search, and whatever item is open.
   $("nav-item").addEventListener("click", function () {
-    if (window.compassCommand) window.compassCommand.show(false);
-    if (window.compassDrops) window.compassDrops.show(false);
-    if (window.compassAlerts) window.compassAlerts.show(false);
-    $("nav-drops").classList.remove("on");
-    var setTab = $("nav-settings");
-    if (setTab) setTab.classList.remove("on");
-    var projects = $("projects");
-    if (projects) projects.hidden = true;
-    $("nav-projects").classList.remove("on");
-    $("nav-item").classList.add("on");
+    onlyTheItemScreen();
     if (state.id) { $("item").hidden = false; $("welcome").hidden = true; }
     else { $("item").hidden = true; $("welcome").hidden = false; searchBox.focus(); }
     document.title = "GW2 Compass";
