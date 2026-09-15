@@ -222,5 +222,70 @@ class ItIsOnEveryRowAndOnTheItemScreenTests(unittest.TestCase):
         self.assertEqual("", row["remove"])
 
 
+class ItMustNotBreakTheItemScreenTests(unittest.TestCase):
+    """The fault: the fresh read was a look-alike carrying two prices and no
+    quantities, and every GET of that item answered 500 from then until a sweep
+    overtook it - "could not open item 19721: 'PriceRead' object has no
+    attribute 'buy_quantity'".
+
+    One shape, one reader: what the window keeps is a Price and a Book, the
+    same two the screens read everywhere else.
+    """
+
+    def test_what_is_kept_is_the_shape_every_screen_reads(self) -> None:
+        from compass.graph.loaders import Price
+        from compass.graph.model import Book
+
+        state = a_state(Client())
+        state.check_now({"item_id": 19721})
+        kept = state.checked(19721)
+        self.assertIsInstance(kept["price"], Price)
+        self.assertIsInstance(kept["book"], Book)
+
+    def test_it_keeps_everything_the_api_answered(self) -> None:
+        state = a_state(Client())
+        state.check_now({"item_id": 19721})
+        price = state.checked(19721)["price"]
+        self.assertEqual(2012, price.buy_price)
+        self.assertEqual(390_000, price.buy_quantity)
+        self.assertEqual(2174, price.sell_price)
+        self.assertEqual(2_000_000, price.sell_quantity)
+        self.assertEqual(19721, price.item_id)
+
+    def test_the_book_answers_everything_a_book_is_asked(self) -> None:
+        state = a_state(Client())
+        state.check_now({"item_id": 19721})
+        book = state.checked(19721)["book"]
+        self.assertEqual(2012, book.best_buy)
+        self.assertEqual(2174, book.best_sell)
+        self.assertEqual(4900, book.demand)
+        self.assertEqual(800, book.supply)
+        self.assertEqual(19721, book.item_id)
+
+    def test_the_price_tiles_read_it_without_falling_over(self) -> None:
+        """The four figures the tiles show, off the fresh read."""
+        state = a_state(Client())
+        state.check_now({"item_id": 19721})
+        price = state.checked(19721)["price"]
+        tiles = {"buy": price.buy_price, "sell": price.sell_price,
+                 "wanted": price.buy_quantity, "listed": price.sell_quantity}
+        self.assertEqual({"buy": 2012, "sell": 2174, "wanted": 390_000, "listed": 2_000_000},
+                         tiles)
+
+    def test_the_screen_says_which_read_the_book_came_from(self) -> None:
+        from compass.server import BY_HAND, _which_lane
+
+        self.assertEqual("you pressed check now", _which_lane(BY_HAND))
+        self.assertEqual("every 5 min (fast lane)", _which_lane("listings-watch"))
+        self.assertEqual("hourly full sweep", _which_lane("listings"))
+
+    def test_a_read_a_sweep_has_overtaken_is_dropped_for_good(self) -> None:
+        state = a_state(Client())
+        state.check_now({"item_id": 19721})
+        state.graph.market.prices_at = "2026-09-15T23:00:00+00:00"
+        self.assertIsNone(state.checked(19721))
+        self.assertEqual({}, state._checked, "and not kept about the place either")
+
+
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()

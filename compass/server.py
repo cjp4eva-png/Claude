@@ -61,8 +61,8 @@ from .graph.currencies import COIN_ID, GEM_ID
 from .graph.factory import (build_graph, currencies_a_plan_pays_in, ensure_rates,
                             price_what_the_plans_spend, prices_behind_the_rates,
                             stale_currencies, state_path)
-from .graph.loaders import SnapshotIndex, _latest_complete
-from .graph.model import Book, Item, Step, format_gold
+from .graph.loaders import Price, SnapshotIndex, _latest_complete
+from .graph.model import Book, Item, Step, Tier, format_gold
 from .graph.valuation import Graph, listing_fee, net_after_fees, net_of_a_sale
 from .holdings import fetch_holdings
 from .manifest import MANIFEST_FILENAME, parse_time
@@ -130,6 +130,34 @@ def _whole(raw: Any) -> int:
         return max(0, int(str(raw).strip() or 0))
     except (TypeError, ValueError):
         return 0
+
+
+#: What a depth read he asked for himself is called, where a screen says which
+#: sweep a book came from.
+BY_HAND = "check now"
+
+
+def _a_price(item_id: int, row: Mapping[str, Any], at: str) -> Price:
+    """One ``commerce/prices`` answer, as the recorder's own sweep row."""
+    buys, sells = row.get("buys") or {}, row.get("sells") or {}
+    return Price(item_id=int(item_id),
+                 buy_price=int(buys["unit_price"]) if buys.get("quantity") else None,
+                 buy_quantity=int(buys.get("quantity") or 0),
+                 sell_price=int(sells["unit_price"]) if sells.get("quantity") else None,
+                 sell_quantity=int(sells.get("quantity") or 0),
+                 observed_at=at)
+
+
+def _a_book(item_id: int, row: Mapping[str, Any], at: str) -> Book:
+    """One ``commerce/listings`` answer, as the recorder's own sweep row."""
+    def side(raw: Any, best_first: bool) -> tuple[Tier, ...]:
+        found = [Tier(int(t["unit_price"]), int(t["quantity"])) for t in (raw or ())
+                 if t.get("unit_price") is not None]
+        found.sort(key=lambda t: -t.unit_price if best_first else t.unit_price)
+        return tuple(found)
+
+    return Book(item_id=int(item_id), buys=side(row.get("buys"), True),
+                sells=side(row.get("sells"), False), observed_at=at, snapshot=BY_HAND)
 
 
 def _clock(stamp: Any) -> str:
@@ -909,6 +937,8 @@ class AppState:
         graph = self.graph
         landed = str(getattr(getattr(graph, "market", None), "prices_at", "") or "")
         if landed and landed >= found.get("at", ""):
+            # A sweep has overtaken it.  Dropped for good: what he pressed the
+            # button for was a newer read than the sweep, and this is not one.
             with self.lock:
                 (getattr(self, "_checked", None) or {}).pop(int(item_id), None)
             return None
@@ -923,8 +953,6 @@ class AppState:
         overtakes it.
         """
         from gw2api.client import Priority
-
-        from .conditions import book_read, price_read
 
         try:
             item_id = int(body.get("item_id") or 0)
@@ -955,8 +983,14 @@ class AppState:
                         "requests": int(getattr(client, "requests_made", 0) or 0) - before}
             rows[endpoint] = {**found[0], "observed_at": now.isoformat()}
         spent = int(getattr(client, "requests_made", 0) or 0) - before
-        read = {"at": now.isoformat(), "price": price_read(rows["commerce/prices"]),
-                "book": book_read(rows["commerce/listings"]), "requests": spent}
+        # The same two shapes every screen already reads, built from what the
+        # API answered and nothing left out.  A look-alike that carried only the
+        # two prices broke the Item screen it was meant to refresh, and stayed
+        # broken until a sweep overtook it.
+        read = {"at": now.isoformat(),
+                "price": _a_price(item_id, rows["commerce/prices"], now.isoformat()),
+                "book": _a_book(item_id, rows["commerce/listings"], now.isoformat()),
+                "requests": spent}
         with self.lock:
             if getattr(self, "_checked", None) is None:
                 self._checked = {}
@@ -1953,8 +1987,17 @@ def _book_rows(book: Book | None) -> dict[str, Any]:
         "buys": [{"price": l.unit_price, "units": l.quantity, "running": l.cumulative} for l in cumulative(book.buys)],
         "sells": [{"price": l.unit_price, "units": l.quantity, "running": l.cumulative} for l in cumulative(book.sells)],
         "buy_levels": len(book.buys), "sell_levels": len(book.sells), "observed_at": book.observed_at,
-        "lane": "every 5 min (fast lane)" if book.snapshot == "listings-watch" else "hourly full sweep",
+        "lane": _which_lane(getattr(book, "snapshot", "")),
     }
+
+
+#: What each depth read is called where the screen says where it came from.
+LANES = {"listings-watch": "every 5 min (fast lane)", "listings": "hourly full sweep",
+         BY_HAND: "you pressed check now"}
+
+
+def _which_lane(snapshot: str) -> str:
+    return LANES.get(str(snapshot or ""), LANES["listings"])
 
 
 def walk(book: Book | None, quantity: int) -> dict[str, Any]:

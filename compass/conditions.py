@@ -225,16 +225,31 @@ class Level:
 
 @dataclass(frozen=True)
 class PriceRead:
+    """One item's prices, in the shape every screen already reads.
+
+    The same field names as the recorder's own ``Price``, and for the same
+    reason: a read he asked for by hand is handed to the screens in place of a
+    sweep row, and a screen that asked one of them for a quantity used to get
+    an exception from the other.  One shape, one reader.
+    """
+
     buy_price: int | None
     sell_price: int | None
     observed_at: str = ""
+    buy_quantity: int = 0
+    sell_quantity: int = 0
+    item_id: int = 0
 
 
 @dataclass(frozen=True)
 class BookRead:
+    """One item's order book, in the shape the Item screen reads a sweep's."""
+
     buys: tuple[Level, ...] = ()
     sells: tuple[Level, ...] = ()
     observed_at: str = ""
+    item_id: int = 0
+    snapshot: str = "check now"
 
 
 def carries_a_price(read: Any) -> bool:
@@ -255,12 +270,20 @@ def carries_a_price(read: Any) -> bool:
 
 
 def price_read(row: Mapping[str, Any]) -> PriceRead:
-    """One ``commerce/prices`` row as the conditions read it."""
+    """One ``commerce/prices`` row, with everything the API answered kept.
+
+    Everything, not only what a condition needs: the same row is handed to the
+    Item screen's price tiles, and a read that dropped the quantities broke the
+    screen it was meant to refresh.
+    """
     buys, sells = row.get("buys") or {}, row.get("sells") or {}
     return PriceRead(
         buy_price=int(buys["unit_price"]) if buys.get("quantity") else None,
         sell_price=int(sells["unit_price"]) if sells.get("quantity") else None,
-        observed_at=str(row.get("observed_at") or ""))
+        observed_at=str(row.get("observed_at") or ""),
+        buy_quantity=int(buys.get("quantity") or 0),
+        sell_quantity=int(sells.get("quantity") or 0),
+        item_id=int(row.get("id") or 0))
 
 
 def book_read(row: Mapping[str, Any]) -> BookRead:
@@ -271,7 +294,8 @@ def book_read(row: Mapping[str, Any]) -> BookRead:
         return tuple(sorted(found, key=lambda t: -t.unit_price if reverse else t.unit_price))
 
     return BookRead(buys=levels(row.get("buys"), True), sells=levels(row.get("sells"), False),
-                    observed_at=str(row.get("observed_at") or ""))
+                    observed_at=str(row.get("observed_at") or ""),
+                    item_id=int(row.get("id") or 0))
 
 
 # ----------------------------------------------------------------- the file --
