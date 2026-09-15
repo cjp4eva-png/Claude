@@ -157,99 +157,6 @@ class WhatHeCouldDoTests(unittest.TestCase):
                          "now the day's selling stops him")
 
 
-class TheSecondOpinionTests(unittest.TestCase):
-    def test_two_figures_within_a_factor_of_two_agree(self) -> None:
-        self.assertTrue(flips.agree(100.0, 60.0))
-        self.assertTrue(flips.agree(100.0, 200.0))
-
-    def test_further_apart_than_that_is_two_different_claims(self) -> None:
-        self.assertFalse(flips.agree(100.0, 40.0))
-        self.assertFalse(flips.agree(20_799.0, 5_693.0))
-
-    def test_nothing_to_compare_with_is_not_a_disagreement(self) -> None:
-        self.assertTrue(flips.agree(100.0, None))
-
-    def test_a_row_they_disagree_about_says_so_instead_of_a_number(self) -> None:
-        flip = flips.Flip(item_id=1, name="A Thing", buy_at=100, sell_at=300, each=140,
-                          percent=1.4, a_day=900.0, could=50, tied_up=5000, uncertain=True)
-        self.assertEqual(flips.UNCERTAIN, screen.flip_row(flip)["aday"])
-
-    def test_and_is_not_ranked_on_one(self) -> None:
-        sure = flips.Flip(item_id=1, each=10, could=10)
-        unsure = flips.Flip(item_id=2, each=1000, could=1000, uncertain=True)
-        self.assertGreater(unsure.rank, sure.rank)
-        ordered = sorted([unsure, sure], key=lambda f: (1 if f.uncertain else 0, -f.rank))
-        self.assertEqual([1, 2], [f.item_id for f in ordered])
-
-
-class TheRowsTheScreenDrawsTests(unittest.TestCase):
-    def flip(self, **over) -> flips.Flip:
-        base = dict(item_id=66853, name="Nightmare Coil", buy_at=20703, sell_at=59539,
-                    each=29905, percent=1.4444, a_day=131.0, could=87, tied_up=1801161,
-                    book_at="2026-09-15T05:52:56+00:00")
-        base.update(over)
-        return flips.Flip(**base)
-
-    def test_the_seven_columns_of_the_board(self) -> None:
-        """The board's seven, and then the check-now control, which has no
-        heading because it is a button rather than a figure."""
-        self.assertEqual(["item", "buy at", "sell at", "you would make, each", "how many a day",
-                          "you could do", "money tied up", ""],
-                         [label for _, label in screen.FLIP_COLUMNS])
-
-    def test_a_row_carries_every_one_of_them(self) -> None:
-        row = screen.flip_row(self.flip(), NOW)
-        self.assertEqual("Nightmare Coil", row["item"])
-        self.assertEqual(20703, row["buy"])
-        self.assertEqual(59539, row["sell"])
-        self.assertEqual(29905, row["each"])
-        self.assertEqual("(144%)", row["each_note"])
-        self.assertEqual("about 131", row["aday"])
-        self.assertEqual("87", row["could"])
-        self.assertEqual(1801161, row["tied"])
-
-    def test_ten_rows_and_the_rest_folded_in_his_words(self) -> None:
-        rows = [screen.flip_row(self.flip(item_id=n), NOW) for n in range(206)]
-        box = screen.flips_box(rows, {"priced": 27987, "passed": 206})
-        self.assertEqual(10, box["shown"], "ten are drawn")
-        self.assertEqual(206, len(box["rows"]), "and the rest travel with them, for the fold")
-        self.assertEqual(196, box["more"])
-        self.assertEqual("196 more that pass the same test · show", box["more_words"])
-
-    def test_the_footnote_says_where_the_figures_come_from(self) -> None:
-        box = screen.flips_box([], {"priced": 27987, "passed": 206, "uncertain": 76})
-        self.assertIn("how many a day: sold, from the recorder's last 24 hours", box["note"])
-        self.assertIn("206 items pass today out of 27,987 priced", box["note"])
-        self.assertIn("76 more pass the gate", box["note"])
-
-    def test_it_never_calls_anything_junk_or_an_outlier(self) -> None:
-        """Two words the owner will not have on a screen: they are a judgement
-        dressed up as a category."""
-        rows = [screen.flip_row(self.flip(uncertain=True), NOW), screen.flip_row(self.flip(), NOW)]
-        said = str(screen.flips_box(rows, {"priced": 1, "passed": 1, "uncertain": 1})).lower()
-        self.assertNotIn("junk", said)
-        self.assertNotIn("outlier", said)
-
-    def test_the_whole_screen_never_says_them_either(self) -> None:
-        source = Path(__file__).resolve().parent.parent / "compass"
-        for name in ("screens/market.py", "flips.py", "web/market.js"):
-            said = (source / name).read_text(encoding="utf-8").lower()
-            self.assertNotIn("junk", said, name)
-            self.assertNotIn("outlier", said, name)
-
-    def test_with_nothing_passing_it_says_what_the_test_is(self) -> None:
-        box = screen.flips_box([], {"priced": 27987, "passed": 0})
-        self.assertIn("All four parts have to hold at once", box["empty"])
-
-    def test_with_no_sweep_at_all_it_says_that_instead(self) -> None:
-        self.assertEqual(screen.FLIPS_NO_READS, screen.flips_box([], {})["empty"])
-
-    def test_while_it_is_working_it_says_so_rather_than_showing_a_blank(self) -> None:
-        box = screen.flips_box([], {}, working=True)
-        self.assertTrue(box["working"])
-        self.assertIn("Working out what the market would take today", box["empty"])
-
-
 class AnEmptyReadIsNotASaleTests(unittest.TestCase):
     """The failure the gate exists to stop, and it got through.
 
@@ -257,7 +164,7 @@ class AnEmptyReadIsNotASaleTests(unittest.TestCase):
     ids and carried nothing on either side for 2,674 of them - 17,473,787
     listed units that were there five minutes before and back five minutes
     later.  Read as a fall against no price, that one read "sold" every one of
-    them: Nightmare Coil showed "about 131 a day" against 3 really sold.
+    them: Nightmare Coil showed "about 131 a day" against 4 really sold.
     """
 
     def test_a_fall_into_an_empty_side_is_no_sale(self) -> None:
@@ -297,6 +204,101 @@ class AnEmptyReadIsNotASaleTests(unittest.TestCase):
                                     "until": "2026-09-15T14:00:00+00:00"})
         self.assertEqual("2026-09-14T14:00:00+00:00", box["measured_since"])
         self.assertEqual("2026-09-15T14:00:00+00:00", box["measured_until"])
+
+
+class TheCrossCheckIsGoneTests(unittest.TestCase):
+    """Dropped by the owner on 15 September: gw2.app publishes no traded volume,
+    so the second measure was a lower bound and fired on almost every row it
+    could speak about."""
+
+    def test_nothing_measures_movement_but_our_own_snapshots(self) -> None:
+        said = (Path(__file__).resolve().parent.parent / "compass" / "flips.py").read_text(
+            encoding="utf-8")
+        for gone in ("gw2app_a_day", "def agree(", "DISAGREE", "movement uncertain"):
+            self.assertNotIn(gone, said, gone)
+
+    def test_no_row_can_read_movement_uncertain(self) -> None:
+        flip = flips.Flip(item_id=1, name="A Thing", buy_at=100, sell_at=300, each=140,
+                          percent=1.4, a_day=900.0, could=50, tied_up=5000)
+        self.assertEqual("about 900", screen.flip_row(flip)["aday"])
+
+    def test_the_count_line_says_how_many_pass_and_nothing_more(self) -> None:
+        note = screen.flips_box([], {"priced": 27987, "passed": 214})["note"]
+        self.assertTrue(note.endswith("214 items pass today out of 27,987 priced"), note)
+        self.assertNotIn("more pass the gate", note)
+
+    def test_gw2apps_daily_history_is_still_there_for_the_item_screen(self) -> None:
+        """Only the cross-check went; the dashed line on the price chart stays."""
+        from compass.series import gw2app_ranges
+
+        self.assertTrue(callable(gw2app_ranges))
+
+
+class TheRowsTheScreenDrawsTests(unittest.TestCase):
+    def flip(self, **over) -> flips.Flip:
+        base = dict(item_id=66853, name="Nightmare Coil", buy_at=20703, sell_at=59539,
+                    each=29905, percent=1.4444, a_day=131.0, could=87, tied_up=1801161,
+                    book_at="2026-09-15T05:52:56+00:00")
+        base.update(over)
+        return flips.Flip(**base)
+
+    def test_the_seven_columns_of_the_board(self) -> None:
+        """The board's seven, and then the check-now control, which has no
+        heading because it is a button rather than a figure."""
+        self.assertEqual(["item", "buy at", "sell at", "you would make, each", "how many a day",
+                          "you could do", "money tied up", ""],
+                         [label for _, label in screen.FLIP_COLUMNS])
+
+    def test_a_row_carries_every_one_of_them(self) -> None:
+        row = screen.flip_row(self.flip(), NOW)
+        self.assertEqual("Nightmare Coil", row["item"])
+        self.assertEqual(20703, row["buy"])
+        self.assertEqual(59539, row["sell"])
+        self.assertEqual(29905, row["each"])
+        self.assertEqual("(144%)", row["each_note"])
+        self.assertEqual("about 131", row["aday"])
+        self.assertEqual("87", row["could"])
+        self.assertEqual(1801161, row["tied"])
+
+    def test_ten_rows_and_the_rest_folded_in_his_words(self) -> None:
+        rows = [screen.flip_row(self.flip(item_id=n), NOW) for n in range(206)]
+        box = screen.flips_box(rows, {"priced": 27987, "passed": 206})
+        self.assertEqual(10, box["shown"], "ten are drawn")
+        self.assertEqual(206, len(box["rows"]), "and the rest travel with them, for the fold")
+        self.assertEqual(196, box["more"])
+        self.assertEqual("196 more that pass the same test · show", box["more_words"])
+
+    def test_the_footnote_says_where_the_figures_come_from(self) -> None:
+        box = screen.flips_box([], {"priced": 27987, "passed": 206})
+        self.assertIn("how many a day: sold, from the recorder's last 24 hours", box["note"])
+        self.assertIn("206 items pass today out of 27,987 priced", box["note"])
+
+    def test_it_never_calls_anything_junk_or_an_outlier(self) -> None:
+        """Two words the owner will not have on a screen: they are a judgement
+        dressed up as a category."""
+        rows = [screen.flip_row(self.flip(a_day=0.0), NOW), screen.flip_row(self.flip(), NOW)]
+        said = str(screen.flips_box(rows, {"priced": 1, "passed": 1})).lower()
+        self.assertNotIn("junk", said)
+        self.assertNotIn("outlier", said)
+
+    def test_the_whole_screen_never_says_them_either(self) -> None:
+        source = Path(__file__).resolve().parent.parent / "compass"
+        for name in ("screens/market.py", "flips.py", "web/market.js"):
+            said = (source / name).read_text(encoding="utf-8").lower()
+            self.assertNotIn("junk", said, name)
+            self.assertNotIn("outlier", said, name)
+
+    def test_with_nothing_passing_it_says_what_the_test_is(self) -> None:
+        box = screen.flips_box([], {"priced": 27987, "passed": 0})
+        self.assertIn("All four parts have to hold at once", box["empty"])
+
+    def test_with_no_sweep_at_all_it_says_that_instead(self) -> None:
+        self.assertEqual(screen.FLIPS_NO_READS, screen.flips_box([], {})["empty"])
+
+    def test_while_it_is_working_it_says_so_rather_than_showing_a_blank(self) -> None:
+        box = screen.flips_box([], {}, working=True)
+        self.assertTrue(box["working"])
+        self.assertIn("Working out what the market would take today", box["empty"])
 
 
 if __name__ == "__main__":  # pragma: no cover

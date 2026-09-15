@@ -1030,7 +1030,6 @@ class AppState:
                                 items=graph.reference.items, now=now)
             self.log.info("worth flipping %s", fields(
                 passed=looked.get("passed"), priced=looked.get("priced"),
-                uncertain=looked.get("uncertain"),
                 seconds=round(time.monotonic() - started, 1)))
         except Exception as exc:                 # noqa: BLE001 - one box, never the screen
             self.log.warning("could not work out what is worth flipping: %s", exc, exc_info=True)

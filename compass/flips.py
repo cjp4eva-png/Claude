@@ -21,12 +21,15 @@ the day's movement on each side - because the smallest of them is what actually
 stops him.
 
 **Movement is measured, not guessed.**  From the recorder's own 5-minute
-snapshots: a fall in the listed quantity while the lowest listing did not fall
-is units sold; a fall together with a lower price is somebody withdrawing a
+snapshots: a fall in the listed quantity while the lowest listing price did not
+fall is units sold; a fall together with a lower price is somebody withdrawing a
 listing and is not a sale.  The buy side the same way against the highest buy
-order.  Where a second measure disagrees by more than a factor of two the row
-says so and is left out of the ranking rather than being ranked on a number
-nobody can stand behind.
+order, and an empty read is no evidence either way.
+
+There is no second measure.  gw2.app publishes no traded volume - its daily
+columns are what is listed once a day - so comparing our figure with a fall in
+its counts was comparing a measurement with a lower bound, and it fired on
+almost every row it could speak about.  The owner dropped it on 15 September.
 """
 
 from __future__ import annotations
@@ -48,12 +51,6 @@ SPREAD_CAP = 3.0                 # the listing, over the buy order
 NEAR_TOP = 0.05                  # "within 5% of the top price"
 DEPTH_FLOOR = 50                 # units, on both sides
 MOVEMENT_FLOOR = 20              # units a day, on both sides
-#: How far two measures of the same movement may differ before the number is
-#: not worth showing.
-DISAGREE = 2.0
-#: ...and what the row says instead.  Never a guess dressed as a figure.
-UNCERTAIN = "movement uncertain"
-
 #: The window movement is measured over.
 WINDOW = _dt.timedelta(hours=24)
 
@@ -119,7 +116,7 @@ def _walk(points: Sequence[Any], hours: float) -> Movement:
     carried nothing on both sides for 2,674 of them - 17,473,787 listed units
     that were there five minutes before and back five minutes later.  Read as a
     fall with no price to compare, that one read "sold" the whole listed supply
-    of 2,674 items: Nightmare Coil showed "about 131 a day" against 3 units
+    of 2,674 items: Nightmare Coil showed "about 131 a day" against 4 units
     really sold, and Rabid Pearl Bludgeoner "about 2,262" against 20.  So a
     pair of reads where either one carries no price on that side is skipped for
     that side, in both directions and for pulls as well as sales.
@@ -156,65 +153,6 @@ def _fell(before: Any, after: Any) -> bool:
     if before is None or after is None:
         return False
     return int(after) < int(before)
-
-
-def gw2app_a_day(reference_dir: str | Path, item_id: int, now: _dt.datetime,
-                 days: int = 7) -> float | None:
-    """A second measure of how much sells a day, out of gw2.app's daily history.
-
-    gw2.app publishes no traded volume at all: its daily columns are the counts
-    still outstanding on each side.  So this is the same measure at a day's
-    resolution - a fall in the count without a fall in the price - which is a
-    real second opinion about the same thing and is not pretending to be more.
-    """
-    path = Path(reference_dir) / "gw2app" / "prices" / f"{int(item_id)}.json.gz"
-    if not path.is_file():
-        return None
-    try:
-        with gzip.open(path, "rt", encoding="utf-8") as handle:
-            columns = (json.load(handle).get("columns") or {})
-    except (OSError, EOFError, ValueError):
-        return None
-    dates = columns.get("date") or []
-    counts = columns.get("sell_count") or []
-    prices = columns.get("sell_price") or []
-    if len(dates) < 2 or len(counts) < 2:
-        return None
-    since = (now - _dt.timedelta(days=days)).timestamp()
-    rows = [(int(d), counts[i], prices[i] if i < len(prices) else None)
-            for i, d in enumerate(dates)
-            if i < len(counts) and int(d) >= since]
-    if len(rows) < 2:
-        return None
-    sold = 0
-    for (_, count_before, price_before), (_, count_after, price_after) in zip(rows, rows[1:]):
-        if count_after is None or count_before is None or count_after >= count_before:
-            continue
-        if _fell(price_before, price_after):
-            continue
-        sold += int(count_before) - int(count_after)
-    if sold <= 0:
-        # Its count grew over the window.  A reading once a day cannot tell
-        # "nothing sold" from "more was listed than sold", so this is not a
-        # measurement of nothing: it is no measurement at all, and saying so is
-        # the difference between a second opinion and a made-up zero.
-        return None
-    return sold / max(1, len(rows) - 1)
-
-
-def agree(ours: float, theirs: float | None) -> bool:
-    """Whether two measures of the same movement are close enough to show one.
-
-    A factor of two either way.  Two numbers further apart than that are two
-    different claims, and showing either of them as the answer would be picking
-    one for no reason.
-    """
-    if theirs is None:
-        return True                       # nothing to disagree with
-    if ours <= 0 or theirs <= 0:
-        return ours <= 0 and theirs <= 0
-    ratio = ours / theirs if ours > theirs else theirs / ours
-    return ratio <= DISAGREE
 
 
 # ---------------------------------------------------------------- the gate --
@@ -306,10 +244,6 @@ class Flip:
     could: int = 0
     tied_up: int = 0
     sides: Sides = Sides()
-    #: The second measure, and whether the two agree.  A row they disagree about
-    #: says so instead of showing a number, and is left out of the ranking.
-    theirs: float | None = None
-    uncertain: bool = False
     book_at: str = ""
     #: Whether it still passes the gate.  Only a row read again by hand can say
     #: no: the list itself is only ever built from rows that pass.
@@ -338,8 +272,8 @@ def again(flip: Flip, price: Any, book: Any) -> Flip:
                 buy_at=buy_at, sell_at=sell_at, each=gain,
                 percent=gain / buy_at if buy_at else 0.0, a_day=flip.a_day,
                 filled_a_day=flip.filled_a_day, could=max(0, count),
-                tied_up=buy_at * max(0, count), sides=sides, theirs=flip.theirs,
-                uncertain=flip.uncertain, book_at=str(getattr(book, "observed_at", "") or ""),
+                tied_up=buy_at * max(0, count),
+                sides=sides, book_at=str(getattr(book, "observed_at", "") or ""),
                 still_passes=bool(ok and sides.buy >= DEPTH_FLOOR and sides.sell >= DEPTH_FLOOR
                                   and count > 0))
 
@@ -416,8 +350,7 @@ def find(*, archive_dir: str | Path, series: Any, reference_dir: str | Path, ite
     """
     prices_file = latest_snapshot(archive_dir, "prices")
     books_file = latest_snapshot(archive_dir, "listings")
-    looked = {"priced": 0, "passed": 0, "uncertain": 0, "prices_at": "", "book_at": "",
-              "hours": 0.0}
+    looked = {"priced": 0, "passed": 0, "prices_at": "", "book_at": "", "hours": 0.0}
     if prices_file is None or books_file is None:
         return [], looked
     prices_at, prices = read_prices(prices_file)
@@ -452,7 +385,6 @@ def find(*, archive_dir: str | Path, series: Any, reference_dir: str | Path, ite
         count = could_do(side, one)
         if count <= 0:
             continue
-        theirs = gw2app_a_day(reference_dir, item_id, now)
         item = items.get(item_id)
         out.append(Flip(item_id=item_id, name=getattr(item, "name", "") or f"item {item_id}",
                         icon=getattr(item, "icon", "") or "",
@@ -461,18 +393,14 @@ def find(*, archive_dir: str | Path, series: Any, reference_dir: str | Path, ite
                         percent=gain / buy_at if buy_at else 0.0,
                         a_day=one.sold_a_day, filled_a_day=one.filled_a_day,
                         could=count, tied_up=buy_at * count,
-                        sides=side, theirs=theirs,
-                        uncertain=not agree(one.sold_a_day, theirs), book_at=book_at))
+                        sides=side, book_at=book_at))
     looked["passed"] = len(out)
-    looked["uncertain"] = sum(1 for f in out if f.uncertain)
-    # A row nobody can put a number on is not ranked on one: it is shown after
-    # the ones that can be, in the order of what is known about it.
-    out.sort(key=lambda f: (1 if f.uncertain else 0, -f.rank))
+    out.sort(key=lambda f: -f.rank)
     return out, looked
 
 
-__all__ = ["Movement", "Sides", "Flip", "movement_over", "gw2app_a_day", "agree", "near_the_top",
+__all__ = ["Movement", "Sides", "Flip", "movement_over", "near_the_top", "_both_priced",
            "latest_snapshot", "read_prices", "read_books", "find", "again",
            "sides_of", "gain_of", "prices_pass", "could_do",
            "GAIN_FLOOR", "GAIN_SHARE", "SPREAD_CAP", "NEAR_TOP", "DEPTH_FLOOR",
-           "MOVEMENT_FLOOR", "DISAGREE", "UNCERTAIN", "WINDOW", "_both_priced"]
+           "MOVEMENT_FLOOR", "WINDOW"]
