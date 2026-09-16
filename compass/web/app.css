@@ -281,6 +281,7 @@ dialog .err{color:var(--down);font-size:12px}
 .hcells{display:grid;grid-template-columns:1fr 1fr;gap:7px}
 .hcell{border:1px solid var(--line);border-radius:6px;padding:8px 10px}
 .hcell.bad{border-color:var(--down)}
+.hcell.wide{grid-column:1/-1}
 .hcelllabel{font-size:11px;color:var(--muted)}
 .hcellvalue{font-size:15px;margin:1px 0 2px;font-variant-numeric:tabular-nums}
 .hcellvalue.bad{color:var(--down)}

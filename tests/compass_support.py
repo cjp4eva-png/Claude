@@ -57,6 +57,8 @@ def make_settings(root: Path, *, archive_path: str = "", backups_directory: str 
             "directory": str(root / "archive"),
             "gap_database": str(root / "archive" / "gaps.sqlite"),
             "state_directory": str(root / "state"),
+            # Never the real NAS: a test that moves the archive moves it here.
+            "nas_directory": str(root / "nas-archive"),
         },
         "logging": {"directory": str(root / "logs"), "console": False},
         "reference": {

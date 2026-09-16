@@ -33,7 +33,7 @@
   }
 
   function cell(c) {
-    var box = el("div", "hcell" + (c.problem ? " bad" : ""));
+    var box = el("div", "hcell" + (c.wide ? " wide" : "") + (c.problem ? " bad" : ""));
     box.appendChild(el("div", "hcelllabel", c.label));
     box.appendChild(el("div", "hcellvalue" + (c.problem ? " bad" : ""), c.value));
     if (c.detail) box.appendChild(el("div", "hcelldetail", c.detail));

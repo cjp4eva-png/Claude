@@ -212,7 +212,16 @@ class MarketRecorder:
             del self.jobs["account"]
         if not market.record_transactions:
             del self.jobs["transactions"]
-        self.series = SeriesStore(self.state_dir / "series", log=self.log)
+        self.series = SeriesStore(self.state_dir / "series", log=self.log,
+                                  nas_prices_dir=Path(settings.storage.nas_directory) / "prices")
+        # Raw books and prices more than seven days old move to the NAS, hourly,
+        # between sweeps.  Nothing is removed from this PC without a checked copy.
+        from .archive_move import ArchiveMover
+
+        self.mover = ArchiveMover(self.archive_root, settings.storage.nas_directory, self.state_dir,
+                                  log=self.log, now=lambda: self.clock.now(),
+                                  may_go_on=self._room_for_a_move, unfolded=self.series.owed_in)
+        self._stop_event: threading.Event | None = None
         #: Ids a sweep that stopped still owes its snapshot, by job: how many, and since when.
         self.owed: dict[str, dict[str, Any]] = {}
         # The recorder is the one program that is always on, so the recorder is
@@ -1244,6 +1253,7 @@ class MarketRecorder:
             archive=str(self.archive_root)))
         self.remove_leftovers()
         self.positions.start()
+        self._stop_event = stop
         while not stop.is_set():
             try:
                 self.run_once(stop=stop)
@@ -1251,6 +1261,7 @@ class MarketRecorder:
                 self.log.error("cycle failed %s", fields(error=f"{exc.__class__.__name__}: {exc}",
                                                         note="the recorder carries on"), exc_info=True)
                 self.cycles += 1
+            self._move_old_days()
             if max_cycles is not None and self.cycles >= max_cycles:
                 break
             wait = min(max(1.0, self.seconds_until_next()), 60.0)
@@ -1264,6 +1275,32 @@ class MarketRecorder:
         self.write_health()
         self.log.info("market recorder stopped after %d cycle(s)", self.cycles)
         return self.cycles
+
+    #: How long before the next sweep a move stops, so the sweep is never late for it.
+    MOVE_MARGIN_SECONDS = 30.0
+
+    def _room_for_a_move(self) -> bool:
+        """Between sweeps: no job running, none due within half a minute, not stopping."""
+        if self._stop_event is not None and self._stop_event.is_set():
+            return False
+        return not self.doing and self.seconds_until_next() > self.MOVE_MARGIN_SECONDS
+
+    def _archive_move_health(self) -> dict[str, Any]:
+        try:
+            return self.mover.to_health()
+        except Exception as exc:                 # noqa: BLE001 - a line of the health file is never what fails
+            return {"words": f"archive: could not be counted ({exc.__class__.__name__}: {exc})", "problem": False}
+
+    def _move_old_days(self) -> None:
+        """Once an hour, after a cycle's sweeps and never inside one: raw books older
+        than seven days go to the NAS."""
+        if not self._room_for_a_move():
+            return
+        try:
+            self.mover.look()
+        except Exception as exc:  # noqa: BLE001 - moving the archive is never why the recorder stops
+            self.log.warning("archive move failed %s", fields(error=f"{exc.__class__.__name__}: {exc}",
+                                                            note="looked at again in an hour"), exc_info=True)
 
     def remove_leftovers(self) -> list[str]:
         """Its own temporary files and the archive's orphan parts, taken away at start.
@@ -1338,6 +1375,9 @@ class MarketRecorder:
                 for name, job in self.jobs.items()
             },
             "archive": str(self.archive_root),
+            # Where the raw books are: this PC's seven days, the NAS's older ones,
+            # or the days waiting for a NAS that does not answer.
+            "archive_move": self._archive_move_health(),
             "series": self.series.usage(),
             "position": {
                 "clause": self.position_clause(),

@@ -874,6 +874,7 @@ def cmd_market_status(args: argparse.Namespace) -> int:
         print(f"Price series (derived from the prices snapshots, read by the item screen): "
               f"{human_bytes(series['bytes'])} in {series['files']:,} files over {series['days']} day(s)")
         print()
+    _print_archive_places(recorder)
     if not report["kinds"]:
         print(f"{INFO} No snapshots on disk yet.")
         return 0
@@ -884,6 +885,32 @@ def cmd_market_status(args: argparse.Namespace) -> int:
     print(f"  {'total':16} {human_bytes(report['total_bytes']):>10}"
           f"   ~{human_bytes(report['per_day_bytes'])}/day   ~{human_bytes(report['projected_year_bytes'])}/year")
     return 0
+
+
+def _print_archive_places(recorder: Any) -> None:
+    """Both places the raw books are: this PC's last seven days, and the NAS."""
+    from . import nas
+    from .archive_move import MOVED_KINDS, day_and_month
+
+    mover = recorder.mover
+    mover.count_local()
+    print("Archive (" + ", ".join(MOVED_KINDS) + ")")
+    print(f"  on this PC             {mover.archive_root}")
+    print(f"                         {mover.local_days} day(s), {human_bytes(mover.local_bytes)}")
+    print(f"  on the NAS             {mover.nas_root}")
+    days = mover.nas_days()
+    if days:
+        print(f"                         {len(days)} day(s), {human_bytes(mover.nas_bytes())}, "
+              f"since {day_and_month(days[0])}")
+    else:
+        print("                         nothing moved yet")
+    waiting = mover.waiting_words()
+    if waiting:
+        print(f"{BAD} {waiting}")
+    down = nas.words(mover.nas_root)
+    if down:
+        print(f"{BAD} {down}")
+    print()
 
 
 # --------------------------------------------------------------------------- #

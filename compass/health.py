@@ -105,10 +105,12 @@ class Cell:
     value: str
     detail: str = ""
     problem: bool = False
+    #: A line across the page rather than one of the paired cells.
+    wide: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {"key": self.key, "label": self.label, "value": self.value,
-                "detail": self.detail, "problem": self.problem}
+                "detail": self.detail, "problem": self.problem, "wide": self.wide}
 
 
 # ------------------------------------------------------------- small words --
@@ -193,12 +195,16 @@ def _stamped_in_the_future(health: Mapping[str, Any], now: _dt.datetime) -> str:
     """"health file stamped in the future, at 19:00", or "" for one stamped in the past.
 
     A frozen recorder whose file was stamped tomorrow read green "alive" for as
-    long as it stayed frozen: its heartbeat never looked old.
+    long as it stayed frozen: its heartbeat never looked old.  A stamp on another
+    day names the day: "at 17:22 on 17 September" read at 17:22 today is not "at
+    17:22", which looks like now.
     """
     stamp = parse_time(str(health.get("checked_at") or health.get("written_at") or ""))
     if stamp is None or (stamp - now).total_seconds() <= 60:
         return ""
-    return f"health file stamped in the future, at {when(stamp.isoformat())}"
+    local = stamp.astimezone()
+    day = "" if local.date() == now.astimezone().date() else f" on {local.day} {local:%B}"
+    return f"health file stamped in the future, at {when(stamp.isoformat())}{day}"
 
 
 # ------------------------------------------------------------ the programs --
@@ -641,7 +647,29 @@ def _data_cells(settings: Settings, now: _dt.datetime) -> list[Cell]:
     cells.append(Cell("build", "Game build", str(build or "not read"), detail))
 
     cells.append(_reference_cell(settings, now, refresh or {}))
+    cells.append(_archive_cell(health))
     return cells
+
+
+def _archive_cell(health: Mapping[str, Any] | None) -> Cell:
+    """"on this PC 7 days, 8.4 GB · on the NAS since 10 September", or in red the
+    days waiting for a NAS that does not answer - as the recorder last said it."""
+    said = (health or {}).get("archive_move") or {}
+    if not said:
+        return Cell("archive", "Archive", "not said by the recorder yet", "", wide=True)
+    where = str(said.get("nas_directory") or "")
+    if said.get("problem"):
+        here = (f"on this PC {int(said.get('local_days') or 0)} days, "
+                f"{_bytes(int(said.get('local_bytes') or 0))}; nothing is removed until its copy on the NAS is checked")
+        return Cell("archive", "Archive", str(said.get("words") or ""), here, problem=True, wide=True)
+    return Cell("archive", "Archive", str(said.get("words") or ""),
+                f"days older than seven move to {where}" if where else "", wide=True)
+
+
+def _bytes(value: int) -> str:
+    from .archive import human_bytes
+
+    return human_bytes(value)
 
 
 def account_read_failed(last: Mapping[str, Any]) -> str:

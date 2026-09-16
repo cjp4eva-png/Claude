@@ -58,9 +58,12 @@ def _day(stamp: _dt.datetime) -> str:
 
 
 class SeriesStore:
-    def __init__(self, root: str | Path, *, log: Any = None) -> None:
+    def __init__(self, root: str | Path, *, log: Any = None, nas_prices_dir: str | Path | None = None) -> None:
         self.root = Path(root)
         self.log = log
+        #: Where prices days older than seven days have moved (storage.nas_directory),
+        #: for re-folding a cut line from a day that is no longer on this PC.
+        self.nas_prices_dir = Path(nas_prices_dir) if nas_prices_dir else None
         self._last: dict[int, tuple[int | None, int | None, int, int]] = {}
         self._last_day: str | None = None
         self._folded: set[str] | None = None
@@ -95,6 +98,18 @@ class SeriesStore:
                 self._folded = set(str(n) for n in data.get("snapshots", []))
                 self._incomplete = {str(k): int(v) for k, v in (data.get("incomplete") or {}).items()}
         return self._folded
+
+    def owed_in(self, folder: str | Path) -> list[str]:
+        """The whole snapshots in one prices day the series has not folded yet.
+
+        A prices day moves to the NAS only when this is empty: the fold only ever
+        reads the days on this PC, so a day that left with a snapshot unfolded
+        would leave its points out of the series for good.
+        """
+        done = self.folded()
+        return sorted(p.name for p in Path(folder).rglob("*.jsonl*")
+                      if p.is_file() and not p.name.endswith((".part", ".tmp"))
+                      and p.name not in done and p.name not in self._incomplete)
 
     def _folded_from_the_series(self) -> set[str]:
         """Every snapshot no newer than the newest point the series holds."""
@@ -261,20 +276,49 @@ class SeriesStore:
                   target.parent.name, target.name, len(cut))
         if at is None or self._prices_dir is None:
             return
-        from .archive import snapshot_time
+        from . import nas
+        from .archive import read_snapshot, snapshot_time
+
+        def near(listed: list[Path]) -> Path | None:
+            # Named by the second the sweep started, which can be a second or two
+            # before the header's own stamp.
+            found = [path for path in listed
+                     if not path.name.endswith((".part", ".tmp", ".moving")) and snapshot_time(path) is not None
+                     and abs((snapshot_time(path) - at).total_seconds()) <= 3]
+            return found[0] if found else None
 
         day = self._prices_dir / _day(at)
-        # Named by the second the sweep started, which can be a second or two
-        # before the header's own stamp.
-        near = [path for path in (sorted(day.glob("*.jsonl*")) if day.is_dir() else [])
-                if not path.name.endswith((".part", ".tmp")) and snapshot_time(path) is not None
-                and abs((snapshot_time(path) - at).total_seconds()) <= 3]
-        snapshot = near[0] if near else None
+        where = "the archive"
+        snapshot = near(sorted(day.glob("*.jsonl*")) if day.is_dir() else [])
+        if snapshot is None and self.nas_prices_dir is not None:
+            # A day more than seven days old has moved to the NAS: it is read there.
+            moved = self.nas_prices_dir / _day(at)
+            where = "the archive or on the NAS"
+            try:
+                snapshot = near(nas.look(moved, lambda p: sorted(Path(p).glob("*.jsonl*")) if Path(p).is_dir() else [],
+                                         seconds=30))
+            except nas.NasNotAnswering as exc:
+                self._say("price series: the snapshot of %s is not on this PC and %s; those points stay lost",
+                          at.isoformat(), exc)
+                return
+            except OSError:
+                snapshot = None
+            if snapshot is not None:
+                where = "the NAS"
         if snapshot is None:
-            self._say("price series: the snapshot of %s is not in the archive; those points stay lost", at.isoformat())
+            self._say("price series: the snapshot of %s is not in %s; those points stay lost", at.isoformat(), where)
             return
         bucket = int(target.name.split(".")[0])
-        header, rows, trailer = iter_snapshot(snapshot)
+        if where == "the NAS":
+            try:
+                header, whole_rows, trailer = nas.look(snapshot, lambda p: read_snapshot(Path(p)), seconds=120)
+            except OSError as exc:
+                self._say("price series: the snapshot of %s on the NAS could not be read (%s); those points stay lost",
+                          at.isoformat(), exc)
+                return
+            rows = iter(whole_rows)
+        else:
+            header, rows, trailer = iter_snapshot(snapshot)
         items: dict[str, list[int | None]] = {}
         for row in rows:
             try:
@@ -292,8 +336,8 @@ class SeriesStore:
         with target.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps({"t": at.isoformat(), "anchor": True, "i": items},
                                     separators=(",", ":")) + "\n")
-        self._say("price series: %d point(s) of %s folded again into %s/%s from %s", len(items),
-                  at.isoformat(), target.parent.name, target.name, snapshot.name)
+        self._say("price series: %d point(s) of %s folded again into %s/%s from %s in %s", len(items),
+                  at.isoformat(), target.parent.name, target.name, snapshot.name, where)
 
     def _compress_day(self, day: str) -> None:
         folder = self.root / day

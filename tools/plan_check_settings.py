@@ -72,6 +72,8 @@ def write_scratch_settings(into: Path, *, config: Path | None = None,
     storage["state_directory"] = str(state)
     storage["gap_database"] = str(into / "gaps.sqlite")
     storage["allow_delete"] = False
+    # A scratch store never moves anything onto his NAS.
+    storage["nas_directory"] = str(into / "nas-archive")
     raw["storage"] = storage
     logging = dict(raw.get("logging") or {})
     logging["directory"] = str(into / "logs")

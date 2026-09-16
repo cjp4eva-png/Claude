@@ -351,6 +351,7 @@ which line to look at and why.
 | `directory` | `%UserProfile%/GW2Compass/archive` | Folder where collected data is written, as one file per sweep. %UserProfile% is filled in automatically (on Windows it is C:/Users/<you>). Forward slashes are fine in a path. Point this at a drive with room to grow if you sweep the whole market. |
 | `gap_database` | `%UserProfile%/GW2Compass/archive/gaps.sqlite` | File recording every hole in the data - what was missing, when, and why. |
 | `state_directory` | `%UserProfile%/GW2Compass/state` | Folder holding progress and health files. Deleting these loses the ability to resume an interrupted sweep, nothing more. |
+| `nas_directory` | `N:/GW2 Compass/archive/market` | Where the market recorder moves its raw order books and prices (listings, listings-watch, prices) once a day folder is more than seven days old. Every file is copied and its size and hash checked before the folder on this PC is removed; while this folder cannot be reached nothing is removed. The price series, the gap database and the account files stay on this PC. |
 | `retention_days` | _empty_ | How many days of collected data to keep. Empty means keep everything forever. Nothing is ever deleted automatically - see allow_delete. |
 | `allow_delete` | `false` | Must be turned on before the 'prune' command will delete anything. Left off, old data is only ever listed, never removed. |
 

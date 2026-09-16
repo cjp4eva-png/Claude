@@ -73,7 +73,9 @@ class HealthFilesThatCannotBeTrustedTests(unittest.TestCase):
         self.path.write_text(json.dumps({"checked_at": tomorrow.isoformat(), "jobs": {}}), encoding="utf-8")
         row = self.row()
         self.assertEqual(("cannot say", "bad"), (row["chip"], row["tone"]))
-        self.assertEqual(f"health file stamped in the future, at {tomorrow.astimezone():%H:%M}", row["saying"])
+        local = tomorrow.astimezone()
+        self.assertEqual(f"health file stamped in the future, at {local:%H:%M} on {local.day} {local:%B}",
+                         row["saying"])
 
 
 class TheFrozenRefreshJobTests(unittest.TestCase):
