@@ -404,12 +404,12 @@ class TheHealthRow(unittest.TestCase):
         clock = _dt.datetime.fromisoformat("2026-09-16T17:42:00+00:00").astimezone().strftime("%H:%M")
         self.assertEqual(f"open; last question at {clock} from Claude", self.row()["saying"])
 
-    def test_on_but_not_running_is_a_fault_the_puller_mends(self) -> None:
+    def test_on_but_not_running_is_a_fault_and_says_how_to_mend_it(self) -> None:
         setup(self.state)
         self.beat()
         row = self.row(running=False)
         self.assertTrue(row["problem"])
-        self.assertIn("The puller starts it within a minute", " ".join(row["notes"]))
+        self.assertIn("python -m compass door run", " ".join(row["notes"]))
 
     def test_the_window_carries_the_row(self) -> None:
         with mock.patch.object(health, "_recorder_row", lambda s, n: health.Row("recorder", "r", health.Chip("alive"))), \

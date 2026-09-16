@@ -8,8 +8,9 @@ himself, later, and nothing here writes, installs or starts one.
 It is on when ``state/door/door.json`` says so, and nothing in the settings file
 changes.  ``python -m compass door setup``, run by the owner, writes that file
 and prints a one-time setup code; ``door on`` and ``door off`` flip it; ``door
-status`` says what the files say.  The puller's keeper starts the door within a
-minute when it is on and not running, and stops it when it is off.
+status`` says what the files say.  ``door run`` is the process; nothing starts it
+by itself yet (a no-window launcher kept by the puller is waiting on the owner's
+go), and it closes itself within ten seconds of the door being switched off.
 
 Every question is behind the login the protocol asks of a remote server and the
 claude.ai connector expects: OAuth 2.1, dynamic client registration, an

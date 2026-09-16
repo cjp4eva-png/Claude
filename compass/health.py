@@ -423,8 +423,8 @@ def _door_row(settings: Settings, now: _dt.datetime) -> Row:
     running = look_at(health.get("pid")) if health.get("alive") else None
     if running is None or _too_quiet(health.get("written_at"), now):
         return _stopped_row("door", "Door", health.get("written_at"),
-                            "The puller starts it within a minute. If this line is still red at {by}, "
-                            "something else is wrong.", "", now, minutes_to_restart=1)
+                            "Nothing starts it by itself yet: on DEDICATED-PC run python -m compass door run, "
+                            "or switch it off with python -m compass door off.", "", now, minutes_to_restart=1)
     port = health.get("port") or door.get("port")
     last = health.get("last_question") or {}
     notes = [str(health.get("doing") or "")] if health.get("doing") else []

@@ -2096,8 +2096,8 @@ def cmd_door_setup(args: argparse.Namespace) -> int:
     settings = load_settings(args.config)
     code = setup(settings.storage.state_directory)
     port = port_of(settings.storage.state_directory)
-    print(f"{OK} The door is on. It listens on this computer only (127.0.0.1:{port}); the puller starts it "
-          f"within a minute.")
+    print(f"{OK} The door is on. It listens on this computer only (127.0.0.1:{port}) once it is running:")
+    print("       python -m compass door run")
     print(f"       Files: {door_folder(settings.storage.state_directory)}")
     print()
     print(f"       Setup code ({SETUP_CODE_WORDS} words, valid for 24 hours, shown only this once):")
@@ -2116,7 +2116,8 @@ def cmd_door_switch(args: argparse.Namespace) -> int:
     if not switch(settings.storage.state_directory, on):
         print(f"{BAD} The door has never been set up. Run 'python -m compass door setup' first.")
         return 1
-    print(f"{OK} The door is {'on' if on else 'off'}. The puller {'opens' if on else 'closes'} it within a minute.")
+    print(f"{OK} The door is {'on' if on else 'off'}. "
+          + ("Start it with: python -m compass door run" if on else "A running door closes itself within ten seconds."))
     return 0
 
 
@@ -2347,13 +2348,13 @@ def build_parser() -> argparse.ArgumentParser:
     ).add_subparsers(dest="door_command")
     p = door.add_parser("setup", help="turn the door on and print the one-time setup code for the login page")
     p.set_defaults(func=cmd_door_setup)
-    p = door.add_parser("on", help="open the door again (the puller starts it within a minute)")
+    p = door.add_parser("on", help="switch the door on again (then start it with 'door run')")
     p.set_defaults(func=cmd_door_switch)
-    p = door.add_parser("off", help="close the door (the puller stops it within a minute)")
+    p = door.add_parser("off", help="switch the door off (a running door closes itself within ten seconds)")
     p.set_defaults(func=cmd_door_switch)
     p = door.add_parser("status", help="what the door's files say: on or off, running, pass phrase, last question")
     p.set_defaults(func=cmd_door_status)
-    p = door.add_parser("run", help="the door process itself (started by the puller, not by hand)")
+    p = door.add_parser("run", help="the door process itself: the questions on 127.0.0.1 while the door is on")
     p.add_argument("--quiet", action="store_true", help="log to the file only")
     p.set_defaults(func=cmd_door_run)
     p = sub.add_parser("serve", help="run the local server without opening a window (for a browser tab)")
