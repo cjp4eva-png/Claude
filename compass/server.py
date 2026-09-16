@@ -316,7 +316,8 @@ class AppState:
             "cards": list(screen.CARDS),
             "pin": screen.pin_card(pin, found),
             "position": screen.position_card(position, found, now,
-                                             on_map=_name_of(maps, position)),
+                                             on_map=_name_of(maps, position),
+                                             problem=self.position_problem()),
             "timed": screen.timed_card(self.timed_on(found, now)),
             "wvw": screen.wvw_card(self.wvw_on(found, now)),
             "places": screen.places_card(found),
@@ -437,6 +438,15 @@ class AppState:
             self.log.debug("could not read the position: %s", exc)
             return None
 
+    def position_problem(self) -> str:
+        """"the position file was unreadable; last good 01:34", or ""."""
+        from .maps import position
+
+        try:
+            return position.read_latest_said(self.settings.storage.state_directory)[1]
+        except Exception:  # noqa: BLE001 - a sentence is never a crash
+            return ""
+
     def position_payload(self, found: Any, now: _dt.datetime) -> dict[str, Any]:
         from .screens import map as screen
 
@@ -444,7 +454,8 @@ class AppState:
 
         position = self.position()
         maps = maps_on_disk(str(self.settings.reference.directory))
-        return screen.position_card(position, found, now, on_map=_name_of(maps, position))
+        return screen.position_card(position, found, now, on_map=_name_of(maps, position),
+                                    problem=self.position_problem())
 
     def timed_on(self, found: Any, now: _dt.datetime) -> list[dict[str, Any]]:
         """The timed things that start on this map, soonest first."""

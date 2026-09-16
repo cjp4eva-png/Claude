@@ -313,7 +313,11 @@ def _recorder_row(settings: Settings, now: _dt.datetime) -> Row:
         notes.insert(0, f"working: {health['doing']}")
     feed = (health.get("position") or {})
     if feed.get("clause"):
-        notes.append(str(feed["problem"]) if feed.get("problem") else str(feed["clause"]))
+        notes.append(str(feed["clause"]))
+    if feed.get("problem") and not feed.get("port_held"):
+        notes.append(str(feed["problem"]))
+    if feed.get("dropped_words"):
+        notes.append(str(feed["dropped_words"]))
     quiet = _too_quiet(health.get("checked_at"), now)
     if running is None or quiet:
         trailing = (f"Last price sweep {when(last.get('finished_at'))} · "
@@ -329,6 +333,10 @@ def _recorder_row(settings: Settings, now: _dt.datetime) -> Row:
         if _ended(health):
             row.notes.insert(0, _ended(health))
         return row
+    if feed.get("port_held") and feed.get("problem"):
+        # Alive, and deaf: the feed cannot listen until the other program lets go.
+        return _with_write_faults(Row("recorder", "Market recorder", Chip("feed port held", "bad"),
+                                      str(feed["problem"]), [saying] + notes, problem=True), health)
     return _with_write_faults(Row("recorder", "Market recorder", Chip("alive"), saying, notes), health)
 
 

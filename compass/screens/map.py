@@ -114,7 +114,7 @@ def drop_words(character: str, at: Any, now: _dt.datetime) -> str:
 
 
 def position_card(position: Any, found: Any, now: _dt.datetime, *,
-                  on_map: str = "") -> dict[str, Any]:
+                  on_map: str = "", problem: str = "") -> dict[str, Any]:
     """Where he is, how long ago that was said, and the dot to draw.
 
     Three ages, as the board has them: live, then grey after ten seconds with
@@ -127,14 +127,21 @@ def position_card(position: Any, found: Any, now: _dt.datetime, *,
     is on, never the one being looked at, because a line that says he is
     somewhere he is not is worse than a line that says nothing.
     """
-    from ..maps.position import GONE_SECONDS, STALE_SECONDS
+    from ..maps.position import GONE_SECONDS, STALE_SECONDS, ago_words, map_words
 
     if position is None:
-        return {"title": YOUR_POSITION, "line": NO_POSITION, "dot": None,
+        # A cut latest.json is not "no position received yet": that is what it
+        # said on 16 September beside a day file full of packets.
+        return {"title": YOUR_POSITION, "line": problem or NO_POSITION, "dot": None,
                 "source": POSITION_SOURCE}
     who = position.character or position.machine or "someone"
     here = getattr(found, "id", None)
     where = on_map or (found.name if found is not None and position.map_id == here else "")
+    # A map the reference does not know is still a map, said with its number.
+    where = map_words(where, position.map_id)
+    # Packets come from any PC he plays on, so the line says which.
+    if position.machine:
+        where = f"{where}, from {position.machine}"
     ago = position.seconds_since(now)
     at = position.on(found)
     dot = None
@@ -142,13 +149,15 @@ def position_card(position: Any, found: Any, now: _dt.datetime, *,
         dot = {"x": at[0], "y": at[1], "name": who,
                "stale": ago is not None and ago >= STALE_SECONDS}
     if ago is None:
-        line = f"{who}{f' on {where}' if where else ''}"
+        line = f"{who} on {where}"
     elif ago >= GONE_SECONDS:
-        line = f"last seen at {_clock(position.arrived_at)}" + (f" on {where}" if where else "")
+        line = f"last seen at {_clock(position.arrived_at)} on {where}"
     elif ago >= STALE_SECONDS:
-        line = f"{who}{f' on {where}' if where else ''} · last seen {ago:.0f} s ago"
+        line = f"{who} on {where} · last seen {ago_words(ago)}"
     else:
-        line = f"{who}{f' on {where}' if where else ''} · {ago:.0f} s ago"
+        line = f"{who} on {where} · {ago_words(ago)}"
+    if problem:
+        line = f"{line} · {problem}"
     return {"title": YOUR_POSITION, "line": line, "dot": dot, "source": POSITION_SOURCE}
 
 

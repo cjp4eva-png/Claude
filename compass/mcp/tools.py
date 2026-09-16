@@ -629,15 +629,18 @@ class Questions:
                 spoken.append(f"The map shown is {this['name']}, {why}")
         else:
             ago = position.seconds_since(now)
-            on_map = _name_of(maps, position) or "a map this PC does not know"
+            from ..maps.position import map_words
+
+            on_map = map_words(_name_of(maps, position), position.map_id)
             region = found.region if (found is not None and found.id == position.map_id) else ""
             who = position.character or position.machine or "Someone"
             age = _seconds_words(ago)
+            machine = f", from {position.machine}" if position.machine else ""
             if ago is not None and ago >= GONE_SECONDS:
                 spoken = [f"The last position Compass received: {who} on {on_map}"
-                          f"{', ' + region if region else ''}, {age}"]
+                          f"{', ' + region if region else ''}{machine}, {age}"]
             else:
-                spoken = [f"{who} is on {on_map}{', ' + region if region else ''}, heard from {age}"]
+                spoken = [f"{who} is on {on_map}{', ' + region if region else ''}{machine}, heard {age}"]
             rows.append({"section": "position", "character": position.character, "machine": position.machine,
                          "map_id": position.map_id, "map": on_map, "region": region,
                          "seconds_ago": round(ago, 1) if ago is not None else None,
@@ -863,7 +866,7 @@ def _checklist_sentence(checklist: Mapping[str, Any]) -> str:
 def _seconds_words(seconds: float | None) -> str:
     if seconds is None:
         return "at a time not recorded"
-    if seconds < 90:
+    if seconds < 60:
         return f"{round(seconds)} seconds ago"
     minutes = seconds / 60
     if minutes < 90:

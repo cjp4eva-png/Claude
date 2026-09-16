@@ -25,7 +25,9 @@ needs the NAS or DEDICATED-PC.
 from __future__ import annotations
 
 import datetime as _dt
+import errno
 import json
+import math
 import socket
 import threading
 from dataclasses import dataclass
@@ -97,19 +99,31 @@ class Position:
         map and a position is simply not a position: it is dropped, not
         complained about.
         """
+        # Every field is checked before anything is kept.  On 16 September one
+        # packet whose map id was "Lion's Arch" ended the listener thread for good,
+        # and one carrying NaN made latest.json a file no JSON reader will take.
+        if not isinstance(payload, Mapping):
+            return None
+        machine, character = payload.get("machine"), payload.get("character")
+        if not isinstance(machine, str) or not machine.strip():
+            return None                     # the machine's name travels with the position
+        if not isinstance(character, str) or not character.strip():
+            return None
+        map_id = payload.get("map_id")
+        if isinstance(map_id, bool) or not isinstance(map_id, (int, float)) or not math.isfinite(map_id) \
+                or int(map_id) != map_id:
+            return None
         try:
-            map_id = payload.get("map_id")
-            x, y, z = float(payload["x"]), float(payload.get("y") or 0.0), float(payload["z"])
-        except (AttributeError, KeyError, TypeError, ValueError):
+            x, z = _finite(payload["x"]), _finite(payload["z"])
+            y = _finite(payload["y"]) if payload.get("y") is not None else 0.0
+        except (KeyError, TypeError, ValueError):
             return None
         facing = payload.get("facing")
         try:
-            pair = (float(facing[0]), float(facing[1])) if facing else None
-        except (IndexError, TypeError, ValueError):
+            pair = (_finite(facing[0]), _finite(facing[1])) if facing else None
+        except (IndexError, KeyError, TypeError, ValueError):
             pair = None
-        return cls(machine=str(payload.get("machine") or ""),
-                   character=str(payload.get("character") or ""),
-                   map_id=int(map_id) if map_id is not None else None,
+        return cls(machine=machine.strip(), character=character.strip(), map_id=int(map_id),
                    x=x, y=y, z=z, facing=pair,
                    at=str(payload.get("at") or ""),
                    arrived_at=str(arrived_at or ""))
@@ -145,6 +159,42 @@ class Position:
         return max(0.0, (now - when).total_seconds())
 
 
+def _finite(value: Any) -> float:
+    """A number that is a number: not text, not a list, not NaN, not infinity."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise TypeError("not a number")
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("not a finite number")
+    return number
+
+
+def ago_words(seconds: float | None) -> str:
+    """"12 s ago", "3 min ago", "10 h ago", "2 days ago": never seconds above a minute.
+
+    "34563 s ago" was the health window's position clause for a packet nine and a
+    half hours old.
+    """
+    if seconds is None:
+        return "at a time not recorded"
+    if seconds < 60:
+        return f"{seconds:.0f} s ago"
+    minutes = seconds / 60
+    if minutes < 90:
+        return f"{minutes:.0f} min ago"
+    hours = minutes / 60
+    if hours < 48:
+        return f"{hours:.0f} h ago"
+    return f"{hours / 24:.0f} days ago"
+
+
+def map_words(name: str, map_id: int | None) -> str:
+    """The map by name, or "an unknown map (999999)" when the reference does not know it."""
+    if name:
+        return name
+    return f"an unknown map ({map_id})" if map_id is not None else "an unknown map"
+
+
 def _read_time(stamp: Any) -> _dt.datetime | None:
     text = str(stamp or "").strip().replace("Z", "+00:00")
     if not text:
@@ -168,40 +218,113 @@ def day_path(state_dir: str | Path, when: _dt.datetime) -> Path:
     return folder_of(state_dir) / f"{when.astimezone(_dt.timezone.utc):%Y-%m-%d}.jsonl"
 
 
-def read_latest(state_dir: str | Path) -> Position | None:
-    """The newest packet, or None when none has ever arrived."""
+#: What a cut latest.json reads as, with the time of the last whole line kept.
+UNREADABLE = "the position file was unreadable; last good {clock}"
+UNREADABLE_NOTHING = "the position file was unreadable, and no packet before it was kept"
+
+
+def _row_position(row: Any) -> Position | None:
+    if not isinstance(row, Mapping) or not isinstance(row.get("position"), Mapping):
+        return None
+    return Position.from_payload(row["position"], arrived_at=str(row.get("arrived_at") or ""))
+
+
+def _last_whole_line(state_dir: str | Path) -> Position | None:
+    """The newest packet the day files hold whole, newest day first."""
+    folder = folder_of(state_dir)
+    try:
+        days = sorted(folder.glob("????-??-??.jsonl"), reverse=True)
+    except OSError:
+        return None
+    for day in days[:2]:
+        try:
+            with day.open("rb") as handle:
+                handle.seek(0, 2)
+                handle.seek(max(0, handle.tell() - 64 * 1024))
+                tail = handle.read().decode("utf-8", "replace").splitlines()
+        except OSError:
+            continue
+        for line in reversed(tail):
+            try:
+                position = _row_position(json.loads(line))
+            except ValueError:
+                continue
+            if position is not None:
+                return position
+    return None
+
+
+def read_latest_said(state_dir: str | Path) -> tuple[Position | None, str]:
+    """``(position, problem)``: the newest packet, and what is wrong with the file, if anything.
+
+    A cut latest.json used to read as "no position received yet" beside a day
+    file full of packets.  Now the last whole line of the day file answers, and
+    the problem says "the position file was unreadable; last good 01:34".
+    """
     path = path_of(state_dir)
     if not path.is_file():
-        return None
+        return None, ""
     try:
         found = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return None
-    packet = found.get("position")
-    if not isinstance(packet, Mapping):
-        return None
-    return Position.from_payload(packet, arrived_at=str(found.get("arrived_at") or ""))
+        kept = _last_whole_line(state_dir)
+        if kept is None:
+            return None, UNREADABLE_NOTHING
+        return kept, UNREADABLE.format(clock=_clock_of(kept.arrived_at))
+    return _row_position(found), ""
+
+
+def read_latest(state_dir: str | Path) -> Position | None:
+    """The newest packet, or None when none has ever arrived."""
+    return read_latest_said(state_dir)[0]
+
+
+def _clock_of(stamp: Any) -> str:
+    when = _read_time(stamp)
+    return when.astimezone().strftime("%H:%M") if when is not None else "?"
 
 
 def keep(state_dir: str | Path, payload: Mapping[str, Any], arrived: _dt.datetime) -> Position | None:
     """Write the newest packet down and add it to the day's line file.
 
     Both, every time: the newest is what the two screens read, and the day's
-    file is the record the owner asked to keep on 15 September.
+    file is the record the owner asked to keep on 15 September.  Only a packet
+    whose every number is a number reaches either: NaN was once written into
+    both, and neither was JSON after it.
     """
+    from gw2api.storage import replace_patiently
+
     position = Position.from_payload(payload, arrived_at=arrived.isoformat())
     if position is None:
         return None
     folder = folder_of(state_dir)
     folder.mkdir(parents=True, exist_ok=True)
     row = {"position": position.payload(), "arrived_at": position.arrived_at}
+    line = json.dumps(row, allow_nan=False) + "\n"
     path = path_of(state_dir)
     tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(row) + "\n", encoding="utf-8")
-    tmp.replace(path)
-    with day_path(state_dir, arrived).open("a", encoding="utf-8") as lines:
-        lines.write(json.dumps(row) + "\n")
+    tmp.write_text(line, encoding="utf-8")
+    # A second and no more: a packet a second is arriving behind this one, and a
+    # window reading latest.json lets go within that.
+    replace_patiently(tmp, path, tries=4, seconds=0.6)
+    day = day_path(state_dir, arrived)
+    with day.open("ab") as lines:
+        # A day line cut part-way is ended before this one is added, so the cut
+        # one never swallows the next.
+        size = lines.tell()
+        if size:
+            with day.open("rb") as check:
+                check.seek(size - 1)
+                if check.read(1) != b"\n":
+                    lines.write(b"\n")
+        lines.write(line.encode("utf-8"))
     return position
+
+
+#: A port another program holds: Windows says 10013 or 10048, POSIX says in use.
+HELD = {10013, 10048, errno.EADDRINUSE, errno.EACCES}
+#: How often a held port is tried again.
+RETRY_SECONDS = 60.0
 
 
 class Listener:
@@ -210,21 +333,55 @@ class Listener:
     One thread, one socket, and nothing sent: it reads broadcast packets and
     writes them down.  A port already taken, a packet that is not ours, a
     folder that will not be written - none of them stop the recorder, which has
-    a market to record.
+    a market to record, and none of them stop this thread either: on 16
+    September one packet with a text map id ended it, and every packet after
+    that was ignored until the recorder restarted.
     """
 
     def __init__(self, state_dir: str | Path, *, port: int = PORT, logger: Any = None,
-                 now: Callable[[], _dt.datetime] | None = None) -> None:
+                 now: Callable[[], _dt.datetime] | None = None,
+                 retry_seconds: float = RETRY_SECONDS) -> None:
         self.state_dir = Path(state_dir)
         self.port = int(port)
         self.log = logger
         self.now = now or (lambda: _dt.datetime.now(tz=_dt.timezone.utc))
+        self.retry_seconds = float(retry_seconds)
         self.kept = 0
         self.dropped = 0
+        #: When the first packet in this run was dropped, for "since HH:MM".
+        self.dropped_since: str | None = None
+        #: The port held, or a write refused: said until the next listen or write works.
         self.problem: str | None = None
+        #: True while the problem is a port the recorder cannot listen on.
+        self.port_held = False
+        self._problem_since: str | None = None
         self._sock: socket.socket | None = None
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
+
+    # -- what is wrong, said once and cleared by itself ----------------------
+
+    def _fault(self, kind: str, sentence: str) -> None:
+        if self._problem_since is None or not (self.problem or "").startswith(kind):
+            self._problem_since = self.now().isoformat()
+        self.problem = f"{sentence} since {_clock_of(self._problem_since)}"
+
+    def _heal(self) -> None:
+        self.problem = None
+        self.port_held = False
+        self._problem_since = None
+
+    def _drop(self) -> None:
+        self.dropped += 1
+        if self.dropped_since is None:
+            self.dropped_since = self.now().isoformat()
+
+    def dropped_words(self) -> str:
+        """"dropped 3 unreadable packets since 10:51", or "" when none was."""
+        if not self.dropped:
+            return ""
+        noun = "packet" if self.dropped == 1 else "packets"
+        return f"dropped {self.dropped:,} unreadable {noun} since {_clock_of(self.dropped_since)}"
 
     # -- the socket ---------------------------------------------------------
 
@@ -235,11 +392,25 @@ class Listener:
             sock.bind(("", self.port))
             sock.settimeout(1.0)
         except OSError as exc:
-            self.problem = f"could not listen on port {self.port}: {exc}"
+            code = getattr(exc, "winerror", None) or exc.errno
+            if code in HELD:
+                self.port_held = True
+                self._fault("position feed: port", f"position feed: port {self.port} is held by another program")
+            else:
+                self.port_held = True
+                self._fault("position feed: port", f"position feed: could not listen on port {self.port} ({exc})")
             if self.log is not None:
-                self.log.warning("position feed: %s", self.problem)
+                self.log.warning("%s; tried again every minute", self.problem)
+            try:
+                sock.close()
+            except (OSError, UnboundLocalError):
+                pass
             return False
         self._sock = sock
+        if self.port_held:
+            if self.log is not None:
+                self.log.info("position feed listening on udp/%d again", self.port)
+            self._heal()
         return True
 
     def once(self) -> Position | None:
@@ -255,43 +426,61 @@ class Listener:
         return self.take(data)
 
     def take(self, data: bytes) -> Position | None:
-        """What to do with one packet's bytes, apart from where they came from."""
+        """What to do with one packet's bytes, apart from where they came from.
+
+        Anything that is not a whole packet of ours is dropped and counted - bytes
+        that are not JSON, a list, NaN or Infinity, a map id that is not a number,
+        a packet with no machine or no character.  Nothing here raises.
+        """
         try:
-            payload = json.loads(data.decode("utf-8"))
-        except (UnicodeDecodeError, ValueError):
-            self.dropped += 1
+            payload = json.loads(data.decode("utf-8"), parse_constant=_no_constants)
+        except (UnicodeDecodeError, ValueError, RecursionError):
+            self._drop()
             return None
         if not isinstance(payload, Mapping):
-            self.dropped += 1
+            self._drop()
             return None
         try:
             position = keep(self.state_dir, payload, self.now())
         except OSError as exc:
-            self.problem = f"could not write the position down: {exc}"
+            self._fault("could not write", f"could not write the position down: {exc}")
+            return None
+        except Exception:  # noqa: BLE001 - the ear never goes deaf over one packet
+            self._drop()
             return None
         if position is None:
-            self.dropped += 1
+            self._drop()
             return None
+        if self.problem and not self.port_held:
+            self._heal()                     # the write that works takes the sentence away
         self.kept += 1
         return position
 
     # -- the thread ---------------------------------------------------------
 
     def start(self) -> bool:
+        """Listen, or keep trying every minute; either way the thread is running."""
         if self._thread is not None:
-            return True
-        if not self.open():
-            return False
+            return self._sock is not None
+        listening = self.open()
         self._stop.clear()
         self._thread = threading.Thread(target=self._run, name="position-feed", daemon=True)
         self._thread.start()
-        if self.log is not None:
+        if listening and self.log is not None:
             self.log.info("position feed listening on udp/%d", self.port)
-        return True
+        return listening
 
     def _run(self) -> None:
         while not self._stop.is_set():
-            self.once()
+            try:
+                if self._sock is None:
+                    if self._stop.wait(self.retry_seconds):
+                        return
+                    self.open()
+                    continue
+                self.once()
+            except Exception:  # noqa: BLE001 - a thread that ends here would hear nothing again
+                self._drop()
 
     def stop(self) -> None:
         self._stop.set()
@@ -306,21 +495,33 @@ class Listener:
             self._thread = None
 
 
-def health_clause(position: Position | None, found_name: str, now: _dt.datetime) -> str:
+def _no_constants(word: str) -> Any:
+    raise ValueError(f"{word} is not a number a position can hold")
+
+
+def where_words(position: Position, found_name: str, now: _dt.datetime) -> str:
+    """"Babyrasta on Mistlock Sanctuary, from CHINO-DESKTOP, 3 min ago"."""
+    who = position.character or "someone"
+    where = map_words(found_name, position.map_id)
+    machine = f", from {position.machine}" if position.machine else ""
+    return f"{who} on {where}{machine}, {ago_words(position.seconds_since(now))}"
+
+
+def health_clause(position: Position | None, found_name: str, now: _dt.datetime, *,
+                  problem: str = "") -> str:
     """What the recorder's health says about the feed.
 
-    "position feed: none yet" until the Black Box block ships, and after that
-    "position: Babyrasta on Bava Nisos, 1 s ago".
+    "position feed: none yet" until a packet arrives, and after that "position:
+    Babyrasta on Bava Nisos, from CHINO-DESKTOP, 3 min ago".  A cut latest.json
+    says so with the last good time.
     """
     if position is None:
-        return NONE_YET
-    ago = position.seconds_since(now)
-    who = position.character or position.machine or "someone"
-    where = found_name or (f"map {position.map_id}" if position.map_id else "an unknown map")
-    when = f"{ago:.0f} s ago" if ago is not None else "just now"
-    return f"position: {who} on {where}, {when}"
+        return f"position: {problem}" if problem else NONE_YET
+    said = f"position: {where_words(position, found_name, now)}"
+    return f"{said} · {problem}" if problem else said
 
 
 __all__ = ["PORT", "DIRNAME", "LATEST", "INCHES_PER_METRE", "Z_SIGN", "STALE_SECONDS", "GONE_SECONDS",
            "NONE_YET", "Position", "Listener", "folder_of", "path_of", "day_path",
-           "read_latest", "keep", "health_clause"]
+           "read_latest", "read_latest_said", "keep", "health_clause", "where_words", "ago_words",
+           "map_words", "UNREADABLE"]

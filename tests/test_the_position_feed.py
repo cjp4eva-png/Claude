@@ -211,18 +211,18 @@ class TheThreeAgesTests(unittest.TestCase):
 
     def test_live_reads_who_where_and_how_long_ago(self) -> None:
         card = screen.position_card(self.at(1), self.map, NOW)
-        self.assertEqual("Babyrasta on Bava Nisos · 1 s ago", card["line"])
+        self.assertEqual("Babyrasta on Bava Nisos, from CHINO-DESKTOP · 1 s ago", card["line"])
         self.assertFalse(card["dot"]["stale"])
 
     def test_after_ten_seconds_the_dot_greys_and_the_line_says_last_seen(self) -> None:
         card = screen.position_card(self.at(12), self.map, NOW)
-        self.assertEqual("Babyrasta on Bava Nisos · last seen 12 s ago", card["line"])
+        self.assertEqual("Babyrasta on Bava Nisos, from CHINO-DESKTOP · last seen 12 s ago", card["line"])
         self.assertTrue(card["dot"]["stale"])
 
     def test_after_five_minutes_it_stops_pretending(self) -> None:
         card = screen.position_card(self.at(400), self.map, NOW)
         seen = (NOW - _dt.timedelta(seconds=400)).astimezone()
-        self.assertEqual(f"last seen at {seen:%H:%M} on Bava Nisos", card["line"])
+        self.assertEqual(f"last seen at {seen:%H:%M} on Bava Nisos, from CHINO-DESKTOP", card["line"])
 
     def test_it_names_the_map_he_is_on_not_the_one_being_looked_at(self) -> None:
         """He can ask for another map, and his pin can be on another map.  A
@@ -231,13 +231,14 @@ class TheThreeAgesTests(unittest.TestCase):
         elsewhere = feed.Position.from_payload(a_packet(map_id=1210),
                                                arrived_at=NOW.isoformat())
         card = screen.position_card(elsewhere, self.map, NOW, on_map="Crystal Oasis")
-        self.assertEqual("Babyrasta on Crystal Oasis · 0 s ago", card["line"])
+        self.assertEqual("Babyrasta on Crystal Oasis, from CHINO-DESKTOP · 0 s ago", card["line"])
         self.assertIsNone(card["dot"], "and no dot on a map he is not on")
 
-    def test_and_with_no_name_to_hand_it_says_nothing_rather_than_the_wrong_one(self) -> None:
+    def test_and_with_no_name_to_hand_it_says_the_map_by_its_number(self) -> None:
+        """(C12.4) A map the reference does not know is still a map: never the wrong name."""
         elsewhere = feed.Position.from_payload(a_packet(map_id=1210),
                                                arrived_at=NOW.isoformat())
-        self.assertEqual("Babyrasta · 0 s ago",
+        self.assertEqual("Babyrasta on an unknown map (1210), from CHINO-DESKTOP · 0 s ago",
                          screen.position_card(elsewhere, self.map, NOW)["line"])
 
     def test_and_every_line_says_where_the_fact_came_from(self) -> None:
@@ -319,7 +320,7 @@ class TheRecordersOwnWordsTests(unittest.TestCase):
     def test_and_then_who_is_where_and_how_long_ago(self) -> None:
         got = feed.Position.from_payload(
             a_packet(), arrived_at=(NOW - _dt.timedelta(seconds=1)).isoformat())
-        self.assertEqual("position: Babyrasta on Bava Nisos, 1 s ago",
+        self.assertEqual("position: Babyrasta on Bava Nisos, from CHINO-DESKTOP, 1 s ago",
                          feed.health_clause(got, "Bava Nisos", NOW))
 
     def test_the_names_are_read_without_reading_every_map(self) -> None:

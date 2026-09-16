@@ -1309,7 +1309,10 @@ class MarketRecorder:
                 "port": position_feed.PORT,
                 "kept": self.positions.kept,
                 "dropped": self.positions.dropped,
+                "dropped_words": self.positions.dropped_words(),
                 "problem": self.positions.problem,
+                # A port another program holds turns the row red until it listens.
+                "port_held": self.positions.port_held,
             },
             # Every folder it could not write, in one sentence each, until a
             # write there works again; and the log lines it could not write.
@@ -1339,7 +1342,7 @@ class MarketRecorder:
         name of the map is looked up, never the map.
         """
         try:
-            where = position_feed.read_latest(self.settings.storage.state_directory)
+            where, problem = position_feed.read_latest_said(self.settings.storage.state_directory)
         except Exception:                        # noqa: BLE001 - never a fault of the market
             return position_feed.NONE_YET
         name = ""
@@ -1348,7 +1351,7 @@ class MarketRecorder:
                 name = map_names(str(self.settings.reference.directory)).get(where.map_id, "")
             except Exception:                    # noqa: BLE001 - a nameless map is still a map
                 name = ""
-        return position_feed.health_clause(where, name, self.clock.now())
+        return position_feed.health_clause(where, name, self.clock.now(), problem=problem)
 
     def write_health(self) -> Path:
         # Two writers now - the loop between jobs and the heartbeat during one -
