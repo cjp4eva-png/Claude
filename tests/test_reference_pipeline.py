@@ -42,6 +42,10 @@ class FakeSource(ReferenceSource):
         self.fail_with: Exception | None = None
         self.crash_after_partial_write = False
         self.fetches = 0
+        #: A count of things the source could NOT account for, when a test wants
+        #: one.  Left out of the counts entirely unless it is set, so the tests
+        #: that assert the whole record_counts dict are untouched.
+        self.missing: int | None = None
 
     def fetch(self, staging: Path, settings: Settings) -> Fetched:
         self.fetches += 1
@@ -56,7 +60,10 @@ class FakeSource(ReferenceSource):
 
     def validate(self, path: Path) -> Validation:
         data = json.loads(path.read_text(encoding="utf-8"))
-        return Validation(counts={"rows": len(data["rows"])}, version=str(data.get("version")))
+        counts = {"rows": len(data["rows"])}
+        if self.missing is not None:
+            counts["missing"] = self.missing
+        return Validation(counts=counts, version=str(data.get("version")))
 
     def diff(self, old: Path, new: Path) -> list[str]:
         a = set(json.loads(old.read_text())["rows"])
@@ -286,6 +293,59 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(10, len(json.loads(self.live(store).read_text())["rows"]))
         self.assertEqual("stale", store.manifest.get("estreya").status)
         self.assertEqual({"rows": 10}, store.manifest.get("estreya").record_counts)
+
+    def test_fewer_missing_rows_is_adopted_not_refused(self) -> None:
+        """api-skins, refused every hour from 18:32 on 15 September.
+
+        Two skin ids the API had never had data for started resolving, so the
+        count of things it could not account for fell from 2 to 0 - the data
+        getting better - and the guard read it as the dataset collapsing.
+        """
+        store = self.store()
+        self.source.missing = 2
+        store.refresh("estreya")
+        self.assertEqual({"rows": 10, "missing": 2}, store.manifest.get("estreya").record_counts)
+
+        self.source.missing = 0
+        self.source.upstream = {"version": "2", "rows": list(range(10))}
+        outcome = store.refresh("estreya", force=True)
+        self.assertEqual("adopted", outcome.action)
+        self.assertEqual({"rows": 10, "missing": 0}, store.manifest.get("estreya").record_counts)
+
+    def test_but_the_fall_is_still_shown_in_the_diff(self) -> None:
+        """It is a change, and he should see it; it is just not a refusal."""
+        store = self.store()
+        self.source.missing = 2
+        store.refresh("estreya")
+        self.source.missing = 0
+        self.source.upstream = {"version": "2", "rows": list(range(10))}
+        with self.assertLogs(self.log, level="INFO") as captured:
+            store.refresh("estreya", force=True)
+        self.assertTrue(any("missing: 2 -> 0" in line for line in captured.output),
+                        str(captured.output))
+
+    def test_and_a_real_collapse_beside_it_is_still_refused(self) -> None:
+        """The guard is not switched off: only the keys that count faults are
+        exempt, and the records themselves are still watched."""
+        store = self.store()
+        self.source.missing = 2
+        store.refresh("estreya")
+        self.source.missing = 0
+        self.source.upstream = {"version": "2", "rows": [1]}       # 10 -> 1
+        outcome = store.refresh("estreya", force=True)
+        self.assertEqual("rejected", outcome.action)
+        self.assertIn("rows 10 -> 1", outcome.message)
+        self.assertNotIn("missing", outcome.message)
+
+    def test_which_counts_are_faults_rather_than_records(self) -> None:
+        from compass.pipeline import NOT_A_COLLAPSE
+
+        self.assertIn("missing", NOT_A_COLLAPSE)
+        self.assertIn("invalid", NOT_A_COLLAPSE)
+        self.assertNotIn("rows", NOT_A_COLLAPSE)
+        self.assertNotIn("records", NOT_A_COLLAPSE)
+        self.assertNotIn("with a precursor", NOT_A_COLLAPSE,
+                         "fewer precursors found IS a loss and must still refuse")
 
     def test_a_modest_decrease_within_the_threshold_is_allowed(self) -> None:
         store = self.store()

@@ -218,6 +218,27 @@ def sha256_of(path: Path) -> str:
     return f"sha256:{digest.hexdigest()}"
 
 
+#: Counts of things that are *wrong* rather than things that are there.
+#:
+#: The collapse guard exists to catch a dataset losing its records - a truncated
+#: download, an endpoint that started answering with nothing.  These keys count
+#: the opposite: rows the data could not account for.  When one of them falls it
+#: is the data getting better, and refusing an improvement is how api-skins came
+#: to be refused every hour from 18:32 on 15 September, when two skin ids the API
+#: had never had data for started resolving and "missing 2 -> 0" was read as the
+#: whole dataset collapsing.
+#:
+#: A fall in any of these is still reported in the diff, because it is a change
+#: and he should see it.  It is simply not a reason to throw the copy away.
+NOT_A_COLLAPSE = frozenset({
+    "missing",                                  # ids the source had no data for
+    "invalid",                                  # rows that did not survive reading
+    "empty",                                    # pages that carried nothing
+    "precursor the forge recipe does not take",  # a disagreement, not a record
+    "in the armory and not equipment",           # the same
+})
+
+
 def count_changes(old: dict[str, int], new: dict[str, int]) -> list[str]:
     lines = []
     for key in sorted(set(old) | set(new)):
@@ -653,6 +674,10 @@ class ReferenceStore:
         threshold = self.settings.reference.collapse_threshold
         if entry.has_copy:
             for key, before in entry.record_counts.items():
+                if key in NOT_A_COLLAPSE:
+                    # Fewer missing rows is the data getting better.  It shows in
+                    # the diff; it is never a reason to refuse the copy.
+                    continue
                 after = validation.counts.get(key)
                 if after is not None and before > 0 and after < before * threshold:
                     problems.append(
@@ -984,7 +1009,7 @@ class ReferenceStore:
 __all__ = [
     "DAILY_AFTER_A_BUILD_CHANGE_DAYS",
     "ReferenceSource", "ReferenceStore", "RefreshOutcome", "RefreshError",
-    "Fetched", "Validation", "sha256_of", "count_changes", "GROUPS",
+    "Fetched", "Validation", "sha256_of", "count_changes", "GROUPS", "NOT_A_COLLAPSE",
     "HISTORY_DIRNAME", "CHANGES_FILENAME",
     "FETCHING", "VERIFYING", "PUTTING_IN_USE",
     "LAST_BUILD_FILENAME", "last_build_path", "read_last_build", "write_last_build",
