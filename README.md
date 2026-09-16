@@ -687,6 +687,17 @@ before it can land.
 python -m compass health
 ```
 
+**The live map, in its own window** — the map you are on, where you are on it,
+the fixed places out of the game's own map data, and the timed things that
+start here. The picture is ArenaNet's own tiles at the zoom where the zone is
+drawn, kept on this PC after the first view; the same map is in the Command
+Center's right column. It remembers its size and placement, so it can live on
+another monitor:
+
+```
+python -m compass map
+```
+
 **The refresh job** — the background job that watches for a new game build and
 refreshes the reference data when one lands. It runs on this PC as the
 scheduled task *Refresh Job (no window).pyw*; these are the same commands that

@@ -2002,6 +2002,31 @@ def cmd_window(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_map(args: argparse.Namespace) -> int:
+    """The map in its own window, so it can live on another monitor.
+
+    The same program serving a third page in a window of its own, with its own
+    taskbar button and its own remembered placement.  It reads the map data,
+    the tiles kept on this PC and the position feed, and writes nothing but
+    where the window sat.
+    """
+    from .screens import map as screen
+
+    settings = load_settings(args.config)
+    configure_logging(replace(settings.logging, console=not getattr(args, "quiet", False)),
+                      secrets=[settings.api_key] if settings.api_key else [],
+                      filename=log_file_for(role="map"))
+    print(f"{OK} Opening the map. Close the window to stop.")
+    error = run_window(settings, path="/map", title=screen.WINDOW_TITLE, load_data=False,
+                       placement="map-placement.json",
+                       on_port=lambda port: print(f"{OK} The map is at http://127.0.0.1:{port}/map"))
+    if error:
+        print(f"{BAD} {error}")
+        return 1
+    print(f"{OK} Window closed.")
+    return 0
+
+
 def cmd_health(args: argparse.Namespace) -> int:
     """The health window: one small window that says whether everything is running.
 
@@ -2210,6 +2235,9 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("health", help="the health window: is everything running, and is the data current")
     p.add_argument("--quiet", action="store_true", help="log to the file only")
     p.set_defaults(func=cmd_health)
+    p = sub.add_parser("map", help="the live map in its own window: where you are, and what is on this map")
+    p.add_argument("--quiet", action="store_true", help="log to the file only")
+    p.set_defaults(func=cmd_map)
 
     p = sub.add_parser("serve", help="run the local server without opening a window (for a browser tab)")
     p.add_argument("--port", type=int, default=None, help="port on 127.0.0.1 (default: the window.port setting)")

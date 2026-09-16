@@ -1,0 +1,145 @@
+/* The map in its own window: the same engine and the same data as the panel.
+
+   The map on the left, the six cards on the right, as the board has it.  The
+   window remembers its size and placement the way the health window does, so
+   it can live on another monitor; the title bar and the taskbar button read
+   "Compass map · <map name>".
+
+   Every card says where its facts come from.  Nothing here sounds. */
+(function () {
+  "use strict";
+
+  function node(tag, cls, text) {
+    var made = document.createElement(tag);
+    if (cls) made.className = cls;
+    if (text !== undefined && text !== null) made.textContent = text;
+    return made;
+  }
+
+  var engine = null;
+
+  function card(title, body, source) {
+    var box = node("div", "mapcard");
+    box.appendChild(node("h3", null, title));
+    (Array.isArray(body) ? body : [body]).forEach(function (part) {
+      if (part) box.appendChild(part);
+    });
+    if (source) box.appendChild(node("p", "source", source));
+    return box;
+  }
+
+  function line(text, cls) { return text ? node("p", cls || null, text) : null; }
+
+  function thisMap(d) {
+    var parts = [node("p", "name", d.this_map.line)];
+    return card(d.this_map.title, parts, d.this_map.source);
+  }
+
+  function position(d) {
+    return card(d.position.title, [line(d.position.line, "position")], d.position.source || "");
+  }
+
+  function timed(d) {
+    var rows = (d.timed.rows || []).map(function (row) {
+      var p = node("p", "timed");
+      p.appendChild(node("strong", null, row.name));
+      p.appendChild(document.createTextNode(" · " + row.when));
+      if (row.where) {
+        p.appendChild(document.createTextNode(" · starts at " + row.where));
+        if (row.chat_link) {
+          var chip = node("button", "chip", row.chat_link);
+          chip.type = "button";
+          chip.addEventListener("click", function () { engine.copy(row.chat_link, chip); });
+          p.appendChild(chip);
+        }
+      }
+      return p;
+    });
+    if (!rows.length) rows = [line(d.timed.empty, "quiet")];
+    return card(d.timed.title, rows, d.timed.source);
+  }
+
+  function places(d) {
+    var parts = (d.places.waypoints || []).map(function (wp) {
+      var p = node("p", "waypoint");
+      p.appendChild(node("strong", null, wp.name));
+      var chip = node("button", "chip", wp.chat_link);
+      chip.type = "button";
+      chip.addEventListener("click", function () { engine.copy(wp.chat_link, chip); });
+      p.appendChild(chip);
+      p.appendChild(node("span", "source", " " + wp.copy));
+      return p;
+    });
+    if ((d.places.counts || []).length) {
+      parts.push(node("p", "counts", d.places.counts.join(" · ")));
+    }
+    return card(d.places.title, parts, d.places.source);
+  }
+
+  function wvw(d) {
+    var rows = (d.wvw.rows || []).map(function (row) {
+      return node("p", "objective " + (row.owner || "").toLowerCase(), row.line);
+    });
+    if (!rows.length) rows = [line(d.wvw.empty, "quiet")];
+    return card(d.wvw.title, rows, (d.wvw.rows || []).length ? d.wvw.source : "");
+  }
+
+  function pin(d) {
+    var parts = [];
+    if (d.pin.name) {
+      parts.push(node("p", "name", d.pin.name));
+      parts.push(line(d.pin.line, "source"));
+      if (d.pin.elsewhere) {
+        var show = node("button", "btnish", d.pin.elsewhere);
+        show.type = "button";
+        show.addEventListener("click", function () { draw(d.pin.map_id); });
+        parts.push(show);
+      }
+      var clear = node("button", "btnish quiet", d.pin.clear);
+      clear.type = "button";
+      clear.addEventListener("click", function () {
+        fetch("/api/map/pin", { method: "POST", headers: { "Content-Type": "application/json" },
+                                body: JSON.stringify({ clear: true }) })
+          .then(function () { draw(); });
+      });
+      parts.push(clear);
+    } else {
+      parts.push(line(d.pin.line, "quiet"));
+    }
+    return card(d.pin.title, parts);
+  }
+
+  function legend(d) {
+    var where = document.getElementById("map-legend");
+    where.textContent = "";
+    ((d.map && d.map.legend) || []).forEach(function (row) {
+      where.appendChild(node("span", null, row.shape + " " + row.kind));
+    });
+  }
+
+  function draw(mapId) {
+    var url = "/api/map" + (mapId ? "?map=" + encodeURIComponent(mapId) : "");
+    fetch(url).then(function (r) { return r.json(); }).then(function (d) {
+      if (!d || d.error) return;
+      var host = document.getElementById("map-picture");
+      if (!engine) engine = new window.compassMap.Engine(host, { interactive: true });
+      engine.show(d);
+      var name = d.this_map.name;
+      document.title = d.window_title + (name ? " · " + name : "");
+      document.getElementById("map-title").textContent = document.title;
+      document.getElementById("map-sub").textContent = d.subline;
+      var cards = document.getElementById("map-cards");
+      cards.textContent = "";
+      [thisMap, position, timed, places, wvw, pin].forEach(function (make) {
+        cards.appendChild(make(d));
+      });
+      legend(d);
+    }).catch(function () { /* the window says nothing rather than an error */ });
+  }
+
+  draw();
+  // The position arrives once a second when it arrives at all, so the window
+  // reads at the same pace; nothing else on this page moves.
+  setInterval(function () { draw(); }, 1000);
+  window.addEventListener("resize", function () { if (engine) { engine.fitted = false; engine.draw(); } });
+})();

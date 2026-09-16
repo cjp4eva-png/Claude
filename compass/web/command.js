@@ -261,16 +261,19 @@
 
   // ------------------------------------------------- map, and the gauges --
   function renderMap(d) {
+    // The panel's own words come from the Command Center's payload; the map
+    // itself is drawn by the map engine off /api/map, so the panel and the
+    // window cannot show two different things.
     $("cc-map-title").textContent = d.map.title;
     $("cc-map-sub").textContent = d.map.subline;
-    $("cc-map-box").textContent = d.map.box;
-    $("cc-map-pin").textContent = d.map.pin;
     var button = $("cc-map-open");
     button.textContent = d.map.button;
     button.onclick = function () {
-      var said = $("cc-map-pin");
-      said.textContent = d.map.pin + " " + d.map.later;
+      // One map window at a time, and the button brings it to the front if it
+      // is already open: the same name every time is what does that.
+      window.open("/map", "compass-map", "width=1100,height=760").focus();
     };
+    if (window.compassMap) window.compassMap.open();
   }
 
   function renderGauges(d) {

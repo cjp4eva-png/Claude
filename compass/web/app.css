@@ -571,3 +571,112 @@ dialog .err{color:var(--down);font-size:12px}
 .quietline .sep{color:var(--muted)}
 .quietline .muted{color:var(--muted);font-size:12px}
 #market .panel.lit{box-shadow:inset 3px 0 0 var(--accent)}
+
+
+/* ---------------------------------------------------------- the live map --
+   One engine in two places: a 320px square in the Command Center's right
+   column, and the map's own window.  Every colour is a token; nothing here
+   knows a hex code. */
+.mapengine {
+  position: relative;
+  overflow: hidden;
+  background: var(--map-ground);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  cursor: default;
+  user-select: none;
+}
+.mapengine.dragging { cursor: grabbing; }
+.mappicture, .mapmarks { position: absolute; inset: 0; }
+.mapmarks { pointer-events: none; }
+.maptile {
+  position: absolute;
+  display: block;
+  image-rendering: auto;
+}
+.maptile.notile {
+  display: grid;
+  place-items: center;
+  background: var(--map-ground);
+  color: var(--muted);
+  font-size: 11px;
+  border: 1px solid var(--line);
+}
+.mapmark {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  pointer-events: auto;
+  border: 1px solid var(--map-mark-edge);
+  background: var(--map-mark);
+}
+.mapmark.waypoint { width: 7px; height: 7px; border-radius: 50%; }
+.mapmark.vista {
+  width: 0; height: 0; background: none; border: none;
+  border-left: 5px solid transparent; border-right: 5px solid transparent;
+  border-bottom: 9px solid var(--map-mark);
+  filter: drop-shadow(0 0 1px var(--map-mark-edge));
+}
+.mapmark.landmark, .mapmark.hero-challenge, .mapmark.heart, .mapmark.adventure {
+  width: 4px; height: 4px; border-radius: 50%;
+}
+.mapmark.mastery-point {
+  width: 7px; height: 7px; border-radius: 1px; transform: translate(-50%, -50%) rotate(45deg);
+}
+.mapmark.copyable { cursor: copy; }
+.mapmark.copied { background: var(--accent); }
+.maplabel {
+  position: absolute;
+  left: 10px; top: -6px;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--map-mark);
+  text-shadow: 0 0 3px var(--map-mark-edge), 0 0 2px var(--map-mark-edge);
+  pointer-events: none;
+}
+.mapsector {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  font-size: 10px;
+  letter-spacing: .08em;
+  color: var(--map-sector);
+  text-shadow: 0 0 3px var(--map-mark-edge), 0 0 2px var(--map-mark-edge);
+  white-space: nowrap;
+  pointer-events: none;
+}
+.mapyou {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 11px; height: 11px; border-radius: 50%;
+  background: var(--map-you);
+  border: 2px solid var(--map-mark-edge);
+}
+.mapyou.stale { background: var(--map-you-stale); }
+.mappin {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  color: var(--map-pin);
+  font-size: 18px;
+  line-height: 1;
+  text-shadow: 0 0 3px var(--map-mark-edge);
+  pointer-events: none;
+}
+.mapempty {
+  position: absolute; inset: 0;
+  display: grid; place-items: center;
+  margin: 0; padding: 12px;
+  color: var(--muted);
+  text-align: center;
+}
+#cc-map-picture { width: 320px; height: 320px; max-width: 100%; }
+.maplines .mapline { margin: 6px 0; }
+.maplines .mapline.quiet { color: var(--muted); }
+
+/* The map's own window: the map on the left, the six cards on the right. */
+.mapwindow { display: grid; grid-template-columns: 1fr 320px; gap: 12px; height: 100%; }
+.mapwindow .mapengine { height: 100%; min-height: 320px; }
+.mapcards { display: flex; flex-direction: column; gap: 8px; overflow: auto; }
+.mapcard { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; }
+.mapcard h3 { margin: 0 0 4px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.mapcard p { margin: 4px 0; }
+.mapcard .source { color: var(--muted); }
+.maplegend { display: flex; gap: 12px; flex-wrap: wrap; color: var(--muted); margin: 6px 0 0; }

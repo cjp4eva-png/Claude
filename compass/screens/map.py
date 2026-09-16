@@ -1,0 +1,188 @@
+"""The live map's words: the Command Center's panel, and the map's own window.
+
+Two places and one map.  The panel is 320 pixels square in the Command Center's
+right column, where the space has been reserved since 13 September; the window
+is the same engine and the same data, big enough to drag onto another monitor.
+Everything either of them says about a fact names where the fact came from, as
+the board does.
+"""
+
+from __future__ import annotations
+
+import datetime as _dt
+from typing import Any, Iterable, Mapping
+
+#: The panel, in the board's own words.
+TITLE = "Live map"
+SUBLINE = ("the map you are on, your position, the timed things on it, the fixed places, "
+           "WvW objectives live when you are there")
+BUTTON = "Open the map in its own window"
+
+#: The window's title bar and taskbar button.
+WINDOW_TITLE = "Compass map"
+
+#: The six cards down the right of the window, in the board's order.
+THIS_MAP, YOUR_POSITION, TIMED_HERE, PLACES, WVW, PIN = (
+    "This map", "Your position", "Timed here", "Places", "WvW", "Pin")
+CARDS: tuple[str, ...] = (THIS_MAP, YOUR_POSITION, TIMED_HERE, PLACES, WVW, PIN)
+
+#: Where each card's facts come from, said on the card as the board says it.
+THIS_MAP_SOURCE = ("switches by itself when you change map · the picture is the game's own map, "
+                   "from ArenaNet's tile service at its closest zoom, kept on this PC after the "
+                   "first view")
+PLACES_SOURCE = "from the game's own map data, refreshed with the build"
+TIMED_SOURCE = "the game's clock, from the Estreya schedule"
+WVW_SOURCE = "owner and last flip from the match feed, read once a minute while a WvW map is shown"
+
+#: The empty words.  Nothing here sounds and nothing pops up.
+NO_TILE = "no tile"
+NO_POSITION = "no position received yet"
+NOT_WVW = ("Not a WvW map. On a WvW map the objectives show live: owner and when each last "
+           "flipped, from the match feed.")
+NOTHING_TIMED = "no timed thing on this map"
+NO_PIN = "No pin. Click a waypoint chip on the Command Center and it is marked here."
+NO_MAP = "No map to show yet: nothing on this PC says where you are or where you were."
+
+#: Why this map is the one being shown.
+BECAUSE_POSITION = "where you are now"
+BECAUSE_DROP = "the map of your last recorded drop"
+BECAUSE_PIN = "the map your pin is on"
+BECAUSE_CHOSEN = "the map you asked for"
+
+
+def _clock(stamp: Any) -> str:
+    """A time of day in his own clock, or "?"."""
+    text = str(stamp or "").strip().replace("Z", "+00:00")
+    if not text:
+        return "?"
+    try:
+        at = _dt.datetime.fromisoformat(text)
+    except ValueError:
+        return "?"
+    if at.tzinfo is None:
+        at = at.replace(tzinfo=_dt.timezone.utc)
+    return at.astimezone().strftime("%H:%M")
+
+
+def _day(stamp: Any, now: _dt.datetime) -> str:
+    text = str(stamp or "").strip().replace("Z", "+00:00")
+    if not text:
+        return ""
+    try:
+        at = _dt.datetime.fromisoformat(text)
+    except ValueError:
+        return ""
+    if at.tzinfo is None:
+        at = at.replace(tzinfo=_dt.timezone.utc)
+    local, today = at.astimezone(), now.astimezone()
+    if local.date() == today.date():
+        return "today"
+    if (today.date() - local.date()).days == 1:
+        return "yesterday"
+    return f"{local.day} {local:%B}"
+
+
+def this_map(found: Any, why: str, note: str = "") -> dict[str, Any]:
+    """The map's name and region, and why this one is on the screen.
+
+    "Bava Nisos · Janthir · the map of your last recorded drop, today 01:33
+    (Babyrasta)" - the board's line, with the reason it is showing.
+    """
+    if found is None:
+        return {"title": THIS_MAP, "name": "", "region": "", "why": "", "note": NO_MAP,
+                "source": THIS_MAP_SOURCE, "line": NO_MAP}
+    parts = [found.name, found.region] if found.region else [found.name]
+    tail = " · ".join(p for p in ([why] if why else []) + ([note] if note else []))
+    return {"title": THIS_MAP, "name": found.name, "region": found.region,
+            "why": why, "note": note, "source": THIS_MAP_SOURCE,
+            "line": " · ".join(parts + ([tail] if tail else []))}
+
+
+def drop_words(character: str, at: Any, now: _dt.datetime) -> str:
+    """"today 01:33 (Babyrasta)" - when the drop that chose this map landed."""
+    day = _day(at, now)
+    who = f" ({character})" if character else ""
+    return f"{day} {_clock(at)}{who}".strip()
+
+
+def places_card(found: Any) -> dict[str, Any]:
+    """The waypoints with their codes, and a count of everything else.
+
+    The board's words: the waypoints named and copyable, the rest counted, and
+    a kind the map has none of said rather than left out.
+    """
+    from ..maps.places import (ADVENTURE, HEART, HERO, LANDMARK, MASTERY, SECTOR, VISTA,
+                               WAYPOINT)
+
+    if found is None:
+        return {"title": PLACES, "waypoints": [], "counts": [], "source": PLACES_SOURCE}
+    counts = found.counts()
+    rest = []
+    for kind, many in ((VISTA, "vistas"), (LANDMARK, "landmarks"), (MASTERY, "mastery points"),
+                       (SECTOR, "sectors"), (HEART, "hearts"), (HERO, "hero challenges"),
+                       (ADVENTURE, "adventures")):
+        n = counts.get(kind, 0)
+        if n:
+            rest.append(f"{n} {many if n != 1 else many.rstrip('s')}")
+        elif kind in (HERO,):
+            rest.append(f"{many}: none on this map")
+    return {
+        "title": PLACES, "source": PLACES_SOURCE,
+        "waypoints": [{"name": p.name, "chat_link": p.chat_link, "copy": "copy"}
+                      for p in found.of(WAYPOINT)],
+        "counts": rest,
+    }
+
+
+def timed_card(rows: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
+    """"A Titanic Voyage · next at 17:20 · every 2 hours · at <waypoint>".
+
+    The words the owner decided on 13 September: the game's clock, no
+    durations, and nothing sounds.
+    """
+    rows = list(rows)
+    return {"title": TIMED_HERE, "source": TIMED_SOURCE, "rows": rows,
+            "empty": "" if rows else NOTHING_TIMED}
+
+
+def wvw_card(rows: Iterable[Mapping[str, Any]] | None) -> dict[str, Any]:
+    """The objectives on a WvW map, or the board's sentence on a PvE one."""
+    if rows is None:
+        return {"title": WVW, "rows": [], "empty": NOT_WVW, "source": WVW_SOURCE}
+    rows = list(rows)
+    return {"title": WVW, "rows": rows, "empty": "" if rows else NOTHING_TIMED,
+            "source": WVW_SOURCE}
+
+
+def pin_card(pin: Mapping[str, Any] | None, showing: Any = None) -> dict[str, Any]:
+    """The one pin, where it is, and how to get to it.
+
+    One at a time: a second click on another chip moves it, and a click on the
+    pin's own line clears it.
+    """
+    if not pin:
+        return {"title": PIN, "name": "", "line": NO_PIN, "elsewhere": "", "clear": ""}
+    name = str(pin.get("name") or "")
+    where = str(pin.get("from") or "")
+    line = f"placed when you clicked its chip on the Command Center ({where})" if where else \
+        "placed from the Command Center"
+    elsewhere = ""
+    if showing is not None and pin.get("map_id") not in (None, showing.id):
+        elsewhere = f"pin on {pin.get('map_name') or 'another map'} · show"
+    return {"title": PIN, "name": name, "line": f"{line} · one pin at a time",
+            "elsewhere": elsewhere, "clear": "clear the pin",
+            "chat_link": str(pin.get("chat_link") or ""),
+            "map_id": pin.get("map_id"), "map_name": pin.get("map_name") or ""}
+
+
+def panel(**parts: Any) -> dict[str, Any]:
+    """The Command Center's 320-pixel square, and the lines under it."""
+    return {"title": TITLE, "subline": SUBLINE, "button": BUTTON, **parts}
+
+
+__all__ = ["TITLE", "SUBLINE", "BUTTON", "WINDOW_TITLE", "CARDS", "THIS_MAP", "YOUR_POSITION",
+           "TIMED_HERE", "PLACES", "WVW", "PIN", "THIS_MAP_SOURCE", "PLACES_SOURCE",
+           "TIMED_SOURCE", "WVW_SOURCE", "NO_TILE", "NO_POSITION", "NOT_WVW", "NOTHING_TIMED",
+           "NO_PIN", "NO_MAP", "BECAUSE_POSITION", "BECAUSE_DROP", "BECAUSE_PIN",
+           "BECAUSE_CHOSEN", "this_map", "drop_words", "places_card", "timed_card", "wvw_card",
+           "pin_card", "panel"]

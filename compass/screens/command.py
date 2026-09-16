@@ -566,21 +566,19 @@ def gauges_for(store: ProjectStore, plans: Mapping[str, Plan],
 
 # ------------------------------------------------------------- the map ----
 
-#: The map panel is reserved, and says so in the owner's own words rather than
-#: standing empty.  Nothing here does anything until the map work.
-MAP_TITLE = "Live map"
-MAP_SUBLINE = ("the map you are on, your position, the timed things on it, the fixed places, "
-               "WvW objectives live when you are there")
-MAP_BOX = ("Not built yet. This space is the map: it comes with the map work, reads your position "
-           "from the game on CHINO-DESKTOP, and switches maps as you travel.")
+#: The map panel's own words live with the map, so the panel and the map's own
+#: window say the same things.  The space in the right column was reserved on
+#: 13 September and the map filled it on 15 September.
+from .map import BUTTON as MAP_BUTTON  # noqa: E402 - the words belong to the map
+from .map import SUBLINE as MAP_SUBLINE
+from .map import TITLE as MAP_TITLE
+
 MAP_PIN = "Click a waypoint chip on the left and a pin marks it here."
-MAP_BUTTON = "Open the map in its own window"
-MAP_LATER = "comes with the map work"
 
 
 def map_panel() -> dict[str, Any]:
-    return {"title": MAP_TITLE, "subline": MAP_SUBLINE, "box": MAP_BOX, "pin": MAP_PIN,
-            "button": MAP_BUTTON, "later": MAP_LATER}
+    """What the Command Center says about the panel; the map draws the rest."""
+    return {"title": MAP_TITLE, "subline": MAP_SUBLINE, "pin": MAP_PIN, "button": MAP_BUTTON}
 
 
 # ------------------------------------------------------- appointments ----
@@ -1219,8 +1217,8 @@ __all__ = ["Action", "actions_for", "print_do_next", "the_rest", "why_now", "sho
            "Gauge", "gauges_for", "map_panel", "appointments", "checklist", "daily_crafts",
            "vault_row", "next_window", "build",
            "SHOWN", "TITLE", "SUBLINE", "COLUMNS", "VIEW_THE_REST", "PLAN_LINK", "TICK",
-           "GAUGES_TITLE", "GAUGES_SUBLINE", "MAP_TITLE", "MAP_SUBLINE", "MAP_BOX", "MAP_PIN",
-           "MAP_BUTTON", "MAP_LATER", "NOT_MEASURED", "SCREEN_TITLE",
+           "GAUGES_TITLE", "GAUGES_SUBLINE", "MAP_TITLE", "MAP_SUBLINE", "MAP_PIN",
+           "MAP_BUTTON", "NOT_MEASURED", "SCREEN_TITLE",
            "APPOINTMENTS_TITLE", "APPOINTMENTS_SUBLINE", "NO_TIMED_META", "NO_TIMED_META_UNREAD", "NO_PINS", "PIN_BOX",
            "CHECKLIST_TITLE", "CHECKLIST_SUBLINE", "GAME_LISTS", "YOUR_LIST", "YOUR_TICK",
            "YOUR_TICKED", "OWN_WORDS_NOTE", "ADD_BOX", "NOT_READ", "VAULT_NOT_READ",

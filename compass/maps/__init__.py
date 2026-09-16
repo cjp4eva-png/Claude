@@ -15,7 +15,9 @@ ArenaNet over the internet and are kept locally after the first view.
 from __future__ import annotations
 
 from .places import MapPlaces, Place, map_named, maps_on_disk, to_continent, to_map_coords
+from .showing import LastDrop, last_drop, which_map
 from .tiles import TileCache, Tiles, tile_size, tiles_for
 
 __all__ = ["TileCache", "Tiles", "tiles_for", "tile_size",
-           "MapPlaces", "Place", "map_named", "maps_on_disk", "to_continent", "to_map_coords"]
+           "MapPlaces", "Place", "map_named", "maps_on_disk", "to_continent", "to_map_coords",
+           "LastDrop", "last_drop", "which_map"]

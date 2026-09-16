@@ -34,6 +34,17 @@
   --rarity-exotic: #ffa405;
   --rarity-ascended: #fb3e8d;
   --rarity-legendary: #b47cff;
+
+  /* The live map (2026-09-15).  The picture is ArenaNet's own art, so these are
+     only the marks Compass puts on top of it and the ground under a tile that
+     is not there. */
+  --map-ground: #10141a;     /* behind the tiles, and a tile the service has not got */
+  --map-mark: #e8ecf0;       /* a waypoint, a vista, a landmark */
+  --map-mark-edge: #0d1116;  /* the dark ring that keeps a mark readable on any art */
+  --map-sector: #cbd4de;     /* a sector's name, drawn across its ground */
+  --map-you: #5fb3c7;        /* where you are */
+  --map-you-stale: #98a4b1;  /* where you were, when nothing has arrived lately */
+  --map-pin: #e0a24e;        /* the one pin */
 }
 
 /* The five panel tints from the Projects design session (2026-09-11).  Each is

@@ -514,14 +514,26 @@ class TheGaugesFollowTheListTests(unittest.TestCase):
 
 
 class TheMapPanelTests(unittest.TestCase):
-    def test_it_says_what_it_is_for_rather_than_standing_empty(self) -> None:
+    """The space reserved on 13 September, filled by the map on 15 September."""
+
+    def test_it_carries_the_maps_own_words(self) -> None:
         panel = command.map_panel()
         self.assertEqual("Live map", panel["title"])
-        self.assertIn("Not built yet. This space is the map", panel["box"])
-        self.assertIn("reads your position from the game on CHINO-DESKTOP", panel["box"])
+        self.assertEqual("the map you are on, your position, the timed things on it, the fixed "
+                         "places, WvW objectives live when you are there", panel["subline"])
         self.assertEqual("Click a waypoint chip on the left and a pin marks it here.", panel["pin"])
         self.assertEqual("Open the map in its own window", panel["button"])
-        self.assertEqual("comes with the map work", panel["later"])
+
+    def test_and_they_are_the_maps_words_not_a_second_copy_of_them(self) -> None:
+        from compass.screens import map as mapscreen
+
+        self.assertIs(command.MAP_TITLE, mapscreen.TITLE)
+        self.assertIs(command.MAP_SUBLINE, mapscreen.SUBLINE)
+        self.assertIs(command.MAP_BUTTON, mapscreen.BUTTON)
+
+    def test_nothing_says_it_is_unbuilt_any_more(self) -> None:
+        self.assertNotIn("box", command.map_panel())
+        self.assertNotIn("later", command.map_panel())
 
 
 class TodayTests(unittest.TestCase):

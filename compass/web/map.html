@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Compass map</title>
+<link rel="stylesheet" href="/static/tokens.css">
+<link rel="stylesheet" href="/static/app.css">
+<style>
+  /* The window is the map and its cards and nothing else: no nav, no search.
+     It is one thing on one monitor. */
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--bg); color: var(--text); font: 13px/1.45 "Segoe UI", system-ui, sans-serif; }
+  .maproom { display: flex; flex-direction: column; height: 100%; padding: 10px; box-sizing: border-box; gap: 8px; }
+  .maproom > header { display: flex; align-items: baseline; gap: 10px; }
+  .maproom > header h1 { margin: 0; font-size: 15px; }
+  .maproom > header .subline { color: var(--muted); }
+  .maproom > .mapwindow { flex: 1; min-height: 0; }
+</style>
+</head>
+<body>
+<div class="maproom">
+  <header>
+    <h1 id="map-title">Compass map</h1>
+    <span class="subline" id="map-sub"></span>
+  </header>
+  <div class="mapwindow">
+    <div>
+      <div class="mapengine" id="map-picture"></div>
+      <p class="maplegend" id="map-legend"></p>
+    </div>
+    <div class="mapcards" id="map-cards"></div>
+  </div>
+</div>
+<script src="/static/map.js"></script>
+<script src="/static/mapwindow.js"></script>
+</body>
+</html>

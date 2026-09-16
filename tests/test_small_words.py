@@ -33,11 +33,14 @@ class TheMarketButtonSaysItsSentenceTests(unittest.TestCase):
         self.assertNotIn("Not built yet", said)
         self.assertIn("/api/market", said, "it asks the server for its three boxes")
 
-    def test_the_live_map_still_has_its_own_treatment(self) -> None:
-        """The one thing here that really is unbuilt still says so."""
-        from compass.screens.command import MAP_BOX
+    def test_the_live_map_is_built_too_now(self) -> None:
+        """It was the one thing here that really was unbuilt, and said so."""
+        from compass.screens import command
 
-        self.assertTrue(MAP_BOX.startswith("Not built yet."))
+        self.assertFalse(hasattr(command, "MAP_BOX"), "the placeholder is gone")
+        markup = (WEB / "index.html").read_text(encoding="utf-8")
+        self.assertNotIn('id="cc-map-box"', markup)
+        self.assertIn('id="cc-map-picture"', markup, "the space is the map")
 
 
 class EveryCommandIsInTheReadmeTests(unittest.TestCase):

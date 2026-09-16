@@ -284,6 +284,104 @@ class AppState:
             self._project_index = index
         return index
 
+    def map_payload(self, query: Mapping[str, Any] | None = None,
+                    now: _dt.datetime | None = None) -> dict[str, Any]:
+        """The live map, for the panel and for the window alike.
+
+        One payload, so the two places cannot drift: whatever the panel draws,
+        the window draws, at the same moment and from the same read.
+        """
+        from .maps import last_drop, maps_on_disk, which_map
+        from .maps.tiles import Tiles
+        from .screens import map as screen
+
+        now = now or _dt.datetime.now(tz=_dt.timezone.utc)
+        query = query or {}
+        asked = (query.get("map") or [None])[0]
+        chosen = int(asked) if asked and str(asked).isdigit() else None
+
+        maps = maps_on_disk(str(self.settings.reference.directory))
+        pin = self.map_pin()
+        found, why, note = which_map(maps, position=self.position(), pin=pin, chosen=chosen,
+                                     drop=self._last_drop(), now=now)
+        payload: dict[str, Any] = {
+            "title": screen.TITLE, "subline": screen.SUBLINE, "button": screen.BUTTON,
+            "window_title": screen.WINDOW_TITLE,
+            "this_map": screen.this_map(found, why, note),
+            "cards": list(screen.CARDS),
+            "pin": screen.pin_card(pin, found),
+            "position": self.position_payload(found, now),
+            "timed": screen.timed_card(self.timed_on(found, now)),
+            "wvw": screen.wvw_card(self.wvw_on(found, now)),
+            "places": screen.places_card(found),
+            "at": now.isoformat(),
+        }
+        if found is None:
+            payload["map"] = None
+            payload["tiles"] = None
+            return payload
+        cache = self.tiles()
+        zoom = cache.closest_zoom(found.continent, found.floor,
+                                  probe=_a_tile_of(found), highest=self._highest_zoom(found))
+        payload["map"] = found.payload()
+        payload["tiles"] = Tiles(found.continent, found.floor,
+                                 [list(found.continent_rect[0]), list(found.continent_rect[1])],
+                                 zoom, zoom).payload()
+        return payload
+
+    def _highest_zoom(self, found: Any) -> int | None:
+        """What the API claims for this continent, as the probe's starting point."""
+        from .maps.places import maps_on_disk  # noqa: F401 - the floors are read there
+
+        for row in _continent_rows(self.settings):
+            if int(row.get("id") or -1) == int(found.continent):
+                try:
+                    return int(row.get("max_zoom"))
+                except (TypeError, ValueError):
+                    return None
+        return None
+
+    def _last_drop(self) -> Any:
+        """Black Box's newest recorded map, read once and kept for the session.
+
+        Read-only, and a NAS that is not there is simply nothing to say.
+        """
+        with self.lock:
+            found = getattr(self, "_drop", "unset")
+        if found == "unset":
+            from .health import archive_path
+            from .maps import last_drop
+
+            try:
+                found = last_drop(archive_path(self.settings))
+            except Exception as exc:  # noqa: BLE001 - a map is never a crash
+                self.log.debug("could not read the last recorded map: %s", exc)
+                found = None
+            with self.lock:
+                self._drop = found
+        return found
+
+    def position(self) -> Any:
+        """Where he is, when anything has said.  Filled in by the position feed."""
+        return None
+
+    def position_payload(self, found: Any, now: _dt.datetime) -> dict[str, Any]:
+        from .screens import map as screen
+
+        return {"title": screen.YOUR_POSITION, "line": screen.NO_POSITION, "dot": None}
+
+    def timed_on(self, found: Any, now: _dt.datetime) -> list[dict[str, Any]]:
+        """The timed things on this map.  Filled in by the events work."""
+        return []
+
+    def wvw_on(self, found: Any, now: _dt.datetime) -> list[dict[str, Any]] | None:
+        """The WvW objectives, or None on a map that is not one of theirs."""
+        return None
+
+    def map_pin(self) -> dict[str, Any] | None:
+        """The one pin, kept so the panel and the window agree."""
+        return None
+
     def tiles(self) -> Any:
         """The map tiles kept on this PC, made once and shared.
 
@@ -1946,6 +2044,37 @@ class AppState:
             return self.graph, self.ledger
 
 
+def _a_tile_of(found: Any) -> tuple[int, int]:
+    """A tile inside a map, for probing which zoom the service answers."""
+    from .maps.tiles import TILE
+
+    (left, top), _ = found.continent_rect
+    return int(left // TILE), int(top // TILE)
+
+
+def _continent_rows(settings: Any) -> list[dict[str, Any]]:
+    """The continent records, for the zoom the API claims."""
+    import json as _json
+
+    from .maps.places import DATASET, FILENAME
+
+    path = Path(settings.reference.directory) / DATASET / FILENAME
+    if not path.is_file():
+        return []
+    out = []
+    with path.open(encoding="utf-8") as handle:
+        for line in handle:
+            if not line.strip():
+                continue
+            try:
+                row = _json.loads(line)
+            except ValueError:
+                continue
+            if row.get("compass_kind") == "continent":
+                out.append(row)
+    return out
+
+
 class NotReady(RuntimeError):
     pass
 
@@ -2713,7 +2842,12 @@ class CompassHandler(BaseHTTPRequestHandler):
         now = _dt.datetime.now(tz=_dt.timezone.utc)
         state = self.state
         try:
-            if path == "/health":
+            if path == "/map":
+                # Its own window, its own page: the same engine and the same
+                # data as the Command Center's panel, big enough to drag onto
+                # another monitor.
+                self._file(WEB_DIR / "map.html")
+            elif path == "/health":
                 # Its own page and its own window: nothing is added to the
                 # Compass screens, and nothing here loads the item data.
                 self._file(WEB_DIR / "health.html")
@@ -2785,6 +2919,8 @@ class CompassHandler(BaseHTTPRequestHandler):
                     search=(query.get("q") or [""])[0].strip(),
                     at_least=_whole((query.get("worth") or ["0"])[0]),
                     dates_set=(query.get("dates") or [""])[0] == "set"))
+            elif path == "/api/map":
+                self._json(state.map_payload(query, now))
             elif path == "/api/market":
                 self._json(state.market_screen())
             elif path == "/api/command":
