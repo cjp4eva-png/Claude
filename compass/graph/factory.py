@@ -116,7 +116,7 @@ def ensure_rates(settings: Settings, graph: Graph, *, only: Iterable[int] | None
             return graph.currency_rates or CurrencyRates(), False
     routes = CurrencyRoutes.load(routes_path(settings))
     if routes is None or routes.fingerprint != reference_fingerprint(graph):
-        routes = find_routes(graph)
+        routes = find_routes(graph, between=between)
         if save:
             routes.save(routes_path(settings))
     priced = price_routes(graph, routes, only=wanted, between=between)

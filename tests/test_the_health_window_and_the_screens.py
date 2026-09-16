@@ -182,6 +182,35 @@ class TheProjectsTabNeverWaitsBehindTheRatesWalkTests(unittest.TestCase):
         self.assertTrue(finished.is_set())
 
 
+class TheRouteSearchStepsAsideTooTests(unittest.TestCase):
+    """The truth on his copied data, 16 September: after the game update the walk
+    searched every currency's routes again before pricing them, the search never
+    stepped aside, and the plan build still waited 100 seconds for it."""
+
+    def test_every_currency_s_search_is_a_place_to_step_aside(self) -> None:
+        from compass.graph import currencies
+        from compass.graph.currencies import find_routes, price_routes
+
+        from tests.test_graph_currencies import DeriveTests
+
+        world = DeriveTests(methodName="setUp")             # vendors that take karma, badges, shards, magic
+        world.setUp()
+        graph = world.graph()
+        said: list[str] = []
+        real = currencies._search_currency
+
+        def search(*a, **k):  # noqa: ANN002, ANN003
+            said.append("search")
+            return real(*a, **k)
+
+        with mock.patch.object(currencies, "_search_currency", side_effect=search):
+            routes = find_routes(graph, between=lambda: said.append("between"))
+        self.assertTrue(price_routes(graph, routes).rates, "the routes the search found still price")
+        searches = [n for n, what in enumerate(said) if what == "search"]
+        self.assertTrue(searches, "this world has currencies to search")
+        self.assertTrue(all(n > 0 and said[n - 1] == "between" for n in searches), said)
+
+
 class CheckOnAnEmptyStateTests(unittest.TestCase):
     def test_earned_by_playing_with_nothing_in_it_is_no_data_yet(self) -> None:
         from compass.cli import OK, contract_verdict

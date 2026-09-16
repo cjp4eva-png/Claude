@@ -310,8 +310,14 @@ def _known_at_start(graph: "Graph", currencies: Mapping[int, str], ladder: tuple
 
 
 def find_routes(graph: "Graph", *, only: Iterable[int] | None = None, ladder: tuple[int, ...] = LADDER,
-                progress: Callable[[str], None] | None = None) -> CurrencyRoutes:
-    """Search the offers and recipes for every currency's routes, in passes until stable."""
+                progress: Callable[[str], None] | None = None,
+                between: Callable[[], None] | None = None) -> CurrencyRoutes:
+    """Search the offers and recipes for every currency's routes, in passes until stable.
+
+    ``between`` is called before each currency's search, as ``price_routes`` does
+    before each currency's price: after a game update the search is most of the
+    walk (100 of 111 seconds on his copied data, 16 September), and a plan build
+    that waited for all of it took 105 seconds instead of 48."""
     say = progress or (lambda text: None)
     currencies = dict(graph.reference.currencies)
     wanted = set(int(c) for c in only) if only else set(currencies)
@@ -327,6 +333,8 @@ def find_routes(graph: "Graph", *, only: Iterable[int] | None = None, ladder: tu
     for step in range(1, MAX_PASSES + 1):
         added = 0
         for cid in [c for c in pending if c not in known]:
+            if between is not None:
+                between()
             routes, reasons = _search_currency(graph, cid, offers_by_currency.get(cid, ()), known)
             if routes:
                 result.routes[cid] = routes
