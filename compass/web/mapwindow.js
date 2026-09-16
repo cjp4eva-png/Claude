@@ -130,6 +130,15 @@
       document.title = d.window_title + (name ? " · " + name : "");
       document.getElementById("map-title").textContent = document.title;
       document.getElementById("map-sub").textContent = d.subline;
+      // The way back to his own position, beside the map-choosing control.  It
+      // is there only while the map on screen is not the map he is on, it is
+      // gone the moment it is, and its words come down in the payload.
+      var back = document.getElementById("map-follow");
+      if (back) {
+        back.hidden = !(d.follow && d.follow.show);
+        back.textContent = (d.follow && d.follow.words) || "";
+        back.title = (d.follow && d.follow.why) || "";
+      }
       var cards = document.getElementById("map-cards");
       cards.textContent = "";
       [thisMap, position, timed, places, wvw, pin].forEach(function (make) {
@@ -159,6 +168,18 @@
       if (id) { chosen = id; draw(id); }
     });
   }).catch(function () { /* the control simply does not appear */ });
+
+  var followButton = document.getElementById("map-follow");
+  if (followButton) {
+    followButton.addEventListener("click", function () {
+      // The map he asked for is forgotten on the server, so the panel on the
+      // Command Center comes back to his position at the same moment.
+      chosen = null;
+      fetch("/api/map/follow", { method: "POST",
+                                 headers: { "Content-Type": "application/json" }, body: "{}" })
+        .then(function () { draw(); }).catch(function () { draw(); });
+    });
+  }
 
   draw();
   // The position arrives once a second when it arrives at all, so the window

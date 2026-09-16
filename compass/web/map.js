@@ -286,6 +286,13 @@
     position.appendChild(node("strong", null, d.position.title + ": "));
     position.appendChild(document.createTextNode(d.position.line));
     where.appendChild(source(position, d.position.source));
+    // Under the position line, and only while something else holds the screen.
+    if (d.follow && d.follow.show) {
+      var back = node("p", "mapline follow clickable", d.follow.words);
+      back.title = d.follow.why;
+      back.addEventListener("click", follow);
+      where.appendChild(back);
+    }
     (d.timed.rows || []).forEach(function (row) {
       where.appendChild(source(node("p", "mapline timed", row.line), d.timed.source));
     });
@@ -336,6 +343,14 @@
     }).then(function () { panel(); }).catch(function () { return null; });
   }
 
+  function follow() {
+    // Back to his own position, in both places at once: the server is where the
+    // asked-for map is remembered, so forgetting it there is the whole of it.
+    return fetch("/api/map/follow", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
+    }).then(function () { panel(); }).catch(function () { return null; });
+  }
+
   function showPinnedMap(pin) {
     // Asked for: the pin's map, held until his position changes map again.
     // The server remembers the asking, so the window - which reads the same
@@ -373,5 +388,6 @@
     lines: lines,
     place: place,
     clear: clear,
+    follow: follow,
   };
 })();

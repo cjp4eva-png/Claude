@@ -703,3 +703,5 @@ dialog .err{color:var(--down);font-size:12px}
 
 .maplines .mapline.clickable { cursor: pointer; }
 .maplines .mapline.elsewhere { color: var(--map-pin); }
+
+.maplines .mapline.follow { color: var(--map-you); font-weight: 600; }

@@ -320,6 +320,7 @@ class AppState:
             "timed": screen.timed_card(self.timed_on(found, now)),
             "wvw": screen.wvw_card(self.wvw_on(found, now)),
             "places": screen.places_card(found),
+            "follow": screen.follow_card(self._away_from_him(found, position, maps)),
             "at": now.isoformat(),
         }
         if found is None:
@@ -339,6 +340,29 @@ class AppState:
                                  [list(found.continent_rect[0]), list(found.continent_rect[1])],
                                  zoom, zoom).payload()
         return payload
+
+    @staticmethod
+    def _away_from_him(found: Any, position: Any, maps: Mapping[int, Any]) -> bool:
+        """Is the screen showing a map that is not the one he is standing on?
+
+        Three things have to be true for "follow me" to mean anything: a
+        position has arrived, the map it names is one this PC knows, and it is
+        not the map being looked at.
+        """
+        here = getattr(position, "map_id", None)
+        if position is None or here not in maps:
+            return False
+        return found is not None and found.id != here
+
+    def follow_him(self) -> dict[str, Any]:
+        """Put the screen back on his own position, and keep it there.
+
+        The one thing holding it elsewhere is a map he asked for - the window's
+        list, or the pin's "show" - and it is remembered here rather than in the
+        two pages, so forgetting it here returns both of them at once.
+        """
+        self._chosen = self._chosen_over = None
+        return {"ok": True}
 
     def _still_asked_for(self, chosen: int | None, position: Any) -> int | None:
         """A map asked for by hand, until his position changes map.
@@ -3256,6 +3280,9 @@ class CompassHandler(BaseHTTPRequestHandler):
             except Exception as exc:  # noqa: BLE001 - the board says what went wrong, and stays up
                 self.state.log.warning("account refresh failed: %s", exc, exc_info=True)
                 self._json({"ok": False, "problem": str(exc)})
+            return
+        if parsed.path == "/api/map/follow":
+            self._json(self.state.follow_him())
             return
         if parsed.path == "/api/map/pin":
             try:

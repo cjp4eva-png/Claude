@@ -46,6 +46,11 @@ NOTHING_TIMED = "no timed thing on this map"
 NO_PIN = "No pin. Click a waypoint chip on the Command Center and it is marked here."
 NO_MAP = "No map to show yet: nothing on this PC says where you are or where you were."
 
+#: The way back to his own position, when something else is holding the screen.
+#: His words, 16 September.
+FOLLOW = "follow me"
+FOLLOW_WHY = "show the map you are on again, and keep following you"
+
 #: Why this map is the one being shown.
 BECAUSE_POSITION = "where you are now"
 BECAUSE_DROP = "the map of your last recorded drop"
@@ -218,6 +223,16 @@ def pin_card(pin: Mapping[str, Any] | None, showing: Any = None) -> dict[str, An
             "map_id": pin.get("map_id"), "map_name": pin.get("map_name") or ""}
 
 
+def follow_card(away: bool) -> dict[str, Any]:
+    """The "follow me" control, and whether it is there at all.
+
+    Shown only while the map on the screen is not the map he is on: with
+    nothing to go back from there is nothing to press, and with no position
+    received yet there is nowhere to go back to.
+    """
+    return {"show": bool(away), "words": FOLLOW, "why": FOLLOW_WHY}
+
+
 def panel(**parts: Any) -> dict[str, Any]:
     """The Command Center's 320-pixel square, and the lines under it."""
     return {"title": TITLE, "subline": SUBLINE, "button": BUTTON, **parts}
@@ -228,5 +243,5 @@ __all__ = ["TITLE", "SUBLINE", "BUTTON", "WINDOW_TITLE", "CARDS", "THIS_MAP", "Y
            "TIMED_SOURCE", "WVW_SOURCE", "PIN_SOURCE", "NO_TILE", "NO_POSITION", "NOT_WVW", "NOTHING_TIMED",
            "NO_PIN", "NO_MAP", "POSITION_SOURCE", "position_card",
            "BECAUSE_POSITION", "BECAUSE_DROP", "BECAUSE_PIN",
-           "BECAUSE_CHOSEN", "this_map", "drop_words", "places_card", "timed_card", "wvw_card",
+           "BECAUSE_CHOSEN", "FOLLOW", "FOLLOW_WHY", "follow_card", "this_map", "drop_words", "places_card", "timed_card", "wvw_card",
            "pin_card", "panel"]
