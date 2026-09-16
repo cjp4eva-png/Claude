@@ -111,7 +111,17 @@ class JobRun:
         return asdict(self)
 
 
+#: What each job is called while it runs, in the words the health window shows.
+DOING_WORDS = {"prices": "prices", "listings": "full depth", "listings-watch": "watched depth",
+               "holdings": "holdings", "account": "account areas", "transactions": "trades"}
+
+
 class MarketRecorder:
+    #: How often the heartbeat is written while a job runs.  The health window
+    #: calls three minutes of quiet frozen, and the hourly full-depth sweep takes
+    #: three to four minutes; a job writes every minute so it is never quiet.
+    HEARTBEAT_SECONDS = 60.0
+
     def __init__(
         self,
         client: GW2Client,
@@ -124,6 +134,9 @@ class MarketRecorder:
         self.client = client
         self.settings = settings
         self.watchlist = watchlist
+        #: What the recorder is on this minute, "" between jobs.
+        self.doing = ""
+        self._health_lock = threading.Lock()
         self.clock = clock or client.clock or SystemClock()
         self.log = logger or get_logger("market")
         self.archive_root = Path(settings.storage.directory) / "market"
@@ -316,14 +329,15 @@ class MarketRecorder:
 
     def run_job(self, job: Job, *, stop: threading.Event | None = None) -> JobRun:
         _started_at = self.clock.now()
-        if job.scope == "holdings":
-            run = self._run_holdings(job)
-        elif job.scope == "account":
-            run = self._run_account(job)
-        elif job.scope == "transactions":
-            run = self._run_transactions(job)
-        else:
-            run = self._run_sweep(job, stop=stop)
+        with self._beating(job):
+            if job.scope == "holdings":
+                run = self._run_holdings(job)
+            elif job.scope == "account":
+                run = self._run_account(job)
+            elif job.scope == "transactions":
+                run = self._run_transactions(job)
+            else:
+                run = self._run_sweep(job, stop=stop)
             if job.name == "prices" and run.ok:
                 self._note_empty_prices(self._sweep_counts, run.run_id)
                 self._sweep_counts = {}
@@ -355,6 +369,40 @@ class MarketRecorder:
         self._save_schedule()
         self.last_runs[job.name] = run
         return run
+
+    @contextmanager
+    def _beating(self, job: Job) -> Any:
+        """A heartbeat every minute while one job runs, saying what it is on.
+
+        The heartbeat used to be written only between jobs.  The hourly
+        full-depth sweep takes three to four minutes and wrote nothing in that
+        time - 10:02 to 10:06 on 16 September, 21:55 to 22:00 the night before -
+        so every hour the health window called a working recorder frozen and
+        told the owner to end it in Task Manager.  The same fault the refresh job
+        had before it learned to beat during a long pull.
+
+        On the wall clock rather than the recorder's, because the point is to be
+        seen from outside while the thread doing the work is busy.
+        """
+        self.doing = DOING_WORDS.get(job.name, job.name)
+        stop = threading.Event()
+
+        def beat() -> None:
+            while not stop.wait(self.HEARTBEAT_SECONDS):
+                try:
+                    self.write_health()
+                    self.log.info("heartbeat %s", self.heartbeat())
+                except Exception:  # noqa: BLE001 - a heartbeat is never what fails the work
+                    pass
+
+        thread = threading.Thread(target=beat, name=f"recorder-heartbeat-{job.name}", daemon=True)
+        thread.start()
+        try:
+            yield
+        finally:
+            stop.set()
+            thread.join(timeout=5.0)
+            self.doing = ""
 
     def _run_holdings(self, job: Job) -> JobRun:
         started = self.clock.monotonic()
@@ -895,6 +943,7 @@ class MarketRecorder:
                 if stop is not None and stop.is_set():
                     run.interrupted = True
                     break
+                self.doing = f"{DOING_WORDS.get(job.name, job.name)}, chunk {index + 1} of {len(chunks)}"
                 result = self.client.get_ids(job.endpoint, chunk, priority=job.priority,
                                              request_id=state.run_id, use_cache=False)
                 rows = []
@@ -1009,7 +1058,8 @@ class MarketRecorder:
                       rate_limited=limiter["rate_limit_hits"] or None,
                       watch=len(self.watch_ids()) if self._tradable else None,
                       memory=f"{memory:.0f}MB" if memory is not None else None,
-                      next_in=f"{self.seconds_until_next():.0f}s",
+                      next_in=f"{self.seconds_until_next():.0f}s" if not self.doing else None,
+                      doing=self.doing or None,
                       position=self.position_clause())
 
     def health_payload(self) -> dict[str, Any]:
@@ -1021,6 +1071,7 @@ class MarketRecorder:
         return {
             "alive": True,
             "checked_at": now.isoformat(),
+            "doing": self.doing,
             "machine": self.machine,
             "cycles": self.cycles,
             "requests_made": self.client.requests_made,
@@ -1073,7 +1124,10 @@ class MarketRecorder:
         return position_feed.health_clause(where, name, self.clock.now())
 
     def write_health(self) -> Path:
-        return write_json_atomically(self.state_dir / HEALTH_FILENAME, self.health_payload())
+        # Two writers now - the loop between jobs and the heartbeat during one -
+        # and one file: the lock keeps them from replacing it at the same moment.
+        with self._health_lock:
+            return write_json_atomically(self.state_dir / HEALTH_FILENAME, self.health_payload())
 
     def disk_report(self) -> dict[str, Any]:
         return growth_report(self.archive_root, self.clock.now())

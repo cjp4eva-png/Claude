@@ -254,6 +254,10 @@ def _recorder_row(settings: Settings, now: _dt.datetime) -> Row:
                        f"{_megabytes(running.memory_mb if running else None)}"]
     # The recorder listens for the position Black Box sends from the playing PC,
     # so this row is where a feed that is not arriving shows.
+    # What it is on this minute, from the heartbeat it writes while a job runs:
+    # "working: full depth, chunk 42 of 140".  Between jobs there is nothing to say.
+    if health.get("doing"):
+        notes.insert(0, f"working: {health['doing']}")
     feed = (health.get("position") or {})
     if feed.get("clause"):
         notes.append(str(feed["problem"]) if feed.get("problem") else str(feed["clause"]))
