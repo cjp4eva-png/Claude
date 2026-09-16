@@ -46,7 +46,7 @@ from .observability import get_logger, request_line
 from .permissions import explain_missing, missing_scopes
 from .provenance import Confidence, Provenance, Record, Source, new_request_id
 from .ratelimit import BudgetExhaustedError, Priority, RateLimiter
-from .retry import BackoffPolicy, Decision, KeyHealth, KeyState, Outcome, classify
+from .retry import BackoffPolicy, Decision, KeyHealth, KeyState, Outcome, classify, looks_like_invalid_key
 from .settings import Settings
 from .transport import HTTPResponse, Transport, UrllibTransport
 
@@ -214,6 +214,11 @@ class GW2Client:
         self.availability = availability or AvailabilityRegistry(self.config.cache, clock=self.clock)
         self.enums = enums or EnumRegistry()
         self.key_health = key_health or KeyHealth(self.config.key_health, clock=self.clock)
+        #: How many tries a request gets once the API has refused the key (401 or
+        #: 403).  None: the full retry ladder.  The recorder sets 1: sixteen account
+        #: areas times five tries held its five-minute price sweep back three
+        #: minutes on 16 September, for a key the API had rejected every time.
+        self.max_attempts_when_rejected: int | None = None
         self.backoff = backoff or BackoffPolicy(self.config.retry)
         self.source = source
         self.log = logger or get_logger("client")
@@ -424,6 +429,8 @@ class GW2Client:
                 else:
                     delay = self.backoff.delay_for(attempt, retry_after=decision.retry_after)
                 allowed = max_attempts or self.backoff.max_attempts
+                if decision.status in (401, 403) and authenticated and self.max_attempts_when_rejected:
+                    allowed = min(allowed, self.max_attempts_when_rejected)
                 if attempt < allowed:
                     self.log.warning(
                         "retrying %s",
@@ -448,6 +455,10 @@ class GW2Client:
                 # A *scope* 403 says the key is fine and the permissions are
                 # not; counting it against key health would blame the wrong
                 # thing and eventually quarantine a perfectly good key.
+                self.key_health.record_failure(decision.status, decision.message)
+            elif authenticated and decision.status == 400 and looks_like_invalid_key(body):
+                # "invalid key" arrives as a 400.  It was never counted, so a key
+                # the API had rejected read "API key healthy".
                 self.key_health.record_failure(decision.status, decision.message)
             if record_gaps:
                 self._record_gap(

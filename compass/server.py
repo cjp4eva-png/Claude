@@ -438,6 +438,17 @@ class AppState:
             self.log.debug("could not read the position: %s", exc)
             return None
 
+    def account_skipped_for_want_of_a_key(self) -> bool:
+        """Whether the recorder's last account read was skipped because no key is set."""
+        from .market import read_health
+
+        try:
+            jobs = (read_health(self.settings) or {}).get("jobs") or {}
+            last = (jobs.get("account") or {}).get("last") or {}
+        except Exception:  # noqa: BLE001 - a clause is never a crash
+            return False
+        return "no API key" in str(last.get("error") or "")
+
     def position_problem(self) -> str:
         """"the position file was unreadable; last good 01:34", or ""."""
         from .maps import position
@@ -1751,6 +1762,9 @@ class AppState:
         _, on_project = self.building_plans()
         reference = Path(self.settings.reference.directory)
         quiet = self.quiet_line(looked=not reading)
+        if graph.account is not None:
+            # The recorder's own word for a skipped read: no key, nothing read.
+            graph.account.not_read_for_want_of_a_key = self.account_skipped_for_want_of_a_key()
         return command_screen.build(built["store"], built["plans"], account=graph.account,
                                     quiet=quiet,
                                     mine=self.mine(), names=graph.reference.items,

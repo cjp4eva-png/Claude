@@ -58,6 +58,21 @@ from .transactions import TRANSACTION_FEATURES, current_fingerprint, fetch_trans
 from .wholefile import UNREADABLE
 
 
+def api_words(message: Any) -> str:
+    """The API's own words out of the client's message about them: "invalid access token".
+
+    The client says "the API reported the key invalid (Invalid access token); this is
+    documented as intermittent..." or "bad request - fix the caller, do not retry:
+    invalid key"; the key line wants only what the API said.
+    """
+    text = str(message or "").strip()
+    if "(" in text and ")" in text:
+        inside = text[text.index("(") + 1:text.index(")")].strip()
+        if inside:
+            return inside.lower()
+    return (text.rsplit(": ", 1)[-1].strip() or "no reason given").lower()
+
+
 def parse_clock(stamp: Any) -> str:
     """An ISO stamp as this PC's clock reads it: 10:18."""
     try:
@@ -142,6 +157,11 @@ class MarketRecorder:
         logger: Any = None,
     ) -> None:
         self.client = client
+        # A key the API has refused is given one try per request: the account
+        # job must never hold the five-minute price sweep back behind retries.
+        client.max_attempts_when_rejected = 1
+        #: The cycle a suspect key was first seen in: "suspect" lasts one cycle.
+        self._suspect_since_cycle: int | None = None
         self.settings = settings
         self.watchlist = watchlist
         #: What the recorder is on this minute, "" between jobs.
@@ -392,6 +412,9 @@ class MarketRecorder:
             )
         entry = self.schedule.setdefault(job.name, {})
         entry["last"] = run.to_dict()
+        if run.ok:
+            # When it last read what it is for: the cell's age counts from here.
+            entry["last_good"] = run.finished_at
         # Measured from the start, so "every 5 minutes" is the spacing between
         # snapshots rather than 5 minutes plus however long the sweep took - a
         # prices sweep of 27,987 items takes about a minute, which was turning a
@@ -598,6 +621,7 @@ class MarketRecorder:
             return run
         rows, problems = fetch_account_rows(self.client, priority=job.priority, areas=SLOW_AREAS)
         run.problems.extend(problems)
+        observed = [r for r in rows if r.get("kind") == "area" and r.get("observed")]
         writer = SnapshotWriter.start(self.archive_root, job.kind, run_id, self.clock.now(),
                                       compress=self.settings.market.compress)
         writer.write_header({**self._header(job, run_id, ids=None), "kind": "account"})
@@ -606,8 +630,11 @@ class MarketRecorder:
                                         "finished_at": self.clock.now().isoformat()}))
         run.records = len(rows)
         run.seconds = self.clock.monotonic() - started
-        if problems and not rows:
-            run.error = "; ".join(problems)
+        if problems and not observed:
+            # Every area failed.  The snapshot is still written - each area says
+            # it was not observed - but this is a failed read, and the health
+            # cell said "Account read · just now" over one on 16 September.
+            run.error = problems[0]
         self.log.info("account %s", fields(rows=len(rows), problems=len(problems) or None,
                                            seconds=round(run.seconds, 1)))
         return run
@@ -1285,6 +1312,7 @@ class MarketRecorder:
             "requests_made": self.client.requests_made,
             "rate_limit": self.client.limiter.snapshot(),
             "api_key": self.client.key_health.state.value if self.client.has_key else "not set",
+            "api_key_words": self.key_words(),
             "game_build": self.client.cache.game_build,
             "watchlist": {
                 "manual": len(self.watchlist.ids()),
@@ -1299,6 +1327,7 @@ class MarketRecorder:
                     "priority": job.priority.name,
                     "next_due": self.schedule.get(name, {}).get("next_due"),
                     "last": self.schedule.get(name, {}).get("last"),
+                    "last_good": self.schedule.get(name, {}).get("last_good"),
                 }
                 for name, job in self.jobs.items()
             },
@@ -1324,6 +1353,34 @@ class MarketRecorder:
             "owes": {name: dict(owed) for name, owed in self.owed.items()},
             "log_lines_lost": lost_log_lines(),
         }
+
+    def key_words(self) -> str:
+        """What the API said about the key, in one line.
+
+        "no API key set"; "API key healthy"; "API key suspect since 09:43 (the API
+        said: invalid access token)" for one cycle at most; then "API key rejected
+        since 09:43 (the API said: invalid access token)".  A 400 "invalid key"
+        is a rejection too; it used to read "API key healthy".  The next good read
+        heals it.
+        """
+        from gw2api.retry import KeyState
+
+        if not self.client.has_key:
+            self._suspect_since_cycle = None
+            return "no API key set"
+        health = self.client.key_health
+        failures = health.failures
+        if health.state is KeyState.HEALTHY or not failures:
+            self._suspect_since_cycle = None
+            return "API key healthy"
+        if self._suspect_since_cycle is None:
+            self._suspect_since_cycle = self.cycles
+        said = api_words(failures[-1].message)
+        since = failures[0].at.astimezone().strftime("%H:%M")
+        rejected = (health.state is KeyState.FAILED or self.cycles > self._suspect_since_cycle + 1
+                    or any(f.status == 400 for f in failures))
+        word = "rejected" if rejected else "suspect"
+        return f"API key {word} since {since} (the API said: {said})"
 
     def incomplete_words(self) -> str:
         """"the 13:01 snapshot is incomplete; using 12:56", about the prices the screens read."""

@@ -303,8 +303,8 @@ def _recorder_row(settings: Settings, now: _dt.datetime) -> Row:
     requests = f"{int(health.get('requests_made') or 0):,} requests"
     if running is not None and running.started_at is not None:
         requests += f" since {running.started_at.astimezone():%H:%M}"
-    notes = [cadences, f"API key {health.get('api_key') or 'not checked'} · {requests} · "
-                       f"{_megabytes(running.memory_mb if running else None)}"]
+    key = health.get("api_key_words") or f"API key {health.get('api_key') or 'not checked'}"
+    notes = [cadences, f"{key} · {requests} · {_megabytes(running.memory_mb if running else None)}"]
     # The recorder listens for the position Black Box sends from the playing PC,
     # so this row is where a feed that is not arriving shows.
     # What it is on this minute, from the heartbeat it writes while a job runs:
@@ -549,9 +549,15 @@ def _data_cells(settings: Settings, now: _dt.datetime) -> list[Cell]:
     cells: list[Cell] = []
 
     account = (jobs.get("account") or {})
-    read_at = (account.get("last") or {}).get("finished_at")
+    last = account.get("last") or {}
+    # The age counts from the last read that worked.  A read that failed, or one
+    # skipped for want of a key, is said as that - never "just now".
+    read_at = account.get("last_good") or (last.get("finished_at") if not last.get("error") else None)
     due = account.get("next_due")
     detail = f"{when(read_at)} · next {when(due)}"
+    failed = account_read_failed(last)
+    if failed:
+        detail = f"{failed} · next {when(due)}"
     # And whether the last read of the Wizard's Vault carried the whole list.
     # After a season rolls over ArenaNet answers with part of it until a
     # character logs in, and a plan reading a missing cap as "no cap" says
@@ -561,7 +567,7 @@ def _data_cells(settings: Settings, now: _dt.datetime) -> list[Cell]:
     if short:
         detail += f" · {short}"
     cells.append(Cell("account", "Account read", ago(read_at, now), detail,
-                      problem=_overdue(due, now) or bool(short)))
+                      problem=_overdue(due, now) or bool(short) or bool(failed)))
 
     prices = (jobs.get("prices") or {})
     last = prices.get("last") or {}
@@ -580,6 +586,19 @@ def _data_cells(settings: Settings, now: _dt.datetime) -> list[Cell]:
 
     cells.append(_reference_cell(settings, now, refresh or {}))
     return cells
+
+
+def account_read_failed(last: Mapping[str, Any]) -> str:
+    """"account read failed at 10:35: <reason>", "no key; not read", or "" for a read that worked."""
+    error = str((last or {}).get("error") or "")
+    if not error:
+        return ""
+    if "no API key" in error:
+        return "no key; not read"
+    from .account import read_failed_because
+
+    return (f"account read failed at {when(last.get('finished_at') or last.get('started_at'))}: "
+            f"{read_failed_because(error)}")
 
 
 def _daily_after_an_update(settings: Settings, now: _dt.datetime) -> str:

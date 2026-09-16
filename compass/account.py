@@ -493,6 +493,9 @@ class AccountState:
     areas: dict[str, AreaStatus] = field(default_factory=dict)
     holdings_at: str | None = None
     account_at: str | None = None
+    #: "account read failed at 10:35: <reason>" when the newest account read got
+    #: no area at all; ``account_at`` is then the last read that did.
+    account_failed: str = ""
     problems: list[str] = field(default_factory=list)
 
     @property
@@ -767,6 +770,17 @@ class AccountState:
         self.problems.extend(str(p) for p in trailer.get("problems", []) or [])
         self._carry_forward(files[:-1], set(AREA_ROWS) - asked)
         self._fill_last_observed(files[:-1])
+        area_rows = [r for r in rows if r.get("kind") == "area"]
+        if area_rows and not any(r.get("observed") for r in area_rows):
+            # A read that got nothing is not a read: the checklist said "read just
+            # now" over one on 16 September, for a key the API had rejected.
+            reasons = [str(r["error"]) for r in area_rows if r.get("error")]
+            reason = read_failed_because(reasons[0]) if reasons else "no area answered"
+            self.account_failed = f"account read failed at {_when(at)}: {reason}"
+            seen = [self.areas[a].last_observed for a in asked
+                    if a in self.areas and self.areas[a].last_observed]
+            self.account_at = max(seen, key=lambda s: parse_time(s) or _dt.datetime.min.replace(
+                tzinfo=_dt.timezone.utc)) if seen else None
 
     def _account_statuses(self, rows: list[Mapping[str, Any]], at: str | None) -> set[str]:
         """Record what one account snapshot asked about; return those areas."""
@@ -973,6 +987,23 @@ def landed_today(archive_dir: str | Path, item_ids: Iterable[int],
     if latest is first:
         return None
     return any(latest.get(i, 0) > first.get(i, 0) for i in wanted)
+
+
+def read_failed_because(problem: Any) -> str:
+    """Why an account read got nothing, short enough for a cell.
+
+    A rejected key is said as that, with the API's own words: "the API rejected
+    the key (invalid access token)".  Anything else keeps its own words, cut to fit.
+    """
+    import re
+
+    text = re.sub(r"\s*\(status=[^)]*\)", "", str(problem or "")).strip()
+    lowered = text.lower()
+    if "invalid key" in lowered or "invalid access token" in lowered or "key invalid" in lowered:
+        inside = re.search(r"\(([^)]+)\)", text)
+        said = inside.group(1) if inside else text.rsplit(": ", 1)[-1]
+        return f"the API rejected the key ({said.strip().lower()})"
+    return text if len(text) <= 120 else text[:117].rstrip() + "..."
 
 
 def _complete_files(kind_dir: Path) -> list[Path]:

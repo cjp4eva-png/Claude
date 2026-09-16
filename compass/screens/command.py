@@ -635,6 +635,8 @@ CHECKLIST_TITLE = "Today's checklist"
 #: thing the plan's own tab says about the account it works from.
 READ_AGO = "read {when}"
 NEVER_READ = "not read yet"
+#: The recorder skipped the account because no key is set.
+NO_KEY_NOT_READ = "no key; not read"
 
 
 def _read_ago(minutes: float | None) -> str:
@@ -1045,6 +1047,11 @@ def checklist(account: Any, mine: Any, store: ProjectStore, plans: Mapping[str, 
         yours.append(row)
     ages = account.ages(now) if account is not None else {}
     read = _read_ago(ages.get("account_minutes"))
+    failed = getattr(account, "account_failed", "") if account is not None else ""
+    if failed:
+        read = failed
+    if getattr(account, "not_read_for_want_of_a_key", False):
+        read = NO_KEY_NOT_READ
     return {"title": CHECKLIST_TITLE,
             "subline": f"{CHECKLIST_SUBLINE.format(day=day)} · {read}",
             "game_lists": GAME_LISTS, "your_list": YOUR_LIST, "rows": rows, "yours": yours,
