@@ -238,6 +238,10 @@ def cmd_status(args: argparse.Namespace) -> int:
                   f"  |  {cadence}"
                   f"{'' if row['auto_adopt'] else '  |  changes need review'}")
             print(f"       {_counts(row.get('record_counts') or {})}")
+            # A dataset Compass builds by code, whose rules have moved on, says
+            # so here rather than looking simply "current" until a clock agrees.
+            if row.get("due") and row.get("due_reason") == "builder changed":
+                print(f"       {INFO} due at the next pass: builder changed")
             print(f"       {_contract_line(row['source'], row.get('record_counts') or {}, row.get('fetched_at') or '')}")
         if row.get("failure_reason"):
             print(f"       last problem: {row['failure_reason']}")

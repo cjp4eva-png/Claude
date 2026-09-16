@@ -586,6 +586,17 @@ class LegendariesSource(ReferenceSource):
     default_cadence_days = 7
     default_auto_adopt = True
     refresh_on_game_build = True
+    #: This list is built here, out of the wiki's own lists and the item data,
+    #: so a change to *these rules* must reach the disk without waiting for a
+    #: clock.  Raise this by one whenever the building changes.
+    #:
+    #: 1  the first list (correction 8): membership from the armory's ids.
+    #: 2  correction 9: membership from the wiki's lists matched to item data,
+    #:    which drops the "Legendary Equipment Unlocked!" placeholder, and
+    #:    precursors filled in from the forge recipes for armour, trinkets and
+    #:    backs - 54 precursors became 171.
+    builder_version = 2
+    builds_from_local_data = True
 
     #: What the file must hold to be worth adopting.  The floors are the counts
     #: on 15 September less a little room: 202 legendaries, 56 weapons, 132

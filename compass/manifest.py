@@ -75,6 +75,13 @@ class SourceEntry:
     #: looked at daily reads as older every day and never stops being overdue.
     last_checked: str | None = None
     adopted_at: str | None = None
+    #: For a dataset Compass builds out of other data: which version of the
+    #: building code made this copy.  A copy built by older code is due at the
+    #: next pass whatever the clocks say - otherwise a change to the rules waits
+    #: for the calendar, which is how correction 9's legendary list sat a day on
+    #: disk under the rules it had just replaced.  None for a dataset that is
+    #: simply fetched: nothing of ours decides what is in it.
+    builder_version: int | None = None
     record_counts: dict[str, int] = field(default_factory=dict)
     #: A refreshed copy held back for review: file, content_hash,
     #: upstream_version, bytes, record_counts, fetched_at, changes[].

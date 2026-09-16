@@ -146,6 +146,25 @@ class ReferenceSource(ABC):
     #: a web source cannot ask, so the store tells it (``ReferenceStore.game_build``)
     #: and stamps the build on the entry when the copy is adopted.
     refresh_on_game_build: bool = False
+    #: For a dataset Compass *builds* out of other data rather than simply
+    #: fetching: which version of the building code this is.  Raise it by one
+    #: with every change to how the dataset is built, and every copy built by
+    #: older code comes due at the next pass, whatever the clocks say.
+    #:
+    #: Correction 9 is why.  The legendary list was rebuilt under new rules, the
+    #: job re-read it for a game build an hour later under the *old* code, found
+    #: it unchanged, and the daily rule then held it for a day - so the new rules
+    #: sat in the repository while the old list sat on disk.  A clock cannot know
+    #: our own code changed; this number says so.
+    #:
+    #: Zero means "not built by us": nothing of ours decides what is in it.
+    builder_version: int = 0
+    #: True when this dataset's file is *built* out of data already on this PC
+    #: rather than fetched from somewhere.  Such a source must carry a
+    #: ``builder_version``, and there is a test that says so - it is how the next
+    #: built dataset avoids the trap correction 9's legendary list fell into.
+    builds_from_local_data: bool = False
+
     @abstractmethod
     def fetch(self, staging: Path, settings: Settings) -> Fetched:
         """Obtain the dataset and write it under ``staging``.  Raise on failure."""
@@ -499,6 +518,10 @@ class ReferenceStore:
             return True, "never loaded", False
         if entry.status in ("stale", "failed"):
             return True, f"marked {entry.status}", False
+        # Our own code changing is a stronger reason than any clock and than any
+        # game build: the copy on disk was made by rules that no longer exist.
+        if source is not None and source.builder_version > (entry.builder_version or 0):
+            return True, "builder changed", False
         build_due = self._build_change_due(source, entry, now)
         if build_due is not None:
             # The build was asked for once and handed to the store, so an answer
@@ -734,6 +757,7 @@ class ReferenceStore:
                 "upstream_version": version,
                 "bytes": size,
                 "record_counts": dict(validation.counts),
+                "builder_version": source.builder_version or None,
                 "fetched_at": now.isoformat(),
                 "origin": fetched.origin,
                 "game_build": fetched.game_build,
@@ -787,7 +811,8 @@ class ReferenceStore:
             self._record_changes(source, now, version, changes)
         self._apply(entry, live, content_hash, size, version, validation.counts, fetched.origin, now,
                     game_build=self._build_for(source, fetched.game_build),
-                    schema_version=fetched.schema_version)
+                    schema_version=fetched.schema_version,
+                    builder_version=source.builder_version or None)
         if entry.pending:
             self._discard_pending(source, entry, "a newer copy was adopted")
         self._clear_staging(staging)
@@ -850,7 +875,8 @@ class ReferenceStore:
         info = entry.pending
         self._apply(entry, live, info["content_hash"], info.get("bytes"), info.get("upstream_version"),
                     dict(info.get("record_counts") or {}), info.get("origin", entry.origin), now,
-                    game_build=info.get("game_build"), schema_version=info.get("schema_version"))
+                    game_build=info.get("game_build"), schema_version=info.get("schema_version"),
+                    builder_version=source.builder_version or None)
         entry.pending = None
         self._save()
         self.log.info("adopted %s", fields(source=name, version=entry.upstream_version, by="operator"))
@@ -906,6 +932,13 @@ class ReferenceStore:
                 failure_reason=entry.failure_reason,
                 pending=dict(entry.pending) if entry.pending else None,
             )
+            # Whether our own code has moved on since this copy was built.
+            # Asked straight off the two numbers, never through is_due: an
+            # ArenaNet source's is_due asks the game's API for the build, and a
+            # status screen must not go near the network to draw a row.
+            if source.builder_version > (entry.builder_version or 0):
+                row["due"] = True
+                row["due_reason"] = "builder changed"
             rows.append(row)
         return rows
 
@@ -913,7 +946,8 @@ class ReferenceStore:
 
     def _apply(self, entry: SourceEntry, live: Path, content_hash: str, size: int | None,
                version: str | None, counts: dict[str, int], origin: str, now: _dt.datetime, *,
-               game_build: int | None = None, schema_version: str | None = None) -> None:
+               game_build: int | None = None, schema_version: str | None = None,
+               builder_version: int | None = None) -> None:
         entry.file = str(live.relative_to(self.root))
         entry.content_hash = content_hash
         entry.bytes = size
@@ -922,6 +956,7 @@ class ReferenceStore:
         entry.origin = origin
         entry.game_build = game_build
         entry.schema_version = schema_version
+        entry.builder_version = builder_version
         entry.fetched_at = now.isoformat()
         entry.last_verified = now.isoformat()
         entry.adopted_at = now.isoformat()

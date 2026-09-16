@@ -35,6 +35,11 @@ class Source:
     default_cadence_days = 7
     default_auto_adopt = True
     is_due_looks_upstream = False
+    #: This stand-in lists what the store reads off a source, so it carries
+    #: these two the way the real base class does: nothing here is built out of
+    #: local data, so there is no builder to have changed.
+    builder_version = 0
+    builds_from_local_data = False
 
     def __init__(self, name: str, *, follows: bool) -> None:
         self.name = name
