@@ -401,11 +401,11 @@ class Publisher:
 
 
 def _inside(path: Path, folder: Path) -> bool:
-    try:
-        path.resolve().relative_to(folder.resolve())
-        return True
-    except (ValueError, OSError):
-        return False
+    """By the paths as written: never a look at the disk, which on a NAS that does
+    not answer could wait for as long as Windows likes."""
+    inner = os.path.normcase(os.path.abspath(str(path))).rstrip("\\/")
+    outer = os.path.normcase(os.path.abspath(str(folder))).rstrip("\\/")
+    return inner == outer or inner.startswith(outer + os.sep)
 
 
 # ----------------------------------------------------------- the worker thread --

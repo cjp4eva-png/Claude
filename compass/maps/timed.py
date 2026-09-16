@@ -90,7 +90,9 @@ class WvwFeed:
     def __init__(self, settings: Any, *, http: Any = None, clock: Any = None,
                  logger: Any = None) -> None:
         self.settings = settings
-        self.root = Path(settings.reference.directory) / "wvw"
+        from ..viewer import cache_root
+
+        self.root = cache_root(settings, "wvw")
         self._http = http
         self.clock = clock
         self.log = logger

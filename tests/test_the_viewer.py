@@ -1,0 +1,293 @@
+"""(Step 6, block 1, section 2) The window on another PC reads the mirror and writes nothing there.
+
+Audit B's two-PC test (point 7, findings 6 and 29): a second window wrote into
+the first PC's reference folder, caught up on its own, showed neither price history
+nor a position, and read another machine's pid as its own.  A viewer reads
+DEDICATED-PC's mirror, writes only under its own state, and says so.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import datetime as _dt
+import hashlib
+import io
+import json
+import time
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from gw2api.settings import _validate, settings_from_values
+
+from compass import nas
+from compass.publish import Publisher
+from compass.published_parts import WrittenPages, puller_parts, recorder_parts, refresh_parts
+
+from tests.compass_support import make_settings, temp_root
+from tests.test_graph import NOW, build_world
+
+
+def viewer_settings(mirror: Path, root: Path, **storage: str):  # noqa: ANN201
+    raw = {
+        "features": [],
+        "api_key": None,
+        "api_key_env": "COMPASS_TEST_VIEWER_HAS_NO_KEY",
+        "storage": {"directory": str(mirror / "archive"), "gap_database": str(root / "gaps.sqlite"),
+                    "state_directory": str(root / "state"), "published_directory": str(mirror),
+                    "nas_directory": str(root / "nas-archive"), **storage},
+        "logging": {"directory": str(root / "logs"), "console": False},
+        "reference": {"directory": str(mirror / "reference"), "local_files_directory": str(root / "nas"),
+                      "check_contracts": False, "urls": {"estreya": "", "wardrobe": ""}},
+    }
+    return settings_from_values(_validate(raw, "(test)"), env={}, source="(test)")
+
+
+def listing(folder: Path) -> dict[str, str]:
+    return {p.relative_to(folder).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in sorted(folder.rglob("*")) if p.is_file()}
+
+
+class Heard:
+    def __init__(self) -> None:
+        self.lines: list[str] = []
+
+    def info(self, message: str, *args, **kw) -> None:  # noqa: ANN001
+        self.lines.append(message % args if args else message)
+
+    warning = error = debug = info
+
+
+class AMirror(unittest.TestCase):
+    """DEDICATED-PC's store in one folder, published to a second, read by a third."""
+
+    def setUp(self) -> None:
+        nas.forget()
+        self.base = temp_root()
+        self.dedicated = self.base / "dedicated"
+        build_world(self.dedicated)
+        self.producer = make_settings(self.dedicated)
+        state = Path(self.producer.storage.state_directory)
+        (state / "projects").mkdir(parents=True)
+        (state / "projects" / "projects.json").write_text(json.dumps({"projects": []}), encoding="utf-8")
+        (state / "positions").mkdir(parents=True)
+        (state / "positions" / "latest.json").write_text(json.dumps({
+            "position": {"machine": "CHINO-DESKTOP", "character": "Babyrasta", "map_id": 1206, "x": 1.0, "y": 2.0,
+                         "z": 3.0, "at": NOW.isoformat()}, "arrived_at": NOW.isoformat()}), encoding="utf-8")
+        (state / "market").mkdir(parents=True)
+        (state / "market" / "market-health.json").write_text(json.dumps({"checked_at": NOW.isoformat(), "jobs": {}}),
+                                                            encoding="utf-8")
+        self.mirror = Path(self.producer.storage.published_directory)
+        publisher = Publisher(self.mirror, state / "market", program="recorder", log=Heard(), machine="DEDICATED-PC")
+        for part in (recorder_parts(self.producer, today=lambda: NOW.date()) + refresh_parts(self.producer)
+                     + puller_parts(self.producer, WrittenPages(Path(self.producer.reference.directory)))):
+            publisher.publish(part)
+        self.viewer_root = self.base / "chino"
+        self.settings = viewer_settings(self.mirror, self.viewer_root)
+
+    def tearDown(self) -> None:
+        nas.forget()
+
+
+class WhoIsAViewerTests(AMirror):
+    def test_the_settings_decide_and_a_viewer_never_publishes(self) -> None:
+        from compass.published_parts import recorder_parts as parts, start_publishing
+        from compass.viewer import is_viewer
+
+        self.assertTrue(is_viewer(self.settings))
+        self.assertFalse(is_viewer(self.producer))
+        self.assertIsNone(start_publishing(self.settings, "recorder", parts(self.settings), log=Heard()))
+
+    def test_the_programs_that_produce_data_refuse_on_a_viewer(self) -> None:
+        from compass.cli import main
+
+        config = self.viewer_root / "config.local.json"
+        config.parent.mkdir(parents=True, exist_ok=True)
+        config.write_text(json.dumps({
+            "features": [], "api_key": None, "api_key_env": "COMPASS_TEST_VIEWER_HAS_NO_KEY",
+            "storage": {"directory": str(self.mirror / "archive"), "state_directory": str(self.viewer_root / "state"),
+                        "gap_database": str(self.viewer_root / "gaps.sqlite"), "published_directory": str(self.mirror)},
+            "logging": {"directory": str(self.viewer_root / "logs"), "console": False},
+            "reference": {"directory": str(self.mirror / "reference")}}), encoding="utf-8")
+        before = listing(self.mirror)
+        for command in (["market", "run", "--once"], ["gw2app", "run"], ["refresh-job", "run"], ["refresh"]):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = main(["--config", str(config), *command])
+            self.assertEqual(1, code, command)
+            self.assertIn("this PC only views what DEDICATED-PC publishes", out.getvalue())
+        self.assertEqual(before, listing(self.mirror))
+
+
+class TheOwnersFilesTests(AMirror):
+    def test_the_first_open_starts_from_the_mirror_and_his_changes_here_stay(self) -> None:
+        from compass.viewer import seed_from_the_mirror
+
+        state = Path(self.settings.storage.state_directory)
+        self.assertEqual(["projects/projects.json"], seed_from_the_mirror(self.settings))
+        mine = state / "projects" / "projects.json"
+        mine.write_text(json.dumps({"projects": [{"name": "made on CHINO-DESKTOP"}]}), encoding="utf-8")
+        theirs = self.mirror / "owner" / "projects" / "projects.json"
+        time.sleep(0.02)
+        theirs.write_text(json.dumps({"projects": [{"name": "changed on DEDICATED-PC"}]}), encoding="utf-8")
+        self.assertEqual([], seed_from_the_mirror(self.settings), "what he changed here is kept")
+        self.assertIn("made on CHINO-DESKTOP", mine.read_text(encoding="utf-8"))
+
+    def test_a_file_untouched_here_follows_the_mirror(self) -> None:
+        from compass.viewer import seed_from_the_mirror
+
+        seed_from_the_mirror(self.settings)
+        theirs = self.mirror / "owner" / "projects" / "projects.json"
+        time.sleep(0.02)
+        theirs.write_text(json.dumps({"projects": [], "newer": True}), encoding="utf-8")
+        self.assertEqual(["projects/projects.json"], seed_from_the_mirror(self.settings))
+
+    def test_the_one_time_sentence(self) -> None:
+        from compass.viewer import kept_here_once
+
+        self.assertEqual("Your pin is kept on this PC until the two PCs are merged.",
+                         kept_here_once(self.settings, "your pin"))
+        self.assertEqual("", kept_here_once(self.settings, "your project"), "once")
+        self.assertEqual("", kept_here_once(self.producer, "your pin"), "never on DEDICATED-PC")
+
+
+class TheWindowOnAViewerTests(AMirror):
+    def setUp(self) -> None:
+        super().setUp()
+        from compass.server import AppState
+
+        self.state = AppState(self.settings)
+
+    def test_it_loads_from_the_mirror_and_writes_nothing_there(self) -> None:
+        before = listing(self.mirror)
+        self.state.load()
+        graph, _ = self.state.snapshot()
+        self.assertEqual((NOW - _dt.timedelta(minutes=3)).isoformat(), graph.market.prices_at,
+                         "the prices are the snapshot DEDICATED-PC published")
+        self.assertIn("Quartz Crystal", {item.name for item in graph.reference.items.values()})
+        self.assertEqual(Path(self.mirror / "state" / "market" / "series"), self.state.series.root)
+        self.assertFalse(self.state.check_the_game_build(), "a build change is DEDICATED-PC's to handle")
+        self.assertEqual(before, listing(self.mirror))
+        written = [p for p in self.viewer_root.rglob("*") if p.is_file()]
+        self.assertTrue(all(str(p).startswith(str(self.viewer_root)) for p in written))
+
+    def test_no_key_means_the_account_and_prices_are_read_on_dedicated_pc(self) -> None:
+        said = self.state.read_account_now()
+        self.assertFalse(said["ok"])
+        self.assertTrue(said["problem"].startswith("this PC has no API key; the account is read on DEDICATED-PC"),
+                        said["problem"])
+
+    def test_the_position_comes_from_the_mirror_when_the_port_is_held_here_and_says_so(self) -> None:
+        position = self.state.position()
+        self.assertEqual("Babyrasta", position.character)
+        self.assertTrue(self.state.position_source_words().startswith("as DEDICATED-PC published it"))
+
+    def test_a_published_index_for_the_newest_book_is_read_and_none_is_built(self) -> None:
+        from compass.archive import newest_whole
+        from compass.graph.loaders import SnapshotIndex
+
+        latest = newest_whole(self.mirror / "archive" / "market" / "listings")[0]
+        theirs = self.mirror / "state" / "market" / "index" / "listings"
+        SnapshotIndex.ensure(latest, theirs)                   # as DEDICATED-PC's window left it
+        mine = Path(self.settings.storage.state_directory) / "market" / "index" / "listings"
+        index = SnapshotIndex.ensure(latest, mine, published=theirs)
+        self.assertEqual(theirs, index.rows_path.parent)
+        self.assertFalse(mine.exists())
+
+    def test_the_band_says_the_update_is_dedicated_pc_s(self) -> None:
+        from compass.manifest import MANIFEST_FILENAME
+        from compass.refresh import update_words
+
+        manifest = self.mirror / "reference" / MANIFEST_FILENAME
+        manifest.write_text(json.dumps({"game_build": 2, "game_update": {"build": 2, "previous": 1,
+                                                                         "seen_at": NOW.isoformat()},
+                                        "sources": {"api-items": {"status": "current", "game_build": 1},
+                                                    "api-minis": {"status": "current", "game_build": 2}}}),
+                            encoding="utf-8")
+        said = update_words(self.settings)
+        self.assertIn("Loading what's new on DEDICATED-PC: minis done", said)
+
+
+class TheNasStopsAnsweringTests(AMirror):
+    def test_every_screen_answers_from_what_was_loaded_within_five_seconds(self) -> None:
+        import threading
+        import urllib.request
+
+        from compass.server import AppState, make_server
+
+        state = AppState(self.settings)
+        state.load()
+        server = make_server(self.settings, state, port=0)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        port = server.server_address[1]
+
+        def get(path: str) -> tuple[dict, float]:
+            started = time.monotonic()
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=30) as r:
+                return json.loads(r.read().decode("utf-8")), time.monotonic() - started
+
+        try:
+            first, _ = get("/api/market")
+            real = nas.look
+
+            def a_share_that_hangs(path, what=None, *, seconds=None):  # noqa: ANN001
+                return real(path, lambda p: time.sleep(3), seconds=0.3)
+
+            with mock.patch.object(nas, "is_remote", return_value=True), \
+                 mock.patch.object(nas, "look", side_effect=a_share_that_hangs):
+                answer, seconds = get("/api/market")
+                self.assertLess(seconds, 5.0)
+                self.assertTrue(answer["mirror"].startswith("the NAS is not answering since "), answer["mirror"])
+                self.assertIn("; showing what was published at ", answer["mirror"])
+                self.assertEqual({k: v for k, v in first.items() if k != "mirror"},
+                                 {k: v for k, v in answer.items() if k != "mirror"})
+                status, seconds = get("/api/status")
+                self.assertLess(seconds, 5.0)
+                self.assertEqual(answer["mirror"], status["mirror"])
+                never, seconds = get("/api/drops")
+                self.assertLess(seconds, 5.0)
+                self.assertEqual(answer["mirror"], never["error"])
+        finally:
+            server.shutdown()
+            server.server_close()
+
+
+class APinOnAViewerTests(AMirror):
+    def test_the_first_change_says_it_stays_here(self) -> None:
+        import threading
+        import urllib.request
+
+        from compass.server import AppState, make_server
+
+        state = AppState(self.settings)
+        server = make_server(self.settings, state, port=0)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        port = server.server_address[1]
+
+        def post(path: str, body: dict) -> dict:
+            request = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=json.dumps(body).encode("utf-8"),
+                                             headers={"Content-Type": "application/json"}, method="POST")
+            with urllib.request.urlopen(request, timeout=30) as r:
+                return json.loads(r.read().decode("utf-8"))
+
+        try:
+            first = post("/api/map/pin", {"clear": True})
+            self.assertEqual("Your pin is kept on this PC until the two PCs are merged.", first.get("kept_here"))
+            self.assertNotIn("kept_here", post("/api/map/pin", {"clear": True}))
+            self.assertEqual(first["kept_here"], state.kept_here_now())
+        finally:
+            server.shutdown()
+            server.server_close()
+
+
+class TheCachesOfAViewerTests(AMirror):
+    def test_tiles_and_the_web_engine_loader_live_under_its_own_state(self) -> None:
+        from compass.viewer import cache_root
+
+        state = Path(self.settings.storage.state_directory)
+        self.assertEqual(state / "cache" / "tiles", cache_root(self.settings, "tiles"))
+        self.assertEqual(Path(self.producer.reference.directory) / "tiles", cache_root(self.producer, "tiles"))
+
+
+if __name__ == "__main__":  # pragma: no cover
+    unittest.main()

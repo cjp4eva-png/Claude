@@ -108,7 +108,11 @@ class TileCache:
     def __init__(self, settings: Settings, *, http: HttpClient | None = None,
                  logger: Any = None, hosts: tuple[str, ...] = HOSTS) -> None:
         self.settings = settings
-        self.root = Path(settings.reference.directory) / DIRNAME
+        from ..viewer import cache_root
+
+        # Under the reference folder where Compass records; under this PC's own
+        # state on a viewer, whose reference folder is the mirror.
+        self.root = cache_root(settings, DIRNAME)
         self.hosts = hosts
         self.log = logger
         self._http = http

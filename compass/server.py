@@ -184,12 +184,23 @@ class AppState:
     recorder writes something new, swapped whole under a lock."""
 
     def __init__(self, settings: Settings, *, logger: Any = None) -> None:
+        from .viewer import is_viewer, state_for_reading
+
         self.settings = settings
         self.log = logger or get_logger("window")
         self.lock = threading.RLock()
         self.graph: Graph | None = None
         self.ledger: Ledger | None = None
-        self.series = SeriesStore(state_path(settings, "market", "series"))
+        #: A window on a PC that only views: it reads DEDICATED-PC's mirror on the
+        #: NAS and writes nothing of DEDICATED-PC's (see compass.viewer).
+        self.viewer = is_viewer(settings)
+        self.series = SeriesStore(state_for_reading(settings, "market", "series"))
+        #: On a viewer: its own ear on the position feed, when no recorder here holds it.
+        self._listener: Any = None
+        #: On a viewer: each screen's last answer, for when the NAS stops answering.
+        self._payloads: dict[str, Any] = {}
+        #: On a viewer: the one-time "kept on this PC" sentence, and when it was said.
+        self._kept_here: tuple[str, float] = ("", 0.0)
         self.material_ids: set[int] = set()
         self.stage = "starting"
         self.loaded_at: _dt.datetime | None = None
@@ -439,7 +450,7 @@ class AppState:
         from .maps import position
 
         try:
-            return position.read_latest(self.settings.storage.state_directory)
+            return position.read_latest(self._position_state())
         except Exception as exc:  # noqa: BLE001 - a position is never a crash
             self.log.debug("could not read the position: %s", exc)
             return None
@@ -460,9 +471,41 @@ class AppState:
         from .maps import position
 
         try:
-            return position.read_latest_said(self.settings.storage.state_directory)[1]
+            return position.read_latest_said(self._position_state())[1]
         except Exception:  # noqa: BLE001 - a sentence is never a crash
             return ""
+
+    def _position_state(self) -> str | Path:
+        """Whose position file: this PC's own, or on a viewer whose port a recorder
+        here holds, the one DEDICATED-PC published."""
+        if not self.viewer or (self._listener is not None and self._listener.listening):
+            return self.settings.storage.state_directory
+        from .publish import published_root
+
+        return published_root(self.settings) / "state"                   # type: ignore[operator]
+
+    def position_source_words(self) -> str:
+        """On a viewer, which position it is showing."""
+        if self._listener is not None and self._listener.listening:
+            return "heard on this PC: this window listens for Black Box itself"
+        from .viewer import published_at, source_machine
+
+        last = published_at(self.settings)
+        return (f"as {source_machine(self.settings)} published it" + (f" at {last}" if last else "")
+                + "; the position feed's port on this PC is held by a recorder")
+
+    def start_listening(self) -> None:
+        """A viewer with no recorder on its PC listens for the position itself, so on
+        the PC he plays on the map follows him with no network hop."""
+        from .maps.position import Listener
+
+        listener = Listener(self.settings.storage.state_directory, logger=self.log, share_port=False)
+        if listener.start():
+            self._listener = listener
+            self.log.info("viewer listening for the position on udp/%d", listener.port)
+        else:
+            listener.stop()                  # a recorder on this PC has it; read what it published
+            self.log.info("viewer reads the published position: udp/%d is held here", listener.port)
 
     def position_payload(self, found: Any, now: _dt.datetime) -> dict[str, Any]:
         from .screens import map as screen
@@ -471,8 +514,11 @@ class AppState:
 
         position = self.position()
         maps = maps_on_disk(str(self.settings.reference.directory))
-        return screen.position_card(position, found, now, on_map=_name_of(maps, position),
+        card = screen.position_card(position, found, now, on_map=_name_of(maps, position),
                                     problem=self.position_problem())
+        if self.viewer:
+            card["source"] = self.position_source_words()
+        return card
 
     def timed_on(self, found: Any, now: _dt.datetime) -> list[dict[str, Any]]:
         """The timed things that start on this map, soonest first."""
@@ -824,6 +870,8 @@ class AppState:
 
         One at a time: two presses do not fetch twice.
         """
+        if self.viewer:
+            return {"ok": False, "problem": self.read_on_the_recording_pc("the account")}
         client = self.client()
         if not client.has_key:
             return {"ok": False, "problem": "no API key is set, so the account cannot be read"}
@@ -1029,17 +1077,23 @@ class AppState:
 
     def load(self) -> None:
         started = time.monotonic()
+        if self.viewer:
+            from .viewer import published
+
+            published(self.settings)                 # when it was published, kept for when the NAS stops
         marks = self.marks()
         self.stage = "reading item data and prices"
         graph = build_graph(self.settings)
         self.stage = "indexing buy orders and sell listings"
         index_dir = state_path(self.settings, "market", "index")
         archive = Path(self.settings.storage.directory) / "market"
+        published_index = graph.market.published_index_dir
         for kind in ("listings", "listings-watch"):
             latest = _latest_complete(archive / kind)
             if latest is None:
                 continue
-            if SnapshotIndex.ensure(latest, index_dir / kind) is not None:
+            if SnapshotIndex.ensure(latest, index_dir / kind,
+                                    published=published_index / kind if published_index else None) is not None:
                 graph.market._scanned[str(latest)] = 1        # the next lookup goes through the index
         self.stage = "reading your trades"
         ledger = Ledger.load(self.settings.storage.directory, self.manual_path)
@@ -1287,6 +1341,8 @@ class AppState:
         item = graph.reference.items.get(item_id)
         if item is None:
             return {"error": f"no item with id {item_id}"}
+        if self.viewer:
+            return {"error": self.read_on_the_recording_pc("prices")}
         client = self.client()
         before = int(getattr(client, "requests_made", 0) or 0)
         now = utc_now()
@@ -2181,10 +2237,46 @@ class AppState:
                 self._marks["manual"] = self.marks()["manual"]
 
     def refresh_if_changed(self) -> bool:
+        if self.viewer:
+            from .viewer import mirror_answers
+
+            if not mirror_answers(self.settings):
+                return False                         # keep what was loaded; the screens say why
         if self._marks is None or self.marks() != self._marks:
             self.load()
             return True
         return False
+
+    def read_on_the_recording_pc(self, what: str) -> str:
+        """"this PC has no API key; prices are read on DEDICATED-PC and published at 10:02"."""
+        from .viewer import published_at, source_machine
+
+        last = published_at(self.settings)
+        return (f"this PC has no API key; {what} {'are' if what.endswith('s') else 'is'} read on "
+                f"{source_machine(self.settings)}" + (f" and published at {last}" if last else ""))
+
+    def kept_here(self, what: str) -> str:
+        """The one-time sentence for a change he makes on a viewer, kept two minutes for the band."""
+        from .viewer import kept_here_once
+
+        said = kept_here_once(self.settings, what)
+        if said:
+            with self.lock:
+                self._kept_here = (said, time.monotonic())
+        return said
+
+    def kept_here_now(self) -> str:
+        with self.lock:
+            said, at = self._kept_here
+        return said if said and time.monotonic() - at < 120 else ""
+
+    def remember_payload(self, key: str, payload: Any) -> None:
+        with self.lock:
+            self._payloads[key] = payload
+
+    def remembered_payload(self, key: str) -> Any:
+        with self.lock:
+            return self._payloads.get(key)
 
     def check_the_game_build(self) -> bool:
         """Ask once, at open, whether the game has updated since this data was pulled.
@@ -2201,6 +2293,10 @@ class AppState:
         from .sources import all_sources
         from .verify import verifier
 
+        if self.viewer:
+            # A build change is DEDICATED-PC's to handle: the band says what its
+            # refresh job published.  A viewer never catches up on its own.
+            return False
         try:
             client = self.client()
             if not client.has_key:
@@ -2253,6 +2349,17 @@ class AppState:
     def start_background(self) -> None:
         def run() -> None:
             self.remove_leftovers()
+            if self.viewer:
+                from .viewer import seed_from_the_mirror
+
+                try:
+                    seed_from_the_mirror(self.settings, log=self.log)
+                except Exception as exc:  # noqa: BLE001 - the window opens on what it has
+                    self.log.warning("could not take the owner's files from the mirror: %s", exc)
+                try:
+                    self.start_listening()
+                except Exception as exc:  # noqa: BLE001 - a position is never why a window does not open
+                    self.log.warning("could not listen for the position: %s", exc)
             try:
                 self.load()
             except Exception as exc:  # noqa: BLE001 - the window must still open and say what failed
@@ -2279,6 +2386,8 @@ class AppState:
 
     def stop(self) -> None:
         self._stop.set()
+        if self._listener is not None:
+            self._listener.stop()
 
     # -- reading ------------------------------------------------------------
 
@@ -3016,6 +3125,17 @@ class CompassHandler(BaseHTTPRequestHandler):
     # -- helpers --------------------------------------------------------------
 
     def _json(self, payload: Any, status: int = 200) -> None:
+        remember = getattr(self, "_remember_as", None)
+        if remember and status == 200:
+            self.state.remember_payload(remember, payload)
+            self._remember_as = None
+        kept = getattr(self, "_kept_here_what", None)
+        if kept and status == 200 and isinstance(payload, dict) and not payload.get("error") \
+                and payload.get("ok", True) is not False:
+            said = self.state.kept_here(kept)
+            if said:
+                payload = {**payload, "kept_here": said}
+            self._kept_here_what = None
         body = json.dumps(payload, default=str).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -3089,11 +3209,28 @@ class CompassHandler(BaseHTTPRequestHandler):
 
     # -- routes ---------------------------------------------------------------
 
+    #: What a viewer answers itself whatever the NAS does: its status and its own health.
+    VIEWER_ALWAYS = ("/api/status", "/api/health")
+
     def do_GET(self) -> None:  # noqa: N802
         parsed = urllib.parse.urlparse(self.path)
         path, query = parsed.path, urllib.parse.parse_qs(parsed.query)
         now = utc_now()
         state = self.state
+        self._remember_as = None
+        if getattr(state, "viewer", False) and path.startswith("/api/") and path not in self.VIEWER_ALWAYS:
+            from .viewer import mirror_words
+
+            down = mirror_words(state.settings)
+            if down:
+                # Within five seconds, from what this window already loaded: the
+                # screen's last answer with the sentence, never a wait on the share.
+                remembered = state.remembered_payload(self.path)
+                answer = dict(remembered) if isinstance(remembered, dict) else {"error": down}
+                answer["mirror"] = down
+                self._json(answer)
+                return
+            self._remember_as = self.path
         try:
             if path == "/map":
                 # Its own window, its own page: the same engine and the same
@@ -3153,7 +3290,20 @@ class CompassHandler(BaseHTTPRequestHandler):
                                "loaded_at": _utc(state.loaded_at), "load_seconds": state.load_seconds}
                 # "The game updated on Tuesday. Loading what's new: items done,
                 # maps done, achievements 3 of 5" - on the page, never a pop-up.
-                payload["game_update"] = update_words(state.settings)
+                if state.viewer:
+                    from .viewer import mirror_words, published_at, source_machine
+
+                    down = mirror_words(state.settings)
+                    payload["viewer"] = {"machine": source_machine(state.settings),
+                                         "published_at": published_at(state.settings)}
+                    payload["mirror"] = down
+                    payload["kept_here"] = state.kept_here_now()
+                    remembered = state.remembered_payload("game_update")
+                    payload["game_update"] = remembered if down else update_words(state.settings)
+                    if not down:
+                        state.remember_payload("game_update", payload["game_update"])
+                else:
+                    payload["game_update"] = update_words(state.settings)
                 # A build check that could not run is a status line on the page,
                 # never only a hidden log line.
                 payload["build_check_failed"] = getattr(state, "build_check_failed", "")
@@ -3358,6 +3508,12 @@ class CompassHandler(BaseHTTPRequestHandler):
             return {"ok": True, "open": project.name, "step": step, "chosen": project.chosen.get(step)}
         raise ValueError(f"not found: {path}")
 
+    #: The changes a viewer keeps on its own PC, by the words of the screen.
+    KEPT_HERE_WHAT = (("/api/map/pin", "your pin"), ("/api/watch", "your watch condition"),
+                      ("/api/projects", "your project"), ("/api/command/", "your list"),
+                      ("/api/alerts", "your alert"), ("/api/recipes", "your recipe"),
+                      ("/api/holdback", "what you hold back"), ("/api/ledger", "your trade"))
+
     def do_POST(self) -> None:  # noqa: N802
         parsed = urllib.parse.urlparse(self.path)
         length = int(self.headers.get("Content-Length") or 0)
@@ -3377,6 +3533,14 @@ class CompassHandler(BaseHTTPRequestHandler):
         except (UnicodeDecodeError, json.JSONDecodeError):
             self._json({"error": "the request was not JSON"}, 400)
             return
+        # On a viewer, a change he makes stays on this PC until the two PCs are
+        # merged, and the first one says so.
+        self._kept_here_what = None
+        if getattr(self.state, "viewer", False):
+            for prefix, what in self.KEPT_HERE_WHAT:
+                if parsed.path.startswith(prefix):
+                    self._kept_here_what = what
+                    break
         if parsed.path == "/api/health/flash":
             # The page asks the window to flash its taskbar button once, for a
             # problem it has just shown for the first time.  Nothing else can

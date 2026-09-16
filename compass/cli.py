@@ -2588,6 +2588,27 @@ def last_words(exc: BaseException, args: argparse.Namespace | None = None) -> st
     return reason
 
 
+#: The commands that produce data, which a PC that only views never runs.
+PRODUCERS = {"cmd_market_run": "market recorder", "cmd_market_start": "market recorder",
+             "cmd_gw2app_run": "gw2.app puller", "cmd_gw2app_start": "gw2.app puller",
+             "cmd_refresh_job_run": "refresh job", "cmd_refresh_job_start": "refresh job",
+             "cmd_refresh": "refresh"}
+
+
+def _refused_on_a_viewer(args: argparse.Namespace) -> str:
+    """The sentence a producing command says on a viewer, or ""."""
+    program = PRODUCERS.get(getattr(getattr(args, "func", None), "__name__", ""))
+    if not program:
+        return ""
+    try:
+        settings = load_settings(args.config)
+    except Exception:  # noqa: BLE001 - the command itself says what is wrong with its settings
+        return ""
+    from .viewer import is_viewer, refused
+
+    return refused(settings, program) if is_viewer(settings) else ""
+
+
 def main(argv: Sequence[str] | None = None, *, from_launcher: bool = False) -> int:
     """The command line.  ``from_launcher``: a windowless launcher's call, which
     wants the error back once its last words are written, so its own handler runs."""
@@ -2597,6 +2618,10 @@ def main(argv: Sequence[str] | None = None, *, from_launcher: bool = False) -> i
         parser.print_help()
         print("\nFirst time here? Run:  python -m compass init")
         return 0
+    refusal = _refused_on_a_viewer(args)
+    if refusal:
+        print(f"{BAD} {refusal}.")
+        return 1
     try:
         return int(args.func(args) or 0)
     except KeyboardInterrupt:

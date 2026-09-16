@@ -5,22 +5,51 @@ mirror and ``reference.directory`` lies inside it - which is how the viewer's
 settings template (config.viewer.json) sets them.  The rule is the settings rather
 than which programs happen to be running, so a recorder that is stopped for a
 minute never turns DEDICATED-PC's own window into a viewer.
+
+A viewer:
+
+* reads the reference, the newest snapshots, the series, the index, the position,
+  the health files and the build from the mirror, and writes only under its own
+  state directory - never into the mirror, never a refresh or a catch-up;
+* starts its own state from the published copy of the owner's files the first time
+  it opens; after that what he changes on this PC stays on this PC until the two
+  PCs are merged (block 2), and the window says so once;
+* listens for the position itself when no recorder holds the port on this PC;
+* says "the NAS is not answering since 10:12; showing what was published at 10:02"
+  on every screen when the mirror does not answer, within five seconds.
 """
 
 from __future__ import annotations
 
+import datetime as _dt
+import json
+import os
+import shutil
+import threading
 from pathlib import Path
 from typing import Any
 
-from .publish import published_root
+from . import nas
+from .publish import PUBLISHED_FILENAME, published_root
+
+#: The sentence for a change he makes on a viewer.
+KEPT_HERE = "kept on this PC until the two PCs are merged"
+#: The viewer's own notes, under its state directory.
+VIEWER_DIRNAME = "viewer"
+SEEDED_FILENAME = "seeded.json"
+SAID_FILENAME = "said-kept-here.json"
+LAST_READ_FILENAME = "last-read.json"
+#: What the window caches on a producing PC inside the reference folder, and on a
+#: viewer under its own state: map tiles, WvW objectives, the web engine's loader.
+CACHE_DIRNAME = "cache"
 
 
 def _inside(path: Path, folder: Path) -> bool:
-    try:
-        path.resolve().relative_to(folder.resolve())
-        return True
-    except (ValueError, OSError):
-        return False
+    """By the paths as written: never a look at the disk, which on a NAS that does
+    not answer could wait for as long as Windows likes."""
+    inner = os.path.normcase(os.path.abspath(str(path))).rstrip("\\/")
+    outer = os.path.normcase(os.path.abspath(str(folder))).rstrip("\\/")
+    return inner == outer or inner.startswith(outer + os.sep)
 
 
 def is_viewer(settings: Any) -> bool:
@@ -31,4 +60,200 @@ def is_viewer(settings: Any) -> bool:
     return _inside(Path(settings.reference.directory), root)
 
 
-__all__ = ["is_viewer"]
+def state_for_reading(settings: Any, *parts: str) -> Path:
+    """Where a producer's state file is read from: the mirror on a viewer, this PC otherwise."""
+    if is_viewer(settings):
+        return published_root(settings).joinpath("state", *parts)          # type: ignore[union-attr]
+    return Path(settings.storage.state_directory).joinpath(*parts)
+
+
+def cache_root(settings: Any, name: str) -> Path:
+    """Tiles, WvW objectives and the web engine's loader: never written into a mirror."""
+    if is_viewer(settings):
+        return Path(settings.storage.state_directory) / CACHE_DIRNAME / name
+    return Path(settings.reference.directory) / name
+
+
+def _notes(settings: Any) -> Path:
+    return Path(settings.storage.state_directory) / VIEWER_DIRNAME
+
+
+def _read(path: Path) -> dict[str, Any]:
+    try:
+        found = json.loads(path.read_text(encoding="utf-8"))
+        return found if isinstance(found, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _write(path: Path, payload: dict[str, Any]) -> None:
+    from gw2api.storage import write_json_atomically
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_json_atomically(path, payload)
+
+
+# ------------------------------------------------------------- the mirror --
+
+_LAST_PUBLISHED: dict[str, dict[str, Any]] = {}
+_LOCK = threading.Lock()
+
+
+def published(settings: Any) -> dict[str, Any]:
+    """published.json, read through the NAS memory; the last good read when it does not answer."""
+    root = published_root(settings)
+    if root is None:
+        return {}
+    key = str(root)
+    try:
+        found = nas.look(root / PUBLISHED_FILENAME, lambda p: json.loads(Path(p).read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        with _LOCK:
+            return dict(_LAST_PUBLISHED.get(key) or _read(_notes(settings) / LAST_READ_FILENAME))
+    if isinstance(found, dict):
+        with _LOCK:
+            _LAST_PUBLISHED[key] = found
+        try:
+            _write(_notes(settings) / LAST_READ_FILENAME, {**found, "read_at": _now().isoformat()})
+        except OSError:
+            pass
+        return found
+    return {}
+
+
+def _now() -> _dt.datetime:
+    from gw2api.clock import utc_now
+
+    return utc_now()
+
+
+def _clock(stamp: Any) -> str:
+    try:
+        return _dt.datetime.fromisoformat(str(stamp).replace("Z", "+00:00")).astimezone().strftime("%H:%M")
+    except (TypeError, ValueError):
+        return ""
+
+
+def source_machine(settings: Any) -> str:
+    """Which PC published the mirror, as it named itself: "DEDICATED-PC"."""
+    said = published(settings)
+    machines = [str(p.get("machine") or "") for p in (said.get("parts") or {}).values() if isinstance(p, dict)]
+    machines = [m for m in machines if m]
+    return (max(set(machines), key=machines.count) if machines else "the recording PC").upper()
+
+
+def published_at(settings: Any) -> str:
+    """When the mirror was last written, as HH:MM, or ""."""
+    return _clock(published(settings).get("written_at"))
+
+
+def mirror_answers(settings: Any) -> bool:
+    root = published_root(settings)
+    if root is None:
+        return True
+    try:
+        nas.look(root, os.stat)
+        return True
+    except OSError:
+        return False
+
+
+def mirror_words(settings: Any) -> str:
+    """"the NAS is not answering since 10:12; showing what was published at 10:02", or ""."""
+    if not is_viewer(settings) or mirror_answers(settings):
+        return ""
+    root = published_root(settings)
+    said = nas.words(root) or "the NAS is not answering"
+    down = said.split(";")[0]
+    last = published_at(settings)
+    return f"{down}; showing what was published at {last}" if last else f"{down}; nothing was published to this PC yet"
+
+
+def not_published_words(settings: Any, what: str) -> str:
+    """"price history is not published yet; last published 10:02"."""
+    last = published_at(settings)
+    return f"{what} is not published yet" + (f"; last published {last}" if last else "")
+
+
+# ---------------------------------------------------- the owner's own files --
+
+def seed_from_the_mirror(settings: Any, *, log: Any = None) -> list[str]:
+    """Start this PC's own files from the published copy, and keep them current.
+
+    The first time: every published owner file is copied under this PC's state.
+    After that, a published file that is newer is taken only where this PC's copy
+    is still exactly as it was taken - so what he changed here stays here, and what
+    DEDICATED-PC's programs changed (the currency rates, the events named) follows.
+    Returns the paths taken, relative to the state directory.
+    """
+    if not is_viewer(settings):
+        return []
+    root = published_root(settings) / "owner"                            # type: ignore[operator]
+    state = Path(settings.storage.state_directory)
+    record_path = _notes(settings) / SEEDED_FILENAME
+    record = _read(record_path)
+    taken_before: dict[str, int] = {str(k): int(v) for k, v in (record.get("files") or {}).items()}
+    try:
+        listing = nas.look(root, lambda p: [(f, f.relative_to(Path(p)).as_posix())
+                                            for f in Path(p).rglob("*") if f.is_file()], seconds=30)
+    except OSError as exc:
+        if log is not None:
+            log.warning("could not read the published owner files: %s", exc)
+        return []
+    taken: list[str] = []
+    for source, rel in listing:
+        target = state / rel
+        mine = target.stat().st_mtime_ns if target.is_file() else None
+        if mine is not None:
+            if rel not in taken_before or taken_before[rel] != mine:
+                continue                               # changed on this PC, or never taken from the mirror
+            try:
+                if source.stat().st_mtime_ns <= target.stat().st_mtime_ns:
+                    continue                           # nothing newer published
+            except OSError:
+                continue
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            tmp = target.with_name(target.name + ".seeding.tmp")
+            nas.look(source, lambda p: shutil.copyfile(p, tmp), seconds=60)
+            os.replace(tmp, target)
+        except OSError:
+            continue
+        taken_before[rel] = target.stat().st_mtime_ns
+        taken.append(rel)
+    first = not record
+    _write(record_path, {"what": "The owner's files this PC took from the mirror, with the time each had when taken. "
+                                 "A file whose time differs was changed on this PC and is left alone.",
+                         "seeded_at": record.get("seeded_at") or _now().isoformat(),
+                         "last_look": _now().isoformat(), "files": taken_before})
+    if log is not None and taken:
+        log.info("viewer took %d file(s) from the mirror%s", len(taken), " (the first time)" if first else "")
+    return taken
+
+
+def kept_here_once(settings: Any, what: str) -> str:
+    """"Your pin is kept on this PC until the two PCs are merged.", the first time only."""
+    if not is_viewer(settings):
+        return ""
+    path = _notes(settings) / SAID_FILENAME
+    if _read(path).get("said_at"):
+        return ""
+    sentence = f"{what[:1].upper()}{what[1:]} is {KEPT_HERE}."
+    try:
+        _write(path, {"said_at": _now().isoformat(), "sentence": sentence})
+    except OSError:
+        pass
+    return sentence
+
+
+REFUSED = ("this PC only views what {machine} publishes (storage.published_directory and reference.directory "
+           "point at the mirror); the {program} runs on {machine}, never here")
+
+
+def refused(settings: Any, program: str) -> str:
+    return REFUSED.format(machine=source_machine(settings), program=program)
+
+
+__all__ = ["is_viewer", "state_for_reading", "cache_root", "published", "published_at", "source_machine",
+           "mirror_answers", "mirror_words", "not_published_words", "seed_from_the_mirror", "kept_here_once",
+           "refused", "KEPT_HERE"]

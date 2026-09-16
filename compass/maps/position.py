@@ -347,8 +347,11 @@ class Listener:
 
     def __init__(self, state_dir: str | Path, *, port: int = PORT, logger: Any = None,
                  now: Callable[[], _dt.datetime] | None = None,
-                 retry_seconds: float = RETRY_SECONDS) -> None:
+                 retry_seconds: float = RETRY_SECONDS, share_port: bool = True) -> None:
         self.state_dir = Path(state_dir)
+        #: False for a viewer's window: it must never share the port with a
+        #: recorder on the same PC, or the two would split its packets.
+        self.share_port = share_port
         self.port = int(port)
         self.log = logger
         self.now = now or (lambda: _dt.datetime.now(tz=_dt.timezone.utc))
@@ -395,7 +398,10 @@ class Listener:
     def open(self) -> bool:
         try:
             sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            if self.share_port:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            elif hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
             sock.bind(("", self.port))
             sock.settimeout(1.0)
         except OSError as exc:
@@ -462,6 +468,10 @@ class Listener:
             self._heal()                     # the write that works takes the sentence away
         self.kept += 1
         return position
+
+    @property
+    def listening(self) -> bool:
+        return self._sock is not None
 
     # -- the thread ---------------------------------------------------------
 

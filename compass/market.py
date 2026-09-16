@@ -1590,7 +1590,9 @@ class InstanceLock:
 
 
 def read_health(settings: Settings) -> dict[str, Any] | None:
-    path = Path(settings.storage.state_directory) / "market" / HEALTH_FILENAME
+    from .viewer import state_for_reading
+
+    path = state_for_reading(settings, "market", HEALTH_FILENAME)
     if not path.is_file():
         return None
     try:

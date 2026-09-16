@@ -61,7 +61,9 @@ def run_window(settings: Settings, *, path: str = "/", logger: Any = None, state
             if webview.runtime_installed() is None:
                 return ("the Windows web engine (WebView2 runtime) is not installed on this computer; install it from "
                         f"{webview.RUNTIME_DOWNLOAD}, or set window.browser to a browser to use instead")
-            loader = webview.ensure_loader(settings.reference.directory)
+            from .viewer import cache_root
+
+            loader = webview.ensure_loader(cache_root(settings, "webview2").parent)
             window = webview.WebViewWindow(loader=loader, user_data_dir=state_path(settings, "window", "engine-profile"),
                                            placement_file=state_path(settings, "window", placement),
                                            title=title)

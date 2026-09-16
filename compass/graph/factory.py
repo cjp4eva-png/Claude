@@ -38,7 +38,11 @@ def routes_path(settings: Settings) -> Path:
 
 def build_graph(settings: Settings) -> Graph:
     reference = ReferenceData.load(settings.reference.directory)
-    market = MarketData.load(settings.storage.directory, state_path(settings, "market", "index"))
+    from ..viewer import is_viewer, state_for_reading
+
+    market = MarketData.load(settings.storage.directory, state_path(settings, "market", "index"),
+                             published_index_dir=state_for_reading(settings, "market", "index")
+                             if is_viewer(settings) else None)
     account = AccountState.load(settings.storage.directory)
     curated = MysticCraftingData.load(settings.reference.directory)
     places = Places.load(settings.reference.directory)

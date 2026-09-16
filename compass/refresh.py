@@ -683,8 +683,11 @@ def _unreadable_words() -> list[str]:
 
 
 def read_health(settings: Settings) -> dict[str, Any] | None:
-    """The refresh job's health file, or None if it has never run here."""
-    path = Path(settings.storage.state_directory) / STATE_DIRNAME / HEALTH_FILENAME
+    """The refresh job's health file, or None if it has never run here (on a viewer:
+    the one DEDICATED-PC published)."""
+    from .viewer import state_for_reading
+
+    path = state_for_reading(settings, STATE_DIRNAME, HEALTH_FILENAME)
     if not path.is_file():
         return None
     try:
@@ -942,7 +945,11 @@ def update_words(settings: Settings, *, now: _dt.datetime | None = None) -> str 
     if not parts:
         parts.append("nothing loaded yet")
     when = seen.astimezone().strftime("%A")
-    said = f"The game updated on {when}. Loading what's new: " + ", ".join(parts)
+    from .viewer import is_viewer, source_machine
+
+    # On a viewer the catch-up is DEDICATED-PC's, and the band says whose.
+    on = f" on {source_machine(settings)}" if is_viewer(settings) else ""
+    said = f"The game updated on {when}. Loading what's new{on}: " + ", ".join(parts)
     for sentence in behind_sentences(settings, [n for n in behind if n != doing], manifest=manifest):
         if sentence.startswith("still to load"):
             sentence = "S" + sentence[1:]

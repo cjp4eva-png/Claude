@@ -5,6 +5,41 @@
    carries no words of its own.  It goes on both screens - the Command Center's
    Do next and the plan's own tab - so there is one drawing and not two that can
    drift apart. */
+/* On a PC that only views, every answer the window gets can carry two sentences:
+   "the NAS is not answering since 10:12; showing what was published at 10:02",
+   and once, "Your pin is kept on this PC until the two PCs are merged."  They go
+   on the band at the top of every screen, from whichever screen's answer said
+   them first; the status answer every half minute clears them. */
+(function () {
+  "use strict";
+  var said = { mirror: "", kept: "" };
+  function show() {
+    var band = document.getElementById("viewer-band");
+    if (!band) return;
+    var words = [said.mirror, said.kept].filter(function (w) { return !!w; }).join(" ");
+    band.textContent = words;
+    band.hidden = !words;
+  }
+  window.compassViewerWords = function (d) {
+    if (!d || typeof d !== "object" || Array.isArray(d)) return;
+    if ("mirror" in d) said.mirror = d.mirror || "";
+    if ("kept_here" in d) said.kept = d.kept_here || "";
+    show();
+  };
+  var realFetch = window.fetch.bind(window);
+  window.fetch = function () {
+    return realFetch.apply(null, arguments).then(function (response) {
+      try {
+        var type = response.headers.get("Content-Type") || "";
+        if (type.indexOf("application/json") >= 0) {
+          response.clone().json().then(window.compassViewerWords).catch(function () {});
+        }
+      } catch (e) { /* a band is never why a screen fails */ }
+      return response;
+    });
+  };
+})();
+
 window.compassMarks = (function () {
   "use strict";
   var NS = "http://www.w3.org/2000/svg";

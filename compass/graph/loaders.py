@@ -324,12 +324,16 @@ class MarketData:
     #: Where an index of the latest listings snapshots may be kept (a derived cache
     #: under state/), so a second lookup does not re-read the whole file.  None: scan only.
     index_dir: Path | None = None
+    #: On a viewer: DEDICATED-PC's published index, taken when it is for the newest book.
+    published_index_dir: Path | None = None
     _scanned: dict[str, int] = field(default_factory=dict)
 
     @classmethod
-    def load(cls, archive_dir: str | Path, index_dir: str | Path | None = None) -> "MarketData":
+    def load(cls, archive_dir: str | Path, index_dir: str | Path | None = None, *,
+             published_index_dir: str | Path | None = None) -> "MarketData":
         root = Path(archive_dir) / "market"
-        data = cls(archive_dir=root, index_dir=Path(index_dir) if index_dir else None)
+        data = cls(archive_dir=root, index_dir=Path(index_dir) if index_dir else None,
+                   published_index_dir=Path(published_index_dir) if published_index_dir else None)
         from ..archive import incomplete_words, newest_whole
 
         latest, skipped = newest_whole(root / "prices")
@@ -384,7 +388,9 @@ class MarketData:
             # the file answers each lookup by itself.
             index = None
             if self.index_dir is not None and self._scanned.get(str(latest), 0) >= 1:
-                index = SnapshotIndex.ensure(latest, self.index_dir / kind)
+                index = SnapshotIndex.ensure(latest, self.index_dir / kind,
+                                             published=(self.published_index_dir / kind
+                                                        if self.published_index_dir else None))
             self._scanned[str(latest)] = self._scanned.get(str(latest), 0) + 1
             if index is not None:
                 header, rows, trailer = index.header, index.rows(wanted), {"missing_ids": index.missing_ids}
@@ -464,10 +470,19 @@ class SnapshotIndex:
         self.offsets: dict[int, tuple[int, int]] = {int(k): (int(v[0]), int(v[1])) for k, v in (table.get("offsets") or {}).items()}
 
     @classmethod
-    def ensure(cls, snapshot: Path, index_dir: Path) -> "SnapshotIndex | None":
+    def ensure(cls, snapshot: Path, index_dir: Path, *, published: Path | None = None) -> "SnapshotIndex | None":
         stem = snapshot.name.split(".jsonl")[0]
         rows_path = index_dir / f"{stem}.rows.jsonl"
         table_path = index_dir / f"{stem}.index.json"
+        if published is not None:
+            # A viewer reads DEDICATED-PC's index for the same snapshot where it is
+            # published, and builds its own under its own state only where it is not.
+            try:
+                theirs_rows, theirs_table = published / rows_path.name, published / table_path.name
+                if theirs_rows.is_file() and theirs_table.is_file():
+                    return cls(theirs_rows, theirs_table)
+            except (OSError, ValueError):
+                pass
         try:
             if rows_path.is_file() and table_path.is_file():
                 return cls(rows_path, table_path)
