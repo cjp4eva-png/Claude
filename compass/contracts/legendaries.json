@@ -2,7 +2,7 @@
   "dataset": "legendaries",
   "what": "Compass's own list of every legendary: its type, its skin, a weapon's generation, its precursor, and which side of the game it comes from. The wiki's four lists say what a legendary is - they are kept by people on the day of a patch - and the item data says which item; the Legendary Armory is the cross-check, because ArenaNet's lists are filled in over the days after a patch. It is used to cross-check that the walk's goal list covers every legendary of every kind: one here that the walk never visited is a defect in the walk.",
   "unit": "field",
-  "measured_at": "2026-09-15",
+  "measured_at": "2026-09-16",
   "requires": [
     {
       "name": "legendaries",
@@ -31,8 +31,8 @@
     },
     {
       "name": "with a precursor",
-      "minimum": 45,
-      "note": "  171 on 2026-09-15 once the job has rebuilt the list: the wiki's weapon table for weapons, and for every other kind the ascended piece the addon's forge recipe is made from. The floor stays at 45 until that copy is the adopted one - a floor that refuses the copy on disk today refuses a commit for something nobody can act on."
+      "minimum": 150,
+      "note": "  171 on 2026-09-16, and that copy is now the adopted one: the job rebuilt the list at 01:22 because the builder had changed, and 54 became 171. The wiki's weapon table gives a weapon's precursor; for every other kind it is the ascended piece the addon's forge recipe is made from."
     }
   ]
 }
