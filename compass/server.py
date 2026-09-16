@@ -315,7 +315,8 @@ class AppState:
             "this_map": screen.this_map(found, why, note),
             "cards": list(screen.CARDS),
             "pin": screen.pin_card(pin, found),
-            "position": screen.position_card(position, found, now),
+            "position": screen.position_card(position, found, now,
+                                             on_map=_name_of(maps, position)),
             "timed": screen.timed_card(self.timed_on(found, now)),
             "wvw": screen.wvw_card(self.wvw_on(found, now)),
             "places": screen.places_card(found),
@@ -415,7 +416,11 @@ class AppState:
     def position_payload(self, found: Any, now: _dt.datetime) -> dict[str, Any]:
         from .screens import map as screen
 
-        return screen.position_card(self.position(), found, now)
+        from .maps import maps_on_disk
+
+        position = self.position()
+        maps = maps_on_disk(str(self.settings.reference.directory))
+        return screen.position_card(position, found, now, on_map=_name_of(maps, position))
 
     def timed_on(self, found: Any, now: _dt.datetime) -> list[dict[str, Any]]:
         """The timed things that start on this map, soonest first."""
@@ -2156,6 +2161,14 @@ class AppState:
             return self.graph, self.ledger
 
 
+def _name_of(maps: Mapping[int, Any], position: Any) -> str:
+    """The name of the map he is standing on, whatever map is being looked at."""
+    if position is None:
+        return ""
+    found = maps.get(getattr(position, "map_id", None))
+    return getattr(found, "name", "") or ""
+
+
 def _a_tile_of(found: Any) -> tuple[int, int]:
     """A tile inside a map, for probing which zoom the service answers."""
     from .maps.tiles import TILE
@@ -3245,7 +3258,11 @@ class CompassHandler(BaseHTTPRequestHandler):
                 self._json({"ok": False, "problem": str(exc)})
             return
         if parsed.path == "/api/map/pin":
-            self._json(state.set_map_pin(body))
+            try:
+                self._json(self.state.set_map_pin(body))
+            except Exception as exc:  # noqa: BLE001 - a pin is never a dead window
+                self.state.log.warning("could not set the pin: %s", exc, exc_info=True)
+                self._json({"ok": False, "problem": str(exc)})
             return
         if parsed.path == "/api/check-now":
             try:

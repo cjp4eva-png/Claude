@@ -108,12 +108,19 @@ def drop_words(character: str, at: Any, now: _dt.datetime) -> str:
     return f"{day} {_clock(at)}{who}".strip()
 
 
-def position_card(position: Any, found: Any, now: _dt.datetime) -> dict[str, Any]:
+def position_card(position: Any, found: Any, now: _dt.datetime, *,
+                  on_map: str = "") -> dict[str, Any]:
     """Where he is, how long ago that was said, and the dot to draw.
 
     Three ages, as the board has them: live, then grey after ten seconds with
     "last seen 12 s ago", and after five minutes a line that stops pretending -
     "last seen at 21:04 on Bava Nisos" - with the map left where he was.
+
+    ``found`` is the map on the screen and ``on_map`` is the name of the map he
+    is actually standing on, which are not always the same map: he can ask for
+    another one, and his pin can be on another one.  The line names the map he
+    is on, never the one being looked at, because a line that says he is
+    somewhere he is not is worse than a line that says nothing.
     """
     from ..maps.position import GONE_SECONDS, STALE_SECONDS
 
@@ -121,7 +128,8 @@ def position_card(position: Any, found: Any, now: _dt.datetime) -> dict[str, Any
         return {"title": YOUR_POSITION, "line": NO_POSITION, "dot": None,
                 "source": POSITION_SOURCE}
     who = position.character or position.machine or "someone"
-    where = found.name if found is not None else ""
+    here = getattr(found, "id", None)
+    where = on_map or (found.name if found is not None and position.map_id == here else "")
     ago = position.seconds_since(now)
     at = position.on(found)
     dot = None

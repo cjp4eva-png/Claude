@@ -1,8 +1,9 @@
 """Where he is, sent by Black Box from the PC that runs the game.
 
 The game's own position (MumbleLink) can only be read on the machine the game
-runs on, CHINO-DESKTOP.  A separate block asks the Black Box chat to broadcast
-it once a second on the home network: one UDP packet to the subnet broadcast
+runs on, CHINO-DESKTOP.  Black Box is already there and already reading Mumble
+Link, so Black Box broadcasts it once a second on the home network - it was
+shipped before this was built - as one UDP packet to the subnet broadcast
 address on port 41326, carrying Mumble's own values and nothing computed::
 
     {"machine": "CHINO-DESKTOP", "character": "Babyrasta", "map_id": 1574,
@@ -53,11 +54,13 @@ INCHES_PER_METRE = 39.3701
 #: formula of 15 September says the same way, so that is what is built, and it
 #: is one number here rather than a sign buried in a sum.
 #:
-#: It has not been checked against a real packet, because no position packet
-#: exists yet anywhere: Black Box has recorded coordinates for none of its
-#: 1,507,961 events and the broadcast is a separate block.  The first packet
-#: from a known waypoint settles it; if the dot lands mirrored north for south,
-#: this is the one line to change.
+#: Checked against real packets on 16 September, which is what the block asked
+#: for: 298 of them, from CHINO-DESKTOP on Leyspring Hollows, where one
+#: continent pixel is 24 game inches - about 0.6 m.  For 32 packets running he
+#: sat 1 pixel from the "Magic" mastery point, which is a player standing on a
+#: mastery point; mirrored, he never came within 18 pixels - 11 m - of anything
+#: on the map at all.  So this reading is right to under a metre and the other
+#: one is wrong, and it is one number here if that is ever in doubt again.
 Z_SIGN = 1.0
 
 #: The dot greys after ten seconds without a packet, and after five minutes the

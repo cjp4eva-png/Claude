@@ -225,6 +225,67 @@ class ThroughTheServerTests(unittest.TestCase):
         self.assertEqual(screen.BECAUSE_POSITION, said["this_map"]["why"])
 
 
+class ThroughTheRouteItselfTests(unittest.TestCase):
+    """Not the method: the route.
+
+    Calling ``AppState.set_map_pin`` directly proved the pin worked and left a
+    route that named a thing that did not exist, which only a served window
+    found.  So this goes in by the door the page uses.
+    """
+
+    def setUp(self) -> None:
+        maps_on_disk.cache_clear()
+        self.folder = a_folder(BAVA, OASIS)
+        self.settings = make_settings(self.folder.parent)
+        self.served = self.serve()
+
+    def serve(self):
+        import json as _json
+        import threading
+        import urllib.request
+        from compass.server import AppState, make_server
+
+        state = AppState(self.settings)
+        server = make_server(self.settings, state, port=0)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        port = server.server_address[1]
+
+        def post(path: str, body: dict) -> dict:
+            request = urllib.request.Request(
+                f"http://127.0.0.1:{port}{path}", data=_json.dumps(body).encode("utf-8"),
+                headers={"Content-Type": "application/json"}, method="POST")
+            with urllib.request.urlopen(request, timeout=30) as answer:
+                return _json.loads(answer.read().decode("utf-8"))
+
+        def get(path: str) -> dict:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=30) as answer:
+                return _json.loads(answer.read().decode("utf-8"))
+
+        return post, get
+
+    def test_posting_a_chip_places_the_pin(self) -> None:
+        post, get = self.served
+        said = post("/api/map/pin", {"chat_link": MANTLE, "from": "Traversing the Titan"})
+        self.assertTrue(said["ok"], said)
+        self.assertEqual("Mantle's Arrival Waypoint", said["pin"]["name"])
+        self.assertEqual("Mantle's Arrival Waypoint", get("/api/map")["pin"]["name"])
+
+    def test_and_posting_a_clear_takes_it_away(self) -> None:
+        post, get = self.served
+        post("/api/map/pin", {"chat_link": MANTLE})
+        self.assertTrue(post("/api/map/pin", {"clear": True})["ok"])
+        self.assertEqual("", get("/api/map")["pin"]["name"])
+
+    def test_an_unknown_code_answers_rather_than_dying(self) -> None:
+        post, _ = self.served
+        said = post("/api/map/pin", {"chat_link": "[&BZZZZZZZ=]"})
+        self.assertFalse(said["ok"])
+        self.assertIn("no waypoint on record carries", said["problem"])
+
+
 class TheOnePlaceAChipGoesThroughTests(unittest.TestCase):
     """Every waypoint chip on the Command Center copies through ``copyCode``,
     so that is the one place the pin is placed from: no chip can be forgotten."""
@@ -254,6 +315,17 @@ class TheOnePlaceAChipGoesThroughTests(unittest.TestCase):
                 where.add(before[before.rindex("\n  function ") + 12:].split("(")[0])
         self.assertEqual({"actionRow", "renderAppointments", "renderParking",
                           "renderChecklist"}, where)
+
+    def test_and_every_chip_says_what_it_belongs_to(self) -> None:
+        """The pin says where it came from, so the chip has to name the thing,
+        not the line it is sitting in: a served window pinned "Bava Nisos,
+        Hidden Nodule [&BGEPAAA=]" when the row was called Traversing the
+        Titan."""
+        lines = self.command.splitlines()
+        for at, line in enumerate(lines):
+            if "copy this waypoint, then paste it into chat" in line:
+                call = "".join(lines[at - 1:at + 1])
+                self.assertRegex(call, r"copyCode\([^)]+, e\.target, (a\.what|row\.what|row\.name)\)")
 
     def test_and_that_function_places_the_pin(self) -> None:
         at = self.command.index("function copyCode")

@@ -201,7 +201,7 @@
     var why = el("div", "why");
     if (a.where) why.appendChild(el("span", null, a.where));
     (a.waypoints || []).forEach(function (code) {
-      why.appendChild(clicky("wp", code, function (e) { copyCode(code, e.target); },
+      why.appendChild(clicky("wp", code, function (e) { copyCode(code, e.target, a.what); },
                              "copy this waypoint, then paste it into chat"));
     });
     if (a.cost) why.appendChild(el("span", null, " · " + a.cost));
@@ -249,11 +249,13 @@
   }
 
   function chipContext(button) {
-    // What the chip was about, so the pin can say where it came from.
-    var row = button.closest ? button.closest("[data-context]") : null;
-    if (row && row.dataset.context) return row.dataset.context;
-    var near = button.parentNode;
-    var said = near ? (near.textContent || "") : "";
+    // The name of the thing the chip belongs to, for the pin to say where it
+    // came from.  Every chip passes its own name in; this is only the fallback
+    // for one added later that forgets to, and it looks for the row's name
+    // rather than reading back the line the chip is sitting in.
+    var row = button.closest ? button.closest(".srow, .check, .ccaction") : null;
+    var name = row ? row.querySelector(".s-name, .name, .c-what") : null;
+    var said = name ? (name.textContent || "") : "";
     return said.replace(/\s+/g, " ").trim().slice(0, 60);
   }
 
@@ -326,7 +328,8 @@
       var where = el("span", "detail");
       if (row.where) where.appendChild(el("span", null, row.where + " "));
       if (row.waypoint) {
-        where.appendChild(clicky("wp", row.waypoint, function (e) { copyCode(row.waypoint, e.target); },
+        where.appendChild(clicky("wp", row.waypoint,
+                                 function (e) { copyCode(row.waypoint, e.target, row.what); },
                                  "copy this waypoint, then paste it into chat"));
       }
       return where;
@@ -394,7 +397,8 @@
       r.appendChild(el("span", "s-name", row.name));
       var where = el("span", "s-where", row.where + (row.waypoint ? " " : ""));
       if (row.waypoint) {
-        where.appendChild(clicky("wp", row.waypoint, function (e) { copyCode(row.waypoint, e.target); },
+        where.appendChild(clicky("wp", row.waypoint,
+                                 function (e) { copyCode(row.waypoint, e.target, row.name); },
                                  "copy this waypoint, then paste it into chat"));
       }
       r.appendChild(where);
@@ -453,7 +457,8 @@
       var detail = el("span", "detail", row.detail + " ");
       // A parked spot carries the waypoint he copies, on the row itself.
       if (row.waypoint) {
-        detail.appendChild(clicky("wp", row.waypoint, function (e) { copyCode(row.waypoint, e.target); },
+        detail.appendChild(clicky("wp", row.waypoint,
+                                  function (e) { copyCode(row.waypoint, e.target, row.name); },
                                   "copy this waypoint, then paste it into chat"));
       }
       detail.appendChild(clicky("linkish", "remove", function () {
