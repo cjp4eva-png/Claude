@@ -507,14 +507,26 @@ class PipelineTests(unittest.TestCase):
 
     # -- manifest ----------------------------------------------------------------
 
-    def test_a_corrupt_manifest_is_an_error_with_a_remedy(self) -> None:
+    def test_a_cut_manifest_is_read_from_its_last_good_copy(self) -> None:
+        """(C12.3) Not "rename it aside and run refresh --force": the copy kept at every save."""
         store = self.store()
         store.refresh("estreya")
         store.manifest.path.write_text("{ not json", encoding="utf-8")
+        again = self.store()
+        self.assertEqual("current", again.manifest.get("estreya").status)
+        self.assertIn("the reference manifest is unreadable since", again.manifest.problem)
+        self.assertIn("the copy from", again.manifest.problem)
+
+    def test_a_cut_manifest_with_no_whole_copy_is_an_error_without_the_old_remedy(self) -> None:
+        store = self.store()
+        store.refresh("estreya")
+        store.manifest.path.write_text("{ not json", encoding="utf-8")
+        store.manifest.path.with_name("manifest.json.last-good").unlink()
         from compass.manifest import ManifestError
         with self.assertRaises(ManifestError) as caught:
             self.store()
-        self.assertIn("What to do", str(caught.exception))
+        self.assertNotIn("refresh --force", str(caught.exception))
+        self.assertIn("no whole copy", str(caught.exception))
 
     def test_unknown_source_names_are_refused_with_the_valid_list(self) -> None:
         from compass.pipeline import RefreshError

@@ -280,6 +280,10 @@ class SweepState:
     total_ids: int
     completed_chunks: list[int] = field(default_factory=list)
     records_written: int = 0
+    #: How long the output file was when this progress was saved.  A sweep killed
+    #: after writing a chunk and before saving that it had is resumed from here:
+    #: the chunk is fetched again, so what was written of it is cut off first.
+    part_bytes: int = 0
     missing_ids: int = 0
     requests_spent: int = 0
     output_file: str | None = None

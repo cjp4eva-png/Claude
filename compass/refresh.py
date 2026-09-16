@@ -151,6 +151,9 @@ class RefreshJob:
         self._health_lock = threading.Lock()
         self._backoff_seconds = BACKOFF_SECONDS
         self.next_check_at: str | None = None
+        #: "api-minis restored from its previous copy at 10:34", one per dataset
+        #: put back at start.
+        self.restored: list[str] = []
 
     # ------------------------------------------------------------ the parts --
 
@@ -413,6 +416,7 @@ class RefreshJob:
         for five minutes."""
         from .leftovers import remove_leftovers, stale_marker
 
+        self.restore_previous_copies()
         try:
             removed = remove_leftovers([self.state_dir, Path(self.settings.reference.directory)],
                                        log=self.log, now=self.clock.now())
@@ -422,6 +426,41 @@ class RefreshJob:
         except Exception as exc:  # noqa: BLE001 - tidying up is never why the job does not start
             self.log.warning("could not look for leftovers: %s", exc)
             return []
+
+    def restore_previous_copies(self) -> list[str]:
+        """Put back a dataset whose file is gone and whose previous copy is there.
+
+        Adopting moves the copy in use aside as ``.previous`` and then puts the new
+        one in place.  A job killed between the two renames - the audit did it on
+        16 September at 10:34:32 - left api-minis with no file at all, and the
+        window loaded without it and said nothing.
+        """
+        root = Path(self.settings.reference.directory)
+        said: list[str] = []
+        try:
+            folders = [p for p in root.iterdir() if p.is_dir()]
+        except OSError:
+            return said
+        for folder in folders:
+            try:
+                previous = [p for p in folder.glob("*.previous") if p.is_file()]
+            except OSError:
+                continue
+            for copy in previous:
+                live = copy.with_name(copy.name[: -len(".previous")])
+                if live.exists():
+                    continue
+                at = _dt.datetime.fromtimestamp(copy.stat().st_mtime, tz=_dt.timezone.utc)
+                try:
+                    os.replace(copy, live)
+                except OSError as exc:
+                    self.log.warning("could not restore %s from its previous copy: %s", folder.name, exc)
+                    continue
+                sentence = f"{folder.name} restored from its previous copy at {at.astimezone():%H:%M}"
+                self.log.warning("%s", sentence)
+                said.append(sentence)
+        self.restored = said
+        return said
 
     # -------------------------------------------------------------- health --
 
@@ -470,10 +509,16 @@ class RefreshJob:
         manifest_build: int | None = None
         game_update: dict[str, Any] | None = None
         behind: list[str] = []
+        manifest_problem = ""
         try:
-            from .manifest import MANIFEST_FILENAME, Manifest
+            from .manifest import MANIFEST_FILENAME, Manifest, ManifestError
 
-            manifest = Manifest.load(Path(self.settings.reference.directory) / MANIFEST_FILENAME)
+            try:
+                manifest = Manifest.load(Path(self.settings.reference.directory) / MANIFEST_FILENAME)
+            except ManifestError as exc:
+                manifest_problem = exc.problem
+                raise
+            manifest_problem = manifest.problem
             manifest_build = manifest.game_build
             game_update = manifest.game_update
             for name, entry in manifest.sources.items():
@@ -526,6 +571,11 @@ class RefreshJob:
             "sources": store_rows,
             "cannot_write": TROUBLES.to_health(),
             "log_lines_lost": lost_log_lines(),
+            # A manifest read from its last good copy, or not read at all, and the
+            # datasets put back from their previous copy at start.
+            "manifest_problem": manifest_problem,
+            "unreadable": _unreadable_words(),
+            "restored": list(self.restored),
         }
 
     @property
@@ -604,6 +654,12 @@ class RefreshJob:
             write_json_atomically(self.state_dir / HEALTH_FILENAME, payload)
         except OSError:
             pass
+
+
+def _unreadable_words() -> list[str]:
+    from .wholefile import UNREADABLE
+
+    return UNREADABLE.words()
 
 
 def read_health(settings: Settings) -> dict[str, Any] | None:

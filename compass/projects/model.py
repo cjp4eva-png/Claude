@@ -102,6 +102,12 @@ class ProjectStore:
 
     def __init__(self, projects: Iterable[Project] = ()) -> None:
         self.projects: list[Project] = list(projects)
+        #: "your projects file is unreadable since 10:07; the copy from 10:06 is
+        #: being used", when the file on disk did not read.  "" when it did.
+        self.unreadable: str = ""
+        #: True when the file did not read and no whole copy of it was found:
+        #: what is here is not his list, and it is never saved over it.
+        self.from_a_broken_file = False
 
     def __len__(self) -> int:
         return len(self.projects)
@@ -168,13 +174,28 @@ class ProjectStore:
 
     @classmethod
     def load(cls, state_dir: str | Path) -> "ProjectStore":
+        """His projects: the file, or its newest whole copy when the file does not read.
+
+        Never an empty list for a broken file.  On 16 September a cut
+        projects.json read as "No projects yet" with a whole copy beside it, and
+        the next project added was saved over the five he had.
+        """
+        from gw2api.observability import get_logger
+
+        from ..wholefile import read_whole
+
         path = cls.path(state_dir)
-        if not path.is_file():
+        read = read_whole(path, what="your projects file", log=get_logger("projects"))
+        if read.missing:
             return cls()
-        try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return cls()
+        raw = read.data if isinstance(read.data, Mapping) else {}
+        store = cls._from(raw)
+        store.unreadable = read.words("your projects file")
+        store.from_a_broken_file = bool(read.broken) and not read.usable
+        return store
+
+    @classmethod
+    def _from(cls, raw: Mapping[str, Any]) -> "ProjectStore":
         projects = []
         for entry in raw.get("projects") or ():
             if isinstance(entry, Mapping) and entry.get("name"):
@@ -186,16 +207,29 @@ class ProjectStore:
         return cls(projects)
 
     def save(self, state_dir: str | Path) -> Path:
+        """Save the list whole, with a last good copy beside it.
+
+        A list built from a file that did not read - no whole copy anywhere - is
+        refused: saving it would write fewer projects than the file holds.  A list
+        built from a whole copy is saved, and the broken file is moved aside
+        first, so not one byte of it is lost.
+        """
+        from gw2api.observability import get_logger
+
+        from ..wholefile import RefusedOverABrokenFile, save_whole
+
         path = self.path(state_dir)
+        if self.from_a_broken_file:
+            raise RefusedOverABrokenFile(
+                f"{self.unreadable}; nothing is saved over it until it reads or a whole copy is put back")
         path.parent.mkdir(parents=True, exist_ok=True)
         payload = {
             "what": "Your projects. A project is done when its goal is in the account as the API sees it.",
             "written_at": _dt.datetime.now(tz=_dt.timezone.utc).isoformat(),
             "projects": [asdict(p) for p in self.projects],
         }
-        tmp = path.with_suffix(path.suffix + ".tmp")
-        tmp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-        replace_patiently(tmp, path)
+        save_whole(path, payload, log=get_logger("projects"))
+        self.unreadable = ""
         return path
 
 

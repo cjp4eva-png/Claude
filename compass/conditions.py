@@ -306,6 +306,9 @@ class WatchList:
     def __init__(self, state_dir: str | Path) -> None:
         self.state_dir = Path(state_dir)
         self.watches: list[Watch] = []
+        #: "your watch list is unreadable since 10:07; the copy from 10:06 is being used".
+        self.unreadable = ""
+        self.from_a_broken_file = False
         self.load()
 
     # -- where it lives ---------------------------------------------------
@@ -319,13 +322,16 @@ class WatchList:
         return self.state_dir / DIRNAME / LOG
 
     def load(self) -> None:
+        """His list, or its newest whole copy; never an empty list for a file that did not read."""
+        from .wholefile import read_whole
+
         self.watches = []
-        if not self.path.is_file():
+        read = read_whole(self.path, what="your watch list")
+        if read.missing:
             return
-        try:
-            raw = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return
+        self.unreadable = read.words("your watch list")
+        self.from_a_broken_file = bool(read.broken) and not read.usable
+        raw = read.data if isinstance(read.data, dict) else {}
         for row in raw.get("watching") or ():
             try:
                 self.watches.append(Watch.read(row))
@@ -333,7 +339,11 @@ class WatchList:
                 continue
 
     def save(self) -> Path:
-        return write_json_atomically(self.path, {
+        from .wholefile import RefusedOverABrokenFile, save_whole
+
+        if self.from_a_broken_file:
+            raise RefusedOverABrokenFile(f"{self.unreadable}; nothing is saved over it")
+        return save_whole(self.path, {
             "what": "The items you asked to be told about, and the condition on each. Yours: "
                     "nothing Compass fetches ever adds a row here, and no recorder job ever "
                     "writes this file.",

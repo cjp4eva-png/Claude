@@ -745,6 +745,7 @@ class Gw2AppPuller:
             "cache": str(self.root),
             "cannot_write": TROUBLES.to_health(),
             "log_lines_lost": lost_log_lines(),
+            "unreadable": _unreadable_words(),
             # Any other lane running in this process - Peu Research Center - so
             # the health window has one row per program rather than per lane.
             **{name: report() for name, report in self.lanes.items()},
@@ -769,6 +770,12 @@ class Gw2AppPuller:
             write_json_atomically(self.state_dir / HEALTH_FILENAME, payload)
         except OSError:
             pass
+
+
+def _unreadable_words() -> list[str]:
+    from .wholefile import UNREADABLE
+
+    return UNREADABLE.words()
 
 
 def read_health(settings: Settings) -> dict[str, Any] | None:

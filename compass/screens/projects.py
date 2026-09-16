@@ -222,7 +222,10 @@ def build(store: ProjectStore, plans: Mapping[str, Plan], reservations: Reservat
     view = ProjectsView()
     active = store.active
     if not active and not store.finished:
-        view.empty = ("No projects yet.  Use + New project and name a legendary, a collection, "
+        # Never "No projects yet" over a file that did not read: that is what the
+        # screen said on 16 September with his five projects in a copy beside it.
+        view.empty = (store.unreadable[0].upper() + store.unreadable[1:] + "." if store.unreadable else
+                      "No projects yet.  Use + New project and name a legendary, a collection, "
                       "a skin or an item, and its plan appears here.")
         return view
 

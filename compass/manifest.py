@@ -186,30 +186,49 @@ class Manifest:
 
     @classmethod
     def load(cls, path: str | os.PathLike[str]) -> "Manifest":
-        """A missing manifest is an empty one.  A corrupt one is an error with a remedy."""
+        """A missing manifest is an empty one.  A cut one is read from its last good copy.
+
+        On 16 September a manifest cut in half stopped every refresh pass with
+        "rename it aside and run refresh --force" - a remedy that re-fetches every
+        dataset, for a file that had a whole version an hour before.  Every save
+        now keeps ``manifest.json.last-good`` beside it; a manifest that does not
+        read is taken from that copy, and ``problem`` says so for the refresh
+        job's row.  Only with no whole copy anywhere is it an error.
+        """
+        from gw2api.observability import get_logger
+
+        from .wholefile import read_whole
+
         target = Path(path)
         if not target.is_file():
             return cls(target)
-        try:
-            raw = json.loads(target.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
+        read = read_whole(target, what="the reference manifest", log=get_logger("reference"))
+        raw = read.data
+        if read.broken and not read.usable:
             raise ManifestError(
-                f"The reference manifest at {target} could not be read ({exc}).",
-                f"Rename it aside (for example to manifest.broken.json) and run "
-                f"'python -m compass refresh --force' to rebuild it from the sources.",
-            ) from exc
+                f"The reference manifest at {target} could not be read ({read.broken}), and no "
+                f"whole copy of it was found beside it.",
+                "Nothing refreshes until it reads.  From now on a whole copy is kept beside it "
+                "(manifest.json.last-good) after every save.",
+            )
         if not isinstance(raw, dict) or not isinstance(raw.get("sources", {}), dict):
             raise ManifestError(
                 f"The reference manifest at {target} does not have the expected shape.",
-                "Rename it aside and run 'python -m compass refresh --force' to rebuild it.",
+                "Nothing refreshes until it reads; the last good copy beside it is used when there is one.",
             )
         sources = {
             name: SourceEntry.from_dict({**entry, "name": name})
             for name, entry in raw.get("sources", {}).items()
             if isinstance(entry, dict)
         }
-        return cls(target, sources, generated_at=raw.get("generated_at"),
-                   game_build=raw.get("game_build"), game_update=raw.get("game_update"))
+        manifest = cls(target, sources, generated_at=raw.get("generated_at"),
+                       game_build=raw.get("game_build"), game_update=raw.get("game_update"))
+        manifest.problem = read.words("the reference manifest")
+        return manifest
+
+    #: "the reference manifest is unreadable since 09:55; the copy from 09:41 is
+    #: being used", when it was read from a copy; "" when it read.
+    problem: str = ""
 
     def get(self, name: str) -> SourceEntry | None:
         return self.sources.get(name)
@@ -227,8 +246,13 @@ class Manifest:
         }
 
     def save(self, now: _dt.datetime | None = None) -> Path:
+        """Save it whole, with ``manifest.json.last-good`` beside it."""
+        from .wholefile import save_whole
+
         self.generated_at = _iso(now) or self.generated_at
-        return write_json_atomically(self.path, self.to_dict())
+        path = save_whole(self.path, self.to_dict())
+        self.problem = ""
+        return path
 
 
 __all__ = ["Manifest", "SourceEntry", "ManifestError", "STATUSES", "MANIFEST_FILENAME", "parse_time"]

@@ -55,6 +55,15 @@ from .holdings import HOLDINGS_FEATURES, fetch_holdings, item_ids
 from .watchlist import Watchlist
 from .series import SeriesStore
 from .transactions import TRANSACTION_FEATURES, current_fingerprint, fetch_transactions, prune_known
+from .wholefile import UNREADABLE
+
+
+def parse_clock(stamp: Any) -> str:
+    """An ISO stamp as this PC's clock reads it: 10:18."""
+    try:
+        return _dt.datetime.fromisoformat(str(stamp)).astimezone().strftime("%H:%M")
+    except (TypeError, ValueError):
+        return "?"
 
 #: The gem exchange moves and its rate depends on the amount, so each prices
 #: sweep records a small ladder in both directions: what this much gold buys
@@ -177,7 +186,9 @@ class MarketRecorder:
             del self.jobs["account"]
         if not market.record_transactions:
             del self.jobs["transactions"]
-        self.series = SeriesStore(self.state_dir / "series")
+        self.series = SeriesStore(self.state_dir / "series", log=self.log)
+        #: Ids a sweep that stopped still owes its snapshot, by job: how many, and since when.
+        self.owed: dict[str, dict[str, Any]] = {}
         # The recorder is the one program that is always on, so the recorder is
         # what listens for the position Black Box broadcasts from the PC that
         # plays.  It is opened in run_forever, not here: making a recorder must
@@ -282,17 +293,38 @@ class MarketRecorder:
         return self.state_dir / SCHEDULE_FILENAME
 
     def _load_schedule(self) -> dict[str, dict[str, Any]]:
-        path = self._schedule_path()
-        if not path.is_file():
+        """When each job last ran and is next due - never "every job, now" for a cut file.
+
+        On 16 September a cut schedule read as empty with no line in the log, so
+        the recorder ran every job at once, the hourly full-depth sweep included:
+        140 requests nobody had asked for.  Now the newest whole copy is used; with
+        none, the times are rebuilt from the health file the recorder writes every
+        minute; with neither, each job waits its own interval from now.
+        """
+        from .wholefile import read_whole
+
+        read = read_whole(self._schedule_path(), what="the recorder's schedule", log=self.log)
+        if read.missing:
             return {}
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-            return data if isinstance(data, dict) else {}
-        except (OSError, json.JSONDecodeError):
-            return {}
+        if read.usable and isinstance(read.data, dict):
+            return read.data
+        rebuilt: dict[str, dict[str, Any]] = {}
+        said = read_health(self.settings) or {}
+        for name, job in (said.get("jobs") or {}).items():
+            if isinstance(job, dict) and (job.get("next_due") or job.get("last")):
+                rebuilt[name] = {"next_due": job.get("next_due"), "last": job.get("last")}
+        if rebuilt:
+            self.log.warning("schedule rebuilt %s", fields(jobs=len(rebuilt), note="from the health file's last run times"))
+            return rebuilt
+        now = self.clock.now()
+        self.log.warning("schedule rebuilt %s", fields(note="nothing to rebuild it from; each job waits its own interval"))
+        return {job.name: {"next_due": (now + _dt.timedelta(seconds=job.interval_seconds)).isoformat()}
+                for job in self.jobs.values()} if hasattr(self, "jobs") else {}
 
     def _save_schedule(self) -> None:
-        write_json_atomically(self._schedule_path(), self.schedule)
+        from .wholefile import save_whole
+
+        save_whole(self._schedule_path(), self.schedule, log=self.log)
 
     def next_due(self, name: str) -> _dt.datetime | None:
         raw = self.schedule.get(name, {}).get("next_due")
@@ -920,6 +952,7 @@ class MarketRecorder:
                        and state.completed_chunks and part and part.is_file())
         if resumed:
             assert state is not None and part is not None
+            self._cut_back_to_the_saved_chunk(job, state, part)
             writer = SnapshotWriter(part, compress=self.settings.market.compress)
         else:
             state = SweepState(endpoint=job.name, run_id=new_request_id(),
@@ -929,6 +962,7 @@ class MarketRecorder:
                                           compress=self.settings.market.compress)
             state.output_file = str(writer.part)
             writer.write_header(self._header(job, state.run_id, ids=ids))
+            state.part_bytes = writer.part.stat().st_size
         assert state is not None
         run = JobRun(name=job.name, run_id=state.run_id, started_at=state.started_at, ids=len(ids),
                      resumed=resumed, records=state.records_written, missing=state.missing_ids,
@@ -963,6 +997,7 @@ class MarketRecorder:
                         counts[int(row["id"])] = (int(buys.get("quantity") or 0),
                                                   int(sells.get("quantity") or 0))
                 writer.write_rows(rows)
+                state.part_bytes = writer.part.stat().st_size
                 missing.extend(result.missing_ids)
                 state.completed_chunks.append(index)
                 state.records_written += len(rows)
@@ -986,6 +1021,10 @@ class MarketRecorder:
             run.error = str(exc)
             run.interrupted = True
             self.log.error("sweep stopped job=%s error=%s", job.name, exc)
+            self._owe(job, state, chunks, exc)
+        except OSError as exc:
+            self._owe(job, state, chunks, exc)
+            raise
 
         run.seconds = self.clock.monotonic() - started
         if marks is not None:
@@ -1003,6 +1042,7 @@ class MarketRecorder:
             state.finished_at = self.clock.now().isoformat()
             self.progress.save(state)
             self.schedule.setdefault(job.name, {}).pop("in_flight_missing", None)
+            self._paid(job, ids)
             run.output = str(final)
             self.log.info("sweep done %s", fields(job=job.name, items=len(ids), collected=run.records,
                                                   missing=run.missing or None, requests=run.requests,
@@ -1012,6 +1052,63 @@ class MarketRecorder:
             self.log.warning("sweep incomplete %s", fields(job=job.name, done=f"{len(state.completed_chunks)}/{len(chunks)}",
                                                            error=run.error))
         return run
+
+    def _cut_back_to_the_saved_chunk(self, job: Job, state: SweepState, part: Path) -> None:
+        """Take off what was written after the last chunk the progress knows about.
+
+        A sweep killed between writing a chunk's rows and saving that it had them
+        fetches that chunk again when it resumes, and used to write it again: his
+        115554-eb475a31 holds 28,193 rows for 27,993 ids, id 99959 at 11:56:19Z and
+        again at 12:01:19Z, under a trailer that says 27,993.
+        """
+        if not state.part_bytes:
+            return
+        try:
+            size = part.stat().st_size
+            if size <= state.part_bytes:
+                return
+            with part.open("rb+") as handle:
+                handle.truncate(state.part_bytes)
+        except OSError as exc:
+            self.log.warning("could not cut back the resumed sweep's file: %s", exc)
+            return
+        self.log.warning("sweep resumed %s", fields(
+            job=job.name, cut=f"{size - state.part_bytes} bytes",
+            note="written after the last saved chunk; that chunk is fetched and written once"))
+
+    def _owe(self, job: Job, state: SweepState, chunks: Sequence[Sequence[int]], exc: BaseException) -> None:
+        """A sweep that stopped owes its snapshot every id it did not reach.
+
+        The gap database names them, and the health file says "owes N ids since
+        HH:MM", until a sweep of that job finishes whole.
+        """
+        from gw2api.gaps import Gap, GapReason
+
+        done = set(state.completed_chunks)
+        owed = [str(i) for index, chunk in enumerate(chunks) if index not in done for i in chunk]
+        if not owed or job.endpoint is None:
+            return
+        now = self.clock.now()
+        held = self.owed.get(job.name) or {"since": now.isoformat()}
+        self.owed[job.name] = {"ids": len(owed), "since": held["since"], "run": state.run_id,
+                               "words": f"{DOING_WORDS.get(job.name, job.name)} owes {len(owed):,} ids "
+                                        f"since {parse_clock(held['since'])}"}
+        try:
+            status = getattr(exc, "status", None)
+            self.client.gaps.record(Gap(
+                endpoint=job.endpoint, reason=GapReason.from_status(status) if status else GapReason.TIMEOUT,
+                attempted_at=now, ids=tuple(owed), http_status=status, request_id=state.run_id,
+                detail=f"the {job.name} sweep stopped at chunk {len(done) + 1} of {len(chunks)}: {exc}"))
+        except Exception as problem:  # noqa: BLE001 - the health file still says it
+            self.log.warning("could not write the owed ids down: %s", problem)
+
+    def _paid(self, job: Job, ids: Sequence[int]) -> None:
+        if self.owed.pop(job.name, None) is None or job.endpoint is None:
+            return
+        try:
+            self.client.gaps.resolve(job.endpoint, [str(i) for i in ids], self.clock.now())
+        except Exception as problem:  # noqa: BLE001
+            self.log.warning("could not mark the owed ids paid: %s", problem)
 
     # ----------------------------------------------------------- loop ----
 
@@ -1217,8 +1314,23 @@ class MarketRecorder:
             # Every folder it could not write, in one sentence each, until a
             # write there works again; and the log lines it could not write.
             "cannot_write": TROUBLES.to_health(),
+            # Whole files it is working around, a newer snapshot that was cut, and
+            # ids a stopped sweep still owes.
+            "unreadable": UNREADABLE.words(),
+            "incomplete": self.incomplete_words(),
+            "owes": {name: dict(owed) for name, owed in self.owed.items()},
             "log_lines_lost": lost_log_lines(),
         }
+
+    def incomplete_words(self) -> str:
+        """"the 13:01 snapshot is incomplete; using 12:56", about the prices the screens read."""
+        from .archive import incomplete_words, newest_whole
+
+        try:
+            used, skipped = newest_whole(self.archive_root / "prices", look_back=3)
+        except Exception:                        # noqa: BLE001 - a clause is never what fails
+            return ""
+        return incomplete_words(skipped, used)
 
     def position_clause(self) -> str:
         """"position feed: none yet", until Black Box starts sending.

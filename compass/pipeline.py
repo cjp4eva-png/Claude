@@ -179,6 +179,11 @@ class ReferenceSource(ABC):
         """A short, human-readable sample of what changed.  Optional."""
         return []
 
+    #: Keep ``<file>.last-good`` beside the copy in use after every adoption or
+    #: unchanged refresh.  For a small dataset whose file is read whole by the
+    #: screens, so a file that stops reading has a whole one to fall back on.
+    keeps_last_good: bool = False
+
     def after_adopt(self, store: Any, live: Path, previous: Path | None,
                     now: _dt.datetime) -> None:
         """Whatever this source wants written down about what just changed.
@@ -746,6 +751,7 @@ class ReferenceStore:
             if entry.pending:
                 # Upstream now matches what we already serve: nothing to review.
                 self._discard_pending(source, entry, "upstream matches the live copy again")
+            self._keep_last_good(source, live)
             self._clear_staging(staging)
             self._save()
             self.log.info("refresh unchanged %s", fields(source=name, version=version, seconds=round(seconds, 1)))
@@ -829,6 +835,7 @@ class ReferenceStore:
                     builder_version=source.builder_version or None)
         if entry.pending:
             self._discard_pending(source, entry, "a newer copy was adopted")
+        self._keep_last_good(source, live)
         self._clear_staging(staging)
         self._save()
         self.log.info(
@@ -1001,6 +1008,18 @@ class ReferenceStore:
         message = f"{reason} ({note})"
         return RefreshOutcome(entry.name, "rejected" if rejected else "failed", message, cause=cause,
                               counts=dict(counts or {}), previous_counts=dict(entry.record_counts), seconds=seconds)
+
+    def _keep_last_good(self, source: ReferenceSource, live: Path) -> None:
+        """A whole copy of the adopted file beside it, for the source that asks for one."""
+        if not source.keeps_last_good or not live.is_file():
+            return
+        good = live.with_name(live.name + ".last-good")
+        tmp = good.with_name(good.name + ".tmp")
+        try:
+            shutil.copyfile(live, tmp)
+            replace_patiently(tmp, good)
+        except OSError as exc:
+            self.log.warning("could not keep a last good copy of %s: %s", source.name, exc)
 
     def _archive(self, source: ReferenceSource, entry: SourceEntry, live: Path) -> Path:
         """Copy the outgoing live file under history/, named by the day it was adopted.

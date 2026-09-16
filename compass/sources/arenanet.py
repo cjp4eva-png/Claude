@@ -124,13 +124,22 @@ def read_header(path: Path) -> dict[str, Any]:
 
 
 def read_rows(path: Path) -> Iterator[dict[str, Any]]:
-    """Every record, provenance included, header skipped."""
+    """Every record, provenance included, header skipped.
+
+    A row that does not read is named by the line it is on in the file.  The
+    error used to be the one ``json.loads`` gives a single line - "line 1 column
+    688" - for a broken row that was on line 20.
+    """
     with path.open(encoding="utf-8") as handle:
-        for line in handle:
+        for number, line in enumerate(handle, start=1):
             line = line.strip()
             if not line:
                 continue
-            row = json.loads(line)
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"line {number} of {path.name} does not read: {exc.msg} "
+                                 f"(column {exc.colno})") from exc
             if isinstance(row, dict) and HEADER_KEY in row:
                 continue
             yield row

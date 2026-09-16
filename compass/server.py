@@ -3047,6 +3047,12 @@ class CompassHandler(BaseHTTPRequestHandler):
                 payload = view.to_dict()
                 plan = built["plans"].get(view.open_project)
                 payload["subtitle"] = projects_screen.subtitle(plan) if plan else ""
+                # A projects file that did not read, and the copy being used
+                # instead, said where he reads first.
+                unreadable = getattr(built["store"], "unreadable", "")
+                payload["unreadable"] = unreadable
+                if unreadable and payload["subtitle"]:
+                    payload["subtitle"] = unreadable[0].upper() + unreadable[1:] + " · " + payload["subtitle"]
                 payload["footnote"] = (projects_screen.footnote(plan) if plan
                                        else projects_screen.PLAN_FOOTNOTE)
                 payload["account"] = state.account_read(now)

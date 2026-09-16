@@ -18,6 +18,7 @@ from __future__ import annotations
 import datetime as _dt
 import gzip
 import json
+import zlib
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterable, Iterator, Mapping
@@ -147,12 +148,88 @@ def iter_snapshot(path: Path) -> tuple[dict[str, Any], Iterator[dict[str, Any]],
                 if isinstance(row, dict) and HEADER_KEY in row:
                     continue
                 yield row
-        except EOFError:
-            trailer["truncated"] = True     # a compressed file cut short mid-write
+        except (EOFError, OSError, zlib.error, ValueError):
+            # A file cut short: a compressed one ends mid-block, a plain one
+            # mid-row.  What was read stands, and the missing trailer says the
+            # rest is missing - never that the rows it did not reach are empty.
+            trailer["truncated"] = True
         finally:
             handle.close()
 
     return header, rows(), trailer
+
+
+#: Whether a finished snapshot ends with its trailer, by file, size and time.
+_WHOLE: dict[tuple[str, int, int], bool] = {}
+
+
+def is_whole(path: Path) -> bool:
+    """A snapshot is whole when its last line is its trailer.
+
+    Read to the end once and remembered: a prices snapshot is 430 KB packed, and
+    the answer never changes while the file does not.  A cut one - on 16
+    September the audit cut one at 258 KB - read as 17,498 items, and the other
+    10,495 read as "not on the trading post".
+    """
+    try:
+        stat = path.stat()
+    except OSError:
+        return False
+    key = (str(path), stat.st_size, stat.st_mtime_ns)
+    held = _WHOLE.get(key)
+    if held is not None:
+        return held
+    tail = b""
+    whole = False
+    try:
+        opener = gzip.open if path.suffix == ".gz" else open
+        with opener(path, "rb") as handle:
+            for block in iter(lambda: handle.read(1024 * 1024), b""):
+                tail = (tail + block)[-(256 * 1024):]
+        last = tail.rstrip(b"\r\n").rsplit(b"\n", 1)[-1]
+        whole = TRAILER_KEY.encode() in last and isinstance(json.loads(last), dict)
+    except (OSError, EOFError, zlib.error, ValueError):
+        whole = False
+    _WHOLE[key] = whole
+    return whole
+
+
+def snapshot_time(path: Path) -> _dt.datetime | None:
+    """When a snapshot started, off its folder and name: ``2026-09-16/130119-67bebdb9``."""
+    try:
+        return _dt.datetime.strptime(f"{path.parent.name} {path.name[:6]}", "%Y-%m-%d %H%M%S").replace(
+            tzinfo=_dt.timezone.utc)
+    except ValueError:
+        return None
+
+
+def newest_whole(kind_dir: Path, *, look_back: int = 12) -> tuple[Path | None, list[Path]]:
+    """The newest finished snapshot of one kind that is whole, and the newer ones that were not."""
+    if not kind_dir.is_dir():
+        return None, []
+    candidates = sorted(p for p in kind_dir.rglob("*.jsonl*") if p.is_file()
+                        and not p.name.endswith(PART_SUFFIX) and not p.name.endswith(".tmp"))
+    skipped: list[Path] = []
+    for path in reversed(candidates[-look_back:]):
+        if is_whole(path):
+            return path, skipped
+        skipped.append(path)
+    return None, skipped
+
+
+def incomplete_words(skipped: Iterable[Path], used: Path | None) -> str:
+    """"the 13:01 snapshot is incomplete; using 12:56", or "" when nothing was skipped."""
+    skipped = list(skipped)
+    if not skipped:
+        return ""
+
+    def clock(path: Path | None) -> str:
+        at = snapshot_time(path) if path is not None else None
+        return at.astimezone().strftime("%H:%M") if at is not None else "?"
+
+    names = ", ".join(clock(p) for p in skipped)
+    said = f"the {names} snapshot{'s are' if len(skipped) > 1 else ' is'} incomplete"
+    return f"{said}; using {clock(used)}" if used is not None else f"{said}; no whole one to use"
 
 
 def read_snapshot(path: Path) -> tuple[dict[str, Any], list[dict[str, Any]], dict[str, Any]]:

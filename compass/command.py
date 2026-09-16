@@ -106,6 +106,10 @@ class Mine:
         self.pins: list[Pin] = list(pins)
         self.activities: list[Activity] = list(activities)
         self.path = path
+        #: "your own list is unreadable since 10:07; the copy from 10:06 is being used".
+        self.unreadable = ""
+        #: The file did not read and no whole copy was found: never saved over it.
+        self.from_a_broken_file = False
 
     # -- the file -----------------------------------------------------------
 
@@ -115,31 +119,38 @@ class Mine:
 
     @classmethod
     def load(cls, state_dir: str | Path) -> "Mine":
+        """His list, or its newest whole copy; never an empty list for a file that did not read."""
+        from .wholefile import read_whole
+
         path = cls.file(state_dir)
-        if not path.is_file():
+        read = read_whole(path, what="your own list")
+        if read.missing:
             return cls(path=path)
-        try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return cls(path=path)
+        raw = read.data if isinstance(read.data, Mapping) else {}
         pins = [Pin(**{k: v for k, v in row.items() if k in Pin.__dataclass_fields__})
                 for row in raw.get("pins") or () if isinstance(row, Mapping) and row.get("id")]
         activities = [Activity(**{k: v for k, v in row.items() if k in Activity.__dataclass_fields__})
                       for row in raw.get("activities") or ()
                       if isinstance(row, Mapping) and row.get("id")]
-        return cls(pins, activities, path=path)
+        mine = cls(pins, activities, path=path)
+        mine.unreadable = read.words("your own list")
+        mine.from_a_broken_file = bool(read.broken) and not read.usable
+        return mine
 
     def save(self) -> Path | None:
+        from .wholefile import RefusedOverABrokenFile, save_whole
+
         if self.path is None:
             return None
+        if self.from_a_broken_file:
+            raise RefusedOverABrokenFile(f"{self.unreadable}; nothing is saved over it")
         self.path.parent.mkdir(parents=True, exist_ok=True)
         payload = {"what": WHAT,
                    "written_at": _dt.datetime.now(tz=_dt.timezone.utc).isoformat(),
                    "pins": [p.to_dict() for p in self.pins],
                    "activities": [a.to_dict() for a in self.activities]}
-        tmp = self.path.with_suffix(self.path.suffix + ".tmp")
-        tmp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-        replace_patiently(tmp, self.path)
+        save_whole(self.path, payload)
+        self.unreadable = ""
         return self.path
 
     # -- changing it --------------------------------------------------------

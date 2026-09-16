@@ -280,11 +280,10 @@ def again(flip: Flip, price: Any, book: Any) -> Flip:
 
 def latest_snapshot(archive_dir: str | Path, kind: str) -> Path | None:
     """The newest finished sweep of one kind, or nothing."""
-    root = Path(archive_dir) / kind
-    if not root.is_dir():
-        return None
-    found = sorted(p for p in root.rglob("*.jsonl*") if p.is_file() and ".part" not in p.name)
-    return found[-1] if found else None
+    from .archive import newest_whole
+
+    # Whole ones only: flips once came from 17,498 items of a cut 28,000-row file.
+    return newest_whole(Path(archive_dir) / kind)[0]
 
 
 def read_prices(path: Path) -> tuple[str, dict[int, tuple[int | None, int | None, int, int]]]:

@@ -1829,6 +1829,14 @@ def cmd_check(args: argparse.Namespace) -> int:
                          archive_path=settings.drops.archive_path)
         row = rows.get(name) or {}
         line = _contract_line(name, counts, row.get("fetched_at") or "")
+        if name == "legendaries":
+            # Its counts are the manifest's; the file itself is checked too, row
+            # by row and against the hash the manifest adopted.
+            from .sources.legendaries import read_legendaries
+
+            _, problem = read_legendaries(settings.reference.directory)
+            if problem:
+                line = f"contract NOT satisfied - {problem}"
         mark = OK if line.startswith("contract satisfied") else INFO if "not checked" in line else BAD
         bad += 0 if mark is OK else 1
         print(f"{mark} {name}: {line}")

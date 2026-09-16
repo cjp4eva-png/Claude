@@ -36,6 +36,7 @@ adoption, with no code change and nobody watching for it.
 
 from __future__ import annotations
 
+import datetime as _dt
 import hashlib
 import json
 import re
@@ -577,6 +578,9 @@ class LegendariesSource(ReferenceSource):
     name = "legendaries"
     kind = "wiki"
     group = "web"
+    #: A whole copy beside the list at every adoption, for the day the list on
+    #: disk stops reading.
+    keeps_last_good = True
     confidence = "curated"
     description = "every legendary with its type, generation, precursor and side (Compass's own)"
     live_filename = "legendaries.jsonl"
@@ -778,9 +782,62 @@ def _forge_recipes(reference: Path) -> Any:
 
 
 def load_legendaries(reference_dir: str | Path) -> list[dict[str, Any]]:
-    """The list as rows, or nothing when it has not been built yet."""
-    path = Path(reference_dir) / LegendariesSource.name / LegendariesSource.live_filename
-    return [r for r in read_rows(path) if r.get("id") is not None] if path.is_file() else []
+    """The list as rows, or nothing when it has not been built yet.
+
+    A list that does not read, or is not the copy the manifest adopted, is read
+    from its last good copy when that one is whole and is the adopted one.
+    """
+    rows, _ = read_legendaries(reference_dir)
+    return rows
+
+
+def read_legendaries(reference_dir: str | Path) -> tuple[list[dict[str, Any]], str]:
+    """``(rows, problem)``: the list, and "" or the sentence that says what is wrong with it.
+
+    On 16 September a row cut on line 20 passed the contract - its counts come
+    from the manifest - while every question that read the file failed on "line 1
+    column 688", and the next refresh pass kept the broken file because nothing
+    compared it with the hash the manifest recorded.  Now both are checked here:
+    the row by its real line, the file against the manifest's hash, and the last
+    good copy kept at every adoption is used and named.
+    """
+    from ..manifest import MANIFEST_FILENAME, Manifest
+
+    reference = Path(reference_dir)
+    path = reference / LegendariesSource.name / LegendariesSource.live_filename
+    if not path.is_file():
+        return [], ""
+    source = LegendariesSource()
+    try:
+        adopted = (Manifest.load(reference / MANIFEST_FILENAME).get(LegendariesSource.name) or None)
+    except Exception:  # noqa: BLE001 - a list is still read without its manifest
+        adopted = None
+    wanted = getattr(adopted, "content_hash", None)
+
+    def whole(candidate: Path) -> tuple[list[dict[str, Any]], str]:
+        try:
+            rows = [r for r in read_rows(candidate) if r.get("id") is not None]
+        except (OSError, ValueError) as exc:
+            return [], str(exc)
+        if wanted and source.content_hash(candidate) != wanted:
+            return rows, f"{candidate.name} is not the copy the manifest adopted"
+        return rows, ""
+
+    rows, problem = whole(path)
+    if not problem:
+        return rows, ""
+    good = path.with_name(path.name + LAST_GOOD_SUFFIX)
+    if good.is_file():
+        kept, trouble = whole(good)
+        if not trouble:
+            at = _dt.datetime.fromtimestamp(good.stat().st_mtime, tz=_dt.timezone.utc).astimezone()
+            return kept, f"{problem}; the last good copy from {at:%d %B %H:%M} is being used"
+    return ([], problem + "; no last good copy of it was found") if not rows or "does not read" in problem \
+        else (rows, problem + "; no last good copy of it was found")
+
+
+#: The copy of the list kept beside it at every adoption.
+LAST_GOOD_SUFFIX = ".last-good"
 
 
 __all__ = ["LegendariesSource", "load_legendaries", "build_rows", "read_weapon_table",

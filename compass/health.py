@@ -203,11 +203,22 @@ def _lost_lines_note(health: Mapping[str, Any]) -> str:
 
 
 def _with_write_faults(row: Row, health: Mapping[str, Any]) -> Row:
-    """A live program that cannot write is red, with the sentence that says why."""
+    """A live program that cannot write is red, with the sentence that says why.
+
+    And whatever it is working around, one grey line each: a whole file read from
+    its copy, a newer snapshot that was cut, ids a stopped sweep still owes.
+    """
     faults = _cannot_write(health)
     healed = _lost_lines_note(health)
     if healed:
         row.notes.append(healed)
+    for said in (health.get("unreadable") or ()):
+        row.notes.append(str(said))
+    if health.get("incomplete"):
+        row.notes.append(str(health["incomplete"]))
+    for owed in (health.get("owes") or {}).values():
+        if isinstance(owed, Mapping) and owed.get("words"):
+            row.notes.append(str(owed["words"]))
     if not faults:
         return row
     return Row(row.key, row.name, Chip("cannot write", "bad"), faults[0],
@@ -408,6 +419,10 @@ def _refresh_row(settings: Settings, now: _dt.datetime) -> Row:
     adopted = (f"last adoption: {adoption['source']} at {when(adoption.get('at'))}"
                if adoption.get("source") else "nothing adopted yet")
     notes = [f"{build_words} · {adopted} · {_megabytes(running.memory_mb if running else None)}"]
+    # A manifest read from its last good copy, and datasets put back at start.
+    if health.get("manifest_problem"):
+        notes.insert(0, str(health["manifest_problem"]))
+    notes.extend(str(said) for said in (health.get("restored") or ()))
     # Every dataset still from before the update, with what failed and when - the
     # same sentences the band says, from the same function.
     behind = [str(n) for n in (health.get("behind_the_update") or ()) if n != health.get("source")]

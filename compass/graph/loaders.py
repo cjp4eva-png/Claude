@@ -248,11 +248,13 @@ def items_names_and_rarities(reference_dir: str | Path) -> dict[int, tuple[str, 
 
 
 def _latest_complete(kind_dir: Path) -> Path | None:
-    if not kind_dir.is_dir():
-        return None
-    candidates = sorted(p for p in kind_dir.rglob("*.jsonl*") if p.is_file() and not p.name.endswith(".part")
-                        and not p.name.endswith(".tmp"))
-    return candidates[-1] if candidates else None
+    """The newest snapshot of one kind that ends with its trailer.
+
+    A snapshot without one is half a market, and was read as the whole of it.
+    """
+    from ..archive import newest_whole
+
+    return newest_whole(kind_dir)[0]
 
 
 @dataclass(frozen=True)
@@ -311,6 +313,8 @@ class MarketData:
     tradable: set[int] = field(default_factory=set)
     prices_at: str | None = None
     prices_file: Path | None = None
+    #: "the 13:01 snapshot is incomplete; using 12:56" when a newer one was cut.
+    incomplete: str = ""
     game_build: int | None = None
     _books: dict[int, Book] = field(default_factory=dict)
     _book_missing: set[int] = field(default_factory=set)
@@ -326,7 +330,11 @@ class MarketData:
     def load(cls, archive_dir: str | Path, index_dir: str | Path | None = None) -> "MarketData":
         root = Path(archive_dir) / "market"
         data = cls(archive_dir=root, index_dir=Path(index_dir) if index_dir else None)
-        latest = _latest_complete(root / "prices")
+        from ..archive import incomplete_words, newest_whole
+
+        latest, skipped = newest_whole(root / "prices")
+        #: "the 13:01 snapshot is incomplete; using 12:56", or "".
+        data.incomplete = incomplete_words(skipped, latest)
         if latest is None:
             return data
         header, rows, trailer = iter_snapshot(latest)
