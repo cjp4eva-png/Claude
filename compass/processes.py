@@ -117,11 +117,17 @@ def _memory_mb(kernel32: Any, handle: Any) -> float | None:
     return counters.WorkingSetSize / (1024 * 1024)
 
 
+#: A second window's name on the same PC, as the two-copy checks of step 6 run it:
+#: a viewer on DEDICATED-PC must not write its peer file under DEDICATED-PC's name.
+MACHINE_NAME_ENV = "COMPASS_MACHINE_NAME"
+
+
 def machine_name() -> str:
     """This computer's name, as Windows knows it - never typed anywhere."""
+    import os
     import platform
 
-    return platform.node() or "this computer"
+    return os.environ.get(MACHINE_NAME_ENV) or platform.node() or "this computer"
 
 
 __all__ = ["Running", "look_at", "pid_in", "machine_name", "PROCESS_QUERY_LIMITED_INFORMATION"]

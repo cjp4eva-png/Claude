@@ -2376,11 +2376,13 @@ class AppState:
                 self.log.warning("the game-build check at open failed: %s", exc, exc_info=True)
                 with self.lock:
                     self.build_check_failed = BUILD_CHECK_FAILED.format(why=exc)
+            self.beat()
             while not self._stop.wait(REFRESH_SECONDS):
                 try:
                     self.refresh_if_changed()
                 except Exception as exc:  # noqa: BLE001
                     self.log.warning("window data refresh failed: %s", exc)
+                self.beat()
         self._thread = threading.Thread(target=run, name="compass-window-data", daemon=True)
         self._thread.start()
 
@@ -2388,6 +2390,31 @@ class AppState:
         self._stop.set()
         if self._listener is not None:
             self._listener.stop()
+
+    def beat(self) -> None:
+        """The window's heartbeat under its own state, for a health window on the same
+        PC: on a viewer, its own row says when this window last read the mirror."""
+        from .health import WINDOW_BEAT
+        from .processes import machine_name
+
+        read = None
+        if self.viewer:
+            from .viewer import mirror_answers
+
+            read = utc_now().isoformat() if mirror_answers(self.settings) else None
+        try:
+            path = state_path(self.settings, "window", WINDOW_BEAT)
+            previous = {}
+            try:
+                previous = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                pass
+            path.parent.mkdir(parents=True, exist_ok=True)
+            write_json_atomically(path, {"written_at": utc_now().isoformat(), "machine": machine_name().upper(),
+                                         "loaded_at": _utc(self.loaded_at),
+                                         "read_mirror_at": read or previous.get("read_mirror_at")})
+        except OSError:
+            pass
 
     # -- reading ------------------------------------------------------------
 

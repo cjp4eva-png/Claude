@@ -331,9 +331,9 @@ def _frozen_row(key: str, name: str, last_heard: Any, running: Any, trailing: st
 
 
 def _recorder_row(settings: Settings, now: _dt.datetime) -> Row:
-    state = Path(settings.storage.state_directory)
+    state = _producers_state(settings)
     health, trouble = _read_json(state / "market" / "market-health.json")
-    running = look_at(pid_in(state / "market" / "recorder.pid"))
+    running = _running(settings, state / "market" / "recorder.pid", health, now)
     if health is None:
         return Row("recorder", "Market recorder", Chip("not answering", "bad"), trouble, [], problem=True)
     future = _stamped_in_the_future(health, now)
@@ -404,9 +404,9 @@ def _cadence(jobs: Mapping[str, Any], name: str, shape: str, *, hourly: bool = F
 
 
 def _puller_row(settings: Settings, now: _dt.datetime) -> Row:
-    state = Path(settings.storage.state_directory)
+    state = _producers_state(settings)
     health, trouble = _read_json(state / "gw2app" / "health.json")
-    running = look_at(pid_in(state / "gw2app" / "puller.pid"))
+    running = _running(settings, state / "gw2app" / "puller.pid", health, now)
     if health is None:
         return Row("puller", "gw2.app puller", Chip("not answering", "bad"), trouble, [], problem=True)
     future = _stamped_in_the_future(health, now)
@@ -470,9 +470,9 @@ def _peu_words(lane: Mapping[str, Any]) -> str:
 
 
 def _refresh_row(settings: Settings, now: _dt.datetime) -> Row:
-    state = Path(settings.storage.state_directory)
+    state = _producers_state(settings)
     health, trouble = _read_json(state / "refresh" / "health.json")
-    running = look_at(pid_in(state / "refresh" / "refresh.pid"))
+    running = _running(settings, state / "refresh" / "refresh.pid", health, now)
     if health is None:
         return Row("refresh", "Refresh job", Chip("not answering", "bad"), trouble, [], problem=True)
     future = _stamped_in_the_future(health, now)
@@ -604,8 +604,36 @@ def _build_first_seen(settings: Settings, build: Any) -> str | None:
 
 # ---------------------------------------------------------------- the data --
 
+def _producers_state(settings: Settings) -> Path:
+    """Where the recorder's, the puller's and the refresh job's files are read: this
+    PC's state, or on a PC that only views, the state DEDICATED-PC published."""
+    from .viewer import state_for_reading
+
+    return state_for_reading(settings)
+
+
+def _running(settings: Settings, pid_file: Path, health: Mapping[str, Any] | None, now: _dt.datetime) -> Any:
+    """The process behind a health file.
+
+    On this PC, what Windows says about the pid in the file.  On a PC that only
+    views, never that: the pid is another machine's (audit B finding 29), so a
+    program counts as running while its published heartbeat is recent.
+    """
+    from .viewer import is_viewer
+
+    if not is_viewer(settings):
+        return look_at(pid_in(pid_file))
+    stamp = (health or {}).get("checked_at") or (health or {}).get("written_at")
+    if health is None or _too_quiet(stamp, now):
+        return None
+    from .processes import Running
+
+    return Running(pid=0, started_at=parse_time(str(health.get("started_at") or "")),
+                   memory_mb=float(health.get("memory_mb") or 0.0) or None)
+
+
 def _data_cells(settings: Settings, now: _dt.datetime) -> list[Cell]:
-    state = Path(settings.storage.state_directory)
+    state = _producers_state(settings)
     health, _ = _read_json(state / "market" / "market-health.json")
     jobs = (health or {}).get("jobs") or {}
     cells: list[Cell] = []
@@ -679,7 +707,10 @@ def _published_cell(settings: Settings, recorder: Mapping[str, Any] | None,
     stamps = [str(pub.get("last_published")) for _, pub in said if pub.get("last_published")]
     if not stamps:
         return Cell("published", "Published", "not published yet", detail, wide=True)
-    return Cell("published", "Published", f"Published to the NAS: {when(max(stamps))}", detail, wide=True)
+    reads = " · ".join(f"{peer['machine']} read it {when(peer.get('read_mirror_at'))}"
+                       for peer in read_peers(settings) if peer.get("read_mirror_at"))
+    value = f"Published to the NAS: {when(max(stamps))}" + (f" · {reads}" if reads else "")
+    return Cell("published", "Published", value, detail, wide=True)
 
 
 def _archive_cell(health: Mapping[str, Any] | None) -> Cell:
@@ -1134,8 +1165,12 @@ def picture(settings: Settings, *, now: _dt.datetime | None = None, fresh: bool 
         # takes what the recorder measured against every answer it had.
         from gw2api.clock import CLOCK_GUARD
 
-        said = ((_read_json(Path(settings.storage.state_directory) / "market" / "market-health.json")[0]
-                 or {}).get("clock") or {})
+        from .viewer import is_viewer, mirror_answers
+
+        said: Mapping[str, Any] = {}
+        if not is_viewer(settings) or mirror_answers(settings):      # never a wait on a share that is down
+            said = ((_read_json(_producers_state(settings) / "market" / "market-health.json")[0]
+                     or {}).get("clock") or {})
         CLOCK_GUARD.adopt(float(said.get("skew_seconds") or 0.0), parse_time(said.get("since")))
         now = CLOCK_GUARD.now()
     with _LOCK:
@@ -1149,12 +1184,177 @@ def picture(settings: Settings, *, now: _dt.datetime | None = None, fresh: bool 
     return built
 
 
+#: How old DEDICATED-PC's newest published health may be before a viewer says it stopped.
+PUBLISHED_STALE = _dt.timedelta(minutes=15)
+#: How long a peer PC may be silent before it reads "not heard from".
+PEER_ALLOWANCE = _dt.timedelta(minutes=3)
+PEER_FILENAME = "health.json"
+_PEER_WRITTEN: dict[str, float] = {}
+
+
+def read_peers(settings: Settings) -> list[dict[str, Any]]:
+    """What each other PC's viewer last wrote under the mirror's peers folder."""
+    from . import nas
+    from .publish import PEERS_DIRNAME, published_root
+
+    root = published_root(settings)
+    if root is None:
+        return []
+    mine = machine_name().upper()
+
+    def read(folder: str) -> list[dict[str, Any]]:
+        found = []
+        base = Path(folder)
+        if not base.is_dir():
+            return found
+        for path in sorted(base.glob(f"*/{PEER_FILENAME}")):
+            try:
+                said = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if isinstance(said, dict) and str(said.get("machine") or "").upper() != mine:
+                found.append(said)
+        return found
+
+    try:
+        return nas.look(root / PEERS_DIRNAME, read)
+    except OSError:
+        return []
+
+
+def _peer_rows(settings: Settings, now: _dt.datetime) -> list[Row]:
+    rows = []
+    for peer in read_peers(settings):
+        machine = str(peer.get("machine") or "another PC").upper()
+        written = parse_time(str(peer.get("written_at") or ""))
+        name = f"{machine} window"
+        if written is not None and now - written <= PEER_ALLOWANCE:
+            read = peer.get("read_mirror_at") or peer.get("written_at")
+            rows.append(Row(f"peer-{machine}", name, Chip("alive"), f"alive, read the mirror at {when(read)}",
+                            [str(peer.get("window_words") or "")] if peer.get("window_words") else []))
+        else:
+            rows.append(Row(f"peer-{machine}", name, Chip("not heard from", "warn"),
+                            f"not heard from since {when(peer.get('written_at'))}", []))
+    return rows
+
+
+def _own_window_row(settings: Settings, now: _dt.datetime) -> Row:
+    """On a viewer: whether this PC's Compass window is open, and when it read the mirror."""
+    beat, _ = _read_json(Path(settings.storage.state_directory) / "window" / WINDOW_BEAT)
+    name = f"Compass window on {machine_name().upper()}"
+    stamp = (beat or {}).get("written_at")
+    if beat is None:
+        return Row("window", name, Chip("not open", "warn"), "not opened on this PC yet", [])
+    if _too_quiet(stamp, now):
+        return Row("window", name, Chip("not open", "warn"), f"last open {when(stamp)}", [])
+    return Row("window", name, Chip("alive"), f"read the mirror at {when(beat.get('read_mirror_at') or stamp)}", [])
+
+
+def _reading_cell(settings: Settings, now: _dt.datetime) -> Cell:
+    """"Reading from the NAS: published 10:02 by DEDICATED-PC", red when it does not answer
+    or has not published for fifteen minutes."""
+    from .viewer import mirror_words, source_machine
+
+    down = mirror_words(settings)
+    if down:
+        return Cell("reading", "Reading from the NAS", down, "", problem=True, wide=True)
+    state = _producers_state(settings)
+    stamps = []
+    for rel in (("market", "market-health.json"), ("gw2app", "health.json"), ("refresh", "health.json")):
+        health, _ = _read_json(state.joinpath(*rel))
+        stamp = parse_time(str((health or {}).get("checked_at") or (health or {}).get("written_at") or ""))
+        if stamp is not None:
+            stamps.append(stamp)
+    machine = source_machine(settings)
+    if not stamps:
+        return Cell("reading", "Reading from the NAS", f"{machine} has not published yet", "", problem=True, wide=True)
+    newest = max(stamps)
+    if now - newest > PUBLISHED_STALE:
+        return Cell("reading", "Reading from the NAS", f"{machine} has not published since {when(newest.isoformat())}",
+                    "", problem=True, wide=True)
+    return Cell("reading", "Reading from the NAS", f"Reading from the NAS: published {when(newest.isoformat())} by {machine}",
+                str(settings.storage.published_directory), wide=True)
+
+
+def write_peer(settings: Settings, built: Mapping[str, Any], now: _dt.datetime) -> None:
+    """A viewer's one file under the mirror: peers/<machine>/health.json, once a minute."""
+    import time as _time
+
+    from . import nas
+    from .publish import PEERS_DIRNAME, published_root
+    from .viewer import is_viewer, mirror_answers
+
+    root = published_root(settings)
+    if root is None or not is_viewer(settings) or not mirror_answers(settings):
+        return
+    key = str(root)
+    if _time.monotonic() - _PEER_WRITTEN.get(key, 0.0) < 60.0:
+        return
+    _PEER_WRITTEN[key] = _time.monotonic()
+    window = next((r for r in built.get("programs") or [] if r.get("key") == "window"), {})
+    beat, _ = _read_json(Path(settings.storage.state_directory) / "window" / WINDOW_BEAT)
+    alive = window.get("chip") == "alive"
+    said = {"machine": machine_name().upper(), "written_at": now.isoformat(),
+            "read_mirror_at": ((beat or {}).get("read_mirror_at") if alive else None) or now.isoformat(),
+            "window_open": alive, "window_words": f"its window: {window.get('saying') or 'not open'}"}
+    folder = root / PEERS_DIRNAME / machine_name().upper()
+
+    def put(_: str) -> None:
+        from gw2api.storage import write_json_atomically
+
+        folder.mkdir(parents=True, exist_ok=True)
+        write_json_atomically(folder / PEER_FILENAME, said)
+
+    try:
+        nas.look(folder, put, seconds=10)
+    except OSError:
+        pass
+
+
+#: The window's heartbeat, written under its own state every half minute.
+WINDOW_BEAT = "heartbeat.json"
+
+
 def _build(settings: Settings, now: _dt.datetime) -> dict[str, Any]:
     from .refresh import update_words
+    from .viewer import is_viewer, mirror_answers, mirror_words
 
-    programs = [_recorder_row(settings, now), _puller_row(settings, now), _refresh_row(settings, now),
-                _door_row(settings, now)]
+    viewer = is_viewer(settings)
+    if viewer and not mirror_answers(settings):
+        # Within five seconds, from the last page this window built: nothing on the
+        # share is read while it does not answer.
+        held = dict(_LAST.get("viewer_picture") or {})
+        down = mirror_words(settings)
+        cells = [c for c in held.get("data") or [] if c.get("key") != "reading"]
+        cells.insert(0, _reading_cell(settings, now).to_dict())
+        programs = [_own_window_row(settings, now).to_dict()] + [
+            r for r in held.get("programs") or [] if r.get("key") != "window"]
+        return {**held, "machine": machine_name().upper(), "at": now.isoformat(),
+                "clock": now.astimezone().strftime("%H:%M"), "header": "1 problem",
+                "problems": ["reading"], "band": down, "programs": programs, "data": cells,
+                "drops": held.get("drops") or [], "footer": held.get("footer") or FOOTER}
+    programs = [_recorder_row(settings, now), _puller_row(settings, now), _refresh_row(settings, now)]
+    if viewer:
+        machine = None
+        for row, file in zip(programs, (("market", "market-health.json"), ("gw2app", "health.json"),
+                                        ("refresh", "health.json"))):
+            health, _ = _read_json(_producers_state(settings).joinpath(*file))
+            stamp = (health or {}).get("checked_at") or (health or {}).get("written_at")
+            if machine is None:
+                from .viewer import source_machine
+
+                machine = source_machine(settings)
+            row.name = f"{row.name} on {machine}"
+            if stamp:
+                row.notes.insert(0, f"published {when(stamp)}")
+        programs.insert(0, _own_window_row(settings, now))
+    else:
+        programs.append(_door_row(settings, now))
+        programs.extend(_peer_rows(settings, now))
     cells = _data_cells(settings, now)
+    if viewer:
+        cells = [c for c in cells if c.key != "published"]
+        cells.insert(0, _reading_cell(settings, now))
     # One look at the NAS folder and one question to Task Scheduler, shared
     # by the three rows that need them.
     from . import nas
@@ -1168,7 +1368,7 @@ def _build(settings: Settings, now: _dt.datetime) -> dict[str, Any]:
     problems = [r.key for r in programs + drops if r.problem] + [c.key for c in cells if c.problem]
     header = "everything running" if not problems else (
         "1 problem" if len(problems) == 1 else f"{len(problems)} problems")
-    return {
+    built = {
         "machine": machine_name().upper(),
         "at": now.isoformat(),
         "clock": now.astimezone().strftime("%H:%M"),
@@ -1180,6 +1380,11 @@ def _build(settings: Settings, now: _dt.datetime) -> dict[str, Any]:
         "drops": [r.to_dict() for r in drops],
         "footer": FOOTER,
     }
+    if viewer:
+        with _LOCK:
+            _LAST["viewer_picture"] = built
+        write_peer(settings, built, now)
+    return built
 
 
 __all__ = ["picture", "newest_drop_per_machine", "nas_backups", "task_info", "archive_path",
