@@ -1,0 +1,306 @@
+"""ArenaNet's own map tiles, at the zoom where the zone is really drawn.
+
+The service is ``https://tiles.guildwars2.com/{continent}/{floor}/{zoom}/{x}/{y}.jpg``
+with ``tiles1`` to ``tiles4`` as mirrors of the same bytes.  A tile is 256
+pixels square and covers ``256 x 2^(closest - zoom)`` continent pixels, so one
+continent pixel is one tile pixel at the closest zoom and the map data's own
+coordinates land where they belong with no arithmetic at all.
+
+**Only the closest zoom.**  Measured on 15 September: the API reports
+``max_zoom`` 8 for Tyria and zoom 8 answers 404; zoom 7 is where the zone is
+drawn as the game draws it.  The wider levels carry the world-map art, which for
+Bava Nisos is the titan's body and reads as fog - a picture that looks like a
+broken map rather than a map of somewhere else.  So the closest zoom that
+answers is probed once per continent, written down, and nothing else is ever
+drawn for a zone.
+
+Nothing here fetches unless a map is being shown: the cache is asked for a tile
+by the screen that is about to draw it, one at a time, and a tile already on
+disk costs nothing.
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Iterable, Iterator
+
+from gw2api.settings import Settings
+
+from ..http import HttpClient, HttpError
+
+#: The service and its mirrors.  All four answer with the same bytes; they are
+#: here so a run of a hundred tiles is not a run of a hundred requests to one
+#: host.
+HOSTS: tuple[str, ...] = ("https://tiles.guildwars2.com", "https://tiles1.guildwars2.com",
+                          "https://tiles2.guildwars2.com", "https://tiles3.guildwars2.com",
+                          "https://tiles4.guildwars2.com")
+#: One tile, in pixels.  ArenaNet's, not ours.
+TILE = 256
+#: Where kept tiles live, under the reference folder: they are reference data of
+#: exactly the kind everything else there is - fetched once, read for ever.
+DIRNAME = "tiles"
+#: Where the probed closest zoom for each continent is written down.
+ZOOM_FILENAME = "closest-zoom.json"
+#: The zooms to try, closest first.  Eight is in the list because the API claims
+#: it; it has never answered, and asking once a continent is cheap.
+TRY_ZOOMS: tuple[int, ...] = (8, 7, 6, 5, 4, 3, 2, 1, 0)
+
+#: What a tile nobody could fetch is worth on screen.  The map draws a dark
+#: square with these words rather than a hole or an exception.
+NO_TILE = "no tile"
+
+
+def tile_size(zoom: int, closest: int) -> int:
+    """How many continent pixels one tile covers at this zoom."""
+    return TILE * 2 ** (closest - zoom)
+
+
+def tiles_for(rect: Iterable[Iterable[float]], zoom: int, closest: int,
+              margin: int = 1) -> tuple[tuple[int, int, int, int], list[tuple[int, int]]]:
+    """The tiles a zone's rectangle needs, with a tile of margin round it.
+
+    The margin is there because a zone's rectangle rarely lands on a tile
+    boundary and the edge of the map is part of the picture: the road out of
+    Bava Nisos should not stop in mid-air.
+    """
+    (left, top), (right, bottom) = ((float(a), float(b)) for a, b in rect)
+    size = tile_size(zoom, closest)
+    x0 = max(0, int(left // size) - margin)
+    y0 = max(0, int(top // size) - margin)
+    x1 = int((right - 1) // size) + margin
+    y1 = int((bottom - 1) // size) + margin
+    return (x0, y0, x1, y1), [(x, y) for y in range(y0, y1 + 1) for x in range(x0, x1 + 1)]
+
+
+@dataclass(frozen=True)
+class Tile:
+    """One tile: where it belongs, and where its bytes are."""
+
+    continent: int
+    floor: int
+    zoom: int
+    x: int
+    y: int
+
+    @property
+    def parts(self) -> tuple[str, ...]:
+        return (str(self.continent), str(self.floor), str(self.zoom), str(self.x),
+                f"{self.y}.jpg")
+
+    @property
+    def url_path(self) -> str:
+        return "/".join(self.parts)
+
+
+class TileCache:
+    """Tiles on this PC, fetched once and read for ever.
+
+    A tile that has been fetched is never fetched again: the game's own map does
+    not change between patches, and the ones that do - a new zone - arrive as
+    new tiles at new coordinates.
+    """
+
+    def __init__(self, settings: Settings, *, http: HttpClient | None = None,
+                 logger: Any = None, hosts: tuple[str, ...] = HOSTS) -> None:
+        self.settings = settings
+        self.root = Path(settings.reference.directory) / DIRNAME
+        self.hosts = hosts
+        self.log = logger
+        self._http = http
+        self._lock = threading.Lock()
+        self._asked = 0
+        self._fetched = 0
+        self._missing: set[str] = set()
+        self._zooms: dict[int, int] = self._load_zooms()
+
+    # -- where the bytes are -------------------------------------------------
+
+    def path_of(self, tile: Tile) -> Path:
+        return self.root.joinpath(*tile.parts)
+
+    def held(self, tile: Tile) -> bool:
+        return self.path_of(tile).is_file()
+
+    @property
+    def counts(self) -> dict[str, int]:
+        """What this cache has done since it was made, for a test to quote."""
+        return {"asked": self._asked, "fetched": self._fetched, "missing": len(self._missing)}
+
+    # -- the closest zoom ----------------------------------------------------
+
+    def _zoom_file(self) -> Path:
+        return self.root / ZOOM_FILENAME
+
+    def _load_zooms(self) -> dict[int, int]:
+        path = self._zoom_file()
+        if not path.is_file():
+            return {}
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        out: dict[int, int] = {}
+        for key, value in (raw.get("closest") or {}).items():
+            try:
+                out[int(key)] = int(value)
+            except (TypeError, ValueError):
+                continue
+        return out
+
+    def _write_zooms(self) -> None:
+        try:
+            self.root.mkdir(parents=True, exist_ok=True)
+            self._zoom_file().write_text(json.dumps({
+                "what": "The closest zoom ArenaNet's tile service really answers for each "
+                        "continent. The API reports one it does not serve, so it is asked once "
+                        "and written down here.",
+                "closest": {str(k): v for k, v in sorted(self._zooms.items())},
+            }, indent=2) + "\n", encoding="utf-8")
+        except OSError as exc:
+            self._say("could not write the closest zoom: %s", exc)
+
+    def closest_zoom(self, continent: int, floor: int, probe: tuple[int, int] = (0, 0),
+                     highest: int | None = None) -> int:
+        """The closest zoom this continent really answers, asked once and kept.
+
+        ``highest`` is what the API claims; the probe starts there and walks
+        out.  Nothing is ever drawn from wider than the answer.
+        """
+        continent = int(continent)
+        with self._lock:
+            known = self._zooms.get(continent)
+        if known is not None:
+            return known
+        zooms = [z for z in TRY_ZOOMS if highest is None or z <= int(highest)]
+        for zoom in zooms:
+            tile = Tile(continent, int(floor), zoom, int(probe[0]), int(probe[1]))
+            if self.held(tile) or self._fetch(tile) is not None:
+                with self._lock:
+                    self._zooms[continent] = zoom
+                self._write_zooms()
+                self._say("the tile service's closest zoom for continent %s is %s", continent, zoom)
+                return zoom
+        # Nothing answered at all.  Take the API's word so the arithmetic has a
+        # number, and say so; every tile will be the "no tile" square.
+        answer = int(highest) if highest is not None else TRY_ZOOMS[1]
+        self._say("no zoom answered for continent %s; assuming %s", continent, answer)
+        return answer
+
+    # -- fetching ------------------------------------------------------------
+
+    def http(self) -> HttpClient:
+        if self._http is None:
+            # The same politeness as the gw2.app puller: a throttle between
+            # requests and one attempt, with the caller deciding what a failure
+            # means.  A map is a hundred tiles and ArenaNet is doing us a favour.
+            rate = max(0.1, float(getattr(self.settings.market, "gw2app_rate_per_second", 1.5)))
+            self._http = HttpClient.from_settings(self.settings, throttle_seconds=1.0 / rate,
+                                                  max_attempts=2)
+        return self._http
+
+    def bytes_for(self, tile: Tile) -> bytes | None:
+        """This tile's bytes: from disk, or fetched once and kept.  None if neither.
+
+        Called by the screen that is about to draw it, and by nothing else -
+        which is what "never fetches while no map is shown" means.
+        """
+        self._asked += 1
+        path = self.path_of(tile)
+        if path.is_file():
+            try:
+                return path.read_bytes()
+            except OSError as exc:
+                self._say("could not read a kept tile: %s", exc)
+        if tile.url_path in self._missing:
+            return None
+        return self._fetch(tile)
+
+    def _fetch(self, tile: Tile) -> bytes | None:
+        host = self.hosts[(tile.x + tile.y) % len(self.hosts)]
+        url = f"{host}/{tile.url_path}"
+        try:
+            response = self.http().get(url)
+        except HttpError as exc:
+            # A row above the floor's clamped view answers 404, and so does a
+            # zoom the service does not serve.  Both are answers; neither is
+            # worth asking about again.
+            if exc.status in (400, 403, 404, 410):
+                self._missing.add(tile.url_path)
+            else:
+                self._say("could not fetch %s: %s", url, exc)
+            return None
+        except Exception as exc:                 # noqa: BLE001 - a map is never a crash
+            self._say("could not fetch %s: %s", url, exc)
+            return None
+        data = response.body
+        if not data:
+            self._missing.add(tile.url_path)
+            return None
+        try:
+            path = self.path_of(tile)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(path.suffix + ".part")
+            tmp.write_bytes(data)
+            tmp.replace(path)
+        except OSError as exc:
+            self._say("could not keep a tile: %s", exc)
+        self._fetched += 1
+        return data
+
+    def _say(self, message: str, *args: Any) -> None:
+        if self.log is not None:
+            self.log.info(message, *args)
+
+
+class Tiles:
+    """What one map's picture is: its tiles, their zoom, and where they sit.
+
+    The screen is handed this and nothing else: a list of tiles with their
+    place in continent pixels, so the same numbers the map data uses put a
+    waypoint on the picture without a second coordinate system.
+    """
+
+    def __init__(self, continent: int, floor: int, rect: Iterable[Iterable[float]],
+                 zoom: int, closest: int, margin: int = 1) -> None:
+        self.continent, self.floor = int(continent), int(floor)
+        self.zoom, self.closest = int(zoom), int(closest)
+        (self.x0, self.y0, self.x1, self.y1), self.coords = tiles_for(rect, zoom, closest, margin)
+        self.size = tile_size(zoom, closest)
+        (self.left, self.top), (self.right, self.bottom) = (
+            (float(a), float(b)) for a, b in rect)
+
+    def __len__(self) -> int:
+        return len(self.coords)
+
+    def __iter__(self) -> Iterator[Tile]:
+        for x, y in self.coords:
+            yield Tile(self.continent, self.floor, self.zoom, x, y)
+
+    @property
+    def covered(self) -> tuple[float, float, float, float]:
+        """The continent pixels these tiles cover, margin and all."""
+        return (self.x0 * self.size, self.y0 * self.size,
+                (self.x1 + 1) * self.size, (self.y1 + 1) * self.size)
+
+    def payload(self) -> dict[str, Any]:
+        """What the screen draws from: every tile with its place on the picture."""
+        left, top, right, bottom = self.covered
+        return {
+            "continent": self.continent, "floor": self.floor, "zoom": self.zoom,
+            "closest_zoom": self.closest, "tile": TILE, "size": self.size,
+            "covered": {"left": left, "top": top, "right": right, "bottom": bottom},
+            "rect": {"left": self.left, "top": self.top,
+                     "right": self.right, "bottom": self.bottom},
+            "no_tile": NO_TILE,
+            "tiles": [{"x": x, "y": y,
+                       "left": x * self.size, "top": y * self.size,
+                       "url": f"/tiles/{self.continent}/{self.floor}/{self.zoom}/{x}/{y}.jpg"}
+                      for x, y in self.coords],
+        }
+
+
+__all__ = ["TileCache", "Tile", "Tiles", "tiles_for", "tile_size", "HOSTS", "TILE", "DIRNAME",
+           "ZOOM_FILENAME", "NO_TILE", "TRY_ZOOMS"]

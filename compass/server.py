@@ -284,6 +284,21 @@ class AppState:
             self._project_index = index
         return index
 
+    def tiles(self) -> Any:
+        """The map tiles kept on this PC, made once and shared.
+
+        One cache for the whole window: the panel and the map window draw the
+        same picture, and a tile fetched for one is on disk for the other.
+        """
+        with self.lock:
+            made = getattr(self, "_tiles", None)
+            if made is None:
+                from .maps.tiles import TileCache
+
+                made = TileCache(self.settings, logger=self.log)
+                self._tiles = made
+        return made
+
     def reservations(self) -> Any:
         """Who is holding what, for the Item screen's committed-and-free.
 
@@ -2640,6 +2655,36 @@ class CompassHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    #: One tile's address, and nothing else.  A page asking for a tile must not
+    #: be able to ask for anything else on the disk.
+    A_TILE = re.compile(r"^(\d{1,3})/(\d{1,3})/(\d{1,2})/(\d{1,5})/(\d{1,5})\.jpg$")
+
+    def _tile(self, state: "AppState", address: str) -> None:
+        """One map tile: from the folder, or fetched once and kept there.
+
+        A tile nobody can fetch is answered 404 and the page draws its own dark
+        square with "no tile" in it - never a hole, never a crash.
+        """
+        from .maps.tiles import Tile
+
+        found = self.A_TILE.match(address)
+        if found is None:
+            self._json({"error": "not a tile"}, 404)
+            return
+        tile = Tile(*(int(part) for part in found.groups()))
+        body = state.tiles().bytes_for(tile)
+        if body is None:
+            self._json({"error": "no tile"}, 404)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "image/jpeg")
+        self.send_header("Content-Length", str(len(body)))
+        # A tile never changes: the game's own map is the same between patches,
+        # and a new zone arrives as new tiles at new coordinates.
+        self.send_header("Cache-Control", "public, max-age=604800")
+        self.end_headers()
+        self.wfile.write(body)
+
     def _alert_sound(self, state: "AppState", name: str) -> None:
         """The .wav he imported, served to the page that plays it.
 
@@ -2675,6 +2720,12 @@ class CompassHandler(BaseHTTPRequestHandler):
             elif path == "/api/health":
                 from .health import picture
                 self._json(picture(state.settings))
+            elif path.startswith("/tiles/"):
+                # ArenaNet's own picture of a zone, kept on this PC after the
+                # first view.  Nothing here runs unless a map is being drawn:
+                # this is the request the screen makes for a tile it is about
+                # to put on the page.
+                self._tile(state, path[len("/tiles/"):])
             elif (path == "/" or path.startswith("/item") or path.startswith("/projects")
                   or path.startswith("/command")):
                 self._file(WEB_DIR / "index.html")
