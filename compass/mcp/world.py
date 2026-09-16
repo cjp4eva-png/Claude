@@ -1,0 +1,310 @@
+"""The world a question is answered from: loaded once, kept warm, never his to write.
+
+The question server answers from the same resident data the Compass window
+holds - the item data, the prices, the account, his projects and the plans
+worked out from them - so a question costs a read of something already in
+memory, not a rebuild of the world.
+
+What it must never do is write to his store.  Building a plan re-stamps the
+projects file and re-prices the currency rates; the Command Center writes when
+he last looked; a map read remembers the map asked for.  Every one of those is
+a write, and a question server that asked those things of his own store would
+move his files under him the way a served test window once did.  So the window's
+state here is pointed at a **copy** of his state, in a folder under the system's
+temporary folder that this process makes at start and removes at exit.  The
+copy is topped up from his store as it changes, file by file, so an answer is
+never older than the last top-up; his files are only ever opened for reading.
+
+The reference data, the archive the recorder writes, and Black Box's drop
+archive are read where they are: nothing here writes to any of them.
+"""
+
+from __future__ import annotations
+
+import datetime as _dt
+import os
+import shutil
+import tempfile
+import threading
+import time
+from dataclasses import replace
+from pathlib import Path
+from typing import Any, Callable
+
+from gw2api.observability import get_logger
+from gw2api.settings import Settings
+
+#: What every scratch folder this server makes is called, so a folder left
+#: behind by a server that was killed can be found and removed by the next one.
+PREFIX = "compass-questions-"
+
+#: The file in a scratch folder naming the process that owns it.
+OWNER_FILE = "owner.pid"
+
+#: His state folders that are never copied.  The window's browser profiles are
+#: a web engine's own cache, and the listings index is rebuilt here from the
+#: archive (it is a cache of it): copying 226 MB of it at every top-up would
+#: cost more than building it once.
+SKIPPED_FOLDERS = (("window", "engine-profile"), ("window", "profile"),
+                   ("window", "browser-profile"), ("market", "index"))
+
+#: Files that belong to a running program, never to the data: its lock, its
+#: pid, and a write in progress.
+SKIPPED_SUFFIXES = (".lock", ".pid", ".tmp")
+
+#: How often the copy is topped up and the resident data asked whether it is
+#: out of date.  The recorder's fastest job is every five minutes; the position
+#: file changes every second, and is read fresh for the question that needs it.
+TOP_UP_SECONDS = 30.0
+
+
+def scratch_settings(settings: Settings, into: Path) -> Settings:
+    """His settings, with every place the window writes moved into ``into``.
+
+    The key is taken out as well: nothing a question does asks the game's API,
+    and a server that cannot ask cannot spend his rate limit or leak the key.
+    """
+    state = into / "state"
+    state.mkdir(parents=True, exist_ok=True)
+    storage = replace(settings.storage, state_directory=str(state),
+                      gap_database=str(into / "gaps.sqlite"), allow_delete=False)
+    logging = replace(settings.logging, directory=str(into / "logs"), console=False)
+    return replace(settings, storage=storage, logging=logging, api_key=None,
+                   api_key_source="not used by the question server")
+
+
+def _alive(pid: int) -> bool:
+    """Whether a process with this id is running, without touching it."""
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        import ctypes
+
+        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+        STILL_ACTIVE = 259
+        kernel = ctypes.windll.kernel32                               # type: ignore[attr-defined]
+        handle = kernel.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
+        if not handle:
+            return False
+        try:
+            code = ctypes.c_ulong()
+            if not kernel.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return False
+            return code.value == STILL_ACTIVE
+        finally:
+            kernel.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    return True
+
+
+def remove_abandoned(root: Path | None = None) -> list[Path]:
+    """Remove scratch folders whose server is gone.
+
+    A client that ends the server abruptly gives it no chance to tidy up, and
+    each folder holds a rebuilt listings index of a couple of hundred megabytes.
+    """
+    root = Path(root or tempfile.gettempdir())
+    removed: list[Path] = []
+    for folder in root.glob(PREFIX + "*"):
+        if not folder.is_dir():
+            continue
+        try:
+            owner = int((folder / OWNER_FILE).read_text(encoding="utf-8").strip() or 0)
+        except (OSError, ValueError):
+            owner = 0
+        if owner and _alive(owner):
+            continue
+        shutil.rmtree(folder, ignore_errors=True)
+        if not folder.exists():
+            removed.append(folder)
+    return removed
+
+
+class StateCopy:
+    """His state directory, copied file by file into a scratch one and kept current.
+
+    A file is copied when his copy has changed since it was last copied - its
+    modified time or its size - and never because the scratch copy differs:
+    the window's code writes into the scratch copy (a plan re-stamps the projects
+    file), and comparing against that would copy the same file for ever.
+    """
+
+    def __init__(self, source: Path, target: Path) -> None:
+        self.source = Path(source)
+        self.target = Path(target)
+        self._seen: dict[str, tuple[int, int]] = {}
+        self._lock = threading.Lock()
+
+    def _skipped(self, relative: tuple[str, ...]) -> bool:
+        if any(relative[:len(folder)] == folder for folder in SKIPPED_FOLDERS):
+            return True
+        return relative[-1].endswith(SKIPPED_SUFFIXES)
+
+    def top_up(self, *only: str) -> int:
+        """Copy what changed; ``only`` limits it to those top-level folders.
+
+        Returns how many files were copied.  A file that vanishes or is held
+        mid-write is skipped and tried again at the next top-up.
+        """
+        copied = 0
+        with self._lock:
+            if not self.source.is_dir():
+                return 0
+            tops = [self.source / name for name in only] if only else [self.source]
+            for top in tops:
+                if not top.exists():
+                    continue
+                walker = [(str(top.parent), [], [top.name])] if top.is_file() else os.walk(top)
+                for folder, dirs, files in walker:
+                    here = Path(folder)
+                    relative_folder = here.relative_to(self.source).parts if here != self.source else ()
+                    dirs[:] = [d for d in dirs if not self._skipped(tuple(relative_folder) + (d,))]
+                    for name in files:
+                        relative = tuple(relative_folder) + (name,)
+                        if self._skipped(relative):
+                            continue
+                        path = here / name
+                        try:
+                            stat = path.stat()
+                        except OSError:
+                            continue
+                        key = "/".join(relative)
+                        mark = (stat.st_mtime_ns, stat.st_size)
+                        if self._seen.get(key) == mark:
+                            continue
+                        destination = self.target.joinpath(*relative)
+                        try:
+                            destination.parent.mkdir(parents=True, exist_ok=True)
+                            partial = destination.with_name(destination.name + ".copying")
+                            shutil.copyfile(path, partial)
+                            os.replace(partial, destination)
+                        except OSError:
+                            continue
+                        self._seen[key] = mark
+                        copied += 1
+        return copied
+
+
+class World:
+    """The window's resident data, on a copy of his state, kept warm for questions."""
+
+    def __init__(self, settings: Settings, *, logger: Any = None, scratch_root: Path | None = None,
+                 top_up_seconds: float = TOP_UP_SECONDS,
+                 state_factory: Callable[[Settings], Any] | None = None) -> None:
+        self.his = settings
+        self.log = logger or get_logger("questions")
+        root = Path(scratch_root or tempfile.gettempdir())
+        remove_abandoned(root)
+        self.folder = Path(tempfile.mkdtemp(prefix=PREFIX, dir=root))
+        (self.folder / OWNER_FILE).write_text(str(os.getpid()), encoding="utf-8")
+        self.settings = scratch_settings(settings, self.folder)
+        self.copy = StateCopy(Path(settings.storage.state_directory),
+                              Path(self.settings.storage.state_directory))
+        self.top_up_seconds = float(top_up_seconds)
+        if state_factory is None:
+            from ..server import AppState
+
+            state_factory = lambda s: AppState(s, logger=self.log)          # noqa: E731
+        self._state_factory = state_factory
+        self.state: Any = None
+        self.started_at = _dt.datetime.now(tz=_dt.timezone.utc)
+        self.error = ""
+        self._stop = threading.Event()
+        self._ready = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    # -- the life of it ------------------------------------------------------
+
+    def start(self) -> None:
+        """Copy his state, load the data, and keep both current, behind the caller."""
+        self.copy.top_up()
+        self.state = self._state_factory(self.settings)
+        self._thread = threading.Thread(target=self._run, name="compass-questions-world", daemon=True)
+        self._thread.start()
+
+    def _run(self) -> None:
+        try:
+            self.state.load()
+        except Exception as exc:  # noqa: BLE001 - a question says it could not load, never a crash
+            self.error = f"could not load the data: {exc}"
+            self.log.warning("the question server's data failed to load: %s", exc, exc_info=True)
+        self._ready.set()
+        self.warm()
+        while not self._stop.wait(self.top_up_seconds):
+            try:
+                self.copy.top_up()
+                if self.state.refresh_if_changed():
+                    self.error = ""
+                    self.warm()
+            except Exception as exc:  # noqa: BLE001 - the last good data keeps answering
+                self.log.warning("the question server's top-up failed: %s", exc)
+
+    def warm(self) -> None:
+        """Start the slow things behind the scenes, so the first question is not the one that waits.
+
+        The plans take about a minute after every new account read, and the
+        flips list a few seconds after every sweep; both are started here the
+        way the window starts them when a screen asks.
+        """
+        for start in (getattr(self.state, "build_plans_later", None),
+                      getattr(self.state, "market_screen", None)):
+            if start is None:
+                continue
+            try:
+                start()
+            except Exception as exc:  # noqa: BLE001 - warming is a courtesy
+                self.log.debug("warming failed: %s", exc)
+
+    def wait_ready(self, seconds: float) -> bool:
+        return self._ready.wait(max(0.0, seconds))
+
+    @property
+    def loaded(self) -> bool:
+        return bool(self.state is not None and getattr(self.state, "loaded", False))
+
+    def plans_when_ready(self, seconds: float) -> Any:
+        """The built plans, waiting up to ``seconds`` for a build that is running."""
+        deadline = time.monotonic() + max(0.0, seconds)
+        while True:
+            built = self.state.plans_ready()
+            if built is not None:
+                return built
+            self.state.build_plans_later()
+            if time.monotonic() >= deadline:
+                return None
+            time.sleep(0.5)
+
+    def close(self) -> None:
+        """Stop topping up and remove the scratch folder."""
+        self._stop.set()
+        state = self.state
+        if state is not None and hasattr(state, "stop"):
+            try:
+                state.stop()
+            except Exception:                                        # noqa: BLE001
+                pass
+        # A load in progress holds the listings index open, and Windows will not
+        # remove an open file; so the load is let finish before the folder goes.
+        if self._thread is not None:
+            self._ready.wait(60)
+            self._thread.join(timeout=5)
+        reader = getattr(state, "_reader", None)
+        for closing in (getattr(reader, "close", None),):
+            if closing is not None:
+                try:
+                    closing()
+                except Exception:                                    # noqa: BLE001
+                    pass
+        for _ in range(10):
+            shutil.rmtree(self.folder, ignore_errors=True)
+            if not self.folder.exists():
+                break
+            time.sleep(0.5)
+        # Whatever is still held is removed by the next server to start.
+
+
+__all__ = ["World", "StateCopy", "scratch_settings", "remove_abandoned", "PREFIX", "OWNER_FILE",
+           "SKIPPED_FOLDERS", "TOP_UP_SECONDS"]

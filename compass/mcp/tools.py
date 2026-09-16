@@ -1,0 +1,951 @@
+"""The nine questions Compass answers, each in words first and rows second.
+
+Every answer is built from what a screen already builds - the Command Center's
+Do next and checklist, the Projects screen's plan, the Item screen's position
+and prices, the map card, the Market screen, the health window - so a question
+and a screen cannot disagree.  Nothing here works anything out that a screen
+does not; it only says it for listening.
+
+Every answer is a dictionary with:
+
+* ``spoken`` - at most six sentences, fit to be read aloud (``words.speak``);
+* ``rows``   - the lines behind it, with the same fields the screens carry;
+* ``read``   - when each fact behind it was read.
+
+A thing that cannot be known says why in one sentence, and is never given as
+zero, empty or fine.
+"""
+
+from __future__ import annotations
+
+import datetime as _dt
+import hashlib
+import threading
+import time
+from pathlib import Path
+from typing import Any, Mapping
+
+from . import words
+from .protocol import Tool
+
+#: How long a question waits for the data to finish loading, and for the plans
+#: to finish being worked out, before it answers with what it has.
+WAIT_FOR_DATA = 25.0
+WAIT_FOR_PLANS = 25.0
+#: How long plan_goal works before it hands back a ticket.
+PLAN_GOAL_SECONDS = 30.0
+#: How long a worked-out goal plan is answered before a newer one is started.
+GOAL_PLAN_KEPT_MINUTES = 15.0
+
+NO_ARGUMENTS = {"type": "object", "properties": {}, "additionalProperties": False}
+
+
+def _now() -> _dt.datetime:
+    return _dt.datetime.now(tz=_dt.timezone.utc)
+
+
+def _minutes_since(stamp: Any, now: _dt.datetime) -> float | None:
+    try:
+        taken = _dt.datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+    if taken.tzinfo is None:
+        taken = taken.replace(tzinfo=_dt.timezone.utc)
+    return max(0.0, (now - taken).total_seconds() / 60.0)
+
+
+def _clock(stamp: Any) -> str:
+    from ..screens.ages import clock
+
+    return clock(stamp)
+
+
+def _ago(stamp: Any, now: _dt.datetime) -> str:
+    from ..screens.ages import age_words
+
+    return age_words(_minutes_since(stamp, now))
+
+
+def _count(arguments: Mapping[str, Any], name: str, default: int, most: int) -> int:
+    raw = arguments.get(name, default)
+    if raw is None:
+        return default
+    if isinstance(raw, bool):
+        raise ValueError(f"{name} must be a whole number")
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        raise ValueError(f"{name} must be a whole number, not {raw!r}") from None
+    if value < 1:
+        raise ValueError(f"{name} must be at least 1")
+    return min(value, most)
+
+
+def _text(arguments: Mapping[str, Any], name: str) -> str:
+    raw = arguments.get(name)
+    if not isinstance(raw, str) or not raw.strip():
+        raise ValueError(f"say which {name.replace('_', ' ')}")
+    return raw.strip()
+
+
+def answer(spoken: list[str], rows: list[dict[str, Any]], read: Mapping[str, Any] | None = None,
+           **more: Any) -> dict[str, Any]:
+    return {"spoken": words.speak(spoken), "rows": rows, "read": dict(read or {}), **more}
+
+
+class Questions:
+    """The nine tools, answering from one warm world."""
+
+    def __init__(self, world: Any, *, health_settings: Any = None) -> None:
+        self.world = world
+        #: The health window reads the programs' own health files, so it is
+        #: asked with his settings, not the copy's; it only ever reads them.
+        self.health_settings = health_settings if health_settings is not None else getattr(world, "his", None)
+        self._goals: dict[str, dict[str, Any]] = {}
+        self._goals_lock = threading.Lock()
+
+    # -- the list ------------------------------------------------------------
+
+    def tools(self) -> list[Tool]:
+        return [
+            Tool("whats_next_today", "What do I do today",
+                 "The Command Center's Do next lines for today, in order, each with why it is now, "
+                 "and today's checklist: the game's lists and his own list.",
+                 NO_ARGUMENTS, lambda a: self.whats_next_today()),
+            Tool("project_status", "How are my projects",
+                 "Every project with its priority, how far along it is (steps done of steps), "
+                 "what is left to spend and the time left, in the order the Projects screen serves them.",
+                 NO_ARGUMENTS, lambda a: self.project_status()),
+            Tool("next_steps", "Next steps on a project",
+                 "The plan lines of one of his projects in the Projects screen's order: state, kind, "
+                 "step, need, have, what it costs to get the rest, time, how/where/who, marked by. "
+                 "The spoken part names what the plan waits on and the first three things to do.",
+                 {"type": "object", "properties": {
+                     "project": {"type": "string", "description": "the project's name, e.g. Conflux"},
+                     "count": {"type": "integer", "minimum": 1, "maximum": 400, "default": 10,
+                               "description": "how many plan lines to return"}},
+                  "required": ["project"], "additionalProperties": False},
+                 lambda a: self.next_steps(_text(a, "project"), _count(a, "count", 10, 400))),
+            Tool("plan_goal", "Plan a goal that is not a project",
+                 "Plans a legendary, collection, skin or item that is not one of his projects, exactly "
+                 "as '+ New project' would, and never saves it. A plan that takes more than 30 seconds "
+                 "answers at once with a ticket; ask again with the same goal for the plan.",
+                 {"type": "object", "properties": {
+                     "goal": {"type": "string", "description": "what to plan, e.g. Orrax Manifested"},
+                     "count": {"type": "integer", "minimum": 1, "maximum": 400, "default": 10,
+                               "description": "how many plan lines to return"}},
+                  "required": ["goal"], "additionalProperties": False},
+                 lambda a: self.plan_goal(_text(a, "goal"), _count(a, "count", 10, 400))),
+            Tool("do_i_hold", "Do I hold this",
+                 "How many of an item he holds, by place (bank, material storage, each character, shared "
+                 "slots, the Legendary Armory), what is reserved to which project, how many are safe to "
+                 "sell, and the newest price with its age.",
+                 {"type": "object", "properties": {
+                     "item": {"type": "string", "description": "the item's name, e.g. Glob of Ectoplasm"}},
+                  "required": ["item"], "additionalProperties": False},
+                 lambda a: self.do_i_hold(_text(a, "item"))),
+            Tool("where_am_i", "Where am I",
+                 "His newest position from the game (character, map, region, how long ago), the timed "
+                 "things on that map with their next times, and the pin if there is one.",
+                 NO_ARGUMENTS, lambda a: self.where_am_i()),
+            Tool("market_now", "What is the market doing",
+                 "His watch list rows and the top flips worth doing now, in the Market screen's words.",
+                 {"type": "object", "properties": {
+                     "count": {"type": "integer", "minimum": 1, "maximum": 50, "default": 5,
+                               "description": "how many flips to return"}},
+                  "additionalProperties": False},
+                 lambda a: self.market_now(_count(a, "count", 5, 50))),
+            Tool("health", "Is Compass working",
+                 "The health window's rows in words: every program, the data ages, the game build, the "
+                 "reference data, the drop feed, and the door the phone comes in by.",
+                 NO_ARGUMENTS, lambda a: self.health()),
+            Tool("about_item", "Tell me about an item",
+                 "What the Item screen says: prices and their age, what his stock is worth now, what he "
+                 "paid on average, the first three ways to get more, and where he got it (the drops record).",
+                 {"type": "object", "properties": {
+                     "item": {"type": "string", "description": "the item's name, e.g. Mystic Coin"}},
+                  "required": ["item"], "additionalProperties": False},
+                 lambda a: self.about_item(_text(a, "item"))),
+        ]
+
+    # -- shared ------------------------------------------------------------------
+
+    def _not_loaded(self) -> dict[str, Any] | None:
+        """The answer while the data is still loading, or None once it has."""
+        world = self.world
+        world.wait_ready(WAIT_FOR_DATA)
+        if world.loaded:
+            return None
+        if world.error:
+            return answer([f"Compass could not read its data: {world.error}",
+                           "Ask again in a few minutes; the health question says whether the programs are running"],
+                          [], {})
+        stage = getattr(world.state, "stage", "") or "starting"
+        return answer([f"Compass is still loading its data, {stage}", "Ask again in a minute"], [], {})
+
+    def _plans(self) -> Any:
+        return self.world.plans_when_ready(WAIT_FOR_PLANS)
+
+    def _still_planning(self, what: str) -> dict[str, Any]:
+        state = self.world.state
+        _, on = state.building_plans() if hasattr(state, "building_plans") else (False, "")
+        seconds = state.plan_seconds() if hasattr(state, "plan_seconds") else None
+        how_long = f"; the last time it took about {round(seconds)} seconds" if seconds else ""
+        on_words = f", now on {on}" if on else ""
+        return answer([f"Compass is still working out the plans{on_words}{how_long}",
+                       f"Ask again in a minute for {what}"], [], {})
+
+    def _account_age(self, now: _dt.datetime) -> str:
+        try:
+            return str(self.world.state.account_read(now).get("age") or "not recorded")
+        except Exception:                                          # noqa: BLE001 - an age is never a failure
+            return "not recorded"
+
+    def _find_item(self, text: str) -> tuple[Any, dict[str, Any] | None]:
+        """The one item a name means, or the answer that says it means none or several."""
+        from ..server import search
+
+        graph, _ = self.world.state.snapshot()
+        found = search(graph, text, limit=30)
+        exact = [m for m in found if m["exact"]]
+        if len(exact) > 1:
+            held = [m for m in exact if (m.get("held") or 0) > 0]
+            exact = held if len(held) == 1 else exact
+        pick = exact if exact else found
+        if len(pick) == 1:
+            return graph.reference.items[int(pick[0]["id"])], None
+        if not pick:
+            return None, answer([f"Compass knows no item called {text}"], [], {})
+        rows = [{"section": "choices", "item_id": m["id"], "item": m["name"], "rarity": m["rarity"],
+                 "type": m["type"], "held": m.get("held")} for m in pick[:10]]
+        names = [f"{m['name']} ({m['rarity']} {m['type']})".replace("( ", "(") for m in pick[:3]]
+        return None, answer([f"{len(pick):,} items match {text}", f"The first are {words.listed(names)}",
+                             "Ask again with the full name"], rows, {}, choices=len(pick))
+
+    # -- whats_next_today ---------------------------------------------------------
+
+    def whats_next_today(self) -> dict[str, Any]:
+        waiting = self._not_loaded()
+        if waiting:
+            return waiting
+        self._plans()
+        state = self.world.state
+        now = _now()
+        screen = state.command_center()
+        do_next = screen.get("do_next") or {}
+        actions = list(do_next.get("actions") or [])
+        from ..screens.command import SHOWN
+
+        shown = actions[:SHOWN]
+        rows: list[dict[str, Any]] = []
+        for action in shown:
+            rows.append({"section": "do next", "number": action.get("number"),
+                         "project": action.get("project"), "priority": action.get("priority"),
+                         "what": action.get("what"), "time": action.get("time"),
+                         "where": action.get("where"), "waypoints": action.get("waypoints") or [],
+                         "cost": action.get("cost"), "why": action.get("why"),
+                         "marked": action.get("marked")})
+        checklist = screen.get("checklist") or {}
+        for row in checklist.get("rows") or []:
+            rows.append({"section": "checklist", "list": "the game's lists", "name": row.get("name"),
+                         "state": row.get("state"), "detail": row.get("detail")})
+        for row in checklist.get("yours") or []:
+            rows.append({"section": "checklist", "list": "your list", **{k: v for k, v in row.items()
+                                                                          if isinstance(v, (str, int, float, bool))}})
+        account_age = self._account_age(now)
+        read = {"account": account_age, "plans_prices": state.prices_behind_the_plans(
+            state.snapshot()[0], (state.plans_ready() or {}).get("plans") or {})}
+        if screen.get("reading"):
+            spoken = ["Compass is still working out the plans, so Do next is not ready yet",
+                      _checklist_sentence(checklist), f"Your account was read {account_age}",
+                      "Ask again in a minute for Do next"]
+            return answer(spoken, rows, read, reading=True)
+        if not shown:
+            spoken = ["Do next is empty: none of your projects has a step to do today",
+                      _checklist_sentence(checklist), f"Your account was read {account_age}"]
+            return answer(spoken, rows, read)
+        first = shown[0]
+        spoken = [f"Do next has {len(actions):,} lines, {len(shown)} shown",
+                  f"First, for {first.get('project')}: {first.get('what')}, because {first.get('why')}"]
+        if len(shown) > 1:
+            spoken.append("Then " + words.listed([f"{a.get('what')} for {a.get('project')}"
+                                                  for a in shown[1:3]]))
+        if len(shown) > 3:
+            spoken.append(f"After that, {words.listed([str(a.get('what')) for a in shown[3:6]])}")
+        spoken.append(_checklist_sentence(checklist))
+        spoken.append(f"Your account was read {account_age}")
+        return answer(spoken, rows, read, shown=len(shown), in_all=len(actions))
+
+    # -- project_status ---------------------------------------------------------------
+
+    def _projects_view(self, built: Mapping[str, Any], open_name: str = "") -> Any:
+        from ..screens import projects as projects_screen
+
+        state = self.world.state
+        graph, _ = state.snapshot()
+        return projects_screen.build(built["store"], built["plans"], built["reservations"], built["overlaps"],
+                                     open_name=open_name, data=state.requirements(), account=graph.account,
+                                     currencies=graph.reference.currencies,
+                                     prices_from=state.prices_behind_the_plans(graph, built["plans"]),
+                                     now=_now(), pricing=state.pricing_now())
+
+    def project_status(self) -> dict[str, Any]:
+        waiting = self._not_loaded()
+        if waiting:
+            return waiting
+        built = self._plans()
+        if built is None:
+            return self._still_planning("your projects")
+        state = self.world.state
+        graph, _ = state.snapshot()
+        view = self._projects_view(built)
+        prices = state.prices_behind_the_plans(graph, built["plans"])
+        rows: list[dict[str, Any]] = []
+        active: list[str] = []
+        finished: list[str] = []
+        for tab in list(view.tabs) + list(view.folded):
+            plan = built["plans"].get(tab["name"])
+            summary = plan.summary if plan is not None else None
+            row = {"section": "project", "project": tab["name"], "priority": tab["priority"],
+                   "done": tab["done"], "finished_at": tab["done_at"][:10] if tab["done_at"] else "",
+                   "progress": summary.progress_text() if summary else "not worked out",
+                   "steps_done": summary.steps_done if summary else None,
+                   "steps_total": summary.steps_total if summary else None,
+                   "left_to_spend": summary.spend_text() if summary else "not worked out",
+                   "left_to_spend_copper": summary.left_to_spend if summary else None,
+                   "not_priced_steps": summary.left_to_spend_unknown if summary else None,
+                   "time_left": summary.time_text() if summary else "not worked out"}
+            rows.append(row)
+            if tab["done"]:
+                finished.append(tab["name"])
+            elif summary is not None:
+                spend = (f"about {words.gold(summary.left_to_spend)} left to spend"
+                         if summary.left_to_spend else
+                         "nothing left to spend" if summary.left_to_spend == 0 else "the cost not priced")
+                active.append(f"{tab['name']}, {tab['priority']}: {summary.steps_done:,} of "
+                              f"{summary.steps_total:,} steps, {spend}, time left {summary.time_text()}")
+        from ..screens.ages import when
+
+        spoken = [f"You have {_counted(len(active), 'project')} under way and {len(finished):,} finished"]
+        spoken.extend(active[:3])
+        if len(active) > 3:
+            spoken.append(f"And {len(active) - 3:,} more under way")
+        if finished:
+            spoken.append(f"Finished: {words.listed(finished)}")
+        spoken.append(_prices_sentence(when(prices)))
+        return answer(spoken[:6], rows, {"prices": when(prices), "account": self._account_age(_now())})
+
+    # -- next_steps ----------------------------------------------------------------------
+
+    def _project_named(self, store: Any, text: str) -> tuple[Any, dict[str, Any] | None]:
+        wanted = text.strip().lower()
+        everything = list(store.active) + list(store.finished)
+        exact = [p for p in everything if p.name.lower() == wanted]
+        some = exact or [p for p in everything if wanted in p.name.lower()]
+        if len(some) == 1:
+            return some[0], None
+        names = [p.name for p in everything]
+        if not some:
+            return None, answer([f"There is no project called {text}",
+                                 f"Your projects are {words.listed(names, most=3)}"],
+                                [{"section": "project", "project": n} for n in names], {})
+        return None, answer([f"{len(some)} projects match {text}: {words.listed([p.name for p in some])}",
+                             "Ask again with the full name"],
+                            [{"section": "project", "project": p.name} for p in some], {})
+
+    def next_steps(self, project: str, count: int = 10) -> dict[str, Any]:
+        waiting = self._not_loaded()
+        if waiting:
+            return waiting
+        built = self._plans()
+        if built is None:
+            return self._still_planning(f"the plan for {project}")
+        found, problem = self._project_named(built["store"], project)
+        if problem:
+            return problem
+        plan = built["plans"].get(found.name)
+        if plan is None:
+            return answer([f"{found.name} has no plan worked out yet", "Ask again in a minute"], [], {})
+        return self._plan_answer(found.name, plan, self._projects_view(built, found.name), count,
+                                 prices=self.world.state.prices_behind_the_plans(
+                                     self.world.state.snapshot()[0], built["plans"]))
+
+    def _plan_answer(self, name: str, plan: Any, view: Any, count: int, *, prices: str,
+                     opening: str = "", **more: Any) -> dict[str, Any]:
+        from ..projects.plan import DONE
+        from ..screens.ages import when
+
+        lines = list(view.lines)
+        rows = [_plan_row(line) for line in lines[:count]]
+        summary = plan.summary
+        spend = (f"about {words.gold(summary.left_to_spend)} left to spend" if summary.left_to_spend
+                 else "nothing left to spend" if summary.left_to_spend == 0 else "the cost not priced")
+        unpriced = (f", with {_counted(summary.left_to_spend_unknown, 'step')} not priced"
+                    if summary.left_to_spend_unknown else "")
+        spoken = [opening] if opening else []
+        spoken.append(f"{name}: {summary.steps_done:,} of {summary.steps_total:,} steps done, "
+                      f"{spend}{unpriced}")
+        spoken.append(gate_words(plan))
+        todo = [line for line in lines if line.get("state") != DONE and not line.get("heading")]
+        if todo:
+            spoken.append("The first things to do: " + words.listed([_doing(line) for line in todo[:3]]))
+        else:
+            spoken.append("Every step is done")
+        spoken.append(_prices_sentence(when(prices)))
+        return answer(spoken, rows, {"prices": when(prices), "account": self._account_age(_now())},
+                      project=name, steps_done=summary.steps_done, steps_total=summary.steps_total,
+                      lines_in_plan=len(lines), gate=gate_words(plan), **more)
+
+    # -- plan_goal ---------------------------------------------------------------------------
+
+    def plan_goal(self, goal: str, count: int = 10) -> dict[str, Any]:
+        waiting = self._not_loaded()
+        if waiting:
+            return waiting
+        state = self.world.state
+        match, problem = self._goal_named(goal)
+        if problem:
+            return problem
+        store = state.project_store()
+        for project in list(store.active) + list(store.finished):
+            same = (project.key == _goal_key(match)) or project.name.lower() == match["name"].lower()
+            if same:
+                answered = self.next_steps(project.name, count)
+                answered["spoken"] = words.speak([f"{project.name} is already one of your projects"]
+                                                 + words.sentences(answered["spoken"])[:5])
+                return answered
+        key = _goal_key(match)
+        ticket = "plan-" + hashlib.sha1(key.encode("utf-8")).hexdigest()[:10]
+        with self._goals_lock:
+            job = self._goals.get(key)
+            fresh = job is not None and job.get("done") and not job.get("error") and \
+                (time.monotonic() - job["finished"]) < GOAL_PLAN_KEPT_MINUTES * 60
+            start = job is None or (job.get("done") and not fresh)
+            if start:
+                job = {"ticket": ticket, "goal": match["name"], "match": match, "done": False,
+                       "started": time.monotonic(), "started_at": _now().isoformat()}
+                self._goals[key] = job
+                threading.Thread(target=self._work_out_goal, args=(job,), name="compass-plan-goal",
+                                 daemon=True).start()
+        deadline = job["started"] + PLAN_GOAL_SECONDS
+        while not job.get("done") and time.monotonic() < deadline:
+            time.sleep(0.25)
+        if not job.get("done"):
+            return answer([f"Compass is planning {match['name']}", "Ask again in a minute for the plan"],
+                          [{"section": "ticket", "ticket": ticket, "goal": match["name"],
+                            "started_at": job["started_at"]}],
+                          {}, ticket=ticket, planning=True)
+        if job.get("error"):
+            with self._goals_lock:
+                self._goals.pop(key, None)
+            return answer([f"Compass could not plan {match['name']}: {job['error']}"], [], {}, ticket=ticket)
+        return self._plan_answer(match["name"], job["plan"], job["view"], count, prices=job["prices"],
+                                 opening=f"This is a plan for {match['name']}, which is not one of your "
+                                         f"projects and was not saved",
+                                 ticket=ticket, planned_at=job["finished_at"])
+
+    def _goal_named(self, text: str) -> tuple[dict[str, Any], dict[str, Any] | None]:
+        from ..projects import matches
+
+        state = self.world.state
+        graph, _ = state.snapshot()
+        found = matches(text, items=graph.reference.items, achievements=state.achievements(), limit=50)
+        wanted = text.strip().lower()
+        try:
+            skins = state.skin_names()
+        except Exception:                                          # noqa: BLE001 - skins are one kind of goal
+            skins = {}
+        for name, skin_id in skins.items():
+            if wanted in str(name).lower():
+                found.append({"kind": "skin", "name": str(name), "skin_id": int(skin_id), "rarity": "",
+                              "type": "skin", "exact": str(name).lower() == wanted})
+        exact = [m for m in found if m["exact"]]
+        if len(exact) > 1:
+            # One name, several things: the item wins over its skin, as the
+            # screen's type-ahead lists the item first.
+            items = [m for m in exact if m["kind"] == "item"]
+            exact = items[:1] if len(items) == 1 else exact
+        pick = exact if exact else found
+        if len(pick) == 1:
+            return pick[0], None
+        if not pick:
+            return {}, answer([f"Compass knows no item, collection, achievement or skin called {text}"], [], {})
+        rows = [{"section": "choices", **{k: v for k, v in m.items() if k != "exact"}} for m in pick[:10]]
+        return {}, answer([f"{len(pick):,} things match {text}",
+                           f"The first are {words.listed([_choice(m) for m in pick[:3]])}",
+                           "Ask again with the full name"], rows, {}, choices=len(pick))
+
+    def _work_out_goal(self, job: dict[str, Any]) -> None:
+        """Plan the goal beside his projects, the way "+ New project" would, and keep none of it.
+
+        The projects are read from the copy of his state, the goal is added to
+        that store in memory, and every plan is worked out together - so the
+        goal's plan is served after his projects exactly as it would be if he
+        had added it.  The store is never saved.
+        """
+        from ..projects import EarnedTable, Project
+        from ..projects import overlaps as project_overlaps, plan_all, what_he_holds
+        from ..screens import projects as projects_screen
+
+        state = self.world.state
+        try:
+            graph, _ = state.snapshot()
+            store = state.project_store()
+            match = job["match"]
+            goal = Project(name=match["name"], kind=match["kind"],
+                           item_id=match.get("item_id"), achievement_id=match.get("achievement_id"),
+                           skin_id=match.get("skin_id"))
+            store.add(goal)
+            earned = EarnedTable.load(state.settings.storage.state_directory)
+            with state._engine_lock:                                       # one cost walk at a time
+                plans, reservations = plan_all(store, graph=graph, earned=earned, data=state.requirements(),
+                                               achievements=state.achievements(),
+                                               index=state.project_index(earned),
+                                               acquisition_text=state.acquisition_text(),
+                                               masteries=state.masteries(), events=state.events(),
+                                               event_facts=state.event_facts(), seen=state.seen_today())
+            shared = project_overlaps(plans, reservations, owned=what_he_holds(graph))
+            prices = state.prices_behind_the_plans(graph, plans)
+            view = projects_screen.build(store, plans, reservations, shared, open_name=goal.name,
+                                         data=state.requirements(), account=graph.account,
+                                         currencies=graph.reference.currencies, prices_from=prices,
+                                         now=_now(), pricing=state.pricing_now())
+            job.update(plan=plans[goal.name], view=view, prices=prices)
+        except Exception as exc:  # noqa: BLE001 - the next question says so
+            job["error"] = str(exc)
+        finally:
+            job["finished"] = time.monotonic()
+            job["finished_at"] = _now().isoformat()
+            job["done"] = True
+
+    # -- do_i_hold ------------------------------------------------------------------------
+
+    def do_i_hold(self, text: str) -> dict[str, Any]:
+        waiting = self._not_loaded()
+        if waiting:
+            return waiting
+        item, problem = self._find_item(text)
+        if problem:
+            return problem
+        self._plans()
+        from ..position import CostBasis, fifo
+        from ..server import freshness, position_payload
+
+        state = self.world.state
+        graph, ledger = state.snapshot()
+        now = _now()
+        account = graph.account
+        if account is None or not account.loaded:
+            return answer([f"Compass has no record of your account yet, so it cannot say how many "
+                           f"{item.name} you hold"], [], {"account": "not recorded"})
+        held = account.owned(item.id)
+        transactions = ledger.transactions(item.id)
+        held_total = held + ledger.listed(item.id) + ledger.in_delivery(item.id)
+        basis = fifo(transactions, held_now=held_total) if (transactions or held_total) else CostBasis()
+        reservations = state.reservations()
+        tab = position_payload(graph, ledger, item, basis, holdback=state.holdbacks().get(str(item.id)),
+                               reservations=reservations, material_ids=state.material_ids, now=now)
+        armory = account.in_armory(item.id)
+        rows = [{"section": "place", **place} for place in tab["places"]]
+        rows.append({"section": "place", "place": "the Legendary Armory", "count": armory,
+                     "note": "" if armory else "none there"})
+        committed = tab["committed"]
+        for name in committed.get("reserved_names") or []:
+            rows.append({"section": "reserved", **name})
+        price = graph.market.prices.get(item.id)
+        ok, reason = graph.tradable(item)
+        ages = freshness(graph, now)
+        from ..server import _age_text
+
+        prices_age = _age_text(ages.get("prices_minutes"))
+        rows.append({"section": "price", "item_id": item.id, "item": item.name,
+                     "buy": price.buy_price if price else None, "sell": price.sell_price if price else None,
+                     "read": prices_age if price else "", "tradable": ok,
+                     "note": "" if price else (reason if not ok else "no price on record")})
+        holdings_age = tab.get("holdings_age") or self._account_age(now)
+        counted = [p for p in tab["places"] if (p.get("count") or 0) > 0 and p.get("kind") != "folded"]
+        where = [f"{p['count']:,} in {p['place']}" if p["place"] in ("material storage", "bank",
+                                                                       "shared inventory slots")
+                 else f"{p['count']:,} on {p['place']}" for p in counted
+                 if not str(p["place"]).startswith(("on the trading post", "in the delivery box"))]
+        if armory:
+            where.append(f"{armory:,} in the Legendary Armory")
+        total = held + armory if armory and not account.owned(item.id) else held
+        spoken = [f"You hold {total:,} {item.name}, read {holdings_age}" if total
+                  else f"You hold no {item.name}, read {holdings_age}"]
+        if where:
+            spoken.append(words.listed(where))
+        unread = [p["place"] for p in tab["places"] if p.get("count") is None]
+        if unread:
+            spoken.append(f"Not read lately: {words.listed(unread)}")
+        if tab.get("committed"):
+            reserved = committed.get("reserved") or 0
+            if reservations is None:
+                spoken.append("The plans are still being worked out, so what is reserved is not known yet")
+            elif reserved:
+                spoken.append(f"{reserved:,} are reserved: {committed.get('reserved_note')}")
+            else:
+                spoken.append("None are reserved to a project")
+            if reservations is not None and total:
+                spoken.append(f"{committed.get('safe_to_sell') or 0:,} are safe to sell")
+        if price is not None:
+            spoken.append(f"The trading post pays {words.gold(price.buy_price)} each into buy orders and "
+                          f"lists at {words.gold(price.sell_price)}, prices from {prices_age}")
+        elif not ok:
+            spoken.append(f"It cannot be sold on the trading post: {reason}")
+        else:
+            spoken.append("There is no trading post price on record for it")
+        return answer(spoken[:6], rows, {"holdings": holdings_age, "prices": prices_age},
+                      item=item.name, item_id=item.id, held=total,
+                      reserved=committed.get("reserved"), safe_to_sell=committed.get("safe_to_sell"))
+
+    # -- where_am_i -------------------------------------------------------------------------
+
+    def where_am_i(self) -> dict[str, Any]:
+        """Read without the resident item data: a position needs only the map data."""
+        from ..maps import maps_on_disk, which_map
+        from ..maps.position import GONE_SECONDS
+        from ..screens import map as screen
+        from ..server import _name_of
+
+        world = self.world
+        world.copy.top_up("positions", "maps", "window")
+        state = world.state
+        now = _now()
+        maps = maps_on_disk(str(state.settings.reference.directory))
+        position = state.position()
+        pin = state.map_pin()
+        found, why, note = which_map(maps, position=position, pin=pin, chosen=None,
+                                     drop=state._last_drop(), now=now)
+        this = screen.this_map(found, why, note)
+        card = screen.position_card(position, found, now, on_map=_name_of(maps, position))
+        timed = screen.timed_card(state.timed_on(found, now))
+        pinned = screen.pin_card(pin, found)
+        rows: list[dict[str, Any]] = []
+        if position is None:
+            spoken = ["No position has arrived from the playing PC yet, so Compass cannot say where you are"]
+            if found is not None:
+                spoken.append(f"The map shown is {this['name']}, {why}")
+        else:
+            ago = position.seconds_since(now)
+            on_map = _name_of(maps, position) or "a map this PC does not know"
+            region = found.region if (found is not None and found.id == position.map_id) else ""
+            who = position.character or position.machine or "Someone"
+            age = _seconds_words(ago)
+            if ago is not None and ago >= GONE_SECONDS:
+                spoken = [f"The last position Compass received: {who} on {on_map}"
+                          f"{', ' + region if region else ''}, {age}"]
+            else:
+                spoken = [f"{who} is on {on_map}{', ' + region if region else ''}, heard from {age}"]
+            rows.append({"section": "position", "character": position.character, "machine": position.machine,
+                         "map_id": position.map_id, "map": on_map, "region": region,
+                         "seconds_ago": round(ago, 1) if ago is not None else None,
+                         "line": card.get("line"), "arrived_at": position.arrived_at})
+        for row in timed["rows"]:
+            rows.append({"section": "timed", **row})
+        if found is not None:
+            if timed["rows"]:
+                spoken.append(f"Timed on {found.name}: " + words.listed([
+                    f"{r.get('name') or r.get('what') or r.get('event')} {_next_words(r)}".strip()
+                    for r in timed["rows"][:3]]))
+            else:
+                spoken.append(f"Nothing timed starts on {found.name}")
+        rows.append({"section": "map", "line": this["line"], "name": this["name"], "region": this["region"],
+                     "why": this["why"]})
+        if pin:
+            rows.append({"section": "pin", "name": pinned.get("name"), "map": pinned.get("map_name"),
+                         "chat_link": pinned.get("chat_link")})
+            spoken.append(f"The pin is on {pinned.get('name')}"
+                          f"{', on ' + str(pinned.get('map_name')) if pinned.get('map_name') else ''}")
+        else:
+            spoken.append("There is no pin")
+        return answer(spoken, rows, {"position": card.get("line")})
+
+    # -- market_now -------------------------------------------------------------------------
+
+    def market_now(self, count: int = 5) -> dict[str, Any]:
+        waiting = self._not_loaded()
+        if waiting:
+            return waiting
+        state = self.world.state
+        deadline = time.monotonic() + WAIT_FOR_DATA
+        screen = state.market_screen()
+        while any(b.get("working") for b in screen["boxes"]) and time.monotonic() < deadline:
+            time.sleep(0.5)
+            screen = state.market_screen()
+        boxes = {b["key"]: b for b in screen["boxes"]}
+        watch, flips = boxes.get("watch") or {}, boxes.get("flips") or {}
+        rows: list[dict[str, Any]] = []
+        for row in watch.get("rows") or []:
+            rows.append({"section": "watch", **{k: row.get(k) for k in (
+                "item", "item_id", "condition", "now", "decides", "read", "met", "example")}})
+        flip_rows = list(flips.get("rows") or [])
+        for row in flip_rows[:count]:
+            rows.append({"section": "flip", **{k: row.get(k) for k in (
+                "item", "item_id", "buy", "sell", "each", "each_note", "aday", "could", "tied", "read")}})
+        spoken = []
+        real = [r for r in watch.get("rows") or [] if not r.get("example")]
+        if not real:
+            spoken.append("Your watch list is empty")
+        else:
+            met = [r for r in real if r.get("met")]
+            spoken.append(f"Your watch list has {_counted(len(real), 'item')}, {len(met):,} met")
+            if met:
+                spoken.append("Met: " + words.listed([str(r.get("item")) for r in met]))
+        if flips.get("working"):
+            spoken.append("The flips list is still being worked out; ask again in a minute")
+        elif not flip_rows:
+            spoken.append(words.plain(flips.get("empty") or "Nothing is worth flipping right now").split(".")[0])
+        else:
+            spoken.append(f"Worth flipping now: " + words.listed([
+                f"{r.get('item')} at about {words.gold(r.get('each'))} each" for r in flip_rows[:3]]))
+        spoken.append(f"Prices from {_clock(screen.get('prices_at'))}, {screen.get('prices_read')}; the full "
+                      f"book from {_clock(screen.get('book_at'))}")
+        return answer(spoken, rows, {"prices": screen.get("prices_read"), "book": screen.get("book_read")},
+                      flips_in_all=len(flip_rows))
+
+    # -- health ------------------------------------------------------------------------------
+
+    def health(self) -> dict[str, Any]:
+        from ..health import picture
+
+        found = picture(self.health_settings, fresh=True)
+        rows: list[dict[str, Any]] = []
+        for row in found.get("programs") or []:
+            rows.append({"section": "program", **{k: row.get(k) for k in ("name", "chip", "saying", "notes", "problem")}})
+        for cell in found.get("data") or []:
+            rows.append({"section": "data", **{k: cell.get(k) for k in ("label", "value", "detail", "problem")}})
+        for row in found.get("drops") or []:
+            rows.append({"section": "drops", **{k: row.get(k) for k in ("name", "chip", "saying", "notes", "problem")}})
+        for row in found.get("door") or []:
+            rows.append({"section": "door", **row})
+        header = str(found.get("header") or "")
+        problems = [r for r in rows if r.get("problem")]
+        spoken = [f"On {found.get('machine')} at {found.get('clock')}: {header}"]
+        if problems:
+            spoken.append(words.listed([f"{r.get('name') or r.get('label')} {r.get('chip') or ''}: "
+                                        f"{r.get('saying') or r.get('value')}".replace("  ", " ")
+                                        for r in problems]))
+        cells = {c["key"]: c for c in found.get("data") or []}
+        ages = [f"{c['label'].lower()} {c['value']}" for key, c in cells.items() if key in ("account", "prices")]
+        if ages:
+            spoken.append(f"Ages: {words.listed(ages)}")
+        if "reference" in cells:
+            spoken.append(f"Reference data: {cells['reference']['value']}")
+        if "build" in cells:
+            spoken.append(f"Game build: {cells['build']['value']}, {cells['build']['detail']}")
+        recording = next((r for r in found.get("drops") or [] if r.get("key") == "recording"), None)
+        door = next((r for r in found.get("door") or []), None)
+        tail = []
+        if recording is not None:
+            tail.append(f"Drops: {str(recording.get('saying')).split(' · ')[0]}")
+        if door is not None:
+            tail.append(f"The door: {door.get('saying')}")
+        spoken.append(". ".join(tail) if tail else "")
+        return answer([s for s in spoken if s][:6], rows, {"at": found.get("at")}, header=header)
+
+    # -- about_item ---------------------------------------------------------------------------
+
+    def about_item(self, text: str) -> dict[str, Any]:
+        waiting = self._not_loaded()
+        if waiting:
+            return waiting
+        item, problem = self._find_item(text)
+        if problem:
+            return problem
+        from ..server import item_payload, item_payload_quantity
+
+        state = self.world.state
+        graph, ledger = state.snapshot()
+        now = _now()
+        found = item_payload(graph, ledger, state.series, item, quantity=None, now=now,
+                             checked=state.checked(item.id), plans_reading=state.reservations() is None,
+                             holdback=state.holdbacks().get(str(item.id)), material_ids=state.material_ids,
+                             reservations=state.reservations(), archive=state.reader().archive)
+        tiles, fresh = found["tiles"], found["freshness"]
+        rows: list[dict[str, Any]] = []
+        price = tiles.get("price")
+        rows.append({"section": "price", "buy": price.get("buy") if price else None,
+                     "sell": price.get("sell") if price else None,
+                     "wanted": price.get("wanted") if price else None,
+                     "listed": price.get("listed") if price else None, "read": fresh.get("prices_text"),
+                     "tradable": found["item"]["tradable"], "note": "" if price else found["item"]["tradable_reason"]})
+        rows.append({"section": "position", "hold": tiles.get("hold"), "worth": tiles.get("worth"),
+                     "worth_note": tiles.get("worth_note"), "average_cost": tiles.get("average_cost"),
+                     "average_note": tiles.get("average_note"), "up_or_down": tiles.get("up_or_down"),
+                     "up_or_down_note": tiles.get("up_or_down_note"), "read": fresh.get("holdings_text")})
+        quantity = item_payload_quantity(graph, state, item)
+        deadline = time.monotonic() + WAIT_FOR_DATA
+        more = state.getmore(item.id, quantity)
+        while more.get("working") and time.monotonic() < deadline:
+            time.sleep(0.5)
+            more = state.getmore(item.id, quantity)
+        ways = _ways(more)
+        for way in ways[:3]:
+            rows.append({"section": "get more", **way})
+        got = found.get("where_you_got_it") or {}
+        drops = list(got.get("rows") or [])
+        for row in drops[:10]:
+            rows.append({"section": "where you got it", **{k: row.get(k) for k in (
+                "when", "character", "map", "from", "quantity", "worth")}})
+        spoken = []
+        if price:
+            spoken.append(f"{item.name}: buy orders pay {words.gold(price.get('buy'))}, listings start at "
+                          f"{words.gold(price.get('sell'))}, prices from {fresh.get('prices_text')}")
+        else:
+            spoken.append(f"{item.name} has no trading post price on record: "
+                          f"{found['item']['tradable_reason']}")
+        if tiles.get("hold"):
+            worth = (f", worth about {words.gold(tiles['worth'])} sold into buy orders"
+                     if tiles.get("worth") is not None else "")
+            spoken.append(f"You hold {tiles['hold']:,}{worth}")
+            if tiles.get("average_cost"):
+                spoken.append(f"You paid about {words.gold(tiles['average_cost'])} each on average")
+        else:
+            spoken.append(f"You hold none, read {fresh.get('holdings_text')}")
+        if more.get("working"):
+            spoken.append("The ways to get more are still being worked out; ask again in a minute")
+        elif ways:
+            spoken.append("To get more: " + words.listed([w["words"] for w in ways[:3]]))
+        else:
+            spoken.append("Compass has no way on record to get more")
+        if drops:
+            newest = drops[0]
+            spoken.append(f"Your drops record has {_counted(len(drops), 'drop')} of it, the newest "
+                          f"{newest.get('when')} on {newest.get('map')}")
+        else:
+            spoken.append(words.plain(got.get("none") or "The drops record has none of it").split(".")[0])
+        return answer(spoken[:6], rows, {"prices": fresh.get("prices_text"), "holdings": fresh.get("holdings_text")},
+                      item=item.name, item_id=item.id)
+
+
+# -- small words ------------------------------------------------------------------------------
+
+def _counted(n: int, noun: str) -> str:
+    return f"{n:,} {noun}{'' if n == 1 else 's'}"
+
+
+def _prices_sentence(said: str) -> str:
+    """"prices from 09:16, 5 min ago" said as its own sentence."""
+    return said[0].upper() + said[1:] if said else ""
+
+
+def _checklist_sentence(checklist: Mapping[str, Any]) -> str:
+    rows = list(checklist.get("rows") or [])
+    if not rows:
+        return "Today's checklist has nothing on it yet"
+    parts = [f"{str(r.get('name'))} {r.get('state')}" for r in rows[:3]]
+    yours = list(checklist.get("yours") or [])
+    tail = f"; your list has {_counted(len(yours), 'row')}" if yours else ""
+    return f"On today's checklist: {words.listed(parts)}{tail}"
+
+
+def _seconds_words(seconds: float | None) -> str:
+    if seconds is None:
+        return "at a time not recorded"
+    if seconds < 90:
+        return f"{round(seconds)} seconds ago"
+    minutes = seconds / 60
+    if minutes < 90:
+        return f"{round(minutes)} minutes ago"
+    hours = minutes / 60
+    if hours < 48:
+        return f"{round(hours)} hours ago"
+    return f"{round(hours / 24)} days ago"
+
+
+def _next_words(row: Mapping[str, Any]) -> str:
+    for key in ("next", "next_at", "when", "line"):
+        if row.get(key):
+            return f"at {row[key]}" if key in ("next", "next_at") else str(row[key])
+    return ""
+
+
+def _goal_key(match: Mapping[str, Any]) -> str:
+    for kind, field in (("item", "item_id"), ("achievement", "achievement_id"), ("skin", "skin_id")):
+        if match.get(field) is not None:
+            return f"{kind}:{match[field]}"
+    return f"name:{str(match.get('name')).lower()}"
+
+
+def _choice(match: Mapping[str, Any]) -> str:
+    kind = match.get("type") or match.get("kind")
+    rarity = match.get("rarity")
+    return f"{match['name']} ({' '.join(str(p) for p in (rarity, kind) if p)})"
+
+
+def _plan_row(line: Mapping[str, Any]) -> dict[str, Any]:
+    return {"section": "plan", "state": line.get("state"), "kind": line.get("kind"), "step": line.get("step"),
+            "need": line.get("need"), "have": line.get("have"), "to_get_the_rest": line.get("get"),
+            "time": line.get("time"), "how_where_who": line.get("how"), "marked_done_by": line.get("marked"),
+            "waypoints": line.get("waypoints") or [], "unblock": line.get("unblock") or "",
+            "item_id": line.get("item_id")}
+
+
+def _doing(line: Mapping[str, Any]) -> str:
+    short = int(line.get("need") or 0) - int(line.get("have") or 0)
+    kind = str(line.get("kind") or "")
+    verb = {"buy": "buy", "craft": "craft", "forge": "forge", "earn": "earn", "collect": "finish",
+            "salvage": "salvage", "open": "open"}.get(kind, kind or "get")
+    amount = f"{short:,} " if short > 1 and kind != "collect" else ""
+    return f"{verb} {amount}{line.get('step')}".strip()
+
+
+def gate_words(plan: Any) -> str:
+    """What the plan waits on, in one sentence.
+
+    A blocked step first, with what unblocks it; then the first step that waits
+    on another, with how far along the thing it waits on is; then the longest
+    wait in days; and when there is none, that nothing holds it up.
+    """
+    from ..projects.plan import BLOCKED, DONE, WAITING
+
+    lines = list(plan.lines)
+    blocked = next((l for l in lines if l.state == BLOCKED and not l.heading), None)
+    if blocked is not None:
+        unblock = f": {blocked.unblock}" if blocked.unblock else ""
+        return f"The gate is {blocked.step}, which is blocked{unblock}"
+    waiting = next((l for l in lines if l.state == WAITING and not l.heading), None)
+    if waiting is not None:
+        by_step = {l.step: l for l in lines}
+        behind = next((by_step[n] for n in waiting.needs if n in by_step and by_step[n].state != DONE), None)
+        if behind is None:
+            behind = next((l for l in lines if l.state == WAITING and l is not waiting
+                           and l.step in (waiting.group, *waiting.needs)), None)
+        if behind is not None:
+            what = f"the collection {behind.step}" if behind.kind == "collect" else behind.step
+            return (f"The gate is {waiting.step}, behind {what}, {behind.have:,} of {behind.need:,} done")
+        return f"The gate is {waiting.step}, which waits on other steps first"
+    summary = plan.summary
+    if summary.days_left:
+        return f"The longest wait is {summary.days_left:,} days, set by {summary.days_set_by}"
+    return "Nothing holds this plan up: no step waits on another"
+
+
+def _ways(more: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The Get more tab's ways, cheapest first, in the tab's own words."""
+    if not more or more.get("working") or more.get("error"):
+        return []
+    found: list[dict[str, Any]] = []
+    cheapest = more.get("cheapest") or {}
+    if cheapest and cheapest.get("kind") not in (None, "unknown"):
+        found.append({"way": cheapest.get("label"), "words": f"{cheapest.get('label')} for about "
+                                                             f"{words.gold(cheapest.get('gold'))}",
+                      "gold": cheapest.get("gold"), "where": cheapest.get("where"),
+                      "describe": cheapest.get("describe"), "cheapest": True})
+    fastest = more.get("fastest") or {}
+    if fastest and not fastest.get("same"):
+        found.append({"way": fastest.get("label"), "words": f"{fastest.get('label')}, fastest, {fastest.get('time')}",
+                      "time": fastest.get("time"), "extra": fastest.get("extra"),
+                      "where": fastest.get("where"), "describe": fastest.get("describe")})
+    for other in more.get("others") or []:
+        if other.get("blocked"):
+            continue
+        label = other.get("label") or other.get("kind") or "another way"
+        gold = other.get("gold") if other.get("gold") is not None else other.get("true_cost")
+        found.append({"way": label, "words": f"{label} for about {words.gold(gold)}" if gold is not None else str(label),
+                      "gold": gold, "where": other.get("where"), "describe": other.get("describe")})
+    return found
+
+
+__all__ = ["Questions", "answer", "gate_words", "WAIT_FOR_DATA", "WAIT_FOR_PLANS", "PLAN_GOAL_SECONDS"]

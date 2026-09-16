@@ -1,0 +1,294 @@
+"""(11.1) The question server: the protocol, the pipe, and a world that never writes his store.
+
+``python -m compass mcp`` answers the Model Context Protocol over standard input
+and output with the nine tools of prompt 11 and nothing else.  It speaks the
+current, stateless revision and the older handshake one, because the Claude app
+and the claude.ai connector may open either way.
+
+The world it answers from is the window's resident data pointed at a copy of
+his state, topped up from his as it changes, so a question can never move one
+of his files.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import shutil
+import threading
+import time
+import unittest
+from pathlib import Path
+
+from compass.mcp.protocol import (INVALID_PARAMS, LEGACY, METHOD_NOT_FOUND, MODERN, UNSUPPORTED_VERSION,
+                                  Protocol, Session, Tool)
+from compass.mcp.stdio import Pipe
+from compass.mcp.tools import Questions
+from compass.mcp.world import OWNER_FILE, PREFIX, StateCopy, World, remove_abandoned, scratch_settings
+
+from tests.compass_support import make_settings, temp_root
+
+NINE = ["whats_next_today", "project_status", "next_steps", "plan_goal", "do_i_hold", "where_am_i",
+        "market_now", "health", "about_item"]
+
+
+def meta(**over) -> dict:
+    found = {"io.modelcontextprotocol/protocolVersion": MODERN,
+             "io.modelcontextprotocol/clientCapabilities": {},
+             "io.modelcontextprotocol/clientInfo": {"name": "test", "version": "1"}}
+    found.update(over)
+    return found
+
+
+def a_tool(name: str = "echo") -> Tool:
+    return Tool(name, name, "says what it was asked", {"type": "object"},
+                lambda a: {"spoken": f"You asked {a.get('what', 'nothing')}.", "rows": [dict(a)]})
+
+
+class TheToolsAreTheNine(unittest.TestCase):
+    def test_the_list_is_exactly_the_nine_tools_of_section_two(self):
+        questions = Questions(world=None)
+        self.assertEqual([tool.name for tool in questions.tools()], NINE)
+
+    def test_every_tool_says_it_only_reads(self):
+        for tool in Questions(world=None).tools():
+            with self.subTest(tool=tool.name):
+                hints = tool.definition()["annotations"]
+                self.assertTrue(hints["readOnlyHint"])
+                self.assertFalse(hints["destructiveHint"])
+                self.assertEqual(tool.definition()["inputSchema"]["type"], "object")
+
+    def test_the_protocol_lists_the_nine_and_offers_nothing_else(self):
+        protocol = Protocol(Questions(world=None).tools())
+        listed = protocol.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {"_meta": meta()}})
+        self.assertEqual([t["name"] for t in listed["result"]["tools"]], NINE)
+        discovered = protocol.handle({"jsonrpc": "2.0", "id": 2, "method": "server/discover",
+                                      "params": {"_meta": meta()}})
+        self.assertEqual(discovered["result"]["capabilities"], {"tools": {"listChanged": False}})
+        for method in ("resources/list", "prompts/list", "resources/read", "sampling/createMessage"):
+            with self.subTest(method=method):
+                refused = protocol.handle({"jsonrpc": "2.0", "id": 3, "method": method, "params": {"_meta": meta()}})
+                self.assertEqual(refused["error"]["code"], METHOD_NOT_FOUND)
+
+
+class TheCurrentRevision(unittest.TestCase):
+    def setUp(self):
+        self.protocol = Protocol([a_tool()])
+
+    def test_discover_names_the_revision_and_the_server(self):
+        found = self.protocol.handle({"jsonrpc": "2.0", "id": "d", "method": "server/discover",
+                                      "params": {"_meta": meta()}})["result"]
+        self.assertEqual(found["resultType"], "complete")
+        self.assertEqual(found["supportedVersions"], [MODERN])
+        self.assertEqual(found["_meta"]["io.modelcontextprotocol/serverInfo"]["name"], "compass")
+
+    def test_a_call_carries_the_spoken_words_first_and_the_structure_beside_them(self):
+        found = self.protocol.handle({"jsonrpc": "2.0", "id": 7, "method": "tools/call",
+                                      "params": {"name": "echo", "arguments": {"what": "gold"}, "_meta": meta()}})
+        result = found["result"]
+        self.assertEqual(found["id"], 7)
+        self.assertEqual(result["resultType"], "complete")
+        self.assertFalse(result["isError"])
+        self.assertEqual(result["content"][0], {"type": "text", "text": "You asked gold."})
+        self.assertEqual(json.loads(result["content"][1]["text"]), result["structuredContent"])
+        self.assertEqual(result["structuredContent"]["rows"], [{"what": "gold"}])
+
+    def test_an_unknown_version_is_refused_with_the_versions_it_speaks(self):
+        found = self.protocol.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list",
+                                      "params": {"_meta": meta(**{"io.modelcontextprotocol/protocolVersion": "1900-01-01"})}})
+        self.assertEqual(found["error"]["code"], UNSUPPORTED_VERSION)
+        self.assertEqual(found["error"]["data"], {"supported": [MODERN], "requested": "1900-01-01"})
+
+    def test_a_request_without_its_capabilities_is_malformed(self):
+        partial = meta()
+        del partial["io.modelcontextprotocol/clientCapabilities"]
+        found = self.protocol.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {"_meta": partial}})
+        self.assertEqual(found["error"]["code"], INVALID_PARAMS)
+
+    def test_an_unknown_tool_is_a_protocol_error_and_a_bad_argument_a_tool_error(self):
+        unknown = self.protocol.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                        "params": {"name": "delete_everything", "_meta": meta()}})
+        self.assertEqual(unknown["error"]["code"], INVALID_PARAMS)
+
+        def picky(arguments):
+            raise ValueError("count must be a whole number")
+
+        protocol = Protocol([Tool("picky", "picky", "", {"type": "object"}, picky)])
+        found = protocol.handle({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                                 "params": {"name": "picky", "arguments": {"count": "lots"}, "_meta": meta()}})
+        self.assertTrue(found["result"]["isError"])
+        self.assertEqual(found["result"]["content"][0]["text"], "count must be a whole number")
+
+    def test_notifications_are_never_answered(self):
+        self.assertIsNone(self.protocol.handle({"jsonrpc": "2.0", "method": "notifications/cancelled",
+                                                "params": {"requestId": 1}}))
+
+
+class TheHandshakeRevision(unittest.TestCase):
+    def test_initialize_settles_the_version_asked_for_and_the_calls_after_it_carry_no_result_type(self):
+        protocol = Protocol([a_tool()])
+        session = Session()
+        opened = protocol.handle({"jsonrpc": "2.0", "id": 0, "method": "initialize",
+                                  "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                                             "clientInfo": {"name": "claude-ai", "version": "0.1"}}}, session)
+        self.assertEqual(opened["result"]["protocolVersion"], "2025-06-18")
+        self.assertEqual(opened["result"]["capabilities"], {"tools": {"listChanged": False}})
+        self.assertEqual(opened["result"]["serverInfo"]["name"], "compass")
+        self.assertEqual(session.version, "2025-06-18")
+        self.assertIsNone(protocol.handle({"jsonrpc": "2.0", "method": "notifications/initialized"}, session))
+        listed = protocol.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, session)
+        self.assertNotIn("resultType", listed["result"])
+        self.assertEqual([t["name"] for t in listed["result"]["tools"]], ["echo"])
+
+    def test_a_version_it_does_not_know_is_answered_with_the_newest_handshake_one(self):
+        opened = Protocol([]).handle({"jsonrpc": "2.0", "id": 0, "method": "initialize",
+                                      "params": {"protocolVersion": "2099-01-01"}})
+        self.assertEqual(opened["result"]["protocolVersion"], LEGACY[0])
+
+
+class ThePipe(unittest.TestCase):
+    def run_pipe(self, lines: list[dict]) -> list[dict]:
+        reader = io.BytesIO(b"".join(json.dumps(line).encode("utf-8") + b"\n" for line in lines))
+        writer = io.BytesIO()
+        Pipe(Protocol([a_tool()]), reader, writer).run()
+        return [json.loads(line) for line in writer.getvalue().decode("utf-8").splitlines()]
+
+    def test_one_answer_a_line_for_every_request_and_none_for_a_notification(self):
+        answers = self.run_pipe([
+            {"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-11-25"}},
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            {"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "echo", "arguments": {"what": "é"}}},
+        ])
+        self.assertEqual(sorted(a["id"] for a in answers), [0, 1, 2])
+        call = next(a for a in answers if a["id"] == 2)
+        self.assertEqual(call["result"]["content"][0]["text"], "You asked é.")
+
+    def test_a_line_that_is_not_json_is_answered_with_a_parse_error_and_the_pipe_carries_on(self):
+        reader = io.BytesIO(b"this is not json\n" + json.dumps({"jsonrpc": "2.0", "id": 5, "method": "ping",
+                                                                "params": {"_meta": meta()}}).encode() + b"\n")
+        writer = io.BytesIO()
+        Pipe(Protocol([]), reader, writer).run()
+        answers = [json.loads(line) for line in writer.getvalue().decode().splitlines()]
+        self.assertEqual(answers[0]["error"]["code"], -32700)
+        self.assertEqual(answers[1]["id"], 5)
+
+
+class TheCopyOfHisState(unittest.TestCase):
+    def setUp(self):
+        self.root = temp_root()
+        self.addCleanup(shutil.rmtree, self.root, True)
+        self.his = self.root / "his" / "state"
+        (self.his / "projects").mkdir(parents=True)
+        (self.his / "market" / "index" / "listings").mkdir(parents=True)
+        (self.his / "window" / "engine-profile").mkdir(parents=True)
+        (self.his / "projects" / "projects.json").write_text('{"projects": []}', encoding="utf-8")
+        (self.his / "market" / "recorder.lock").write_text("1", encoding="utf-8")
+        (self.his / "market" / "index" / "listings" / "big.rows.jsonl").write_text("x" * 100, encoding="utf-8")
+        (self.his / "window" / "engine-profile" / "cache").write_text("x", encoding="utf-8")
+        (self.his / "window" / "last-looked.json").write_text("{}", encoding="utf-8")
+        self.target = self.root / "copy" / "state"
+        self.copy = StateCopy(self.his, self.target)
+
+    def test_the_data_is_copied_and_the_caches_and_the_programs_own_files_are_not(self):
+        self.assertEqual(self.copy.top_up(), 2)
+        self.assertTrue((self.target / "projects" / "projects.json").is_file())
+        self.assertTrue((self.target / "window" / "last-looked.json").is_file())
+        self.assertFalse((self.target / "market" / "recorder.lock").exists())
+        self.assertFalse((self.target / "market" / "index").exists())
+        self.assertFalse((self.target / "window" / "engine-profile").exists())
+
+    def test_a_file_is_copied_again_only_when_his_copy_changes(self):
+        self.copy.top_up()
+        # The window's code writes into the copy - a plan re-stamps the projects
+        # file - and that must never make the top-up copy it again.
+        (self.target / "projects" / "projects.json").write_text('{"projects": ["re-stamped"]}', encoding="utf-8")
+        self.assertEqual(self.copy.top_up(), 0)
+        self.assertIn("re-stamped", (self.target / "projects" / "projects.json").read_text(encoding="utf-8"))
+        time.sleep(0.02)
+        (self.his / "projects" / "projects.json").write_text('{"projects": ["his new one"]}', encoding="utf-8")
+        self.assertEqual(self.copy.top_up("projects"), 1)
+        self.assertIn("his new one", (self.target / "projects" / "projects.json").read_text(encoding="utf-8"))
+
+    def test_nothing_is_ever_written_to_his_folder(self):
+        before = {p: (p.stat().st_mtime_ns, p.read_bytes()) for p in self.his.rglob("*") if p.is_file()}
+        self.copy.top_up()
+        (self.target / "projects" / "projects.json").write_text("changed in the copy", encoding="utf-8")
+        self.copy.top_up()
+        after = {p: (p.stat().st_mtime_ns, p.read_bytes()) for p in self.his.rglob("*") if p.is_file()}
+        self.assertEqual(before, after)
+
+
+class TheWorld(unittest.TestCase):
+    def setUp(self):
+        self.root = temp_root()
+        self.addCleanup(shutil.rmtree, self.root, True)
+        self.settings = make_settings(self.root / "his")
+        state = Path(self.settings.storage.state_directory)
+        (state / "projects").mkdir(parents=True)
+        (state / "projects" / "projects.json").write_text('{"projects": []}', encoding="utf-8")
+        self.temp = self.root / "temp"
+        self.temp.mkdir()
+
+    def test_the_window_state_is_pointed_at_a_copy_with_no_key(self):
+        made = []
+
+        class FakeState:
+            loaded = True
+
+            def __init__(self, settings):
+                made.append(settings)
+
+            def load(self):
+                pass
+
+            def refresh_if_changed(self):
+                return False
+
+        world = World(self.settings, scratch_root=self.temp, state_factory=FakeState, top_up_seconds=0.05)
+        world.start()
+        self.assertTrue(world.wait_ready(5))
+        settings = made[0]
+        self.assertTrue(Path(settings.storage.state_directory).is_relative_to(self.temp))
+        self.assertNotEqual(settings.storage.state_directory, self.settings.storage.state_directory)
+        self.assertEqual(settings.reference.directory, self.settings.reference.directory)
+        self.assertEqual(settings.storage.directory, self.settings.storage.directory)
+        self.assertIsNone(settings.api_key)
+        self.assertTrue((Path(settings.storage.state_directory) / "projects" / "projects.json").is_file())
+        folder = world.folder
+        self.assertEqual((folder / OWNER_FILE).read_text(encoding="utf-8"), str(os.getpid()))
+        world.close()
+        self.assertFalse(folder.exists())
+
+    def test_a_folder_left_by_a_server_that_is_gone_is_removed_and_a_live_one_is_not(self):
+        gone = self.temp / (PREFIX + "gone")
+        gone.mkdir()
+        (gone / OWNER_FILE).write_text("999999999", encoding="utf-8")
+        live = self.temp / (PREFIX + "live")
+        live.mkdir()
+        (live / OWNER_FILE).write_text(str(os.getpid()), encoding="utf-8")
+        removed = remove_abandoned(self.temp)
+        self.assertEqual(removed, [gone])
+        self.assertTrue(live.exists())
+
+    def test_the_scratch_settings_move_every_place_the_window_writes(self):
+        into = self.temp / "into"
+        moved = scratch_settings(self.settings, into)
+        self.assertTrue(Path(moved.storage.state_directory).is_relative_to(into))
+        self.assertTrue(Path(moved.storage.gap_database).is_relative_to(into))
+        self.assertTrue(Path(moved.logging.directory).is_relative_to(into))
+        self.assertFalse(moved.storage.allow_delete)
+
+
+class TheRegistration(unittest.TestCase):
+    def test_the_command_is_registered(self):
+        from compass.cli import build_parser
+
+        parser = build_parser()
+        args = parser.parse_args(["mcp"])
+        self.assertEqual(args.func.__name__, "cmd_mcp")
+
+
+if __name__ == "__main__":
+    unittest.main()

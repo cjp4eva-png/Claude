@@ -2057,6 +2057,18 @@ def cmd_health(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_mcp(args: argparse.Namespace) -> int:
+    """Answer questions over the Model Context Protocol, on standard input and output.
+
+    Started by the Claude app, never by hand: standard output is the protocol's,
+    so this prints nothing.  Every question only reads; the resident data sits on
+    a copy of his state that goes when the server goes.
+    """
+    from .mcp import run_stdio
+
+    return run_stdio(load_settings(args.config))
+
+
 def cmd_serve(args: argparse.Namespace) -> int:
     settings = load_settings(args.config)
     # One server per port, so the port is part of the name: two servers on one
@@ -2243,6 +2255,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--quiet", action="store_true", help="log to the file only")
     p.set_defaults(func=cmd_map)
 
+    p = sub.add_parser("mcp", help="answer questions for the Claude app over standard input and output "
+                                   "(read-only; started by the app, not by hand)")
+    p.set_defaults(func=cmd_mcp)
     p = sub.add_parser("serve", help="run the local server without opening a window (for a browser tab)")
     p.add_argument("--port", type=int, default=None, help="port on 127.0.0.1 (default: the window.port setting)")
     p.set_defaults(func=cmd_serve)
