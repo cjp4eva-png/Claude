@@ -66,6 +66,9 @@ DEFAULT_LOCAL_FILES_DIR = "N:/GW2 Compass"
 #: seven days old: the same drive and path form as the hand-obtained files, which
 #: the scheduled tasks already read.
 DEFAULT_NAS_ARCHIVE_DIR = "N:/GW2 Compass/archive/market"
+#: Where the programs that produce data keep a mirror of what a window on another
+#: PC needs.  Empty turns publishing off.
+DEFAULT_PUBLISHED_DIR = "N:/GW2 Compass/published"
 
 #: Reference-data sources the data layer knows how to load.  The per-source
 #: maps under ``reference.*`` are validated against this list, and a test
@@ -327,6 +330,14 @@ OPTIONS: tuple[Option, ...] = (
            "file is copied and its size and hash checked before the folder on this PC is "
            "removed; while this folder cannot be reached nothing is removed. The price "
            "series, the gap database and the account files stay on this PC."),
+    Option("storage.published_directory", TEXT_OR_NULL, DEFAULT_PUBLISHED_DIR,
+           "Where the market recorder, the gw2.app puller and the refresh job keep a mirror "
+           "of what a Compass window on another PC needs: the reference data, the newest "
+           "snapshots, the price series, the position and their health. Only changed files "
+           "are copied, each one whole. Empty turns publishing off. On a PC that only views "
+           "(no recorder, puller or refresh job), point this at the same folder and point "
+           "storage.directory and reference.directory inside it: the window then reads "
+           "everything from there and writes nothing of the other PC's."),
     Option("storage.retention_days", WHOLE_OR_NULL, None,
            "How many days of collected data to keep. Empty means keep everything "
            "forever. Nothing is ever deleted automatically - see allow_delete."),
@@ -748,6 +759,7 @@ class StorageSettings:
     retention_days: int | None = None
     allow_delete: bool = False
     nas_directory: str = DEFAULT_NAS_ARCHIVE_DIR
+    published_directory: str = DEFAULT_PUBLISHED_DIR
 
 
 @dataclass(frozen=True)
@@ -972,6 +984,7 @@ def settings_from_values(
             retention_days=values["storage.retention_days"],
             allow_delete=values["storage.allow_delete"],
             nas_directory=expand_path(str(values["storage.nas_directory"]), env),
+            published_directory=expand_path(str(values["storage.published_directory"] or ""), env),
         ),
         sweep=SweepSettings(
             interval_minutes=values["sweep.interval_minutes"],
@@ -1145,7 +1158,7 @@ __all__ = [
     "Settings", "LoggingSettings", "StorageSettings", "SweepSettings", "ReferenceSettings", "MarketSettings", "GraphSettings",
     "expand_path", "KNOWN_REFERENCE_SOURCES", "ARENANET_REFERENCE_SOURCES", "WEB_REFERENCE_SOURCES",
     "DEFAULT_DATA_ROOT", "DEFAULT_REFERENCE_DIR",
-    "DEFAULT_CONFIG_DIR", "DEFAULT_LOCAL_FILES_DIR", "DEFAULT_NAS_ARCHIVE_DIR",
+    "DEFAULT_CONFIG_DIR", "DEFAULT_LOCAL_FILES_DIR", "DEFAULT_NAS_ARCHIVE_DIR", "DEFAULT_PUBLISHED_DIR",
     "SettingsError", "Option", "OPTIONS", "load_settings", "settings_from_values",
     "find_config_file", "example_config", "write_example_config", "options_table",
     "redact", "DEFAULT_CONFIG_FILENAME", "EXAMPLE_CONFIG_FILENAME", "DEFAULT_KEY_ENV",

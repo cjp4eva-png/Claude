@@ -41,7 +41,7 @@ FILENAME = "config.plan-check.json"
 
 
 def write_scratch_settings(into: Path, *, config: Path | None = None,
-                           copied: tuple[str, ...] = COPIED) -> Path:
+                           copied: tuple[str, ...] = COPIED, published: str = "") -> Path:
     """Write a settings file for one plan check, and return its path.
 
     ``into`` is a folder the caller made and will delete.  Nothing under the
@@ -74,6 +74,8 @@ def write_scratch_settings(into: Path, *, config: Path | None = None,
     storage["allow_delete"] = False
     # A scratch store never moves anything onto his NAS.
     storage["nas_directory"] = str(into / "nas-archive")
+    # And never publishes onto it: off, unless the caller names a mirror to read.
+    storage["published_directory"] = published
     raw["storage"] = storage
     logging = dict(raw.get("logging") or {})
     logging["directory"] = str(into / "logs")

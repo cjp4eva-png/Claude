@@ -648,7 +648,38 @@ def _data_cells(settings: Settings, now: _dt.datetime) -> list[Cell]:
 
     cells.append(_reference_cell(settings, now, refresh or {}))
     cells.append(_archive_cell(health))
+    published = _published_cell(settings, health, refresh)
+    if published is not None:
+        cells.append(published)
     return cells
+
+
+def _published_cell(settings: Settings, recorder: Mapping[str, Any] | None,
+                    refresh: Mapping[str, Any] | None) -> Cell | None:
+    """"Published to the NAS: 19:42", the first copy's progress, or in red the wait -
+    from what the recorder, the puller and the refresh job said about the mirror."""
+    from .publish import published_root
+
+    if published_root(settings) is None:
+        return None
+    puller, _ = _read_json(Path(settings.storage.state_directory) / "gw2app" / "health.json")
+    said = [(who, (health or {}).get("publishing")) for who, health in
+            (("recorder", recorder), ("puller", puller), ("refresh job", refresh))]
+    said = [(who, pub) for who, pub in said if isinstance(pub, Mapping)]
+    where = str(settings.storage.published_directory)
+    if not said:
+        return Cell("published", "Published", "not published yet", f"to {where}", wide=True)
+    detail = " · ".join(f"{who} {pub.get('words')}" for who, pub in said)
+    waiting = [pub for _, pub in said if pub.get("waiting_since")]
+    if waiting:
+        return Cell("published", "Published", str(waiting[0].get("words") or ""), detail, problem=True, wide=True)
+    busy = [pub for _, pub in said if str(pub.get("words") or "").startswith("publishing:")]
+    if busy:
+        return Cell("published", "Published", str(busy[0].get("words") or ""), detail, wide=True)
+    stamps = [str(pub.get("last_published")) for _, pub in said if pub.get("last_published")]
+    if not stamps:
+        return Cell("published", "Published", "not published yet", detail, wide=True)
+    return Cell("published", "Published", f"Published to the NAS: {when(max(stamps))}", detail, wide=True)
 
 
 def _archive_cell(health: Mapping[str, Any] | None) -> Cell:

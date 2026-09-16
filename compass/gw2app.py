@@ -143,6 +143,11 @@ class Gw2AppPuller:
         #: Other slow lanes sharing this process, by name -> what they are doing.
         #: The health window shows them on this program's row.
         self.lanes: dict[str, Any] = {}
+        #: The pages written since the last publish to the NAS, and the publisher.
+        from .published_parts import WrittenPages
+
+        self.written = WrittenPages(Path(settings.reference.directory))
+        self.publishing: Any = None
         self.progress = self._load_progress()
         self._done: dict[str, set[int]] = {kind: self._scan(kind) for kind in ("prices", "hourly", "items")}
         self._plan: list[Task] = []
@@ -625,6 +630,7 @@ class Gw2AppPuller:
             self._write(task.target, self._envelope(task.url, request_id, data, item_id=int(task.key)))
         else:
             self._write(task.target, self._envelope(task.url, request_id, data, feed=task.key))
+        self.written.note(task.target)
 
     # --------------------------------------------------------------- loop --
 
@@ -672,6 +678,7 @@ class Gw2AppPuller:
             self.progress.started_at = self.clock.now().isoformat()
         self.log.info("gw2app puller starting %s", fields(cache=str(self.root)))
         self.remove_leftovers()
+        self._start_publishing()
         idle_logged = False
         while not stop.is_set():
             blocked = self.write_blocked_until - self.clock.monotonic()
@@ -710,8 +717,21 @@ class Gw2AppPuller:
             self.next_check_at = None
             idle_logged = False
         self._save_progress()
+        if self.publishing is not None:
+            self.publishing.stop()
         self.write_health()
         self.log.info("gw2app puller stopped %s", fields(requests=self.progress.requests, errors=self.progress.errors))
+
+    def _start_publishing(self) -> None:
+        """The pages on the NAS for another PC: one walk of this PC's copy at start,
+        then the pages written since, in batches, never page by page."""
+        from .published_parts import puller_parts, start_publishing
+
+        try:
+            self.publishing = start_publishing(self.settings, "puller", puller_parts(self.settings, self.written),
+                                               log=self.log)
+        except Exception as exc:  # noqa: BLE001 - publishing is never why the puller does not start
+            self.log.warning("publishing not started %s", fields(error=f"{exc.__class__.__name__}: {exc}"))
 
     # ------------------------------------------------------------- health --
 
@@ -746,6 +766,7 @@ class Gw2AppPuller:
             "cannot_write": TROUBLES.to_health(),
             "log_lines_lost": lost_log_lines(),
             "unreadable": _unreadable_words(),
+            "publishing": self.publishing.publisher.to_health() if self.publishing is not None else None,
             # Any other lane running in this process - Peu Research Center - so
             # the health window has one row per program rather than per lane.
             **{name: report() for name, report in self.lanes.items()},

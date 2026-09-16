@@ -154,6 +154,20 @@ class RefreshJob:
         #: "api-minis restored from its previous copy at 10:34", one per dataset
         #: put back at start.
         self.restored: list[str] = []
+        #: The mirror on the NAS: the reference datasets and this job's health.
+        self.publishing: Any = None
+
+    def _start_publishing(self) -> None:
+        from .published_parts import refresh_parts, start_publishing
+
+        try:
+            self.publishing = start_publishing(self.settings, "refresh", refresh_parts(self.settings), log=self.log)
+        except Exception as exc:  # noqa: BLE001 - publishing is never why the job does not start
+            self.log.warning("publishing not started %s", fields(error=f"{exc.__class__.__name__}: {exc}"))
+
+    def _publish(self, *parts: str) -> None:
+        if self.publishing is not None:
+            self.publishing.dirty(*parts)
 
     # ------------------------------------------------------------ the parts --
 
@@ -284,6 +298,8 @@ class RefreshJob:
                 run = self._refresh_one(store, name)
             result.runs.append(run)
             if run.action == "adopted":
+                # The dataset, then the manifest last, on the NAS for another PC.
+                self._publish("reference")
                 self.adoptions += 1
                 self.last_adoption = {"source": name, "at": self.clock.now().isoformat(),
                                       "counts": run.counts, "changes": run.changes[:5]}
@@ -392,6 +408,7 @@ class RefreshJob:
                       fields(every=f"{self.settings.reference.refresh_interval_minutes:g} min",
                              rate=self.settings.reference.refresh_requests_per_second))
         self.remove_leftovers()
+        self._start_publishing()
         done = 0
         while not stop.is_set():
             try:
@@ -405,6 +422,8 @@ class RefreshJob:
             if self._heartbeat_wait(self.interval_seconds, stop):
                 break
         self.doing = "stopped"
+        if self.publishing is not None:
+            self.publishing.stop()
         self.write_health()
         self.remove_marker()
         self.log.info("refresh job stopped %s", fields(passes=self.passes, adoptions=self.adoptions))
@@ -571,6 +590,7 @@ class RefreshJob:
             "sources": store_rows,
             "cannot_write": TROUBLES.to_health(),
             "log_lines_lost": lost_log_lines(),
+            "publishing": self.publishing.publisher.to_health() if self.publishing is not None else None,
             # A manifest read from its last good copy, or not read at all, and the
             # datasets put back from their previous copy at start.
             "manifest_problem": manifest_problem,

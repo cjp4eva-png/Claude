@@ -222,6 +222,9 @@ class MarketRecorder:
                                   log=self.log, now=lambda: self.clock.now(),
                                   may_go_on=self._room_for_a_move, unfolded=self.series.owed_in)
         self._stop_event: threading.Event | None = None
+        #: The mirror on the NAS a window on another PC reads.  Started in
+        #: run_forever, like the position listener: making a recorder publishes nothing.
+        self.publishing: Any = None
         #: Ids a sweep that stopped still owes its snapshot, by job: how many, and since when.
         self.owed: dict[str, dict[str, Any]] = {}
         # The recorder is the one program that is always on, so the recorder is
@@ -439,6 +442,8 @@ class MarketRecorder:
         entry["next_due"] = max(due, finished).isoformat()
         self._save_schedule()
         self.last_runs[job.name] = run
+        # A snapshot written is a snapshot another PC can read, a minute later at most.
+        self._publish("archive")
         return run
 
     @contextmanager
@@ -919,6 +924,7 @@ class MarketRecorder:
             return
         if folded:
             self.log.info("price series %s", fields(folded=len(folded), seconds=round(self.clock.monotonic() - started, 1)))
+            self._publish("series")
 
     def _record_exchange(self, prices_run: JobRun) -> None:
         """The gem exchange rate ladder, one small snapshot beside each prices sweep.
@@ -1254,6 +1260,7 @@ class MarketRecorder:
         self.remove_leftovers()
         self.positions.start()
         self._stop_event = stop
+        self._start_publishing()
         while not stop.is_set():
             try:
                 self.run_once(stop=stop)
@@ -1272,9 +1279,27 @@ class MarketRecorder:
             if self.clock.wait(wait, stop):
                 break
         self.positions.stop()
+        if self.publishing is not None:
+            self.publishing.stop()
         self.write_health()
         self.log.info("market recorder stopped after %d cycle(s)", self.cycles)
         return self.cycles
+
+    def _start_publishing(self) -> None:
+        """Beside the sweeps, never in their way: a big copy waits while a sweep runs."""
+        from .published_parts import recorder_parts, start_publishing
+
+        try:
+            # The last two days on the recorder's own clock, the one its snapshot folders are named by.
+            parts = recorder_parts(self.settings, today=lambda: self.clock.now().astimezone(_dt.timezone.utc).date())
+            self.publishing = start_publishing(self.settings, "recorder", parts,
+                                               log=self.log, may_go_on=lambda: not self.doing)
+        except Exception as exc:  # noqa: BLE001 - publishing is never why the recorder does not start
+            self.log.warning("publishing not started %s", fields(error=f"{exc.__class__.__name__}: {exc}"))
+
+    def _publish(self, *parts: str) -> None:
+        if self.publishing is not None:
+            self.publishing.dirty(*parts)
 
     #: How long before the next sweep a move stops, so the sweep is never late for it.
     MOVE_MARGIN_SECONDS = 30.0
@@ -1400,7 +1425,17 @@ class MarketRecorder:
             "incomplete": self.incomplete_words(),
             "owes": {name: dict(owed) for name, owed in self.owed.items()},
             "log_lines_lost": lost_log_lines(),
+            # The mirror on the NAS: "published 10:02", the first copy's progress, or the wait.
+            "publishing": self._publishing_health(),
         }
+
+    def _publishing_health(self) -> dict[str, Any] | None:
+        from .published_parts import publishing_health
+
+        try:
+            return publishing_health(self.publishing)
+        except Exception:                        # noqa: BLE001 - a line of the health file is never what fails
+            return None
 
     def key_words(self) -> str:
         """What the API said about the key, in one line.

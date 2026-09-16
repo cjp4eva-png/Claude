@@ -1,0 +1,163 @@
+"""Which files each producing program publishes, and under which names.
+
+The recorder publishes the newest snapshots, the price series, the market index,
+the position, its health and the owner's own files; the refresh job the reference
+datasets with the manifest last, and its health with last-build.json; the puller
+the gw2.app pages it wrote, and its health.  See ``compass.publish`` for how.
+"""
+
+from __future__ import annotations
+
+import datetime as _dt
+import threading
+from pathlib import Path
+from typing import Any, Callable
+
+from .publish import Part, Publisher, PublishWorker, one, published_root, recent_days, tree
+
+#: The archive's kinds that the mirror keeps for the last two days.
+RECENT_KINDS = ("prices", "listings", "listings-watch", "holdings", "account", "exchange")
+#: ...and the one it keeps whole: the trade history is folded from every
+#: transactions snapshot, so two days of them would give another PC other numbers.
+WHOLE_KINDS = ("transactions",)
+#: The owner's own files a new PC starts from, by folder under state: projects and
+#: what they are built with, his recipes, alerts, watch conditions, his list, the
+#: currency rates the plans spend, and the trades he wrote down by hand.
+OWNER_FOLDERS = ("projects", "recipes", "alerts", "command-center", "graph", "ledger")
+OWNER_FILES = (("market", "watch.json"),)
+#: Owner files that are logs of what happened rather than what he set.
+OWNER_SKIPPED = ("log.jsonl", "watch.jsonl")
+#: Folders in the reference directory that belong to someone else or to one PC:
+#: the puller's pages, the window's tiles, WvW objectives and web engine loader.
+REFERENCE_SKIPPED_DIRS = ("gw2app", "tiles", "webview2", "wvw", "staging")
+#: The refresh marker: who is refreshing this folder right now, on this PC.
+REFERENCE_SKIPPED_FILES = ("refresh-job.json",)
+
+
+def _today() -> _dt.date:
+    from gw2api.clock import utc_now
+
+    return utc_now().date()
+
+
+def _owner_files(state: Path) -> list[tuple[Path, str]]:
+    found: list[tuple[Path, str]] = []
+    for folder in OWNER_FOLDERS:
+        for path, rel in tree(state / folder, f"owner/{folder}"):
+            if path.name in OWNER_SKIPPED or ".before" in path.name:
+                continue
+            found.append((path, rel))
+    for parts in OWNER_FILES:
+        found += one(state.joinpath(*parts), "owner/" + "/".join(parts))
+    return found
+
+
+def recorder_parts(settings: Any, *, today: Callable[[], _dt.date] = _today) -> list[Part]:
+    archive = Path(settings.storage.directory) / "market"
+    state = Path(settings.storage.state_directory)
+
+    def snapshots() -> list[tuple[Path, str]]:
+        found: list[tuple[Path, str]] = []
+        now = today()
+        for kind in RECENT_KINDS:
+            for day in recent_days(archive / kind, now):
+                found += tree(day, f"archive/market/{kind}/{day.name}")
+        for kind in WHOLE_KINDS:
+            found += tree(archive / kind, f"archive/market/{kind}")
+        return found
+
+    return [
+        Part("archive", snapshots, prune=("archive/market/",), every=300.0),
+        Part("series", lambda: tree(state / "market" / "series", "state/market/series"),
+             prune=("state/market/series/",), every=300.0),
+        Part("index", lambda: tree(state / "market" / "index", "state/market/index"),
+             prune=("state/market/index/",), every=60.0),
+        Part("position", lambda: one(state / "positions" / "latest.json", "state/positions/latest.json"),
+             yields=False, every=5.0),
+        Part("recorder-health", lambda: one(state / "market" / "market-health.json", "state/market/market-health.json"),
+             yields=False, every=60.0),
+        Part("owner", lambda: _owner_files(state), prune=("owner/",), every=60.0),
+    ]
+
+
+def refresh_parts(settings: Any) -> list[Part]:
+    reference = Path(settings.reference.directory)
+    state = Path(settings.storage.state_directory)
+
+    def datasets() -> list[tuple[Path, str]]:
+        return [(path, rel) for path, rel in tree(reference, "reference", skip_dirs=REFERENCE_SKIPPED_DIRS,
+                                                   skip_files=REFERENCE_SKIPPED_FILES)
+                if not path.name.endswith(".previous")]
+
+    return [
+        Part("reference", datasets, prune=("reference/",), last=("reference/manifest.json",), every=3600.0),
+        Part("refresh-health", lambda: one(state / "refresh" / "health.json", "state/refresh/health.json")
+             + one(state / "refresh" / "last-build.json", "state/refresh/last-build.json"),
+             yields=False, every=60.0),
+    ]
+
+
+class WrittenPages:
+    """The gw2.app pages the puller wrote since its last publish: published in
+    batches, so the 103,000 pages are never listed again over the network."""
+
+    def __init__(self, reference: Path) -> None:
+        self.reference = reference
+        self._pages: set[Path] = set()
+        self._lock = threading.Lock()
+
+    def note(self, path: Path) -> None:
+        with self._lock:
+            self._pages.add(Path(path))
+
+    def drain(self) -> list[tuple[Path, str]]:
+        with self._lock:
+            pages, self._pages = self._pages, set()
+        found = []
+        for path in sorted(pages):
+            try:
+                found.append((path, "reference/" + path.relative_to(self.reference).as_posix()))
+            except ValueError:
+                continue
+        return found
+
+
+def puller_parts(settings: Any, written: WrittenPages) -> list[Part]:
+    reference = Path(settings.reference.directory)
+    state = Path(settings.storage.state_directory)
+    return [
+        # At start, one walk of the pages on this PC against what was published:
+        # the first copy, or anything written after the last batch before a stop.
+        # After that, only the pages written since.
+        Part("gw2app", lambda: tree(reference / "gw2app", "reference/gw2app"), every=60.0, since=written.drain),
+        Part("puller-health", lambda: one(state / "gw2app" / "health.json", "state/gw2app/health.json"),
+             yields=False, every=60.0),
+    ]
+
+
+def start_publishing(settings: Any, program: str, parts: list[Part], *, log: Any,
+                     may_go_on: Callable[[], bool] = lambda: True) -> PublishWorker | None:
+    """A publishing worker for one program, started; None when publishing is off or
+    this PC only views (a viewer never publishes)."""
+    from .viewer import is_viewer
+
+    root = published_root(settings)
+    if root is None or is_viewer(settings):
+        return None
+    publisher = Publisher(root, Path(settings.storage.state_directory) / _state_folder(program),
+                          program=program, log=log, may_go_on=may_go_on)
+    worker = PublishWorker(publisher, parts, log=log)
+    worker.start()
+    return worker
+
+
+def _state_folder(program: str) -> str:
+    return {"recorder": "market", "refresh": "refresh", "puller": "gw2app"}.get(program, program)
+
+
+def publishing_health(worker: PublishWorker | None) -> dict[str, Any] | None:
+    return worker.publisher.to_health() if worker is not None else None
+
+
+__all__ = ["recorder_parts", "refresh_parts", "puller_parts", "WrittenPages", "start_publishing",
+           "publishing_health", "OWNER_FOLDERS", "OWNER_FILES", "RECENT_KINDS", "WHOLE_KINDS"]

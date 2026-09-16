@@ -13,8 +13,14 @@ finish, which would take a guard with them.
 """
 
 import logging
+import os
+import tempfile
 
 logging.lastResort = logging.NullHandler()
+
+# A test never publishes onto the real NAS: the publisher refuses any mirror
+# outside the temporary folder while this is set, whatever settings a test built.
+os.environ["COMPASS_PUBLISH_ONLY_UNDER"] = tempfile.gettempdir()
 
 
 # ---------------------------------------------------------------------------

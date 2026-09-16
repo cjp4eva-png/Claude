@@ -59,6 +59,8 @@ def make_settings(root: Path, *, archive_path: str = "", backups_directory: str 
             "state_directory": str(root / "state"),
             # Never the real NAS: a test that moves the archive moves it here.
             "nas_directory": str(root / "nas-archive"),
+            # Never the real NAS: a test that publishes publishes here.
+            "published_directory": str(root / "published"),
         },
         "logging": {"directory": str(root / "logs"), "console": False},
         "reference": {
