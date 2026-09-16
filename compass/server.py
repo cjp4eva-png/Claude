@@ -329,6 +329,16 @@ class AppState:
                                  zoom, zoom).payload()
         return payload
 
+    def map_list(self) -> dict[str, Any]:
+        """Every map this PC knows, by name, for choosing one by hand."""
+        from .maps import maps_on_disk
+
+        found = maps_on_disk(str(self.settings.reference.directory))
+        rows = sorted(({"id": m.id, "name": m.name, "region": m.region}
+                       for m in found.values() if m.name),
+                      key=lambda r: (r["region"], r["name"]))
+        return {"maps": rows, "label": "show this map"}
+
     def _highest_zoom(self, found: Any) -> int | None:
         """What the API claims for this continent, as the probe's starting point."""
         from .maps.places import maps_on_disk  # noqa: F401 - the floors are read there
@@ -371,12 +381,50 @@ class AppState:
         return {"title": screen.YOUR_POSITION, "line": screen.NO_POSITION, "dot": None}
 
     def timed_on(self, found: Any, now: _dt.datetime) -> list[dict[str, Any]]:
-        """The timed things on this map.  Filled in by the events work."""
-        return []
+        """The timed things that start on this map, soonest first."""
+        from .maps.timed import timed_on
+
+        try:
+            return timed_on(self.settings.reference.directory, found, now)
+        except Exception as exc:  # noqa: BLE001 - a card is never a crash
+            self.log.debug("could not read the schedule for the map: %s", exc)
+            return []
+
+    def wvw(self) -> Any:
+        """The WvW feed, made once and shared by the panel and the window."""
+        with self.lock:
+            made = getattr(self, "_wvw", None)
+            if made is None:
+                from .maps.timed import WvwFeed
+
+                made = WvwFeed(self.settings, logger=self.log)
+                self._wvw = made
+        return made
+
+    def my_world(self) -> int | None:
+        """His world id, off the account record the recorder keeps."""
+        graph, _ = self.snapshot()
+        account = getattr(graph, "account", None) if graph is not None else None
+        record = getattr(account, "account_record", None) or {}
+        try:
+            return int(record.get("world")) if record.get("world") is not None else None
+        except (TypeError, ValueError):
+            return None
 
     def wvw_on(self, found: Any, now: _dt.datetime) -> list[dict[str, Any]] | None:
-        """The WvW objectives, or None on a map that is not one of theirs."""
-        return None
+        """The WvW objectives, or None on a map that is not one of theirs.
+
+        Nothing is asked of the match feed unless a WvW map is on the screen.
+        """
+        from .maps.timed import is_wvw
+
+        if found is None or not is_wvw(found.id):
+            return None
+        try:
+            return self.wvw().rows_for(found, self.my_world(), now)
+        except Exception as exc:  # noqa: BLE001
+            self.log.debug("could not read the WvW match: %s", exc)
+            return []
 
     def map_pin(self) -> dict[str, Any] | None:
         """The one pin, kept so the panel and the window agree."""
@@ -2921,6 +2969,11 @@ class CompassHandler(BaseHTTPRequestHandler):
                     dates_set=(query.get("dates") or [""])[0] == "set"))
             elif path == "/api/map":
                 self._json(state.map_payload(query, now))
+            elif path == "/api/map/list":
+                # Every map by name, for the window's "show this map" control.
+                # Read once by the page; the payload a map draws from stays the
+                # size of one map.
+                self._json(state.map_list())
             elif path == "/api/market":
                 self._json(state.market_screen())
             elif path == "/api/command":

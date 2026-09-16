@@ -17,6 +17,8 @@
   }
 
   var engine = null;
+  //: A map he asked for by hand stays until his position moves him off it.
+  var chosen = null;
 
   function card(title, body, source) {
     var box = node("div", "mapcard");
@@ -92,7 +94,7 @@
       if (d.pin.elsewhere) {
         var show = node("button", "btnish", d.pin.elsewhere);
         show.type = "button";
-        show.addEventListener("click", function () { draw(d.pin.map_id); });
+        show.addEventListener("click", function () { chosen = d.pin.map_id; draw(chosen); });
         parts.push(show);
       }
       var clear = node("button", "btnish quiet", d.pin.clear);
@@ -137,9 +139,30 @@
     }).catch(function () { /* the window says nothing rather than an error */ });
   }
 
+  // "Show this map": every map by name, read once.  It is how a WvW map is
+  // reached without standing in one, and it is useful to him besides.
+  var byName = {};
+  fetch("/api/map/list").then(function (r) { return r.json(); }).then(function (d) {
+    var list = document.getElementById("map-names");
+    var box = document.getElementById("map-choose");
+    if (!list || !box) return;
+    box.placeholder = d.label;
+    (d.maps || []).forEach(function (m) {
+      byName[m.name.toLowerCase()] = m.id;
+      var option = document.createElement("option");
+      option.value = m.name;
+      option.label = m.region;
+      list.appendChild(option);
+    });
+    box.addEventListener("change", function () {
+      var id = byName[(box.value || "").trim().toLowerCase()];
+      if (id) { chosen = id; draw(id); }
+    });
+  }).catch(function () { /* the control simply does not appear */ });
+
   draw();
   // The position arrives once a second when it arrives at all, so the window
   // reads at the same pace; nothing else on this page moves.
-  setInterval(function () { draw(); }, 1000);
+  setInterval(function () { draw(chosen); }, 1000);
   window.addEventListener("resize", function () { if (engine) { engine.fitted = false; engine.draw(); } });
 })();
