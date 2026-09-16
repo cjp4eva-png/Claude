@@ -111,6 +111,19 @@
     (this.data.map.places || []).forEach(function (place) {
       self.marks.appendChild(self.mark(place));
     });
+    // Where he is, when the playing PC has said so in the last five minutes.
+    // Grey after ten seconds: a dot that has stopped moving must not look live.
+    if (this.data.map.you) {
+      var you = node("div", "mapyou" + (this.data.map.you.stale ? " stale" : ""));
+      you.title = this.data.map.you.name || "";
+      this.point(you, this.data.map.you.x, this.data.map.you.y);
+      this.marks.appendChild(you);
+      if (this.data.map.you.name) {
+        var who = node("div", "mapyouname", this.data.map.you.name);
+        this.point(who, this.data.map.you.x, this.data.map.you.y);
+        this.marks.appendChild(who);
+      }
+    }
     // The one pin, over everything else, when it is on the map being shown.
     if (this.data.map.pin) {
       var pin = node("div", "mappin", "▼");
@@ -322,6 +335,16 @@
   function open() {
     state.open = true;
     panel();
+    // The position arrives once a second when it arrives at all, so the panel
+    // reads at the same pace.  It stops the moment another screen is shown:
+    // nothing on the Command Center reads while it is not being looked at.
+    if (!state.timer) {
+      state.timer = setInterval(function () {
+        if (state.open) { panel(); return; }
+        clearInterval(state.timer);
+        state.timer = null;
+      }, 1000);
+    }
   }
 
   function shown(name) {

@@ -31,6 +31,8 @@ THIS_MAP_SOURCE = ("switches by itself when you change map · the picture is the
                    "from ArenaNet's tile service at its closest zoom, kept on this PC after the "
                    "first view")
 PLACES_SOURCE = "from the game's own map data, refreshed with the build"
+POSITION_SOURCE = ("from Black Box on the PC that plays, once a second over the home network; "
+                   "the game only tells the PC it runs on")
 TIMED_SOURCE = "the game's clock, from the Estreya schedule"
 WVW_SOURCE = "owner and last flip from the match feed, read once a minute while a WvW map is shown"
 
@@ -103,6 +105,37 @@ def drop_words(character: str, at: Any, now: _dt.datetime) -> str:
     day = _day(at, now)
     who = f" ({character})" if character else ""
     return f"{day} {_clock(at)}{who}".strip()
+
+
+def position_card(position: Any, found: Any, now: _dt.datetime) -> dict[str, Any]:
+    """Where he is, how long ago that was said, and the dot to draw.
+
+    Three ages, as the board has them: live, then grey after ten seconds with
+    "last seen 12 s ago", and after five minutes a line that stops pretending -
+    "last seen at 21:04 on Bava Nisos" - with the map left where he was.
+    """
+    from ..maps.position import GONE_SECONDS, STALE_SECONDS
+
+    if position is None:
+        return {"title": YOUR_POSITION, "line": NO_POSITION, "dot": None,
+                "source": POSITION_SOURCE}
+    who = position.character or position.machine or "someone"
+    where = found.name if found is not None else ""
+    ago = position.seconds_since(now)
+    at = position.on(found)
+    dot = None
+    if at is not None:
+        dot = {"x": at[0], "y": at[1], "name": who,
+               "stale": ago is not None and ago >= STALE_SECONDS}
+    if ago is None:
+        line = f"{who}{f' on {where}' if where else ''}"
+    elif ago >= GONE_SECONDS:
+        line = f"last seen at {_clock(position.arrived_at)}" + (f" on {where}" if where else "")
+    elif ago >= STALE_SECONDS:
+        line = f"{who}{f' on {where}' if where else ''} · last seen {ago:.0f} s ago"
+    else:
+        line = f"{who}{f' on {where}' if where else ''} · {ago:.0f} s ago"
+    return {"title": YOUR_POSITION, "line": line, "dot": dot, "source": POSITION_SOURCE}
 
 
 def places_card(found: Any) -> dict[str, Any]:
@@ -183,6 +216,7 @@ def panel(**parts: Any) -> dict[str, Any]:
 __all__ = ["TITLE", "SUBLINE", "BUTTON", "WINDOW_TITLE", "CARDS", "THIS_MAP", "YOUR_POSITION",
            "TIMED_HERE", "PLACES", "WVW", "PIN", "THIS_MAP_SOURCE", "PLACES_SOURCE",
            "TIMED_SOURCE", "WVW_SOURCE", "NO_TILE", "NO_POSITION", "NOT_WVW", "NOTHING_TIMED",
-           "NO_PIN", "NO_MAP", "BECAUSE_POSITION", "BECAUSE_DROP", "BECAUSE_PIN",
+           "NO_PIN", "NO_MAP", "POSITION_SOURCE", "position_card",
+           "BECAUSE_POSITION", "BECAUSE_DROP", "BECAUSE_PIN",
            "BECAUSE_CHOSEN", "this_map", "drop_words", "places_card", "timed_card", "wvw_card",
            "pin_card", "panel"]

@@ -315,7 +315,7 @@ class AppState:
             "this_map": screen.this_map(found, why, note),
             "cards": list(screen.CARDS),
             "pin": screen.pin_card(pin, found),
-            "position": self.position_payload(found, now),
+            "position": screen.position_card(position, found, now),
             "timed": screen.timed_card(self.timed_on(found, now)),
             "wvw": screen.wvw_card(self.wvw_on(found, now)),
             "places": screen.places_card(found),
@@ -329,6 +329,8 @@ class AppState:
         zoom = cache.closest_zoom(found.continent, found.floor,
                                   probe=_a_tile_of(found), highest=self._highest_zoom(found))
         payload["map"] = found.payload()
+        if payload["position"]["dot"]:
+            payload["map"]["you"] = payload["position"]["dot"]
         if pin and pin.get("map_id") == found.id:
             payload["map"]["pin"] = {"x": pin.get("x"), "y": pin.get("y"),
                                      "name": pin.get("name")}
@@ -397,13 +399,23 @@ class AppState:
         return found
 
     def position(self) -> Any:
-        """Where he is, when anything has said.  Filled in by the position feed."""
-        return None
+        """Where he is: the newest packet Black Box sent from the playing PC.
+
+        Read from disk every time rather than kept, because the recorder writes
+        it once a second and this is what "live" means here.
+        """
+        from .maps import position
+
+        try:
+            return position.read_latest(self.settings.storage.state_directory)
+        except Exception as exc:  # noqa: BLE001 - a position is never a crash
+            self.log.debug("could not read the position: %s", exc)
+            return None
 
     def position_payload(self, found: Any, now: _dt.datetime) -> dict[str, Any]:
         from .screens import map as screen
 
-        return {"title": screen.YOUR_POSITION, "line": screen.NO_POSITION, "dot": None}
+        return screen.position_card(self.position(), found, now)
 
     def timed_on(self, found: Any, now: _dt.datetime) -> list[dict[str, Any]]:
         """The timed things that start on this map, soonest first."""

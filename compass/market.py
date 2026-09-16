@@ -47,6 +47,9 @@ from gw2api.storage import SweepState, StateStore, fingerprint, write_json_atomi
 
 from .account import FAST_AREAS, SLOW_AREAS, fetch_account_rows, fetch_characters
 from .archive import SnapshotWriter, growth_report
+from .maps import position as position_feed
+from .maps.places import map_names
+from .maps.position import Listener as PositionListener
 from .holdings import HOLDINGS_FEATURES, fetch_holdings, item_ids
 from .watchlist import Watchlist
 from .series import SeriesStore
@@ -161,6 +164,11 @@ class MarketRecorder:
         if not market.record_transactions:
             del self.jobs["transactions"]
         self.series = SeriesStore(self.state_dir / "series")
+        # The recorder is the one program that is always on, so the recorder is
+        # what listens for the position Black Box broadcasts from the PC that
+        # plays.  It is opened in run_forever, not here: making a recorder must
+        # not take a port.
+        self.positions = PositionListener(settings.storage.state_directory, logger=self.log)
         self._transactions_reason: str | None = None
         self._transactions_checked = False
         self.schedule: dict[str, dict[str, Any]] = self._load_schedule()
@@ -974,6 +982,7 @@ class MarketRecorder:
         self.log.info("market recorder starting %s", fields(
             jobs=",".join(f"{j.name}@{j.interval_minutes:g}min" for j in self.jobs.values()),
             archive=str(self.archive_root)))
+        self.positions.start()
         while not stop.is_set():
             self.run_once(stop=stop)
             if max_cycles is not None and self.cycles >= max_cycles:
@@ -985,6 +994,7 @@ class MarketRecorder:
             self.log.info("heartbeat %s", self.heartbeat())
             if self.clock.wait(wait, stop):
                 break
+        self.positions.stop()
         self.write_health()
         self.log.info("market recorder stopped after %d cycle(s)", self.cycles)
         return self.cycles
@@ -999,7 +1009,8 @@ class MarketRecorder:
                       rate_limited=limiter["rate_limit_hits"] or None,
                       watch=len(self.watch_ids()) if self._tradable else None,
                       memory=f"{memory:.0f}MB" if memory is not None else None,
-                      next_in=f"{self.seconds_until_next():.0f}s")
+                      next_in=f"{self.seconds_until_next():.0f}s",
+                      position=self.position_clause())
 
     def health_payload(self) -> dict[str, Any]:
         now = self.clock.now()
@@ -1034,7 +1045,32 @@ class MarketRecorder:
             },
             "archive": str(self.archive_root),
             "series": self.series.usage(),
+            "position": {
+                "clause": self.position_clause(),
+                "port": position_feed.PORT,
+                "kept": self.positions.kept,
+                "dropped": self.positions.dropped,
+                "problem": self.positions.problem,
+            },
         }
+
+    def position_clause(self) -> str:
+        """"position feed: none yet", until Black Box starts sending.
+
+        After that, "position: Babyrasta on Bava Nisos, 1 s ago".  Only the
+        name of the map is looked up, never the map.
+        """
+        try:
+            where = position_feed.read_latest(self.settings.storage.state_directory)
+        except Exception:                        # noqa: BLE001 - never a fault of the market
+            return position_feed.NONE_YET
+        name = ""
+        if where is not None and where.map_id is not None:
+            try:
+                name = map_names(str(self.settings.reference.directory)).get(where.map_id, "")
+            except Exception:                    # noqa: BLE001 - a nameless map is still a map
+                name = ""
+        return position_feed.health_clause(where, name, self.clock.now())
 
     def write_health(self) -> Path:
         return write_json_atomically(self.state_dir / HEALTH_FILENAME, self.health_payload())

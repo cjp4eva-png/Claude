@@ -252,6 +252,11 @@ def _recorder_row(settings: Settings, now: _dt.datetime) -> Row:
         requests += f" since {running.started_at.astimezone():%H:%M}"
     notes = [cadences, f"API key {health.get('api_key') or 'not checked'} · {requests} · "
                        f"{_megabytes(running.memory_mb if running else None)}"]
+    # The recorder listens for the position Black Box sends from the playing PC,
+    # so this row is where a feed that is not arriving shows.
+    feed = (health.get("position") or {})
+    if feed.get("clause"):
+        notes.append(str(feed["problem"]) if feed.get("problem") else str(feed["clause"]))
     quiet = _too_quiet(health.get("checked_at"), now)
     if running is None or quiet:
         trailing = (f"Last price sweep {when(last.get('finished_at'))} · "

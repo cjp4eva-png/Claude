@@ -242,6 +242,26 @@ def maps_on_disk(reference_dir: str) -> dict[int, MapPlaces]:
     return _read(reference_dir)
 
 
+@lru_cache(maxsize=4)
+def map_names(reference_dir: str) -> dict[int, str]:
+    """Just the ids and the names.
+
+    For a program that needs a name and not a map: the recorder says which map
+    the position feed last heard about, and has no business holding every
+    waypoint in Tyria to do it.
+    """
+    names: dict[int, str] = {}
+    for floor in _floors(reference_dir):
+        for region in (floor.get("regions") or {}).values():
+            for key, raw in (region.get("maps") or {}).items():
+                try:
+                    map_id = int(raw.get("id") or key)
+                except (TypeError, ValueError):
+                    continue
+                names.setdefault(map_id, str(raw.get("name") or ""))
+    return names
+
+
 def map_named(reference_dir: str | Path, name: str) -> MapPlaces | None:
     """One map by its name, for a person typing it or a test naming one."""
     wanted = str(name).strip().casefold()
@@ -251,6 +271,6 @@ def map_named(reference_dir: str | Path, name: str) -> MapPlaces | None:
     return None
 
 
-__all__ = ["MapPlaces", "Place", "maps_on_disk", "map_named", "to_continent", "to_map_coords",
+__all__ = ["MapPlaces", "Place", "maps_on_disk", "map_named", "map_names", "to_continent", "to_map_coords",
            "LEGEND", "SHAPES", "NONE_HERE", "DATASET", "FILENAME",
            "WAYPOINT", "VISTA", "LANDMARK", "HERO", "MASTERY", "HEART", "ADVENTURE", "SECTOR"]

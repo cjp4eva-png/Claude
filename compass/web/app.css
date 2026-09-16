@@ -651,6 +651,16 @@ dialog .err{color:var(--down);font-size:12px}
   border: 2px solid var(--map-mark-edge);
 }
 .mapyou.stale { background: var(--map-you-stale); }
+.mapyouname {
+  position: absolute;
+  transform: translate(-50%, 8px);
+  color: var(--map-you);
+  font-size: 11px;
+  line-height: 1;
+  white-space: nowrap;
+  text-shadow: 0 0 3px var(--map-mark-edge);
+  pointer-events: none;
+}
 .mappin {
   position: absolute;
   transform: translate(-50%, -100%);

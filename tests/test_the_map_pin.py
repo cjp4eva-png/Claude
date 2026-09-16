@@ -138,11 +138,14 @@ class ThePinsLineTests(unittest.TestCase):
         self.assertEqual("pin on Bava Nisos · show", card["elsewhere"])
 
 
-class Where:
-    """Standing on a map, the way the position feed will say it."""
+def Where(map_id: int):
+    """Standing on a map, the way the position feed says it."""
+    from compass.maps.position import Position
 
-    def __init__(self, map_id: int) -> None:
-        self.map_id = map_id
+    return Position.from_payload(
+        {"machine": "CHINO-DESKTOP", "character": "Babyrasta", "map_id": map_id,
+         "x": 0.0, "y": 0.0, "z": 0.0, "at": NOW.isoformat()},
+        arrived_at=NOW.isoformat())
 
 
 class ThroughTheServerTests(unittest.TestCase):
