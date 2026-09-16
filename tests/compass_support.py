@@ -41,7 +41,8 @@ class FakeClock:
         self._mono += delta.total_seconds()
 
 
-def make_settings(root: Path, *, archive_path: str = "", **reference_overrides: Any) -> Settings:
+def make_settings(root: Path, *, archive_path: str = "", backups_directory: str = "",
+                  **reference_overrides: Any) -> Settings:
     """Settings whose every folder lives under ``root``.
 
     ``archive_path`` is Black Box's archive: one setting for the whole of
@@ -50,7 +51,8 @@ def make_settings(root: Path, *, archive_path: str = "", **reference_overrides: 
     """
     raw = {
         "features": [],
-        "drops": {"archive_path": archive_path} if archive_path else {},
+        "drops": {**({"archive_path": archive_path} if archive_path else {}),
+                  **({"backups_directory": backups_directory} if backups_directory else {})},
         "storage": {
             "directory": str(root / "archive"),
             "gap_database": str(root / "archive" / "gaps.sqlite"),

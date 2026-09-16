@@ -391,7 +391,7 @@ def item_types_for(archive: Any, item_ids: Iterable[int]) -> dict[int, str]:
     if not wanted:
         return {}
     found: dict[int, str] = {}
-    with archive.open() as conn:
+    with archive.reading() as conn:
         for start in range(0, len(wanted), 500):
             some = wanted[start:start + 500]
             marks = ",".join("?" * len(some))
@@ -510,8 +510,13 @@ def where_you_got_it(archive: Any, item_id: int, *, limit: int = 50) -> dict[str
         found = archive.history_for(int(item_id), limit=limit)
         since = archive.first_day()
     except Exception:                                # noqa: BLE001 - no archive is no history
+        unreachable = getattr(archive, "unreachable", "")
         return {"title": WHERE_YOU_GOT_IT, "subline": WHERE_SUB, "rows": [],
-                "none": NEVER_SEEN.format(since="the archive could not be read"), "since": ""}
+                # "never seen dropping" is a claim about his account; a NAS that
+                # does not answer cannot support it, so it is not made.
+                "none": (unreachable[0].upper() + unreachable[1:] if unreachable
+                         else NEVER_SEEN.format(since="the archive could not be read")),
+                "since": ""}
     types = item_types_for(archive, {e.source_entity_id for e in found
                                      if e.source_entity_id}) if found else {}
     rows = [{"when": f"{e.at().astimezone():%Y-%m-%d %H:%M}" if e.at() else e.occurred_at[:16],

@@ -59,10 +59,18 @@ class LocalFileSource(ReferenceSource):
         it is already recorded against the adopted copy.  Checking it costs a
         stat; copying to find out costs the whole file.
         """
+        from .. import nas
+
         if entry is None or not entry.has_copy or entry.status in ("stale", "failed"):
             return None                      # the generic rules already say "due"
+        folder = Path(store.settings.reference.local_files_directory)
         try:
-            version = self.version_of(self.locate(Path(store.settings.reference.local_files_directory)))
+            version = nas.look(folder, lambda _: self.version_of(self.locate(folder)))
+        except nas.NasNotAnswering as exc:
+            # Due now, so the pass tries, fails at once and writes the failure down
+            # the same hour.  Left to the ordinary clock, a NAS that was off said
+            # nothing at all until the next day.
+            return True, str(exc)
         except (OSError, FileNotFoundError):
             return None                      # unreachable: let the ordinary rules try and record why
         if not version or not entry.upstream_version:
@@ -77,7 +85,10 @@ class LocalFileSource(ReferenceSource):
         return True, f"the file changed: {entry.upstream_version} -> {version}"
 
     def fetch(self, staging: Path, settings: Settings) -> Fetched:
-        origin = self.locate(Path(settings.reference.local_files_directory))
+        from .. import nas
+
+        folder = Path(settings.reference.local_files_directory)
+        origin = nas.look(folder, lambda _: self.locate(folder))
         target = staging / self.live_filename
         staging.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(origin, target)

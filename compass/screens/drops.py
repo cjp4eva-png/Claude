@@ -120,11 +120,21 @@ WRONG_WAY_ROUND = "the dates were the wrong way round"
 
 
 def nothing_between(since: str, until: str, *, black_box_from: str = "",
-                    trades_from: str = "", after_today: bool = False) -> str:
+                    trades_from: str = "", after_today: bool = False, unreachable: str = "") -> str:
     """What the feed says when the range holds nothing, and since when."""
     said = NOTHING_BETWEEN.format(since=since, until=until)
-    said += BLACK_BOX_BEGINS.format(day=black_box_from) if black_box_from else BLACK_BOX_NOT_READ
-    said += OUR_TRADES_BEGIN.format(day=trades_from) if trades_from else NO_TRADES_YET
+    if black_box_from and not unreachable:
+        # "Black Box's recording begins on 1 June, and Compass's own trades on 12 June."
+        said += BLACK_BOX_BEGINS.format(day=black_box_from)
+        said += OUR_TRADES_BEGIN.format(day=trades_from) if trades_from else NO_TRADES_YET
+    else:
+        # Without a beginning to pair it with, the trades are their own sentence:
+        # "...is not being read here, and Compass's own trades on 2026-06-12" said
+        # nothing about the trades (audit B, finding 23).
+        said += (f" Black Box's archive is on the NAS, and {unreachable}." if unreachable
+                 else BLACK_BOX_NOT_READ + ".")
+        said += (f" Compass's own trades begin on {trades_from}." if trades_from
+                 else " Compass has recorded no trades yet.")
     return said + (AFTER_TODAY if after_today else "")
 
 # -- the four controls --------------------------------------------------------
@@ -295,7 +305,7 @@ def build(feed: Sequence[tuple[str, Sequence[tuple[Event, Verdict]]]] = (), *,
           now: _dt.datetime | None = None, recorded_by_day: Mapping[str, int] | None = None,
           present: bool = True, searched_every_day: bool = False,
           archive_path: Any = "", black_box_from: str = "", trades_from: str = "",
-          swapped: bool = False, bad_date: str = "") -> dict[str, Any]:
+          swapped: bool = False, bad_date: str = "", unreachable: str = "") -> dict[str, Any]:
     """The whole screen for a range of days and the four controls.
 
     ``feed`` is each day in the range with what Black Box recorded that day,
@@ -376,8 +386,11 @@ def build(feed: Sequence[tuple[str, Sequence[tuple[Event, Verdict]]]] = (), *,
                   (NOTHING_MATCHES if (search or at_least or which != ALL)
                    else nothing_between(since, until, black_box_from=black_box_from,
                                         trades_from=trades_from,
-                                        after_today=since > today(now)))),
-        "none": "" if present else NO_ARCHIVE,
+                                        after_today=since > today(now), unreachable=unreachable))),
+        # A NAS that does not answer is said as that, with when it was last read;
+        # the rows read before it stopped are still the rows shown.
+        "none": "" if present else ((unreachable[0].upper() + unreachable[1:] + ".") if unreachable
+                                    else NO_ARCHIVE),
     }
 
 

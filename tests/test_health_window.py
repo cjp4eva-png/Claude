@@ -60,9 +60,11 @@ class HealthBase(unittest.TestCase):
         self.archive = self.root / "archive.db"
         # One archive for the whole of Compass: the window reads the same
         # setting the Drops tab reads, so the fixture names it once.
-        self.settings = make_settings(self.root, archive_path=str(self.archive))
-        self.state = Path(self.settings.storage.state_directory)
         self.nas = self.root / "nas"
+        # The backup folder is a setting now (correction 12), not a constant.
+        self.settings = make_settings(self.root, archive_path=str(self.archive),
+                                      backups_directory=str(self.nas))
+        self.state = Path(self.settings.storage.state_directory)
         self.running = {"recorder": Running(1, _dt.datetime(2026, 9, 12, 21, 2, tzinfo=_dt.timezone.utc), 84.0),
                         "puller": Running(2, None, 93.0),
                         "refresh": Running(3, None, 32.0)}
@@ -168,7 +170,6 @@ class HealthBase(unittest.TestCase):
 
         with mock.patch.object(health, "look_at", side_effect=look), \
              mock.patch.object(health, "archive_path", return_value=self.archive), \
-             mock.patch.object(health, "NAS_ARCHIVES", str(self.nas)), \
              mock.patch.object(health, "task_info", side_effect=lambda name: self.tasks.get(name, {})):
             return health.picture(self.settings, now=now, fresh=True)
 

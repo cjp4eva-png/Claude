@@ -817,7 +817,7 @@ def _a_moved_infusion_is_not_a_drop(ctx: Mapping[str, Any]) -> tuple[bool, str]:
         return False, f"no drop archive at {archive.path}"
     try:
         counts = archive.table_counts()
-        with archive.open() as conn:
+        with archive.reading() as conn:
             rows = conn.execute(
                 "SELECT i.name, e.occurred_at, k.class, k.reason "
                 "FROM event_class k JOIN events e ON e.dedup_key = k.dedup_key "

@@ -83,6 +83,7 @@ WEB_REFERENCE_SOURCES: tuple[str, ...] = (
 #: reads it and never writes it; see compass/blackbox.py for why this copy and
 #: not the one under %LocalAppData%.
 DEFAULT_DROP_ARCHIVE = r"\\192.168.1.88\NAZ\GW2BlackBox-rebuild\archives\DEDICATED-PC\archive.db"
+DEFAULT_DROP_BACKUPS = r"\\192.168.1.88\NAZ\GW2BlackBox-rebuild\archives"
 DEFAULT_USER_AGENT = "GW2Compass/0.1 (+https://github.com/cjp4eva-png/Claude)"
 DEFAULT_WIKI_API_URL = "https://wiki.guildwars2.com/api.php"
 #: ArenaNet datasets the reference store can load.  Build-triggered rather than
@@ -347,6 +348,10 @@ OPTIONS: tuple[Option, ...] = (
            "The default is the combined copy Black Box publishes to the NAS, which "
            "is a few hours behind; point this at the archive on the computer you "
            "play on and the drop feed becomes live."),
+    Option("drops.backups_directory", TEXT, DEFAULT_DROP_BACKUPS,
+           "The NAS folder GW2 Black Box backs each computer's archive up into, one "
+           "folder per computer. The health window reads it to say when each computer "
+           "last backed its drops up. Read, never written."),
 
     Option("reference.directory", TEXT, DEFAULT_REFERENCE_DIR,
            "Folder holding the local copy of every reference dataset (vendors, "
@@ -752,6 +757,7 @@ class DropsSettings:
     """Where Black Box's archive is.  Read-only, always."""
 
     archive_path: str = DEFAULT_DROP_ARCHIVE
+    backups_directory: str = DEFAULT_DROP_BACKUPS
 
 
 @dataclass(frozen=True)
@@ -964,6 +970,7 @@ def settings_from_values(
         ),
         drops=DropsSettings(
             archive_path=expand_path(str(values["drops.archive_path"]), env),
+            backups_directory=expand_path(str(values["drops.backups_directory"]), env),
         ),
         reference=ReferenceSettings(
             directory=expand_path(str(values["reference.directory"]), env),

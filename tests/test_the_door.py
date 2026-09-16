@@ -417,7 +417,7 @@ class TheHealthRow(unittest.TestCase):
                 mock.patch.object(health, "_puller_row", lambda s, n: health.Row("puller", "p", health.Chip("ok"))), \
                 mock.patch.object(health, "_refresh_row", lambda s, n: health.Row("refresh", "f", health.Chip("ok"))), \
                 mock.patch.object(health, "_data_cells", lambda s, n: []), \
-                mock.patch.object(health, "nas_backups", lambda: ({}, "")), \
+                mock.patch.object(health, "nas_backups", lambda *a, **k: ({}, "")), \
                 mock.patch.object(health, "task_info", lambda name: {}), \
                 mock.patch.object(health, "_recording_row", lambda *a, **k: health.Row("recording", "x", health.Chip("ok"))), \
                 mock.patch.object(health, "_backup_row", lambda *a, **k: health.Row("backup", "x", health.Chip("ok"))), \

@@ -1559,6 +1559,7 @@ class AppState:
         return screen.build(feed, since=since, until=until, which=which, search=search,
                             at_least=at_least, trades=ours,
                             recorded_by_day=recorded, present=reader.archive.present,
+                            unreachable=reader.archive.unreachable,
                             searched_every_day=searched_every_day,
                             archive_path=self.settings.drops.archive_path,
                             black_box_from=first_event, trades_from=trades_from,
@@ -1570,9 +1571,14 @@ class AppState:
 
         reader = self.reader()
         with self.lock:
-            known = {} if reader.due() else dict(getattr(self, "_drops_days", {}))
+            kept = dict(getattr(self, "_drops_days", {}))
+        known = {} if reader.due() else dict(kept)
         if day in known:
             return known[day]
+        if not reader.archive.present and reader.archive.unreachable:
+            # The NAS is not answering: the rows read before it stopped stay on
+            # the screen, never "nothing to show yet" beside 920 of them.
+            return kept.get(day, [])
         try:
             verdicts, _ = read_day(reader.archive, self.settings.storage.directory, day=day)
         except Exception:                            # noqa: BLE001 - a day that will not read
@@ -1808,6 +1814,13 @@ class AppState:
         met = len(read_log(self.settings.storage.state_directory, kind=KIND_WATCH, since=since))
         store = len(read_changes(self.settings.storage.state_directory, since=since))
         line = command_screen.quiet_line(last_looked=since, met=met, store=store)
+        # And a NAS that is not answering, in the same plain sentence every
+        # screen says it in: the Command Center said nothing on 16 September.
+        from . import nas
+
+        down = nas.words(self.settings.drops.archive_path)
+        if down:
+            line["note"] = f"{line.get('note') or ''} · {down}".strip(" ·")
         if looked:
             self._looked_now()
         return line

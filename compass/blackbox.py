@@ -31,9 +31,12 @@ from __future__ import annotations
 import datetime as _dt
 import sqlite3
 import threading
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Iterable, Iterator, Mapping, Sequence
+
+from . import nas
 
 #: Where the combined archive is published.  A default in the code, overridden
 #: by ``drops.archive_path`` when Compass runs where he plays.
@@ -175,10 +178,18 @@ class Archive:
 
     @property
     def present(self) -> bool:
+        """Whether the file is there to read.  A NAS that does not answer is not
+        waited for twice: the first look costs five seconds at most, and the next
+        five minutes of looks cost nothing."""
         try:
-            return self.path.is_file()
+            return nas.exists(self.path)
         except OSError:                              # a NAS that is not answering
             return False
+
+    @property
+    def unreachable(self) -> str:
+        """"the NAS is not answering since 10:12; last read at 10:02", or ""."""
+        return nas.words(self.path)
 
     def uri(self) -> str:
         """The read-only URI for this path, network share included.
@@ -198,14 +209,31 @@ class Archive:
         ``mode=ro`` and nothing else: ``immutable`` would tell SQLite the file
         never changes, and this one is republished every couple of hours.
         """
+        nas.look(self.path)                          # at most five seconds, once in five minutes
         conn = sqlite3.connect(self.uri(), uri=True, timeout=5.0, check_same_thread=False)
         conn.row_factory = sqlite3.Row
         return conn
 
+    @contextmanager
+    def reading(self) -> Iterator[sqlite3.Connection]:
+        """One read: open, ask, close.  Nothing is held between requests.
+
+        ``with sqlite3.connect(...)`` does not close the connection - it only ends a
+        transaction - so every read used to leave the file open until the garbage
+        collector came by.  After one Drops read on 16 September a replace of the
+        archive was refused with [WinError 32] until the window closed, which is
+        the shape of Black Box's combine failing while a window is open.
+        """
+        conn = self.open()
+        try:
+            yield conn
+        finally:
+            conn.close()
+
     # -- what it holds -------------------------------------------------------
 
     def schema_version(self) -> int | None:
-        with self.open() as conn:
+        with self.reading() as conn:
             try:
                 row = conn.execute("SELECT MAX(version) FROM schema_version").fetchone()
             except sqlite3.Error:
@@ -215,7 +243,7 @@ class Archive:
     def table_counts(self) -> dict[str, int]:
         """How many rows each table Compass depends on holds."""
         found: dict[str, int] = {}
-        with self.open() as conn:
+        with self.reading() as conn:
             for table in ("events", "event_class", "items", "maps", "currencies", "sources"):
                 try:
                     found[table] = int(conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
@@ -229,13 +257,13 @@ class Archive:
         return found
 
     def newest(self) -> Event | None:
-        with self.open() as conn:
+        with self.reading() as conn:
             row = conn.execute(_SELECT + " ORDER BY e.occurred_at DESC, e.id DESC LIMIT 1").fetchone()
         return _event(row) if row is not None else None
 
     def first_day(self) -> str:
         """The day the archive begins, for the empty state on the Item screen."""
-        with self.open() as conn:
+        with self.reading() as conn:
             row = conn.execute("SELECT MIN(occurred_at) FROM events").fetchone()
         return str(row[0])[:10] if row and row[0] else ""
 
@@ -260,14 +288,14 @@ class Archive:
         sql = _SELECT + (" WHERE " + " AND ".join(where) if where else "")
         sql += " ORDER BY e.occurred_at DESC, e.id DESC LIMIT ?"
         args.append(int(limit))
-        with self.open() as conn:
+        with self.reading() as conn:
             return [_event(row) for row in conn.execute(sql, args)]
 
     def history_for(self, item_id: int, *, limit: int = 200) -> list[Event]:
         """Every time this item arrived, newest first.  Moves are left out."""
         sql = (_SELECT + " WHERE e.entity_kind = 'item' AND e.entity_id = ? AND e.quantity > 0"
                " ORDER BY e.occurred_at DESC, e.id DESC LIMIT ?")
-        with self.open() as conn:
+        with self.reading() as conn:
             rows = [_event(row) for row in conn.execute(sql, (int(item_id), int(limit)))]
         return [row for row in rows if not row.is_move]
 
@@ -279,14 +307,14 @@ class Archive:
             start, end = _day_bounds(day)
             sql += " WHERE occurred_at >= ? AND occurred_at < ?"
             args += [start, end]
-        with self.open() as conn:
+        with self.reading() as conn:
             return int(conn.execute(sql, args).fetchone()[0])
 
     def days(self, *, limit: int = 14) -> list[tuple[str, int]]:
         """The days with rows in them, newest first, and how many each holds."""
         sql = ("SELECT substr(occurred_at, 1, 10) AS d, COUNT(*) AS n FROM events "
                "GROUP BY d ORDER BY d DESC LIMIT ?")
-        with self.open() as conn:
+        with self.reading() as conn:
             return [(str(row["d"]), int(row["n"])) for row in conn.execute(sql, (int(limit),))]
 
 
@@ -343,6 +371,11 @@ class Reader:
             found = self.archive.feed(day=day)
             newest = self.archive.newest()
             problem = ""
+        except nas.NasNotAnswering:
+            with self.lock:
+                # The rows already read stay, with the time they were read.
+                self.problem = nas.words(self.archive.path, last_read=self.looked_at)
+                return list(self._feed)
         except (sqlite3.Error, OSError) as exc:
             with self.lock:
                 self.problem = f"the drop archive could not be read ({exc.__class__.__name__})"

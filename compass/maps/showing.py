@@ -37,8 +37,13 @@ def last_drop(archive: str | Path | None) -> LastDrop | None:
     """
     if not archive:
         return None
+    from .. import nas
+
     path = Path(archive)
-    if not path.is_file():
+    try:
+        if not nas.exists(path):
+            return None
+    except OSError:                                  # a NAS that is not answering
         return None
     try:
         conn = sqlite3.connect(f"file:{path}?mode=ro&immutable=1", uri=True)

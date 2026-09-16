@@ -52,7 +52,6 @@ CACHE_SECONDS = 5.0
 #: local copy, so the two screens could and did disagree about the newest drop.
 ARCHIVE_ENV = "LOCALAPPDATA"
 ARCHIVE_PARTS = ("BlackBoxArchive", "archive.db")
-NAS_ARCHIVES = r"\\192.168.1.88\NAZ\GW2BlackBox-rebuild\archives"
 BACKUP_TASK = "GW2 Black Box - backup to NAS"
 COMBINE_TASK = "GW2 Black Box - combine every PC"
 
@@ -742,8 +741,16 @@ def newest_drop_per_machine(path: Path | None = None) -> tuple[dict[str, dict[st
     costs nothing and lets a rename be folded in as a merge rather than a
     choice between two rows.
     """
+    from . import nas
+
     path = path or archive_path()
-    if not path.is_file():
+    try:
+        there = nas.exists(path)
+    except nas.NasNotAnswering:
+        # Five seconds at most, once in five minutes: the page used to wait 21
+        # seconds on every refresh for a NAS that was off.
+        return {}, nas.words(path)
+    if not there:
         # Named in full, because which file it looked for is the whole question
         # when two screens disagree about the newest drop.
         return {}, f"no drop archive at {path} yet"
@@ -861,17 +868,29 @@ def _recording_row(now: _dt.datetime, backups: Mapping[str, _dt.datetime] | None
     return Row("recording", "Recording", Chip("working", "busy"), " · ".join(parts), notes)
 
 
-def nas_backups(root: str | None = None) -> tuple[dict[str, _dt.datetime], str]:
-    """When each computer last backed its archive up, from the folder itself.
+def backups_folder(settings: Settings | None = None) -> str:
+    """Where Black Box backs each computer's archive up: the setting, never a constant.
 
-    The root is looked up rather than bound when this module is imported, so a
-    test can point it at a folder of its own without a share existing.
+    It used to be written into this module, so pointing the drop archive at a
+    scratch share still had this window read the real NAS.
     """
-    root = root or NAS_ARCHIVES
+    from gw2api.settings import DEFAULT_DROP_BACKUPS
+
+    said = str(getattr(getattr(settings, "drops", None), "backups_directory", "") or "")
+    return said or DEFAULT_DROP_BACKUPS
+
+
+def nas_backups(root: str | None = None, *, settings: Settings | None = None
+                ) -> tuple[dict[str, _dt.datetime], str]:
+    """When each computer last backed its archive up, from the folder itself."""
+    from . import nas
+
+    root = root or backups_folder(settings)
     folder = Path(root)
-    try:
+
+    def listing(_: str) -> dict[str, _dt.datetime]:
         if not folder.is_dir():
-            return {}, f"the backup folder on the NAS could not be listed ({root})"
+            raise FileNotFoundError(root)
         found: dict[str, _dt.datetime] = {}
         for child in folder.iterdir():
             archive = child / "archive.db"
@@ -882,9 +901,15 @@ def nas_backups(root: str | None = None) -> tuple[dict[str, _dt.datetime], str]:
                 name = real_name(child.name)
                 if name not in found or at > found[name]:
                     found[name] = at
-        return found, "" if found else f"no computer has backed anything up to {root} yet"
-    except OSError as exc:
-        return {}, f"the backup folder on the NAS could not be listed ({exc.__class__.__name__})"
+        return found
+
+    try:
+        found = nas.look(root, listing)
+    except nas.NasNotAnswering:
+        return {}, nas.words(root)
+    except OSError:
+        return {}, f"the backup folder on the NAS could not be listed ({root})"
+    return found, "" if found else f"no computer has backed anything up to {root} yet"
 
 
 def _backup_row(now: _dt.datetime, found: Mapping[str, _dt.datetime] | None = None,
@@ -920,8 +945,14 @@ def _last_good(found: Mapping[str, _dt.datetime], now: _dt.datetime) -> list[str
                                               for pc, at in sorted(found.items()))]
 
 
-def _combine_row(now: _dt.datetime, task: Mapping[str, Any] | None = None) -> Row:
+def _combine_row(now: _dt.datetime, task: Mapping[str, Any] | None = None, *, nas_down: str = "") -> Row:
     task = task if task is not None else task_info(COMBINE_TASK)
+    if nas_down:
+        # Task Scheduler still says it ran; with the NAS not answering there is
+        # nothing it could have combined, so the row is red with the reason.
+        return Row("combine", "Combined from every PC", Chip("cannot say", "bad"), nas_down,
+                   [f"last combine {when(task.get('last_run'))} · next {when(task.get('next_run'))}"],
+                   problem=True)
     if task.get("trouble"):
         return Row("combine", "Combined from every PC", Chip("cannot say", "bad"),
                    task["trouble"], [], problem=True)
@@ -1002,11 +1033,14 @@ def _build(settings: Settings, now: _dt.datetime) -> dict[str, Any]:
     cells = _data_cells(settings, now)
     # One look at the NAS folder and one question to Task Scheduler, shared
     # by the three rows that need them.
-    backups, nas_trouble = nas_backups()
+    from . import nas
+
+    root = backups_folder(settings)
+    backups, nas_trouble = nas_backups(root)
     backup_task, combine_task = task_info(BACKUP_TASK), task_info(COMBINE_TASK)
     drops = [_recording_row(now, backups, combine_task, backup_task, settings),
              _backup_row(now, backups, nas_trouble, backup_task),
-             _combine_row(now, combine_task)]
+             _combine_row(now, combine_task, nas_down=nas.words(root))]
     problems = [r.key for r in programs + drops if r.problem] + [c.key for c in cells if c.problem]
     header = "everything running" if not problems else (
         "1 problem" if len(problems) == 1 else f"{len(problems)} problems")
@@ -1026,4 +1060,4 @@ def _build(settings: Settings, now: _dt.datetime) -> dict[str, Any]:
 
 __all__ = ["picture", "newest_drop_per_machine", "nas_backups", "task_info", "archive_path",
            "fold_renames", "real_name", "Row", "Cell", "Chip", "FOOTER", "HEARTBEAT_ALLOWANCE",
-           "NAS_ARCHIVES", "BACKUP_TASK", "COMBINE_TASK", "RENAMED_MACHINES"]
+           "backups_folder", "BACKUP_TASK", "COMBINE_TASK", "RENAMED_MACHINES"]
