@@ -1278,6 +1278,21 @@ python -m compass serve
 
 runs the server without a window, for a browser tab of your own.
 
+```
+python -m compass mcp
+```
+
+answers questions for the Claude app: a Model Context Protocol server over
+standard input and output, started by the app itself from `.mcp.json` in the
+chat's folder, never by hand. Nine tools, each answering in plain words to be
+read aloud and then in rows: what to do today, how the projects stand, the
+next steps of one, a plan for a goal that is not a project (never saved), what
+you hold of an item and where, where you are, the market, the health of the
+programs, and what the Item screen says about an item. Every tool only reads:
+the data it answers from sits on a copy of the state folder that goes when
+the server goes, and it holds no API key. `tools\ask_compass.py` asks it a
+question by hand.
+
 **Words on the screens are the game's words.** Buy orders and sell listings,
 not an order book; cost of what you hold, not a basis; average cost, worth
 now, up or down. Missing data is said in place ("not recorded since 09:51"),

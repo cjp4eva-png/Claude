@@ -834,7 +834,8 @@ def _checklist_sentence(checklist: Mapping[str, Any]) -> str:
     rows = list(checklist.get("rows") or [])
     if not rows:
         return "Today's checklist has nothing on it yet"
-    parts = [f"{str(r.get('name'))} {r.get('state')}" for r in rows[:3]]
+    # "Wizard's Vault, daily" is one name; said with its comma it would sound like two things.
+    parts = [f"{str(r.get('name')).replace(', ', ' ')} {r.get('state')}" for r in rows[:3]]
     yours = list(checklist.get("yours") or [])
     tail = f"; your list has {_counted(len(yours), 'row')}" if yours else ""
     return f"On today's checklist: {words.listed(parts)}{tail}"
@@ -898,28 +899,32 @@ def gate_words(plan: Any) -> str:
     on another, with how far along the thing it waits on is; then the longest
     wait in days; and when there is none, that nothing holds it up.
     """
-    from ..projects.plan import BLOCKED, DONE, WAITING
+    from ..projects.plan import BLOCKED, DONE, READY, WAITING
 
-    lines = list(plan.lines)
-    blocked = next((l for l in lines if l.state == BLOCKED and not l.heading), None)
+    lines = [l for l in plan.lines if not l.heading]
+    blocked = next((l for l in lines if l.state == BLOCKED), None)
     if blocked is not None:
         unblock = f": {blocked.unblock}" if blocked.unblock else ""
         return f"The gate is {blocked.step}, which is blocked{unblock}"
-    waiting = next((l for l in lines if l.state == WAITING and not l.heading), None)
-    if waiting is not None:
-        by_step = {l.step: l for l in lines}
-        behind = next((by_step[n] for n in waiting.needs if n in by_step and by_step[n].state != DONE), None)
-        if behind is None:
-            behind = next((l for l in lines if l.state == WAITING and l is not waiting
-                           and l.step in (waiting.group, *waiting.needs)), None)
-        if behind is not None:
-            what = f"the collection {behind.step}" if behind.kind == "collect" else behind.step
-            return (f"The gate is {waiting.step}, behind {what}, {behind.have:,} of {behind.need:,} done")
-        return f"The gate is {waiting.step}, which waits on other steps first"
     summary = plan.summary
     if summary.days_left:
-        return f"The longest wait is {summary.days_left:,} days, set by {summary.days_set_by}"
-    return "Nothing holds this plan up: no step waits on another"
+        # A clock is the gate whenever there is one: every other step can be
+        # done today, and this one cannot be hurried.
+        return f"The gate is time: {summary.days_left:,} days, set by {summary.days_set_by}"
+    by_step = {l.step: l for l in plan.lines}
+    for waiting in (l for l in lines if l.state == WAITING):
+        # What it waits on that cannot simply be done now: a step that is
+        # itself waiting, or open-ended earning and collecting.  A step that
+        # only waits on something ready to do is a queue, not a gate.
+        behind = [by_step[n] for n in waiting.needs if n in by_step and by_step[n].state != DONE]
+        stuck = next((b for b in behind if b.state != READY or b.kind in ("collect", "earn")), None)
+        if stuck is not None:
+            what = f"the collection {stuck.step}" if stuck.kind == "collect" else stuck.step
+            return f"The gate is {waiting.step}, behind {what}, {stuck.have:,} of {stuck.need:,} done"
+    waiting = next((l for l in lines if l.state == WAITING), None)
+    if waiting is not None:
+        return f"Nothing is gated: {waiting.step} only waits on steps you can do today"
+    return "Nothing is gated: no step waits on another"
 
 
 def _ways(more: Mapping[str, Any]) -> list[dict[str, Any]]:

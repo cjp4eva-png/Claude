@@ -52,18 +52,20 @@ class NotSayable(ValueError):
 def gold(copper: int | float | None) -> str:
     """Coin rounded the way a person says it.
 
-    "992 gold" for anything a gold or more; "about 14 silver" under a gold;
-    "under a silver" below that.  The screens round coin for display the same
-    way where they give an "about" figure; the exact figure stays in the rows.
+    "992 gold" from a hundred gold up; "1 gold 87 silver" between one and a
+    hundred, where the silver still decides a price; "87 silver" under a gold;
+    copper under a silver.  The exact figure stays in the rows.
     """
     if copper is None:
         return "an unknown amount"
     value = int(round(float(copper)))
     negative = value < 0
     value = abs(value)
-    if value >= 10_000:
-        whole = round(value / 10_000)
-        said = f"{whole:,} gold"
+    if value >= 1_000_000:
+        said = f"{round(value / 10_000):,} gold"
+    elif value >= 10_000:
+        whole, silver = divmod(round(value / 100), 100)
+        said = f"{whole} gold" + (f" {silver} silver" if silver else "")
     elif value >= 100:
         said = f"{round(value / 100)} silver"
     elif value > 0:
@@ -145,7 +147,9 @@ def problems(spoken: str) -> list[str]:
     if re.search(r"\b\d[\d,]*g \d+s\b|\b\d+s \d+c\b", spoken):
         found.append("coin not said as gold")
     for said in sentences(spoken):
-        if said.count(",") + said.count(";") >= MOST_LISTED + 2 and " and " in said:
+        # "a, b, c and d": three separating commas and an "and" is a fourth
+        # thing.  A thousands comma ("3,000") has no space after it and is not one.
+        if said.count(", ") >= MOST_LISTED and " and " in said:
             found.append(f"a list longer than {MOST_LISTED} in one sentence")
             break
     return found
