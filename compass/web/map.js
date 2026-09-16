@@ -268,20 +268,30 @@
     });
   }
 
+  // Every line the panel shows says where its fact came from, the way every
+  // card in the window does.  The panel is 320 pixels wide, so it says it where
+  // a line's worth of words will not fit: on the line itself, to rest on.
+  function source(el, said) {
+    if (said) el.title = said;
+    return el;
+  }
+
   function lines(d) {
     var where = document.getElementById("cc-map-lines");
     if (!where) return;
     where.textContent = "";
-    where.appendChild(node("p", "mapline name", d.this_map.line));
+    where.appendChild(source(node("p", "mapline name", d.this_map.line),
+                             d.this_map.source));
     var position = node("p", "mapline position");
     position.appendChild(node("strong", null, d.position.title + ": "));
     position.appendChild(document.createTextNode(d.position.line));
-    where.appendChild(position);
+    where.appendChild(source(position, d.position.source));
     (d.timed.rows || []).forEach(function (row) {
-      where.appendChild(node("p", "mapline timed", row.line));
+      where.appendChild(source(node("p", "mapline timed", row.line), d.timed.source));
     });
     if (!(d.timed.rows || []).length && d.timed.empty) {
-      where.appendChild(node("p", "mapline timed quiet", d.timed.empty));
+      where.appendChild(source(node("p", "mapline timed quiet", d.timed.empty),
+                               d.timed.source));
     }
     var pin = node("p", "mapline pin");
     if (d.pin.name) {
@@ -289,10 +299,13 @@
       pin.appendChild(document.createTextNode(d.pin.name + " · " + d.pin.line));
       // A click on the pin's own line clears it, as the board has it.
       pin.className = "mapline pin clickable";
-      pin.title = d.pin.clear;
+      // What the click does, and where the fact came from: this line is the one
+      // that has both to say.
+      pin.title = d.pin.clear + (d.pin.source ? " · " + d.pin.source : "");
       pin.addEventListener("click", clear);
     } else {
       pin.textContent = d.pin.line;
+      source(pin, d.pin.source);
     }
     where.appendChild(pin);
     if (d.pin.elsewhere) {

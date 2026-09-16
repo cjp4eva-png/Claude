@@ -35,6 +35,7 @@ POSITION_SOURCE = ("from Black Box on the PC that plays, once a second over the 
                    "the game only tells the PC it runs on")
 TIMED_SOURCE = "the game's clock, from the Estreya schedule"
 WVW_SOURCE = "owner and last flip from the match feed, read once a minute while a WvW map is shown"
+PIN_SOURCE = "the waypoint chip you clicked on the Command Center"
 
 #: The empty words.  Nothing here sounds and nothing pops up.
 NO_TILE = "no tile"
@@ -194,7 +195,8 @@ def pin_card(pin: Mapping[str, Any] | None, showing: Any = None) -> dict[str, An
     pin's own line clears it.
     """
     if not pin:
-        return {"title": PIN, "name": "", "line": NO_PIN, "elsewhere": "", "clear": ""}
+        return {"title": PIN, "name": "", "line": NO_PIN, "elsewhere": "", "clear": "",
+                "source": PIN_SOURCE}
     name = str(pin.get("name") or "")
     where = str(pin.get("from") or "")
     line = f"placed when you clicked its chip on the Command Center ({where})" if where else \
@@ -203,7 +205,7 @@ def pin_card(pin: Mapping[str, Any] | None, showing: Any = None) -> dict[str, An
     if showing is not None and pin.get("map_id") not in (None, showing.id):
         elsewhere = f"pin on {pin.get('map_name') or 'another map'} · show"
     return {"title": PIN, "name": name, "line": f"{line} · one pin at a time",
-            "elsewhere": elsewhere, "clear": "clear the pin",
+            "elsewhere": elsewhere, "clear": "clear the pin", "source": PIN_SOURCE,
             "chat_link": str(pin.get("chat_link") or ""),
             "map_id": pin.get("map_id"), "map_name": pin.get("map_name") or ""}
 
@@ -215,7 +217,7 @@ def panel(**parts: Any) -> dict[str, Any]:
 
 __all__ = ["TITLE", "SUBLINE", "BUTTON", "WINDOW_TITLE", "CARDS", "THIS_MAP", "YOUR_POSITION",
            "TIMED_HERE", "PLACES", "WVW", "PIN", "THIS_MAP_SOURCE", "PLACES_SOURCE",
-           "TIMED_SOURCE", "WVW_SOURCE", "NO_TILE", "NO_POSITION", "NOT_WVW", "NOTHING_TIMED",
+           "TIMED_SOURCE", "WVW_SOURCE", "PIN_SOURCE", "NO_TILE", "NO_POSITION", "NOT_WVW", "NOTHING_TIMED",
            "NO_PIN", "NO_MAP", "POSITION_SOURCE", "position_card",
            "BECAUSE_POSITION", "BECAUSE_DROP", "BECAUSE_PIN",
            "BECAUSE_CHOSEN", "this_map", "drop_words", "places_card", "timed_card", "wvw_card",

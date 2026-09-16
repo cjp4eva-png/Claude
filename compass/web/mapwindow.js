@@ -108,7 +108,7 @@
     } else {
       parts.push(line(d.pin.line, "quiet"));
     }
-    return card(d.pin.title, parts);
+    return card(d.pin.title, parts, d.pin.source);
   }
 
   function legend(d) {
