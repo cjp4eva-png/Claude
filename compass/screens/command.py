@@ -1047,6 +1047,10 @@ def checklist(account: Any, mine: Any, store: ProjectStore, plans: Mapping[str, 
         yours.append(row)
     ages = account.ages(now) if account is not None else {}
     read = _read_ago(ages.get("account_minutes"))
+    from .ages import ahead_words
+
+    if account is not None and ahead_words(getattr(account, "account_at", ""), now):
+        read = f"read {ahead_words(account.account_at, now)}"
     failed = getattr(account, "account_failed", "") if account is not None else ""
     if failed:
         read = failed

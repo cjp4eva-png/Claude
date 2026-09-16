@@ -41,6 +41,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
+from gw2api.clock import utc_now
 from gw2api.client import GW2Client
 from gw2api.observability import fields, get_logger
 from gw2api.provenance import new_request_id
@@ -785,7 +786,7 @@ class AppState:
             return {"ok": False, "problem": "no API key is set, so the account cannot be read"}
         with self._account_lock:
             started = time.monotonic()
-            now = _dt.datetime.now(tz=_dt.timezone.utc)
+            now = utc_now()
             run_id = new_request_id()
             archive = Path(self.settings.storage.directory) / "market"
             problems: list[str] = []
@@ -1069,7 +1070,7 @@ class AppState:
         from .screens import market as screen
 
         graph, ledger = self.snapshot()
-        now = _dt.datetime.now(tz=_dt.timezone.utc)
+        now = utc_now()
         graph.market.ages(now)                       # reads the depth headers alone
         # "The full book" is the hourly sweep of all 27,987 items, which is what
         # the flips list rests on.  The fast lane reads 669 of them every five
@@ -1245,7 +1246,7 @@ class AppState:
             return {"error": f"no item with id {item_id}"}
         client = self.client()
         before = int(getattr(client, "requests_made", 0) or 0)
-        now = _dt.datetime.now(tz=_dt.timezone.utc)
+        now = utc_now()
         rows: dict[str, Any] = {}
         for endpoint in ("commerce/prices", "commerce/listings"):
             try:
@@ -3048,7 +3049,7 @@ class CompassHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:  # noqa: N802
         parsed = urllib.parse.urlparse(self.path)
         path, query = parsed.path, urllib.parse.parse_qs(parsed.query)
-        now = _dt.datetime.now(tz=_dt.timezone.utc)
+        now = utc_now()
         state = self.state
         try:
             if path == "/map":

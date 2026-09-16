@@ -169,12 +169,19 @@ def _finite(value: Any) -> float:
     return number
 
 
-def ago_words(seconds: float | None) -> str:
+def ago_words(seconds: float | None, arrived_at: Any = "") -> str:
     """"12 s ago", "3 min ago", "10 h ago", "2 days ago": never seconds above a minute.
 
     "34563 s ago" was the health window's position clause for a packet nine and a
-    half hours old.
+    half hours old.  A packet stamped after this PC's now - its clock behind the
+    one that wrote it - reads "at 17:58 (ahead of this PC's clock)", never "0 s ago".
     """
+    if arrived_at:
+        from ..screens.ages import ahead_words
+
+        ahead = ahead_words(arrived_at)
+        if ahead:
+            return ahead
     if seconds is None:
         return "at a time not recorded"
     if seconds < 60:
@@ -504,7 +511,7 @@ def where_words(position: Position, found_name: str, now: _dt.datetime) -> str:
     who = position.character or "someone"
     where = map_words(found_name, position.map_id)
     machine = f", from {position.machine}" if position.machine else ""
-    return f"{who} on {where}{machine}, {ago_words(position.seconds_since(now))}"
+    return f"{who} on {where}{machine}, {ago_words(position.seconds_since(now), position.arrived_at)}"
 
 
 def health_clause(position: Position | None, found_name: str, now: _dt.datetime, *,

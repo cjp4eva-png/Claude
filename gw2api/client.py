@@ -24,7 +24,7 @@ from urllib.parse import urlencode, quote, unquote
 
 from .availability import AvailabilityRegistry
 from .cache import StaticCache, cache_key, is_static
-from .clock import Clock, SystemClock
+from .clock import CLOCK_GUARD, Clock, SystemClock
 from .config import Config
 from .enums import FIELD_ENUMS, EnumRegistry, normalize_enums
 from .errors import (
@@ -357,6 +357,10 @@ class GW2Client:
                     "GET", url, headers=headers, timeout=timeout or self.config.timeout
                 )
                 body = response.json()
+                if isinstance(self.clock, SystemClock):
+                    # Every answer carries the API's own time; this PC's clock is
+                    # held against it (correction 12, section 7).
+                    CLOCK_GUARD.note_header(response.headers.get("Date"))
                 decision = classify(
                     status=response.status,
                     body=body,

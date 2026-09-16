@@ -42,7 +42,9 @@ NO_ARGUMENTS = {"type": "object", "properties": {}, "additionalProperties": Fals
 
 
 def _now() -> _dt.datetime:
-    return _dt.datetime.now(tz=_dt.timezone.utc)
+    from gw2api.clock import utc_now
+
+    return utc_now()
 
 
 def _minutes_since(stamp: Any, now: _dt.datetime) -> float | None:

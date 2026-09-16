@@ -153,9 +153,9 @@ def position_card(position: Any, found: Any, now: _dt.datetime, *,
     elif ago >= GONE_SECONDS:
         line = f"last seen at {_clock(position.arrived_at)} on {where}"
     elif ago >= STALE_SECONDS:
-        line = f"{who} on {where} · last seen {ago_words(ago)}"
+        line = f"{who} on {where} · last seen {ago_words(ago, position.arrived_at)}"
     else:
-        line = f"{who} on {where} · {ago_words(ago)}"
+        line = f"{who} on {where} · {ago_words(ago, position.arrived_at)}"
     if problem:
         line = f"{line} · {problem}"
     return {"title": YOUR_POSITION, "line": line, "dot": dot, "source": POSITION_SOURCE}

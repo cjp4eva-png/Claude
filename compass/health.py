@@ -130,9 +130,14 @@ def day_and_month(stamp: Any) -> str:
 
 def ago(stamp: Any, now: _dt.datetime) -> str:
     """"2 min ago", "3 h ago", "3 days ago" - what the four cells show."""
+    from .screens.ages import ahead_words
+
     parsed = parse_time(str(stamp)) if stamp else None
     if parsed is None:
         return "never"
+    ahead = ahead_words(stamp, now)
+    if ahead:
+        return ahead
     minutes = max(0.0, (now - parsed).total_seconds() / 60.0)
     if minutes < 1.5:
         return "just now"
@@ -303,6 +308,7 @@ def _recorder_row(settings: Settings, now: _dt.datetime) -> Row:
     if running is not None and running.started_at is not None:
         requests += f" since {running.started_at.astimezone():%H:%M}"
     key = health.get("api_key_words") or f"API key {health.get('api_key') or 'not checked'}"
+    clock_words = str((health.get("clock") or {}).get("words") or "")
     notes = [cadences, f"{key} · {requests} · {_megabytes(running.memory_mb if running else None)}"]
     # The recorder listens for the position Black Box sends from the playing PC,
     # so this row is where a feed that is not arriving shows.
@@ -310,6 +316,9 @@ def _recorder_row(settings: Settings, now: _dt.datetime) -> Row:
     # "working: full depth, chunk 42 of 140".  Between jobs there is nothing to say.
     if health.get("doing"):
         notes.insert(0, f"working: {health['doing']}")
+    if clock_words:
+        # "this PC's clock is 180 minutes behind the API since 14:58", first.
+        notes.insert(0, clock_words)
     feed = (health.get("position") or {})
     if feed.get("clause"):
         notes.append(str(feed["clause"]))
@@ -1013,7 +1022,15 @@ def picture(settings: Settings, *, now: _dt.datetime | None = None, fresh: bool 
     Held for a few seconds so the page and the watcher that flashes the taskbar
     share one look at the archive rather than taking two.
     """
-    now = now or _dt.datetime.now(tz=_dt.timezone.utc)
+    if now is None:
+        # Ages on the API's clock: this window asks the API nothing itself, so it
+        # takes what the recorder measured against every answer it had.
+        from gw2api.clock import CLOCK_GUARD
+
+        said = ((_read_json(Path(settings.storage.state_directory) / "market" / "market-health.json")[0]
+                 or {}).get("clock") or {})
+        CLOCK_GUARD.adopt(float(said.get("skew_seconds") or 0.0), parse_time(said.get("since")))
+        now = CLOCK_GUARD.now()
     with _LOCK:
         held = _LAST.get("picture")
         at = _LAST.get("at")

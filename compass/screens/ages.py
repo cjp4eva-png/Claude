@@ -21,6 +21,34 @@ NO_PRICES = "prices: nothing on record says when these were taken"
 FROM = "prices from {clock}, {age}"
 
 
+#: A stamp later than this PC's clock.  Never a negative age, and never "just
+#: now" for something whose time has not come on this PC.
+AHEAD = "at {clock} (ahead of this PC's clock)"
+#: How far ahead a stamp may be before it is said as ahead: a second or two is
+#: two clocks agreeing.
+AHEAD_SECONDS = 60.0
+
+
+def ahead_words(stamp: Any, now: _dt.datetime | None = None) -> str:
+    """"at 17:58 (ahead of this PC's clock)" for a stamp in this PC's future, else ""."""
+    try:
+        taken = _dt.datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return ""
+    if taken.tzinfo is None:
+        taken = taken.replace(tzinfo=_dt.timezone.utc)
+    now = now or _now()
+    if (taken - now).total_seconds() <= AHEAD_SECONDS:
+        return ""
+    return AHEAD.format(clock=f"{taken.astimezone():%H:%M}")
+
+
+def _now() -> _dt.datetime:
+    from gw2api.clock import utc_now
+
+    return utc_now()
+
+
 def age_words(minutes: float | None) -> str:
     """"just now", "12 min ago", "3.1 h ago" - the same ladder the rest uses."""
     if minutes is None:
@@ -66,9 +94,12 @@ def when(stamp: str, now: _dt.datetime | None = None, working: bool = False) -> 
         return NO_PRICES
     if taken.tzinfo is None:
         taken = taken.replace(tzinfo=_dt.timezone.utc)
-    now = now or _dt.datetime.now(tz=_dt.timezone.utc)
+    now = now or _now()
+    ahead = ahead_words(stamp, now)
+    if ahead:
+        return f"prices {ahead}"
     minutes = max(0.0, (now - taken).total_seconds() / 60)
     return FROM.format(clock=f"{taken.astimezone():%H:%M}", age=age_words(minutes))
 
 
-__all__ = ["age_words", "clock", "when", "NO_PRICES", "FROM", "BEING_WORKED_OUT"]
+__all__ = ["age_words", "clock", "when", "ahead_words", "NO_PRICES", "FROM", "BEING_WORKED_OUT", "AHEAD"]

@@ -155,7 +155,9 @@ def minutes_old(stamp: Any, now: _dt.datetime | None = None) -> float | None:
         return None
     if taken.tzinfo is None:
         taken = taken.replace(tzinfo=_dt.timezone.utc)
-    now = now or _dt.datetime.now(tz=_dt.timezone.utc)
+    from gw2api.clock import utc_now
+
+    now = now or utc_now()
     return max(0.0, (now - taken).total_seconds() / 60.0)
 
 

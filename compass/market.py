@@ -73,6 +73,12 @@ def api_words(message: Any) -> str:
     return (text.rsplit(": ", 1)[-1].strip() or "no reason given").lower()
 
 
+def _clock_health() -> dict[str, Any] | None:
+    from gw2api.clock import CLOCK_GUARD
+
+    return CLOCK_GUARD.to_health()
+
+
 def parse_clock(stamp: Any) -> str:
     """An ISO stamp as this PC's clock reads it: 10:18."""
     try:
@@ -1349,6 +1355,8 @@ class MarketRecorder:
             # Whole files it is working around, a newer snapshot that was cut, and
             # ids a stopped sweep still owes.
             "unreadable": UNREADABLE.words(),
+            # This PC's clock against the API's: the skew in use and since when.
+            "clock": _clock_health(),
             "incomplete": self.incomplete_words(),
             "owes": {name: dict(owed) for name, owed in self.owed.items()},
             "log_lines_lost": lost_log_lines(),
