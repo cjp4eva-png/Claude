@@ -34,6 +34,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
+from gw2api.storage import replace_patiently
+
 from .graph.curated import ForgeIngredient, ForgeRecipe
 
 DIRNAME = "recipes"
@@ -406,7 +408,7 @@ class Disagreements:
                    "disagreements": [d.to_dict() for d in self.found.values()]}
         tmp = self.path.with_suffix(self.path.suffix + ".tmp")
         tmp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-        tmp.replace(self.path)
+        replace_patiently(tmp, self.path)
         return self.path
 
 

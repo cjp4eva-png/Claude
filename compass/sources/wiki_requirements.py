@@ -38,7 +38,7 @@ from urllib.parse import urlencode
 from gw2api.observability import get_logger
 from gw2api.provenance import new_request_id
 from gw2api.settings import Settings
-from gw2api.storage import write_json_atomically
+from gw2api.storage import write_json_atomically, replace_patiently
 
 from ..http import HttpClient
 from ..manifest import parse_time
@@ -737,7 +737,7 @@ class WikiRequirementsSource(ReferenceSource):
                 part = parts / (_safe_name(query.name) + ".jsonl")
                 if part.is_file():
                     out.write(part.read_text(encoding="utf-8"))
-        tmp.replace(target)
+        replace_patiently(tmp, target)
         return Fetched(path=target, origin=f"{settings.reference.wiki_api_url} ask",
                        upstream_version=f"{facts:,} facts")
 

@@ -38,6 +38,8 @@ from typing import Any, Iterable, Mapping
 from gw2api.provenance import new_request_id
 from gw2api.settings import Settings
 
+from gw2api.storage import replace_patiently
+
 from ..http import HttpClient
 from ..pipeline import Fetched, ReferenceSource, RefreshError, Validation
 from .arenanet import HEADER_KEY, read_header, read_rows
@@ -717,7 +719,7 @@ class WikiSpotsSource(ReferenceSource):
                 out.write(json.dumps({**row, "pulled_at": observed, "api_url": api,
                                       "request_id": request_id, "source": "gw2_wiki",
                                       "confidence": self.confidence}) + "\n")
-        tmp.replace(target)
+        replace_patiently(tmp, target)
         return Fetched(path=target, origin=f"{api} parse", upstream_version=f"{len(rows):,} spots")
 
     def _row(self, seed: Seed, text: str, places: Any, requirements: Any,

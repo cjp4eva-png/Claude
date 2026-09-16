@@ -35,6 +35,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
+from gw2api.storage import replace_patiently
+
 from .archive import iter_snapshot
 from .recipes import DIRNAME, day_and_month
 
@@ -197,7 +199,7 @@ class Questions:
                    "questions": [q.to_dict() for q in self.questions]}
         tmp = self.path.with_suffix(self.path.suffix + ".tmp")
         tmp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-        tmp.replace(self.path)
+        replace_patiently(tmp, self.path)
         return self.path
 
     @property
@@ -369,7 +371,7 @@ class ForgeWatch:
                    "at": at, "counts": {str(k): v for k, v in sorted(counts.items())}}
         tmp = path.with_suffix(path.suffix + ".tmp")
         tmp.write_text(json.dumps(payload) + "\n", encoding="utf-8")
-        tmp.replace(path)
+        replace_patiently(tmp, path)
         return path
 
     # -- one look -----------------------------------------------------------

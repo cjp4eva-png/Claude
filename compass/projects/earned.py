@@ -32,6 +32,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
+from gw2api.storage import replace_patiently
+
 FILENAME = "earned-by-playing.json"
 
 
@@ -207,7 +209,7 @@ class EarnedTable:
         }
         tmp = path.with_suffix(path.suffix + ".tmp")
         tmp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-        tmp.replace(path)
+        replace_patiently(tmp, path)
         return path
 
     @classmethod

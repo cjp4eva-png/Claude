@@ -178,6 +178,48 @@ FROZEN_NOTE = ("Its task cannot replace it while it is frozen: end pythonw.exe P
 FROZEN = "frozen"
 
 
+def _cannot_write(health: Mapping[str, Any]) -> list[str]:
+    """What a program says it could not write, one sentence each, oldest first.
+
+    "cannot write sweep-prices.json: [WinError 5] Access is denied, since 10:18".
+    The program keeps the sentence until a write in that folder works again, so a
+    row that shows one is a row with a fault in it now, not a memory of one.
+    """
+    said = [str(t.get("words")) for t in (health.get("cannot_write") or ())
+            if isinstance(t, Mapping) and t.get("words")]
+    lost = health.get("log_lines_lost") or {}
+    if isinstance(lost, Mapping) and lost.get("count") and not lost.get("healed_at"):
+        said.append(f"{int(lost['count']):,} log lines lost since {when(lost.get('since'))}")
+    return said
+
+
+def _lost_lines_note(health: Mapping[str, Any]) -> str:
+    """A log that lost lines and has recovered: said once, grey, with the count."""
+    lost = health.get("log_lines_lost") or {}
+    if not isinstance(lost, Mapping) or not lost.get("count") or not lost.get("healed_at"):
+        return ""
+    return (f"{int(lost['count']):,} log lines lost between {when(lost.get('since'))} "
+            f"and {when(lost.get('healed_at'))}")
+
+
+def _with_write_faults(row: Row, health: Mapping[str, Any]) -> Row:
+    """A live program that cannot write is red, with the sentence that says why."""
+    faults = _cannot_write(health)
+    healed = _lost_lines_note(health)
+    if healed:
+        row.notes.append(healed)
+    if not faults:
+        return row
+    return Row(row.key, row.name, Chip("cannot write", "bad"), faults[0],
+               faults[1:] + ([row.saying] if row.saying else []) + row.notes, problem=True)
+
+
+def _ended(health: Mapping[str, Any] | None) -> str:
+    """"ended: KeyError: 'id'", when the program wrote its last words."""
+    said = str((health or {}).get("ended") or "")
+    return said if said.startswith("ended") else (f"ended: {said}" if said else "")
+
+
 def _stopped_row(key: str, name: str, last_heard: Any, restart: str, trailing: str,
                  now: _dt.datetime, *, minutes_to_restart: int = 5) -> Row:
     """A program that is not running at all, in the board's words.
@@ -270,10 +312,13 @@ def _recorder_row(settings: Settings, now: _dt.datetime) -> Row:
         if running is not None:
             return _frozen_row("recorder", "Market recorder", health.get("checked_at"),
                                running, trailing, now)
-        return _stopped_row("recorder", "Market recorder", health.get("checked_at"),
-                            "Its task restarts it within 5 minutes. If this line is still red at "
-                            "{by}, something else is wrong.", trailing, now)
-    return Row("recorder", "Market recorder", Chip("alive"), saying, notes)
+        row = _stopped_row("recorder", "Market recorder", health.get("checked_at"),
+                           "Its task restarts it within 5 minutes. If this line is still red at "
+                           "{by}, something else is wrong.", trailing, now)
+        if _ended(health):
+            row.notes.insert(0, _ended(health))
+        return row
+    return _with_write_faults(Row("recorder", "Market recorder", Chip("alive"), saying, notes), health)
 
 
 def _cadence(jobs: Mapping[str, Any], name: str, shape: str, *, hourly: bool = False) -> str:
@@ -328,10 +373,13 @@ def _puller_row(settings: Settings, now: _dt.datetime) -> Row:
         if running is not None:
             return _frozen_row("puller", "gw2.app puller", health.get("written_at"),
                                running, trailing, now)
-        return _stopped_row("puller", "gw2.app puller", health.get("written_at"),
-                            "Its task restarts it within 5 minutes. If this line is still red at "
-                            "{by}, something else is wrong.", trailing, now)
-    return Row("puller", "gw2.app puller", chip, saying, notes)
+        row = _stopped_row("puller", "gw2.app puller", health.get("written_at"),
+                           "Its task restarts it within 5 minutes. If this line is still red at "
+                           "{by}, something else is wrong.", trailing, now)
+        if _ended(health):
+            row.notes.insert(0, _ended(health))
+        return row
+    return _with_write_faults(Row("puller", "gw2.app puller", chip, saying, notes), health)
 
 
 def _peu_words(lane: Mapping[str, Any]) -> str:
@@ -368,10 +416,15 @@ def _refresh_row(settings: Settings, now: _dt.datetime) -> Row:
             return _frozen_row("refresh", "Refresh job", health.get("written_at"),
                                running, trailing, now)
         # A minute, not five: the puller is what puts this one back up.
-        return _stopped_row("refresh", "Refresh job", health.get("written_at"),
-                            "The puller restarts it within a minute. If this line is still red at "
-                            "{by}, something else is wrong.", trailing, now,
-                            minutes_to_restart=1)
+        row = _stopped_row("refresh", "Refresh job", health.get("written_at"),
+                           "The puller restarts it within a minute. If this line is still red at "
+                           "{by}, something else is wrong.", trailing, now,
+                           minutes_to_restart=1)
+        if _ended(health):
+            row.notes.insert(0, _ended(health))
+        return row
+    if _cannot_write(health):
+        return _with_write_faults(Row("refresh", "Refresh job", Chip("waiting"), "", notes), health)
     standing_off = health.get("backoff_until")
     if standing_off:
         until = now + _dt.timedelta(seconds=float(standing_off))

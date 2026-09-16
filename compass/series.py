@@ -29,7 +29,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, Iterator
 
-from gw2api.storage import write_json_atomically
+from gw2api.storage import write_json_atomically, replace_patiently
 
 from .archive import iter_snapshot, open_text
 from .manifest import parse_time
@@ -150,7 +150,7 @@ class SeriesStore:
                 with plain.open("rb") as src, gzip.open(tmp, "wb", compresslevel=6) as dst:
                     for block in iter(lambda: src.read(1024 * 1024), b""):
                         dst.write(block)
-                os.replace(tmp, packed)
+                replace_patiently(tmp, packed)
                 plain.unlink()
             except OSError:
                 tmp.unlink(missing_ok=True)

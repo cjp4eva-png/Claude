@@ -33,6 +33,8 @@ from gw2api.errors import GW2Error
 from gw2api.observability import fields, get_logger
 from gw2api.settings import Settings
 
+from gw2api.storage import replace_patiently
+
 from .manifest import MANIFEST_FILENAME, Manifest, SourceEntry, parse_time
 
 #: Entries the manifest may still carry that no source module answers for any
@@ -750,7 +752,7 @@ class ReferenceStore:
         # 6. adopt - or hold for review
         if entry.has_copy and not self.auto_adopt(name):
             pending = self.pending_path(source)
-            os.replace(fetched.path, pending)
+            replace_patiently(fetched.path, pending)
             entry.pending = {
                 "file": str(pending.relative_to(self.root)),
                 "content_hash": content_hash,
@@ -787,8 +789,8 @@ class ReferenceStore:
             # golden question which no longer answers has something to go back
             # to.  A rename is instant whatever the file weighs.
             if live.is_file():
-                os.replace(live, previous)
-            os.replace(fetched.path, live)
+                replace_patiently(live, previous)
+            replace_patiently(fetched.path, live)
         except OSError as exc:
             return self._failure(
                 entry, staging,
@@ -845,7 +847,7 @@ class ReferenceStore:
         if not failures:
             return []
         if previous.is_file():
-            os.replace(previous, live)
+            replace_patiently(previous, live)
         else:
             live.unlink(missing_ok=True)       # there was nothing before: leave nothing behind
         return failures
@@ -868,7 +870,7 @@ class ReferenceStore:
         previous = dict(entry.record_counts)
         changes = list(entry.pending.get("changes") or [])
         kept = self._archive(source, entry, live) if (source.keep_history and live.is_file()) else None
-        os.replace(pending, live)
+        replace_patiently(pending, live)
         if source.keep_history:
             self._record_changes(source, now, entry.pending.get("upstream_version"), changes)
         self._after_adopt(source, live, kept, now)

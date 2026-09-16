@@ -69,6 +69,25 @@ class SecretFilter(logging.Filter):
 #: How long to wait before trying a rollover again after one was refused.
 ROLLOVER_RETRY_SECONDS = 60.0
 
+#: Log lines this process could not write, since when, and why.  Every health
+#: file carries it: a log that has stopped growing is otherwise invisible.
+LOST_LINES: dict[str, Any] = {"count": 0, "since": None, "reason": "", "healed_at": None}
+
+
+def lost_log_lines() -> dict[str, Any] | None:
+    """The count for a health file, or None when no line has been lost."""
+    if not LOST_LINES["count"]:
+        return None
+    healed = LOST_LINES["healed_at"]
+    return {"count": LOST_LINES["count"], "reason": LOST_LINES["reason"],
+            "since": _iso(LOST_LINES["since"]), "healed_at": _iso(healed) if healed else None}
+
+
+def _iso(stamp: float | None) -> str | None:
+    import datetime as _dt
+
+    return _dt.datetime.fromtimestamp(stamp, tz=_dt.timezone.utc).isoformat() if stamp else None
+
 
 class SharedRotatingFileHandler(logging.handlers.RotatingFileHandler):
     """A rollover that would rather keep writing than go silent.
@@ -90,6 +109,44 @@ class SharedRotatingFileHandler(logging.handlers.RotatingFileHandler):
         self._retry_rollover_at = 0.0
         #: Set when a rollover was refused, so the status command can say so.
         self.rollover_refused = ""
+        self._failed_this_line = False
+
+    def emit(self, record: logging.LogRecord) -> None:
+        """Write the line; a line that cannot be written is counted, never shouted.
+
+        The logging module's own answer to a failed write is a traceback on
+        stderr - "--- Logging error ---" - which a windowless program does not
+        have.  On 16 September a full logs folder lost 150 seconds of the
+        recorder's lines that way, every one of them, with nothing anywhere to
+        say so.  Now each lost line is counted, the count goes into the program's
+        health file, and the first line that lands again takes the fault away.
+        """
+        self._failed_this_line = False
+        super().emit(record)
+        if not self._failed_this_line and LOST_LINES["count"] and LOST_LINES["healed_at"] is None:
+            LOST_LINES["healed_at"] = time.time()
+            try:
+                from .storage import TROUBLES
+
+                TROUBLES.written(Path(self.baseFilename).parent)
+            except Exception:                    # noqa: BLE001 - never the reason a line is lost
+                pass
+
+    def handleError(self, record: logging.LogRecord) -> None:     # noqa: N802 - stdlib name
+        self._failed_this_line = True
+        exc = sys.exc_info()[1]
+        LOST_LINES["count"] += 1
+        LOST_LINES["healed_at"] = None
+        if LOST_LINES["since"] is None:
+            LOST_LINES["since"] = time.time()
+        LOST_LINES["reason"] = f"{exc.__class__.__name__}: {exc}" if exc else "unknown"
+        try:
+            from .storage import TROUBLES
+
+            if exc is not None:
+                TROUBLES.failed(self.baseFilename, exc)
+        except Exception:                        # noqa: BLE001 - a lost line stays lost, quietly
+            pass
 
     def shouldRollover(self, record: logging.LogRecord) -> int:      # noqa: N802 - stdlib name
         if not super().shouldRollover(record):
@@ -216,7 +273,7 @@ def request_line(
 
 __all__ = [
     "configure_logging", "get_logger", "SecretFilter", "fields",
-    "request_line", "LOGGER_NAME",
+    "request_line", "LOGGER_NAME", "lost_log_lines", "LOST_LINES",
 ]
 
 def working_set_mb() -> float | None:

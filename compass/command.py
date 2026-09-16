@@ -25,6 +25,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
+from gw2api.storage import replace_patiently
+
 DIRNAME = "command-center"
 FILENAME = "mine.json"
 
@@ -137,7 +139,7 @@ class Mine:
                    "activities": [a.to_dict() for a in self.activities]}
         tmp = self.path.with_suffix(self.path.suffix + ".tmp")
         tmp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-        tmp.replace(self.path)
+        replace_patiently(tmp, self.path)
         return self.path
 
     # -- changing it --------------------------------------------------------

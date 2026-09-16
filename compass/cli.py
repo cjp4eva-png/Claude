@@ -415,6 +415,7 @@ def _print_run(run) -> None:  # type: ignore[no-untyped-def]
 
 def cmd_market_run(args: argparse.Namespace) -> int:
     settings, recorder = _recorder(args)
+    LAST_WORDS.append(recorder.write_ended)
     try:
         lock = InstanceLock(recorder.state_dir / "recorder.lock").acquire(note="once" if args.once else "run")
     except RecorderAlreadyRunning as exc:
@@ -539,6 +540,7 @@ def cmd_gw2app_run(args: argparse.Namespace) -> int:
         # is read again before what he merely holds, and that before the rest.
         plan_ids=lambda: sorted(_plan_item_ids(args)),
     )
+    LAST_WORDS.append(puller.write_ended)
     print(f"{OK} Pulling gw2.app into {puller.root} at up to "
           f"{settings.market.gw2app_rate_per_second:g} requests a second. Press Ctrl+C to stop.")
     stop = threading.Event()
@@ -680,6 +682,7 @@ def cmd_refresh_job_run(args: argparse.Namespace) -> int:
         return 0
     args._lock = lock                            # held until the process exits
     job = RefreshJob(settings)
+    LAST_WORDS.append(job.write_ended)
     print(f"{OK} Refresh job: checking every "
           f"{settings.reference.refresh_interval_minutes:g} min at up to "
           f"{settings.reference.refresh_requests_per_second:g} requests a second. Press Ctrl+C to stop.")
@@ -2421,7 +2424,52 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+#: What each long-running program writes into its own health file when it ends
+#: on an error, so the health window can say why rather than only that it stopped.
+LAST_WORDS: list[Any] = []
+
+
+def last_words(exc: BaseException, args: argparse.Namespace | None = None) -> str:
+    """The traceback in the program's own log and "ended: <reason>" in its health file.
+
+    On 16 September the recorder and the puller both died with nothing in either
+    log: this boundary caught the error and printed it to a console that a
+    windowless program does not have, so the launchers' own handlers never ran
+    either.  Whatever else happens, a death leaves its reason where somebody can
+    read it afterwards.
+    """
+    import logging
+    import traceback
+
+    reason = f"{exc.__class__.__name__}: {exc}".strip()[:300]
+    if getattr(exc, "compass_last_words", False):
+        return reason
+    text = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
+    package = logging.getLogger("gw2api")
+    try:
+        if not any(isinstance(h, logging.FileHandler) for h in package.handlers):
+            # It died before its log was set up: the settings' log folder, and
+            # the file this command would have written to.
+            settings = load_settings(getattr(args, "config", None))
+            configure_logging(replace(settings.logging, console=False), filename=log_file_for(args))
+        package.critical("ended: %s\n%s", reason, text)
+    except BaseException:                    # noqa: BLE001 - the reason is still said below
+        pass
+    for say in list(LAST_WORDS):
+        try:
+            say(f"ended: {reason}")
+        except BaseException:                # noqa: BLE001 - last words must never raise
+            pass
+    try:
+        exc.compass_last_words = True        # type: ignore[attr-defined]
+    except (AttributeError, TypeError):
+        pass
+    return reason
+
+
+def main(argv: Sequence[str] | None = None, *, from_launcher: bool = False) -> int:
+    """The command line.  ``from_launcher``: a windowless launcher's call, which
+    wants the error back once its last words are written, so its own handler runs."""
     parser = build_parser()
     args = parser.parse_args(argv)
     if not getattr(args, "func", None):
@@ -2434,6 +2482,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("\nStopped.")
         return 0
     except BaseException as exc:  # noqa: BLE001 - the boundary that hides tracebacks
+        last_words(exc, args)
+        if from_launcher:
+            raise
         return report_failure(exc, debug=args.debug)
 
 

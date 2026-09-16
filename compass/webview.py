@@ -29,6 +29,8 @@ from ctypes import wintypes
 from pathlib import Path
 from typing import Any, Callable
 
+from gw2api.storage import replace_patiently
+
 LOADER_VERSION = "1.0.2903.40"
 LOADER_SHA256 = "462b36fd1be6ca9f7563466a89e57c41ef4a4def3e0a84fa885d203aea4a3aaf"
 LOADER_PACKAGE_URL = f"https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2/{LOADER_VERSION}"
@@ -99,7 +101,7 @@ def ensure_loader(reference_dir: str | Path, *, fetch: Callable[[str], bytes] | 
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_suffix(".dll.tmp")
     tmp.write_bytes(blob)
-    os.replace(tmp, target)
+    replace_patiently(tmp, target)
     if licence:
         (target.parent / "LICENSE.txt").write_bytes(licence)
     (target.parent / "manifest.json").write_text(json.dumps({

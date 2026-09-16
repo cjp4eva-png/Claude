@@ -28,7 +28,7 @@ from urllib.parse import urlencode
 
 from gw2api.provenance import new_request_id
 from gw2api.settings import Settings
-from gw2api.storage import write_json_atomically
+from gw2api.storage import write_json_atomically, replace_patiently
 
 from ..http import HttpClient
 from ..pipeline import Fetched, ReferenceSource, RefreshError, Validation
@@ -208,7 +208,7 @@ class WikiCategorySource(ReferenceSource):
         with tmp.open("w", encoding="utf-8") as out:
             out.write(json.dumps(header) + "\n")
             out.write(part.read_text(encoding="utf-8"))
-        tmp.replace(target)
+        replace_patiently(tmp, target)
         part.unlink(missing_ok=True)
         progress_path.unlink(missing_ok=True)
         latest = max((r.get("timestamp") or "" for r in read_rows(target)), default="")

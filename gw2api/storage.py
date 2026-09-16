@@ -16,8 +16,11 @@ from __future__ import annotations
 import datetime as _dt
 import hashlib
 import json
+import logging
 import os
 import tempfile
+import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
@@ -42,20 +45,187 @@ def fingerprint(ids: Sequence[Any], chunk_size: int) -> str:
     return digest.hexdigest()[:16]
 
 
+# --------------------------------------------------------------------------- #
+# A save that is refused                                                      #
+# --------------------------------------------------------------------------- #
+
+#: How many times a refused rename is tried, and over how long.  On Windows a
+#: rename over a file somebody is reading is refused outright - [WinError 5] -
+#: and the reader is usually a window that lets go within a second.  On 16
+#: September that refusal ended the recorder at 07:56:19 and the puller at
+#: 09:34:41, each on its first try.
+RENAME_TRIES = 10
+RENAME_SECONDS = 5.0
+
+
+def why_not(exc: BaseException) -> str:
+    """The reason a write failed, short: "[WinError 5] Access is denied"."""
+    if isinstance(exc, OSError):
+        winerror = getattr(exc, "winerror", None)
+        said = exc.strerror or str(exc)
+        return f"[WinError {winerror}] {said}" if winerror else said
+    return str(exc) or exc.__class__.__name__
+
+
+@dataclass
+class Trouble:
+    """One place a program cannot write, since when, and why."""
+
+    place: str
+    file: str
+    reason: str
+    since: _dt.datetime
+    last: _dt.datetime
+    tries: int = 1
+
+    def words(self) -> str:
+        """"cannot write sweep-prices.json: [WinError 5] Access is denied, since 10:18"."""
+        return f"cannot write {self.file}: {self.reason}, since {self.since.astimezone():%H:%M}"
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"place": self.place, "file": self.file, "reason": self.reason,
+                "since": self.since.isoformat(), "last": self.last.isoformat(),
+                "tries": self.tries, "words": self.words()}
+
+
+class WriteTroubles:
+    """Every place this process could not write, until a write there works again.
+
+    Kept per folder rather than per file: the archive writes a new file every
+    five minutes, and "the archive folder is read-only" is one fault however many
+    files it refuses.  A write that succeeds in the same folder is what heals it,
+    so the next pass that can write takes the sentence away by itself.
+
+    It never logs.  The logging handler reports its own failures here, and a
+    registry that logged would be a loop.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._open: dict[str, Trouble] = {}
+
+    @staticmethod
+    def _key(place: str | os.PathLike[str]) -> str:
+        return os.path.normcase(os.path.abspath(str(place)))
+
+    def failed(self, path: str | os.PathLike[str], exc: BaseException, *,
+               place: str | os.PathLike[str] | None = None,
+               now: _dt.datetime | None = None) -> Trouble:
+        now = now or _dt.datetime.now(tz=_dt.timezone.utc)
+        where = Path(place) if place is not None else Path(path).parent
+        key = self._key(where)
+        with self._lock:
+            held = self._open.get(key)
+            if held is None:
+                held = self._open[key] = Trouble(str(where), Path(path).name, why_not(exc), now, now)
+            else:
+                held.file, held.reason, held.last = Path(path).name, why_not(exc), now
+                held.tries += 1
+            return held
+
+    def written(self, place: str | os.PathLike[str]) -> bool:
+        """A write in this folder worked.  True when that healed something."""
+        key = self._key(place)
+        with self._lock:
+            if not self._open:
+                return False
+            return self._open.pop(key, None) is not None
+
+    def blocked(self, place: str | os.PathLike[str]) -> Trouble | None:
+        with self._lock:
+            return self._open.get(self._key(place))
+
+    def open(self) -> list[Trouble]:
+        with self._lock:
+            return sorted(self._open.values(), key=lambda t: t.since)
+
+    def to_health(self) -> list[dict[str, Any]]:
+        return [t.to_dict() for t in self.open()]
+
+    def clear(self) -> None:
+        with self._lock:
+            self._open.clear()
+
+
+#: The one registry for this process.  Every program's health file carries it.
+TROUBLES = WriteTroubles()
+
+
+def replace_patiently(source: str | os.PathLike[str], target: str | os.PathLike[str], *,
+                      tries: int = RENAME_TRIES, seconds: float = RENAME_SECONDS,
+                      log: Any = None) -> None:
+    """``os.replace``, tried again while somebody else holds the target.
+
+    Only a refusal is worth waiting for.  A folder that has gone read-only or a
+    disk that is full refuses the write before it ever reaches the rename, and
+    waiting does not change either; a missing source is a bug and says so at
+    once.  Each retry is a line in the log, so a slow save is visible; the last
+    refusal is raised for the caller to write down.
+    """
+    log = log or logging.getLogger("gw2api.storage")
+    pause = seconds / max(1, tries - 1)
+    for attempt in range(1, tries + 1):
+        try:
+            os.replace(source, target)
+        except PermissionError as exc:
+            if attempt == tries:
+                log.error("save refused %s", _fields(file=Path(target).name, tries=tries,
+                                                     reason=why_not(exc)))
+                raise
+            log.info("save retried %s", _fields(file=Path(target).name, attempt=attempt, of=tries,
+                                                 reason=why_not(exc)))
+            time.sleep(pause)
+            continue
+        if attempt > 1:
+            log.info("save landed %s", _fields(file=Path(target).name, attempt=attempt, of=tries))
+        return
+
+
+def _fields(**values: Any) -> str:
+    return " ".join(f"{k}={v}" for k, v in values.items() if v not in (None, ""))
+
+
+def temporary_beside(path: Path, suffix: str = ".tmp") -> Path:
+    """A temporary name that says which file it belongs to.
+
+    ``projects.json.8f2k1c.tmp``, never ``tmp8f2k1c.tmp``: a leftover that names
+    its file can be read back when the file itself is cut short, and one that
+    does not can only be thrown away.
+    """
+    handle = tempfile.NamedTemporaryFile("wb", dir=str(path.parent), prefix=f"{path.name}.",
+                                         suffix=suffix, delete=False)
+    handle.close()
+    return Path(handle.name)
+
+
 def write_json_atomically(path: Path, payload: Mapping[str, Any]) -> Path:
-    """Write via a temporary file and rename, so a crash cannot truncate it."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    handle = tempfile.NamedTemporaryFile(
-        "w", encoding="utf-8", dir=str(path.parent), delete=False, suffix=".tmp"
-    )
+    """Write via a temporary file and rename, so a crash cannot truncate it.
+
+    A refused rename is tried again for five seconds.  A write that still fails
+    is written down in :data:`TROUBLES` - the program's health file carries it -
+    and raised, with the temporary file taken away so nothing half is left
+    lying beside the real one.
+    """
+    path = Path(path)
+    tmp: Path | None = None
     try:
-        json.dump(payload, handle, indent=2, default=str)
-        handle.write("\n")
-        handle.flush()
-        os.fsync(handle.fileno())
-    finally:
-        handle.close()
-    os.replace(handle.name, path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = temporary_beside(path)
+        with tmp.open("w", encoding="utf-8") as handle:
+            json.dump(payload, handle, indent=2, default=str)
+            handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        replace_patiently(tmp, path)
+    except OSError as exc:
+        if tmp is not None:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+        TROUBLES.failed(path, exc)
+        raise
+    TROUBLES.written(path.parent)
     return path
 
 
@@ -243,6 +413,8 @@ def delete_files(report: RetentionReport, settings: Settings, *, confirmed: bool
 __all__ = [
     "ObservationWriter", "SweepState", "StateStore", "RetentionReport",
     "ensure_directories", "fingerprint", "write_json_atomically",
+    "replace_patiently", "temporary_beside", "why_not", "Trouble", "WriteTroubles", "TROUBLES",
+    "RENAME_TRIES", "RENAME_SECONDS",
     "write_health", "read_health", "health_path",
     "retention_candidates", "delete_files", "HEALTH_FILENAME",
 ]

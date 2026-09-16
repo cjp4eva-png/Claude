@@ -33,6 +33,7 @@ from typing import Any, Callable
 
 from gw2api.observability import get_logger
 from gw2api.settings import Settings
+from gw2api.storage import replace_patiently
 
 #: What every scratch folder this server makes is called, so a folder left
 #: behind by a server that was killed can be found and removed by the next one.
@@ -180,7 +181,7 @@ class StateCopy:
                             destination.parent.mkdir(parents=True, exist_ok=True)
                             partial = destination.with_name(destination.name + ".copying")
                             shutil.copyfile(path, partial)
-                            os.replace(partial, destination)
+                            replace_patiently(partial, destination)
                         except OSError:
                             continue
                         self._seen[key] = mark

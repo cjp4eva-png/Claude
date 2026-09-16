@@ -18,9 +18,11 @@ from __future__ import annotations
 import datetime as _dt
 import gzip
 import json
-import os
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterable, Iterator, Mapping
+
+from gw2api.storage import TROUBLES, replace_patiently
 
 HEADER_KEY = "_compass"
 TRAILER_KEY = "_compass_end"
@@ -40,7 +42,26 @@ class SnapshotWriter:
                     1 for line in handle if line.strip() and not line.startswith('{"' + HEADER_KEY)
                 )
         else:
-            part.parent.mkdir(parents=True, exist_ok=True)
+            with self._noting():
+                part.parent.mkdir(parents=True, exist_ok=True)
+
+    @property
+    def place(self) -> Path:
+        """The kind's folder - archive/market/prices - which is where a fault is said to be.
+
+        One sentence for the folder however many snapshots it refuses, and the
+        next snapshot that lands in it, on whatever day, takes the sentence away.
+        """
+        return self.part.parent.parent
+
+    @contextmanager
+    def _noting(self) -> Iterator[None]:
+        try:
+            yield
+        except OSError as exc:
+            TROUBLES.failed(self.part, exc, place=self.place)
+            raise
+        TROUBLES.written(self.place)
 
     @classmethod
     def start(cls, root: Path, kind: str, run_id: str, now: _dt.datetime, *, compress: bool = True) -> "SnapshotWriter":
@@ -54,12 +75,12 @@ class SnapshotWriter:
         return self.part.with_name(name)
 
     def write_header(self, header: Mapping[str, Any]) -> None:
-        with self.part.open("a", encoding="utf-8") as handle:
+        with self._noting(), self.part.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps({HEADER_KEY: dict(header)}, default=str) + "\n")
 
     def write_rows(self, rows: Iterable[Mapping[str, Any]]) -> int:
         written = 0
-        with self.part.open("a", encoding="utf-8") as handle:
+        with self._noting(), self.part.open("a", encoding="utf-8") as handle:
             for row in rows:
                 handle.write(json.dumps(row, default=str) + "\n")
                 written += 1
@@ -68,17 +89,22 @@ class SnapshotWriter:
 
     def finish(self, trailer: Mapping[str, Any]) -> Path:
         """Write the trailer, compress in one piece, swap into place, drop the part."""
-        with self.part.open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps({TRAILER_KEY: dict(trailer)}, default=str) + "\n")
         final = self.final_path
         tmp = final.with_name(final.name + ".tmp")
-        if self.compress:
-            with self.part.open("rb") as src, gzip.open(tmp, "wb", compresslevel=6) as dst:
-                for block in iter(lambda: src.read(1024 * 1024), b""):
-                    dst.write(block)
-        else:
-            tmp.write_bytes(self.part.read_bytes())
-        os.replace(tmp, final)
+        with self._noting():
+            with self.part.open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps({TRAILER_KEY: dict(trailer)}, default=str) + "\n")
+            try:
+                if self.compress:
+                    with self.part.open("rb") as src, gzip.open(tmp, "wb", compresslevel=6) as dst:
+                        for block in iter(lambda: src.read(1024 * 1024), b""):
+                            dst.write(block)
+                else:
+                    tmp.write_bytes(self.part.read_bytes())
+                replace_patiently(tmp, final)
+            except OSError:
+                tmp.unlink(missing_ok=True)
+                raise
         self.part.unlink(missing_ok=True)
         return final
 

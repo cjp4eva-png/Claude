@@ -50,6 +50,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Iterable, Mapping
 
+from gw2api.storage import replace_patiently
+
 from .curated import COIN, VendorOffer
 from .model import format_gold
 
@@ -186,7 +188,7 @@ class CurrencyRates:
                    "rates": {str(k): v.to_dict() for k, v in self.rates.items()}}
         tmp = mine(path)
         tmp.write_text(json.dumps(payload, indent=1), encoding="utf-8")
-        tmp.replace(path)
+        replace_patiently(tmp, path)
         return path
 
     @classmethod
@@ -250,7 +252,7 @@ class CurrencyRoutes:
                    "offers_seen": {str(k): v for k, v in self.offers_seen.items()}}
         tmp = mine(path)
         tmp.write_text(json.dumps(payload, indent=1), encoding="utf-8")
-        tmp.replace(path)
+        replace_patiently(tmp, path)
         return path
 
     @classmethod

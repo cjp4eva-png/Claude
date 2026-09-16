@@ -34,7 +34,7 @@ from urllib.parse import urlencode
 
 from gw2api.provenance import new_request_id
 from gw2api.settings import Settings
-from gw2api.storage import write_json_atomically
+from gw2api.storage import write_json_atomically, replace_patiently
 
 from ..http import HttpClient
 from ..pipeline import Fetched, ReferenceSource, RefreshError, Validation
@@ -244,7 +244,7 @@ class WikiPromotionsSource(ReferenceSource):
             out.write(json.dumps(header) + "\n")
             for row in rows:
                 out.write(json.dumps(row) + "\n")
-        tmp.replace(target)
+        replace_patiently(tmp, target)
         return Fetched(path=target, origin=f"{api} parse",
                        upstream_version=f"{len(rows):,} promotion recipes")
 

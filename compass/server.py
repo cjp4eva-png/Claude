@@ -2147,8 +2147,30 @@ class AppState:
         threading.Thread(target=lambda: job.check(), name="compass-catch-up", daemon=True).start()
         return changed
 
+    #: The state folders only a window writes: its projects, its own list, its
+    #: recipes and remembered figures.  The recorder's and the puller's folders
+    #: are theirs to tidy.
+    OWN_FOLDERS = ("projects", "command-center", "alerts", "recipes", "window", "graph", "ledger")
+
+    def remove_leftovers(self) -> list[str]:
+        """Temporary files from a save that never finished, in the window's own folders.
+
+        Anything younger than a minute stays - another window may be saving - and a
+        temporary copy that is the only whole one of a cut file stays for the
+        reader to take.
+        """
+        from .leftovers import remove_leftovers
+
+        try:
+            return remove_leftovers([state_path(self.settings, name) for name in self.OWN_FOLDERS],
+                                    log=self.log)
+        except Exception as exc:  # noqa: BLE001 - tidying up is never why a window does not open
+            self.log.warning("could not look for leftovers: %s", exc)
+            return []
+
     def start_background(self) -> None:
         def run() -> None:
+            self.remove_leftovers()
             try:
                 self.load()
             except Exception as exc:  # noqa: BLE001 - the window must still open and say what failed

@@ -15,6 +15,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
+from gw2api.storage import replace_patiently
+
 from ..archive import iter_snapshot, open_text
 from ..manifest import Manifest, parse_time
 from ..sources.arenanet import payload_of, read_rows
@@ -478,8 +480,8 @@ class SnapshotIndex:
             tmp_table = table_path.with_suffix(".tmp")
             tmp_table.write_text(json.dumps({"snapshot": snapshot.name, "header": header,
                                              "missing_ids": trailer.get("missing_ids", []), "offsets": offsets}), encoding="utf-8")
-            tmp_rows.replace(rows_path)
-            tmp_table.replace(table_path)
+            replace_patiently(tmp_rows, rows_path)
+            replace_patiently(tmp_table, table_path)
             for old in index_dir.iterdir():
                 if old.is_file() and old not in (rows_path, table_path) and old.suffix != ".tmp":
                     old.unlink(missing_ok=True)

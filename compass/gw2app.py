@@ -34,10 +34,10 @@ from pathlib import Path
 from typing import Any, Callable, Iterable
 
 from gw2api.clock import Clock, SystemClock
-from gw2api.observability import fields, get_logger, working_set_mb
+from gw2api.observability import fields, get_logger, lost_log_lines, working_set_mb
 from gw2api.provenance import new_request_id
 from gw2api.settings import Settings
-from gw2api.storage import write_json_atomically
+from gw2api.storage import TROUBLES, write_json_atomically, replace_patiently
 
 from .http import HttpClient, HttpError
 
@@ -192,9 +192,21 @@ class Gw2AppPuller:
             return progress
         return Progress()
 
-    def _save_progress(self) -> None:
-        self.state_dir.mkdir(parents=True, exist_ok=True)
-        write_json_atomically(self.state_dir / PROGRESS_FILENAME, self.progress.to_dict())
+    def _save_progress(self) -> bool:
+        """Save the counters and the re-read queue.  Never the end of the puller.
+
+        A refused rename of this file ended the puller at 09:34:41 on 16
+        September and left tmpkn_6rwh2.tmp beside it.  The save is tried again for
+        five seconds; one that still fails is written down for the health file,
+        and the next save carries the same queue.
+        """
+        try:
+            self.state_dir.mkdir(parents=True, exist_ok=True)
+            write_json_atomically(self.state_dir / PROGRESS_FILENAME, self.progress.to_dict())
+            return True
+        except OSError as exc:
+            self.log.error("could not save the progress %s", fields(reason=str(exc)))
+            return False
 
     def _envelope(self, url: str, request_id: str, data: Any, **extra: Any) -> dict[str, Any]:
         return {"source": "gw2app", "confidence": "curated", "fetched_at": self.clock.now().isoformat(),
@@ -202,16 +214,25 @@ class Gw2AppPuller:
 
     @staticmethod
     def _write(target: Path, document: dict[str, Any]) -> None:
-        target.parent.mkdir(parents=True, exist_ok=True)
         tmp = target.with_suffix(target.suffix + ".tmp")
-        if target.suffix == ".gz":
-            with gzip.open(tmp, "wt", encoding="utf-8") as out:
-                json.dump(document, out, separators=(",", ":"))
-        else:
-            compact = target.parent.name == "items"          # tens of thousands of pages: no indentation
-            tmp.write_text(json.dumps(document, indent=None if compact else 1, separators=(",", ":") if compact else None),
-                           encoding="utf-8")
-        tmp.replace(target)
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if target.suffix == ".gz":
+                with gzip.open(tmp, "wt", encoding="utf-8") as out:
+                    json.dump(document, out, separators=(",", ":"))
+            else:
+                compact = target.parent.name == "items"          # tens of thousands of pages: no indentation
+                tmp.write_text(json.dumps(document, indent=None if compact else 1,
+                                          separators=(",", ":") if compact else None), encoding="utf-8")
+            replace_patiently(tmp, target)
+        except OSError as exc:
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+            TROUBLES.failed(target, exc, place=target.parent.parent)
+            raise
+        TROUBLES.written(target.parent.parent)
 
     @staticmethod
     def read(path: Path) -> dict[str, Any] | None:
@@ -476,8 +497,18 @@ class Gw2AppPuller:
             return None
         self.progress.backoff_seconds = 0.0
         self.progress.backoff_until = None
-        self._store(task, request_id, data)
         self._note_request()
+        try:
+            self._store(task, request_id, data)
+        except OSError as exc:
+            # The page came back and could not be kept.  It stays in the queue,
+            # and the puller waits a minute rather than spending gw2.app's
+            # patience on pages it cannot keep.
+            self.write_blocked_until = self.clock.monotonic() + self.WRITE_RETRY_SECONDS
+            self.log.error("gw2app could not keep a page %s", fields(
+                url=task.url, reason=str(exc), note="kept in the queue; tried again in a minute"))
+            self.write_health()
+            return None
         self._mark_done(task)
         if self.progress.requests % 25 == 0:
             self._save_progress()
@@ -548,13 +579,36 @@ class Gw2AppPuller:
         self.write_health()
         return False
 
+    #: How long it waits after a page it could not keep before trying again.
+    WRITE_RETRY_SECONDS = 60.0
+    write_blocked_until = 0.0
+
+    def remove_leftovers(self) -> list[str]:
+        """Its own temporary files, from a save that never finished, taken away at start."""
+        from .leftovers import remove_leftovers
+
+        try:
+            return remove_leftovers([self.state_dir, *(self._dir(kind) for kind in
+                                                       ("feeds", "items", "prices", "hourly"))],
+                                    log=self.log)
+        except Exception as exc:  # noqa: BLE001 - tidying up is never why the puller does not start
+            self.log.warning("could not look for leftovers: %s", exc)
+            return []
+
     def run(self, stop: threading.Event | None = None) -> None:
         stop = stop or threading.Event()
         if not self.progress.started_at:
             self.progress.started_at = self.clock.now().isoformat()
         self.log.info("gw2app puller starting %s", fields(cache=str(self.root)))
+        self.remove_leftovers()
         idle_logged = False
         while not stop.is_set():
+            blocked = self.write_blocked_until - self.clock.monotonic()
+            if blocked > 0:
+                self.write_health()
+                if self.clock.wait(min(blocked, 60.0), stop):
+                    break
+                continue
             wait = self._in_backoff()
             if wait > 0:
                 self.write_health()
@@ -562,6 +616,8 @@ class Gw2AppPuller:
                     break
                 continue
             task = self.step()
+            if task is None and (self.write_blocked_until > self.clock.monotonic() or self._in_backoff() > 0):
+                continue                         # not idle: waiting to write, or standing off
             if task is None:
                 # The idle check: has the game updated since the last re-read?
                 if self.start_reread():
@@ -616,14 +672,32 @@ class Gw2AppPuller:
             "passes": self.progress.passes,
             "next_check_at": self.next_check_at,
             "cache": str(self.root),
+            "cannot_write": TROUBLES.to_health(),
+            "log_lines_lost": lost_log_lines(),
             # Any other lane running in this process - Peu Research Center - so
             # the health window has one row per program rather than per lane.
             **{name: report() for name, report in self.lanes.items()},
         }
 
     def write_health(self) -> Path:
-        self.state_dir.mkdir(parents=True, exist_ok=True)
-        return write_json_atomically(self.state_dir / HEALTH_FILENAME, self.health_payload())
+        path = self.state_dir / HEALTH_FILENAME
+        try:
+            self.state_dir.mkdir(parents=True, exist_ok=True)
+            return write_json_atomically(path, self.health_payload())
+        except OSError:
+            return path                          # written down with the rest; the next beat tries again
+
+    def write_ended(self, reason: str) -> None:
+        """The last words in the health file: "ended: <reason>", and when."""
+        try:
+            payload = self.health_payload()
+        except Exception:                        # noqa: BLE001 - the reason matters more than the rest
+            payload = {"written_at": self.clock.now().isoformat()}
+        payload.update(alive=False, ended=reason, ended_at=self.clock.now().isoformat())
+        try:
+            write_json_atomically(self.state_dir / HEALTH_FILENAME, payload)
+        except OSError:
+            pass
 
 
 def read_health(settings: Settings) -> dict[str, Any] | None:

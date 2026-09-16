@@ -38,9 +38,9 @@ from typing import Any, Callable, Iterable, Sequence
 
 from gw2api.clock import Clock, SystemClock
 from gw2api.errors import GW2Error, RateLimitedError, ServerError
-from gw2api.observability import fields, get_logger, working_set_mb
+from gw2api.observability import fields, get_logger, lost_log_lines, working_set_mb
 from gw2api.settings import Settings
-from gw2api.storage import write_json_atomically
+from gw2api.storage import TROUBLES, write_json_atomically
 
 from .manifest import parse_time
 from .pipeline import (DAILY_AFTER_A_BUILD_CHANGE_DAYS, RETIRED, ReferenceStore,
@@ -388,6 +388,7 @@ class RefreshJob:
         self.log.info("refresh job starting %s",
                       fields(every=f"{self.settings.reference.refresh_interval_minutes:g} min",
                              rate=self.settings.reference.refresh_requests_per_second))
+        self.remove_leftovers()
         done = 0
         while not stop.is_set():
             try:
@@ -405,6 +406,22 @@ class RefreshJob:
         self.remove_marker()
         self.log.info("refresh job stopped %s", fields(passes=self.passes, adoptions=self.adoptions))
         return done
+
+    def remove_leftovers(self) -> list[str]:
+        """Its own leftovers, taken away at start: temporary files from a save that
+        never finished, and a mark in the reference folder that nobody has touched
+        for five minutes."""
+        from .leftovers import remove_leftovers, stale_marker
+
+        try:
+            removed = remove_leftovers([self.state_dir, Path(self.settings.reference.directory)],
+                                       log=self.log, now=self.clock.now())
+            if stale_marker(self.marker_path, log=self.log, now=self.clock.now()):
+                removed.append(self.marker_path.name)
+            return removed
+        except Exception as exc:  # noqa: BLE001 - tidying up is never why the job does not start
+            self.log.warning("could not look for leftovers: %s", exc)
+            return []
 
     # -------------------------------------------------------------- health --
 
@@ -507,6 +524,8 @@ class RefreshJob:
             "memory_mb": round(working_set_mb() or 0.0, 1) or None,
             "last_pass": self.last_pass.to_dict() if self.last_pass else None,
             "sources": store_rows,
+            "cannot_write": TROUBLES.to_health(),
+            "log_lines_lost": lost_log_lines(),
         }
 
     @property
@@ -563,19 +582,28 @@ class RefreshJob:
         the health window does every second: losing that race is worth another
         try and then nothing at all, because the next beat is a minute away.
         """
-        self.state_dir.mkdir(parents=True, exist_ok=True)
-        self.write_marker()
         path = self.state_dir / HEALTH_FILENAME
         with self._health_lock:
-            for attempt in range(3):
-                try:
-                    return write_json_atomically(path, self.health_payload())
-                except OSError as exc:
-                    if attempt == 2:
-                        self.log.debug("could not write the health file: %s", exc)
-                        return path
-                    time.sleep(0.05)
-        return path
+            try:
+                self.state_dir.mkdir(parents=True, exist_ok=True)
+                self.write_marker()
+                # Tried again for five seconds when refused, like every save now.
+                return write_json_atomically(path, self.health_payload())
+            except OSError as exc:
+                self.log.debug("could not write the health file: %s", exc)
+                return path
+
+    def write_ended(self, reason: str) -> None:
+        """The last words in the health file: "ended: <reason>", and when."""
+        try:
+            payload = self.health_payload()
+        except Exception:                        # noqa: BLE001 - the reason matters more than the rest
+            payload = {"written_at": self.clock.now().isoformat(), "machine": machine_name()}
+        payload.update(alive=False, ended=reason, ended_at=self.clock.now().isoformat())
+        try:
+            write_json_atomically(self.state_dir / HEALTH_FILENAME, payload)
+        except OSError:
+            pass
 
 
 def read_health(settings: Settings) -> dict[str, Any] | None:

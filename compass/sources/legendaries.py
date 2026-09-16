@@ -45,6 +45,8 @@ from typing import Any, Iterable, Iterator, Mapping
 from gw2api.provenance import new_request_id
 from gw2api.settings import Settings
 
+from gw2api.storage import replace_patiently
+
 from ..http import HttpClient
 from ..pipeline import Fetched, ReferenceSource, RefreshError, Validation
 from .arenanet import HEADER_KEY, read_header, read_rows
@@ -660,7 +662,7 @@ class LegendariesSource(ReferenceSource):
             for row in rows:
                 out.write(json.dumps({**row, "pulled_at": observed, "request_id": request_id,
                                       "dataset": self.name, "confidence": self.confidence}) + "\n")
-        tmp.replace(target)
+        replace_patiently(tmp, target)
         return Fetched(path=target, origin=self.api_url,
                        upstream_version=f"{len(rows)} legendaries")
 

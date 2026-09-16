@@ -17,6 +17,8 @@ import json
 from pathlib import Path
 from typing import Any, Mapping
 
+from gw2api.storage import replace_patiently
+
 #: Beside the window's placement, because that is what it is: a thing about the
 #: window rather than about his account.
 DIRNAME = "window"
@@ -49,7 +51,7 @@ def write(state_dir: str | Path, pin: Mapping[str, Any] | None) -> Path:
                "pin": dict(pin) if pin else None}
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-    tmp.replace(path)
+    replace_patiently(tmp, path)
     return path
 
 

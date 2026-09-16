@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import json
+import os
 import platform
 import threading
 from contextlib import contextmanager
@@ -39,11 +40,11 @@ from typing import Any, Callable, Mapping, Sequence
 from gw2api.client import GW2Client, chunked
 from gw2api.clock import Clock, SystemClock
 from gw2api.errors import GW2Error, MissingPermissionError
-from gw2api.observability import fields, get_logger, working_set_mb
+from gw2api.observability import fields, get_logger, lost_log_lines, working_set_mb
 from gw2api.provenance import new_request_id
 from gw2api.ratelimit import Priority
 from gw2api.settings import Settings
-from gw2api.storage import SweepState, StateStore, fingerprint, write_json_atomically
+from gw2api.storage import TROUBLES, SweepState, StateStore, fingerprint, why_not, write_json_atomically
 
 from .account import FAST_AREAS, SLOW_AREAS, fetch_account_rows, fetch_characters
 from .archive import SnapshotWriter, growth_report
@@ -1020,20 +1021,106 @@ class MarketRecorder:
         for job in self.due_jobs(force=force):
             if stop is not None and stop.is_set():
                 break
-            runs.append(self.run_job(job, stop=stop))
+            run = self._run_guarded(job, stop=stop)
+            if run is not None:
+                runs.append(run)
             self.write_health()
         self.cycles += 1
         self.write_health()
         return runs
+
+    #: How long a job that could not write waits before it looks again.  A
+    #: minute: a folder that comes back is written to within one, and a folder
+    #: that does not costs one small probe a minute and no requests at all.
+    WRITE_RETRY_SECONDS = 60.0
+    #: The probe: big enough that a disk with no room says so.  A byte or two
+    #: fits inside the file table and would pass on a full disk.
+    PROBE_BYTES = 64 * 1024
+
+    def _places(self, job: Job) -> list[Path]:
+        """The folders a job writes into: its archive folder, and the recorder's state."""
+        return [self.archive_root / job.kind, self.state_dir]
+
+    def _still_cannot_write(self, job: Job) -> Any:
+        """The trouble that stops this job, or None when every folder it needs takes a write.
+
+        Only a folder that has already refused is probed, so the normal case costs
+        nothing.  A probe that works heals the folder; one that fails keeps the
+        sentence, with the time it first failed.
+        """
+        for place in self._places(job):
+            trouble = TROUBLES.blocked(place)
+            if trouble is None:
+                continue
+            probe = place / f".write-probe-{os.getpid()}.tmp"
+            try:
+                place.mkdir(parents=True, exist_ok=True)
+                with probe.open("wb") as handle:
+                    handle.write(b"\0" * self.PROBE_BYTES)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                probe.unlink()
+            except OSError as exc:
+                try:
+                    probe.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                return TROUBLES.failed(trouble.file, exc, place=place)
+            TROUBLES.written(place)
+            self.log.info("writes work again %s", fields(folder=str(place), since=trouble.words()))
+        return None
+
+    def _run_guarded(self, job: Job, *, stop: threading.Event | None) -> JobRun | None:
+        """One job, and a write that fails is written down rather than the end of the recorder.
+
+        On 16 September a refused rename of sweep-prices.json ended the recorder
+        at 07:56:19, and in the audit a full disk ended it at its first write.
+        The task started it again into the same wall.  Now the job stops, the
+        health file says "cannot write <file>: <reason>, since HH:MM", and the job
+        waits a minute and looks again - without spending a request on a sweep
+        it could not keep.
+        """
+        blocked = self._still_cannot_write(job)
+        if blocked is not None:
+            self._wait_to_write(job)
+            self.log.warning("job skipped %s", fields(job=job.name, reason=blocked.words(),
+                                                      note="no requests spent; looks again in a minute"))
+            return None
+        try:
+            return self.run_job(job, stop=stop)
+        except OSError as exc:
+            where = getattr(exc, "filename", None) or str(self.state_dir)
+            place = self.archive_root / job.kind if str(where).lower().startswith(
+                str(self.archive_root).lower()) else Path(where).parent
+            trouble = TROUBLES.blocked(place) or TROUBLES.failed(where, exc, place=place)
+            self.doing = ""
+            self._wait_to_write(job)
+            self.log.error("job could not write %s", fields(job=job.name, reason=trouble.words(),
+                                                             note="the recorder carries on"))
+            return None
+
+    def _wait_to_write(self, job: Job) -> None:
+        entry = self.schedule.setdefault(job.name, {})
+        entry["next_due"] = (self.clock.now() + _dt.timedelta(seconds=self.WRITE_RETRY_SECONDS)).isoformat()
+        try:
+            self._save_schedule()
+        except OSError:
+            pass                                    # already written down; the next save tries again
 
     def run_forever(self, *, stop: threading.Event | None = None, max_cycles: int | None = None) -> int:
         stop = stop or threading.Event()
         self.log.info("market recorder starting %s", fields(
             jobs=",".join(f"{j.name}@{j.interval_minutes:g}min" for j in self.jobs.values()),
             archive=str(self.archive_root)))
+        self.remove_leftovers()
         self.positions.start()
         while not stop.is_set():
-            self.run_once(stop=stop)
+            try:
+                self.run_once(stop=stop)
+            except Exception as exc:  # noqa: BLE001 - one bad cycle is a line in the log, not the end
+                self.log.error("cycle failed %s", fields(error=f"{exc.__class__.__name__}: {exc}",
+                                                        note="the recorder carries on"), exc_info=True)
+                self.cycles += 1
             if max_cycles is not None and self.cycles >= max_cycles:
                 break
             wait = min(max(1.0, self.seconds_until_next()), 60.0)
@@ -1047,6 +1134,30 @@ class MarketRecorder:
         self.write_health()
         self.log.info("market recorder stopped after %d cycle(s)", self.cycles)
         return self.cycles
+
+    def remove_leftovers(self) -> list[str]:
+        """Its own temporary files and the archive's orphan parts, taken away at start.
+
+        A part that a sweep's saved progress still names is the resume point and
+        stays; every other ``.jsonl.part`` belongs to a run that is gone.
+        """
+        from .leftovers import orphan_parts, remove_leftovers
+
+        keep = []
+        for path in self.state_dir.glob("sweep-*.json"):
+            try:
+                raw = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if raw.get("output_file") and not raw.get("finished_at"):
+                keep.append(Path(raw["output_file"]))
+        try:
+            return remove_leftovers([self.state_dir, self.state_dir / "series", position_feed.folder_of(
+                self.settings.storage.state_directory)], log=self.log,
+                parts=orphan_parts(self.archive_root), keep_parts=keep)
+        except Exception as exc:  # noqa: BLE001 - tidying up is never why the recorder does not start
+            self.log.warning("could not look for leftovers: %s", exc)
+            return []
 
     # --------------------------------------------------------- health ----
 
@@ -1103,6 +1214,10 @@ class MarketRecorder:
                 "dropped": self.positions.dropped,
                 "problem": self.positions.problem,
             },
+            # Every folder it could not write, in one sentence each, until a
+            # write there works again; and the log lines it could not write.
+            "cannot_write": TROUBLES.to_health(),
+            "log_lines_lost": lost_log_lines(),
         }
 
     def position_clause(self) -> str:
@@ -1126,8 +1241,28 @@ class MarketRecorder:
     def write_health(self) -> Path:
         # Two writers now - the loop between jobs and the heartbeat during one -
         # and one file: the lock keeps them from replacing it at the same moment.
+        # Never the thing that ends the recorder: a health file that cannot be
+        # written is written down with the rest, and the next beat tries again.
+        path = self.state_dir / HEALTH_FILENAME
         with self._health_lock:
-            return write_json_atomically(self.state_dir / HEALTH_FILENAME, self.health_payload())
+            try:
+                return write_json_atomically(path, self.health_payload())
+            except OSError:
+                return path
+
+    def write_ended(self, reason: str) -> None:
+        """The last words in the health file: "ended: <reason>", and when."""
+        path = self.state_dir / HEALTH_FILENAME
+        try:
+            payload = self.health_payload()
+        except Exception:                        # noqa: BLE001 - the reason matters more than the rest
+            payload = {"checked_at": self.clock.now().isoformat(), "machine": self.machine}
+        payload.update(alive=False, ended=reason, ended_at=self.clock.now().isoformat())
+        with self._health_lock:
+            try:
+                write_json_atomically(path, payload)
+            except OSError:
+                pass
 
     def disk_report(self) -> dict[str, Any]:
         return growth_report(self.archive_root, self.clock.now())
@@ -1173,7 +1308,7 @@ class InstanceLock:
         # sidecar that anything - a status command, a restart - can read.
         try:
             self.path.with_suffix(".pid").write_text(
-                f"{platform.node()} pid={__import__('os').getpid()} {note}\n", encoding="utf-8")
+                f"{platform.node()} pid={os.getpid()} {note}\n", encoding="utf-8")
         except OSError:
             pass
         return self

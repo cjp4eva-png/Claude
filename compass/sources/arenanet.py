@@ -31,7 +31,7 @@ from gw2api.errors import GW2Error
 from gw2api.provenance import new_request_id
 from gw2api.ratelimit import Priority
 from gw2api.settings import Settings
-from gw2api.storage import write_json_atomically
+from gw2api.storage import write_json_atomically, replace_patiently
 
 from ..manifest import SourceEntry
 from ..pipeline import Fetched, ReferenceSource, RefreshError, Validation
@@ -220,7 +220,7 @@ class ArenaNetSource(ReferenceSource):
             out.write(json.dumps(header) + "\n")
             for row in rows:
                 out.write(json.dumps(row, default=str) + "\n")
-        tmp.replace(target)
+        replace_patiently(tmp, target)
         self._clear_progress(staging)
         return Fetched(
             path=target,

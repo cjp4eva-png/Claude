@@ -29,6 +29,8 @@ from typing import Any, Iterable, Iterator
 
 from gw2api.settings import Settings
 
+from gw2api.storage import replace_patiently
+
 from ..http import HttpClient, HttpError
 
 #: The service and its mirrors.  All four answer with the same bytes; they are
@@ -244,7 +246,7 @@ class TileCache:
             path.parent.mkdir(parents=True, exist_ok=True)
             tmp = path.with_suffix(path.suffix + ".part")
             tmp.write_bytes(data)
-            tmp.replace(path)
+            replace_patiently(tmp, path)
         except OSError as exc:
             self._say("could not keep a tile: %s", exc)
         self._fetched += 1
