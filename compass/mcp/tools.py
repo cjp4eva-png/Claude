@@ -268,10 +268,10 @@ class Questions:
         spoken = [f"Do next has {len(actions):,} lines, {len(shown)} shown",
                   f"First, for {first.get('project')}: {first.get('what')}, because {first.get('why')}"]
         if len(shown) > 1:
-            spoken.append("Then " + words.listed([f"{a.get('what')} for {a.get('project')}"
+            spoken.append("Then " + words.listed([f"{_one_thing(a.get('what'))} for {a.get('project')}"
                                                   for a in shown[1:3]]))
         if len(shown) > 3:
-            spoken.append(f"After that, {words.listed([str(a.get('what')) for a in shown[3:6]])}")
+            spoken.append(f"After that, {words.listed([_one_thing(a.get('what')) for a in shown[3:6]])}")
         spoken.append(_checklist_sentence(checklist))
         spoken.append(f"Your account was read {account_age}")
         return answer(spoken, rows, read, shown=len(shown), in_all=len(actions))
@@ -821,6 +821,12 @@ class Questions:
 
 # -- small words ------------------------------------------------------------------------------
 
+def _one_thing(what: Any) -> str:
+    """A Do next line said as one thing: "Craft 2 gifts with Babyrasta, Weaponsmith 500" has a
+    comma inside it, and heard in a list that comma sounds like the start of another thing."""
+    return str(what or "").replace(", ", " ")
+
+
 def _counted(n: int, noun: str) -> str:
     return f"{n:,} {noun}{'' if n == 1 else 's'}"
 
@@ -934,7 +940,8 @@ def _ways(more: Mapping[str, Any]) -> list[dict[str, Any]]:
     found: list[dict[str, Any]] = []
     cheapest = more.get("cheapest") or {}
     if cheapest and cheapest.get("kind") not in (None, "unknown"):
-        found.append({"way": cheapest.get("label"), "words": f"{cheapest.get('label')} for about "
+        found.append({"way": cheapest.get("label"), "words": f"{str(cheapest.get('label')).lower()} "
+                                                             f"{more.get('quantity'):,} for about "
                                                              f"{words.gold(cheapest.get('gold'))}",
                       "gold": cheapest.get("gold"), "where": cheapest.get("where"),
                       "describe": cheapest.get("describe"), "cheapest": True})
@@ -948,7 +955,8 @@ def _ways(more: Mapping[str, Any]) -> list[dict[str, Any]]:
             continue
         label = other.get("label") or other.get("kind") or "another way"
         gold = other.get("gold") if other.get("gold") is not None else other.get("true_cost")
-        found.append({"way": label, "words": f"{label} for about {words.gold(gold)}" if gold is not None else str(label),
+        what = f"{str(label).lower()} {other.get('name')}".strip() if other.get("name") else str(label).lower()
+        found.append({"way": label, "words": f"{what} for about {words.gold(gold)}" if gold is not None else what,
                       "gold": gold, "where": other.get("where"), "describe": other.get("describe")})
     return found
 

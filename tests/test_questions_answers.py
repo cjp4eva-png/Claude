@@ -20,7 +20,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 from compass.mcp import tools as questions_module
-from compass.mcp.tools import Questions, gate_words, _doing
+from compass.mcp.tools import Questions, gate_words, _doing, _one_thing, _ways
 from compass.mcp.words import problems, sentences
 from compass.projects.plan import BLOCKED, DONE, READY, WAITING
 
@@ -82,6 +82,25 @@ class TheFirstThingsToDo(unittest.TestCase):
                          "buy Certificate of Heroics")
         self.assertEqual(_doing({"kind": "collect", "step": "Bava Nisos Mastery", "need": 10, "have": 7}),
                          "finish Bava Nisos Mastery")
+
+
+class HeardInAList(unittest.TestCase):
+    def test_a_do_next_line_with_a_comma_inside_is_said_as_one_thing(self):
+        # 16 September: "Craft 2 gifts with Babyrasta, Weaponsmith 500" in the
+        # "After that" sentence made four things out of three and was refused.
+        from compass.mcp.words import listed, problems
+
+        said = "After that, " + listed([_one_thing(w) for w in (
+            "Buy 6 things from Legendary Retired Commander Burn Razor",
+            "Craft 2 gifts with Babyrasta, Weaponsmith 500", "13 Mystic Forge steps")]) + "."
+        self.assertEqual(problems(said), [])
+
+    def test_every_way_to_get_more_says_what_it_uses(self):
+        found = _ways({"quantity": 568, "cheapest": {"kind": "tp_buy", "label": "Buy", "gold": 10_792_000},
+                       "fastest": {"same": True},
+                       "others": [{"label": "Open", "name": "Mystic Clover", "gold": None, "blocked": ""},
+                                  {"label": "Forge", "name": "Mystic Coin", "gold": 1, "blocked": "no recipe"}]})
+        self.assertEqual([w["words"] for w in found], ["buy 568 for about 1,079 gold", "open Mystic Clover"])
 
 
 class FakeWorld:
