@@ -690,3 +690,6 @@ dialog .err{color:var(--down);font-size:12px}
 .mapcard .objective.blue { border-left: 3px solid var(--buy); padding-left: 6px; }
 .mapcard .objective.green { border-left: 3px solid var(--up); padding-left: 6px; }
 .mapcard .objective.neutral { border-left: 3px solid var(--line); padding-left: 6px; }
+
+.maplines .mapline.clickable { cursor: pointer; }
+.maplines .mapline.elsewhere { color: var(--map-pin); }

@@ -111,6 +111,13 @@
     (this.data.map.places || []).forEach(function (place) {
       self.marks.appendChild(self.mark(place));
     });
+    // The one pin, over everything else, when it is on the map being shown.
+    if (this.data.map.pin) {
+      var pin = node("div", "mappin", "▼");
+      pin.title = this.data.map.pin.name || "";
+      this.point(pin, this.data.map.pin.x, this.data.map.pin.y);
+      this.marks.appendChild(pin);
+    }
     if (this.options.onDrawn) this.options.onDrawn(this, box);
   };
 
@@ -267,10 +274,49 @@
     if (d.pin.name) {
       pin.appendChild(node("strong", null, "Pinned: "));
       pin.appendChild(document.createTextNode(d.pin.name + " · " + d.pin.line));
+      // A click on the pin's own line clears it, as the board has it.
+      pin.className = "mapline pin clickable";
+      pin.title = d.pin.clear;
+      pin.addEventListener("click", clear);
     } else {
       pin.textContent = d.pin.line;
     }
     where.appendChild(pin);
+    if (d.pin.elsewhere) {
+      // The pin is on another map: the line says so and asks that map for.
+      var far = node("p", "mapline pin elsewhere clickable", d.pin.elsewhere);
+      far.addEventListener("click", function () { showPinnedMap(d.pin); });
+      where.appendChild(far);
+    }
+  }
+
+  function place(chatLink, cameFrom) {
+    // One pin at a time, and this is the only thing that puts one down: every
+    // waypoint chip on the Command Center comes through here, so a second
+    // click on another chip moves it rather than adding to it.
+    return fetch("/api/map/pin", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ chat_link: chatLink, from: cameFrom || "" }),
+    }).then(function (r) { return r.json(); }).then(function (said) {
+      panel();
+      return said;
+    }).catch(function () { return null; });
+  }
+
+  function clear() {
+    return fetch("/api/map/pin", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ clear: true }),
+    }).then(function () { panel(); }).catch(function () { return null; });
+  }
+
+  function showPinnedMap(pin) {
+    // Asked for: the pin's map, held until his position changes map again.
+    // The server remembers the asking, so the window - which reads the same
+    // payload once a second - comes to the same map without being told.
+    if (!pin || !pin.map_id) return;
+    return fetch("/api/map?map=" + encodeURIComponent(pin.map_id))
+      .then(function () { panel(); }).catch(function () { return null; });
   }
 
   function open() {
@@ -289,5 +335,7 @@
     reload: panel,
     read: read,
     lines: lines,
+    place: place,
+    clear: clear,
   };
 })();

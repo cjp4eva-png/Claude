@@ -302,8 +302,13 @@ class AppState:
 
         maps = maps_on_disk(str(self.settings.reference.directory))
         pin = self.map_pin()
-        found, why, note = which_map(maps, position=self.position(), pin=pin, chosen=chosen,
-                                     drop=self._last_drop(), now=now)
+        position = self.position()
+        chosen = self._still_asked_for(chosen, position)
+        # A map he asked for - the window's control, or the pin's "show" - holds
+        # the screen until he walks onto a different map, and then his position
+        # wins it back.
+        found, why, note = which_map(maps, position=None if chosen else position, pin=pin,
+                                     chosen=chosen, drop=self._last_drop(), now=now)
         payload: dict[str, Any] = {
             "title": screen.TITLE, "subline": screen.SUBLINE, "button": screen.BUTTON,
             "window_title": screen.WINDOW_TITLE,
@@ -324,10 +329,30 @@ class AppState:
         zoom = cache.closest_zoom(found.continent, found.floor,
                                   probe=_a_tile_of(found), highest=self._highest_zoom(found))
         payload["map"] = found.payload()
+        if pin and pin.get("map_id") == found.id:
+            payload["map"]["pin"] = {"x": pin.get("x"), "y": pin.get("y"),
+                                     "name": pin.get("name")}
         payload["tiles"] = Tiles(found.continent, found.floor,
                                  [list(found.continent_rect[0]), list(found.continent_rect[1])],
                                  zoom, zoom).payload()
         return payload
+
+    def _still_asked_for(self, chosen: int | None, position: Any) -> int | None:
+        """A map asked for by hand, until his position changes map.
+
+        Remembered here rather than in the two pages, so the panel and the
+        window cannot disagree about which map is on the screen.
+        """
+        here = getattr(position, "map_id", None)
+        if chosen is not None and getattr(self, "_chosen", None) != chosen:
+            self._chosen, self._chosen_over = chosen, here
+        # Asking for nothing is having no opinion, not taking the choice away:
+        # the panel reads without naming a map every few seconds and must not
+        # undo what the window - or the pin's "show" - just asked for.
+        if getattr(self, "_chosen", None) is not None and here != getattr(
+                self, "_chosen_over", None):
+            self._chosen = self._chosen_over = None
+        return getattr(self, "_chosen", None)
 
     def map_list(self) -> dict[str, Any]:
         """Every map this PC knows, by name, for choosing one by hand."""
@@ -428,7 +453,34 @@ class AppState:
 
     def map_pin(self) -> dict[str, Any] | None:
         """The one pin, kept so the panel and the window agree."""
-        return None
+        from .maps import pin
+
+        try:
+            return pin.read(self.settings.storage.state_directory)
+        except Exception as exc:  # noqa: BLE001 - a pin is never a crash
+            self.log.debug("could not read the pin: %s", exc)
+            return None
+
+    def set_map_pin(self, body: Mapping[str, Any]) -> dict[str, Any]:
+        """Put the pin on the waypoint a chip names, or take it away.
+
+        One at a time: writing a new one is what moves it, and there is no
+        second place for it to be.
+        """
+        from .maps import maps_on_disk, pin
+
+        if body.get("clear"):
+            pin.write(self.settings.storage.state_directory, None)
+            return {"ok": True, "pin": None}
+        code = str(body.get("chat_link") or "").strip()
+        made = pin.make(maps_on_disk(str(self.settings.reference.directory)), code,
+                        came_from=str(body.get("from") or ""))
+        if made is None:
+            # A chip whose code is on no map this PC knows: the pin is left
+            # exactly where it was, and the answer says why.
+            return {"ok": False, "problem": f"no waypoint on record carries {code}"}
+        pin.write(self.settings.storage.state_directory, made)
+        return {"ok": True, "pin": made}
 
     def tiles(self) -> Any:
         """The map tiles kept on this PC, made once and shared.
@@ -3179,6 +3231,9 @@ class CompassHandler(BaseHTTPRequestHandler):
             except Exception as exc:  # noqa: BLE001 - the board says what went wrong, and stays up
                 self.state.log.warning("account refresh failed: %s", exc, exc_info=True)
                 self._json({"ok": False, "problem": str(exc)})
+            return
+        if parsed.path == "/api/map/pin":
+            self._json(state.set_map_pin(body))
             return
         if parsed.path == "/api/check-now":
             try:

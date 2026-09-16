@@ -229,7 +229,14 @@
     wrap.appendChild(box);
   }
 
-  function copyCode(text, button) {
+  function copyCode(text, button, cameFrom) {
+    // Every waypoint chip on this screen - Do next, appointments, checklist,
+    // parking, Your list - copies its code through here, so here is where the
+    // pin is placed: one click copies and marks the map, in the panel on the
+    // right and in the map's own window at the same moment.
+    if (window.compassMap && window.compassMap.place) {
+      window.compassMap.place(text, cameFrom || chipContext(button));
+    }
     var was = button.dataset.was || button.textContent;
     button.dataset.was = was;
     function done(ok) {
@@ -239,6 +246,15 @@
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(text).then(function () { done(true); }, function () { done(false); });
     } else { done(false); }
+  }
+
+  function chipContext(button) {
+    // What the chip was about, so the pin can say where it came from.
+    var row = button.closest ? button.closest("[data-context]") : null;
+    if (row && row.dataset.context) return row.dataset.context;
+    var near = button.parentNode;
+    var said = near ? (near.textContent || "") : "";
+    return said.replace(/\s+/g, " ").trim().slice(0, 60);
   }
 
   function openPlan(a) {
