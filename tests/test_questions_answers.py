@@ -98,9 +98,13 @@ class HeardInAList(unittest.TestCase):
     def test_every_way_to_get_more_says_what_it_uses(self):
         found = _ways({"quantity": 568, "cheapest": {"kind": "tp_buy", "label": "Buy", "gold": 10_792_000},
                        "fastest": {"same": True},
-                       "others": [{"label": "Open", "name": "Mystic Clover", "gold": None, "blocked": ""},
+                       "others": [{"label": "Open", "name": "Mystic Coin", "gold": None, "blocked": "",
+                                   "describe": "open 53,794x Mystic Clover: about 0.0106 per opening"},
+                                  {"label": "Open", "name": "Mystic Coin", "gold": None, "blocked": "",
+                                   "describe": "open 4,951,256x Fluctuating Mass: about 0.000115 per opening"},
                                   {"label": "Forge", "name": "Mystic Coin", "gold": 1, "blocked": "no recipe"}]})
-        self.assertEqual([w["words"] for w in found], ["buy 568 for about 1,079 gold", "open Mystic Clover"])
+        self.assertEqual([w["words"] for w in found], ["buy 568 for about 1,079 gold", "open Mystic Clover",
+                                                         "open Fluctuating Mass"])
 
 
 class FakeWorld:

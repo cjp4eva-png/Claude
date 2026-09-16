@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import hashlib
+import re
 import threading
 import time
 from pathlib import Path
@@ -821,6 +822,22 @@ class Questions:
 
 # -- small words ------------------------------------------------------------------------------
 
+_WHAT_IT_USES = re.compile(r"^\s*(?P<verb>[A-Za-z]+)\s+(?:[\d,.]+x\s+)?(?P<thing>[^:;(]+?)\s*(?::|;|\(|$)")
+
+
+def _way_words(label: Any, way: Mapping[str, Any]) -> str:
+    """"open Mystic Clover": the way, and what it uses up, out of the tab's own words.
+
+    The route's name is the thing it makes, which is the item being asked about;
+    what a way uses is named at the head of its description ("open 53,794x
+    Mystic Clover: ..."), so that is where it is read from.
+    """
+    found = _WHAT_IT_USES.match(str(way.get("describe") or ""))
+    if found:
+        return f"{found.group('verb').lower()} {found.group('thing').strip()}"
+    return str(label or "another way").lower()
+
+
 def _one_thing(what: Any) -> str:
     """A Do next line said as one thing: "Craft 2 gifts with Babyrasta, Weaponsmith 500" has a
     comma inside it, and heard in a list that comma sounds like the start of another thing."""
@@ -955,7 +972,7 @@ def _ways(more: Mapping[str, Any]) -> list[dict[str, Any]]:
             continue
         label = other.get("label") or other.get("kind") or "another way"
         gold = other.get("gold") if other.get("gold") is not None else other.get("true_cost")
-        what = f"{str(label).lower()} {other.get('name')}".strip() if other.get("name") else str(label).lower()
+        what = _way_words(label, other)
         found.append({"way": label, "words": f"{what} for about {words.gold(gold)}" if gold is not None else what,
                       "gold": gold, "where": other.get("where"), "describe": other.get("describe")})
     return found
