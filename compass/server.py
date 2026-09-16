@@ -32,6 +32,7 @@ import gzip
 import json
 import mimetypes
 import threading
+from contextlib import contextmanager
 import time
 import re
 import sys
@@ -201,6 +202,10 @@ class AppState:
         self._jobs_running: set[tuple[int, int]] = set()
         self._jobs_lock = threading.Lock()
         self._engine_lock = threading.Lock()
+        #: A plan build waiting for the engine, and that build finished: what the
+        #: currency pricing walk looks at between currencies to step aside.
+        self._plans_waiting = 0
+        self._plan_done = threading.Event()
         self._plans: dict[str, Any] | None = None
         self._plans_mark: tuple[Any, ...] | None = None
         self._account_lock = threading.Lock()        # one on-demand read at a time
@@ -669,7 +674,11 @@ class AppState:
                 return {**self._plans, "store": store}
         earned = EarnedTable.load(self.settings.storage.state_directory)
         already_done = {p.name for p in store.finished}
-        with self._engine_lock:                       # one cost walk at a time
+        # Say a plan build is waiting before asking for the engine, so a currency
+        # pricing walk that holds it steps aside at its next currency.  On 16
+        # September a fresh window's Projects tab waited 200 and 300 seconds
+        # behind that walk against 26 to 46 otherwise.
+        with self._engine_for_a_plan():
             plans, reservations = plan_all(store, graph=graph, earned=earned,
                                            data=self.requirements(), achievements=self.achievements(),
                                            index=self.project_index(earned),
@@ -728,13 +737,47 @@ class AppState:
         threading.Thread(target=self._run_plan_pricing, args=(graph, plans),
                          name="compass-plan-rates", daemon=True).start()
 
+    @contextmanager
+    def _engine_for_a_plan(self) -> Any:
+        """The engine, for a plan build that goes ahead of a pricing walk behind the screen."""
+        with self.lock:
+            self._plans_waiting += 1
+        try:
+            self._engine_lock.acquire()
+        finally:
+            with self.lock:
+                self._plans_waiting -= 1
+        try:
+            yield
+        finally:
+            self._engine_lock.release()
+            self._plan_done.set()
+
+    def _step_aside_for_a_plan(self) -> None:
+        """Called by the pricing walk between two currencies, holding the engine.
+
+        When a plan build is waiting, the engine is handed over and taken back
+        once that build has finished: the tab he is looking at goes first, and
+        the walk behind the screen carries on after it.
+        """
+        with self.lock:
+            if not self._plans_waiting:
+                return
+        self._plan_done.clear()
+        self._engine_lock.release()
+        try:
+            self._plan_done.wait(timeout=600)
+        finally:
+            self._engine_lock.acquire()
+
     def _run_plan_pricing(self, graph: Graph, plans: list[Any]) -> None:
         started = time.monotonic()
         try:
             # Under the same lock as every other walk: pricing a currency walks
             # a value route, which goes through the same one SQLite connection.
             with self._engine_lock:
-                worked, did = price_what_the_plans_spend(self.settings, graph, plans)
+                worked, did = price_what_the_plans_spend(self.settings, graph, plans,
+                                                         between=self._step_aside_for_a_plan)
             if did:
                 names = ", ".join(sorted(graph.reference.currencies.get(c, str(c)) for c in worked))
                 self.log.info("plan currency rates worked out currencies=%d (%s) seconds=%.1f",

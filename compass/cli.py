@@ -15,16 +15,18 @@ from __future__ import annotations
 import argparse
 import datetime as _dt
 import json
+import os
 import re
 import sys
 import threading
+import time
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Sequence
 
 from gw2api.cli import BAD, INFO, OK, report_failure
 from gw2api.client import GW2Client
-from gw2api.observability import configure_logging, get_logger
+from gw2api.observability import configure_logging, fields, get_logger
 from gw2api.storage import write_json_atomically
 from gw2api.storage import ensure_directories
 from gw2api.settings import (
@@ -577,21 +579,93 @@ def _keep_the_refresh_job_running(settings: Settings, stop: threading.Event) -> 
 
     It is hosted here because the puller's scheduled task already runs all day;
     registering a second task is a second thing to go wrong on a new machine.
-    Starting it is all this does - the job holds its own lock, so a second copy
-    exits at once, and nothing here can take a running one down.
+    The job holds its own lock, so a second copy exits at once; a job that is
+    alive and has said nothing for five minutes is replaced (see
+    ``keep_the_refresh_job``).
     """
-    from .refresh import is_running
-
     log = get_logger("gw2app")
     while not stop.is_set():
         try:
-            if not is_running(settings):
-                log.info("refresh job is not running; starting it")
-                _start_detached("refresh")
+            keep_the_refresh_job(settings, log)
         except Exception as exc:  # noqa: BLE001 - the puller's own work comes first
             log.warning("could not start the refresh job: %s", exc)
         if stop.wait(REFRESH_KEEPER_SECONDS):
             return
+
+
+#: How long a refresh job may say nothing, while its process is alive, before the
+#: keeper takes it for frozen.  It writes a heartbeat every minute, whatever it is doing.
+REFRESH_FROZEN_MINUTES = 5.0
+
+
+def keep_the_refresh_job(settings: Settings, log: Any, *, now: "_dt.datetime | None" = None,
+                         start: Any = None, end: Any = None) -> str:
+    """One look: start a job that is not running, and replace one that is frozen.
+
+    A frozen job holds its lock for as long as its process lives, so a fresh one
+    is refused and nothing ever replaces it: on 16 September the health window told
+    him to end it in Task Manager "and the task starts a fresh copy", and there is
+    no task.  So the keeper does it - a job whose heartbeat is five minutes old
+    while its process is alive is ended, and a fresh one is started straight after.
+
+    Returns what it did: "started", "replaced", or "".
+    """
+    from .processes import look_at, pid_in
+    from .refresh import LOCK_FILENAME, STATE_DIRNAME, health_age_minutes, is_running, read_health
+
+    start = start or (lambda: _start_detached("refresh"))
+    end = end or end_process
+    now = now or _dt.datetime.now(tz=_dt.timezone.utc)
+    if not is_running(settings):
+        log.info("refresh job is not running; starting it")
+        start()
+        return "started"
+    health = read_health(settings)
+    age = health_age_minutes(health, now)
+    if age is None or age < REFRESH_FROZEN_MINUTES:
+        return ""
+    folder = Path(settings.storage.state_directory) / STATE_DIRNAME
+    pid = pid_in(folder / "refresh.pid")
+    running = look_at(pid)
+    if running is None:
+        return ""
+    heard = parse_time(str((health or {}).get("written_at") or ""))
+    heard_words = heard.astimezone().strftime("%H:%M") if heard else "?"
+    log.warning("refresh job frozen %s", fields(pid=pid, heard=heard_words, minutes=round(age, 1),
+                                                note="its process is alive and it has said nothing; "
+                                                     "ending it and starting a fresh one"))
+    if not end(pid):
+        log.warning("could not end the frozen refresh job pid=%s", pid)
+        return ""
+    for _ in range(50):                               # the lock goes with the process
+        if not is_running(settings):
+            break
+        time.sleep(0.2)
+    start()
+    log.info("refresh job replaced %s", fields(ended=pid, note="a fresh one was started"))
+    return "replaced"
+
+
+def end_process(pid: int) -> bool:
+    """End one process by its pid.  Only ever asked for a refresh job the keeper found frozen."""
+    if sys.platform != "win32":
+        import signal
+
+        try:
+            os.kill(int(pid), signal.SIGTERM)
+            return True
+        except OSError:
+            return False
+    import ctypes
+
+    kernel32 = ctypes.windll.kernel32
+    handle = kernel32.OpenProcess(0x0001, False, int(pid))       # PROCESS_TERMINATE
+    if not handle:
+        return False
+    try:
+        return bool(kernel32.TerminateProcess(handle, 1))
+    finally:
+        kernel32.CloseHandle(handle)
 
 
 #: How recent the door's heartbeat must be for its pid to be believed.  It beats
@@ -1837,7 +1911,7 @@ def cmd_check(args: argparse.Namespace) -> int:
             _, problem = read_legendaries(settings.reference.directory)
             if problem:
                 line = f"contract NOT satisfied - {problem}"
-        mark = OK if line.startswith("contract satisfied") else INFO if "not checked" in line else BAD
+        mark, line = contract_verdict(name, counts, line)
         bad += 0 if mark is OK else 1
         print(f"{mark} {name}: {line}")
     print()
@@ -1890,6 +1964,18 @@ def cmd_check(args: argparse.Namespace) -> int:
     print(f"{OK if not bad else BAD} {len(contracts)} contract(s), {passed} of {len(answers)} question(s) answered as written down."
           + ("" if not bad else f"  {bad} need(s) attention."))
     return 0 if not bad else 1
+
+
+def contract_verdict(name: str, counts: dict, line: str) -> tuple[str, str]:
+    """The mark and the words for one contract line of ``check``.
+
+    earned-by-playing is a file he fills in himself: on a new PC's first check
+    there is nothing in it yet, and that is "no data yet", not a fault to fail the
+    check on - it failed on every empty state until 16 September.
+    """
+    if name == "earned-by-playing" and not counts:
+        return OK, "no data yet: nothing has been written down as earned by playing on this PC"
+    return (OK if line.startswith("contract satisfied") else INFO if "not checked" in line else BAD), line
 
 
 def _reservations_for(args: argparse.Namespace, settings: Settings, graph: Graph) -> Any:

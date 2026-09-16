@@ -84,7 +84,8 @@ def rates_are_current(settings: Settings, graph: Graph) -> bool:
 
 
 def ensure_rates(settings: Settings, graph: Graph, *, only: Iterable[int] | None = None,
-                 force: bool = False, save: bool = True) -> tuple[CurrencyRates, bool]:
+                 force: bool = False, save: bool = True,
+                 between: Any = None) -> tuple[CurrencyRates, bool]:
     """What the wallet currencies are worth, worked out from the prices this graph
     already holds.
 
@@ -118,7 +119,7 @@ def ensure_rates(settings: Settings, graph: Graph, *, only: Iterable[int] | None
         routes = find_routes(graph)
         if save:
             routes.save(routes_path(settings))
-    priced = price_routes(graph, routes, only=wanted)
+    priced = price_routes(graph, routes, only=wanted, between=between)
     stamp = graph.market.prices_at or ""
     for rate in priced.rates.values():
         rate.priced_from = stamp
@@ -173,7 +174,7 @@ def currencies_a_plan_pays_in(plans: Iterable[Any], graph: Graph) -> set[int]:
 
 
 def price_what_the_plans_spend(settings: Settings, graph: Graph, plans: Iterable[Any],
-                               *, save: bool = True) -> tuple[set[int], bool]:
+                               *, save: bool = True, between: Any = None) -> tuple[set[int], bool]:
     """Work out what these plans pay in, where the saved figure is older than the
     prices in hand.
 
@@ -205,7 +206,7 @@ def price_what_the_plans_spend(settings: Settings, graph: Graph, plans: Iterable
         # would disagree about the same project.  After that first minute it is
         # only ever the ones this plan pays in, and only the stale ones.
         _, worked_out = ensure_rates(settings, graph, only=None if first_run else stale,
-                                     save=save)
+                                     save=save, between=between)
     except Exception:                    # noqa: BLE001 - an old rate with its age beats none
         return stale, False
     return (set(graph.currency_rates.rates) if first_run else stale), worked_out

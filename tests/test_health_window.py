@@ -371,7 +371,8 @@ class TheOtherStatesTests(HealthBase):
         (self.state / "refresh" / "health.json").write_text("{not json", encoding="utf-8")
         row = self.row(self.picture(), "refresh")
         self.assertTrue(row["problem"])
-        self.assertIn("health file not readable", row["saying"])
+        # (C12.8) With the time it went bad and the last good read, never without a time.
+        self.assertRegex(row["saying"], r"^health file unreadable since \d\d:\d\d \(")
 
 
 class TheDropFeedTests(HealthBase):

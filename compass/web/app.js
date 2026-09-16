@@ -1095,7 +1095,12 @@ window.compassMarks = (function () {
       showGameUpdate(s.game_update, s.build_check_failed);
       showForgeQuestion(s.forge_question);
       if (!s.loaded) { showLoading(s.error || s.stage); setTimeout(boot, 1000); return; }
-      if (m) { state.id = parseInt(m[1], 10); history.replaceState({ id: state.id }, "", location.pathname); loadItem(); }
+      // Opened by its address - what "compass window <item>" and a reload do.  The
+      // page starts on "Loading your data" with no screen marked as shown, and a
+      // late render only takes over the item or loading screen, so it stayed on
+      // "starting" for good.  Say which item is opening, and the render takes it.
+      if (m) { state.id = parseInt(m[1], 10); history.replaceState({ id: state.id }, "", location.pathname);
+               showLoading("opening item " + state.id); loadItem(); }
       else if (location.pathname.indexOf("/projects") === 0) { /* Projects opens itself */ }
       // The app opens on the Command Center: it is the screen that answers the
       // question he has when he sits down.

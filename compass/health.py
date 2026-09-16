@@ -156,14 +156,49 @@ def _plainly(name: str) -> str:
     return str(name or "").replace("api-", "").replace("-", " ")
 
 
+#: The last time each health file read whole, by path, for "last good HH:MM".
+_LAST_GOOD: dict[str, str] = {}
+
+
 def _read_json(path: Path) -> tuple[dict[str, Any] | None, str]:
-    """The file, or nothing and the sentence that says why."""
+    """The file, or nothing and the sentence that says why.
+
+    An unreadable or empty health file is itself the fault, said with the time
+    it went bad and the last time it read whole: "health file unreadable since
+    11:04 (last good 11:03)".  It used to say "not readable (JSONDecodeError)"
+    with no time at all.
+    """
     if not path.is_file():
         return None, f"no health file at {path.name} yet"
     try:
-        return json.loads(path.read_text(encoding="utf-8")), ""
-    except (OSError, ValueError) as exc:
-        return None, f"health file not readable ({exc.__class__.__name__})"
+        found = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(found, dict):
+            raise ValueError("not a health file")
+    except (OSError, ValueError):
+        try:
+            since = _dt.datetime.fromtimestamp(path.stat().st_mtime, tz=_dt.timezone.utc).astimezone()
+            since_words = f" since {since:%H:%M}"
+        except OSError:
+            since_words = ""
+        last = _LAST_GOOD.get(str(path))
+        good = f"last good {when(last)}" if last else "no whole read of it since this window opened"
+        return None, f"health file unreadable{since_words} ({good})"
+    stamp = found.get("checked_at") or found.get("written_at")
+    if stamp:
+        _LAST_GOOD[str(path)] = str(stamp)
+    return found, ""
+
+
+def _stamped_in_the_future(health: Mapping[str, Any], now: _dt.datetime) -> str:
+    """"health file stamped in the future, at 19:00", or "" for one stamped in the past.
+
+    A frozen recorder whose file was stamped tomorrow read green "alive" for as
+    long as it stayed frozen: its heartbeat never looked old.
+    """
+    stamp = parse_time(str(health.get("checked_at") or health.get("written_at") or ""))
+    if stamp is None or (stamp - now).total_seconds() <= 60:
+        return ""
+    return f"health file stamped in the future, at {when(stamp.isoformat())}"
 
 
 # ------------------------------------------------------------ the programs --
@@ -177,6 +212,9 @@ OVERDUE = "It should have been restarted by now; something else is wrong."
 #: September freeze, when the line stayed red for hours promising a restart.
 FROZEN_NOTE = ("Its task cannot replace it while it is frozen: end pythonw.exe PID {pid} in "
                "Task Manager, and the task starts a fresh copy within 5 minutes.")
+#: ...and the refresh job's, which has no task: the puller's keeper replaces it.
+FROZEN_REFRESH_NOTE = ("The puller's keeper ends a refresh job that has been silent for five minutes "
+                       "(PID {pid}) and starts a fresh one within a minute.")
 #: The chip on that row.  Red and flashing like the other, and not the same word,
 #: because it is not the same fault and it does not want the same thing done.
 FROZEN = "frozen"
@@ -280,7 +318,7 @@ def _frozen_row(key: str, name: str, last_heard: Any, running: Any, trailing: st
              if getattr(running, "started_at", None) is not None else "Alive")
     saying = (f"{since}, but nothing heard since {when(last_heard)}, {minutes} minutes ago"
               if parsed is not None else f"{since}, but it has never written a health file")
-    notes = [FROZEN_NOTE.format(pid=getattr(running, "pid", "?"))]
+    notes = [(FROZEN_REFRESH_NOTE if key == "refresh" else FROZEN_NOTE).format(pid=getattr(running, "pid", "?"))]
     if trailing:
         notes.append(trailing)
     return Row(key, name, Chip(FROZEN, "bad"), saying, notes, problem=True)
@@ -292,6 +330,9 @@ def _recorder_row(settings: Settings, now: _dt.datetime) -> Row:
     running = look_at(pid_in(state / "market" / "recorder.pid"))
     if health is None:
         return Row("recorder", "Market recorder", Chip("not answering", "bad"), trouble, [], problem=True)
+    future = _stamped_in_the_future(health, now)
+    if future:
+        return Row("recorder", "Market recorder", Chip("cannot say", "bad"), future, [], problem=True)
     jobs = health.get("jobs") or {}
     prices = (jobs.get("prices") or {})
     last = prices.get("last") or {}
@@ -362,6 +403,9 @@ def _puller_row(settings: Settings, now: _dt.datetime) -> Row:
     running = look_at(pid_in(state / "gw2app" / "puller.pid"))
     if health is None:
         return Row("puller", "gw2.app puller", Chip("not answering", "bad"), trouble, [], problem=True)
+    future = _stamped_in_the_future(health, now)
+    if future:
+        return Row("puller", "gw2.app puller", Chip("cannot say", "bad"), future, [], problem=True)
     queued = int(health.get("queued") or 0)
     rate = health.get("requests_per_second_last_5_min") or 0
     # After a game update gw2.app's pages say something different, so every
@@ -425,6 +469,9 @@ def _refresh_row(settings: Settings, now: _dt.datetime) -> Row:
     running = look_at(pid_in(state / "refresh" / "refresh.pid"))
     if health is None:
         return Row("refresh", "Refresh job", Chip("not answering", "bad"), trouble, [], problem=True)
+    future = _stamped_in_the_future(health, now)
+    if future:
+        return Row("refresh", "Refresh job", Chip("cannot say", "bad"), future, [], problem=True)
     build = health.get("game_build")
     update = health.get("game_update") or {}
     if update.get("seen_at"):
@@ -434,7 +481,8 @@ def _refresh_row(settings: Settings, now: _dt.datetime) -> Row:
     adoption = health.get("last_adoption") or {}
     adopted = (f"last adoption: {adoption['source']} at {when(adoption.get('at'))}"
                if adoption.get("source") else "nothing adopted yet")
-    notes = [f"{build_words} · {adopted} · {_megabytes(running.memory_mb if running else None)}"]
+    started = f" · started {when(health.get('started_at'))}" if health.get("started_at") else ""
+    notes = [f"{build_words} · {adopted}{started} · {_megabytes(running.memory_mb if running else None)}"]
     # A manifest read from its last good copy, and datasets put back at start.
     if health.get("manifest_problem"):
         notes.insert(0, str(health["manifest_problem"]))

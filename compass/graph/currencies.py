@@ -738,7 +738,8 @@ def spends(routes: CurrencyRoutes, wanted: Iterable[int]) -> set[int]:
 
 def price_routes(graph: "Graph", routes: CurrencyRoutes, *, only: Iterable[int] | None = None,
                  ladder: tuple[int, ...] = LADDER,
-                 progress: Callable[[str], None] | None = None) -> CurrencyRates:
+                 progress: Callable[[str], None] | None = None,
+                 between: Callable[[], None] | None = None) -> CurrencyRates:
     """Re-price kept routes against the market, in dependency passes (a route that
     spends another currency waits until that one is priced).
 
@@ -758,6 +759,10 @@ def price_routes(graph: "Graph", routes: CurrencyRoutes, *, only: Iterable[int] 
                      if e["kind"] == "currency" and int(e["id"]) not in (COIN, cid)}
             if any(n not in known for n in needs):
                 continue
+            if between is not None:
+                # A place to step aside: whoever holds the engine for this walk
+                # lets a waiting plan build have it between two currencies.
+                between()
             known[cid] = _price_currency(graph, cid, currencies.get(cid, str(cid)), routes.routes[cid], ladder, known)
             known[cid].offers_seen = routes.offers_seen.get(cid, 0)
             added += 1
