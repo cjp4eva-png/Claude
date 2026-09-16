@@ -367,10 +367,16 @@ class Gw2AppPuller:
         build = build if build is not None else self.last_build_seen()
         if build is None:
             return False
+        if self.progress.reread_done_build == build:
+            return False                         # this build has been read for; never queued again
         if self.progress.reread_build == build and self.progress.reread_left:
             return False                         # already under way, and resumable
-        if self.progress.reread_done_build == build and not self.progress.reread_left:
-            return False                         # this build has been read for
+        if self.progress.reread_build == build and self.progress.reread_total:
+            # Its queue ran out without being marked done - the fault of 16
+            # September, when a queue that ended by skipping started the whole
+            # 74,262-page re-read again a minute after it finished.
+            self._reread_done(skipped=0)
+            return False
         order = self._reread_order(build)
         self.progress.reread_build = build
         self.progress.reread_left = order
@@ -386,16 +392,82 @@ class Gw2AppPuller:
         self._save_progress()
         return True
 
+    def change_seen_at(self, build: int) -> float | None:
+        """When this computer saw the game change to ``build``, as a file time, or None.
+
+        Read from the reference manifest, where the refresh job writes the change
+        the moment it sees it.  None when the manifest has moved on to another
+        build: then nothing is skipped, which costs time and never correctness.
+        """
+        held = getattr(self, "_change_seen", None)
+        if held is not None and held[0] == build:
+            return held[1]
+        seen: float | None = None
+        try:
+            raw = json.loads((Path(self.settings.reference.directory) / "manifest.json")
+                             .read_text(encoding="utf-8"))
+            update = raw.get("game_update") or {}
+            if update.get("build") is not None and int(update["build"]) == int(build):
+                at = _parse(update.get("seen_at"))
+                seen = at.timestamp() if at is not None else None
+        except (OSError, ValueError, TypeError):
+            seen = None
+        self._change_seen = (build, seen)
+        return seen
+
+    def _read_since_the_change(self, item_id: int, seen: float | None) -> bool:
+        """Whether this page's cached copy was fetched after the update was seen."""
+        if seen is None:
+            return False
+        try:
+            return self.item_path(item_id).stat().st_mtime > seen
+        except OSError:
+            return False
+
     def _next_reread(self) -> Task | None:
-        """The head of the re-read queue, skipping anything no longer cached."""
-        while self.progress.reread_left:
-            item_id = int(self.progress.reread_left[0])
-            if item_id not in self._done["items"]:
-                self.progress.reread_left.pop(0)
+        """The head of the re-read queue, skipping what needs no second read.
+
+        A page no longer cached is skipped, and so is a page whose cached copy
+        was fetched after the update was seen: it already says what the new build
+        says.  However the queue ends - by reading or by skipping - the build is
+        marked done, and one line says so.
+        """
+        build = self.progress.reread_build
+        seen = self.change_seen_at(build) if build is not None else None
+        left = self.progress.reread_left
+        skipped = 0
+        # Walked by position and cut once: popping the head sixty thousand
+        # times moves the whole list sixty thousand times.
+        while skipped < len(left):
+            item_id = int(left[skipped])
+            if item_id not in self._done["items"] or self._read_since_the_change(item_id, seen):
+                skipped += 1
                 continue
+            del left[:skipped]
+            if skipped:
+                self._reread_skipped = getattr(self, "_reread_skipped", 0) + skipped
             return Task("item", str(item_id), f"{self.base_url}/items/{item_id}?lang=en",
                         self.item_path(item_id))
+        del left[:skipped]
+        if build is not None and self.progress.reread_done_build != build and self.progress.reread_total:
+            self._reread_done(skipped=getattr(self, "_reread_skipped", 0) + skipped)
         return None
+
+    def _reread_done(self, *, skipped: int) -> None:
+        """The one line that ends a re-read, and the mark that it never starts again."""
+        build = self.progress.reread_build
+        self.progress.reread_left = []
+        self.progress.reread_done_build = build
+        self._reread_skipped = 0
+        seen = self.change_seen_at(build) if build is not None else None
+        note = None
+        if skipped and seen is not None:
+            when = _dt.datetime.fromtimestamp(seen, tz=_dt.timezone.utc).astimezone()
+            note = (f"{skipped:,} page(s) were already read after the update was seen on "
+                    f"{when.day} {when:%B} at {when:%H:%M}")
+        self.log.info("gw2app re-read done %s", fields(
+            build=build, pages=self.progress.reread_total, skipped=skipped or None, note=note))
+        self._save_progress()
 
     def _reread_note(self) -> str | None:
         """"re-read for build 207032: 412 of 11,904 pages", for the health row."""
@@ -419,9 +491,8 @@ class Gw2AppPuller:
         else:
             return
         if not left and self.progress.reread_build is not None:
-            self.progress.reread_done_build = self.progress.reread_build
-            self.log.info("gw2app re-read done %s", fields(
-                build=self.progress.reread_build, pages=self.progress.reread_total))
+            self._reread_done(skipped=getattr(self, "_reread_skipped", 0))
+            return
         self._save_progress()
 
     def next_task(self) -> Task | None:

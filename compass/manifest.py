@@ -146,12 +146,17 @@ class Manifest:
         #: Tuesday" is worth knowing for longer than the refresh takes.
         self.game_update: dict[str, Any] | None = dict(game_update) if game_update else None
 
-    def note_game_build(self, build: int | None, now: _dt.datetime) -> bool:
+    def note_game_build(self, build: int | None, now: _dt.datetime, *, catching_up: bool = False) -> bool:
         """Record the build, and whether this is the first sight of a change.
 
         The build a dataset was taken under is on its own entry, so the first
         time this is ever called there is a build to compare against even though
         nothing has been written here yet.
+
+        ``catching_up``: the last change's datasets have not all caught up yet.
+        Then the first change's time stays on record as ``first_seen_at``, so the
+        week of daily refreshes counts from the update the owner saw first - two
+        builds in an hour used to restart it from the second.
         """
         if build is None:
             return False
@@ -162,8 +167,17 @@ class Manifest:
         self.game_build = int(build)
         if known is None or int(build) == int(known):
             return False
-        self.game_update = {"build": int(build), "previous": int(known), "seen_at": _iso(now)}
+        before = self.game_update or {}
+        first = (before.get("first_seen_at") or before.get("seen_at")) if catching_up else None
+        self.game_update = {"build": int(build), "previous": int(known), "seen_at": _iso(now),
+                            "first_seen_at": first or _iso(now)}
         return True
+
+    @property
+    def first_change_seen_at(self) -> str | None:
+        """When the update whose catch-up is under way was first seen."""
+        update = self.game_update or {}
+        return update.get("first_seen_at") or update.get("seen_at")
 
     @property
     def updated_on(self) -> str | None:

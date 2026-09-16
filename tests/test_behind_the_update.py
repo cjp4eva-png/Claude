@@ -168,8 +168,25 @@ class TheReferenceRowTests(unittest.TestCase):
         self.assertEqual("45 of 45 current", self.cell([]).value)
 
     def test_and_names_the_count_only_for_the_ones_that_really_are(self) -> None:
-        said = self.cell(["gw2efficiency-legendaries"]).value
+        # A dataset that is in the manifest: one behind is one fewer current,
+        # taken away once (correction 12 section 2).
+        said = self.cell(["source-3"]).value
         self.assertEqual("44 of 45 current · 1 still from before the update", said)
+
+    def test_a_failed_one_is_not_taken_away_twice(self) -> None:
+        """The audit's pass 1: three datasets stale after failing, and behind.
+
+        They are already out of the current count; the window used to take them
+        away again and said 39 of 45 when 42 were current.
+        """
+        from compass.manifest import Manifest, MANIFEST_FILENAME
+
+        manifest = Manifest.load(self.root / "reference" / MANIFEST_FILENAME)
+        for name in ("source-1", "source-2", "source-3"):
+            manifest.sources[name].status = "stale"
+        manifest.save()
+        said = self.cell(["source-1", "source-2", "source-3"]).value
+        self.assertEqual("42 of 45 current · 3 still from before the update", said)
 
     def test_it_takes_the_list_from_the_refresh_job_and_does_not_work_it_out(self) -> None:
         said = (Path(__file__).resolve().parent.parent / "compass" / "health.py").read_text(

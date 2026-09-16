@@ -731,8 +731,10 @@ def daily_words(settings: Settings, *, now: _dt.datetime | None = None) -> str:
         manifest = Manifest.load(Path(settings.reference.directory) / MANIFEST_FILENAME)
     except Exception:  # noqa: BLE001 - a line on a screen is not worth a crash
         return ""
-    update = manifest.game_update or {}
-    seen = parse_time(update.get("seen_at")) if update.get("seen_at") else None
+    # From the update he saw first, while its catch-up is still under way: two
+    # builds in an hour are one week of daily refreshes, not two.
+    first = manifest.first_change_seen_at
+    seen = parse_time(first) if first else None
     if seen is None:
         return ""
     until = seen + _dt.timedelta(days=DAILY_AFTER_A_BUILD_CHANGE_DAYS)
@@ -752,6 +754,72 @@ def _the_nth(at: _dt.datetime) -> str:
     day = at.astimezone().day
     suffix = "th" if 11 <= day % 100 <= 13 else {1: "st", 2: "nd", 3: "rd"}.get(day % 10, "th")
     return f"the {day}{suffix}"
+
+
+def failure_words(reason: str | None) -> str:
+    """What went wrong with a dataset, in a few words a person reads.
+
+    "the API answered 500", "the wiki answered 500", "refused: only 99 records
+    came back", "the folder for hand-loaded files was not reachable".  The whole
+    reason stays in the manifest and the log; the screen gets the part that says
+    what to expect.
+    """
+    import re
+
+    text = str(reason or "").strip()
+    if not text:
+        return "not refreshed yet"
+    who = "the API" if "/v2/" in text else "the wiki" if "wiki" in text.lower() else "the source"
+    code = re.search(r"server error (\d{3})", text) or re.search(r"\bHTTP (\d{3})", text)
+    if code:
+        return f"{who} answered {code.group(1)}"
+    if "rate limited" in text or " 429" in text:
+        return f"{who} asked for less (429)"
+    count = re.search(r"only (\d[\d,]*) records?", text)
+    if count:
+        return f"refused: only {count.group(1)} records came back"
+    if "not reachable" in text:
+        return "the folder for hand-loaded files was not reachable"
+    if "golden questions" in text:
+        return "refused by the golden questions"
+    head = text.split(";")[0].replace("could not fetch: ", "").replace("rejected as invalid: ", "refused: ")
+    return head if len(head) <= 80 else head[:77].rstrip() + "..."
+
+
+def behind_sentences(settings: Settings, names: Sequence[str], *,
+                     manifest: Any = None) -> list[str]:
+    """One sentence per dataset still from before the update, with what failed and when.
+
+    "wizardsvault: the API answered 500 at 12:53; still from before the update".
+    The band on every screen and the refresh job's row on the health window both
+    say it, and both call this, so they cannot say it two ways.
+    """
+    from .manifest import MANIFEST_FILENAME, Manifest
+
+    if manifest is None:
+        try:
+            manifest = Manifest.load(Path(settings.reference.directory) / MANIFEST_FILENAME)
+        except Exception:  # noqa: BLE001 - a line on a screen is not worth a crash
+            return []
+    said: list[str] = []
+    waiting: list[str] = []
+    for name in names:
+        entry = manifest.sources.get(name)
+        if entry is None:
+            continue
+        if not entry.failure_reason:
+            # Not tried yet under this build.  Named, all in one clause: right
+            # after an update that is thirty datasets, and thirty sentences
+            # saying "not refreshed yet" would bury the one that failed.
+            waiting.append(_plainly(name))
+            continue
+        what = failure_words(entry.failure_reason)
+        at = parse_time(entry.failed_at) if entry.failed_at else None
+        when = f" at {at.astimezone():%H:%M}" if at is not None else ""
+        said.append(f"{_plainly(name)}: {what}{when}; still from before the update")
+    if waiting:
+        said.append("still to load: " + ", ".join(waiting))
+    return said
 
 
 def update_words(settings: Settings, *, now: _dt.datetime | None = None) -> str | None:
@@ -778,22 +846,36 @@ def update_words(settings: Settings, *, now: _dt.datetime | None = None) -> str 
     touched = sorted(name for name, entry in manifest.sources.items()
                      if entry.game_build and name.startswith("api-"))
     behind = [n for n in touched if int(manifest.sources[n].game_build) != int(manifest.game_build)]
+    health = read_health(settings) or {}
+    # The refresh job knows every dataset an update touches, the wiki's included;
+    # without its file this is the ArenaNet datasets, which is all the manifest
+    # alone can say.
+    if isinstance(health.get("behind_the_update"), list) and health.get("game_build") == manifest.game_build:
+        behind = sorted(set(behind) | {str(n) for n in health["behind_the_update"]})
     if not behind:
         return None                       # everything has caught up; nothing to say
 
-    health = read_health(settings) or {}
     doing, progress = health.get("source"), health.get("progress")
     # What is finished first, then the one being loaded: "items done, maps done,
     # achievements 3 of 5" reads as progress; the other order reads as a list.
+    # Then every one still behind that is not being loaded, with what failed and
+    # when: a band that listed only what was done left the Vault's 500 off every
+    # screen for as long as it lasted.
     parts = [f"{_plainly(n)} done" for n in touched if n not in behind]
     parts += [f"{_plainly(n)} {progress or 'loading'}" for n in behind if n == doing]
     if not parts:
         parts.append("nothing loaded yet")
     when = seen.astimezone().strftime("%A")
-    return f"The game updated on {when}. Loading what's new: " + ", ".join(parts)
+    said = f"The game updated on {when}. Loading what's new: " + ", ".join(parts)
+    for sentence in behind_sentences(settings, [n for n in behind if n != doing], manifest=manifest):
+        if sentence.startswith("still to load"):
+            sentence = "S" + sentence[1:]
+        said += ". " + sentence
+    return said
 
 
 __all__ = ["RefreshJob", "Pass", "SourceRun", "read_health", "health_age_minutes", "looks_alive",
-           "is_running", "update_words", "daily_words", "HEALTH_FILENAME", "LOCK_FILENAME", "STATE_DIRNAME",
+           "is_running", "update_words", "daily_words", "failure_words", "behind_sentences",
+           "HEALTH_FILENAME", "LOCK_FILENAME", "STATE_DIRNAME",
            "MARKER_FILENAME", "read_marker",
            "DEAD_AFTER_MINUTES"]

@@ -408,6 +408,13 @@ def _refresh_row(settings: Settings, now: _dt.datetime) -> Row:
     adopted = (f"last adoption: {adoption['source']} at {when(adoption.get('at'))}"
                if adoption.get("source") else "nothing adopted yet")
     notes = [f"{build_words} · {adopted} · {_megabytes(running.memory_mb if running else None)}"]
+    # Every dataset still from before the update, with what failed and when - the
+    # same sentences the band says, from the same function.
+    behind = [str(n) for n in (health.get("behind_the_update") or ()) if n != health.get("source")]
+    if behind:
+        from .refresh import behind_sentences
+
+        notes.extend(behind_sentences(settings, behind))
 
     if running is None or _too_quiet(health.get("written_at"), now):
         trailing = (f"{int(health.get('passes') or 0):,} checks · "
@@ -602,11 +609,14 @@ def _reference_cell(settings: Settings, now: _dt.datetime, refresh: Mapping[str,
         return Cell("reference", "Reference data", "cannot say",
                     f"the manifest is not readable ({exc.__class__.__name__})", problem=True)
     entries = manifest.sources
-    current = [e for e in entries.values() if e.status == "current"]
     behind = list(refresh.get("behind_the_update") or ())
+    # Current and not behind.  A dataset behind the update is not current, and
+    # the failed ones were already out of the "current" list: subtracting all of
+    # them again said "39 of 45 current" when 42 were.
+    current = [e for e in entries.values() if e.status == "current" and e.name not in behind]
     value = f"{len(current)} of {len(entries)} current"
     if behind:
-        value = f"{len(current) - len(behind)} of {len(entries)} current · {len(behind)} still from before the update"
+        value = f"{len(current)} of {len(entries)} current · {len(behind)} still from before the update"
     looked = [(e.name, parse_time(e.last_checked or e.last_verified or e.fetched_at))
               for e in entries.values()]
     looked = [(name, at) for name, at in looked if at is not None]

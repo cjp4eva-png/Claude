@@ -170,8 +170,15 @@ class WikiPromotionsSource(ReferenceSource):
         progress = _load_json(progress_path) or {"request_id": new_request_id(), "done": {}}
         done: dict[str, Any] = progress.setdefault("done", {})
         taken = 0
+        #: The pages of this copy the wiki has edited since: the ones the fetch
+        #: really asks for again.  Not every page the wiki edited - that list is
+        #: the whole wiki's, and the log line once said 807 re-read when five
+        #: requests were made.
+        self.edited_in_copy = 0
         for page, pairs in parsed.items():
             page = str(page)
+            if page in skip and page not in done:
+                self.edited_in_copy += 1
             if page in done or page in skip:
                 continue
             done[page] = {"page": page,
@@ -194,7 +201,7 @@ class WikiPromotionsSource(ReferenceSource):
             if taken:
                 get_logger("reference").info(
                     "wiki promotions: %d page(s) taken from the copy in use, %d re-read "
-                    "because the wiki has edited them", taken, len(changed))
+                    "because the wiki has edited them", taken, getattr(self, "edited_in_copy", 0))
         progress = _load_json(progress_path) or {"request_id": new_request_id(), "done": {}}
         request_id = progress.setdefault("request_id", new_request_id())
         done: dict[str, Any] = progress.setdefault("done", {})

@@ -262,11 +262,17 @@ class WikiAcquisitionSource(ReferenceSource):
         progress = _load_json(progress_path) or {"request_id": new_request_id(), "done": {}}
         done: dict[str, Any] = progress.setdefault("done", {})
         taken = 0
+        #: The pages of this copy the wiki has edited since, which the fetch asks
+        #: for again - not every page the wiki edited in that time.
+        edited: set[str] = set()
+        self.edited_in_copy = 0
         try:
             rows = list(read_rows(live))
         except (OSError, ValueError):
             return 0
         for row in rows:
+            if str(row.get("page") or "") in skip:
+                edited.add(str(row.get("page")))
             page = str(row.get("page") or "")
             if not page or page in done or page in skip:
                 continue
@@ -280,6 +286,7 @@ class WikiAcquisitionSource(ReferenceSource):
             if page and page not in done and page not in skip:
                 done[page] = {"page": page, "section": "", "text": "", "seeded": True}
                 taken += 1
+        self.edited_in_copy = len(edited - set(done))
         if taken:
             write_json_atomically(progress_path, progress)
         return taken
@@ -304,7 +311,7 @@ class WikiAcquisitionSource(ReferenceSource):
                 get_logger("reference").info(
                     "wiki acquisition: %d page(s) taken from the copy in use, %d re-read "
                     "because the wiki has edited them; asking only for the rest",
-                    taken, len(changed))
+                    taken, getattr(self, "edited_in_copy", 0))
         progress = _load_json(progress_path) or {"request_id": new_request_id(), "done": {}}
         request_id = progress.setdefault("request_id", new_request_id())
         done: dict[str, Any] = progress.setdefault("done", {})

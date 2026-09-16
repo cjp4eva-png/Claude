@@ -404,10 +404,17 @@ class ReferenceStore:
         """
         if build is None:
             return False
+        # Still catching up on the last change: some dataset an update touches
+        # is from an older build than the one recorded.  Asked before the new
+        # build is written down, against the build that was.
+        known = self.manifest.game_build
+        catching_up = known is not None and any(
+            entry.game_build and int(entry.game_build) != int(known)
+            for name, entry in self.manifest.sources.items() if self.follows_the_build(name))
         self.game_build = int(build)
         write_last_build(self.settings, build, self.clock.now().isoformat())
         self.last_build_seen = int(build)
-        changed = self.manifest.note_game_build(build, self.clock.now())
+        changed = self.manifest.note_game_build(build, self.clock.now(), catching_up=catching_up)
         if changed:
             update = self.manifest.game_update or {}
             self.log.warning("game updated %s", fields(previous=update.get("previous"),
@@ -588,7 +595,7 @@ class ReferenceStore:
 
     def days_left_of_the_week(self, now: _dt.datetime) -> float | None:
         """How much of the week of daily refreshes is left, or None outside it."""
-        seen = parse_time((self.manifest.game_update or {}).get("seen_at"))
+        seen = parse_time(self.manifest.first_change_seen_at)
         if seen is None:
             return None
         left = DAILY_AFTER_A_BUILD_CHANGE_DAYS - (now - seen).total_seconds() / 86400.0
@@ -596,7 +603,7 @@ class ReferenceStore:
 
     def daily_until(self, now: _dt.datetime) -> _dt.datetime | None:
         """When the ordinary clocks resume, or None when they already have."""
-        seen = parse_time((self.manifest.game_update or {}).get("seen_at"))
+        seen = parse_time(self.manifest.first_change_seen_at)
         if seen is None or self.days_left_of_the_week(now) is None:
             return None
         return seen + _dt.timedelta(days=DAILY_AFTER_A_BUILD_CHANGE_DAYS)
@@ -731,6 +738,11 @@ class ReferenceStore:
             # It looked, under this build, and found the same data.  Writing the
             # build down is what stops it looking again every hour.
             entry.game_build = self._build_for(source, fetched.game_build) or entry.game_build
+            # And the builder: a rebuild by new rules that came out the same is
+            # a copy those rules made.  Left at the old version, the legendary
+            # list was rebuilt as "builder changed" on every pass for ever.
+            if source.builder_version:
+                entry.builder_version = source.builder_version
             if entry.pending:
                 # Upstream now matches what we already serve: nothing to review.
                 self._discard_pending(source, entry, "upstream matches the live copy again")
