@@ -54,4 +54,57 @@ def run_stdio(settings: Settings) -> int:
     return 0
 
 
-__all__ = ["run_stdio", "World", "Questions", "Protocol"]
+#: How often the door writes its heartbeat and reads door.json to see whether it
+#: has been switched off.
+DOOR_BEAT_SECONDS = 10.0
+
+
+def run_door(settings: Settings, *, stop: "threading.Event | None" = None,
+             beat_seconds: float = DOOR_BEAT_SECONDS) -> int:
+    """The door: the nine questions over HTTP on 127.0.0.1, while state/door/door.json says on.
+
+    It stops by itself within ``beat_seconds`` of the door being switched off,
+    and the puller's keeper stops it as well if it has not.  Binding the port is
+    what keeps it to one copy: a second exits at once.
+    """
+    import threading
+
+    from .door import is_on, open_door, port_of, write_health
+
+    state_dir = settings.storage.state_directory
+    if not is_on(state_dir):
+        return 0
+    configure_logging(replace(settings.logging, console=False), filename="compass-door.log")
+    log = get_logger("door")
+    port = port_of(state_dir)
+    world = World(settings, logger=log)
+    questions = Questions(world, health_settings=settings)
+    protocol = Protocol(questions.tools(), logger=log)
+    try:
+        server, door = open_door(protocol, state_dir, port=port, logger=log)
+    except OSError as exc:
+        log.info("the door did not open: 127.0.0.1:%s is taken (%s); another copy is running", port, exc)
+        world.close()
+        return 0
+    world.start()
+    log.info("door open on 127.0.0.1:%s", door.port)
+    serving = threading.Thread(target=server.serve_forever, name="compass-door", daemon=True)
+    serving.start()
+    stop = stop or threading.Event()
+    try:
+        while not stop.is_set():
+            doing = "answering questions" if world.loaded else f"loading the data: {world.state.stage}"
+            write_health(state_dir, port=door.port, doing=doing, questions=door.log)
+            if not is_on(state_dir):
+                log.info("door switched off; closing 127.0.0.1:%s", door.port)
+                break
+            stop.wait(beat_seconds)
+    finally:
+        server.shutdown()
+        server.server_close()
+        write_health(state_dir, port=door.port, doing="closed", alive=False, questions=door.log)
+        world.close()
+    return 0
+
+
+__all__ = ["run_stdio", "run_door", "World", "Questions", "Protocol"]

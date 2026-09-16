@@ -592,6 +592,26 @@ def _keep_the_refresh_job_running(settings: Settings, stop: threading.Event) -> 
             return
 
 
+#: How recent the door's heartbeat must be for its pid to be believed.  It beats
+#: every ten seconds; a pid in a file older than this may belong to anything now.
+DOOR_BEAT_BELIEVED_SECONDS = 120.0
+
+
+def door_running(settings: Settings, now: "_dt.datetime | None" = None) -> Any:
+    """The door's process, if its heartbeat is fresh and the pid in it is alive; otherwise None."""
+    from .mcp.door import read_health as read_door_health
+    from .processes import look_at
+
+    health = read_door_health(settings.storage.state_directory)
+    if not health.get("alive") or not health.get("pid"):
+        return None
+    written = parse_time(str(health.get("written_at") or ""))
+    now = now or _dt.datetime.now(tz=_dt.timezone.utc)
+    if written is None or (now - written).total_seconds() > DOOR_BEAT_BELIEVED_SECONDS:
+        return None
+    return look_at(int(health["pid"]))
+
+
 def _tradable_ids(settings: Settings) -> set[int]:
     """What the recorder last saw as tradable, read from its own files - the puller
     never asks ArenaNet for anything."""
@@ -2069,6 +2089,70 @@ def cmd_mcp(args: argparse.Namespace) -> int:
     return run_stdio(load_settings(args.config))
 
 
+def cmd_door_setup(args: argparse.Namespace) -> int:
+    """Turn the door on and print the one-time setup code the login page asks for first."""
+    from .mcp.door import SETUP_CODE_WORDS, door_folder, port_of, setup
+
+    settings = load_settings(args.config)
+    code = setup(settings.storage.state_directory)
+    port = port_of(settings.storage.state_directory)
+    print(f"{OK} The door is on. It listens on this computer only (127.0.0.1:{port}); the puller starts it "
+          f"within a minute.")
+    print(f"       Files: {door_folder(settings.storage.state_directory)}")
+    print()
+    print(f"       Setup code ({SETUP_CODE_WORDS} words, valid for 24 hours, shown only this once):")
+    print()
+    print(f"           {code}")
+    print()
+    print("       The login page asks for it once, before you choose your pass phrase.")
+    return 0
+
+
+def cmd_door_switch(args: argparse.Namespace) -> int:
+    from .mcp.door import switch
+
+    settings = load_settings(args.config)
+    on = args.door_command == "on"
+    if not switch(settings.storage.state_directory, on):
+        print(f"{BAD} The door has never been set up. Run 'python -m compass door setup' first.")
+        return 1
+    print(f"{OK} The door is {'on' if on else 'off'}. The puller {'opens' if on else 'closes'} it within a minute.")
+    return 0
+
+
+def cmd_door_status(args: argparse.Namespace) -> int:
+    from .mcp.door import Login, QuestionLog, door_folder, read_door, read_health as read_door_health
+
+    settings = load_settings(args.config)
+    state = settings.storage.state_directory
+    door = read_door(state)
+    if not door:
+        print(f"{INFO} The door has never been set up (no {door_folder(state) / 'door.json'}).")
+        return 0
+    running = door_running(settings)
+    health = read_door_health(state)
+    print(f"  switched       {'on' if door.get('on') else 'off'}, port {door.get('port')}")
+    doing = f" - {health.get('doing')}" if running and health.get("doing") else ""
+    print(f"  running        {('yes, pid ' + str(running.pid)) if running else 'no'}{doing}")
+    code = door.get("setup_code") or {}
+    print(f"  setup code     made {_when(door.get('set_up_at'))}, valid until {_when(code.get('expires_at'))}")
+    login = Login(door_folder(state))
+    print(f"  pass phrase    {'set' if login.has_pass_phrase else 'not set yet'}; "
+          f"{len(login.data.get('clients') or {})} client(s) registered")
+    last = QuestionLog(door_folder(state)).last()
+    said = (f"{last.get('tool')} at {_when(last.get('at'))} from {last.get('client') or 'a client'}"
+            if last else "none yet")
+    print(f"  last question  {said}")
+    return 0
+
+
+def cmd_door_run(args: argparse.Namespace) -> int:
+    """The door process itself: the nine questions on 127.0.0.1 while door.json says on."""
+    from .mcp import run_door
+
+    return run_door(load_settings(args.config))
+
+
 def cmd_serve(args: argparse.Namespace) -> int:
     settings = load_settings(args.config)
     # One server per port, so the port is part of the name: two servers on one
@@ -2258,6 +2342,20 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("mcp", help="answer questions for the Claude app over standard input and output "
                                    "(read-only; started by the app, not by hand)")
     p.set_defaults(func=cmd_mcp)
+    door = sub.add_parser(
+        "door", help="the door: the same questions over HTTP behind a login, on this computer only (127.0.0.1)",
+    ).add_subparsers(dest="door_command")
+    p = door.add_parser("setup", help="turn the door on and print the one-time setup code for the login page")
+    p.set_defaults(func=cmd_door_setup)
+    p = door.add_parser("on", help="open the door again (the puller starts it within a minute)")
+    p.set_defaults(func=cmd_door_switch)
+    p = door.add_parser("off", help="close the door (the puller stops it within a minute)")
+    p.set_defaults(func=cmd_door_switch)
+    p = door.add_parser("status", help="what the door's files say: on or off, running, pass phrase, last question")
+    p.set_defaults(func=cmd_door_status)
+    p = door.add_parser("run", help="the door process itself (started by the puller, not by hand)")
+    p.add_argument("--quiet", action="store_true", help="log to the file only")
+    p.set_defaults(func=cmd_door_run)
     p = sub.add_parser("serve", help="run the local server without opening a window (for a browser tab)")
     p.add_argument("--port", type=int, default=None, help="port on 127.0.0.1 (default: the window.port setting)")
     p.set_defaults(func=cmd_serve)

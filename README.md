@@ -1293,6 +1293,30 @@ the data it answers from sits on a copy of the state folder that goes when
 the server goes, and it holds no API key. `tools\ask_compass.py` asks it a
 question by hand.
 
+```
+python -m compass door setup
+python -m compass door off
+python -m compass door on
+python -m compass door status
+python -m compass door run
+```
+
+**The door** is the same nine questions over HTTP, for the claude.ai site and
+its phone app, on this computer only: it listens on 127.0.0.1:8800 and
+nowhere else, and nothing in Compass writes, installs or starts a tunnel to
+it. `door setup` turns it on in its own file, `state\door\door.json` - nothing
+in the settings file changes - and prints a one-time setup code of eight words,
+valid for 24 hours. The login page asks for that code once, then lets you set
+a pass phrase; after that it asks for the pass phrase only. Five wrong tries in
+a minute lock it for ten minutes; a login lasts 30 days and renews itself;
+changing the pass phrase (on the page, with the old one) ends every login.
+`door off` and `door on` flip it, `door status` says what its files say, and
+`door run` is the door process itself. Its files beside the state are
+`door.json`, `login.json` (the pass phrase's hash, the clients, the logins,
+each only as a hash), `questions.jsonl` (who asked which tool when, never the
+answers) and `health.json`, which the health window reads for its Door row:
+closed, open and waiting for the tunnel, or open with the last question.
+
 **Words on the screens are the game's words.** Buy orders and sell listings,
 not an order book; cost of what you hold, not a basis; average cost, worth
 now, up or down. Missing data is said in place ("not recorded since 09:51"),

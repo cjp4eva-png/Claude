@@ -399,6 +399,42 @@ def _refresh_row(settings: Settings, now: _dt.datetime) -> Row:
     return Row("refresh", "Refresh job", Chip("waiting"), saying, notes)
 
 
+#: The door's three states, in the owner's words (correction 11, 16 September).
+DOOR_CLOSED = "closed"
+DOOR_WAITING = "open on this PC, port {port}; waiting for the tunnel"
+DOOR_ASKED = "open; last question at {clock} from {client}"
+
+
+def _door_row(settings: Settings, now: _dt.datetime) -> Row:
+    """The door: closed, open and waiting for the tunnel, or open with its last question.
+
+    Read from the door's own files - door.json says on or off, health.json is its
+    heartbeat, and the last question comes with the heartbeat.  A door that is
+    switched on but has stopped beating is a fault the puller mends within a
+    minute, said the way the refresh job's is.
+    """
+    from .mcp.door import read_door, read_health as read_door_health
+
+    state = settings.storage.state_directory
+    door = read_door(state)
+    if not door.get("on"):
+        return Row("door", "Door", Chip(DOOR_CLOSED, "ok"), DOOR_CLOSED, [])
+    health = read_door_health(state)
+    running = look_at(health.get("pid")) if health.get("alive") else None
+    if running is None or _too_quiet(health.get("written_at"), now):
+        return _stopped_row("door", "Door", health.get("written_at"),
+                            "The puller starts it within a minute. If this line is still red at {by}, "
+                            "something else is wrong.", "", now, minutes_to_restart=1)
+    port = health.get("port") or door.get("port")
+    last = health.get("last_question") or {}
+    notes = [str(health.get("doing") or "")] if health.get("doing") else []
+    if last.get("at"):
+        saying = DOOR_ASKED.format(clock=when(last.get("at")), client=last.get("client") or "a client")
+    else:
+        saying = DOOR_WAITING.format(port=port)
+    return Row("door", "Door", Chip("open", "busy"), saying, notes)
+
+
 def _minutes_since(stamp: Any, now: _dt.datetime) -> float | None:
     """How long since a moment, in minutes, or None if there is no moment."""
     parsed = parse_time(str(stamp)) if stamp else None
@@ -856,7 +892,8 @@ def picture(settings: Settings, *, now: _dt.datetime | None = None, fresh: bool 
 def _build(settings: Settings, now: _dt.datetime) -> dict[str, Any]:
     from .refresh import update_words
 
-    programs = [_recorder_row(settings, now), _puller_row(settings, now), _refresh_row(settings, now)]
+    programs = [_recorder_row(settings, now), _puller_row(settings, now), _refresh_row(settings, now),
+                _door_row(settings, now)]
     cells = _data_cells(settings, now)
     # One look at the NAS folder and one question to Task Scheduler, shared
     # by the three rows that need them.

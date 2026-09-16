@@ -718,8 +718,6 @@ class Questions:
             rows.append({"section": "data", **{k: cell.get(k) for k in ("label", "value", "detail", "problem")}})
         for row in found.get("drops") or []:
             rows.append({"section": "drops", **{k: row.get(k) for k in ("name", "chip", "saying", "notes", "problem")}})
-        for row in found.get("door") or []:
-            rows.append({"section": "door", **row})
         header = str(found.get("header") or "")
         problems = [r for r in rows if r.get("problem")]
         spoken = [f"On {found.get('machine')} at {found.get('clock')}: {header}"]
@@ -732,17 +730,15 @@ class Questions:
         if ages:
             spoken.append(f"Ages: {words.listed(ages)}")
         if "reference" in cells:
-            spoken.append(f"Reference data: {cells['reference']['value']}")
-        if "build" in cells:
-            spoken.append(f"Game build: {cells['build']['value']}, {cells['build']['detail']}")
+            spoken.append(f"Reference data: {cells['reference']['value']}; game build "
+                          f"{cells['build']['value']}, {cells['build']['detail']}" if "build" in cells
+                          else f"Reference data: {cells['reference']['value']}")
         recording = next((r for r in found.get("drops") or [] if r.get("key") == "recording"), None)
-        door = next((r for r in found.get("door") or []), None)
-        tail = []
         if recording is not None:
-            tail.append(f"Drops: {str(recording.get('saying')).split(' · ')[0]}")
+            spoken.append(f"Drops: {str(recording.get('saying')).split(' · ')[0]}")
+        door = next((r for r in found.get("programs") or [] if r.get("key") == "door"), None)
         if door is not None:
-            tail.append(f"The door: {door.get('saying')}")
-        spoken.append(". ".join(tail) if tail else "")
+            spoken.append(f"The door: {door.get('saying')}")
         return answer([s for s in spoken if s][:6], rows, {"at": found.get("at")}, header=header)
 
     # -- about_item ---------------------------------------------------------------------------
