@@ -338,9 +338,9 @@ class AppState:
             "this_map": screen.this_map(found, why, note),
             "cards": list(screen.CARDS),
             "pin": screen.pin_card(pin, found),
-            "position": screen.position_card(position, found, now,
-                                             on_map=_name_of(maps, position),
-                                             problem=self.position_problem()),
+            "position": self._said_where_from(screen.position_card(position, found, now,
+                                                                   on_map=_name_of(maps, position),
+                                                                   problem=self.position_problem())),
             "timed": screen.timed_card(self.timed_on(found, now)),
             "wvw": screen.wvw_card(self.wvw_on(found, now)),
             "places": screen.places_card(found),
@@ -520,8 +520,11 @@ class AppState:
 
         position = self.position()
         maps = maps_on_disk(str(self.settings.reference.directory))
-        card = screen.position_card(position, found, now, on_map=_name_of(maps, position),
-                                    problem=self.position_problem())
+        return self._said_where_from(screen.position_card(position, found, now, on_map=_name_of(maps, position),
+                                                          problem=self.position_problem()))
+
+    def _said_where_from(self, card: dict[str, Any]) -> dict[str, Any]:
+        """On a viewer, the position card says whose position it is: heard here, or published."""
         if self.viewer:
             card["source"] = self.position_source_words()
         return card

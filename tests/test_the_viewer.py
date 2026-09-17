@@ -181,6 +181,9 @@ class TheWindowOnAViewerTests(AMirror):
         position = self.state.position()
         self.assertEqual("Babyrasta", position.character)
         self.assertTrue(self.state.position_source_words().startswith("as DEDICATED-PC published it"))
+        self.state.load()
+        card = self.state.map_payload({}, NOW)["position"]
+        self.assertTrue(card["source"].startswith("as DEDICATED-PC published it"), card["source"])
 
     def test_a_published_index_for_the_newest_book_is_read_and_none_is_built(self) -> None:
         from compass.archive import newest_whole
