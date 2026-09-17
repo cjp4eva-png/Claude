@@ -36,19 +36,35 @@ def pack_path(root: Path, shard: int) -> Path:
 
 
 def write_pack(root: Path, shard: int, item_ids: set[int]) -> Path:
-    """One bundle from the pages on this PC, written beside and renamed."""
+    """One bundle from the pages on this PC, written beside and renamed.
+
+    Built in memory first, with the pages in a fixed order and no time stamp inside the
+    gzip: a bundle whose pages have not changed then comes out byte for byte the same,
+    and is not rewritten - so the publisher does not copy it and every viewer does not
+    take 51 MB every ten minutes for nothing (block 3, 7.6).
+    """
+    import io
+
     root = Path(root)
     target = pack_path(root, shard)
     target.parent.mkdir(parents=True, exist_ok=True)
-    landing = target.with_name(target.name + ".tmp")
-    with gzip.open(landing, "wt", encoding="utf-8", compresslevel=6) as out:
+    raw = io.BytesIO()
+    with gzip.GzipFile(filename="", mode="wb", fileobj=raw, compresslevel=6, mtime=0) as out:
         for item_id in sorted(item_ids):
             try:
                 text = (root / "items" / f"{item_id}.json").read_text(encoding="utf-8")
                 page = json.loads(text)
             except (OSError, ValueError):
                 continue
-            out.write(json.dumps({"id": item_id, "page": page}, separators=(",", ":")) + "\n")
+            out.write((json.dumps({"id": item_id, "page": page}, separators=(",", ":")) + "\n").encode("utf-8"))
+    made = raw.getvalue()
+    try:
+        if target.is_file() and target.read_bytes() == made:
+            return target                    # not one page in it changed: left alone
+    except OSError:
+        pass
+    landing = target.with_name(target.name + ".tmp")
+    landing.write_bytes(made)
     replace_patiently(landing, target)
     return target
 

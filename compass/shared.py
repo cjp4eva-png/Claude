@@ -49,9 +49,26 @@ def open_shared(path: str | os.PathLike[str]) -> BinaryIO:
         return open(path, "rb")                           # noqa: SIM115 - the caller closes it
 
 
-def read_bytes(path: str | os.PathLike[str]) -> bytes:
-    with open_shared(path) as handle:
-        return handle.read()
+def read_bytes(path: str | os.PathLike[str], *, tries: int = 4, seconds: float = 0.3) -> bytes:
+    """The file, tried again for a moment while somebody is replacing it.
+
+    ReplaceFileW - what a save uses when a reader has the file open - is not one
+    instant the way a rename is: for a moment the old file is going and the new one is
+    not yet there, and an open in that moment is refused.  A reader that waits 0.1 s
+    never sees it; one that does not would say a whole file was unreadable.
+    """
+    import time
+
+    pause = seconds / max(1, tries - 1)
+    for attempt in range(1, tries + 1):
+        try:
+            with open_shared(path) as handle:
+                return handle.read()
+        except PermissionError:
+            if attempt == tries:
+                raise
+            time.sleep(pause)
+    raise PermissionError(str(path))                      # pragma: no cover - the loop returns or raises
 
 
 def read_text(path: str | os.PathLike[str], encoding: str = "utf-8") -> str:

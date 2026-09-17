@@ -507,6 +507,7 @@ class LocalCopy:
                     mine[OWNER_PART] = {"published_at": owner, "copied_at": self.now().isoformat()}
             self._take_his_changes_back()
             self._land_published(raw)
+            self._say_this_pc_is_here()
             said["journal"] = self._publish_the_journal(published)
         except nas.NasNotAnswering as exc:
             self._nas_down(exc)
@@ -626,6 +627,15 @@ class LocalCopy:
             "files": len(wanted), "bytes": sum(stat[0] for stat in wanted.values())}
         self._save_quietly()
         return copied, removed, size
+
+    def _say_this_pc_is_here(self) -> None:
+        """This PC's own row under the mirror, once a minute while anything of it runs (7.7)."""
+        from .health import peer_beat
+
+        try:
+            peer_beat(self.settings, self.now(), read_mirror_at=self.now().isoformat())
+        except Exception as exc:  # noqa: BLE001 - never why a refresh stops
+            self.log.debug("the peer file was not written: %s", exc)
 
     def _take_his_changes_back(self) -> None:
         """What the recording PC has merged and published, back into this PC's files,

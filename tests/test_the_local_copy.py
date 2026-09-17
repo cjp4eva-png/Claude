@@ -196,11 +196,17 @@ class TheFirstFillTests(ACopyFixture):
             self.refresh()
         self.assertEqual([f"copying from the NAS: 10 of {len(EXPECTED) - 1} files"], seen)
 
-    def test_the_mirror_is_never_written(self) -> None:
+    def test_the_mirror_is_never_written_but_for_this_pc_s_own_row(self) -> None:
+        from compass import records
+
         before = listing(self.mirror)
         self.refresh()
         self.refresh()
-        self.assertEqual(before, listing(self.mirror))
+        after = listing(self.mirror)
+        mine = f"peers/{records.machine_now()}/"
+        self.assertEqual(before, {k: v for k, v in after.items() if not k.startswith(mine)})
+        self.assertEqual([f"{mine}health.json"], sorted(k for k in after if k.startswith(mine)),
+                         "its own row under the mirror, and nothing else")
 
 
 class KeepingItCurrentTests(ACopyFixture):

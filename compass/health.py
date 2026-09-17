@@ -54,6 +54,14 @@ ARCHIVE_ENV = "LOCALAPPDATA"
 ARCHIVE_PARTS = ("BlackBoxArchive", "archive.db")
 BACKUP_TASK = "GW2 Black Box - backup to NAS"
 COMBINE_TASK = "GW2 Black Box - combine every PC"
+#: When those two run on DEDICATED-PC: the backups every two hours at ten past, the
+#: combine every three hours at forty past.  A viewer has neither task - it read
+#: "there is no scheduled task called ... on this computer" and called it a problem -
+#: so it works the times out from the NAS copies and this clock instead (block 3, 7.5).
+#: (every so many hours, at this minute, on hours that leave this remainder): his
+#: backups run at 18:10, 20:10 ... and his combine at 16:40, 19:40 ...
+BACKUP_EVERY_HOURS, BACKUP_MINUTE, BACKUP_ANCHOR = 2, 10, 0
+COMBINE_EVERY_HOURS, COMBINE_MINUTE, COMBINE_ANCHOR = 3, 40, 1
 
 #: Computers that have been renamed, old name -> the name they have now.
 #:
@@ -1129,6 +1137,44 @@ def _combine_row(now: _dt.datetime, task: Mapping[str, Any] | None = None, *, na
                f"{when(task.get('last_run'))} · next {when(task.get('next_run'))}", [])
 
 
+def _next_at(after: _dt.datetime, every_hours: int, minute: int, anchor: int = 0) -> _dt.datetime:
+    """The next time a thing that runs every so many hours at a fixed minute is due."""
+    here = after.astimezone()
+    at = here.replace(minute=minute, second=0, microsecond=0)
+    while at <= here or at.hour % every_hours != anchor % every_hours:
+        at += _dt.timedelta(hours=1)
+    return at
+
+
+def _from_the_nas(last: _dt.datetime | None, now: _dt.datetime, every_hours: int, minute: int,
+                  anchor: int = 0) -> dict[str, Any]:
+    """What a viewer says about a job it cannot ask Task Scheduler about: when the NAS
+    copy says it last ran, and when the clock says it runs next."""
+    return {"last_run": last.isoformat() if last is not None else None,
+            "next_run": _next_at(now, every_hours, minute, anchor).isoformat(),
+            "result": "", "failed": False, "from_the_nas": True}
+
+
+def _black_box_tasks(settings: Settings, now: _dt.datetime,
+                     backups: Mapping[str, _dt.datetime]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The two tasks as this PC can know them: asked here, or read off the NAS on a viewer."""
+    from .viewer import is_viewer
+
+    if not is_viewer(settings):
+        return task_info(BACKUP_TASK), task_info(COMBINE_TASK)
+    combined = None
+    try:
+        from . import nas
+
+        stamp = nas.look(archive_path(settings), lambda p: Path(p).stat().st_mtime, seconds=4)
+        combined = _dt.datetime.fromtimestamp(float(stamp), tz=_dt.timezone.utc)
+    except (OSError, ValueError, TypeError):
+        combined = None
+    newest_backup = max(backups.values()) if backups else None
+    return (_from_the_nas(newest_backup, now, BACKUP_EVERY_HOURS, BACKUP_MINUTE, BACKUP_ANCHOR),
+            _from_the_nas(combined, now, COMBINE_EVERY_HOURS, COMBINE_MINUTE, COMBINE_ANCHOR))
+
+
 def task_info(name: str) -> dict[str, Any]:
     """What Task Scheduler says about one task.  Asked, never changed."""
     try:
@@ -1322,8 +1368,34 @@ def _local_copy_cell(settings: Settings) -> Cell:
     return Cell("local-copy", "Local copy", value, detail, problem=problem, wide=True)
 
 
+def peer_beat(settings: Settings, now: _dt.datetime, *, read_mirror_at: str = "",
+              force: bool = False) -> None:
+    """The viewer's own row, written under the mirror once a minute while it is running.
+
+    It used to be written only when its health page was read, so DEDICATED-PC said
+    "CHINO-DESKTOP window: not heard from since 14:10" while the window was open there
+    (block 3, 7.7).  Now the copy's refresh writes it every minute.
+    """
+    beat, _ = _read_json(Path(settings.storage.state_directory) / "window" / WINDOW_BEAT)
+    stamp = (beat or {}).get("written_at")
+    open_now = beat is not None and not _too_quiet(stamp, now)
+    _write_peer_file(settings, now, window_open=open_now,
+                     read_mirror_at=read_mirror_at or (beat or {}).get("read_mirror_at") or now.isoformat(),
+                     words=f"its window: {'open' if open_now else 'not open'}", force=force)
+
+
 def write_peer(settings: Settings, built: Mapping[str, Any], now: _dt.datetime) -> None:
     """A viewer's one file under the mirror: peers/<machine>/health.json, once a minute."""
+    window = next((r for r in built.get("programs") or [] if r.get("key") == "window"), {})
+    beat, _ = _read_json(Path(settings.storage.state_directory) / "window" / WINDOW_BEAT)
+    alive = window.get("chip") == "alive"
+    _write_peer_file(settings, now, window_open=alive,
+                     read_mirror_at=((beat or {}).get("read_mirror_at") if alive else None) or now.isoformat(),
+                     words=f"its window: {window.get('saying') or 'not open'}")
+
+
+def _write_peer_file(settings: Settings, now: _dt.datetime, *, window_open: bool, read_mirror_at: str,
+                     words: str, force: bool = False) -> None:
     import time as _time
 
     from . import nas
@@ -1334,15 +1406,11 @@ def write_peer(settings: Settings, built: Mapping[str, Any], now: _dt.datetime) 
     if root is None or not is_viewer(settings) or not mirror_answers(settings):
         return
     key = str(root)
-    if _time.monotonic() - _PEER_WRITTEN.get(key, 0.0) < 60.0:
+    if not force and _time.monotonic() - _PEER_WRITTEN.get(key, 0.0) < 60.0:
         return
     _PEER_WRITTEN[key] = _time.monotonic()
-    window = next((r for r in built.get("programs") or [] if r.get("key") == "window"), {})
-    beat, _ = _read_json(Path(settings.storage.state_directory) / "window" / WINDOW_BEAT)
-    alive = window.get("chip") == "alive"
     said = {"machine": machine_name().upper(), "written_at": now.isoformat(),
-            "read_mirror_at": ((beat or {}).get("read_mirror_at") if alive else None) or now.isoformat(),
-            "window_open": alive, "window_words": f"its window: {window.get('saying') or 'not open'}"}
+            "read_mirror_at": read_mirror_at, "window_open": window_open, "window_words": words}
     folder = root / PEERS_DIRNAME / machine_name().upper()
 
     def put(_: str) -> None:
@@ -1435,7 +1503,7 @@ def _build(settings: Settings, now: _dt.datetime) -> dict[str, Any]:
     else:
         root = backups_folder(settings)
         backups, nas_trouble = nas_backups(root)
-        backup_task, combine_task = task_info(BACKUP_TASK), task_info(COMBINE_TASK)
+        backup_task, combine_task = _black_box_tasks(settings, now, backups)
         drops = [_recording_row(now, backups, combine_task, backup_task, settings),
                  _backup_row(now, backups, nas_trouble, backup_task),
                  _combine_row(now, combine_task, nas_down=nas.words(root))]

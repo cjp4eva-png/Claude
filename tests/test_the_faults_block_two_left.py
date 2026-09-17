@@ -219,5 +219,100 @@ class AShortAccountRead(unittest.TestCase):
         self.assertEqual("", health._characters_not_reread({"holdings": {"last": {"problems": []}}}))
 
 
+class TheBlackBoxRowsOnAViewer(ACopyFixture):
+    """7.5: on CHINO-DESKTOP the Combined row said "there is no scheduled task called
+    'GW2 Black Box - combine every PC' on this computer", and the header said 1 problem."""
+
+    def test_they_come_from_the_nas_and_never_from_a_task_here(self) -> None:
+        from compass import health
+
+        combined = Path(self.settings.drops.archive_path)
+        combined.parent.mkdir(parents=True, exist_ok=True)
+        combined.write_text("a drop archive", encoding="utf-8")
+        when = _dt.datetime(2026, 9, 17, 16, 40, tzinfo=_dt.timezone.utc).astimezone()
+        import os as _os
+
+        _os.utime(combined, (when.timestamp(), when.timestamp()))
+        backups = {"DEDICATED-PC": when - _dt.timedelta(minutes=30)}
+        with mock.patch.object(health, "task_info", side_effect=AssertionError("no task is ever asked here")):
+            backup, combine = health._black_box_tasks(self.settings, when + _dt.timedelta(minutes=5), backups)
+        self.assertTrue(backup["from_the_nas"])
+        self.assertFalse(backup["failed"])
+        self.assertEqual(when, _dt.datetime.fromisoformat(combine["last_run"]),
+                         "the combined archive's own time")
+        self.assertEqual(40, _dt.datetime.fromisoformat(combine["next_run"]).minute)
+        self.assertEqual(10, _dt.datetime.fromisoformat(backup["next_run"]).minute)
+        row = health._combine_row(when + _dt.timedelta(minutes=5), combine)
+        self.assertFalse(row.problem, row.saying)
+        self.assertNotIn("no scheduled task", row.saying)
+
+    def test_dedicated_pc_still_asks_its_own_task_scheduler(self) -> None:
+        from compass import health
+
+        from tests.compass_support import make_settings
+
+        producer = make_settings(self.base / "dedicated-pc")
+        with mock.patch.object(health, "task_info", return_value={"last_run": None}) as asked:
+            health._black_box_tasks(producer, _dt.datetime.now(tz=_dt.timezone.utc), {})
+        self.assertEqual(2, asked.call_count)
+
+
+class OnlyTheBundlesThatChanged(unittest.TestCase):
+    """7.6: nearly all 256 bundles were published every ten minutes, 51 MB per viewer."""
+
+    def pages(self, root: Path, ids: dict[int, str]) -> None:
+        for item_id, text in ids.items():
+            path = root / "items" / f"{item_id}.json"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps({"item_id": item_id, "data": {"note": text}}), encoding="utf-8")
+
+    def test_a_bundle_whose_pages_did_not_change_is_not_rewritten(self) -> None:
+        from compass.gw2app_packs import pack_path, write_pack
+
+        root = temp_root() / "gw2app"
+        self.pages(root, {1: "one", 257: "two"})
+        write_pack(root, 1, {1, 257})
+        made = pack_path(root, 1)
+        first, stamp = made.read_bytes(), made.stat().st_mtime_ns
+        time.sleep(0.02)
+        write_pack(root, 1, {1, 257})
+        self.assertEqual(first, made.read_bytes(), "byte for byte the same")
+        self.assertEqual(stamp, made.stat().st_mtime_ns, "and not rewritten, so it is not published again")
+        self.pages(root, {1: "one changed"})
+        write_pack(root, 1, {1, 257})
+        self.assertNotEqual(first, made.read_bytes(), "a changed page does rewrite it")
+
+
+class TheWindowReportsItself(ACopyFixture):
+    """7.7: DEDICATED-PC said "CHINO-DESKTOP window: not heard from since 14:10" while
+    the window was open there, because the peer file was only written when its own
+    health page was read."""
+
+    def test_the_copy_s_refresh_writes_the_peer_file_every_minute(self) -> None:
+        from compass import health, records
+        from gw2api.storage import write_json_atomically
+
+        beat = Path(self.settings.storage.state_directory) / "window" / health.WINDOW_BEAT
+        beat.parent.mkdir(parents=True, exist_ok=True)
+        write_json_atomically(beat, {"written_at": _dt.datetime.now(tz=_dt.timezone.utc).isoformat(),
+                                     "machine": records.machine_now()})
+        health._PEER_WRITTEN.clear()
+        self.refresh()
+        path = self.mirror / "peers" / records.machine_now() / "health.json"
+        from compass import shared
+
+        said = shared.read_json(path)
+        self.assertTrue(said["window_open"], said)
+        self.assertEqual(records.machine_now(), said["machine"])
+        self.assertIn("its window: open", said["window_words"])
+        # ...and once a minute, not on every pass.
+        first = said["written_at"]
+        self.refresh()
+        self.assertEqual(first, shared.read_json(path)["written_at"])
+        health._PEER_WRITTEN.clear()
+        self.refresh()
+        self.assertNotEqual(first, shared.read_json(path)["written_at"])
+
+
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()
