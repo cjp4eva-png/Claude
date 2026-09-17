@@ -313,6 +313,19 @@ class ThePagesSummaryTests(Base):
         self.assertFalse(parts["gw2app-summary"].yields)
 
 
+class TheRefreshJobPublishesAfterEveryPassTests(unittest.TestCase):
+    def test_a_pass_that_adopts_nothing_still_publishes_the_manifest_it_rewrote(self) -> None:
+        from compass.refresh import Pass, RefreshJob
+
+        job = RefreshJob(make_settings(temp_root()), logger=Heard())
+        asked: list[tuple[str, ...]] = []
+        publisher = type("Publisher", (), {"to_health": lambda self: {"words": "published 23:17"}})()
+        job.publishing = type("Worker", (), {"dirty": lambda self, *names: asked.append(names),
+                                             "publisher": publisher})()
+        job._finish(Pass(started_at="2026-09-16T23:17:55+00:00"), job.clock.monotonic())
+        self.assertIn(("reference",), asked)
+
+
 class TheHealthWindowLineTests(unittest.TestCase):
     def cell(self, publishing: dict) -> dict:
         health._LAST_GOOD.clear()

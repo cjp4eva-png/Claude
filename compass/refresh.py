@@ -342,6 +342,9 @@ class RefreshJob:
         result.seconds = self.clock.monotonic() - started
         result.finished_at = self.clock.now().isoformat()
         self.passes += 1
+        # Every pass rewrites the manifest - what it looked at, what failed and when -
+        # adopted or not: on the NAS for another PC's band as soon as the pass ends.
+        self._publish("reference")
         self.next_check_at = (self.clock.now() + _dt.timedelta(seconds=self.interval_seconds)).isoformat()
         self.write_health()
 
