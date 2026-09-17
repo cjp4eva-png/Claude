@@ -166,8 +166,16 @@ def _replace_past_a_reader(source: str | os.PathLike[str], target: str | os.Path
         import ctypes
 
         kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        return bool(kernel32.ReplaceFileW(str(target), str(source), None, 0x1, None, None))
+        # WRITE_THROUGH, and never mind a merge or an ACL it could not carry over.
+        if kernel32.ReplaceFileW(str(target), str(source), None, 0x1 | 0x2 | 0x4, None, None):
+            return True
     except Exception:                                    # noqa: BLE001 - never worse than the retry below
+        return False
+    # It can do the swap and still report a failure (the copy it keeps could not be
+    # removed).  If the file beside is gone and the target is there, the save landed.
+    try:
+        return not Path(source).exists() and Path(target).exists()
+    except OSError:
         return False
 
 

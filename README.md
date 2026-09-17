@@ -696,6 +696,24 @@ before it can land.
 python -m compass health
 ```
 
+**What the other PC changed, folded in** - the market recorder does this once a
+minute on its own; this runs the same pass by hand and prints what it merged. A
+window on another PC never writes your files: it writes down what you changed
+there and publishes that, and this PC folds it in. It refuses on a PC that only
+views.
+
+```
+python -m compass merge
+```
+
+**One pass of the mirror's publisher, by hand** - every part of what a window on
+another PC reads, brought up to date. The recorder, the puller and the refresh job
+publish their own parts as they work; this is for a test, or after a long stop.
+
+```
+python -m compass publish
+```
+
 **The live map, in its own window** — the map you are on, where you are on it,
 the fixed places out of the game's own map data, and the timed things that
 start here. The picture is ArenaNet's own tiles at the zoom where the zone is

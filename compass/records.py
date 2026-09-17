@@ -203,7 +203,7 @@ def _inner_key(name: str, key: str) -> str:
 
 
 def stamp_record(mine: dict[str, Any], theirs: Mapping[str, Any] | None, kind: str, *,
-                 now: _dt.datetime, machine: str) -> dict[str, Any]:
+                 now: _dt.datetime, machine: str, first_stamp: str = "") -> dict[str, Any]:
     """One record on its way to disk: its id, and a new time only where it changed."""
     described = KINDS[kind]
     row = dict(mine)
@@ -238,7 +238,10 @@ def stamp_record(mine: dict[str, Any], theirs: Mapping[str, Any] | None, kind: s
         row["changed_at"] = now.isoformat()
         row["changed_on"] = machine
     else:
-        row["changed_at"] = str(was.get("changed_at") or now.isoformat())
+        # A record that was already in the file and has not changed: its old stamp, or -
+        # the first time a file is given stamps at all - when the file itself was last
+        # written.  Never "now": a change the other PC made since would lose to it.
+        row["changed_at"] = str(was.get("changed_at") or first_stamp or now.isoformat())
         row["changed_on"] = str(was.get("changed_on") or machine)
     return row
 
@@ -462,7 +465,8 @@ def save_merged(path: str | os.PathLike[str], payload: Mapping[str, Any], *, kin
         for key, row in mine.items():
             here = key if key in theirs else by_name.get(described.named_by(row), "")
             keeper = theirs.get(here)
-            stamped = stamp_record(row, keeper, kind, now=at, machine=machine)
+            stamped = stamp_record(row, keeper, kind, now=at, machine=machine,
+                                   first_stamp=str(disk.get("written_at") or ""))
             if keeper is not None:
                 stamped = merge_record(stamped, keeper, kind, master=master)
                 matched.add(here)
@@ -552,6 +556,9 @@ def _keep_before_ids(path: Path, log: Any) -> None:
 
 JOURNAL_DIRNAME = "journal"
 JOURNAL_FILENAME = "changes.jsonl"
+#: The last seq this PC gave out, kept beside the journal: after lines the other PC has
+#: merged are dropped, the count must not start again where they were.
+SEQ_FILENAME = "seq.json"
 
 
 def journal_path(settings: Any) -> Path:
@@ -589,16 +596,32 @@ def append_journal(settings: Any, lines: Iterable[Mapping[str, Any]], *, log: An
     last = 0
     with _SEQ_LOCK:
         path.parent.mkdir(parents=True, exist_ok=True)
-        last = last_seq(path)
+        last = max(last_seq(path), _seq_given(path))
         with path.open("a", encoding="utf-8") as out:
             for line in lines:
                 last += 1
                 out.write(json.dumps({"seq": last, **line}, separators=(",", ":"), default=str) + "\n")
             out.flush()
             os.fsync(out.fileno())
+        _seq_given(path, last)
     if log is not None:
         log.info("wrote down %d change(s) for the other PC, up to seq %d", len(list(lines)), last)
     return last
+
+
+def _seq_given(path: Path, seq: int | None = None) -> int:
+    """The last seq this PC gave out, whatever is left in the journal."""
+    kept = path.with_name(SEQ_FILENAME)
+    if seq is not None:
+        try:
+            write_json_atomically(kept, {"what": "The last change this PC numbered.", "seq": int(seq)})
+        except OSError:
+            pass
+        return int(seq)
+    try:
+        return int(json.loads(kept.read_text(encoding="utf-8")).get("seq") or 0)
+    except (OSError, ValueError, TypeError):
+        return 0
 
 
 def last_seq(path: Path) -> int:
@@ -664,6 +687,32 @@ def trim_journal(settings: Any, *, merged_seq: int, days: int = TOMBSTONE_DAYS,
 
 # ------------------------------------------- applying somebody else's record --
 
+def give_ids(settings: Any, *, log: Any = None) -> dict[str, int]:
+    """Every record of his that has no id yet gets one, here on the recording PC.
+
+    Done once, the first time the recorder loads his files on this version.  It must
+    happen before a viewer takes them, or each PC would give the same record an id of
+    its own and neither would recognise the other's.
+    """
+    state = Path(settings.storage.state_directory)
+    given: dict[str, int] = {}
+    for kind, described in KINDS.items():
+        path = described.path(state)
+        if not path.is_file():
+            continue
+        payload = read_payload(path, kind)
+        rows = records_in(payload, kind)
+        without = [row for row in rows.values() if not row.get("id")]
+        if not without:
+            continue
+        note_loaded(path, payload, kind)
+        save_merged(path, payload, kind=kind, settings=settings, log=log, journal=False)
+        given[kind] = len(without)
+        if log is not None:
+            log.info("%s: %d record(s) were given an id", "/".join(described.parts), len(without))
+    return given
+
+
 def catch_up_from_the_journal(settings: Any, *, log: Any = None) -> int:
     """At a viewer's start: every change written down here that its file has not got.
 
@@ -722,8 +771,15 @@ def apply_line(state_dir: str | os.PathLike[str], line: Mapping[str, Any], *, se
                 said = _words(kind, dict(stone), removed=True)
         else:
             incoming = dict(record)
-            key = by_id.get(str(incoming.get("id"))) or record_key(incoming, kind)
+            by_name = {} if described.as_map else {described.named_by(row): key for key, row in theirs.items()}
+            # By its id, and by its name when that finds nothing: a record that was given
+            # its id on the other PC is the same record as the one of that name here, and
+            # adding it beside would double it and then tombstone one of the two.
+            key = by_id.get(str(incoming.get("id"))) or by_name.get(described.named_by(incoming)) \
+                or record_key(incoming, kind)
             keeper = theirs.get(key)
+            if keeper is not None and keeper.get("id") and not incoming.get("id"):
+                incoming["id"] = keeper["id"]
             if keeper is not None:
                 merged = merge_record(incoming, keeper, kind, master=master)
             else:
@@ -757,7 +813,7 @@ def _words(kind: str, row: Mapping[str, Any], *, was: Mapping[str, Any] | None =
 
 
 __all__ = ["RecordFile", "KINDS", "KIND_NAMES", "Merged", "FileLock", "kind_of", "new_id", "records_in",
-           "catch_up_from_the_journal", "use", "settings_here",
+           "catch_up_from_the_journal", "give_ids", "use", "settings_here",
            "record_key", "tombstones_in", "stamp_record", "merge_record", "save_merged", "read_payload",
            "note_loaded", "loaded_keys", "append_journal", "read_journal", "trim_journal", "journal_path",
            "apply_line", "last_seq", "machine_now", "master_machine", "REMOVED", "STAMPS", "BEFORE_IDS",

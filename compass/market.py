@@ -1291,9 +1291,13 @@ class MarketRecorder:
 
     def _start_merging(self) -> None:
         """What the other PCs wrote down is folded into his files here, once a minute."""
+        from . import records
         from .peers import PeerMerge
 
         try:
+            records.use(self.settings)
+            # Every record of his gets its id here, before any viewer takes his files.
+            records.give_ids(self.settings, log=self.log)
             self.merging = PeerMerge(self.settings, log=self.log, now=lambda: self.clock.now())
         except Exception as exc:  # noqa: BLE001 - merging is never why the recorder does not start
             self.log.warning("the merge job did not start %s", fields(error=f"{exc.__class__.__name__}: {exc}"))

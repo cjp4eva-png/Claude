@@ -1946,6 +1946,7 @@ def cmd_merge(args: argparse.Namespace) -> int:
                       secrets=[settings.api_key] if settings.api_key else [],
                       filename=log_file_for(role="merge"))
     records.use(settings)
+    records.give_ids(settings, log=get_logger("merge"))
     merge = PeerMerge(settings, log=get_logger("merge"))
     said = merge.look()
     for machine, row in (said.get("machines") or {}).items():
@@ -1969,21 +1970,25 @@ def cmd_publish(args: argparse.Namespace) -> int:
     configure_logging(replace(settings.logging, console=not getattr(args, "quiet", False)),
                       secrets=[settings.api_key] if settings.api_key else [],
                       filename=log_file_for(role="publish"))
+    from .publish import Publisher, published_root
+    from .viewer import is_viewer
+
     log = get_logger("publish")
+    root = published_root(settings)
+    if root is None or is_viewer(settings):
+        print(f"{BAD} publishing is off in these settings (storage.published_directory is empty).")
+        return 1
     written = WrittenPages(Path(settings.reference.directory))
     done = 0
+    # One part at a time, in this thread: a publish by hand is finished when it says so.
     for program, parts in (("recorder", recorder_parts(settings)), ("refresh", refresh_parts(settings)),
                            ("puller", puller_parts(settings, written))):
-        worker = start_publishing(settings, program, parts, log=log)
-        if worker is None:
-            print(f"{BAD} publishing is off in these settings (storage.published_directory is empty).")
-            return 1
-        try:
-            for name in list(worker.parts):
-                worker.dirty(name)
-            done += len(worker.run_once("big")) + len(worker.run_once("small")) + len(worker.run_once("packs"))
-        finally:
-            worker.stop()
+        publisher = Publisher(root, Path(settings.storage.state_directory) / {
+            "recorder": "market", "refresh": "refresh", "puller": "gw2app"}[program], program=program, log=log)
+        for part in parts:
+            state = publisher.publish(part)
+            done += 1
+            print(f"{OK} {part.name}: {state.state}, {state.files:,} file(s), {state.copied:,} copied")
     print(f"{OK} published {done} part(s) to {settings.storage.published_directory}.")
     return 0
 

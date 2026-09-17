@@ -263,6 +263,51 @@ class TheViewerTakesTheMasterBack(TwoPCs):
         self.assertEqual("Low", found["Aurora"]["priority"])
 
 
+class TheIdsAndTheCount(TwoPCs):
+    """Three faults the first run on the scratch mirror found."""
+
+    def test_the_ids_are_given_on_the_recording_pc_before_a_viewer_takes_them(self) -> None:
+        # His files carry no ids today: the recorder gives them, once, at its start.
+        path = records.KINDS["projects"].path(self.a_state)
+        path.write_text(json.dumps({"projects": [{"name": "Aurora", "priority": "High"},
+                                                 {"name": "Conflux", "priority": "Normal"}]}), encoding="utf-8")
+        with self.as_a(), mock.patch.object(records, "_now", clock(0)):
+            given = records.give_ids(self.producer, log=Heard())
+        self.assertEqual({"projects": 2}, given)
+        rows = self.a_projects()
+        self.assertTrue(all(row["id"] for row in rows.values()))
+        self.assertTrue(Path(str(path) + records.BEFORE_IDS).is_file())
+        with self.as_a():
+            self.assertEqual({}, records.give_ids(self.producer, log=Heard()), "only the ones without")
+
+    def test_a_record_that_comes_back_with_an_id_of_its_own_is_not_doubled(self) -> None:
+        # What happened on the scratch mirror: the master had no ids, each PC gave its
+        # own, and every record was added twice and then tombstoned.
+        line = {"kind": "projects", "file": "projects/projects.json", "id": "from-the-other-pc",
+                "record": {"id": "from-the-other-pc", "name": "Aurora", "priority": "Low",
+                           "changed_at": at(5).isoformat(), "changed_on": "DEDICATED-PC"},
+                "changed_at": at(5).isoformat(), "changed_on": "DEDICATED-PC"}
+        with self.as_b():
+            records.apply_line(self.b_state, line, settings=self.settings, log=Heard())
+        rows = self.b_projects()
+        self.assertEqual(["Aurora", "Conflux"], sorted(rows), "no second Aurora")
+        self.assertEqual("Low", rows["Aurora"]["priority"])
+        payload = records.read_payload(records.KINDS["projects"].path(self.b_state), "projects")
+        self.assertEqual([], payload.get(records.REMOVED, []), "and nothing tombstoned")
+
+    def test_the_count_keeps_counting_after_the_journal_is_trimmed(self) -> None:
+        self.change_on_b("Aurora", "Low", minutes=1)
+        self.change_on_b("Conflux", "Low", minutes=2)
+        path = records.journal_path(self.settings)
+        self.assertEqual([1, 2], [line["seq"] for line in records.read_journal(path)])
+        with self.as_b():
+            records.trim_journal(self.settings, merged_seq=2, days=0, now=clock(3))
+        self.assertEqual([], records.read_journal(path), "both lines were merged and are dropped")
+        self.change_on_b("Aurora", "Normal", minutes=4)
+        self.assertEqual([3], [line["seq"] for line in records.read_journal(path)],
+                         "the next line is 3, not 1 again")
+
+
 class TheWaitingWords(TwoPCs):
     def test_nothing_under_two_minutes_then_the_band_then_gone(self) -> None:
         self.change_on_b("Aurora", "Low", minutes=1)
