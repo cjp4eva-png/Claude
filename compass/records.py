@@ -461,7 +461,7 @@ def save_merged(path: str | os.PathLike[str], payload: Mapping[str, Any], *, kin
 
         merged: dict[str, dict[str, Any]] = {}
         matched: set[str] = set()
-        result = Merged(path=path, payload={}, gave_ids=any(not row.get("id") for row in theirs.values()))
+        result = Merged(path=path, payload={}, gave_ids=any(_unstamped(row) for row in theirs.values()))
         for key, row in mine.items():
             here = key if key in theirs else by_name.get(described.named_by(row), "")
             keeper = theirs.get(here)
@@ -687,8 +687,13 @@ def trim_journal(settings: Any, *, merged_seq: int, days: int = TOMBSTONE_DAYS,
 
 # ------------------------------------------- applying somebody else's record --
 
+def _unstamped(row: Mapping[str, Any]) -> bool:
+    """A record that has no id, or no time, or no machine: not ready to travel."""
+    return not row.get("id") or not row.get("changed_at") or not row.get("changed_on")
+
+
 def give_ids(settings: Any, *, log: Any = None) -> dict[str, int]:
-    """Every record of his that has no id yet gets one, here on the recording PC.
+    """Every record of his that has no id or no stamp yet gets one, here on the recording PC.
 
     Done once, the first time the recorder loads his files on this version.  It must
     happen before a viewer takes them, or each PC would give the same record an id of
@@ -702,14 +707,14 @@ def give_ids(settings: Any, *, log: Any = None) -> dict[str, int]:
             continue
         payload = read_payload(path, kind)
         rows = records_in(payload, kind)
-        without = [row for row in rows.values() if not row.get("id")]
+        without = [row for row in rows.values() if _unstamped(row)]
         if not without:
             continue
         note_loaded(path, payload, kind)
         save_merged(path, payload, kind=kind, settings=settings, log=log, journal=False)
         given[kind] = len(without)
         if log is not None:
-            log.info("%s: %d record(s) were given an id", "/".join(described.parts), len(without))
+            log.info("%s: %d record(s) were given an id and a stamp", "/".join(described.parts), len(without))
     return given
 
 

@@ -280,6 +280,21 @@ class TheIdsAndTheCount(TwoPCs):
         with self.as_a():
             self.assertEqual({}, records.give_ids(self.producer, log=Heard()), "only the ones without")
 
+    def test_a_record_that_has_an_id_but_no_stamp_is_given_one(self) -> None:
+        # His forge answers carry an id of their own already, and no time: without one
+        # they would lose every merge, because "no time" reads as older than any time.
+        path = records.KINDS["questions"].path(self.a_state)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"written_at": at(0).isoformat(),
+                                    "questions": [{"id": "2026-09-15T04:07:40", "item": "Gift of Janthir"}]}),
+                        encoding="utf-8")
+        with self.as_a(), mock.patch.object(records, "_now", clock(1)):
+            self.assertEqual({"questions": 1}, records.give_ids(self.producer, log=Heard()))
+        row = list(records.records_in(records.read_payload(path, "questions"), "questions").values())[0]
+        self.assertEqual("2026-09-15T04:07:40", row["id"], "its own id is kept")
+        self.assertEqual(at(0).isoformat(), row["changed_at"], "stamped with the file's own time")
+        self.assertEqual("DEDICATED-PC", row["changed_on"])
+
     def test_a_record_that_comes_back_with_an_id_of_its_own_is_not_doubled(self) -> None:
         # What happened on the scratch mirror: the master had no ids, each PC gave its
         # own, and every record was added twice and then tombstoned.
