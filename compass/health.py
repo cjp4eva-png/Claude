@@ -1354,6 +1354,10 @@ def _build(settings: Settings, now: _dt.datetime) -> dict[str, Any]:
     cells = _data_cells(settings, now)
     if viewer:
         cells = [c for c in cells if c.key != "published"]
+        for cell in cells:
+            if cell.key == "archive":                   # DEDICATED-PC's disk, said as such
+                cell.value = cell.value.replace("on this PC", f"on {machine}")
+                cell.detail = cell.detail.replace("on this PC", f"on {machine}")
         cells.insert(0, _reading_cell(settings, now))
     # One look at the NAS folder and one question to Task Scheduler, shared
     # by the three rows that need them.

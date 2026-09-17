@@ -411,7 +411,15 @@ def _inside(path: Path, folder: Path) -> bool:
 # ----------------------------------------------------------- the worker thread --
 
 class PublishWorker:
-    """Publishes a program's parts beside its work: when asked, and on their own clock."""
+    """Publishes a program's parts beside its work: when asked, and on their own clock.
+
+    Two lanes, each its own thread: the big parts that wait while a sweep runs, and
+    the small ones that never do - health and the position.  On 16 September the
+    puller's first copy of its pages took the better part of an hour on one lane,
+    and its health file, due every minute, was not published once in that time.
+    """
+
+    LANES = (True, False)                               # yields to sweeps; never does
 
     def __init__(self, publisher: Publisher, parts: Iterable[Part], *, log: Any) -> None:
         self.publisher = publisher
@@ -420,44 +428,53 @@ class PublishWorker:
         self._dirty: set[str] = set(self.parts)          # everything once, at start
         self._looked: dict[str, float] = {}
         self._wake = threading.Event()
-        self._thread: threading.Thread | None = None
-        self._retry_at = 0.0
+        self._threads: list[threading.Thread] = []
+        self._retry_at: dict[bool | None, float] = {}
+        self._lock = threading.Lock()
 
     def dirty(self, *names: str) -> None:
-        for name in names:
-            if name in self.parts:
-                self._dirty.add(name)
+        with self._lock:
+            for name in names:
+                if name in self.parts:
+                    self._dirty.add(name)
         self._wake.set()
 
     def start(self) -> None:
-        if self._thread is None:
-            self._thread = threading.Thread(target=self._run, name=f"compass-publish-{self.publisher.program}",
-                                            daemon=True)
-            self._thread.start()
+        if self._threads:
+            return
+        for lane in self.LANES:
+            name = f"compass-publish-{self.publisher.program}-{'big' if lane else 'small'}"
+            thread = threading.Thread(target=self._run, args=(lane,), name=name, daemon=True)
+            thread.start()
+            self._threads.append(thread)
 
     def stop(self, timeout: float = 5.0) -> None:
         self.publisher.stop.set()
         self._wake.set()
-        if self._thread is not None:
-            self._thread.join(timeout)
+        for thread in self._threads:
+            thread.join(timeout)
 
-    def due(self) -> list[str]:
+    def due(self, lane: bool | None = None) -> list[str]:
         now = time.monotonic()
         found = []
-        for name, part in self.parts.items():
-            if name in self._dirty or (part.every is not None and now - self._looked.get(name, 0.0) >= part.every):
-                found.append(name)
+        with self._lock:
+            for name, part in self.parts.items():
+                if lane is not None and part.yields is not lane:
+                    continue
+                if name in self._dirty or (part.every is not None and now - self._looked.get(name, 0.0) >= part.every):
+                    found.append(name)
         return found
 
-    def run_once(self) -> list[str]:
-        """Publish every part that is due; returns the names published.  Raises nothing."""
-        if time.monotonic() < self._retry_at:
+    def run_once(self, lane: bool | None = None) -> list[str]:
+        """Publish every part that is due, on one lane or both; returns the names published.  Raises nothing."""
+        if time.monotonic() < self._retry_at.get(lane, 0.0):
             return []
         done = []
-        for name in self.due():
+        for name in self.due(lane):
             part = self.parts[name]
-            self._dirty.discard(name)
-            self._looked[name] = time.monotonic()
+            with self._lock:
+                self._dirty.discard(name)
+                self._looked[name] = time.monotonic()
             try:
                 listing = None
                 if part.since is not None and self.publisher.parts.get(name, PartState()).published_at:
@@ -465,9 +482,10 @@ class PublishWorker:
                 self.publisher.publish(part, listing=listing)
                 done.append(name)
             except OSError as exc:
-                self._dirty.add(name)
+                with self._lock:
+                    self._dirty.add(name)
                 self.publisher.waiting(exc)
-                self._retry_at = time.monotonic() + WAIT_SECONDS
+                self._retry_at[lane] = time.monotonic() + WAIT_SECONDS
                 break
             except Exception as exc:  # noqa: BLE001 - publishing is never why a program stops
                 self.log.warning("publishing failed %s", fields(part=name, error=f"{exc.__class__.__name__}: {exc}"),
@@ -476,9 +494,9 @@ class PublishWorker:
                 break
         return done
 
-    def _run(self) -> None:
+    def _run(self, lane: bool) -> None:
         while not self.publisher.stop.is_set():
-            self.run_once()
+            self.run_once(lane)
             self._wake.wait(1.0)
             self._wake.clear()
 

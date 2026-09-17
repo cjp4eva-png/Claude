@@ -200,7 +200,7 @@ class TheNasStopsAnsweringTests(Base):
         self.assertTrue(any(line.startswith("publishing waiting") for line in self.heard.lines))
         self.assertEqual([], worker.run_once(), "and it waits a minute before it looks again")
         nas.forget()
-        worker._retry_at = 0.0
+        worker._retry_at.clear()
         self.assertEqual(["things"], worker.run_once())
         self.assertTrue((self.mirror / "state/things/b.json").is_file())
         self.assertTrue(publisher.words().startswith("published "), publisher.words())
@@ -222,6 +222,40 @@ class TheNasStopsAnsweringTests(Base):
         self.assertEqual(["publishing: 600 of 1,200 files"], seen)
         self.assertTrue(any(line.startswith("publishing part=pages files=1200") for line in self.heard.lines), self.heard.lines)
         self.assertTrue(any(line.startswith("published part=pages") for line in self.heard.lines))
+
+
+class TheSmallPartsHaveALaneOfTheirOwnTests(Base):
+    def test_health_is_published_while_a_big_first_copy_runs(self) -> None:
+        for n in range(30):
+            write(self.local / "pages" / f"{n}.json", "{}")
+        write(self.local / "health.json", '{"alive": true}')
+        publisher = self.publisher()
+        copying = threading.Event()
+        let_go = threading.Event()
+        real = publisher._copy
+
+        def slow(source, rel):  # noqa: ANN001
+            if rel.startswith("reference/"):
+                copying.set()
+                let_go.wait(10)
+            real(source, rel)
+
+        publisher._copy = slow  # type: ignore[method-assign]
+        big = Part("gw2app", lambda: tree(self.local / "pages", "reference/gw2app"))
+        small = Part("puller-health", lambda: one(self.local / "health.json", "state/gw2app/health.json"),
+                     yields=False, every=60.0)
+        worker = PublishWorker(publisher, [big, small], log=self.heard)
+        worker.start()
+        try:
+            self.assertTrue(copying.wait(5))
+            deadline = time.monotonic() + 5
+            while not (self.mirror / "state/gw2app/health.json").is_file() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertTrue((self.mirror / "state/gw2app/health.json").is_file(),
+                            "the health file did not wait for the pages")
+        finally:
+            let_go.set()
+            worker.stop()
 
 
 class NeverTheRealNasFromATestTests(unittest.TestCase):
