@@ -189,7 +189,11 @@ class ProjectStore:
         if read.missing:
             return cls()
         raw = read.data if isinstance(read.data, Mapping) else {}
+        from .. import records
+
+        seen = records.note_loaded(path, raw, "projects")
         store = cls._from(raw)
+        store.records_seen = seen
         store.unreadable = read.words("your projects file")
         store.from_a_broken_file = bool(read.broken) and not read.usable
         return store
@@ -216,7 +220,8 @@ class ProjectStore:
         """
         from gw2api.observability import get_logger
 
-        from ..wholefile import RefusedOverABrokenFile, save_whole
+        from .. import records
+        from ..wholefile import RefusedOverABrokenFile
 
         path = self.path(state_dir)
         if self.from_a_broken_file:
@@ -228,7 +233,8 @@ class ProjectStore:
             "written_at": _dt.datetime.now(tz=_dt.timezone.utc).isoformat(),
             "projects": [asdict(p) for p in self.projects],
         }
-        save_whole(path, payload, log=get_logger("projects"))
+        records.save_merged(path, payload, kind="projects", log=get_logger("projects"),
+                            before=getattr(self, "records_seen", None))
         self.unreadable = ""
         return path
 

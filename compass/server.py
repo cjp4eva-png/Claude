@@ -943,22 +943,27 @@ class AppState:
         return state_path(self.settings, "ledger", "holdbacks.json")
 
     def holdbacks(self) -> dict[str, dict[str, Any]]:
+        from . import records
+
         path = self.holdbacks_path
         if not path.is_file():
             return {}
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-            return data if isinstance(data, dict) else {}
-        except (OSError, json.JSONDecodeError):
-            return {}
+        data = records.read_payload(path, "holdbacks")
+        records.note_loaded(path, data, "holdbacks")
+        return {key: row for key, row in data.items()
+                if isinstance(row, dict) and key not in ("what", "written_at", records.REMOVED)}
 
     def set_holdback(self, item_id: int, units: int, note: str) -> dict[str, Any]:
+        from . import records
+
         data = self.holdbacks()
+        before = set(data)
         if units <= 0:
             data.pop(str(int(item_id)), None)
         else:
             data[str(int(item_id))] = {"units": int(units), "note": note, "set_at": _dt.datetime.now(tz=_dt.timezone.utc).isoformat()}
-        write_json_atomically(self.holdbacks_path, data)
+        records.save_merged(self.holdbacks_path, data, kind="holdbacks", settings=self.settings, log=self.log,
+                            before=before)
         return data.get(str(int(item_id)), {"units": 0, "note": ""})
 
     # -- working out a route, off the request thread --------------------------
@@ -2412,9 +2417,10 @@ class AppState:
                 if not self.wait_for_the_copy():
                     return
             elif self.viewer:
-                from .viewer import seed_from_the_mirror
+                from .viewer import seed_from_the_mirror, take_the_master_once
 
                 try:
+                    take_the_master_once(self.settings, log=self.log)
                     seed_from_the_mirror(self.settings, log=self.log)
                 except Exception as exc:  # noqa: BLE001 - the window opens on what it has
                     self.log.warning("could not take the owner's files from the mirror: %s", exc)

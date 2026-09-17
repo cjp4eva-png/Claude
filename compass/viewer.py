@@ -43,6 +43,10 @@ VIEWER_DIRNAME = "viewer"
 SEEDED_FILENAME = "seeded.json"
 SAID_FILENAME = "said-kept-here.json"
 LAST_READ_FILENAME = "last-read.json"
+#: Written once, the first time this PC starts on the version whose records carry ids.
+TOOK_THE_MASTER = "took-the-master.json"
+#: What this PC's own copy of one of his files is called after that first take.
+BEFORE_MERGE = ".before-merge"
 #: What the window caches on a producing PC inside the reference folder, and on a
 #: viewer under its own state: map tiles, WvW objectives, the web engine's loader.
 CACHE_DIRNAME = "cache"
@@ -272,6 +276,72 @@ def seed_from_the_mirror(settings: Any, *, log: Any = None) -> list[str]:
     return taken
 
 
+def take_the_master_once(settings: Any, *, log: Any = None) -> dict[str, Any]:
+    """The first start on the version that gives records ids: the published master files
+    are taken whole.
+
+    This PC's records have no ids yet, so there is nothing to merge them by.  Its own
+    copy of each file is kept beside as ``.before-merge`` and every difference is written
+    to the log, so nothing he made can go quietly.  Done once; after that the files merge
+    record by record.
+    """
+    from . import records
+
+    if not is_viewer(settings):
+        return {}
+    done_path = _notes(settings) / TOOK_THE_MASTER
+    if _read(done_path).get("taken_at"):
+        return {}
+    root = published_root(settings) / "owner"                            # type: ignore[operator]
+    state = Path(settings.storage.state_directory)
+    said: dict[str, Any] = {"taken_at": _now().isoformat(), "files": {}}
+    for kind, described in records.KINDS.items():
+        rel = "/".join(described.parts)
+        source, target = root / rel, state / rel
+        try:
+            text = nas.look(source, lambda p: Path(p).read_bytes(), seconds=60)
+        except OSError:
+            continue                                     # not published: nothing to take
+        mine = records.records_in(records.read_payload(target, kind), kind) if target.is_file() else {}
+        try:
+            theirs = records.records_in(json.loads(text.decode("utf-8")), kind)
+        except (ValueError, UnicodeDecodeError):
+            continue
+        only_here = [described.named_by(row) or key for key, row in mine.items()
+                     if described.named_by(row) not in {described.named_by(r) for r in theirs.values()}]
+        differed = [described.named_by(row) or key for key, row in mine.items()
+                    if described.named_by(row) in {described.named_by(r) for r in theirs.values()}
+                    and row != next(r for r in theirs.values() if described.named_by(r) == described.named_by(row))]
+        if target.is_file():
+            kept = Path(str(target) + BEFORE_MERGE)
+            try:
+                kept.write_bytes(target.read_bytes())
+            except OSError:
+                pass
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            tmp = target.with_name(target.name + ".taking.tmp")
+            tmp.write_bytes(text)
+            os.replace(tmp, target)
+        except OSError as exc:
+            if log is not None:
+                log.warning("could not take %s from the mirror: %s", rel, exc)
+            continue
+        records.note_loaded(target, records.read_payload(target, kind), kind)
+        said["files"][rel] = {"records_taken": len(theirs), "here_before": len(mine),
+                              "only_here": only_here, "differed": differed}
+        if log is not None:
+            log.info("took %s from %s whole: %d record(s); this PC had %d%s", rel, source_machine(settings),
+                     len(theirs), len(mine),
+                     f", of which {len(only_here)} were only here and {len(differed)} differed" if mine else "")
+            for name in only_here:
+                log.warning("%s: %s was only on this PC; the copy from before is kept beside it", rel, name)
+    _write(done_path, {"what": "The first take of the owner's files from the recording PC, whole, on the "
+                               "version where every record has an id. After this they merge record by record.",
+                       **said})
+    return said
+
+
 def kept_here_once(settings: Any, what: str) -> str:
     """"Your pin is kept on this PC until the two PCs are merged.", the first time only."""
     if not is_viewer(settings):
@@ -330,6 +400,6 @@ def refused(settings: Any, program: str) -> str:
     return REFUSED.format(machine=source_machine(settings), program=program)
 
 
-__all__ = ["is_viewer", "reads_copy", "read_root", "state_for_reading", "cache_root", "published", "published_at", "source_machine",
+__all__ = ["is_viewer", "reads_copy", "read_root", "state_for_reading", "take_the_master_once", "BEFORE_MERGE", "cache_root", "published", "published_at", "source_machine",
            "mirror_answers", "mirror_words", "not_published_words", "seed_from_the_mirror", "kept_here_once",
            "refused", "KEPT_HERE", "viewer_template", "NO_KEY_ENV"]

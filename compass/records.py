@@ -1,0 +1,738 @@
+"""What the owner makes, record by record: an id, when it changed, and on which PC.
+
+Step 6, block 3.  Until now each of his files was saved whole: the program read it,
+changed something in memory, and wrote the lot back.  With two PCs that cannot work -
+whoever saves last wipes the other's change - and even on one PC the window and the
+recorder now write the same files.
+
+So every record in the files below carries three fields:
+
+* ``id`` - a random id, given once and never changed;
+* ``changed_at`` - UTC, when its content last changed;
+* ``changed_on`` - the machine that changed it, upper case.
+
+A record he removes is not deleted: it becomes a tombstone ``{id, removed_at,
+removed_on}`` under ``removed`` in the same file, so the other PC removes it too
+instead of putting it back.  A tombstone is dropped once both PCs have seen it and
+30 days have passed.
+
+And every write is **lock, read, merge, write**:
+
+1. take the file's lock (a lock file beside it, held only for the write);
+2. read the file as it is on disk now;
+3. merge the records the program wants to write into it, record by record - the
+   newer ``changed_at`` wins; equal stamps, the record from the recording PC wins;
+   a tombstone newer than the record removes it;
+4. write beside and rename, then release the lock.
+
+Nothing writes a whole in-memory copy over one of these files any more.
+
+Inside a project, the picks, the pinned steps and the steps he ticked off are
+records of their own: each key of those maps carries its own stamp under
+``stamps``, so a pick made on one PC and a priority changed on the other both
+survive.
+"""
+
+from __future__ import annotations
+
+import datetime as _dt
+import json
+import os
+import threading
+import uuid
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Iterable, Mapping
+
+from gw2api.storage import replace_patiently, write_json_atomically
+
+#: How long a tombstone stays after both PCs have seen it.
+TOMBSTONE_DAYS = 30
+#: Where tombstones live inside the file.
+REMOVED = "removed"
+#: The per-key stamps inside a record (a project's picks, pins and ticks).
+STAMPS = "stamps"
+#: The copy kept once, the first time a file is given ids.
+BEFORE_IDS = ".before-ids"
+
+
+@dataclass(frozen=True)
+class RecordFile:
+    """One of his files: where it lives, and where its records are inside it."""
+
+    kind: str
+    #: Under the state directory.
+    parts: tuple[str, ...]
+    #: The keys holding lists of records; ``()`` for a file that is a map of records.
+    lists: tuple[str, ...] = ()
+    #: A file whose whole content is ``{id: record}`` (holdbacks).
+    as_map: bool = False
+    #: How a record is known when it carries no id of its own yet.
+    named_by: Callable[[Mapping[str, Any]], str] = lambda row: str(row.get("id") or "")
+    #: Maps inside a record whose keys are records in their own right.
+    inner: tuple[str, ...] = ()
+    #: What the file is called in a sentence.
+    what: str = ""
+
+    def path(self, state_dir: str | os.PathLike[str]) -> Path:
+        return Path(state_dir).joinpath(*self.parts)
+
+
+KINDS: dict[str, RecordFile] = {
+    "projects": RecordFile("projects", ("projects", "projects.json"), ("projects",),
+                           named_by=lambda row: f"name:{str(row.get('name') or '').lower()}",
+                           inner=("pinned", "said_done", "chosen"), what="your projects"),
+    "earned": RecordFile("earned", ("projects", "earned-by-playing.json"), ("rows",),
+                         named_by=lambda row: f"item:{str(row.get('item') or '').lower()}",
+                         what="what you earn by playing"),
+    "mine": RecordFile("mine", ("command-center", "mine.json"), ("pins", "activities"), what="your own list"),
+    "watch": RecordFile("watch", ("market", "watch.json"), ("watching",), what="your watch list"),
+    "holdbacks": RecordFile("holdbacks", ("ledger", "holdbacks.json"), as_map=True, what="what you hold back"),
+    "alerts": RecordFile("alerts", ("alerts", "alerts.json"), ("rules",),
+                         named_by=lambda row: f"rule:{row.get('number')}", what="your alerts"),
+    "questions": RecordFile("questions", ("recipes", "seen-questions.json"), ("questions",),
+                            what="the forge questions you answered"),
+}
+#: The files a viewer and DEDICATED-PC keep in step, in a stable order.
+KIND_NAMES = tuple(KINDS)
+
+
+def kind_of(path: str | os.PathLike[str]) -> str | None:
+    """Which of his files this is, by its folder and name."""
+    said = Path(path)
+    for kind, described in KINDS.items():
+        if said.name == described.parts[-1] and said.parent.name == described.parts[0]:
+            return kind
+    return None
+
+
+def new_id() -> str:
+    return uuid.uuid4().hex[:12]
+
+
+def _now() -> _dt.datetime:
+    from gw2api.clock import utc_now
+
+    return utc_now()
+
+
+def machine_now() -> str:
+    from .processes import machine_name
+
+    return machine_name().upper()
+
+
+def master_machine(settings: Any = None) -> str:
+    """The PC whose record wins a tie: the one that records and publishes."""
+    if settings is not None:
+        try:
+            from .viewer import is_viewer, source_machine
+
+            if is_viewer(settings):
+                return source_machine(settings)
+        except Exception:                          # noqa: BLE001 - a tie rule never raises
+            pass
+    return machine_now()
+
+
+def _at(stamp: Any) -> _dt.datetime | None:
+    try:
+        return _dt.datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+
+
+def _newer(mine: Any, theirs: Any) -> int:
+    """1 when mine is newer, -1 when theirs is, 0 when they are the same moment."""
+    a, b = _at(mine), _at(theirs)
+    if a is None and b is None:
+        return 0
+    if a is None:
+        return -1
+    if b is None:
+        return 1
+    return 0 if a == b else (1 if a > b else -1)
+
+
+# ------------------------------------------------------------ the records --
+
+def records_in(payload: Any, kind: str) -> dict[str, dict[str, Any]]:
+    """Every record in one file's content, by its id (or by what names it)."""
+    described = KINDS[kind]
+    found: dict[str, dict[str, Any]] = {}
+    if described.as_map:
+        for key, value in (payload or {}).items():
+            if key in ("what", "written_at", REMOVED) or not isinstance(value, Mapping):
+                continue
+            found[str(key)] = dict(value)
+        return found
+    for name in described.lists:
+        for row in (payload or {}).get(name) or ():
+            if not isinstance(row, Mapping):
+                continue
+            row = dict(row)
+            row.setdefault("__list__", name)
+            found[record_key(row, kind)] = row
+    return found
+
+
+def record_key(row: Mapping[str, Any], kind: str) -> str:
+    """How a record is matched with the same record in another copy of the file."""
+    said = str(row.get("id") or "")
+    if said:
+        return said
+    return KINDS[kind].named_by(row)
+
+
+def tombstones_in(payload: Any) -> dict[str, dict[str, Any]]:
+    found = {}
+    for row in (payload or {}).get(REMOVED) or ():
+        if isinstance(row, Mapping) and row.get("id"):
+            found[str(row["id"])] = dict(row)
+    return found
+
+
+def _content(row: Mapping[str, Any], kind: str) -> dict[str, Any]:
+    """What a record says, without its stamps - so an unchanged record keeps its time."""
+    skip = {"id", "changed_at", "changed_on", STAMPS, "__list__"}
+    return {k: v for k, v in row.items() if k not in skip}
+
+
+def _inner_key(name: str, key: str) -> str:
+    return f"{name}.{key}"
+
+
+def stamp_record(mine: dict[str, Any], theirs: Mapping[str, Any] | None, kind: str, *,
+                 now: _dt.datetime, machine: str) -> dict[str, Any]:
+    """One record on its way to disk: its id, and a new time only where it changed."""
+    described = KINDS[kind]
+    row = dict(mine)
+    row["id"] = str(theirs.get("id") if theirs and theirs.get("id") else (row.get("id") or new_id()))
+    was = dict(theirs or {})
+    stamps = dict(was.get(STAMPS) or {})
+    # The maps inside a record are records of their own: each key keeps its own time.
+    for name in described.inner:
+        before = (was.get(name) or {}) if isinstance(was.get(name), Mapping) else {}
+        after = (row.get(name) or {}) if isinstance(row.get(name), Mapping) else {}
+        for key in set(before) | set(after):
+            stamp = dict(stamps.get(_inner_key(name, key)) or {})
+            there, here = key in before, key in after
+            if here and (not there or before.get(key) != after.get(key)):
+                stamps[_inner_key(name, key)] = {"at": now.isoformat(), "on": machine}
+            elif there and not here:
+                stamps[_inner_key(name, key)] = {"at": now.isoformat(), "on": machine, "gone": True}
+            elif stamp:
+                stamps[_inner_key(name, key)] = stamp
+            else:
+                stamps[_inner_key(name, key)] = {"at": str(was.get("changed_at") or now.isoformat()),
+                                                 "on": str(was.get("changed_on") or machine)}
+    if stamps:
+        row[STAMPS] = stamps
+    outside = _content(row, kind)
+    for name in described.inner:
+        outside.pop(name, None)
+    before_outside = _content(was, kind)
+    for name in described.inner:
+        before_outside.pop(name, None)
+    if not theirs or outside != before_outside:
+        row["changed_at"] = now.isoformat()
+        row["changed_on"] = machine
+    else:
+        row["changed_at"] = str(was.get("changed_at") or now.isoformat())
+        row["changed_on"] = str(was.get("changed_on") or machine)
+    return row
+
+
+def merge_record(mine: Mapping[str, Any], theirs: Mapping[str, Any], kind: str, *,
+                 master: str) -> dict[str, Any]:
+    """Two versions of one record: the newer wins, and the maps inside merge key by key."""
+    described = KINDS[kind]
+    side = _newer(mine.get("changed_at"), theirs.get("changed_at"))
+    if side == 0:
+        # The same second on both PCs: the recording PC's version wins (decided).
+        side = 1 if str(mine.get("changed_on") or "").upper() == master.upper() else (
+            -1 if str(theirs.get("changed_on") or "").upper() == master.upper() else 1)
+    winner, loser = (dict(mine), dict(theirs)) if side >= 0 else (dict(theirs), dict(mine))
+    if not described.inner:
+        return winner
+    stamps = dict(loser.get(STAMPS) or {})
+    stamps.update({})                                  # the winner's own stamps go in below
+    merged = dict(winner)
+    for name in described.inner:
+        keys: dict[str, Any] = {}
+        marks: dict[str, Any] = {}
+        for side_row in (loser, winner):
+            row_stamps = dict(side_row.get(STAMPS) or {})
+            values = side_row.get(name) or {}
+            values = values if isinstance(values, Mapping) else {}
+            for key in set(values) | {k.split(".", 1)[1] for k in row_stamps if k.startswith(f"{name}.")}:
+                stamp = row_stamps.get(_inner_key(name, key)) or {"at": side_row.get("changed_at"),
+                                                                  "on": side_row.get("changed_on")}
+                known = marks.get(key)
+                if known is None or _newer(stamp.get("at"), known.get("at")) > 0 or (
+                        _newer(stamp.get("at"), known.get("at")) == 0
+                        and str(stamp.get("on") or "").upper() == master.upper()):
+                    marks[key] = stamp
+                    if stamp.get("gone"):
+                        keys.pop(key, None)
+                    elif key in values:
+                        keys[key] = values[key]
+        merged[name] = keys
+        for key, stamp in marks.items():
+            stamps[_inner_key(name, key)] = stamp
+    if stamps:
+        merged[STAMPS] = stamps
+    return merged
+
+
+# --------------------------------------------------------------- the lock --
+
+class FileLock:
+    """One writer at a time for one file, on this PC.
+
+    A lock file beside it, held for the write only.  The OS drops it however the
+    program ends, so a stopped window never leaves a file locked.
+    """
+
+    def __init__(self, path: str | os.PathLike[str], *, seconds: float = 20.0) -> None:
+        self.path = Path(str(path) + ".lock")
+        self.seconds = seconds
+        self._handle: Any = None
+
+    def __enter__(self) -> "FileLock":
+        import time
+
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        ends = time.monotonic() + self.seconds
+        while True:
+            handle = self.path.open("a+", encoding="utf-8")
+            try:
+                _take(handle)
+                self._handle = handle
+                return self
+            except OSError:
+                handle.close()
+                if time.monotonic() >= ends:
+                    raise TimeoutError(f"{self.path.name} is held by another program") from None
+                time.sleep(0.05)
+
+    def __exit__(self, *_: Any) -> None:
+        if self._handle is None:
+            return
+        try:
+            _drop(self._handle)
+        finally:
+            self._handle.close()
+            self._handle = None
+
+
+def _take(handle: Any) -> None:
+    try:
+        import msvcrt
+
+        handle.seek(0)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+    except ImportError:
+        import fcntl
+
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+def _drop(handle: Any) -> None:
+    try:
+        try:
+            import msvcrt
+
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+        except ImportError:
+            import fcntl
+
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+    except OSError:
+        pass
+
+
+# ------------------------------------------------- what this program loaded --
+
+#: The settings the program that loaded this module runs on, so a save on a viewer
+#: can write its journal without every store having to carry them.
+_SETTINGS: Any = None
+
+
+def use(settings: Any) -> None:
+    """Told once by each program (the window, the recorder, the CLI) at its start."""
+    global _SETTINGS
+    _SETTINGS = settings
+
+
+def settings_here() -> Any:
+    return _SETTINGS
+
+
+_LOADED: dict[str, set[str]] = {}
+_LOADED_LOCK = threading.Lock()
+
+
+def note_loaded(path: str | os.PathLike[str], payload: Any, kind: str | None = None) -> set[str]:
+    """What a program found in the file when it read it, so a save can tell a record
+    he removed from one another program added while he was looking.
+
+    The set comes back for the reader to keep and hand to its own save: two readers of
+    the same file in one program each removed what the other had just added when the
+    last read was all that was remembered.
+    """
+    kind = kind or kind_of(path)
+    if kind is None:
+        return set()
+    found = set(records_in(payload, kind))
+    with _LOADED_LOCK:
+        _LOADED[str(Path(path))] = set(found)
+    return found
+
+
+def loaded_keys(path: str | os.PathLike[str]) -> set[str] | None:
+    with _LOADED_LOCK:
+        found = _LOADED.get(str(Path(path)))
+    return set(found) if found is not None else None
+
+
+# --------------------------------------------------------------- the write --
+
+@dataclass
+class Merged:
+    """What one save did."""
+
+    path: Path
+    payload: dict[str, Any]
+    #: Records this save changed or added, as they were written.
+    changed: list[dict[str, Any]] = field(default_factory=list)
+    #: Records this save removed, as tombstones.
+    removed: list[dict[str, Any]] = field(default_factory=list)
+    #: Records another program had written since this one read the file.
+    kept: list[str] = field(default_factory=list)
+    gave_ids: bool = False
+
+    @property
+    def lines(self) -> list[str]:
+        return [f"{'removed' if row.get('removed_at') else 'changed'} {row.get('id')}"
+                for row in self.changed + self.removed]
+
+
+def read_payload(path: str | os.PathLike[str], kind: str | None = None) -> dict[str, Any]:
+    """The file as it is on disk, or its newest whole copy; never an empty file for one
+    that did not read (compass.wholefile)."""
+    from .wholefile import read_whole
+
+    kind = kind or kind_of(path)
+    read = read_whole(path, what=KINDS[kind].what if kind else "")
+    if read.missing or read.data is None:
+        return {}
+    return dict(read.data) if isinstance(read.data, Mapping) else {}
+
+
+def save_merged(path: str | os.PathLike[str], payload: Mapping[str, Any], *, kind: str | None = None,
+                settings: Any = None, log: Any = None, now: Callable[[], _dt.datetime] | None = None,
+                machine: str | None = None, journal: bool = True,
+                before: Iterable[str] | None = None) -> Merged:
+    """Lock, read, merge, write - the one way any of his files is written."""
+    path = Path(path)
+    kind = kind or kind_of(path)
+    if kind is None:
+        raise ValueError(f"{path.name} is not one of the owner's record files")
+    described = KINDS[kind]
+    settings = settings if settings is not None else _SETTINGS
+    machine = machine or machine_now()
+    master = master_machine(settings)
+    at = (now or _now)()                   # read here, never a default fixed when this module loaded
+    with FileLock(path):
+        disk = read_payload(path, kind)
+        theirs = records_in(disk, kind)
+        stones = tombstones_in(disk)
+        mine = records_in(payload, kind)
+        knew = set(before) if before is not None else loaded_keys(path)
+        # A program hands back records without the ids its store does not carry, so a
+        # record is matched by its id where it has one and by its name where it has not.
+        by_name = {} if described.as_map else {
+            described.named_by(row): key for key, row in theirs.items()}
+
+        merged: dict[str, dict[str, Any]] = {}
+        matched: set[str] = set()
+        result = Merged(path=path, payload={}, gave_ids=any(not row.get("id") for row in theirs.values()))
+        for key, row in mine.items():
+            here = key if key in theirs else by_name.get(described.named_by(row), "")
+            keeper = theirs.get(here)
+            stamped = stamp_record(row, keeper, kind, now=at, machine=machine)
+            if keeper is not None:
+                stamped = merge_record(stamped, keeper, kind, master=master)
+                matched.add(here)
+            merged[here or key] = stamped
+            if keeper is None or _content(stamped, kind) != _content(keeper, kind):
+                result.changed.append(stamped)
+        gone = sorted((knew - matched) & set(theirs)) if knew is not None else []
+        for key, row in theirs.items():
+            if key in merged or key in gone:
+                continue
+            merged[key] = dict(row)                      # another program's record: kept as it is
+            if knew is not None and key not in knew:
+                result.kept.append(str(row.get("id") or key))
+        for key in gone:
+            row = theirs[key]
+            stone = {"id": str(row.get("id") or key), "removed_at": at.isoformat(), "removed_on": machine}
+            stones[stone["id"]] = stone
+            result.removed.append(stone)
+        merged = {key: row for key, row in merged.items()
+                  if not _removed_by(stones.get(str(row.get("id") or key)), row)}
+        stones = _keep_tombstones(stones, at)
+        result.payload = _payload_from(payload, disk, merged, stones, kind, at)
+        if result.gave_ids:
+            _keep_before_ids(path, log)
+        if journal:
+            _journal(settings, kind, path, result, at, machine, log=log)
+        _write(path, result.payload, described, log)
+    note_loaded(path, result.payload, kind)
+    if log is not None and (result.changed or result.removed):
+        log.debug("%s: %d changed, %d removed", path.name, len(result.changed), len(result.removed))
+    return result
+
+
+def _removed_by(stone: Mapping[str, Any] | None, row: Mapping[str, Any]) -> bool:
+    return bool(stone) and _newer(stone.get("removed_at"), row.get("changed_at")) > 0
+
+
+def _keep_tombstones(stones: Mapping[str, Mapping[str, Any]], at: _dt.datetime) -> dict[str, dict[str, Any]]:
+    keep = {}
+    for key, stone in stones.items():
+        when = _at(stone.get("removed_at"))
+        if when is None or (at - when).days < TOMBSTONE_DAYS:
+            keep[key] = dict(stone)
+    return keep
+
+
+def _payload_from(payload: Mapping[str, Any], disk: Mapping[str, Any], merged: Mapping[str, dict[str, Any]],
+                  stones: Mapping[str, dict[str, Any]], kind: str, at: _dt.datetime) -> dict[str, Any]:
+    described = KINDS[kind]
+    out: dict[str, Any] = {}
+    if described.as_map:
+        out = {key: {k: v for k, v in row.items() if k != "__list__"} for key, row in merged.items()}
+    else:
+        out = {k: v for k, v in payload.items() if k not in described.lists and k != REMOVED}
+        for name in described.lists:
+            rows = [row for row in merged.values() if str(row.get("__list__") or described.lists[0]) == name]
+            out[name] = [{k: v for k, v in row.items() if k != "__list__"} for row in rows]
+    out["written_at"] = at.isoformat()
+    if not described.as_map and "what" not in out:
+        out["what"] = disk.get("what") or described.what
+    if stones:
+        out[REMOVED] = sorted(stones.values(), key=lambda row: str(row.get("id")))
+    return out
+
+
+def _write(path: Path, payload: Mapping[str, Any], described: RecordFile, log: Any) -> None:
+    from .wholefile import save_whole
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    save_whole(path, payload, log=log)
+
+
+def _keep_before_ids(path: Path, log: Any) -> None:
+    """One copy of the file as it was before it had ids, kept once."""
+    kept = Path(str(path) + BEFORE_IDS)
+    if kept.exists() or not path.is_file():
+        return
+    try:
+        kept.write_bytes(path.read_bytes())
+        if log is not None:
+            log.info("%s: a copy from before it had ids is kept as %s", path.name, kept.name)
+    except OSError:
+        pass
+
+
+# ------------------------------------------------------------- the journal --
+
+JOURNAL_DIRNAME = "journal"
+JOURNAL_FILENAME = "changes.jsonl"
+
+
+def journal_path(settings: Any) -> Path:
+    return Path(settings.storage.state_directory) / JOURNAL_DIRNAME / JOURNAL_FILENAME
+
+
+def _journal(settings: Any, kind: str, path: Path, result: Merged, at: _dt.datetime, machine: str,
+             *, log: Any = None) -> None:
+    """On a viewer, every change is written down before the file is."""
+    if settings is None:
+        return
+    try:
+        from .viewer import is_viewer
+
+        if not is_viewer(settings):
+            return
+    except Exception:                                  # noqa: BLE001 - a journal is never why a save fails
+        return
+    lines = [{"kind": kind, "file": "/".join(KINDS[kind].parts), "id": str(row.get("id")),
+              "record": row, "changed_at": str(row.get("changed_at") or at.isoformat()), "changed_on": machine}
+             for row in result.changed]
+    lines += [{"kind": kind, "file": "/".join(KINDS[kind].parts), "id": str(row.get("id")),
+               "tombstone": row, "changed_at": str(row.get("removed_at") or at.isoformat()), "changed_on": machine}
+              for row in result.removed]
+    if lines:
+        append_journal(settings, lines, log=log)
+
+
+_SEQ_LOCK = threading.Lock()
+
+
+def append_journal(settings: Any, lines: Iterable[Mapping[str, Any]], *, log: Any = None) -> int:
+    """Append lines to this PC's journal, each with the next seq; returns the last seq."""
+    path = journal_path(settings)
+    last = 0
+    with _SEQ_LOCK:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        last = last_seq(path)
+        with path.open("a", encoding="utf-8") as out:
+            for line in lines:
+                last += 1
+                out.write(json.dumps({"seq": last, **line}, separators=(",", ":"), default=str) + "\n")
+            out.flush()
+            os.fsync(out.fileno())
+    if log is not None:
+        log.info("wrote down %d change(s) for the other PC, up to seq %d", len(list(lines)), last)
+    return last
+
+
+def last_seq(path: Path) -> int:
+    seq = 0
+    try:
+        with path.open(encoding="utf-8") as handle:
+            for line in handle:
+                try:
+                    seq = max(seq, int(json.loads(line).get("seq") or 0))
+                except (ValueError, AttributeError):
+                    continue
+    except OSError:
+        return 0
+    return seq
+
+
+def read_journal(path: str | os.PathLike[str], *, after: int = 0) -> list[dict[str, Any]]:
+    """Every line of a journal with a seq above ``after``, in order.  A line that does
+    not read is skipped, never the file."""
+    found: list[dict[str, Any]] = []
+    try:
+        with Path(path).open(encoding="utf-8") as handle:
+            for line in handle:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    said = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(said, Mapping) and int(said.get("seq") or 0) > after:
+                    found.append(dict(said))
+    except OSError:
+        return found
+    return sorted(found, key=lambda row: int(row.get("seq") or 0))
+
+
+def trim_journal(settings: Any, *, merged_seq: int, days: int = TOMBSTONE_DAYS,
+                 now: Callable[[], _dt.datetime] | None = None) -> int:
+    """Lines the other PC has merged and that are older than 30 days are dropped."""
+    path = journal_path(settings)
+    lines = read_journal(path)
+    if not lines:
+        return 0
+    at = (now or _now)()
+    keep = [line for line in lines
+            if int(line.get("seq") or 0) > merged_seq
+            or (_at(line.get("changed_at")) or at) > at - _dt.timedelta(days=days)]
+    if len(keep) == len(lines):
+        return 0
+    with _SEQ_LOCK:
+        tmp = path.with_name(path.name + ".tmp")
+        with tmp.open("w", encoding="utf-8") as out:
+            for line in keep:
+                out.write(json.dumps(line, separators=(",", ":"), default=str) + "\n")
+        replace_patiently(tmp, path)
+    return len(lines) - len(keep)
+
+
+# ------------------------------------------- applying somebody else's record --
+
+def apply_line(state_dir: str | os.PathLike[str], line: Mapping[str, Any], *, settings: Any = None,
+               log: Any = None, now: Callable[[], _dt.datetime] | None = None) -> str:
+    """One journal line into this PC's file, by the same rule as any other write.
+
+    Returns what it did, in plain words, or "" when the line was skipped.
+    """
+    kind = str(line.get("kind") or "")
+    if kind not in KINDS:
+        if log is not None:
+            log.warning("a change from %s names a file this version does not know (%s); skipped",
+                        line.get("changed_on"), line.get("file") or kind)
+        return ""
+    described = KINDS[kind]
+    path = described.path(state_dir)
+    record = line.get("record")
+    stone = line.get("tombstone")
+    if not isinstance(record, Mapping) and not isinstance(stone, Mapping):
+        if log is not None:
+            log.warning("a change from %s carried no record; skipped", line.get("changed_on"))
+        return ""
+    at = (now or _now)()
+    settings = settings if settings is not None else _SETTINGS
+    master = master_machine(settings)
+    with FileLock(path):
+        disk = read_payload(path, kind)
+        theirs = records_in(disk, kind)
+        stones = tombstones_in(disk)
+        by_id = {str(row.get("id") or key): key for key, row in theirs.items()}
+        said = ""
+        if isinstance(stone, Mapping):
+            key = by_id.get(str(stone.get("id")))
+            stones[str(stone.get("id"))] = dict(stone)
+            if key is not None and _removed_by(stone, theirs[key]):
+                theirs.pop(key)
+                said = _words(kind, dict(stone), removed=True)
+        else:
+            incoming = dict(record)
+            key = by_id.get(str(incoming.get("id"))) or record_key(incoming, kind)
+            keeper = theirs.get(key)
+            if keeper is not None:
+                merged = merge_record(incoming, keeper, kind, master=master)
+            else:
+                merged = incoming
+            if _removed_by(stones.get(str(incoming.get("id"))), merged):
+                return ""                                  # removed here after it was changed there
+            if keeper is None or _content(merged, kind) != _content(keeper, kind):
+                said = _words(kind, merged, was=keeper)
+            theirs[key] = merged
+        payload = _payload_from(disk or {}, disk or {}, theirs, _keep_tombstones(stones, at), kind, at)
+        _write(path, payload, described, log)
+    note_loaded(path, payload, kind)
+    return said
+
+
+def _words(kind: str, row: Mapping[str, Any], *, was: Mapping[str, Any] | None = None,
+           removed: bool = False) -> str:
+    """"project Aurora priority High -> Low (changed 14:31)"."""
+    what = {"projects": "project", "earned": "row", "mine": "list entry", "watch": "watch condition",
+            "holdbacks": "held back", "alerts": "alert", "questions": "forge answer"}[kind]
+    name = str(row.get("name") or row.get("item") or row.get("what") or row.get("id") or "")
+    when = _at(row.get("changed_at") or row.get("removed_at"))
+    clock = when.astimezone().strftime("%H:%M") if when else "?"
+    if removed:
+        return f"{what} {name} removed (at {clock})"
+    if was is None:
+        return f"{what} {name} added (changed {clock})"
+    changes = [f"{key} {was.get(key)!r} -> {row.get(key)!r}" for key in _content(row, kind)
+               if was.get(key) != row.get(key)]
+    return f"{what} {name} {', '.join(changes[:3]) or 'changed'} (changed {clock})"
+
+
+__all__ = ["RecordFile", "KINDS", "KIND_NAMES", "Merged", "FileLock", "kind_of", "new_id", "records_in",
+           "record_key", "tombstones_in", "stamp_record", "merge_record", "save_merged", "read_payload",
+           "note_loaded", "loaded_keys", "append_journal", "read_journal", "trim_journal", "journal_path",
+           "apply_line", "last_seq", "machine_now", "master_machine", "REMOVED", "STAMPS", "BEFORE_IDS",
+           "JOURNAL_DIRNAME", "JOURNAL_FILENAME", "TOMBSTONE_DAYS"]

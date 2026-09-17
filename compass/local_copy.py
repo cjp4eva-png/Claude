@@ -460,8 +460,11 @@ class LocalCopy:
             said["removed"] += self._remove_pending()
             owner = (parts.get(OWNER_PART) or {}).get("published_at")
             if owner and (first_pass or (mine.get(OWNER_PART) or {}).get("published_at") != owner):
-                from .viewer import seed_from_the_mirror
+                from .viewer import seed_from_the_mirror, take_the_master_once
 
+                # The first start on the version where records carry ids: his files are
+                # taken whole, with this PC's own kept beside (block 3, section 1).
+                take_the_master_once(self.settings, log=self.log)
                 seed_from_the_mirror(self.settings, log=self.log)
                 if nas.answering(self.mirror):                   # else taken again next minute
                     mine[OWNER_PART] = {"published_at": owner, "copied_at": self.now().isoformat()}

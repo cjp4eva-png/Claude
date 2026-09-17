@@ -186,8 +186,13 @@ class Questions:
             raw = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return cls(path=path)
+        from . import records
+
+        seen = records.note_loaded(path, raw, "questions")
         found = [Question.from_dict(r) for r in raw.get("questions") or () if isinstance(r, Mapping)]
-        return cls([q for q in found if q is not None], path=path)
+        queue = cls([q for q in found if q is not None], path=path)
+        queue.records_seen = seen
+        return queue
 
     def save(self) -> Path | None:
         if self.path is None:
@@ -197,9 +202,9 @@ class Questions:
                            "waits for your yes or no; nothing is recorded until you answer.",
                    "written_at": _dt.datetime.now(tz=_dt.timezone.utc).isoformat(),
                    "questions": [q.to_dict() for q in self.questions]}
-        tmp = self.path.with_suffix(self.path.suffix + ".tmp")
-        tmp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-        replace_patiently(tmp, self.path)
+        from . import records
+
+        records.save_merged(self.path, payload, kind="questions", before=getattr(self, "records_seen", None))
         return self.path
 
     @property

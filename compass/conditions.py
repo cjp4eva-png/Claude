@@ -332,6 +332,9 @@ class WatchList:
         self.unreadable = read.words("your watch list")
         self.from_a_broken_file = bool(read.broken) and not read.usable
         raw = read.data if isinstance(read.data, dict) else {}
+        from . import records
+
+        self.records_seen = records.note_loaded(self.path, raw, "watch")
         for row in raw.get("watching") or ():
             try:
                 self.watches.append(Watch.read(row))
@@ -339,17 +342,18 @@ class WatchList:
                 continue
 
     def save(self) -> Path:
-        from .wholefile import RefusedOverABrokenFile, save_whole
+        from . import records
+        from .wholefile import RefusedOverABrokenFile
 
         if self.from_a_broken_file:
             raise RefusedOverABrokenFile(f"{self.unreadable}; nothing is saved over it")
-        return save_whole(self.path, {
+        return records.save_merged(self.path, {
             "what": "The items you asked to be told about, and the condition on each. Yours: "
                     "nothing Compass fetches ever adds a row here, and no recorder job ever "
                     "writes this file.",
             "written_at": _dt.datetime.now(tz=_dt.timezone.utc).isoformat(),
             "watching": [w.to_dict() for w in self.watches],
-        })
+        }, kind="watch", before=getattr(self, "records_seen", None)).path
 
     def _log(self, what: str, watch: Watch, now: _dt.datetime) -> None:
         self.log_path.parent.mkdir(parents=True, exist_ok=True)

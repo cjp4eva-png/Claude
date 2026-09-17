@@ -136,18 +136,23 @@ class Mine:
         if read.missing:
             return cls(path=path)
         raw = read.data if isinstance(read.data, Mapping) else {}
+        from . import records
+
+        seen = records.note_loaded(path, raw, "mine")
         pins = [Pin(**{k: v for k, v in row.items() if k in Pin.__dataclass_fields__})
                 for row in raw.get("pins") or () if isinstance(row, Mapping) and row.get("id")]
         activities = [Activity(**{k: v for k, v in row.items() if k in Activity.__dataclass_fields__})
                       for row in raw.get("activities") or ()
                       if isinstance(row, Mapping) and row.get("id")]
         mine = cls(pins, activities, path=path)
+        mine.records_seen = seen
         mine.unreadable = read.words("your own list")
         mine.from_a_broken_file = bool(read.broken) and not read.usable
         return mine
 
     def save(self) -> Path | None:
-        from .wholefile import RefusedOverABrokenFile, save_whole
+        from . import records
+        from .wholefile import RefusedOverABrokenFile
 
         if self.path is None:
             return None
@@ -158,7 +163,7 @@ class Mine:
                    "written_at": _dt.datetime.now(tz=_dt.timezone.utc).isoformat(),
                    "pins": [p.to_dict() for p in self.pins],
                    "activities": [a.to_dict() for a in self.activities]}
-        save_whole(self.path, payload)
+        records.save_merged(self.path, payload, kind="mine", before=getattr(self, "records_seen", None))
         self.unreadable = ""
         return self.path
 

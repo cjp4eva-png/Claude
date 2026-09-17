@@ -189,11 +189,15 @@ class EarnedTable:
                 raw = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 raw = {}
+            from .. import records
+
+            seen = records.note_loaded(path, raw, "earned")
             for entry in raw.get("rows") or ():
                 if isinstance(entry, Mapping) and entry.get("item"):
                     known = {k: v for k, v in entry.items() if k in Earned.__dataclass_fields__}
                     rows.append(Earned(**known))
         table = cls(rows)
+        table.records_seen = seen if path.is_file() else set()
         for seed in SEED:
             table.add(Earned(**asdict(seed)))     # add() keeps what is already there
         return table
@@ -207,9 +211,9 @@ class EarnedTable:
             "written_at": _dt.datetime.now(tz=_dt.timezone.utc).isoformat(),
             "rows": [asdict(r) for r in self.rows],
         }
-        tmp = path.with_suffix(path.suffix + ".tmp")
-        tmp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-        replace_patiently(tmp, path)
+        from .. import records
+
+        records.save_merged(path, payload, kind="earned", before=getattr(self, "records_seen", None))
         return path
 
     @classmethod

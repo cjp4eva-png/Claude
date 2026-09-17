@@ -146,19 +146,24 @@ class Alerts:
         except (OSError, ValueError):
             return cls(path=path)
         rows = raw.get("rules") if isinstance(raw, Mapping) else raw
-        return cls([Rule.read(r, n) for n, r in enumerate(rows or (), start=1)
-                    if isinstance(r, Mapping)], path=path)
+        from . import records
+
+        seen = records.note_loaded(path, raw if isinstance(raw, Mapping) else {"rules": rows}, "alerts")
+        alerts = cls([Rule.read(r, n) for n, r in enumerate(rows or (), start=1)
+                      if isinstance(r, Mapping)], path=path)
+        alerts.records_seen = seen
+        return alerts
 
     def save(self) -> Path | None:
         if self.path is None:
             return None
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        from . import records
+
         payload = {"what": WHAT,
                    "written_at": _dt.datetime.now(tz=_dt.timezone.utc).isoformat(),
                    "rules": [r.to_dict() for r in self.rules]}
-        tmp = self.path.with_suffix(self.path.suffix + ".tmp")
-        tmp.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-        replace_patiently(tmp, self.path)
+        records.save_merged(self.path, payload, kind="alerts", before=getattr(self, "records_seen", None))
         return self.path
 
     def set(self, number: int, *, on: bool | None = None, threshold: int | None = None,
