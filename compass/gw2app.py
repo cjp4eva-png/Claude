@@ -116,6 +116,71 @@ class Progress:
         return cls(**{k: v for k, v in raw.items() if k in allowed})
 
 
+class SourcesSummary:
+    """What every cached item page says about where the item comes from, in one file.
+
+    Built from the pages when the puller starts, kept current as it writes them,
+    and saved beside them at most every five minutes - so a window on another PC
+    reads one file from the NAS instead of some 74,000.
+    """
+
+    SAVE_SECONDS = 300.0
+
+    def __init__(self, root: Path) -> None:
+        self.root = Path(root)
+        self.path = self.root / "sources.json"
+        self._found: dict[int, str] = {}
+        self._noted: dict[int, str] = {}
+        self._built = False
+        self._dirty = False
+        self._saved_at = 0.0
+        self._lock = threading.Lock()
+
+    def build(self) -> None:
+        from .projects.walk import load_gw2app_sources
+
+        found = load_gw2app_sources(self.root.parent)
+        with self._lock:
+            for item_id, words in self._noted.items():
+                if words:
+                    found[item_id] = words
+                else:
+                    found.pop(item_id, None)
+            self._found, self._built, self._dirty = found, True, True
+
+    def note(self, item_id: int, body: Any) -> None:
+        from .projects.walk import gw2app_sources_of
+
+        words = gw2app_sources_of(body)
+        with self._lock:
+            target = self._found if self._built else self._noted
+            if words:
+                changed = target.get(item_id) != words
+                target[item_id] = words
+            else:
+                changed = item_id in target
+                target.pop(item_id, None)
+            if not self._built:
+                self._noted[item_id] = words
+            self._dirty = self._dirty or changed
+
+    def save_if_due(self, now: float | None = None) -> Path | None:
+        import time as _time
+
+        now = _time.monotonic() if now is None else now
+        with self._lock:
+            if not self._built or not self._dirty or now - self._saved_at < self.SAVE_SECONDS:
+                return None
+            payload = {"what": "What each gw2.app item page says about where the item comes from, "
+                               "one line per item, kept by the puller beside the pages.",
+                       "written_at": _dt.datetime.now(tz=_dt.timezone.utc).isoformat(),
+                       "sources": {str(k): v for k, v in sorted(self._found.items())}}
+            self._dirty, self._saved_at = False, now
+        self.root.mkdir(parents=True, exist_ok=True)
+        write_json_atomically(self.path, payload)
+        return self.path
+
+
 class Gw2AppPuller:
     def __init__(self, settings: Settings, *, http: HttpClient | None = None, clock: Clock | None = None,
                  logger: Any = None, item_ids: Callable[[], Iterable[int]] | None = None,
@@ -148,6 +213,8 @@ class Gw2AppPuller:
 
         self.written = WrittenPages(Path(settings.reference.directory))
         self.publishing: Any = None
+        #: What every item page says about where the item comes from, in one file.
+        self.sources = SourcesSummary(self.root)
         self.progress = self._load_progress()
         self._done: dict[str, set[int]] = {kind: self._scan(kind) for kind in ("prices", "hourly", "items")}
         self._plan: list[Task] = []
@@ -631,6 +698,8 @@ class Gw2AppPuller:
         else:
             self._write(task.target, self._envelope(task.url, request_id, data, feed=task.key))
         self.written.note(task.target)
+        if task.kind == "item" and task.key.isdigit():
+            self.sources.note(int(task.key), {"data": data})
 
     # --------------------------------------------------------------- loop --
 
@@ -679,6 +748,7 @@ class Gw2AppPuller:
         self.log.info("gw2app puller starting %s", fields(cache=str(self.root)))
         self.remove_leftovers()
         self._start_publishing()
+        threading.Thread(target=self.sources.build, name="gw2app-sources", daemon=True).start()
         idle_logged = False
         while not stop.is_set():
             blocked = self.write_blocked_until - self.clock.monotonic()
@@ -773,6 +843,12 @@ class Gw2AppPuller:
         }
 
     def write_health(self) -> Path:
+        try:
+            saved = self.sources.save_if_due()
+            if saved is not None:
+                self.written.note(saved)
+        except OSError:
+            pass                                 # the next beat tries again
         path = self.state_dir / HEALTH_FILENAME
         try:
             self.state_dir.mkdir(parents=True, exist_ok=True)

@@ -301,7 +301,7 @@ class AppState:
         reference = self.settings.reference.directory
         index = ProjectIndex(graph, minis=load_minis(reference), requirements=data,
                              wardrobe=load_wardrobe_sources(reference),
-                             gw2app=load_gw2app_sources(reference), earned=earned,
+                             gw2app=load_gw2app_sources(reference, from_summary=self.viewer), earned=earned,
                              wiki_ids=load_wiki_item_ids(data))
         with self.lock:
             self._project_index = index

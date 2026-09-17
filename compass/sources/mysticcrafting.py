@@ -30,8 +30,24 @@ def open_readonly(path: Path) -> sqlite3.Connection:
     and Python's sqlite3 is built serialized (``threadsafety == 3``), so it
     serialises the reads itself.
     """
-    uri = path.resolve().as_uri() + "?mode=ro"
-    return sqlite3.connect(uri, uri=True, check_same_thread=False)
+    return sqlite3.connect(read_only_uri(path), uri=True, check_same_thread=False)
+
+
+def read_only_uri(path: Path) -> str:
+    r"""``file:...?mode=ro`` for this database, on a network share too.
+
+    A mapped drive resolves to its share - N: is \\192.168.1.88\NAZ - and
+    ``Path.as_uri`` writes a share as ``file://192.168.1.88/NAZ/...``, which SQLite
+    refuses: it reads the machine name as a URI authority.  A share is spelled with
+    four slashes instead, the rule Black Box's reader already keeps.  A window on
+    another PC reads this database from the mirror on the NAS.
+    """
+    from urllib.parse import quote
+
+    resolved = str(Path(path).resolve())
+    if resolved.startswith("\\\\") or resolved.startswith("//"):
+        return "file:////" + quote(resolved.lstrip("\\/").replace("\\", "/"), safe="/:") + "?mode=ro"
+    return Path(resolved).as_uri() + "?mode=ro"
 
 
 class MysticCraftingSource(LocalFileSource):

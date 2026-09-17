@@ -77,9 +77,15 @@ def build_world(settings: Settings) -> dict[str, Any]:
         "state_dir": str(settings.storage.state_directory),
         "index": ProjectIndex(graph, minis=load_minis(reference), requirements=data,
                               wardrobe=load_wardrobe_sources(reference),
-                              gw2app=load_gw2app_sources(reference), earned=earned,
+                              gw2app=load_gw2app_sources(reference, from_summary=_viewer(settings)), earned=earned,
                               wiki_ids=load_wiki_item_ids(data)),
     }
+
+
+def _viewer(settings: Any) -> bool:
+    from .viewer import is_viewer
+
+    return is_viewer(settings)
 
 
 def _needs_the_world(questions: list[Question]) -> bool:

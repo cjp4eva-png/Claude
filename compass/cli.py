@@ -1375,7 +1375,7 @@ def cmd_projects_dead_ends(args: argparse.Namespace) -> int:
     if not len(earned):
         earned = EarnedTable.seeded()
     print("Reading the sources")
-    gw2app = load_gw2app_sources(settings.reference.directory)
+    gw2app = load_gw2app_sources(settings.reference.directory, from_summary=_on_a_viewer(settings))
     wardrobe = load_wardrobe_sources(settings.reference.directory)
     wiki_ids = load_wiki_item_ids(data)
     print(f"  wiki facts {len(data):,}   gw2.app items {len(gw2app):,}   wardrobe skins {len(wardrobe):,}"
@@ -1713,7 +1713,7 @@ def _project_world(args: argparse.Namespace):
     index = ProjectIndex(graph, minis=load_minis(settings.reference.directory),
                          requirements=data,
                          wardrobe=load_wardrobe_sources(settings.reference.directory),
-                         gw2app=load_gw2app_sources(settings.reference.directory),
+                         gw2app=load_gw2app_sources(settings.reference.directory, from_summary=_on_a_viewer(settings)),
                          earned=earned,
                          wiki_ids=load_wiki_item_ids(data))
     text = load_acquisition_text(settings.reference.directory)
@@ -1973,7 +1973,7 @@ def cmd_check(args: argparse.Namespace) -> int:
              "index": ProjectIndex(graph, minis=load_minis(settings.reference.directory),
                                    requirements=data,
                                    wardrobe=load_wardrobe_sources(settings.reference.directory),
-                                   gw2app=load_gw2app_sources(settings.reference.directory),
+                                   gw2app=load_gw2app_sources(settings.reference.directory, from_summary=_on_a_viewer(settings)),
                                    earned=earned,
                                    wiki_ids=load_wiki_item_ids(data))}
     answers = ask_all(world, include_pending=True)
@@ -2593,6 +2593,12 @@ PRODUCERS = {"cmd_market_run": "market recorder", "cmd_market_start": "market re
              "cmd_gw2app_run": "gw2.app puller", "cmd_gw2app_start": "gw2.app puller",
              "cmd_refresh_job_run": "refresh job", "cmd_refresh_job_start": "refresh job",
              "cmd_refresh": "refresh"}
+
+
+def _on_a_viewer(settings: Settings) -> bool:
+    from .viewer import is_viewer
+
+    return is_viewer(settings)
 
 
 def _refused_on_a_viewer(args: argparse.Namespace) -> str:

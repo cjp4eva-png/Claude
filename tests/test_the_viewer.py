@@ -280,6 +280,55 @@ class APinOnAViewerTests(AMirror):
             server.server_close()
 
 
+class TheMirrorOnAShareTests(unittest.TestCase):
+    """The mirror is on the NAS: a mapped drive resolves to its share, and SQLite
+    refuses a share written as a URI authority (found on the real mirror)."""
+
+    def test_the_mystic_crafting_database_is_opened_with_four_slashes(self) -> None:
+        from compass.sources.mysticcrafting import read_only_uri
+
+        share = Path(r"\\192.168.1.88\NAZ\GW2 Compass\published\reference\mysticcrafting\data.db")
+        with mock.patch.object(Path, "resolve", lambda self: share):
+            said = read_only_uri(Path("N:/GW2 Compass/published/reference/mysticcrafting/data.db"))
+        self.assertEqual("file:////192.168.1.88/NAZ/GW2%20Compass/published/reference/mysticcrafting/data.db?mode=ro", said)
+
+
+class GwAppSourcesInOneFileTests(unittest.TestCase):
+    """A plan build reads what gw2.app says about each item: 74,000 pages, 608 s over
+    the NAS on 16 September.  The puller keeps the same answer in one file."""
+
+    def page(self, reference: Path, item_id: int, methods: list) -> Path:
+        path = reference / "gw2app" / "items" / f"{item_id}.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"item_id": item_id, "data": {"acquisitionMethods": methods}}), encoding="utf-8")
+        return path
+
+    def test_the_summary_says_what_the_pages_say_and_a_viewer_reads_it(self) -> None:
+        from compass.gw2app import SourcesSummary
+        from compass.projects.walk import load_gw2app_sources
+
+        reference = temp_root() / "reference"
+        self.page(reference, 1, [{"vendoritem": {"vendor_name": "Miyani"}}])
+        self.page(reference, 2, [{"mysticforgerecipe": {}}])
+        summary = SourcesSummary(reference / "gw2app")
+        summary.build()
+        summary.note(3, {"data": {"acquisitionMethods": [{"containeritem": {"container_name": "a Chest"}}]}})
+        self.page(reference, 3, [{"containeritem": {"container_name": "a Chest"}}])
+        self.assertEqual(reference / "gw2app" / "sources.json", summary.save_if_due(now=10_000.0))
+        self.assertIsNone(summary.save_if_due(now=10_001.0), "nothing changed since")
+        from_pages = load_gw2app_sources(reference)
+        self.assertEqual({1: "a vendor Miyani", 2: "a Mystic Forge recipe", 3: "a container a Chest"}, from_pages)
+        (reference / "gw2app" / "items" / "1.json").unlink()        # a page it would no longer see
+        self.assertEqual(from_pages, load_gw2app_sources(reference, from_summary=True))
+
+    def test_with_no_summary_a_viewer_reads_the_pages(self) -> None:
+        from compass.projects.walk import load_gw2app_sources
+
+        reference = temp_root() / "reference"
+        self.page(reference, 1, [{"wvlisting": {}}])
+        self.assertEqual({1: "the Wizard's Vault"}, load_gw2app_sources(reference, from_summary=True))
+
+
 class TheCachesOfAViewerTests(AMirror):
     def test_tiles_and_the_web_engine_loader_live_under_its_own_state(self) -> None:
         from compass.viewer import cache_root

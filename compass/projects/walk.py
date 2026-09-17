@@ -204,15 +204,55 @@ def load_wardrobe_sources(reference_dir: Any) -> dict[int, str]:
     return found
 
 
-def load_gw2app_sources(reference_dir: Any) -> dict[int, str]:
+#: The same answer as every gw2.app item page, in one file beside them: kept by the
+#: puller, published with the pages, and read by a window on another PC, for which
+#: opening some 74,000 pages one at a time over the NAS took ten minutes.
+GW2APP_SOURCES_FILENAME = "sources.json"
+
+
+def gw2app_sources_of(body: Any) -> str:
+    """"a vendor Miyani, a container ..." for one item page, or "" when it says nothing."""
+    # The puller writes {"item_id": .., "data": {"acquisitionMethods": [...]}}.
+    # Each method is a single-key object naming its kind: mysticforgerecipe,
+    # vendoritem, containeritem, wvlisting, achievement.
+    data = body.get("data") if isinstance(body, Mapping) else None
+    methods = data.get("acquisitionMethods") if isinstance(data, Mapping) else None
+    if not methods or not isinstance(methods, list):
+        return ""
+    kinds: list[str] = []
+    for method in methods[:4]:
+        if not isinstance(method, Mapping):
+            continue
+        for kind, detail in method.items():
+            label = ""
+            if isinstance(detail, Mapping):
+                label = str(detail.get("vendor_name") or detail.get("name")
+                            or detail.get("container_name") or "").strip()
+            readable = {"mysticforgerecipe": "a Mystic Forge recipe", "vendoritem": "a vendor",
+                        "containeritem": "a container", "wvlisting": "the Wizard's Vault",
+                        "achievement": "an achievement"}.get(kind, kind)
+            kinds.append(f"{readable} {label}".strip())
+    return ", ".join(dict.fromkeys(k for k in kinds if k))
+
+
+def load_gw2app_sources(reference_dir: Any, *, from_summary: bool = False) -> dict[int, str]:
     """item id -> what gw2.app says about where it comes from.
 
     Already on disk from the puller: one file per item, each with
-    ``acquisitionMethods``.  Read once, at the start of a walk.
+    ``acquisitionMethods``.  Read once, at the start of a walk.  ``from_summary``
+    reads the puller's one-file summary of them instead, where there is one: what a
+    window on another PC does, reading the pages over the NAS.
     """
     import gzip
     import json as _json
 
+    if from_summary:
+        summary = Path(str(reference_dir)) / "gw2app" / GW2APP_SOURCES_FILENAME
+        try:
+            said = _json.loads(summary.read_text(encoding="utf-8"))
+            return {int(k): str(v) for k, v in (said.get("sources") or {}).items()}
+        except (OSError, ValueError, AttributeError, TypeError):
+            pass                                  # no summary yet: the pages themselves
     folder = Path(str(reference_dir)) / "gw2app" / "items"
     if not folder.is_dir():
         return {}
@@ -227,28 +267,9 @@ def load_gw2app_sources(reference_dir: Any) -> dict[int, str]:
                 body = _json.load(handle)
         except (OSError, EOFError, ValueError):
             continue
-        # The puller writes {"item_id": .., "data": {"acquisitionMethods": [...]}}.
-        # Each method is a single-key object naming its kind: mysticforgerecipe,
-        # vendoritem, containeritem, wvlisting, achievement.
-        data = body.get("data") if isinstance(body, Mapping) else None
-        methods = data.get("acquisitionMethods") if isinstance(data, Mapping) else None
-        if not methods:
-            continue
-        kinds: list[str] = []
-        for method in methods[:4]:
-            if not isinstance(method, Mapping):
-                continue
-            for kind, detail in method.items():
-                label = ""
-                if isinstance(detail, Mapping):
-                    label = str(detail.get("vendor_name") or detail.get("name")
-                                or detail.get("container_name") or "").strip()
-                readable = {"mysticforgerecipe": "a Mystic Forge recipe", "vendoritem": "a vendor",
-                            "containeritem": "a container", "wvlisting": "the Wizard's Vault",
-                            "achievement": "an achievement"}.get(kind, kind)
-                kinds.append(f"{readable} {label}".strip())
-        if kinds:
-            found[int(name)] = ", ".join(dict.fromkeys(k for k in kinds if k))
+        words = gw2app_sources_of(body)
+        if words:
+            found[int(name)] = words
     return found
 
 
