@@ -246,6 +246,35 @@ def kept_here_once(settings: Any, what: str) -> str:
     return sentence
 
 
+#: Where the mirror is on the owner's NAS, as a PC on his network sees it.
+TEMPLATE_PUBLISHED = "N:/GW2 Compass/published"
+#: A name nobody sets, so a key can never arrive on a viewer through the environment.
+NO_KEY_ENV = "COMPASS_VIEWER_HAS_NO_KEY"
+
+
+def viewer_template(published: str = TEMPLATE_PUBLISHED) -> dict[str, Any]:
+    """config.viewer.json: the settings a PC that only views starts from.
+
+    Everything DEDICATED-PC produces is read from the mirror; everything this PC
+    writes - its own state, its logs - stays in its own GW2Compass folder; and there
+    is no API key, nor any way for one to arrive.
+    """
+    return {
+        "api_key": None,
+        "api_key_file": None,
+        "api_key_env": NO_KEY_ENV,
+        "features": [],
+        "storage": {
+            "published_directory": published,
+            "directory": f"{published}/archive",
+            "state_directory": "%UserProfile%/GW2Compass/state",
+            "gap_database": "%UserProfile%/GW2Compass/gaps.sqlite",
+        },
+        "logging": {"directory": "%UserProfile%/GW2Compass/logs"},
+        "reference": {"directory": f"{published}/reference"},
+    }
+
+
 REFUSED = ("this PC only views what {machine} publishes (storage.published_directory and reference.directory "
            "point at the mirror); the {program} runs on {machine}, never here")
 
@@ -256,4 +285,4 @@ def refused(settings: Any, program: str) -> str:
 
 __all__ = ["is_viewer", "state_for_reading", "cache_root", "published", "published_at", "source_machine",
            "mirror_answers", "mirror_words", "not_published_words", "seed_from_the_mirror", "kept_here_once",
-           "refused", "KEPT_HERE"]
+           "refused", "KEPT_HERE", "viewer_template", "NO_KEY_ENV"]
