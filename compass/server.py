@@ -183,6 +183,12 @@ class AppState:
     """What the screens read: built once, refreshed in the background when the
     recorder writes something new, swapped whole under a lock."""
 
+    #: What a viewer adds, as a producing PC's window has it - so a stand-in built
+    #: without the constructor (the tests make them) is that window, as before.
+    viewer = False
+    _listener: Any = None
+    _kept_here: tuple[str, float] = ("", 0.0)
+
     def __init__(self, settings: Settings, *, logger: Any = None) -> None:
         from .viewer import is_viewer, state_for_reading
 
@@ -2272,11 +2278,13 @@ class AppState:
 
     def remember_payload(self, key: str, payload: Any) -> None:
         with self.lock:
+            if "_payloads" not in self.__dict__:
+                self._payloads = {}
             self._payloads[key] = payload
 
     def remembered_payload(self, key: str) -> Any:
         with self.lock:
-            return self._payloads.get(key)
+            return self.__dict__.get("_payloads", {}).get(key)
 
     def check_the_game_build(self) -> bool:
         """Ask once, at open, whether the game has updated since this data was pulled.
