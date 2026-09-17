@@ -215,6 +215,10 @@ class Gw2AppPuller:
         self.publishing: Any = None
         #: What every item page says about where the item comes from, in one file.
         self.sources = SourcesSummary(self.root)
+        #: The pages in 256 bundles, which a window on another PC reads.
+        from .gw2app_packs import PagePacks
+
+        self.packs = PagePacks(self.root, log=self.log)
         self.progress = self._load_progress()
         self._done: dict[str, set[int]] = {kind: self._scan(kind) for kind in ("prices", "hourly", "items")}
         self._plan: list[Task] = []
@@ -700,6 +704,7 @@ class Gw2AppPuller:
         self.written.note(task.target)
         if task.kind == "item" and task.key.isdigit():
             self.sources.note(int(task.key), {"data": data})
+            self.packs.note(int(task.key))
 
     # --------------------------------------------------------------- loop --
 
@@ -748,7 +753,7 @@ class Gw2AppPuller:
         self.log.info("gw2app puller starting %s", fields(cache=str(self.root)))
         self.remove_leftovers()
         self._start_publishing()
-        threading.Thread(target=self.sources.build, name="gw2app-sources", daemon=True).start()
+        threading.Thread(target=self._summarise, name="gw2app-sources", daemon=True).start()
         idle_logged = False
         while not stop.is_set():
             blocked = self.write_blocked_until - self.clock.monotonic()
@@ -791,6 +796,14 @@ class Gw2AppPuller:
             self.publishing.stop()
         self.write_health()
         self.log.info("gw2app puller stopped %s", fields(requests=self.progress.requests, errors=self.progress.errors))
+
+    def _summarise(self) -> None:
+        """The pages' one-file summary, then their bundles: both for a window on another PC."""
+        try:
+            self.sources.build()
+            self.packs.build()
+        except Exception as exc:  # noqa: BLE001 - never why the puller stops
+            self.log.warning("could not summarise or bundle the pages: %s", exc)
 
     def _start_publishing(self) -> None:
         """The pages on the NAS for another PC: one walk of this PC's copy at start,
@@ -845,6 +858,7 @@ class Gw2AppPuller:
     def write_health(self) -> Path:
         try:
             self.sources.save_if_due()           # published on its own small lane
+            self.packs.save_if_due()             # and the bundles on theirs
         except OSError:
             pass                                 # the next beat tries again
         path = self.state_dir / HEALTH_FILENAME

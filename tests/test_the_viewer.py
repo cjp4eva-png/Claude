@@ -329,6 +329,58 @@ class GwAppSourcesInOneFileTests(unittest.TestCase):
         self.assertEqual({1: "the Wizard's Vault"}, load_gw2app_sources(reference, from_summary=True))
 
 
+class ThePagesInBundlesTests(unittest.TestCase):
+    """A plan walk asks for thousands of gw2.app pages; over the NAS one read each did
+    not finish in fifteen minutes on 16 September.  A viewer reads them out of bundles."""
+
+    def pages(self, reference: Path, ids: list[int]) -> Path:
+        root = reference / "gw2app"
+        for item_id in ids:
+            path = root / "items" / f"{item_id}.json"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps({"item_id": item_id, "fetched_at": NOW.isoformat(),
+                                        "data": {"usedIn": [], "acquisitionMethods": [{"vendoritem": {"vendor_name": f"v{item_id}"}}]}}),
+                            encoding="utf-8")
+        return root
+
+    def test_a_page_reads_the_same_out_of_its_bundle_and_only_changed_bundles_are_rebuilt(self) -> None:
+        from compass.graph.gw2app_data import Gw2AppData
+        from compass.gw2app_packs import SAVE_SECONDS, PagePacks, pack_path, shard_of
+
+        reference = temp_root() / "reference"
+        root = self.pages(reference, [1, 2, 257, 19721])
+        packs = PagePacks(root)
+        packs.build()
+        self.assertEqual(shard_of(1), shard_of(257))
+        from_files = {item_id: Gw2AppData(reference).page(item_id) for item_id in (1, 2, 257, 19721)}
+        for page in (root / "items").iterdir():
+            page.unlink()                                   # only the bundles can answer now
+        bundled = Gw2AppData(reference, bundled=True)
+        for item_id in (1, 2, 257, 19721):
+            self.assertEqual(from_files[item_id], bundled.page(item_id), item_id)
+        self.assertIsNone(bundled.page(3))
+        before = {s: pack_path(root, s).stat().st_mtime_ns for s in (shard_of(1), shard_of(2))}
+        time.sleep(0.02)
+        self.pages(reference, [513])                      # shard of 1 again
+        packs.note(513)
+        self.assertEqual([pack_path(root, shard_of(513))], packs.save_if_due(now=time.monotonic() + SAVE_SECONDS + 1))
+        self.assertEqual(before[shard_of(2)], pack_path(root, shard_of(2)).stat().st_mtime_ns, "an unchanged bundle stays")
+        self.assertEqual(513, Gw2AppData(reference, bundled=True).page(513)["item_id"])
+
+    def test_the_bundles_have_a_lane_of_their_own_and_the_pages_part_leaves_them_out(self) -> None:
+        settings = make_settings(temp_root())
+        reference = Path(settings.reference.directory)
+        root = self.pages(reference, [1])
+        from compass.gw2app_packs import PagePacks
+
+        PagePacks(root).build()
+        parts = {p.name: p for p in puller_parts(settings, WrittenPages(reference))}
+        self.assertEqual(["reference/gw2app/items/1.json"], [rel for _, rel in parts["gw2app"].files()])
+        self.assertEqual(256, len(parts["gw2app-packs"].files()))
+        self.assertEqual(("packs", "big", "small"), (parts["gw2app-packs"].lane_name, parts["gw2app"].lane_name,
+                                                     parts["puller-health"].lane_name))
+
+
 class TheCachesOfAViewerTests(AMirror):
     def test_tiles_and_the_web_engine_loader_live_under_its_own_state(self) -> None:
         from compass.viewer import cache_root

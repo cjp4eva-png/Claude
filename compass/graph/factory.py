@@ -49,7 +49,8 @@ def build_graph(settings: Settings) -> Graph:
     promotions = by_output_name(settings.reference.directory)
     research = ForgeResearch.load(settings.reference.directory,
                                   {name: ids[0] for name, ids in reference._by_name.items() if len(ids) == 1})
-    gw2app = Gw2AppData(settings.reference.directory, settings.storage.state_directory)
+    gw2app = Gw2AppData(settings.reference.directory, settings.storage.state_directory,
+                        bundled=is_viewer(settings))
     drops = DropResearch.load(settings.reference.directory, reference.items, reference.currencies, gw2app=gw2app)
     salvage = SalvageResearch.load(settings.reference.directory, reference.items, reference.currencies)
     pact = PactSupply.load(settings.reference.directory)

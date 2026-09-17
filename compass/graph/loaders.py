@@ -379,7 +379,7 @@ class MarketData:
         if not wanted:
             return
         for kind in ("listings", "listings-watch"):
-            latest = _latest_complete(self.archive_dir / kind)
+            latest = self._newest(kind)
             if latest is None:
                 continue
             # The first request scans the file once (the normal case: everything a question
@@ -426,6 +426,21 @@ class MarketData:
                 if str(raw).isdigit() and int(raw) in wanted and int(raw) not in self._books:
                     self._book_missing.add(int(raw))
         self._book_loaded_for |= wanted
+
+    def _newest(self, kind: str) -> Path | None:
+        """The newest whole snapshot of a kind.  On a viewer, looked up once a minute: the
+        folder is on the NAS, and a plan walk asks for books thousands of times."""
+        if self.published_index_dir is None:
+            return _latest_complete(self.archive_dir / kind)
+        import time as _time
+
+        cache = self.__dict__.setdefault("_newest_cache", {})
+        held = cache.get(kind)
+        if held is not None and _time.monotonic() - held[0] < 60.0:
+            return held[1]
+        latest = _latest_complete(self.archive_dir / kind)
+        cache[kind] = (_time.monotonic(), latest)
+        return latest
 
     def book(self, item_id: int) -> Book | None:
         self.ensure_books([item_id])

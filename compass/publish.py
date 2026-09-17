@@ -192,6 +192,13 @@ class Part:
     every: float | None = None
     #: Pages written since the last publish.  A part with a full listing leaves it None.
     since: Callable[[], list[tuple[Path, str]]] | None = None
+    #: Which worker thread publishes it: "big" and "small" by ``yields``, or a lane of
+    #: its own, so it never waits behind another part's long first copy.
+    lane: str = ""
+
+    @property
+    def lane_name(self) -> str:
+        return self.lane or ("big" if self.yields else "small")
 
 
 @dataclass
@@ -419,8 +426,6 @@ class PublishWorker:
     and its health file, due every minute, was not published once in that time.
     """
 
-    LANES = (True, False)                               # yields to sweeps; never does
-
     def __init__(self, publisher: Publisher, parts: Iterable[Part], *, log: Any) -> None:
         self.publisher = publisher
         self.parts = {part.name: part for part in parts}
@@ -429,7 +434,7 @@ class PublishWorker:
         self._looked: dict[str, float] = {}
         self._wake = threading.Event()
         self._threads: list[threading.Thread] = []
-        self._retry_at: dict[bool | None, float] = {}
+        self._retry_at: dict[str | None, float] = {}
         self._lock = threading.Lock()
 
     def dirty(self, *names: str) -> None:
@@ -442,8 +447,8 @@ class PublishWorker:
     def start(self) -> None:
         if self._threads:
             return
-        for lane in self.LANES:
-            name = f"compass-publish-{self.publisher.program}-{'big' if lane else 'small'}"
+        for lane in sorted({part.lane_name for part in self.parts.values()}):
+            name = f"compass-publish-{self.publisher.program}-{lane}"
             thread = threading.Thread(target=self._run, args=(lane,), name=name, daemon=True)
             thread.start()
             self._threads.append(thread)
@@ -454,18 +459,18 @@ class PublishWorker:
         for thread in self._threads:
             thread.join(timeout)
 
-    def due(self, lane: bool | None = None) -> list[str]:
+    def due(self, lane: str | None = None) -> list[str]:
         now = time.monotonic()
         found = []
         with self._lock:
             for name, part in self.parts.items():
-                if lane is not None and part.yields is not lane:
+                if lane is not None and part.lane_name != lane:
                     continue
                 if name in self._dirty or (part.every is not None and now - self._looked.get(name, 0.0) >= part.every):
                     found.append(name)
         return found
 
-    def run_once(self, lane: bool | None = None) -> list[str]:
+    def run_once(self, lane: str | None = None) -> list[str]:
         """Publish every part that is due, on one lane or both; returns the names published.  Raises nothing."""
         if time.monotonic() < self._retry_at.get(lane, 0.0):
             return []
@@ -494,7 +499,7 @@ class PublishWorker:
                 break
         return done
 
-    def _run(self, lane: bool) -> None:
+    def _run(self, lane: str) -> None:
         while not self.publisher.stop.is_set():
             self.run_once(lane)
             self._wake.wait(1.0)

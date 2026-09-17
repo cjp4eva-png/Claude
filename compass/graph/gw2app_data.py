@@ -50,10 +50,19 @@ class Waypoint:
 
 
 class Gw2AppData:
-    def __init__(self, reference_dir: str | Path, state_dir: str | Path | None = None) -> None:
+    def __init__(self, reference_dir: str | Path, state_dir: str | Path | None = None, *,
+                 bundled: bool = False) -> None:
         self.root = Path(reference_dir) / "gw2app"
         self.state_dir = Path(state_dir) / "gw2app" if state_dir else None
         self._pages: dict[int, dict[str, Any] | None] = {}
+        #: On a PC that only views: the pages out of the puller's bundles, one read
+        #: per bundle over the NAS instead of one per page (compass.gw2app_packs).
+        self._packs: Any = None
+        if bundled:
+            from ..gw2app_packs import PackReader
+
+            reader = PackReader(self.root)
+            self._packs = reader if reader.available() else None
         self._feeds: dict[str, Any] = {}
         self._logged: set[str] = set()
 
@@ -66,6 +75,8 @@ class Gw2AppData:
     def page(self, item_id: int) -> dict[str, Any] | None:
         """The item page's data (acquisitionMethods, usedIn, item), or None when not pulled yet."""
         item_id = int(item_id)
+        if item_id not in self._pages and self._packs is not None:
+            self._pages[item_id] = self._packs.page(item_id)
         if item_id not in self._pages:
             path = self.root / "items" / f"{item_id}.json"
             document = None
