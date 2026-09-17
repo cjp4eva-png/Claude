@@ -141,6 +141,10 @@ def expand_path(text: str, env: Mapping[str, str] | None = None) -> str:
     ``~/.local/share`` so the defaults still resolve to a sensible per-user
     folder instead of being left as a literal ``%UserProfile%`` directory name.
     """
+    if not text.strip():
+        # "off" stays off: Path("").expanduser() is ".", which would make the mirror
+        # the folder the program happens to be running in.
+        return ""
     env = os.environ if env is None else env
     lowered = {k.lower(): v for k, v in env.items()}
 
@@ -907,6 +911,12 @@ class Settings:
     api_key_source: str = "not set"
     config_path: str | None = None
 
+    def __post_init__(self) -> None:
+        # While the tests run, settings that reach outside the test's own folder are
+        # refused here too - a test that builds its settings in code rather than
+        # reading a file is exactly how the accident of 17 September happened.
+        _only_under_the_test_folder(self, self.config_path or "these settings")
+
     @property
     def has_key(self) -> bool:
         return bool(self.api_key)
@@ -1024,7 +1034,7 @@ def settings_from_values(
         if viewer.mirror_archive_directory:
             archive_dir = _in_the_copy(archive_dir, published, copy_dir)
 
-    return Settings(
+    settings = Settings(
         client=client,
         features=tuple(values["features"]),
         logging=LoggingSettings(
@@ -1094,6 +1104,80 @@ def settings_from_values(
         api_key_source=key_source,
         config_path=config_path,
     )
+    return settings
+
+
+#: While this names a folder, every path a settings file resolves to must lie inside it,
+#: or the settings refuse to load.  The test suite sets it to the temporary folder: on
+#: 17 September a test of mine wrote fourteen bytes over the owner's own Black Box
+#: archive on the NAS, because its settings never named one and the default was his.
+PATHS_ONLY_UNDER_ENV = "COMPASS_PATHS_ONLY_UNDER"
+
+#: Every path in the settings that something reads or writes, by the name a person
+#: would use for it.  window.browser is left out: it names a program, not data.
+PATHS_IN_SETTINGS: tuple[tuple[str, str], ...] = (
+    ("storage.directory", "the archive"),
+    ("storage.state_directory", "the state folder"),
+    ("storage.gap_database", "the gap database"),
+    ("storage.nas_directory", "where the archive moves after seven days"),
+    ("storage.published_directory", "the mirror"),
+    ("logging.directory", "the log folder"),
+    ("reference.directory", "the reference data"),
+    ("reference.local_files_directory", "the hand-loaded files"),
+    ("drops.archive_path", "Black Box's archive"),
+    ("drops.backups_directory", "Black Box's backups"),
+    ("market.watchlist_file", "the watchlist"),
+    ("viewer.local_copy_directory", "the local copy"),
+)
+
+
+def _said_at(settings: "Settings", path: str) -> str:
+    where: Any = settings
+    for part in path.split("."):
+        where = getattr(where, part, None)
+        if where is None:
+            return ""
+    return str(where or "")
+
+
+#: While this names a file, every path every settings object carries is appended to it,
+#: whether the guard is on or not.  Nothing sets it in normal use: it is how a whole
+#: test run can be greped afterwards for the owner's own folders (block 4, section 0).
+PATHS_LOG_ENV = "COMPASS_PATHS_LOG"
+
+
+def _write_them_down(settings: "Settings", source: str) -> None:
+    where = os.environ.get(PATHS_LOG_ENV)
+    if not where:
+        return
+    lines = [f"{source}\t{path}\t{_said_at(settings, path)}\n" for path, _ in PATHS_IN_SETTINGS]
+    try:
+        with open(where, "a", encoding="utf-8") as handle:
+            handle.writelines(lines)
+    except OSError:                                   # an audit never stops a program
+        pass
+
+
+def _only_under_the_test_folder(settings: "Settings", source: str) -> None:
+    """Refuse settings that reach outside the folder the tests are allowed to touch."""
+    _write_them_down(settings, source)
+    guard = os.environ.get(PATHS_ONLY_UNDER_ENV)
+    if not guard:
+        return
+    escaped = []
+    for path, what in PATHS_IN_SETTINGS:
+        said = _said_at(settings, path)
+        if said and not _inside_by_text(said, guard):
+            escaped.append(f"{path} ({what}) is {said}")
+    if escaped:
+        raise SettingsError(
+            f"{source}: these settings reach outside {guard}, and this program may not: "
+            + "; ".join(escaped),
+            "A test must keep every path inside its own folder.  Name them in the test's "
+            "settings (tests.compass_support.make_settings does it for you), or unset "
+            f"{PATHS_ONLY_UNDER_ENV} if this is not a test.",
+            path=source,
+        )
 
 
 def find_config_file(
@@ -1220,6 +1304,7 @@ __all__ = [
     "DEFAULT_DATA_ROOT", "DEFAULT_REFERENCE_DIR",
     "DEFAULT_CONFIG_DIR", "DEFAULT_LOCAL_FILES_DIR", "DEFAULT_NAS_ARCHIVE_DIR", "DEFAULT_PUBLISHED_DIR", "DEFAULT_LOCAL_COPY_DIR",
     "SettingsError", "Option", "OPTIONS", "load_settings", "settings_from_values",
+    "PATHS_ONLY_UNDER_ENV", "PATHS_IN_SETTINGS", "PATHS_LOG_ENV",
     "find_config_file", "example_config", "write_example_config", "options_table",
     "redact", "DEFAULT_CONFIG_FILENAME", "EXAMPLE_CONFIG_FILENAME", "DEFAULT_KEY_ENV",
 ]

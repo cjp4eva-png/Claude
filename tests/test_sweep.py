@@ -9,25 +9,31 @@ import threading
 import unittest
 from pathlib import Path
 
-from gw2api.settings import Settings, StorageSettings, SweepSettings, load_settings
+from dataclasses import replace
+
+from gw2api.settings import Settings, StorageSettings, SweepSettings
 from gw2api.storage import StateStore, delete_files, retention_candidates
 from gw2api.sweep import SweepRunner
 from gw2api.testing import Stub
+from tests.compass_support import settings_inside
 from tests.support import make_client, price_body
 
 
 def settings_in(directory: Path, **sweep: object) -> Settings:
-    base = load_settings(require_file=False, env={})
-    return Settings(
-        client=base.client,
-        features=base.features,
-        logging=base.logging,
+    # Every folder inside this test's own, the mirror and Black Box's archive included:
+    # the defaults are the owner's own, and settings that name them are refused here.
+    base = settings_inside(directory)
+    return replace(
+        base,
+        features=("account_sync",),
         storage=StorageSettings(
             directory=str(directory / "data"),
             gap_database=str(directory / "data" / "gaps.sqlite"),
             state_directory=str(directory / "state"),
             retention_days=sweep.pop("retention_days", None),  # type: ignore[arg-type]
             allow_delete=bool(sweep.pop("allow_delete", False)),
+            nas_directory=base.storage.nas_directory,
+            published_directory=base.storage.published_directory,
         ),
         sweep=SweepSettings(**sweep),  # type: ignore[arg-type]
     )

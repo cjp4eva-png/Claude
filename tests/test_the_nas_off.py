@@ -22,7 +22,7 @@ from unittest import mock
 from compass import health, nas
 from compass.blackbox import Archive, Reader
 
-from tests.compass_support import make_settings, temp_root
+from tests.compass_support import make_settings, outside_the_test_folder, temp_root
 
 SHARE = r"\\192.0.2.1\NAZ"
 
@@ -94,8 +94,10 @@ class TheScreensTests(unittest.TestCase):
 
     def test_the_recording_backup_and_combine_rows_say_it(self) -> None:
         self.down()
-        settings = make_settings(self.root, archive_path=self.path,
-                                 backups_directory=SHARE + r"\GW2BlackBox-rebuild\archives")
+        with outside_the_test_folder("a share that is deliberately not there: 192.0.2.1 is "
+                                     "the reserved documentation address, and nothing answers"):
+            settings = make_settings(self.root, archive_path=self.path,
+                                     backups_directory=SHARE + r"\GW2BlackBox-rebuild\archives")
         now = _dt.datetime.now(tz=_dt.timezone.utc)
         started = time.monotonic()
         recording = health._recording_row(now, {}, {}, {}, settings).to_dict()
@@ -139,7 +141,9 @@ class TheScreensTests(unittest.TestCase):
     def test_the_addon_folder_check_is_due_at_once_and_fails_fast(self) -> None:
         from compass.sources.mysticcrafting import MysticCraftingSource
 
-        settings = make_settings(self.root, local_files_directory=SHARE + r"\GW2 Compass")
+        with outside_the_test_folder("a share that is deliberately not there: 192.0.2.1 is "
+                                     "the reserved documentation address, and nothing answers"):
+            settings = make_settings(self.root, local_files_directory=SHARE + r"\GW2 Compass")
         entry = mock.Mock(has_copy=True, status="current", upstream_version="2026-09-01")
         store = mock.Mock(settings=settings)
         with mock.patch.object(nas, "LOOK_SECONDS", 0.2), \

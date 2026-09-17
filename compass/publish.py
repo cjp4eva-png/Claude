@@ -45,6 +45,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable
 
 from gw2api.observability import fields
+from gw2api.settings import PATHS_ONLY_UNDER_ENV
 from gw2api.storage import replace_patiently, write_json_atomically
 
 from . import nas
@@ -65,8 +66,9 @@ LANDING = ".publishing"
 #: Files that are never published, whoever asks: a lock, a pid, a save part-way.
 NEVER_SUFFIXES = (".lock", ".pid", ".tmp", ".part", ".moving", LANDING)
 #: While this names a folder, a mirror outside it is refused: set by the test suite
-#: so that no test can ever publish onto the real NAS.
-ONLY_UNDER_ENV = "COMPASS_PUBLISH_ONLY_UNDER"
+#: so that no test can ever publish onto the real NAS.  It is the same guard the
+#: settings themselves carry, under the same name: one folder, named once.
+ONLY_UNDER_ENV = PATHS_ONLY_UNDER_ENV
 
 
 class PublishRefused(RuntimeError):

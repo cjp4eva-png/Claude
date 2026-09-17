@@ -15,7 +15,8 @@ from compass.sources.estreya import EstreyaEventsSource
 from compass.sources.mysticcrafting import MysticCraftingSource
 from compass.sources.wardrobe import WardrobeAnalyserSource
 
-from tests.compass_support import temp_root, write_estreya, write_mystic_db, write_wardrobe
+from tests.compass_support import (outside_the_test_folder, temp_root, with_paths_inside,
+                                   write_estreya, write_mystic_db, write_wardrobe)
 
 
 class CliTests(unittest.TestCase):
@@ -24,7 +25,7 @@ class CliTests(unittest.TestCase):
         self.nas = self.root / "nas"
         self.nas.mkdir()
         self.config = self.root / "config.local.json"
-        self.config.write_text(json.dumps({
+        self.config.write_text(json.dumps(with_paths_inside(self.root, {
             "features": [],
             "storage": {"directory": str(self.root / "archive"),
                         "gap_database": str(self.root / "archive" / "gaps.sqlite"),
@@ -41,7 +42,7 @@ class CliTests(unittest.TestCase):
                           "arenanet_sources": [],
                           "web_sources": ["estreya", "wardrobe"],
                           "urls": {"estreya": "", "wardrobe": ""}},
-        }), encoding="utf-8")
+        })), encoding="utf-8")
         self.patches = [mock.patch.object(cls, "floors", {}) for cls in
                         (MysticCraftingSource, EstreyaEventsSource, WardrobeAnalyserSource)]
         for p in self.patches:
@@ -76,7 +77,9 @@ class CliTests(unittest.TestCase):
         self.assertEqual(None, json.loads(created.read_text())["api_key"],
                          "reference data needs no key, and the loader refuses the placeholder")
         # And the file it made is one the loader accepts as-is.
-        with mock.patch.dict(os.environ, {"USERPROFILE": str(self.root / "home")}):
+        with mock.patch.dict(os.environ, {"USERPROFILE": str(self.root / "home")}),                 outside_the_test_folder("the file init writes is a real install's: it names "
+                                        "the NAS mirror and Black Box's archive.  This only "
+                                        "loads it and prints the status"):
             out = io.StringIO()
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
                 code = main(["--config", str(created), "status"])
@@ -179,15 +182,19 @@ class CliTests(unittest.TestCase):
     # -- settings errors -------------------------------------------------------------
 
     def test_a_bad_setting_is_reported_with_a_remedy(self) -> None:
-        self.config.write_text(json.dumps({"reference": {"cadence_days": {"mysticcrafting": "monthly"}}}),
-                               encoding="utf-8")
+        self.config.write_text(
+            json.dumps(with_paths_inside(self.root,
+                                         {"reference": {"cadence_days": {"mysticcrafting": "monthly"}}})),
+            encoding="utf-8")
         code, _, err = self.run_cli("status")
         self.assertEqual(1, code)
         self.assertIn("must be a number", err)
         self.assertIn("What to do", err)
 
     def test_an_unknown_source_in_settings_lists_the_real_ones(self) -> None:
-        self.config.write_text(json.dumps({"reference": {"auto_adopt": {"wiki": True}}}), encoding="utf-8")
+        self.config.write_text(
+            json.dumps(with_paths_inside(self.root, {"reference": {"auto_adopt": {"wiki": True}}})),
+            encoding="utf-8")
         code, _, err = self.run_cli("status")
         self.assertEqual(1, code)
         self.assertIn("not a data source", err)

@@ -18,9 +18,12 @@ import tempfile
 
 logging.lastResort = logging.NullHandler()
 
-# A test never publishes onto the real NAS: the publisher refuses any mirror
-# outside the temporary folder while this is set, whatever settings a test built.
-os.environ["COMPASS_PUBLISH_ONLY_UNDER"] = tempfile.gettempdir()
+# Every path a test's settings resolve to - the archive, the state, the reference,
+# the mirror, the copy, Black Box's archive and its backups, the logs, the watchlist -
+# must lie inside that folder too, or the settings refuse to load.  A test of mine wrote
+# fourteen bytes over his own Black Box archive on 17 September because its settings
+# named none and the default was his (block 4, section 0).
+os.environ["COMPASS_PATHS_ONLY_UNDER"] = tempfile.gettempdir()
 
 
 # ---------------------------------------------------------------------------

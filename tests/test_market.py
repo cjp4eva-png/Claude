@@ -17,7 +17,7 @@ from compass.holdings import fetch_holdings, item_ids
 from compass.market import MarketRecorder
 from compass.watchlist import Watchlist
 
-from tests.compass_support import make_settings, temp_root
+from tests.compass_support import make_settings, temp_root, with_paths_inside
 from tests.support import BUILD_ID, make_client, price_body
 
 
@@ -407,13 +407,13 @@ class InstanceLockTests(unittest.TestCase):
         from compass.market import InstanceLock
         root = temp_root()
         config = root / "config.local.json"
-        config.write_text(json.dumps({
+        config.write_text(json.dumps(with_paths_inside(root, {
             "features": [],
             "storage": {"directory": str(root / "archive"), "gap_database": str(root / "archive" / "gaps.sqlite"),
                         "state_directory": str(root / "state")},
             "logging": {"directory": str(root / "logs"), "console": False},
             "market": {"watchlist_file": str(root / "config" / "watchlist.json")},
-        }), encoding="utf-8")
+        })), encoding="utf-8")
         held = InstanceLock(root / "state" / "market" / "recorder.lock").acquire()
         out = io.StringIO()
         with contextlib.redirect_stdout(out):

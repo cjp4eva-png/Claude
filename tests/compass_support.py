@@ -4,7 +4,9 @@ and a clock that moves only when told to."""
 from __future__ import annotations
 
 import datetime as _dt
+import contextlib
 import json
+import os
 import sqlite3
 import tempfile
 from pathlib import Path
@@ -55,6 +57,10 @@ def make_settings(root: Path, *, archive_path: str = "", backups_directory: str 
         # of it breaks his Drops tab until Black Box's backup runs again.
         "drops": {"archive_path": archive_path or str(root / "blackbox" / "archive.db"),
                   "backups_directory": backups_directory or str(root / "blackbox" / "archives")},
+        # Every other path the settings carry, inside this test's own folder too, or the
+        # guard in gw2api.settings refuses to load them at all (block 4, section 0).
+        "market": {"watchlist_file": str(root / "config" / "watchlist.json")},
+        "viewer": {"local_copy_directory": ""},
         "storage": {
             "directory": str(root / "archive"),
             "gap_database": str(root / "archive" / "gaps.sqlite"),
@@ -82,6 +88,70 @@ def make_settings(root: Path, *, archive_path: str = "", backups_directory: str 
 
 def temp_root() -> Path:
     return Path(tempfile.mkdtemp(prefix="compass-test-"))
+
+
+def paths_inside(root: Path) -> dict:
+    """Every path a settings file carries, inside this test's own folder.
+
+    Block 4, section 0.  A test that writes its own config file starts from this and
+    overrides what it cares about; without it the defaults are the owner's own - his
+    archive, his state, the NAS, Black Box's real drop archive - and the guard in
+    gw2api.settings refuses to load such settings at all while the tests run.
+    """
+    root = Path(root)
+    return {
+        "storage": {"directory": str(root / "archive"),
+                    "gap_database": str(root / "archive" / "gaps.sqlite"),
+                    "state_directory": str(root / "state"),
+                    "nas_directory": str(root / "nas-archive"),
+                    "published_directory": str(root / "published")},
+        "logging": {"directory": str(root / "logs"), "console": False},
+        "reference": {"directory": str(root / "reference"),
+                      "local_files_directory": str(root / "nas")},
+        "drops": {"archive_path": str(root / "blackbox" / "archive.db"),
+                  "backups_directory": str(root / "blackbox" / "archives")},
+        "market": {"watchlist_file": str(root / "config" / "watchlist.json")},
+        "viewer": {"local_copy_directory": ""},
+    }
+
+
+def settings_inside(root: Path, payload: dict | None = None) -> Settings:
+    """Settings built from ``payload`` with every path inside ``root``: what a test uses
+    instead of ``load_settings(require_file=False)``, whose defaults are his own folders."""
+    return settings_from_values(_validate(with_paths_inside(root, payload or {}), "(test)"),
+                                env={}, source="(test)")
+
+
+def with_paths_inside(root: Path, payload: dict) -> dict:
+    """``payload`` on top of :func:`paths_inside`, one level deep - what a test means
+    always wins, and every path it did not name stays inside its own folder."""
+    made = paths_inside(root)
+    for key, value in (payload or {}).items():
+        if isinstance(value, dict) and isinstance(made.get(key), dict):
+            made[key] = {**made[key], **value}
+        else:
+            made[key] = value
+    return made
+
+
+@contextlib.contextmanager
+def outside_the_test_folder(why: str):  # noqa: ANN201
+    """The one door out of the path guard, and every use of it says why in ``why``.
+
+    Two reasons are allowed and no others: a test that reads his own data on purpose
+    (the plan truths and the map-data truths read his real reference folder - that is
+    the point of them - and they only ever read), and a test that names a share which
+    is deliberately not there (the NAS-off truths).  Everything else stays inside the
+    test's own folder.
+    """
+    from gw2api.settings import PATHS_ONLY_UNDER_ENV
+
+    before = os.environ.pop(PATHS_ONLY_UNDER_ENV, None)
+    try:
+        yield why
+    finally:
+        if before is not None:
+            os.environ[PATHS_ONLY_UNDER_ENV] = before
 
 
 # --------------------------------------------------------------------------- #

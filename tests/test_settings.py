@@ -21,7 +21,7 @@ from gw2api.settings import (
     redact,
 )
 
-from tests.compass_support import temp_root
+from tests.compass_support import outside_the_test_folder, temp_root, with_paths_inside
 
 
 class ConfigFileTests(unittest.TestCase):
@@ -30,7 +30,9 @@ class ConfigFileTests(unittest.TestCase):
         self.path = self.dir / "config.local.json"
 
     def write(self, payload: dict) -> Path:
-        self.path.write_text(json.dumps(payload), encoding="utf-8")
+        # These are about the file and the key; every folder they do not name stays
+        # inside this test's own, because the defaults are the owner's own folders.
+        self.path.write_text(json.dumps(with_paths_inside(self.dir, payload)), encoding="utf-8")
         return self.path
 
     def test_a_missing_config_file_stops_startup_with_instructions(self) -> None:
@@ -95,7 +97,9 @@ class SecretTests(unittest.TestCase):
         self.path = self.dir / "config.local.json"
 
     def write(self, payload: dict) -> Path:
-        self.path.write_text(json.dumps(payload), encoding="utf-8")
+        # These are about the file and the key; every folder they do not name stays
+        # inside this test's own, because the defaults are the owner's own folders.
+        self.path.write_text(json.dumps(with_paths_inside(self.dir, payload)), encoding="utf-8")
         return self.path
 
     def test_the_key_comes_from_the_config_file(self) -> None:
@@ -152,7 +156,9 @@ class ExampleConfigTests(unittest.TestCase):
         payload = example_config()
         payload.pop("api_key")  # the placeholder is deliberately rejected
         path.write_text(json.dumps(payload), encoding="utf-8")
-        settings = load_settings(path, env={})
+        with outside_the_test_folder("the shipped example names the folders a new install "
+                                     "will use; this only loads it, and writes nothing"):
+            settings = load_settings(path, env={})
         self.assertEqual("2022-03-23T19:00:00.000Z", settings.client.schema_version)
 
     def test_the_repository_copy_matches_what_the_code_generates(self) -> None:
@@ -198,7 +204,7 @@ class TheCodeIsTheTruthTests(unittest.TestCase):
         folder.mkdir(parents=True, exist_ok=True)
         path = folder / "config.local.json"
         body = {"api_key": "0123-4567-89AB-CDEF", "reference": reference or {}}
-        path.write_text(json.dumps(body), encoding="utf-8")
+        path.write_text(json.dumps(with_paths_inside(folder.parent, body)), encoding="utf-8")
         return path
 
     def test_a_config_without_the_source_lists_loads_every_source(self) -> None:

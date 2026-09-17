@@ -33,6 +33,8 @@ def viewer_settings(mirror: Path, root: Path, *, local_copy: str = "", **storage
     block 2's tests name a copy folder under the test's own root."""
     raw = {
         "viewer": {"local_copy_directory": local_copy},
+        # Inside this test's own folder, like every other path (block 4, section 0).
+        "market": {"watchlist_file": str(root / "config" / "watchlist.json")},
         "features": [],
         "api_key": None,
         "api_key_env": "COMPASS_TEST_VIEWER_HAS_NO_KEY",
@@ -120,9 +122,14 @@ class WhoIsAViewerTests(AMirror):
         config.write_text(json.dumps({
             "features": [], "api_key": None, "api_key_env": "COMPASS_TEST_VIEWER_HAS_NO_KEY",
             "storage": {"directory": str(self.mirror / "archive"), "state_directory": str(self.viewer_root / "state"),
-                        "gap_database": str(self.viewer_root / "gaps.sqlite"), "published_directory": str(self.mirror)},
+                        "gap_database": str(self.viewer_root / "gaps.sqlite"), "published_directory": str(self.mirror),
+                        "nas_directory": str(self.viewer_root / "nas-archive")},
             "logging": {"directory": str(self.viewer_root / "logs"), "console": False},
-            "reference": {"directory": str(self.mirror / "reference")},
+            "reference": {"directory": str(self.mirror / "reference"),
+                          "local_files_directory": str(self.viewer_root / "nas")},
+            "drops": {"archive_path": str(self.viewer_root / "blackbox" / "archive.db"),
+                      "backups_directory": str(self.viewer_root / "blackbox" / "archives")},
+            "market": {"watchlist_file": str(self.viewer_root / "config" / "watchlist.json")},
             "viewer": {"local_copy_directory": ""}}), encoding="utf-8")
         before = listing(self.mirror)
         for command in (["market", "run", "--once"], ["gw2app", "run"], ["refresh-job", "run"], ["refresh"]):

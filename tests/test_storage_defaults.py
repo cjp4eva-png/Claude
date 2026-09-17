@@ -23,6 +23,8 @@ from gw2api.settings import (
     load_settings,
 )
 
+from tests.compass_support import outside_the_test_folder
+
 
 class DefaultLocationTests(unittest.TestCase):
     def test_every_default_output_location_is_under_the_compass_folder(self) -> None:
@@ -88,7 +90,9 @@ class ExpansionTests(unittest.TestCase):
         config = directory / "config.local.json"
         config.write_text(json.dumps({"api_key": "0123-4567-89AB-SECRET"}), encoding="utf-8")
         env = {"USERPROFILE": str(directory)}
-        settings = load_settings(config, env=env)
+        with outside_the_test_folder("this is about the defaults themselves - what "
+                                     "%USERPROFILE% expands to - and it only loads them"):
+            settings = load_settings(config, env=env)
         for value in (
             settings.storage.directory,
             settings.storage.gap_database,
@@ -109,7 +113,9 @@ class ExpansionTests(unittest.TestCase):
                         "storage": {"directory": str(custom)}}),
             encoding="utf-8",
         )
-        settings = load_settings(config, env={"USERPROFILE": str(directory)})
+        with outside_the_test_folder("this is about the defaults themselves - what "
+                                     "%USERPROFILE% expands to - and it only loads them"):
+            settings = load_settings(config, env={"USERPROFILE": str(directory)})
         self.assertEqual(str(custom), settings.storage.directory)
 
 

@@ -17,7 +17,7 @@ from pathlib import Path
 
 from compass.cli import main
 
-from tests.compass_support import temp_root
+from tests.compass_support import temp_root, with_paths_inside
 from tests.test_projects_plan import ITEMS, RECIPES, CURRENCIES, NOW, write_jsonl
 
 
@@ -26,7 +26,7 @@ def a_world(root: Path) -> Path:
     nas = root / "nas"
     nas.mkdir(parents=True, exist_ok=True)
     config = root / "config.local.json"
-    config.write_text(json.dumps({
+    config.write_text(json.dumps(with_paths_inside(root, {
         "features": [],
         "storage": {"directory": str(root / "archive"),
                     "gap_database": str(root / "archive" / "gaps.sqlite"),
@@ -36,7 +36,7 @@ def a_world(root: Path) -> Path:
                       "local_files_directory": str(nas),
                       "check_contracts": False,
                       "arenanet_sources": [], "web_sources": []},
-    }), encoding="utf-8")
+    })), encoding="utf-8")
 
     ref = root / "reference"
     # Two things of one name, because that is the case the command must refuse

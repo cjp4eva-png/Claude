@@ -19,7 +19,7 @@ from gw2api.settings import load_settings
 from compass.viewer import NO_KEY_ENV, is_viewer, viewer_template
 from tools.export_for_another_pc import land
 
-from tests.compass_support import temp_root
+from tests.compass_support import outside_the_test_folder, temp_root
 
 
 def a_tar(files: dict[str, bytes]) -> bytes:
@@ -60,7 +60,9 @@ class TheTemplateTests(unittest.TestCase):
         folder = temp_root()
         config = folder / "config.local.json"
         config.write_text(json.dumps(viewer_template()), encoding="utf-8")
-        with mock.patch.dict("os.environ", {"GW2_API_KEY": "a-key-that-must-not-arrive"}):
+        with mock.patch.dict("os.environ", {"GW2_API_KEY": "a-key-that-must-not-arrive"}), \
+                outside_the_test_folder("the template names the folders the other PC will "
+                                        "use - the NAS mirror and its own copy; this only loads it"):
             settings = load_settings(str(config))
         self.assertTrue(is_viewer(settings))
         self.assertIsNone(settings.api_key)

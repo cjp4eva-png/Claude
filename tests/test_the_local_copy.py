@@ -23,7 +23,7 @@ from unittest import mock
 from compass import local_copy, nas
 from compass.local_copy import CopyKeeper, CopyRefused, LocalCopy, band_words, copy_ready, health_words, read_record
 
-from tests.compass_support import temp_root
+from tests.compass_support import outside_the_test_folder, temp_root
 from tests.test_no_program_dies_silently import allow_writes, deny_writes
 from tests.test_the_viewer import AMirror, Heard, listing, viewer_settings
 
@@ -161,7 +161,17 @@ class TheSettingsTests(ACopyFixture):
         self.assertNotIn("copy", Path(producer.reference.directory).parts)
 
     def test_a_copy_outside_the_test_folder_is_refused_while_the_tests_run(self) -> None:
-        elsewhere = viewer_settings(self.mirror, self.root, local_copy=str(Path.home() / "GW2Compass" / "copy"))
+        from gw2api.settings import SettingsError
+
+        his = str(Path.home() / "GW2Compass" / "copy")
+        # The first door: settings naming a copy outside the test folder do not load.
+        with self.assertRaises(SettingsError) as caught:
+            viewer_settings(self.mirror, self.root, local_copy=his)
+        self.assertIn("viewer.local_copy_directory", str(caught.exception))
+        # The second: even settings built behind the guard's back are refused here.
+        with outside_the_test_folder("building the very settings the guard refuses, to "
+                                     "prove the copy itself refuses them too"):
+            elsewhere = viewer_settings(self.mirror, self.root, local_copy=his)
         with self.assertRaises(CopyRefused):
             LocalCopy(elsewhere)
 

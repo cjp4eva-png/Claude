@@ -13,7 +13,7 @@ from pathlib import Path
 
 from compass import gamelists
 
-from tests.compass_support import temp_root
+from tests.compass_support import outside_the_test_folder, temp_root
 
 RAIDS = [
     {"id": "forsaken_thicket", "wings": [
@@ -166,7 +166,9 @@ class TheRealChestsAndBossesTests(unittest.TestCase):
     def setUp(self) -> None:
         from gw2api.settings import load_settings
 
-        self.reference = Path(load_settings().reference.directory)
+        with outside_the_test_folder("the point of this one is his own reference data "
+                                     "on this machine; it only reads"):
+            self.reference = Path(load_settings().reference.directory)
         if not (self.reference / "api-worldbosses").exists():
             self.skipTest("no reference data on this machine")
 
@@ -213,7 +215,9 @@ class TheRealDataStillFitsTheTableTests(unittest.TestCase):
     def setUp(self) -> None:
         from gw2api.settings import load_settings
 
-        self.reference = Path(load_settings().reference.directory)
+        with outside_the_test_folder("the point of this one is his own reference data "
+                                     "on this machine; it only reads"):
+            self.reference = Path(load_settings().reference.directory)
         if not (self.reference / "api-raids" / "raids.jsonl").exists():
             self.skipTest("no reference data on this machine")
 

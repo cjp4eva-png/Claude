@@ -41,7 +41,7 @@ from compass import health
 from compass.leftovers import orphan_parts, remove_leftovers, stale_marker
 from compass.processes import Running
 
-from tests.compass_support import make_settings, temp_root
+from tests.compass_support import make_settings, temp_root, with_paths_inside
 from tests.test_market import MarketBase
 
 HERE = Path(__file__).resolve().parent.parent
@@ -238,14 +238,14 @@ class ADeathLeavesItsReason(unittest.TestCase):
     def setUp(self) -> None:
         self.root = temp_root()
         self.config = self.root / "config.local.json"
-        self.config.write_text(json.dumps({
+        self.config.write_text(json.dumps(with_paths_inside(self.root, {
             "features": [],
             "storage": {"directory": str(self.root / "archive"),
                         "gap_database": str(self.root / "archive" / "gaps.sqlite"),
                         "state_directory": str(self.root / "state")},
             "logging": {"directory": str(self.root / "logs"), "console": False},
             "market": {"watchlist_file": str(self.root / "config" / "watchlist.json")},
-        }), encoding="utf-8")
+        })), encoding="utf-8")
         self.cwd = os.getcwd()
         self.path = list(sys.path)
 

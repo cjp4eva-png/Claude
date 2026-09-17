@@ -16,6 +16,7 @@ from gw2api import GW2Client
 from gw2api.cli import humanise, main
 from gw2api.errors import AuthError, TransportError
 from gw2api.testing import FakeTransport, Stub
+from tests.compass_support import with_paths_inside
 from tests.support import price_body
 
 
@@ -45,7 +46,9 @@ class CliTestCase(unittest.TestCase):
             "logging": {"directory": str(self.dir / "logs"), "console": False},
         }
         payload.update(overrides)
-        self.config.write_text(json.dumps(payload), encoding="utf-8")
+        # And every path this config does not name - the mirror, the NAS, Black Box's
+        # archive, the watchlist - inside this test's folder too, never his own.
+        self.config.write_text(json.dumps(with_paths_inside(self.dir, payload)), encoding="utf-8")
 
     def run_cli(self, *args: str) -> tuple[int, str, str]:
         """Run a command with the fake transport wired into the real client."""

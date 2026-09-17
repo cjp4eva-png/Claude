@@ -18,7 +18,7 @@ import json
 import unittest
 from pathlib import Path
 
-from tests.compass_support import temp_root
+from tests.compass_support import temp_root, with_paths_inside
 
 from tools.plan_check_settings import COPIED, FILENAME, NO_KEY_ENV, write_scratch_settings
 
@@ -37,7 +37,7 @@ def his_config(root: Path) -> Path:
     (state / "window" / "cache").mkdir(exist_ok=True)
 
     path = root / "his" / "config.local.json"
-    path.write_text(json.dumps({
+    path.write_text(json.dumps(with_paths_inside(root / "his", {
         "api_key": "56AB4EFF-70EC-5546-828E-B720DFFD05A3",
         "api_key_env": "GW2_API_KEY",
         "api_key_file": None,
@@ -47,7 +47,7 @@ def his_config(root: Path) -> Path:
                     "allow_delete": True},
         "logging": {"directory": str(root / "his" / "logs"), "console": False},
         "reference": {"directory": str(root / "his" / "reference")},
-    }, indent=2), encoding="utf-8")
+    }), indent=2), encoding="utf-8")
     return path
 
 
