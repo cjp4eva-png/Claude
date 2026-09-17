@@ -112,9 +112,14 @@ def answering(path: str | os.PathLike[str]) -> bool:
 
 
 def look(path: str | os.PathLike[str], what: Callable[[str], Any] | None = None, *,
-         seconds: float | None = None) -> Any:
+         seconds: float | None = None, again: bool = False) -> Any:
     """``what(path)``, but never longer than ``seconds`` on a share, and never again for
-    five minutes on a share that did not answer."""
+    five minutes on a share that did not answer.
+
+    ``again``: look now even inside those five minutes.  Only for the one
+    background reader whose job is to notice the share is back - a viewer's local
+    copy, which tries each minute - never for a screen, which must answer at once.
+    """
     what = what or os.stat
     seconds = LOOK_SECONDS if seconds is None else seconds
     if not is_remote(path):
@@ -123,7 +128,7 @@ def look(path: str | os.PathLike[str], what: Callable[[str], Any] | None = None,
     now_mono = time.monotonic()
     with _LOCK:
         held = _SHARES.setdefault(share, _Share())
-        if held.down_since is not None and now_mono - held.looked_at < REMEMBER_SECONDS:
+        if not again and held.down_since is not None and now_mono - held.looked_at < REMEMBER_SECONDS:
             down = True
         else:
             down = False

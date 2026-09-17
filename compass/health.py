@@ -1165,10 +1165,11 @@ def picture(settings: Settings, *, now: _dt.datetime | None = None, fresh: bool 
         # takes what the recorder measured against every answer it had.
         from gw2api.clock import CLOCK_GUARD
 
-        from .viewer import is_viewer, mirror_answers
+        from .viewer import is_viewer, mirror_answers, reads_copy
 
         said: Mapping[str, Any] = {}
-        if not is_viewer(settings) or mirror_answers(settings):      # never a wait on a share that is down
+        # Never a wait on a share that is down; a local copy is read whatever the NAS does.
+        if not is_viewer(settings) or reads_copy(settings) or mirror_answers(settings):
             said = ((_read_json(_producers_state(settings) / "market" / "market-health.json")[0]
                      or {}).get("clock") or {})
         CLOCK_GUARD.adopt(float(said.get("skew_seconds") or 0.0), parse_time(said.get("since")))
@@ -1276,6 +1277,15 @@ def _reading_cell(settings: Settings, now: _dt.datetime) -> Cell:
                 str(settings.storage.published_directory), wide=True)
 
 
+def _local_copy_cell(settings: Settings) -> Cell:
+    """"Local copy: 1.1 GB · refreshed from the NAS at 10:02", red with the reason when the
+    copy cannot be written."""
+    from .local_copy import health_words
+
+    value, detail, problem = health_words(settings)
+    return Cell("local-copy", "Local copy", value, detail, problem=problem, wide=True)
+
+
 def write_peer(settings: Settings, built: Mapping[str, Any], now: _dt.datetime) -> None:
     """A viewer's one file under the mirror: peers/<machine>/health.json, once a minute."""
     import time as _time
@@ -1305,10 +1315,22 @@ def write_peer(settings: Settings, built: Mapping[str, Any], now: _dt.datetime) 
         folder.mkdir(parents=True, exist_ok=True)
         write_json_atomically(folder / PEER_FILENAME, said)
 
-    try:
-        nas.look(folder, put, seconds=10)
-    except OSError:
-        pass
+    def write() -> None:
+        try:
+            nas.look(folder, put, seconds=10)
+        except OSError:
+            pass
+
+    from .viewer import reads_copy
+
+    if reads_copy(settings):
+        # Beside the page, never in its way: a page read from the local copy answers
+        # at once, and a share that has just stopped answering could hold it ten seconds.
+        import threading as _threading
+
+        _threading.Thread(target=write, name="compass-peer-file", daemon=True).start()
+    else:
+        write()
 
 
 #: The window's heartbeat, written under its own state every half minute.
@@ -1317,10 +1339,12 @@ WINDOW_BEAT = "heartbeat.json"
 
 def _build(settings: Settings, now: _dt.datetime) -> dict[str, Any]:
     from .refresh import update_words
-    from .viewer import is_viewer, mirror_answers, mirror_words
+    from .viewer import is_viewer, mirror_answers, mirror_words, reads_copy
 
     viewer = is_viewer(settings)
-    if viewer and not mirror_answers(settings):
+    copy = reads_copy(settings)
+    nas_down = viewer and not mirror_answers(settings)
+    if nas_down and not copy:
         # Within five seconds, from the last page this window built: nothing on the
         # share is read while it does not answer.
         held = dict(_LAST.get("viewer_picture") or {})
@@ -1359,16 +1383,26 @@ def _build(settings: Settings, now: _dt.datetime) -> dict[str, Any]:
                 cell.value = cell.value.replace("on this PC", f"on {machine}")
                 cell.detail = cell.detail.replace("on this PC", f"on {machine}")
         cells.insert(0, _reading_cell(settings, now))
+        if copy:
+            cells.insert(1, _local_copy_cell(settings))
     # One look at the NAS folder and one question to Task Scheduler, shared
     # by the three rows that need them.
     from . import nas
 
-    root = backups_folder(settings)
-    backups, nas_trouble = nas_backups(root)
-    backup_task, combine_task = task_info(BACKUP_TASK), task_info(COMBINE_TASK)
-    drops = [_recording_row(now, backups, combine_task, backup_task, settings),
-             _backup_row(now, backups, nas_trouble, backup_task),
-             _combine_row(now, combine_task, nas_down=nas.words(root))]
+    held_drops = (_LAST.get("viewer_picture") or {}).get("drops") if nas_down else None
+    if held_drops:
+        # A viewer reading its copy while the NAS does not answer: Black Box's rows as
+        # this window last read them, never a wait on the share.
+        drops = [Row(str(r.get("key")), str(r.get("name")), Chip(str(r.get("chip") or ""), str(r.get("tone") or "ok")),
+                     str(r.get("saying") or ""), list(r.get("notes") or []), bool(r.get("problem")))
+                 for r in held_drops]
+    else:
+        root = backups_folder(settings)
+        backups, nas_trouble = nas_backups(root)
+        backup_task, combine_task = task_info(BACKUP_TASK), task_info(COMBINE_TASK)
+        drops = [_recording_row(now, backups, combine_task, backup_task, settings),
+                 _backup_row(now, backups, nas_trouble, backup_task),
+                 _combine_row(now, combine_task, nas_down=nas.words(root))]
     problems = [r.key for r in programs + drops if r.problem] + [c.key for c in cells if c.problem]
     header = "everything running" if not problems else (
         "1 problem" if len(problems) == 1 else f"{len(problems)} problems")

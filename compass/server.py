@@ -186,6 +186,8 @@ class AppState:
     #: What a viewer adds, as a producing PC's window has it - so a stand-in built
     #: without the constructor (the tests make them) is that window, as before.
     viewer = False
+    reads_copy = False
+    copy_keeper: Any = None
     _listener: Any = None
     _kept_here: tuple[str, float] = ("", 0.0)
 
@@ -200,6 +202,12 @@ class AppState:
         #: A window on a PC that only views: it reads DEDICATED-PC's mirror on the
         #: NAS and writes nothing of DEDICATED-PC's (see compass.viewer).
         self.viewer = is_viewer(settings)
+        #: ...and one that reads its own copy of the mirror, kept once a minute (block 2).
+        from .local_copy import reads_copy
+
+        self.reads_copy = reads_copy(settings)
+        self.copy_keeper: Any = None
+        self.opened_at = utc_now()
         self.series = SeriesStore(state_for_reading(settings, "market", "series"))
         #: On a viewer: its own ear on the position feed, when no recorder here holds it.
         self._listener: Any = None
@@ -486,9 +494,9 @@ class AppState:
         here holds, the one DEDICATED-PC published."""
         if not self.viewer or (self._listener is not None and self._listener.listening):
             return self.settings.storage.state_directory
-        from .publish import published_root
+        from .viewer import read_root
 
-        return published_root(self.settings) / "state"                   # type: ignore[operator]
+        return read_root(self.settings) / "state"
 
     def position_source_words(self) -> str:
         """On a viewer, which position it is showing."""
@@ -2246,7 +2254,7 @@ class AppState:
                 self._marks["manual"] = self.marks()["manual"]
 
     def refresh_if_changed(self) -> bool:
-        if self.viewer:
+        if self.viewer and not self.reads_copy:
             from .viewer import mirror_answers
 
             if not mirror_answers(self.settings):
@@ -2357,10 +2365,53 @@ class AppState:
             self.log.warning("could not look for leftovers: %s", exc)
             return []
 
+    def start_copy_keeper(self) -> None:
+        """On a viewer with a local copy: keep the copy from the mirror in the background.
+        The health window starts one too, so the copy stays current with either open."""
+        if not self.reads_copy or self.copy_keeper is not None:
+            return
+        from .local_copy import CopyKeeper
+
+        try:
+            self.copy_keeper = CopyKeeper(self.settings, log=self.log)
+        except Exception as exc:  # noqa: BLE001 - the window opens on what the copy has
+            self.log.warning("could not keep the local copy: %s", exc)
+            return
+        self.copy_keeper.opened_at = self.opened_at
+        self.copy_keeper.start()
+
+    def copy_words(self) -> str:
+        """The band on a viewer with a local copy: filling, the NAS not answering, or refreshing at open."""
+        if not self.reads_copy:
+            return ""
+        from .local_copy import band_words
+
+        return band_words(self.settings, opened_at=self.opened_at)
+
+    def wait_for_the_copy(self) -> bool:
+        """Until what the window loads from has landed in the copy; the stage says how far.
+        False when the window closed first."""
+        from .local_copy import copy_ready, read_record
+
+        while not copy_ready(read_record(self.settings)):
+            self.stage = self.copy_words() or "copying from the NAS"
+            if self._stop.wait(1.0):
+                return False
+        return True
+
     def start_background(self) -> None:
         def run() -> None:
             self.remove_leftovers()
-            if self.viewer:
+            if self.reads_copy:
+                # The owner's files are taken by the copy's refresher, with the rest.
+                self.start_copy_keeper()
+                try:
+                    self.start_listening()
+                except Exception as exc:  # noqa: BLE001 - a position is never why a window does not open
+                    self.log.warning("could not listen for the position: %s", exc)
+                if not self.wait_for_the_copy():
+                    return
+            elif self.viewer:
                 from .viewer import seed_from_the_mirror
 
                 try:
@@ -2401,6 +2452,8 @@ class AppState:
         self._stop.set()
         if self._listener is not None:
             self._listener.stop()
+        if self.copy_keeper is not None:
+            self.copy_keeper.stop()
 
     def beat(self) -> None:
         """The window's heartbeat under its own state, for a health window on the same
@@ -2409,7 +2462,11 @@ class AppState:
         from .processes import machine_name
 
         read = None
-        if self.viewer:
+        if self.reads_copy:
+            from .local_copy import read_record
+
+            read = read_record(self.settings).get("refreshed_at")
+        elif self.viewer:
             from .viewer import mirror_answers
 
             read = utc_now().isoformat() if mirror_answers(self.settings) else None
@@ -3090,18 +3147,32 @@ def history_words(recorder: list[dict[str, Any]], daily: list[dict[str, Any]],
 
 
 def history_payload(series: SeriesStore, reference_dir: Path, item_id: int, *, since: _dt.datetime | None,
-                    until: _dt.datetime | None, now: _dt.datetime) -> dict[str, Any]:
+                    until: _dt.datetime | None, now: _dt.datetime,
+                    mirror_reference: Path | None = None) -> dict[str, Any]:
+    """``mirror_reference``: on a viewer with a local copy, the mirror's reference folder.
+    gw2.app's daily price pages are separate pages, never copied: the one page for the
+    item on screen is read from the mirror, and none while the NAS does not answer."""
     points = series.read(item_id, since)
     if until is not None:
         points = [p for p in points if p.at <= until]
     recorder = [{"t": _utc(p.at), "buy": p.buy, "sell": p.sell, "wanted": p.demand, "listed": p.supply} for p in points]
     daily: list[dict[str, Any]] = []
     first_daily = ""
-    path = Path(reference_dir) / "gw2app" / "prices" / f"{int(item_id)}.json.gz"
-    if path.is_file():
+    page = f"{int(item_id)}.json.gz"
+    path = Path(mirror_reference or reference_dir) / "gw2app" / "prices" / page
+    raw: bytes | None = None
+    try:
+        if mirror_reference is not None:
+            from . import nas
+
+            raw = nas.look(path, lambda p: Path(p).read_bytes())
+        elif path.is_file():
+            raw = path.read_bytes()
+    except OSError:
+        raw = None
+    if raw is not None:
         try:
-            with gzip.open(path, "rt", encoding="utf-8") as handle:
-                columns = (json.load(handle).get("columns") or {})
+            columns = (json.loads(gzip.decompress(raw).decode("utf-8")).get("columns") or {})
             dates = columns.get("date") or []
             if dates:
                 first_daily = f"{_dt.datetime.fromtimestamp(int(dates[0]), tz=_dt.timezone.utc):%Y-%m-%d}"
@@ -3167,6 +3238,11 @@ class CompassHandler(BaseHTTPRequestHandler):
         if remember and status == 200:
             self.state.remember_payload(remember, payload)
             self._remember_as = None
+        if getattr(self.state, "reads_copy", False) and isinstance(payload, dict) and "mirror" not in payload \
+                and urllib.parse.urlparse(self.path).path.startswith("/api/"):
+            # Every answer carries the band's words, from what the copy's refresher wrote
+            # down: never a look at the NAS.
+            payload = {**payload, "mirror": self.state.copy_words()}
         kept = getattr(self, "_kept_here_what", None)
         if kept and status == 200 and isinstance(payload, dict) and not payload.get("error") \
                 and payload.get("ok", True) is not False:
@@ -3256,7 +3332,9 @@ class CompassHandler(BaseHTTPRequestHandler):
         now = utc_now()
         state = self.state
         self._remember_as = None
-        if getattr(state, "viewer", False) and path.startswith("/api/") and path not in self.VIEWER_ALWAYS:
+        if getattr(state, "viewer", False) and not getattr(state, "reads_copy", False) \
+                and path.startswith("/api/") and path not in self.VIEWER_ALWAYS:
+            # (A viewer with a local copy answers from the copy whatever the NAS does.)
             from .viewer import mirror_words
 
             down = mirror_words(state.settings)
@@ -3335,6 +3413,9 @@ class CompassHandler(BaseHTTPRequestHandler):
                     payload["viewer"] = {"machine": source_machine(state.settings),
                                          "published_at": published_at(state.settings)}
                     payload["mirror"] = down
+                    if state.reads_copy:
+                        payload["mirror"] = state.copy_words()
+                        down = ""                    # the copy is read whatever the NAS does
                     payload["kept_here"] = state.kept_here_now()
                     remembered = state.remembered_payload("game_update")
                     payload["game_update"] = remembered if down else update_words(state.settings)
@@ -3432,8 +3513,11 @@ class CompassHandler(BaseHTTPRequestHandler):
                     self._json(walk(graph.market.book(item.id) if ok else None, qty))
                 elif sub == "history":
                     since, until = span_bounds(query, now)
+                    mirrored = (state.settings.viewer.mirror_reference_directory
+                                if getattr(state, "reads_copy", False) else "")
                     self._json(history_payload(state.series, Path(state.settings.reference.directory), item.id,
-                                               since=since, until=until, now=now))
+                                               since=since, until=until, now=now,
+                                               mirror_reference=Path(mirrored) if mirrored else None))
                 elif sub == "getmore":
                     raw = (query.get("qty") or [""])[0]
                     default = item_payload_quantity(graph, state, item)

@@ -45,7 +45,11 @@ def run_window(settings: Settings, *, path: str = "/", logger: Any = None, state
         on_port(port)
     if load_data:
         state.start_background()
-    thread = threading.Thread(target=server.serve_forever, name="compass-window-server", daemon=True)
+    else:
+        # The health window on a viewer keeps the local copy current too, so the copy
+        # follows the mirror with either window open.
+        state.start_copy_keeper()
+    thread =threading.Thread(target=server.serve_forever, name="compass-window-server", daemon=True)
     thread.start()
     error: str | None = None
     try:

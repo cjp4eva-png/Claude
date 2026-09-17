@@ -69,6 +69,9 @@ DEFAULT_NAS_ARCHIVE_DIR = "N:/GW2 Compass/archive/market"
 #: Where the programs that produce data keep a mirror of what a window on another
 #: PC needs.  Empty turns publishing off.
 DEFAULT_PUBLISHED_DIR = "N:/GW2 Compass/published"
+#: On a PC that only views: where the window keeps its copy of what it reads from
+#: the mirror, on its own disk.  Empty reads the mirror directly.
+DEFAULT_LOCAL_COPY_DIR = f"{DEFAULT_DATA_ROOT}/copy"
 
 #: Reference-data sources the data layer knows how to load.  The per-source
 #: maps under ``reference.*`` are validated against this list, and a test
@@ -416,6 +419,15 @@ OPTIONS: tuple[Option, ...] = (
            "The port the local server listens on, on this computer only (127.0.0.1). 0 lets "
            "Windows pick a free one each time; set a number if you want the address to stay "
            "the same."),
+    Option("viewer.local_copy_directory", TEXT_OR_NULL, DEFAULT_LOCAL_COPY_DIR,
+           "On a PC that only views what another PC publishes (storage.published_directory and "
+           "reference.directory point at the mirror): a copy, on this PC's own disk, of exactly what "
+           "the window reads from the mirror - the reference data, the gw2.app bundles, the newest "
+           "snapshots, the price series, the health files - and the window reads only the copy. It "
+           "is refreshed from the NAS once a minute, only where something was published since, and "
+           "stays about 1.1 GB: a snapshot leaves it when a newer one takes its place. Empty turns it "
+           "off and the window reads the mirror on the NAS directly, which is much slower. Not used "
+           "on a PC that records."),
     Option("graph.currency_values", CURRENCY_NUMBER_MAP, {},
            "Manual gold values for wallet currencies, in copper per unit, by currency name "
            "(for example {\"Karma\": 0.02}). Overrides the rate the program derives from the "
@@ -844,6 +856,37 @@ class WindowSettings:
 
 
 @dataclass(frozen=True)
+class ViewerSettings:
+    """A PC that only views another PC's mirror, and the copy of it it keeps."""
+
+    local_copy_directory: str = DEFAULT_LOCAL_COPY_DIR
+    #: Filled in when the window reads a local copy: where the mirror's reference and
+    #: archive folders are, as the settings file named them.  ``reference.directory``
+    #: and ``storage.directory`` then name the same folders inside the copy.
+    mirror_reference_directory: str = ""
+    mirror_archive_directory: str = ""
+
+    @property
+    def reads_copy(self) -> bool:
+        return bool(self.mirror_reference_directory)
+
+
+def _inside_by_text(path: str, folder: str) -> bool:
+    """By the paths as written, never a look at the disk: a share that does not
+    answer must not hang reading a settings file."""
+    inner = os.path.normcase(os.path.abspath(path)).rstrip("\\/")
+    outer = os.path.normcase(os.path.abspath(folder)).rstrip("\\/")
+    return inner == outer or inner.startswith(outer + os.sep)
+
+
+def _in_the_copy(path: str, mirror: str, copy: str) -> str:
+    """The same folder inside the copy: ``N:/GW2 Compass/published/reference`` ->
+    ``C:/Users/<you>/GW2Compass/copy/reference``."""
+    rel = os.path.relpath(os.path.abspath(path), os.path.abspath(mirror))
+    return str(Path(copy) / rel) if rel != "." else str(Path(copy))
+
+
+@dataclass(frozen=True)
 class Settings:
     """Everything the application needs, already validated."""
 
@@ -857,6 +900,7 @@ class Settings:
     market: MarketSettings = field(default_factory=MarketSettings)
     graph: GraphSettings = field(default_factory=GraphSettings)
     window: WindowSettings = field(default_factory=WindowSettings)
+    viewer: ViewerSettings = field(default_factory=ViewerSettings)
     #: Never logged, never printed, never included in an error message.
     api_key: str | None = None
     #: Where the key came from, for the status line.  Not the key itself.
@@ -966,6 +1010,20 @@ def settings_from_values(
         ),
     )
 
+    # A PC that only views, with a local copy: the window reads the reference and the
+    # archive out of the copy, and the copy is kept from the mirror (compass.local_copy).
+    published = expand_path(str(values["storage.published_directory"] or ""), env)
+    reference_dir = expand_path(str(values["reference.directory"]), env)
+    archive_dir = expand_path(str(values["storage.directory"]), env)
+    copy_dir = expand_path(str(values["viewer.local_copy_directory"] or ""), env)         if str(values["viewer.local_copy_directory"] or "").strip() else ""
+    viewer = ViewerSettings(local_copy_directory=copy_dir)
+    if published.strip() and copy_dir and _inside_by_text(reference_dir, published):
+        viewer = ViewerSettings(local_copy_directory=copy_dir, mirror_reference_directory=reference_dir,
+                                mirror_archive_directory=archive_dir if _inside_by_text(archive_dir, published) else "")
+        reference_dir = _in_the_copy(reference_dir, published, copy_dir)
+        if viewer.mirror_archive_directory:
+            archive_dir = _in_the_copy(archive_dir, published, copy_dir)
+
     return Settings(
         client=client,
         features=tuple(values["features"]),
@@ -978,7 +1036,7 @@ def settings_from_values(
             log_response_bodies=values["logging.log_response_bodies"],
         ),
         storage=StorageSettings(
-            directory=expand_path(str(values["storage.directory"]), env),
+            directory=archive_dir,
             gap_database=expand_path(str(values["storage.gap_database"]), env),
             state_directory=expand_path(str(values["storage.state_directory"]), env),
             retention_days=values["storage.retention_days"],
@@ -998,7 +1056,7 @@ def settings_from_values(
             backups_directory=expand_path(str(values["drops.backups_directory"]), env),
         ),
         reference=ReferenceSettings(
-            directory=expand_path(str(values["reference.directory"]), env),
+            directory=reference_dir,
             local_files_directory=expand_path(str(values["reference.local_files_directory"]), env),
             cadence_days=dict(values["reference.cadence_days"]),
             auto_adopt=dict(values["reference.auto_adopt"]),
@@ -1029,6 +1087,7 @@ def settings_from_values(
             gw2app_rate_per_second=float(values["market.gw2app_rate_per_second"]),
         ),
         graph=GraphSettings(currency_values=dict(values["graph.currency_values"])),
+        viewer=viewer,
         window=WindowSettings(browser=expand_path(str(values["window.browser"]), env) if values["window.browser"] else "",
                               port=int(values["window.port"])),
         api_key=api_key,
@@ -1156,9 +1215,10 @@ def options_table() -> list[tuple[str, str, str]]:
 
 __all__ = [
     "Settings", "LoggingSettings", "StorageSettings", "SweepSettings", "ReferenceSettings", "MarketSettings", "GraphSettings",
+    "ViewerSettings",
     "expand_path", "KNOWN_REFERENCE_SOURCES", "ARENANET_REFERENCE_SOURCES", "WEB_REFERENCE_SOURCES",
     "DEFAULT_DATA_ROOT", "DEFAULT_REFERENCE_DIR",
-    "DEFAULT_CONFIG_DIR", "DEFAULT_LOCAL_FILES_DIR", "DEFAULT_NAS_ARCHIVE_DIR", "DEFAULT_PUBLISHED_DIR",
+    "DEFAULT_CONFIG_DIR", "DEFAULT_LOCAL_FILES_DIR", "DEFAULT_NAS_ARCHIVE_DIR", "DEFAULT_PUBLISHED_DIR", "DEFAULT_LOCAL_COPY_DIR",
     "SettingsError", "Option", "OPTIONS", "load_settings", "settings_from_values",
     "find_config_file", "example_config", "write_example_config", "options_table",
     "redact", "DEFAULT_CONFIG_FILENAME", "EXAMPLE_CONFIG_FILENAME", "DEFAULT_KEY_ENV",

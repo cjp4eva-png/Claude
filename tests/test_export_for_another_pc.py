@@ -67,7 +67,10 @@ class TheTemplateTests(unittest.TestCase):
         self.assertEqual(NO_KEY_ENV, viewer_template()["api_key_env"])
         self.assertEqual([], viewer_template()["features"])
         self.assertTrue(settings.storage.state_directory.endswith(str(Path("GW2Compass") / "state")))
-        self.assertTrue(settings.reference.directory.startswith(str(Path("N:/GW2 Compass/published"))))
+        # The window reads its own copy of the mirror, kept under its own folder (block 2).
+        self.assertTrue(settings.viewer.mirror_reference_directory.startswith(str(Path("N:/GW2 Compass/published"))))
+        self.assertTrue(settings.reference.directory.endswith(str(Path("GW2Compass") / "copy" / "reference")))
+        self.assertTrue(settings.storage.directory.endswith(str(Path("GW2Compass") / "copy" / "archive")))
 
 
 if __name__ == "__main__":  # pragma: no cover

@@ -28,8 +28,11 @@ from tests.compass_support import make_settings, temp_root
 from tests.test_graph import NOW, build_world
 
 
-def viewer_settings(mirror: Path, root: Path, **storage: str):  # noqa: ANN201
+def viewer_settings(mirror: Path, root: Path, *, local_copy: str = "", **storage: str):  # noqa: ANN201
+    """A viewer's settings.  Block 1's viewer reads the mirror directly (no local copy);
+    block 2's tests name a copy folder under the test's own root."""
     raw = {
+        "viewer": {"local_copy_directory": local_copy},
         "features": [],
         "api_key": None,
         "api_key_env": "COMPASS_TEST_VIEWER_HAS_NO_KEY",
@@ -108,7 +111,8 @@ class WhoIsAViewerTests(AMirror):
             "storage": {"directory": str(self.mirror / "archive"), "state_directory": str(self.viewer_root / "state"),
                         "gap_database": str(self.viewer_root / "gaps.sqlite"), "published_directory": str(self.mirror)},
             "logging": {"directory": str(self.viewer_root / "logs"), "console": False},
-            "reference": {"directory": str(self.mirror / "reference")}}), encoding="utf-8")
+            "reference": {"directory": str(self.mirror / "reference")},
+            "viewer": {"local_copy_directory": ""}}), encoding="utf-8")
         before = listing(self.mirror)
         for command in (["market", "run", "--once"], ["gw2app", "run"], ["refresh-job", "run"], ["refresh"]):
             out = io.StringIO()

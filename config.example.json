@@ -157,6 +157,9 @@
     "browser": null,
     "port": 0
   },
+  "viewer": {
+    "local_copy_directory": "%UserProfile%/GW2Compass/copy"
+  },
   "graph": {
     "currency_values": {}
   }

@@ -1905,6 +1905,33 @@ def cmd_projects_plan(args: argparse.Namespace) -> int:
     return 0
 
 
+def _the_copy_for_check(settings: Settings) -> bool:
+    """check on a viewer reads its local copy: brought up to date from the NAS first,
+    unless another Compass program on this PC is doing that; False when there is no
+    copy to check."""
+    from .local_copy import CopyKeeper, copy_ready, copy_time, read_record
+
+    keeper = CopyKeeper(settings, log=get_logger("check"))
+    try:
+        said = keeper.run_once()
+    finally:
+        keeper.stop()
+    record = read_record(settings)
+    last = copy_time(record)
+    clock = _dt.datetime.fromisoformat(last).astimezone().strftime("%H:%M") if last else "never"
+    if not said:
+        print(f"{OK} local copy: another Compass program on this PC keeps it; refreshed from the NAS at {clock}")
+    elif said.get("landed"):
+        print(f"{OK} local copy: refreshed from the NAS at {clock} ({said.get('copied', 0):,} file(s) copied)")
+    else:
+        print(f"{INFO} local copy: {said.get('problem')}")
+    if not copy_ready(record):
+        print(f"{BAD} this PC has no copy of the recording PC's data to check yet.")
+        return False
+    print()
+    return True
+
+
 def cmd_check(args: argparse.Namespace) -> int:
     """Every data contract, and every golden question, against the data in use.
 
@@ -1918,6 +1945,10 @@ def cmd_check(args: argparse.Namespace) -> int:
     from .projects import RequirementData
 
     settings, store = _load(args)
+    from .local_copy import reads_copy
+
+    if reads_copy(settings) and not _the_copy_for_check(settings):
+        return 1
     rows = {row["source"]: row for row in store.status_rows()}
 
     print("Data contracts")

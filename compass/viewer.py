@@ -17,6 +17,10 @@ A viewer:
 * listens for the position itself when no recorder holds the port on this PC;
 * says "the NAS is not answering since 10:12; showing what was published at 10:02"
   on every screen when the mirror does not answer, within five seconds.
+
+With ``viewer.local_copy_directory`` set (block 2), the settings point the reference
+and the archive into a copy on this PC's own disk, kept from the mirror once a minute
+(``compass.local_copy``), and everything above reads the copy instead of the NAS.
 """
 
 from __future__ import annotations
@@ -57,13 +61,30 @@ def is_viewer(settings: Any) -> bool:
     root = published_root(settings)
     if root is None:
         return False
+    if reads_copy(settings):
+        return True                  # the settings named the mirror; the copy stands in for it
     return _inside(Path(settings.reference.directory), root)
 
 
+def reads_copy(settings: Any) -> bool:
+    """Whether this viewer reads a copy on its own disk rather than the mirror on the NAS."""
+    from .local_copy import reads_copy as _reads_copy
+
+    return _reads_copy(settings)
+
+
+def read_root(settings: Any) -> Path:
+    """What a viewer reads DEDICATED-PC's files from: its local copy, or the mirror."""
+    if reads_copy(settings):
+        return Path(settings.viewer.local_copy_directory)
+    return published_root(settings)                                      # type: ignore[return-value]
+
+
 def state_for_reading(settings: Any, *parts: str) -> Path:
-    """Where a producer's state file is read from: the mirror on a viewer, this PC otherwise."""
+    """Where a producer's state file is read from: the mirror (or its copy) on a viewer,
+    this PC otherwise."""
     if is_viewer(settings):
-        return published_root(settings).joinpath("state", *parts)          # type: ignore[union-attr]
+        return read_root(settings).joinpath("state", *parts)
     return Path(settings.storage.state_directory).joinpath(*parts)
 
 
@@ -100,10 +121,19 @@ _LOCK = threading.Lock()
 
 
 def published(settings: Any) -> dict[str, Any]:
-    """published.json, read through the NAS memory; the last good read when it does not answer."""
+    """published.json, read through the NAS memory; the last good read when it does not answer.
+    A viewer with a local copy reads the copy's, which is what its screens show."""
     root = published_root(settings)
     if root is None:
         return {}
+    if reads_copy(settings):
+        found = _read(read_root(settings) / PUBLISHED_FILENAME)
+        if not found:
+            from .local_copy import read_record
+
+            machine = read_record(settings).get("machine")
+            found = {"parts": {"any": {"machine": machine}}} if machine else {}
+        return found
     key = str(root)
     try:
         found = nas.look(root / PUBLISHED_FILENAME, lambda p: json.loads(Path(p).read_text(encoding="utf-8")))
@@ -151,6 +181,12 @@ def mirror_answers(settings: Any) -> bool:
     root = published_root(settings)
     if root is None:
         return True
+    if reads_copy(settings):
+        # Never a look from a screen: what the copy's refresher found, and what this
+        # program already knows of the share.
+        from .local_copy import read_record
+
+        return not read_record(settings).get("nas_down_since") and nas.answering(root)
     try:
         nas.look(root, os.stat)
         return True
@@ -159,7 +195,12 @@ def mirror_answers(settings: Any) -> bool:
 
 
 def mirror_words(settings: Any) -> str:
-    """"the NAS is not answering since 10:12; showing what was published at 10:02", or ""."""
+    """"the NAS is not answering since 10:12; showing what was published at 10:02", or "".
+    With a local copy: "...; showing the copy from 10:02"."""
+    if reads_copy(settings):
+        from .local_copy import nas_down_words, read_record
+
+        return nas_down_words(read_record(settings))
     if not is_viewer(settings) or mirror_answers(settings):
         return ""
     root = published_root(settings)
@@ -252,12 +293,17 @@ TEMPLATE_PUBLISHED = "N:/GW2 Compass/published"
 NO_KEY_ENV = "COMPASS_VIEWER_HAS_NO_KEY"
 
 
+#: Where a viewer keeps its copy of what it reads from the mirror.
+TEMPLATE_LOCAL_COPY = "%UserProfile%/GW2Compass/copy"
+
+
 def viewer_template(published: str = TEMPLATE_PUBLISHED) -> dict[str, Any]:
     """config.viewer.json: the settings a PC that only views starts from.
 
-    Everything DEDICATED-PC produces is read from the mirror; everything this PC
-    writes - its own state, its logs - stays in its own GW2Compass folder; and there
-    is no API key, nor any way for one to arrive.
+    Everything DEDICATED-PC produces is read from the mirror, through a copy of it
+    on this PC's own disk; everything this PC writes - its own state, its logs, the
+    copy - stays in its own GW2Compass folder; and there is no API key, nor any way
+    for one to arrive.
     """
     return {
         "api_key": None,
@@ -272,6 +318,7 @@ def viewer_template(published: str = TEMPLATE_PUBLISHED) -> dict[str, Any]:
         },
         "logging": {"directory": "%UserProfile%/GW2Compass/logs"},
         "reference": {"directory": f"{published}/reference"},
+        "viewer": {"local_copy_directory": TEMPLATE_LOCAL_COPY},
     }
 
 
@@ -283,6 +330,6 @@ def refused(settings: Any, program: str) -> str:
     return REFUSED.format(machine=source_machine(settings), program=program)
 
 
-__all__ = ["is_viewer", "state_for_reading", "cache_root", "published", "published_at", "source_machine",
+__all__ = ["is_viewer", "reads_copy", "read_root", "state_for_reading", "cache_root", "published", "published_at", "source_machine",
            "mirror_answers", "mirror_words", "not_published_words", "seed_from_the_mirror", "kept_here_once",
            "refused", "KEPT_HERE", "viewer_template", "NO_KEY_ENV"]

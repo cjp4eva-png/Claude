@@ -424,6 +424,12 @@ which line to look at and why.
 | `browser` | _empty_ | Leave empty to open the Compass window through the Windows web engine (the WebView2 runtime, which Windows keeps updated on its own; the Edge browser is not needed). To use an installed browser in app mode instead, put its full path here, for example C:\Program Files\Google\Chrome\Application\chrome.exe. |
 | `port` | `0` | The port the local server listens on, on this computer only (127.0.0.1). 0 lets Windows pick a free one each time; set a number if you want the address to stay the same. |
 
+#### `viewer` — a PC that only views what another PC publishes: the copy it keeps on its own disk
+
+| Setting | Default | What it does |
+|---|---|---|
+| `local_copy_directory` | `%UserProfile%/GW2Compass/copy` | On a PC that only views what another PC publishes (storage.published_directory and reference.directory point at the mirror): a copy, on this PC's own disk, of exactly what the window reads from the mirror - the reference data, the gw2.app bundles, the newest snapshots, the price series, the health files - and the window reads only the copy. It is refreshed from the NAS once a minute, only where something was published since, and stays about 1.1 GB: a snapshot leaves it when a newer one takes its place. Empty turns it off and the window reads the mirror on the NAS directly, which is much slower. Not used on a PC that records. |
+
 <!-- settings-table:end -->
 
 ---

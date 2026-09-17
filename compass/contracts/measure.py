@@ -101,10 +101,11 @@ def _gw2app(reference_dir: str | Path) -> dict[str, int]:
     packs = Path(reference_dir) / "gw2app" / "packs"
     from .. import nas
 
-    if nas.is_remote(reference_dir) and packs.is_dir():
+    if packs.is_dir() and (nas.is_remote(reference_dir) or not (Path(reference_dir) / "gw2app" / "items").is_dir()):
         # On a share - a window on another PC reading the mirror - the same pages are
         # counted out of the puller's 256 bundles: one page file at a time over the
-        # NAS kept check running for more than an hour.
+        # NAS kept check running for more than an hour.  A viewer's local copy has
+        # the bundles and never the pages, so it counts them the same way.
         return _gw2app_bundled(packs)
     files = 0
     with_source = 0

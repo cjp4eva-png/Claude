@@ -1,0 +1,748 @@
+"""A window on a PC that only views keeps its own copy of what it reads.
+
+Step 6, block 2.  Block 1's window on another PC read DEDICATED-PC's mirror on the
+NAS file by file: about 100 s to open, 100 to 200 s for the first Projects build,
+43 s for the Market and 78 s for Drops, with the NAS answering 7 to 9 small files a
+second.  So a viewer keeps, on its own disk under ``viewer.local_copy_directory``,
+a copy of exactly what it reads from the mirror, laid out as the mirror is, and
+reads only the copy (the settings point ``reference.directory`` and
+``storage.directory`` into it):
+
+* the reference datasets and the manifest - ``reference/``, never ``gw2app/``;
+* the gw2.app bundles, their one-file summary and the small daily feeds, never the
+  separate pages;
+* the price series with folded.json, and the published market index for the
+  snapshots the copy keeps (an index for an older book is never read);
+* the newest snapshots: three prices, two full listings, three listings-watch and
+  the newest exchange; and every holdings, account and transactions snapshot the
+  mirror keeps, because the trade history, the Drops tab's check against his bags
+  and the account areas a ten-minute read did not ask about are read from all of
+  them;
+* the published health files, last-build.json, the position, and published.json.
+
+The owner's own files are not kept here: they go straight into this PC's own state,
+as block 1 already takes them (``compass.viewer.seed_from_the_mirror``).
+
+How it stays current.  published.json is read from the NAS once a minute, and only
+the parts whose published time moved are looked at, so a quiet NAS costs one small
+read a minute.  A changed file is copied whole, beside its final name, then
+renamed; a file that has left the mirror - an older snapshot - leaves the copy.
+One program on the PC refreshes at a time (a lock); any other reads what it wrote
+down.  What it writes down lives under the viewer's own state
+(``viewer/local-copy.json``): each file's size and time in the mirror when it was
+copied, each part's published time, when a refresh last landed, the first fill's
+progress, and anything wrong - the NAS not answering since when, or a copy folder
+that cannot be written.
+"""
+
+from __future__ import annotations
+
+import datetime as _dt
+import json
+import os
+import threading
+import time
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Callable
+
+from gw2api.observability import fields, get_logger
+from gw2api.storage import replace_patiently, why_not, write_json_atomically
+
+from . import nas
+from .publish import ONLY_UNDER_ENV, PUBLISHED_FILENAME, publishable, published_root
+
+RECORD_FILENAME = "local-copy.json"
+LOCK_FILENAME = "local-copy.lock"
+#: What a file is called in the copy until it has landed whole.
+COPYING = ".copying"
+#: How often published.json is read from the NAS.
+REFRESH_SECONDS = 60.0
+#: How long one folder's listing may take on the NAS.
+LIST_SECONDS = 60.0
+#: A copy slower than this counts as a NAS that does not answer.
+SLOWEST_BYTES_PER_SECOND = 250_000
+#: How often the record is saved during a long copy, so a stop never starts it over.
+SAVE_EVERY_FILES = 50
+SAVE_EVERY_SECONDS = 15.0
+
+#: The newest snapshots of each kind the screens read; None: every one the mirror keeps.
+KEEP_SNAPSHOTS: dict[str, int | None] = {
+    "prices": 3, "listings": 2, "listings-watch": 3, "exchange": 1,
+    "holdings": None, "account": None, "transactions": None,
+}
+#: The kinds whose market index the window reads.
+INDEXED_KINDS = ("listings", "listings-watch")
+
+
+class CopyRefused(RuntimeError):
+    """A copy folder this process may not write to (outside the test folder while tests run)."""
+
+
+class CannotWrite(Exception):
+    """This PC's copy folder refused a write.  Not an OSError, so it is never taken for
+    the NAS not answering on its way back through ``nas.look``."""
+
+    def __init__(self, rel: str, exc: BaseException) -> None:
+        super().__init__(f"{rel}: {why_not(exc)}")
+        self.rel = rel
+        self.reason = why_not(exc)
+
+
+@dataclass(frozen=True)
+class CopyPart:
+    """One part of published.json, and which of the mirror's files the copy keeps for it."""
+
+    name: str
+    folders: tuple[str, ...] = ()
+    files: tuple[str, ...] = ()
+    #: Folders directly under ``folders`` that belong to someone else.
+    skip_dirs: tuple[str, ...] = ()
+    #: Copied after the rest, as the publisher does: a reader never sees a manifest
+    #: that names a dataset before the dataset is there.
+    last: tuple[str, ...] = ()
+
+    def owns(self, rel: str) -> bool:
+        if rel in self.files:
+            return True
+        for folder in self.folders:
+            if rel.startswith(folder + "/"):
+                inner = rel[len(folder) + 1:]
+                return not any(inner.startswith(skipped + "/") for skipped in self.skip_dirs)
+        return False
+
+
+#: In the order a first fill copies them: the small files first, then what the window
+#: loads from, then the series, which is read a line at a time when a screen asks.
+PARTS: tuple[CopyPart, ...] = (
+    CopyPart("recorder-health", files=("state/market/market-health.json",)),
+    CopyPart("puller-health", files=("state/gw2app/health.json",)),
+    CopyPart("refresh-health", files=("state/refresh/health.json", "state/refresh/last-build.json")),
+    CopyPart("position", files=("state/positions/latest.json",)),
+    CopyPart("reference", folders=("reference",), skip_dirs=("gw2app",), last=("reference/manifest.json",)),
+    CopyPart("archive", folders=("archive/market",)),
+    CopyPart("index", folders=("state/market/index",)),
+    CopyPart("gw2app-packs", folders=("reference/gw2app/packs",)),
+    CopyPart("gw2app-summary", files=("reference/gw2app/sources.json",)),
+    # The puller's "gw2app" part is the 103,000 separate pages; of those the copy keeps
+    # only the small daily feeds (the Vault, the rifts, the dailies), never a page.
+    CopyPart("gw2app", folders=("reference/gw2app/feeds",)),
+    CopyPart("series", folders=("state/market/series",)),
+)
+PARTS_BY_NAME = {part.name: part for part in PARTS}
+#: What the window loads from: it opens once each of these has landed at least once.
+LOAD_PARTS = ("reference", "archive", "index", "gw2app-packs", "gw2app-summary", "gw2app")
+#: The owner's own files: taken into this PC's state, not into the copy.
+OWNER_PART = "owner"
+
+
+def _utc_now() -> _dt.datetime:
+    from gw2api.clock import utc_now
+
+    return utc_now()
+
+
+def _parse(stamp: Any) -> _dt.datetime | None:
+    try:
+        return _dt.datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+
+
+def _hm(stamp: Any) -> str:
+    parsed = _parse(stamp)
+    return parsed.astimezone().strftime("%H:%M") if parsed else ""
+
+
+def _inside(path: Path, folder: Path) -> bool:
+    inner = os.path.normcase(os.path.abspath(str(path))).rstrip("\\/")
+    outer = os.path.normcase(os.path.abspath(str(folder))).rstrip("\\/")
+    return inner == outer or inner.startswith(outer + os.sep)
+
+
+def reads_copy(settings: Any) -> bool:
+    viewer = getattr(settings, "viewer", None)
+    return bool(viewer is not None and getattr(viewer, "reads_copy", False) and published_root(settings) is not None)
+
+
+def copy_root(settings: Any) -> Path | None:
+    return Path(settings.viewer.local_copy_directory) if reads_copy(settings) else None
+
+
+def record_path(settings: Any) -> Path:
+    return Path(settings.storage.state_directory) / "viewer" / RECORD_FILENAME
+
+
+# ------------------------------------------------------------- the record --
+
+_READ: dict[str, tuple[int, dict[str, Any]]] = {}
+_READ_LOCK = threading.Lock()
+
+
+def read_record(settings: Any) -> dict[str, Any]:
+    """What the refresher wrote down; re-read only when the file changed."""
+    path = record_path(settings)
+    try:
+        stamp = path.stat().st_mtime_ns
+    except OSError:
+        return {}
+    key = str(path)
+    with _READ_LOCK:
+        held = _READ.get(key)
+        if held is not None and held[0] == stamp:
+            return held[1]
+    try:
+        found = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        with _READ_LOCK:
+            held = _READ.get(key)
+        return held[1] if held is not None else {}
+    found = found if isinstance(found, dict) else {}
+    with _READ_LOCK:
+        _READ[key] = (stamp, found)
+    return found
+
+
+def copy_ready(record: dict[str, Any]) -> bool:
+    """Whether what the window loads from has landed at least once."""
+    parts = record.get("parts") or {}
+    published = record.get("published_parts")
+    if not parts or published is None:
+        return False
+    return all(name in parts for name in LOAD_PARTS if name in published)
+
+
+def copy_time(record: dict[str, Any]) -> str | None:
+    """When the copy was last known current: the last refresh that landed."""
+    if record.get("refreshed_at"):
+        return str(record["refreshed_at"])
+    stamps = [str(p.get("copied_at")) for p in (record.get("parts") or {}).values()
+              if isinstance(p, dict) and p.get("copied_at")]
+    return max(stamps) if stamps else None
+
+
+def copy_bytes(record: dict[str, Any]) -> int:
+    return sum(int(entry[0]) for entry in (record.get("files") or {}).values()
+               if isinstance(entry, (list, tuple)) and entry)
+
+
+def _machine(record: dict[str, Any]) -> str:
+    return str(record.get("machine") or "the recording PC").upper()
+
+
+# -------------------------------------------------------------- the words --
+
+def band_words(settings: Any, *, opened_at: _dt.datetime | None = None) -> str:
+    """The band on every screen of a window that reads a copy, or "".
+
+    "copying from the NAS: 412 of 900 files", "the NAS is not answering since 10:12;
+    showing the copy from 10:02", or at open "showing the copy from 10:02; refreshing
+    from the NAS" until a refresh lands.
+    """
+    if not reads_copy(settings):
+        return ""
+    record = read_record(settings)
+    down = record.get("nas_down_since")
+    ready = copy_ready(record)
+    if not ready and down:
+        return no_copy_words(record)
+    fill = record.get("fill") or {}
+    if record.get("filled_at") is None and fill.get("total"):
+        return f"copying from the NAS: {int(fill.get('done') or 0):,} of {int(fill['total']):,} files"
+    if not ready:
+        return "copying from the NAS"
+    if down:
+        return nas_down_words(record)
+    refreshed = _parse(record.get("refreshed_at"))
+    if opened_at is not None and (refreshed is None or refreshed < opened_at):
+        return f"showing the copy from {_hm(copy_time(record))}; refreshing from the NAS"
+    return ""
+
+
+def no_copy_words(record: dict[str, Any]) -> str:
+    return (f"the NAS is not answering since {_hm(record.get('nas_down_since'))}, and this PC has no copy of "
+            f"{_machine(record)}'s data yet; Compass opens when the NAS answers")
+
+
+def nas_down_words(record: dict[str, Any]) -> str:
+    """"the NAS is not answering since 10:12; showing the copy from 10:02", or ""."""
+    if not record.get("nas_down_since"):
+        return ""
+    if not copy_ready(record):
+        return no_copy_words(record)
+    return f"the NAS is not answering since {_hm(record['nas_down_since'])}; showing the copy from {_hm(copy_time(record))}"
+
+
+def health_words(settings: Any) -> tuple[str, str, bool]:
+    """The health window's line: "Local copy: 1.1 GB · refreshed from the NAS at 10:02"."""
+    from .archive import human_bytes
+
+    record = read_record(settings)
+    root = str(settings.viewer.local_copy_directory)
+    cannot = record.get("cannot_write") or {}
+    if cannot:
+        return (f"Local copy: cannot write {cannot.get('file')}: {cannot.get('reason')}, "
+                f"since {_hm(cannot.get('since'))}", root, True)
+    fill = record.get("fill") or {}
+    if record.get("filled_at") is None and fill.get("total"):
+        return (f"Local copy: copying from the NAS: {int(fill.get('done') or 0):,} of {int(fill['total']):,} files",
+                root, False)
+    size = human_bytes(copy_bytes(record))
+    if record.get("refreshed_at"):
+        return f"Local copy: {size} · refreshed from the NAS at {_hm(record['refreshed_at'])}", root, False
+    if record.get("nas_down_since"):
+        return f"Local copy: {size} · {nas_down_words(record)}", root, True
+    return "Local copy: not filled yet", root, False
+
+
+# -------------------------------------------------------------- listing --
+
+def _list_tree(folder: str, skip_dirs: tuple[str, ...] = ()) -> list[tuple[str, int, int]]:
+    """(path under the folder, size, modified time) for every file, a folder at a time."""
+    found: list[tuple[str, int, int]] = []
+
+    def walk(path: str, rel: str) -> None:
+        with os.scandir(path) as entries:
+            for entry in entries:
+                if entry.is_dir(follow_symlinks=False):
+                    if not rel and entry.name in skip_dirs:
+                        continue
+                    walk(entry.path, f"{rel}{entry.name}/")
+                elif entry.is_file(follow_symlinks=False) and publishable(Path(entry.name)):
+                    stat = entry.stat(follow_symlinks=False)
+                    found.append((rel + entry.name, stat.st_size, stat.st_mtime_ns))
+
+    try:
+        walk(folder, "")
+    except FileNotFoundError:
+        return []
+    return found
+
+
+def _list_archive(folder: str) -> list[tuple[str, int, int]]:
+    """The snapshots the copy keeps, newest first per kind, a day folder at a time."""
+    found: list[tuple[str, int, int]] = []
+    try:
+        kinds = sorted(entry.name for entry in os.scandir(folder) if entry.is_dir(follow_symlinks=False))
+    except FileNotFoundError:
+        return []
+    for kind in kinds:
+        if kind not in KEEP_SNAPSHOTS:
+            continue
+        keep = KEEP_SNAPSHOTS[kind]
+        kind_dir = os.path.join(folder, kind)
+        days = sorted((entry.name for entry in os.scandir(kind_dir) if entry.is_dir(follow_symlinks=False)),
+                      reverse=True)
+        taken = 0
+        for day in days:
+            day_dir = os.path.join(kind_dir, day)
+            files = []
+            for entry in os.scandir(day_dir):
+                if entry.is_file(follow_symlinks=False) and ".jsonl" in entry.name and publishable(Path(entry.name)):
+                    stat = entry.stat(follow_symlinks=False)
+                    files.append((entry.name, stat.st_size, stat.st_mtime_ns))
+            for name, size, mtime in sorted(files, reverse=True):
+                if keep is not None and taken >= keep:
+                    break
+                found.append((f"{kind}/{day}/{name}", size, mtime))
+                taken += 1
+            if keep is not None and taken >= keep:
+                break
+    return found
+
+
+def _stem(name: str) -> str:
+    return name.split(".jsonl")[0].split(".rows")[0].split(".index")[0]
+
+
+# ------------------------------------------------------------ the copy --
+
+class LocalCopy:
+    """Brings the copy up to date with the mirror, one pass at a time."""
+
+    def __init__(self, settings: Any, *, log: Any = None,
+                 now: Callable[[], _dt.datetime] = _utc_now) -> None:
+        if not reads_copy(settings):
+            raise ValueError("these settings read no local copy")
+        self.settings = settings
+        self.root = Path(settings.viewer.local_copy_directory)
+        guard = os.environ.get(ONLY_UNDER_ENV)
+        if guard and not _inside(self.root, Path(guard)):
+            raise CopyRefused(f"a local copy outside {guard} is refused here: {self.root}")
+        self.mirror: Path = published_root(settings)                      # type: ignore[assignment]
+        self.log = log or get_logger("window")
+        self.now = now
+        self.path = record_path(settings)
+        # A copy of what was read, never the cached one other readers in this process hold.
+        self.record: dict[str, Any] = json.loads(json.dumps(read_record(settings)))
+        self.passes = 0
+        self._saved_at = time.monotonic()
+
+    # -- the record ---------------------------------------------------------------
+
+    def save(self) -> None:
+        self.record["what"] = ("This PC's copy of what its Compass window reads from the mirror on the NAS: "
+                               "each file's size and time in the mirror when copied, each part's published "
+                               "time, and when a refresh last landed.")
+        self.record["copy"] = str(self.root)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        write_json_atomically(self.path, self.record)
+        self._saved_at = time.monotonic()
+
+    def _save_quietly(self) -> None:
+        try:
+            self.save()
+        except OSError as exc:
+            self.log.warning("local copy record not saved %s", fields(reason=why_not(exc)))
+
+    # -- one pass ------------------------------------------------------------------
+
+    def refresh(self) -> dict[str, Any]:
+        """Read published.json; copy what moved; returns what it did.  Raises nothing."""
+        started = time.monotonic()
+        first_pass = self.passes == 0
+        self.passes += 1
+        if first_pass:
+            self._remove_landings()
+        said = {"landed": False, "copied": 0, "removed": 0, "bytes": 0, "parts": []}
+        try:
+            raw = nas.look(self.mirror / PUBLISHED_FILENAME, lambda p: Path(p).read_bytes(),
+                           seconds=nas.LOOK_SECONDS, again=True)
+            published = json.loads(raw.decode("utf-8"))
+            if not isinstance(published, dict):
+                raise ValueError("published.json is not a group of parts")
+        except nas.NasNotAnswering as exc:
+            self._nas_down(exc)
+            said["problem"] = nas_down_words(self.record) or str(exc)
+            return said
+        except (OSError, ValueError) as exc:
+            # A mirror nothing was published to yet, or published.json caught mid-write.
+            self.log.info("local copy: published.json not read %s", fields(reason=why_not(exc)))
+            self._nas_up()
+            self._save_quietly()
+            said["problem"] = f"nothing readable was published yet ({why_not(exc)})"
+            return said
+        self._nas_up()
+        parts = {name: info for name, info in (published.get("parts") or {}).items() if isinstance(info, dict)}
+        machines = [str(info.get("machine") or "") for info in parts.values() if info.get("machine")]
+        if machines:
+            self.record["machine"] = max(set(machines), key=machines.count).upper()
+        self.record["published_parts"] = sorted(parts)
+        mine = self.record.setdefault("parts", {})
+        due = [part for part in PARTS
+               if (parts.get(part.name) or {}).get("published_at")
+               and ((mine.get(part.name) or {}).get("published_at") != parts[part.name]["published_at"]
+                    or (first_pass and self._missing_here(part)))]
+        if any(part.name == "archive" for part in due) and "index" in parts \
+                and not any(part.name == "index" for part in due):
+            due.insert([p.name for p in due].index("archive") + 1, PARTS_BY_NAME["index"])
+        filling = self.record.get("filled_at") is None
+        try:
+            listings: dict[str, dict[str, tuple[int, int]]] = {}
+            for part in due:
+                listings[part.name] = self._listing(part, listings)
+            if filling:
+                total = sum(len(self._to_copy(part, listings[part.name])) for part in due)
+                self.record["fill"] = {"started_at": (self.record.get("fill") or {}).get("started_at")
+                                       or self.now().isoformat(), "done": 0, "total": total}
+                if total:
+                    self.log.info("local copy filling %s", fields(files=total, to=str(self.root),
+                                                                  note="the first copy from the NAS"))
+                self._save_quietly()
+            for part in due:
+                copied, removed, size = self._copy_part(part, listings[part.name],
+                                                        str(parts[part.name]["published_at"]), filling)
+                said["copied"] += copied
+                said["removed"] += removed
+                said["bytes"] += size
+                said["parts"].append(part.name)
+            said["removed"] += self._remove_pending()
+            owner = (parts.get(OWNER_PART) or {}).get("published_at")
+            if owner and (first_pass or (mine.get(OWNER_PART) or {}).get("published_at") != owner):
+                from .viewer import seed_from_the_mirror
+
+                seed_from_the_mirror(self.settings, log=self.log)
+                if nas.answering(self.mirror):                   # else taken again next minute
+                    mine[OWNER_PART] = {"published_at": owner, "copied_at": self.now().isoformat()}
+            self._land_published(raw)
+        except nas.NasNotAnswering as exc:
+            self._nas_down(exc)
+            said["problem"] = nas_down_words(self.record)
+            return said
+        except CannotWrite as exc:
+            held = self.record.get("cannot_write") or {}
+            since = held.get("since") if held.get("file") == exc.rel else None
+            self.record["cannot_write"] = {"file": exc.rel, "reason": exc.reason,
+                                           "since": since or self.now().isoformat()}
+            if not since:
+                self.log.warning("local copy cannot write %s", fields(file=exc.rel, reason=exc.reason,
+                                                                      note="tried again each minute"))
+            self._save_quietly()
+            said["problem"] = f"cannot write {exc.rel}: {exc.reason}"
+            return said
+        now = self.now().isoformat()
+        if self.record.get("cannot_write"):
+            self.log.info("local copy writes again %s", fields(file=self.record["cannot_write"].get("file")))
+        self.record["cannot_write"] = None
+        self.record["refreshed_at"] = now
+        seconds = round(time.monotonic() - started, 1)
+        if filling:
+            fill = self.record.get("fill") or {}
+            fill.update({"finished_at": now, "seconds": seconds, "bytes": copy_bytes(self.record),
+                         "files": len(self.record.get("files") or {})})
+            self.record["fill"] = fill
+            self.record["filled_at"] = now
+            self.log.info("local copy filled %s", fields(files=fill["files"], bytes=fill["bytes"], seconds=seconds,
+                                                         copied=said["copied"]))
+        elif said["copied"] or said["removed"]:
+            self.log.info("local copy refreshed %s", fields(parts=",".join(said["parts"]), copied=said["copied"],
+                                                            removed=said["removed"], seconds=seconds))
+        self._save_quietly()
+        said.update({"landed": True, "seconds": seconds})
+        return said
+
+    # -- the parts -------------------------------------------------------------------
+
+    def _listing(self, part: CopyPart, earlier: dict[str, dict[str, tuple[int, int]]]) -> dict[str, tuple[int, int]]:
+        """What the mirror holds of this part now, as the copy keeps it."""
+        found: dict[str, tuple[int, int]] = {}
+        for rel in part.files:
+            try:
+                stat = nas.look(self.mirror / rel, os.stat, seconds=LIST_SECONDS, again=True)
+            except FileNotFoundError:
+                continue
+            found[rel] = (int(stat.st_size), int(stat.st_mtime_ns))
+        for folder in part.folders:
+            if part.name == "archive":
+                rows = nas.look(self.mirror / folder, _list_archive, seconds=LIST_SECONDS, again=True)
+            else:
+                rows = nas.look(self.mirror / folder, lambda p, skip=part.skip_dirs: _list_tree(p, skip),
+                                seconds=LIST_SECONDS, again=True)
+            for rel, size, mtime in rows:
+                found[f"{folder}/{rel}"] = (int(size), int(mtime))
+        if part.name == "index":
+            kept = earlier.get("archive")
+            if kept is None:
+                kept = {rel: tuple(v) for rel, v in (self.record.get("files") or {}).items()
+                        if rel.startswith("archive/market/")}
+            stems = {(rel.split("/")[2], _stem(rel.rsplit("/", 1)[-1])) for rel in kept
+                     if rel.split("/")[2] in INDEXED_KINDS}
+            found = {rel: v for rel, v in found.items()
+                     if len(rel.split("/")) >= 5 and (rel.split("/")[3], _stem(rel.rsplit("/", 1)[-1])) in stems}
+        return found
+
+    def _to_copy(self, part: CopyPart, wanted: dict[str, tuple[int, int]]) -> list[str]:
+        files = self.record.get("files") or {}
+        todo = [rel for rel, stat in wanted.items()
+                if tuple(files.get(rel) or ()) != tuple(stat) or not (self.root / rel).is_file()]
+        last = set(part.last)
+        return sorted(todo, key=lambda rel: (rel in last, rel))
+
+    def _copy_part(self, part: CopyPart, wanted: dict[str, tuple[int, int]], published_at: str,
+                   filling: bool) -> tuple[int, int, int]:
+        files = self.record.setdefault("files", {})
+        copied = size = 0
+        for handled, rel in enumerate(self._to_copy(part, wanted), start=1):
+            if self._copy_one(rel, wanted[rel][0]):
+                files[rel] = list(wanted[rel])
+                copied += 1
+                size += wanted[rel][0]
+            if filling:
+                fill = self.record.setdefault("fill", {})
+                fill["done"] = int(fill.get("done") or 0) + 1
+            if handled % SAVE_EVERY_FILES == 0 or time.monotonic() - self._saved_at >= SAVE_EVERY_SECONDS:
+                self._save_quietly()
+        pending = set(self.record.get("to_remove") or [])
+        for rel in [rel for rel in files if part.owns(rel) and rel not in wanted]:
+            files.pop(rel, None)
+            pending.add(rel)
+        self.record["to_remove"] = sorted(pending)
+        removed = self._remove_pending()
+        self.record.setdefault("parts", {})[part.name] = {
+            "published_at": published_at, "copied_at": self.now().isoformat(),
+            "files": len(wanted), "bytes": sum(stat[0] for stat in wanted.values())}
+        self._save_quietly()
+        return copied, removed, size
+
+    def _copy_one(self, rel: str, size: int) -> bool:
+        """One file, whole: poured beside its name from the NAS, then renamed.  False when
+        the mirror no longer has it (a snapshot the recorder's day moved on from)."""
+        source = self.mirror / rel
+        target = self.root / rel
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            landing = target.with_name(f"{target.name}.{uuid.uuid4().hex[:8]}{COPYING}")
+            handle = open(landing, "wb")                                    # noqa: SIM115 - closed below
+        except OSError as exc:
+            raise CannotWrite(rel, exc) from exc
+
+        def pour(path: str) -> None:
+            with open(path, "rb") as incoming:
+                while True:
+                    chunk = incoming.read(1 << 20)
+                    if not chunk:
+                        return
+                    try:
+                        handle.write(chunk)
+                    except OSError as exc:
+                        raise CannotWrite(rel, exc) from exc
+
+        try:
+            try:
+                nas.look(source, pour, seconds=max(LIST_SECONDS, size / SLOWEST_BYTES_PER_SECOND), again=True)
+            finally:
+                try:
+                    handle.close()
+                except OSError as exc:
+                    raise CannotWrite(rel, exc) from exc
+        except FileNotFoundError:
+            _remove_quietly(landing)
+            return False
+        except (nas.NasNotAnswering, CannotWrite):
+            _remove_quietly(landing)
+            raise
+        except OSError as exc:
+            _remove_quietly(landing)
+            self.log.info("local copy skipped %s", fields(file=rel, reason=why_not(exc)))
+            return False
+        try:
+            replace_patiently(landing, target, tries=4, seconds=2.0, log=self.log)
+        except OSError as exc:
+            _remove_quietly(landing)
+            raise CannotWrite(rel, exc) from exc
+        return True
+
+    def _remove_pending(self) -> int:
+        """Files that left the mirror leave the copy; one in use is tried again next time."""
+        left = []
+        removed = 0
+        for rel in self.record.get("to_remove") or []:
+            try:
+                (self.root / rel).unlink(missing_ok=True)
+                removed += 1
+            except OSError:
+                left.append(rel)
+        self.record["to_remove"] = left
+        return removed
+
+    def _missing_here(self, part: CopyPart) -> bool:
+        return any(part.owns(rel) and not (self.root / rel).is_file() for rel in self.record.get("files") or {})
+
+    def _remove_landings(self) -> None:
+        """Copies a stopped program left part-way: never whole, never read."""
+        if not self.root.is_dir():
+            return
+        for path in self.root.rglob(f"*{COPYING}"):
+            _remove_quietly(path)
+
+    def _land_published(self, raw: bytes) -> None:
+        target = self.root / PUBLISHED_FILENAME
+        try:
+            self.root.mkdir(parents=True, exist_ok=True)
+            landing = target.with_name(f"{target.name}.{uuid.uuid4().hex[:8]}{COPYING}")
+            landing.write_bytes(raw)
+            replace_patiently(landing, target, tries=4, seconds=2.0, log=self.log)
+        except OSError as exc:
+            raise CannotWrite(PUBLISHED_FILENAME, exc) from exc
+
+    # -- the NAS ------------------------------------------------------------------------
+
+    def _nas_down(self, exc: BaseException) -> None:
+        if not self.record.get("nas_down_since"):
+            self.record["nas_down_since"] = self.now().isoformat()
+            self.log.warning("local copy waiting for the NAS %s", fields(
+                reason=str(exc) or exc.__class__.__name__, note="the window works from the copy; tried each minute"))
+        self._save_quietly()
+
+    def _nas_up(self) -> None:
+        if self.record.get("nas_down_since"):
+            self.log.info("local copy: the NAS answers again %s", fields(since=self.record["nas_down_since"]))
+        self.record["nas_down_since"] = None
+
+
+def _remove_quietly(path: Path) -> None:
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+# ------------------------------------------------------------ the keeper --
+
+class CopyKeeper:
+    """Refreshes the copy once a minute in the background, when this program holds the lock.
+
+    Every Compass program on a viewer starts one - the window, the health window - and
+    whichever takes the lock first does the copying; the others read its record, and
+    take over within a minute when it closes.
+    """
+
+    def __init__(self, settings: Any, *, log: Any = None, seconds: float = REFRESH_SECONDS) -> None:
+        self.settings = settings
+        self.log = log or get_logger("window")
+        self.copy = LocalCopy(settings, log=self.log)
+        self.seconds = seconds
+        self.opened_at = _utc_now()
+        self._lock: Any = None
+        self._stop = threading.Event()
+        self._wake = threading.Event()
+        self._thread: threading.Thread | None = None
+        self.last: dict[str, Any] = {}
+
+    @property
+    def holds_the_lock(self) -> bool:
+        return self._lock is not None
+
+    def take_the_lock(self) -> bool:
+        if self._lock is not None:
+            return True
+        from .market import InstanceLock, RecorderAlreadyRunning
+
+        lock = InstanceLock(record_path(self.settings).with_name(LOCK_FILENAME))
+        try:
+            lock.acquire(note="local copy")
+        except (RecorderAlreadyRunning, OSError):
+            return False
+        self._lock = lock
+        return True
+
+    def run_once(self) -> dict[str, Any]:
+        if not self.take_the_lock():
+            return {}
+        self.last = self.copy.refresh()
+        return self.last
+
+    def start(self) -> None:
+        if self._thread is not None:
+            return
+
+        def run() -> None:
+            while not self._stop.is_set():
+                try:
+                    self.run_once()
+                except Exception as exc:  # noqa: BLE001 - a copy is never why a window stops
+                    self.log.warning("local copy refresh failed %s", fields(error=f"{exc.__class__.__name__}: {exc}"),
+                                     exc_info=True)
+                self._wake.wait(self.seconds)
+                self._wake.clear()
+
+        self._thread = threading.Thread(target=run, name="compass-local-copy", daemon=True)
+        self._thread.start()
+
+    def wake(self) -> None:
+        self._wake.set()
+
+    def stop(self, timeout: float = 5.0) -> None:
+        self._stop.set()
+        self._wake.set()
+        if self._thread is not None:
+            self._thread.join(timeout)
+        if self._lock is not None:
+            self._lock.release()
+            self._lock = None
+
+
+__all__ = ["LocalCopy", "CopyKeeper", "CopyPart", "CopyRefused", "CannotWrite", "PARTS", "LOAD_PARTS",
+           "KEEP_SNAPSHOTS", "reads_copy", "copy_root", "read_record", "copy_ready", "copy_time", "copy_bytes",
+           "band_words", "nas_down_words", "no_copy_words", "health_words", "REFRESH_SECONDS"]
