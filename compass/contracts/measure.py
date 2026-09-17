@@ -98,6 +98,14 @@ def _gw2app(reference_dir: str | Path) -> dict[str, int]:
         folder = Path(reference_dir) / "gw2app"
         if not folder.is_dir():
             return {}
+    packs = Path(reference_dir) / "gw2app" / "packs"
+    from .. import nas
+
+    if nas.is_remote(reference_dir) and packs.is_dir():
+        # On a share - a window on another PC reading the mirror - the same pages are
+        # counted out of the puller's 256 bundles: one page file at a time over the
+        # NAS kept check running for more than an hour.
+        return _gw2app_bundled(packs)
     files = 0
     with_source = 0
     for path in folder.rglob("*.json"):
@@ -109,6 +117,24 @@ def _gw2app(reference_dir: str | Path) -> dict[str, int]:
         payload = raw.get("data") if isinstance(raw, Mapping) else None
         if isinstance(payload, Mapping) and payload.get("acquisitionMethods"):
             with_source += 1
+    return {"item_files": files, "items_with_acquisition": with_source}
+
+
+def _gw2app_bundled(packs: Path) -> dict[str, int]:
+    from ..gw2app_packs import read_pack
+
+    files = 0
+    with_source = 0
+    for path in sorted(packs.glob("*.jsonl.gz")):
+        for line in read_pack(path).values():
+            files += 1
+            try:
+                page = json.loads(line).get("page")
+            except ValueError:
+                continue
+            payload = page.get("data") if isinstance(page, Mapping) else None
+            if isinstance(payload, Mapping) and payload.get("acquisitionMethods"):
+                with_source += 1
     return {"item_files": files, "items_with_acquisition": with_source}
 
 

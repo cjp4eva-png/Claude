@@ -370,6 +370,21 @@ class ThePagesInBundlesTests(unittest.TestCase):
         self.assertEqual(before[shard_of(2)], pack_path(root, shard_of(2)).stat().st_mtime_ns, "an unchanged bundle stays")
         self.assertEqual(513, Gw2AppData(reference, bundled=True).page(513)["item_id"])
 
+    def test_check_counts_the_pages_out_of_the_bundles_on_a_share(self) -> None:
+        from compass import nas
+        from compass.contracts.measure import _gw2app
+        from compass.gw2app_packs import PagePacks
+
+        reference = temp_root() / "reference"
+        root = self.pages(reference, [1, 2, 3])
+        PagePacks(root).build()
+        from_pages = _gw2app(reference)
+        for page in (root / "items").iterdir():
+            page.unlink()
+        with mock.patch.object(nas, "is_remote", return_value=True):
+            self.assertEqual(from_pages, _gw2app(reference))
+        self.assertEqual({"item_files": 3, "items_with_acquisition": 3}, from_pages)
+
     def test_the_bundles_have_a_lane_of_their_own_and_the_pages_part_leaves_them_out(self) -> None:
         settings = make_settings(temp_root())
         reference = Path(settings.reference.directory)
