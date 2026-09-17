@@ -844,9 +844,7 @@ class Gw2AppPuller:
 
     def write_health(self) -> Path:
         try:
-            saved = self.sources.save_if_due()
-            if saved is not None:
-                self.written.note(saved)
+            self.sources.save_if_due()           # published on its own small lane
         except OSError:
             pass                                 # the next beat tries again
         path = self.state_dir / HEALTH_FILENAME

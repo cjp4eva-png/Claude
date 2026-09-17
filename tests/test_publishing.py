@@ -301,6 +301,18 @@ class TheRecorderPublishesBesideItsSweepsTests(unittest.TestCase):
         self.assertTrue(done.wait(5))
 
 
+class ThePagesSummaryTests(Base):
+    def test_the_summary_goes_on_the_small_lane_and_not_with_the_pages(self) -> None:
+        settings = make_settings(self.root)
+        reference = Path(settings.reference.directory)
+        write(reference / "gw2app" / "items" / "1.json", "{}")
+        write(reference / "gw2app" / "sources.json", '{"sources": {}}')
+        parts = {p.name: p for p in puller_parts(settings, WrittenPages(reference))}
+        self.assertEqual(["reference/gw2app/items/1.json"], [rel for _, rel in parts["gw2app"].files()])
+        self.assertEqual(["reference/gw2app/sources.json"], [rel for _, rel in parts["gw2app-summary"].files()])
+        self.assertFalse(parts["gw2app-summary"].yields)
+
+
 class TheHealthWindowLineTests(unittest.TestCase):
     def cell(self, publishing: dict) -> dict:
         health._LAST_GOOD.clear()

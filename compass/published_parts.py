@@ -122,6 +122,10 @@ class WrittenPages:
         return found
 
 
+#: The puller's one-file summary of what the pages say (compass.projects.walk).
+SOURCES = "sources.json"
+
+
 def puller_parts(settings: Any, written: WrittenPages) -> list[Part]:
     reference = Path(settings.reference.directory)
     state = Path(settings.storage.state_directory)
@@ -129,7 +133,13 @@ def puller_parts(settings: Any, written: WrittenPages) -> list[Part]:
         # At start, one walk of the pages on this PC against what was published:
         # the first copy, or anything written after the last batch before a stop.
         # After that, only the pages written since.
-        Part("gw2app", lambda: tree(reference / "gw2app", "reference/gw2app"), every=60.0, since=written.drain),
+        Part("gw2app", lambda: tree(reference / "gw2app", "reference/gw2app", skip_files=(SOURCES,)),
+             every=60.0, since=written.drain),
+        # The one-file summary of the pages, on the small lane: a window on another
+        # PC builds its plans from it, and it must not wait an hour or more behind
+        # the first copy of 74,000 pages.
+        Part("gw2app-summary", lambda: one(reference / "gw2app" / SOURCES, f"reference/gw2app/{SOURCES}"),
+             yields=False, every=60.0),
         Part("puller-health", lambda: one(state / "gw2app" / "health.json", "state/gw2app/health.json"),
              yields=False, every=60.0),
     ]
