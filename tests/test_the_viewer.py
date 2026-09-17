@@ -42,6 +42,9 @@ def viewer_settings(mirror: Path, root: Path, *, local_copy: str = "", **storage
         "logging": {"directory": str(root / "logs"), "console": False},
         "reference": {"directory": str(mirror / "reference"), "local_files_directory": str(root / "nas"),
                       "check_contracts": False, "urls": {"estreya": "", "wardrobe": ""}},
+        # Never his own NAS copy of Black Box's archive: this PC's test folder.
+        "drops": {"archive_path": str(root / "blackbox" / "archive.db"),
+                  "backups_directory": str(root / "blackbox" / "archives")},
     }
     return settings_from_values(_validate(raw, "(test)"), env={}, source="(test)")
 
@@ -90,6 +93,14 @@ class AMirror(unittest.TestCase):
 
     def tearDown(self) -> None:
         nas.forget()
+
+
+class TheTestsNeverTouchHisOwnFiles(AMirror):
+    def test_black_box_s_archive_in_a_test_is_always_under_the_test_s_own_folder(self) -> None:
+        for settings in (self.settings, self.producer):
+            for path in (settings.drops.archive_path, settings.drops.backups_directory):
+                self.assertNotIn("192.168.1.88", str(path), "never the real NAS")
+                self.assertTrue(str(path).startswith(str(self.base)), path)
 
 
 class WhoIsAViewerTests(AMirror):

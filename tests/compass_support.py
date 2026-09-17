@@ -51,8 +51,10 @@ def make_settings(root: Path, *, archive_path: str = "", backups_directory: str 
     """
     raw = {
         "features": [],
-        "drops": {**({"archive_path": archive_path} if archive_path else {}),
-                  **({"backups_directory": backups_directory} if backups_directory else {})},
+        # Never the real NAS copy: the default is his, and a test that writes one byte
+        # of it breaks his Drops tab until Black Box's backup runs again.
+        "drops": {"archive_path": archive_path or str(root / "blackbox" / "archive.db"),
+                  "backups_directory": backups_directory or str(root / "blackbox" / "archives")},
         "storage": {
             "directory": str(root / "archive"),
             "gap_database": str(root / "archive" / "gaps.sqlite"),
