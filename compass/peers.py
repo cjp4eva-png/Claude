@@ -22,7 +22,7 @@ from typing import Any, Callable
 from gw2api.observability import fields
 from gw2api.storage import write_json_atomically
 
-from . import nas, records
+from . import nas, records, shared
 from .publish import PEERS_DIRNAME, published_root
 
 #: Where this PC writes down what it has merged, and where it is published.
@@ -36,7 +36,7 @@ def merged_path(settings: Any) -> Path:
 
 def read_merged(settings: Any) -> dict[str, Any]:
     try:
-        said = json.loads(merged_path(settings).read_text(encoding="utf-8"))
+        said = shared.read_json(merged_path(settings))
     except (OSError, ValueError):
         return {}
     return said if isinstance(said, dict) else {}

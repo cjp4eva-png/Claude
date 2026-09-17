@@ -2000,11 +2000,15 @@ def cmd_check(args: argparse.Namespace) -> int:
     from .graph.factory import build_graph
     from .projects import RequirementData
 
-    settings, store = _load(args)
+    # The copy first, and the reference store after it: a store built while the copy was
+    # still filling read 29 datasets as empty and failed with 17 attentions (block 2's
+    # verification), and passed two minutes later with no file changed.
+    settings = load_settings(args.config)
     from .local_copy import reads_copy
 
     if reads_copy(settings) and not _the_copy_for_check(settings):
         return 1
+    settings, store = _load(args)
     rows = {row["source"]: row for row in store.status_rows()}
 
     print("Data contracts")

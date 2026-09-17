@@ -617,11 +617,15 @@ def last_seq(path: Path) -> int:
 
 def read_journal(path: str | os.PathLike[str], *, after: int = 0) -> list[dict[str, Any]]:
     """Every line of a journal with a seq above ``after``, in order.  A line that does
-    not read is skipped, never the file."""
+    not read is skipped, never the file.
+
+    Opened so the PC that writes it can still replace it while this reads (7.3)."""
+    from . import shared
+
     found: list[dict[str, Any]] = []
     try:
-        with Path(path).open(encoding="utf-8") as handle:
-            for line in handle:
+        with shared.open_shared(path) as raw:
+            for line in raw.read().decode("utf-8", "replace").splitlines():
                 line = line.strip()
                 if not line:
                     continue

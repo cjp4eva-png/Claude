@@ -1942,6 +1942,12 @@ class AppState:
         down = nas.words(self.settings.drops.archive_path)
         if down:
             line["note"] = f"{line.get('note') or ''} · {down}".strip(" ·")
+        # A character the newest account read did not get back is carried, and said
+        # here rather than quietly counted as gone (block 3, 7.4).
+        account = getattr(self.graph, "account", None) if self.graph is not None else None
+        carried = account.not_reread_words() if account is not None else ""
+        if carried:
+            line["note"] = f"{line.get('note') or ''} · {carried}".strip(" ·")
         if looked:
             self._looked_now()
         return line

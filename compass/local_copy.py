@@ -50,7 +50,7 @@ from typing import Any, Callable, Mapping
 from gw2api.observability import fields, get_logger
 from gw2api.storage import replace_patiently, why_not, write_json_atomically
 
-from . import nas
+from . import nas, shared
 from .publish import ONLY_UNDER_ENV, PUBLISHED_FILENAME, publishable, published_root
 
 RECORD_FILENAME = "local-copy.json"
@@ -80,6 +80,16 @@ WAITING_SECONDS = 120.0
 
 class CopyRefused(RuntimeError):
     """A copy folder this process may not write to (outside the test folder while tests run)."""
+
+
+class InUse(Exception):
+    """A file a program on this PC has open: it cannot be replaced now, and is tried
+    again next minute while every other part carries on (block 3, 7.2)."""
+
+    def __init__(self, rel: str, exc: BaseException) -> None:
+        super().__init__(f"{rel}: {why_not(exc)}")
+        self.rel = rel
+        self.reason = why_not(exc)
 
 
 class CannotWrite(Exception):
@@ -207,12 +217,14 @@ def read_record(settings: Any) -> dict[str, Any]:
 
 
 def copy_ready(record: dict[str, Any]) -> bool:
-    """Whether what the window loads from has landed at least once."""
+    """Whether what the window loads from has landed at least once - the owner's own
+    files with it, so no screen is ever built while they are still being taken (7.1)."""
     parts = record.get("parts") or {}
     published = record.get("published_parts")
     if not parts or published is None:
         return False
-    return all(name in parts for name in LOAD_PARTS if name in published)
+    wanted = [name for name in (*LOAD_PARTS, OWNER_PART) if name in published]
+    return all(name in parts for name in wanted)
 
 
 def copy_time(record: dict[str, Any]) -> str | None:
@@ -303,6 +315,12 @@ def health_words(settings: Any) -> tuple[str, str, bool]:
     if cannot:
         return (f"Local copy: cannot write {cannot.get('file')}: {cannot.get('reason')}, "
                 f"since {_hm(cannot.get('since'))}", root, True)
+    held = record.get("in_use") or {}
+    if held:
+        # A file a program here has open: said plainly, and red only on the third try.
+        tries = max(int(row.get("tries") or 0) for row in held.values())
+        return (f"Local copy: {len(held)} file{'s' if len(held) > 1 else ''} in use, tried again at "
+                f"{_hm(record.get('refreshed_at'))}", root, tries >= 3)
     fill = record.get("fill") or {}
     if record.get("filled_at") is None and fill.get("total"):
         return (f"Local copy: copying from the NAS: {int(fill.get('done') or 0):,} of {int(fill['total']):,} files",
@@ -426,7 +444,7 @@ class LocalCopy:
             self._remove_landings()
         said = {"landed": False, "copied": 0, "removed": 0, "bytes": 0, "parts": []}
         try:
-            raw = nas.look(self.mirror / PUBLISHED_FILENAME, lambda p: Path(p).read_bytes(),
+            raw = nas.look(self.mirror / PUBLISHED_FILENAME, shared.read_bytes,
                            seconds=nas.LOOK_SECONDS, again=True)
             published = json.loads(raw.decode("utf-8"))
             if not isinstance(published, dict):
@@ -566,9 +584,24 @@ class LocalCopy:
     def _copy_part(self, part: CopyPart, wanted: dict[str, tuple[int, int]], published_at: str,
                    filling: bool) -> tuple[int, int, int]:
         files = self.record.setdefault("files", {})
+        held = dict(self.record.get("in_use") or {})
         copied = size = 0
         for handled, rel in enumerate(self._to_copy(part, wanted), start=1):
-            if self._copy_one(rel, wanted[rel][0]):
+            if rel in part.last and held:
+                continue                  # the manifest waits until every dataset beside it has landed
+            try:
+                landed = self._copy_one(rel, wanted[rel][0])
+            except InUse as exc:
+                was = held.get(rel) or {}
+                held[rel] = {"since": was.get("since") or self.now().isoformat(),
+                             "tries": int(was.get("tries") or 0) + 1, "reason": exc.reason}
+                self.record["in_use"] = held
+                self.log.info("local copy waiting for a file in use %s",
+                              fields(file=rel, tries=held[rel]["tries"], note="every other part carries on"))
+                continue
+            held.pop(rel, None)
+            self.record["in_use"] = held
+            if landed:
                 files[rel] = list(wanted[rel])
                 copied += 1
                 size += wanted[rel][0]
@@ -583,8 +616,13 @@ class LocalCopy:
             pending.add(rel)
         self.record["to_remove"] = sorted(pending)
         removed = self._remove_pending()
+        waiting = [rel for rel in held if part.owns(rel)]
         self.record.setdefault("parts", {})[part.name] = {
-            "published_at": published_at, "copied_at": self.now().isoformat(),
+            # A part with a file still in use keeps its old published time, so it is
+            # looked at again next minute; everything else is already up to date.
+            "published_at": published_at if not waiting else
+            (self.record.get("parts", {}).get(part.name, {}) or {}).get("published_at"),
+            "copied_at": self.now().isoformat(), "in_use": waiting,
             "files": len(wanted), "bytes": sum(stat[0] for stat in wanted.values())}
         self._save_quietly()
         return copied, removed, size
@@ -641,8 +679,7 @@ class LocalCopy:
         from .publish import PUBLISHED_FILENAME                      # noqa: F401 - the shape below
 
         try:
-            said = nas.look(self.mirror / "owner" / "merged.json",
-                            lambda p: json.loads(Path(p).read_text(encoding="utf-8")), seconds=10, again=True)
+            said = nas.look(self.mirror / "owner" / "merged.json", shared.read_json, seconds=10, again=True)
         except (OSError, ValueError):
             return int(self.record.get("journal_merged_seq") or 0)
         row = (said.get("machines") or {}).get(machine) or {}
@@ -661,7 +698,9 @@ class LocalCopy:
             raise CannotWrite(rel, exc) from exc
 
         def pour(path: str) -> None:
-            with open(path, "rb") as incoming:
+            # Opened so that DEDICATED-PC's publisher can still rename over it while this
+            # reads: a viewer's read made 33 of its saves retry in one night (7.3).
+            with shared.open_shared(path) as incoming:
                 while True:
                     chunk = incoming.read(1 << 20)
                     if not chunk:
@@ -691,6 +730,11 @@ class LocalCopy:
             return False
         try:
             replace_patiently(landing, target, tries=4, seconds=2.0, log=self.log)
+        except PermissionError as exc:
+            # A window on this PC has it open - the Mystic Crafting database is open for
+            # as long as the window runs.  Everything else carries on; this is tried again.
+            _remove_quietly(landing)
+            raise InUse(rel, exc) from exc
         except OSError as exc:
             _remove_quietly(landing)
             raise CannotWrite(rel, exc) from exc

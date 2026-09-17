@@ -33,7 +33,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from . import nas
+from . import nas, shared
 from .publish import PUBLISHED_FILENAME, published_root
 
 #: The viewer's own notes, under its state directory.
@@ -137,7 +137,7 @@ def published(settings: Any) -> dict[str, Any]:
         return found
     key = str(root)
     try:
-        found = nas.look(root / PUBLISHED_FILENAME, lambda p: json.loads(Path(p).read_text(encoding="utf-8")))
+        found = nas.look(root / PUBLISHED_FILENAME, shared.read_json)
     except (OSError, ValueError):
         with _LOCK:
             return dict(_LAST_PUBLISHED.get(key) or _read(_notes(settings) / LAST_READ_FILENAME))
@@ -264,7 +264,7 @@ def seed_from_the_mirror(settings: Any, *, log: Any = None) -> list[str]:
         try:
             target.parent.mkdir(parents=True, exist_ok=True)
             tmp = target.with_name(target.name + ".seeding.tmp")
-            nas.look(source, lambda p: shutil.copyfile(p, tmp), seconds=60)
+            nas.look(source, lambda p: shared.copy_from(p, tmp), seconds=60)
             os.replace(tmp, target)
         except OSError:
             continue
@@ -299,7 +299,7 @@ def merge_from_the_master(settings: Any, *, log: Any = None) -> dict[str, int]:
     for kind, described in records.KINDS.items():
         rel = "/".join(described.parts)
         try:
-            raw = nas.look(root / rel, lambda p: Path(p).read_bytes(), seconds=30)
+            raw = nas.look(root / rel, shared.read_bytes, seconds=30)
         except OSError:
             continue                                     # not published yet, or the NAS is not answering
         try:
@@ -360,7 +360,7 @@ def take_the_master_once(settings: Any, *, log: Any = None) -> dict[str, Any]:
         rel = "/".join(described.parts)
         source, target = root / rel, state / rel
         try:
-            text = nas.look(source, lambda p: Path(p).read_bytes(), seconds=60)
+            text = nas.look(source, shared.read_bytes, seconds=60)
         except OSError:
             continue                                     # not published: nothing to take
         mine = records.records_in(records.read_payload(target, kind), kind) if target.is_file() else {}

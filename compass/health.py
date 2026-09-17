@@ -656,6 +656,9 @@ def _data_cells(settings: Settings, now: _dt.datetime) -> list[Cell]:
     short = _vault_short_words(settings)
     if short:
         detail += f" · {short}"
+    carried = _characters_not_reread(jobs)
+    if carried:
+        detail += f" · {carried}"
     cells.append(Cell("account", "Account read", ago(read_at, now), detail,
                       problem=_overdue(due, now) or bool(short) or bool(failed)))
 
@@ -680,6 +683,21 @@ def _data_cells(settings: Settings, now: _dt.datetime) -> list[Cell]:
     if published is not None:
         cells.append(published)
     return cells
+
+
+def _characters_not_reread(jobs: Mapping[str, Any]) -> str:
+    """"8 characters not re-read since 02:01": what the newest read did not get back.
+
+    The rows for those characters are carried from the last read that had them
+    (compass.account), so nothing counts as gone; this says so out loud.
+    """
+    for name in ("holdings", "account"):
+        last = (jobs.get(name) or {}).get("last") or {}
+        said = [str(p) for p in last.get("problems") or [] if "did not come back" in str(p)]
+        if said:
+            return (f"{len(said)} character{'s' if len(said) > 1 else ''} not re-read since "
+                    f"{when(last.get('finished_at'))}")
+    return ""
 
 
 def _published_cell(settings: Settings, recorder: Mapping[str, Any] | None,

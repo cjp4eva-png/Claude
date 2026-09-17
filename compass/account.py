@@ -444,6 +444,9 @@ class AccountState:
     #: "not read yet" rather than "none".
     gear_read: bool = False
     characters: list[Character] = field(default_factory=list)
+    #: A character the newest read did not get back, and when it was last read whole:
+    #: its rows are carried from that read rather than counted as gone (block 3, 7.4).
+    not_reread: dict[str, str] = field(default_factory=dict)
     known_recipes: set[int] = field(default_factory=set)
     #: The skins the wardrobe has unlocked.  The only thing the API can confirm
     #: about a gem store offer, which is why "you own this" is shown for skins
@@ -737,6 +740,7 @@ class AccountState:
             return
         latest = files[-1]
         header, rows, trailer = iter_snapshot(latest)
+        rows = list(rows)
         for row in rows:
             if row.get("kind") == "area":
                 self.areas[str(row["area"])] = AreaStatus(str(row["area"]), bool(row.get("observed")),
@@ -754,6 +758,7 @@ class AccountState:
             holding.by_location[location] = holding.by_location.get(location, 0) + count
         self.holdings_at = header.get("started_at")
         self.problems.extend(str(p) for p in trailer.get("problems", []) or [])
+        self._carry_characters_forward(files[:-1], self._did_not_come_back(), bags=True)
         self._fill_last_observed(files[:-1])
 
     def _load_account(self, kind_dir: Path) -> None:
@@ -768,6 +773,7 @@ class AccountState:
         self._account_values(rows)
         self.account_at = at
         self.problems.extend(str(p) for p in trailer.get("problems", []) or [])
+        self._carry_characters_forward(files[:-1], self._did_not_come_back(), bags=False)
         self._carry_forward(files[:-1], set(AREA_ROWS) - asked)
         self._fill_last_observed(files[:-1])
         area_rows = [r for r in rows if r.get("kind") == "area"]
@@ -880,6 +886,79 @@ class AccountState:
         # How long the answer was, so a plan can tell a missing cap from no cap.
         if seen_vault_rows:
             self.vault_rows = seen_vault_rows
+
+    def _did_not_come_back(self) -> set[str]:
+        """The characters the newest read asked about and did not get back.
+
+        On 17 September at 02:01 the API answered 19 of 27 characters, the recorder
+        wrote the eight refusals down, and that snapshot became the newest one: every
+        screen counted 19 characters for ten minutes and a viewer's check failed.
+        """
+        if "characters" in self.areas and not self.areas["characters"].observed:
+            return set()                    # the whole read failed; that is said on its own
+        return {area.split(":", 1)[1] for area, status in self.areas.items()
+                if area.startswith("character:") and not status.observed}
+
+    def _carry_characters_forward(self, older: list[Path], missing: set[str], *, bags: bool) -> None:
+        """What a character held when it was last read whole, kept rather than lost.
+
+        ``bags``: the holdings snapshots carry what the character is holding; the account
+        snapshots carry the character itself, its crafting and its gear.
+        """
+        if not missing:
+            return
+        missing = set(missing)
+        for path in reversed(older[-LOOKBACK_SNAPSHOTS:]):
+            if not missing:
+                return
+            try:
+                header, rows, _ = iter_snapshot(path)
+                rows = list(rows)
+            except (OSError, ValueError):
+                continue
+            refused = {str(r["area"]).split(":", 1)[1] for r in rows
+                       if r.get("kind") == "area" and str(r.get("area") or "").startswith("character:")
+                       and not r.get("observed")}
+            seen = {str(r["area"]).split(":", 1)[1] for r in rows
+                    if r.get("kind") == "area" and str(r.get("area") or "").startswith("character:")
+                    and r.get("observed")}
+            seen |= {str(r.get("name") or "") for r in rows if r.get("kind") == "character"}
+            seen |= {str(r.get("character") or "") for r in rows if r.get("character")}
+            for name in sorted((missing & seen) - refused):
+                self._fold_one_character(rows, name, bags=bags)
+                if not self.not_reread.get(name):
+                    self.not_reread[name] = str(header.get("started_at") or "")
+                missing.discard(name)
+
+    def _fold_one_character(self, rows: list[Mapping[str, Any]], name: str, *, bags: bool) -> None:
+        """One character's rows from an older snapshot: its bags, or itself and its gear."""
+        for row in rows:
+            if str(row.get("character") or row.get("name") or "") != name:
+                continue
+            kind = str(row.get("kind") or "")
+            if kind == "area":
+                continue
+            if bags:
+                if kind in ("character", "equipped", "socketed") or row.get("item_id") is None:
+                    continue
+                try:
+                    item_id, count = int(row["item_id"]), int(row.get("count") or 0)
+                except (KeyError, TypeError, ValueError):
+                    continue
+                holding = self.holdings.setdefault(item_id, Holding())
+                holding.total += count
+                holding.by_location[name] = holding.by_location.get(name, 0) + count
+            elif kind in ("character", "equipped", "socketed"):
+                self._account_values([row])
+
+    def not_reread_words(self) -> str:
+        """"8 characters not re-read since 02:01", or ""."""
+        if not self.not_reread:
+            return ""
+        # Since the read that missed them, which is the one on screen.
+        clock = _when(self.holdings_at or self.account_at)
+        how_many = len(self.not_reread)
+        return f"{how_many} character{'s' if how_many > 1 else ''} not re-read since {clock}"
 
     def _carry_forward(self, older: list[Path], missing: set[str]) -> None:
         """Areas the latest snapshot did not ask about, from the last one that did.

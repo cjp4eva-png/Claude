@@ -151,6 +151,26 @@ class WriteTroubles:
 TROUBLES = WriteTroubles()
 
 
+def _replace_past_a_reader(source: str | os.PathLike[str], target: str | os.PathLike[str]) -> bool:
+    """Windows' ReplaceFileW: the one rename that goes through while another program is
+    reading the target, as long as that program allowed deletes when it opened it.
+
+    Measured on 17 September: with a reader that allows deletes, os.replace is refused
+    ([WinError 5]) and ReplaceFileW succeeds; with an ordinary reader both are refused.
+    A viewer reading the mirror once a minute made 33 of the publisher's saves retry in
+    one night, so both halves are needed: compass.shared for the read, this for the save.
+    """
+    if os.name != "nt":
+        return False
+    try:
+        import ctypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        return bool(kernel32.ReplaceFileW(str(target), str(source), None, 0x1, None, None))
+    except Exception:                                    # noqa: BLE001 - never worse than the retry below
+        return False
+
+
 def replace_patiently(source: str | os.PathLike[str], target: str | os.PathLike[str], *,
                       tries: int = RENAME_TRIES, seconds: float = RENAME_SECONDS,
                       log: Any = None) -> None:
@@ -168,6 +188,8 @@ def replace_patiently(source: str | os.PathLike[str], target: str | os.PathLike[
         try:
             os.replace(source, target)
         except PermissionError as exc:
+            if _replace_past_a_reader(source, target):
+                return                                   # a reader had it open; the save still landed
             if attempt == tries:
                 log.error("save refused %s", _fields(file=Path(target).name, tries=tries,
                                                      reason=why_not(exc)))

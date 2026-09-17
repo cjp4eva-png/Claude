@@ -268,11 +268,15 @@ def read_latest_said(state_dir: str | Path) -> tuple[Position | None, str]:
     file full of packets.  Now the last whole line of the day file answers, and
     the problem says "the position file was unreadable; last good 01:34".
     """
+    from .. import shared
+
     path = path_of(state_dir)
     if not path.is_file():
         return None, ""
     try:
-        found = json.loads(path.read_text(encoding="utf-8"))
+        # Read so the recorder can still rename its new one over it: this file is
+        # written every five seconds and read by every window (block 3, 7.3).
+        found = shared.read_json(path)
     except (OSError, ValueError):
         kept = _last_whole_line(state_dir)
         if kept is None:
