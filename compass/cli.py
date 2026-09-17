@@ -1932,6 +1932,62 @@ def _the_copy_for_check(settings: Settings) -> bool:
     return True
 
 
+def cmd_merge(args: argparse.Namespace) -> int:
+    """One pass of the merge job: what the other PCs wrote down, folded into his files.
+
+    The recorder does this once a minute on its own; this runs the same pass by hand,
+    and prints what it merged.  It refuses on a PC that only views.
+    """
+    from . import records
+    from .peers import PeerMerge
+
+    settings = load_settings(args.config)
+    configure_logging(replace(settings.logging, console=not getattr(args, "quiet", False)),
+                      secrets=[settings.api_key] if settings.api_key else [],
+                      filename=log_file_for(role="merge"))
+    records.use(settings)
+    merge = PeerMerge(settings, log=get_logger("merge"))
+    said = merge.look()
+    for machine, row in (said.get("machines") or {}).items():
+        print(f"{OK} {machine}: {row.get('lines', 0)} line(s) read, {row.get('applied', 0)} merged, "
+              f"{row.get('skipped', 0)} already here or skipped (up to seq {row.get('seq')})")
+    if not said.get("machines"):
+        print(f"{OK} nothing waiting from another PC.")
+    return 0
+
+
+def cmd_publish(args: argparse.Namespace) -> int:
+    """One pass of the publisher: every part of the mirror, brought up to date.
+
+    The recorder, the puller and the refresh job publish their own parts as they work;
+    this runs one pass of all of them by hand, for a scratch mirror in a test.
+    """
+    from .published_parts import (WrittenPages, puller_parts, recorder_parts, refresh_parts,
+                                  start_publishing)
+
+    settings = load_settings(args.config)
+    configure_logging(replace(settings.logging, console=not getattr(args, "quiet", False)),
+                      secrets=[settings.api_key] if settings.api_key else [],
+                      filename=log_file_for(role="publish"))
+    log = get_logger("publish")
+    written = WrittenPages(Path(settings.reference.directory))
+    done = 0
+    for program, parts in (("recorder", recorder_parts(settings)), ("refresh", refresh_parts(settings)),
+                           ("puller", puller_parts(settings, written))):
+        worker = start_publishing(settings, program, parts, log=log)
+        if worker is None:
+            print(f"{BAD} publishing is off in these settings (storage.published_directory is empty).")
+            return 1
+        try:
+            for name in list(worker.parts):
+                worker.dirty(name)
+            done += len(worker.run_once("big")) + len(worker.run_once("small")) + len(worker.run_once("packs"))
+        finally:
+            worker.stop()
+    print(f"{OK} published {done} part(s) to {settings.storage.published_directory}.")
+    return 0
+
+
 def cmd_check(args: argparse.Namespace) -> int:
     """Every data contract, and every golden question, against the data in use.
 
@@ -2434,6 +2490,14 @@ def build_parser() -> argparse.ArgumentParser:
     p = market.add_parser("status", help="what it recorded, when it is next due, and disk growth")
     p.set_defaults(func=cmd_market_status)
 
+    p = sub.add_parser("merge", help="fold in what the other PCs wrote down (the recorder does this once a minute)")
+    p.add_argument("--quiet", action="store_true", help=argparse.SUPPRESS)
+    p.set_defaults(func=cmd_merge)
+
+    p = sub.add_parser("publish", help="one pass of the mirror's publisher, by hand")
+    p.add_argument("--quiet", action="store_true", help=argparse.SUPPRESS)
+    p.set_defaults(func=cmd_publish)
+
     projects = sub.add_parser("projects", help="goals, what they need, and what to do next")
     projects_sub = projects.add_subparsers(dest="projects_command")
     p = projects_sub.add_parser("dead-ends", help="walk every legendary and collection; list where the data runs out")
@@ -2621,6 +2685,7 @@ def last_words(exc: BaseException, args: argparse.Namespace | None = None) -> st
 
 #: The commands that produce data, which a PC that only views never runs.
 PRODUCERS = {"cmd_market_run": "market recorder", "cmd_market_start": "market recorder",
+             "cmd_merge": "merge job", "cmd_publish": "publisher",
              "cmd_gw2app_run": "gw2.app puller", "cmd_gw2app_start": "gw2.app puller",
              "cmd_refresh_job_run": "refresh job", "cmd_refresh_job_start": "refresh job",
              "cmd_refresh": "refresh"}

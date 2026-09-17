@@ -124,35 +124,46 @@ class WhoIsAViewerTests(AMirror):
 
 
 class TheOwnersFilesTests(AMirror):
-    def test_the_first_open_starts_from_the_mirror_and_his_changes_here_stay(self) -> None:
-        from compass.viewer import seed_from_the_mirror
+    """His own files are records now (block 3): the first start takes the master whole,
+    and after that every record merges on its own."""
+
+    def test_the_first_start_takes_the_master_whole_and_keeps_what_was_here(self) -> None:
+        from compass import records
+        from compass.viewer import BEFORE_MERGE, take_the_master_once
 
         state = Path(self.settings.storage.state_directory)
-        self.assertEqual(["projects/projects.json"], seed_from_the_mirror(self.settings))
-        mine = state / "projects" / "projects.json"
+        mine = records.KINDS["projects"].path(state)
+        mine.parent.mkdir(parents=True, exist_ok=True)
         mine.write_text(json.dumps({"projects": [{"name": "made on CHINO-DESKTOP"}]}), encoding="utf-8")
+        said = take_the_master_once(self.settings)
+        self.assertEqual([], [p["name"] for p in json.loads(mine.read_text(encoding="utf-8"))["projects"]
+                              if p["name"] == "made on CHINO-DESKTOP"])
+        kept = Path(str(mine) + BEFORE_MERGE)
+        self.assertIn("made on CHINO-DESKTOP", kept.read_text(encoding="utf-8"), "its own copy is kept beside")
+        self.assertEqual(["made on CHINO-DESKTOP"],
+                         said["files"]["projects/projects.json"]["only_here"], "and the difference is written down")
+        self.assertEqual({}, take_the_master_once(self.settings), "once only")
+
+    def test_after_that_a_record_changed_here_stays_and_the_others_follow(self) -> None:
+        from compass import records
+        from compass.viewer import merge_from_the_master, take_the_master_once
+
+        state = Path(self.settings.storage.state_directory)
+        take_the_master_once(self.settings)
         theirs = self.mirror / "owner" / "projects" / "projects.json"
-        time.sleep(0.02)
-        theirs.write_text(json.dumps({"projects": [{"name": "changed on DEDICATED-PC"}]}), encoding="utf-8")
-        self.assertEqual([], seed_from_the_mirror(self.settings), "what he changed here is kept")
-        self.assertIn("made on CHINO-DESKTOP", mine.read_text(encoding="utf-8"))
-
-    def test_a_file_untouched_here_follows_the_mirror(self) -> None:
-        from compass.viewer import seed_from_the_mirror
-
-        seed_from_the_mirror(self.settings)
-        theirs = self.mirror / "owner" / "projects" / "projects.json"
-        time.sleep(0.02)
-        theirs.write_text(json.dumps({"projects": [], "newer": True}), encoding="utf-8")
-        self.assertEqual(["projects/projects.json"], seed_from_the_mirror(self.settings))
-
-    def test_the_one_time_sentence(self) -> None:
-        from compass.viewer import kept_here_once
-
-        self.assertEqual("Your pin is kept on this PC until the two PCs are merged.",
-                         kept_here_once(self.settings, "your pin"))
-        self.assertEqual("", kept_here_once(self.settings, "your project"), "once")
-        self.assertEqual("", kept_here_once(self.producer, "your pin"), "never on DEDICATED-PC")
+        records.save_merged(theirs, {"projects": [{"name": "Aurora", "priority": "High"},
+                                                  {"name": "Bolt", "priority": "Normal"}]},
+                            kind="projects", machine="DEDICATED-PC", journal=False)
+        merge_from_the_master(self.settings)
+        mine = records.KINDS["projects"].path(state)
+        records.save_merged(mine, {"projects": [{"name": "Aurora", "priority": "Low"},
+                                                {"name": "Bolt", "priority": "Normal"}]},
+                            kind="projects", machine="CHINO-DESKTOP", journal=False)
+        merge_from_the_master(self.settings)
+        found = {row["name"]: row for row in records.records_in(records.read_payload(mine, "projects"),
+                                                                "projects").values()}
+        self.assertEqual("Low", found["Aurora"]["priority"], "what he changed here stays until it comes back")
+        self.assertEqual("Normal", found["Bolt"]["priority"], "and the rest of the master lands beside it")
 
 
 class TheWindowOnAViewerTests(AMirror):
@@ -260,7 +271,7 @@ class TheNasStopsAnsweringTests(AMirror):
 
 
 class APinOnAViewerTests(AMirror):
-    def test_the_first_change_says_it_stays_here(self) -> None:
+    def test_a_change_he_makes_here_is_written_down_for_the_other_pc(self) -> None:
         import threading
         import urllib.request
 
@@ -278,10 +289,15 @@ class APinOnAViewerTests(AMirror):
                 return json.loads(r.read().decode("utf-8"))
 
         try:
-            first = post("/api/map/pin", {"clear": True})
-            self.assertEqual("Your pin is kept on this PC until the two PCs are merged.", first.get("kept_here"))
-            self.assertNotIn("kept_here", post("/api/map/pin", {"clear": True}))
-            self.assertEqual(first["kept_here"], state.kept_here_now())
+            from compass import records
+
+            state.load()
+            said = post("/api/watch", {"item_id": 1, "kind": "buy_orders_at_least", "price": 1})
+            self.assertNotIn("error", said, said)
+            lines = records.read_journal(records.journal_path(self.settings))
+            self.assertEqual(["watch"], [line["kind"] for line in lines], lines)
+            self.assertEqual(records.machine_now(), lines[0]["changed_on"])
+            self.assertEqual(1, lines[0]["seq"])
         finally:
             server.shutdown()
             server.server_close()

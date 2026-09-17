@@ -225,6 +225,8 @@ class MarketRecorder:
         #: The mirror on the NAS a window on another PC reads.  Started in
         #: run_forever, like the position listener: making a recorder publishes nothing.
         self.publishing: Any = None
+        #: The merge job: what the other PCs wrote down, folded into his files (block 3).
+        self.merging: Any = None
         #: Ids a sweep that stopped still owes its snapshot, by job: how many, and since when.
         self.owed: dict[str, dict[str, Any]] = {}
         # The recorder is the one program that is always on, so the recorder is
@@ -1261,6 +1263,7 @@ class MarketRecorder:
         self.positions.start()
         self._stop_event = stop
         self._start_publishing()
+        self._start_merging()
         while not stop.is_set():
             try:
                 self.run_once(stop=stop)
@@ -1268,6 +1271,7 @@ class MarketRecorder:
                 self.log.error("cycle failed %s", fields(error=f"{exc.__class__.__name__}: {exc}",
                                                         note="the recorder carries on"), exc_info=True)
                 self.cycles += 1
+            self._merge_from_the_other_pcs()
             self._move_old_days()
             if max_cycles is not None and self.cycles >= max_cycles:
                 break
@@ -1284,6 +1288,32 @@ class MarketRecorder:
         self.write_health()
         self.log.info("market recorder stopped after %d cycle(s)", self.cycles)
         return self.cycles
+
+    def _start_merging(self) -> None:
+        """What the other PCs wrote down is folded into his files here, once a minute."""
+        from .peers import PeerMerge
+
+        try:
+            self.merging = PeerMerge(self.settings, log=self.log, now=lambda: self.clock.now())
+        except Exception as exc:  # noqa: BLE001 - merging is never why the recorder does not start
+            self.log.warning("the merge job did not start %s", fields(error=f"{exc.__class__.__name__}: {exc}"))
+
+    def _merge_from_the_other_pcs(self) -> None:
+        """One pass of the merge job, between cycles: never while a sweep runs."""
+        if self.merging is None or self.doing:
+            return
+        from . import records
+
+        try:
+            said = self.merging.look()
+        except Exception as exc:  # noqa: BLE001 - the merge job is never why the recorder stops
+            self.log.warning("the merge job failed %s", fields(error=f"{exc.__class__.__name__}: {exc}",
+                                                              note="tried again next minute"), exc_info=True)
+            return
+        if said.get("applied"):
+            # His files changed here: the owner part publishes them within the minute.
+            self._publish("owner")
+        records.use(self.settings)
 
     def _start_publishing(self) -> None:
         """Beside the sweeps, never in their way: a big copy waits while a sweep runs."""

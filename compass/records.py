@@ -660,6 +660,27 @@ def trim_journal(settings: Any, *, merged_seq: int, days: int = TOMBSTONE_DAYS,
 
 # ------------------------------------------- applying somebody else's record --
 
+def catch_up_from_the_journal(settings: Any, *, log: Any = None) -> int:
+    """At a viewer's start: every change written down here that its file has not got.
+
+    The journal line is written before the file is, so a stop between the two loses
+    nothing: the file catches up from the journal here.  Applying a line twice changes
+    nothing - the record is merged by its stamp, not appended.
+    """
+    lines = read_journal(journal_path(settings))
+    caught = 0
+    for line in lines:
+        try:
+            if apply_line(settings.storage.state_directory, line, settings=settings, log=log):
+                caught += 1
+        except Exception as exc:  # noqa: BLE001 - one line is never why a window does not open
+            if log is not None:
+                log.warning("a change of this PC's own could not be caught up: %s", exc)
+    if caught and log is not None:
+        log.info("caught %d change(s) of this PC's up from the journal", caught)
+    return caught
+
+
 def apply_line(state_dir: str | os.PathLike[str], line: Mapping[str, Any], *, settings: Any = None,
                log: Any = None, now: Callable[[], _dt.datetime] | None = None) -> str:
     """One journal line into this PC's file, by the same rule as any other write.
@@ -732,6 +753,7 @@ def _words(kind: str, row: Mapping[str, Any], *, was: Mapping[str, Any] | None =
 
 
 __all__ = ["RecordFile", "KINDS", "KIND_NAMES", "Merged", "FileLock", "kind_of", "new_id", "records_in",
+           "catch_up_from_the_journal", "use", "settings_here",
            "record_key", "tombstones_in", "stamp_record", "merge_record", "save_merged", "read_payload",
            "note_loaded", "loaded_keys", "append_journal", "read_journal", "trim_journal", "journal_path",
            "apply_line", "last_seq", "machine_now", "master_machine", "REMOVED", "STAMPS", "BEFORE_IDS",

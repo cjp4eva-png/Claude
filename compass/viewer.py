@@ -36,12 +36,9 @@ from typing import Any
 from . import nas
 from .publish import PUBLISHED_FILENAME, published_root
 
-#: The sentence for a change he makes on a viewer.
-KEPT_HERE = "kept on this PC until the two PCs are merged"
 #: The viewer's own notes, under its state directory.
 VIEWER_DIRNAME = "viewer"
 SEEDED_FILENAME = "seeded.json"
-SAID_FILENAME = "said-kept-here.json"
 LAST_READ_FILENAME = "last-read.json"
 #: Written once, the first time this PC starts on the version whose records carry ids.
 TOOK_THE_MASTER = "took-the-master.json"
@@ -245,8 +242,15 @@ def seed_from_the_mirror(settings: Any, *, log: Any = None) -> list[str]:
         if log is not None:
             log.warning("could not read the published owner files: %s", exc)
         return []
+    from . import records
+
+    record_files = {"/".join(described.parts) for described in records.KINDS.values()}
     taken: list[str] = []
     for source, rel in listing:
+        if rel == "merged.json" or rel in record_files:
+            # His own records merge one by one (merge_from_the_master); DEDICATED-PC's
+            # memory of what it merged is not his file at all.
+            continue
         target = state / rel
         mine = target.stat().st_mtime_ns if target.is_file() else None
         if mine is not None:
@@ -274,6 +278,63 @@ def seed_from_the_mirror(settings: Any, *, log: Any = None) -> list[str]:
     if log is not None and taken:
         log.info("viewer took %d file(s) from the mirror%s", len(taken), " (the first time)" if first else "")
     return taken
+
+
+def merge_from_the_master(settings: Any, *, log: Any = None) -> dict[str, int]:
+    """The published master files, merged into this PC's own, record by record.
+
+    Block 1 took a published file whole where this PC had not touched it, and left it
+    alone where it had - so a change made here kept everything the recording PC changed
+    in the same file out.  Now every record is merged on its own (compass.records): what
+    he changed here stays until it comes back merged, and what the other PC changed
+    beside it lands at once.
+    """
+    from . import records
+
+    if not is_viewer(settings):
+        return {}
+    root = published_root(settings) / "owner"                            # type: ignore[operator]
+    state = Path(settings.storage.state_directory)
+    said: dict[str, int] = {}
+    for kind, described in records.KINDS.items():
+        rel = "/".join(described.parts)
+        try:
+            raw = nas.look(root / rel, lambda p: Path(p).read_bytes(), seconds=30)
+        except OSError:
+            continue                                     # not published yet, or the NAS is not answering
+        try:
+            payload = json.loads(raw.decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            if log is not None:
+                log.warning("the published %s did not read; it is left for the next minute", rel)
+            continue
+        lines = [{"kind": kind, "file": rel, "id": str(row.get("id") or ""), "record": row,
+                  "changed_at": row.get("changed_at"), "changed_on": row.get("changed_on")}
+                 for row in records.records_in(payload, kind).values()]
+        lines += [{"kind": kind, "file": rel, "id": str(row.get("id") or ""), "tombstone": row,
+                   "changed_at": row.get("removed_at"), "changed_on": row.get("removed_on")}
+                  for row in records.tombstones_in(payload).values()]
+        took = 0
+        for line in lines:
+            try:
+                if records.apply_line(state, line, settings=settings, log=log):
+                    took += 1
+            except Exception as exc:  # noqa: BLE001 - one record is never why a window stops
+                if log is not None:
+                    log.warning("a record of %s could not be taken: %s", rel, exc)
+        if took:
+            said[kind] = took
+            if log is not None:
+                log.info("took %d change(s) of %s from %s", took, rel, source_machine(settings))
+    return said
+
+
+def _name_of(row: Any, key: str) -> str:
+    """What a record is called in a sentence he reads: "Aurora", not its id."""
+    for field in ("name", "item", "what", "title"):
+        if str(row.get(field) or "").strip():
+            return str(row[field])
+    return str(row.get("id") or key)
 
 
 def take_the_master_once(settings: Any, *, log: Any = None) -> dict[str, Any]:
@@ -307,10 +368,10 @@ def take_the_master_once(settings: Any, *, log: Any = None) -> dict[str, Any]:
             theirs = records.records_in(json.loads(text.decode("utf-8")), kind)
         except (ValueError, UnicodeDecodeError):
             continue
-        only_here = [described.named_by(row) or key for key, row in mine.items()
-                     if described.named_by(row) not in {described.named_by(r) for r in theirs.values()}]
-        differed = [described.named_by(row) or key for key, row in mine.items()
-                    if described.named_by(row) in {described.named_by(r) for r in theirs.values()}
+        named = {described.named_by(r) for r in theirs.values()}
+        only_here = [_name_of(row, key) for key, row in mine.items() if described.named_by(row) not in named]
+        differed = [_name_of(row, key) for key, row in mine.items()
+                    if described.named_by(row) in named
                     and row != next(r for r in theirs.values() if described.named_by(r) == described.named_by(row))]
         if target.is_file():
             kept = Path(str(target) + BEFORE_MERGE)
@@ -340,21 +401,6 @@ def take_the_master_once(settings: Any, *, log: Any = None) -> dict[str, Any]:
                                "version where every record has an id. After this they merge record by record.",
                        **said})
     return said
-
-
-def kept_here_once(settings: Any, what: str) -> str:
-    """"Your pin is kept on this PC until the two PCs are merged.", the first time only."""
-    if not is_viewer(settings):
-        return ""
-    path = _notes(settings) / SAID_FILENAME
-    if _read(path).get("said_at"):
-        return ""
-    sentence = f"{what[:1].upper()}{what[1:]} is {KEPT_HERE}."
-    try:
-        _write(path, {"said_at": _now().isoformat(), "sentence": sentence})
-    except OSError:
-        pass
-    return sentence
 
 
 #: Where the mirror is on the owner's NAS, as a PC on his network sees it.
@@ -401,5 +447,5 @@ def refused(settings: Any, program: str) -> str:
 
 
 __all__ = ["is_viewer", "reads_copy", "read_root", "state_for_reading", "take_the_master_once", "BEFORE_MERGE", "cache_root", "published", "published_at", "source_machine",
-           "mirror_answers", "mirror_words", "not_published_words", "seed_from_the_mirror", "kept_here_once",
-           "refused", "KEPT_HERE", "viewer_template", "NO_KEY_ENV"]
+           "mirror_answers", "mirror_words", "not_published_words", "seed_from_the_mirror",
+           "merge_from_the_master", "refused", "viewer_template", "NO_KEY_ENV"]

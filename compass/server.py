@@ -189,7 +189,6 @@ class AppState:
     reads_copy = False
     copy_keeper: Any = None
     _listener: Any = None
-    _kept_here: tuple[str, float] = ("", 0.0)
 
     def __init__(self, settings: Settings, *, logger: Any = None) -> None:
         from .viewer import is_viewer, state_for_reading
@@ -203,8 +202,10 @@ class AppState:
         #: NAS and writes nothing of DEDICATED-PC's (see compass.viewer).
         self.viewer = is_viewer(settings)
         #: ...and one that reads its own copy of the mirror, kept once a minute (block 2).
+        from . import records
         from .local_copy import reads_copy
 
+        records.use(settings)
         self.reads_copy = reads_copy(settings)
         self.copy_keeper: Any = None
         self.opened_at = utc_now()
@@ -213,8 +214,6 @@ class AppState:
         self._listener: Any = None
         #: On a viewer: each screen's last answer, for when the NAS stops answering.
         self._payloads: dict[str, Any] = {}
-        #: On a viewer: the one-time "kept on this PC" sentence, and when it was said.
-        self._kept_here: tuple[str, float] = ("", 0.0)
         self.material_ids: set[int] = set()
         self.stage = "starting"
         self.loaded_at: _dt.datetime | None = None
@@ -2277,21 +2276,6 @@ class AppState:
         return (f"this PC has no API key; {what} {'are' if what.endswith('s') else 'is'} read on "
                 f"{source_machine(self.settings)}" + (f" and published at {last}" if last else ""))
 
-    def kept_here(self, what: str) -> str:
-        """The one-time sentence for a change he makes on a viewer, kept two minutes for the band."""
-        from .viewer import kept_here_once
-
-        said = kept_here_once(self.settings, what)
-        if said:
-            with self.lock:
-                self._kept_here = (said, time.monotonic())
-        return said
-
-    def kept_here_now(self) -> str:
-        with self.lock:
-            said, at = self._kept_here
-        return said if said and time.monotonic() - at < 120 else ""
-
     def remember_payload(self, key: str, payload: Any) -> None:
         with self.lock:
             if "_payloads" not in self.__dict__:
@@ -2407,6 +2391,13 @@ class AppState:
     def start_background(self) -> None:
         def run() -> None:
             self.remove_leftovers()
+            if self.viewer:
+                from . import records
+
+                try:
+                    records.catch_up_from_the_journal(self.settings, log=self.log)
+                except Exception as exc:  # noqa: BLE001 - the window opens on what it has
+                    self.log.warning("could not catch up this PC's own changes: %s", exc)
             if self.reads_copy:
                 # The owner's files are taken by the copy's refresher, with the rest.
                 self.start_copy_keeper()
@@ -2417,11 +2408,12 @@ class AppState:
                 if not self.wait_for_the_copy():
                     return
             elif self.viewer:
-                from .viewer import seed_from_the_mirror, take_the_master_once
+                from .viewer import merge_from_the_master, seed_from_the_mirror, take_the_master_once
 
                 try:
                     take_the_master_once(self.settings, log=self.log)
                     seed_from_the_mirror(self.settings, log=self.log)
+                    merge_from_the_master(self.settings, log=self.log)
                 except Exception as exc:  # noqa: BLE001 - the window opens on what it has
                     self.log.warning("could not take the owner's files from the mirror: %s", exc)
                 try:
@@ -3249,13 +3241,6 @@ class CompassHandler(BaseHTTPRequestHandler):
             # Every answer carries the band's words, from what the copy's refresher wrote
             # down: never a look at the NAS.
             payload = {**payload, "mirror": self.state.copy_words()}
-        kept = getattr(self, "_kept_here_what", None)
-        if kept and status == 200 and isinstance(payload, dict) and not payload.get("error") \
-                and payload.get("ok", True) is not False:
-            said = self.state.kept_here(kept)
-            if said:
-                payload = {**payload, "kept_here": said}
-            self._kept_here_what = None
         body = json.dumps(payload, default=str).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -3422,7 +3407,6 @@ class CompassHandler(BaseHTTPRequestHandler):
                     if state.reads_copy:
                         payload["mirror"] = state.copy_words()
                         down = ""                    # the copy is read whatever the NAS does
-                    payload["kept_here"] = state.kept_here_now()
                     remembered = state.remembered_payload("game_update")
                     payload["game_update"] = remembered if down else update_words(state.settings)
                     if not down:
@@ -3636,12 +3620,6 @@ class CompassHandler(BaseHTTPRequestHandler):
             return {"ok": True, "open": project.name, "step": step, "chosen": project.chosen.get(step)}
         raise ValueError(f"not found: {path}")
 
-    #: The changes a viewer keeps on its own PC, by the words of the screen.
-    KEPT_HERE_WHAT = (("/api/map/pin", "your pin"), ("/api/watch", "your watch condition"),
-                      ("/api/projects", "your project"), ("/api/command/", "your list"),
-                      ("/api/alerts", "your alert"), ("/api/recipes", "your recipe"),
-                      ("/api/holdback", "what you hold back"), ("/api/ledger", "your trade"))
-
     def do_POST(self) -> None:  # noqa: N802
         parsed = urllib.parse.urlparse(self.path)
         length = int(self.headers.get("Content-Length") or 0)
@@ -3661,14 +3639,6 @@ class CompassHandler(BaseHTTPRequestHandler):
         except (UnicodeDecodeError, json.JSONDecodeError):
             self._json({"error": "the request was not JSON"}, 400)
             return
-        # On a viewer, a change he makes stays on this PC until the two PCs are
-        # merged, and the first one says so.
-        self._kept_here_what = None
-        if getattr(self.state, "viewer", False):
-            for prefix, what in self.KEPT_HERE_WHAT:
-                if parsed.path.startswith(prefix):
-                    self._kept_here_what = what
-                    break
         if parsed.path == "/api/health/flash":
             # The page asks the window to flash its taskbar button once, for a
             # problem it has just shown for the first time.  Nothing else can

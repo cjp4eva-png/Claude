@@ -45,7 +45,7 @@ import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 
 from gw2api.observability import fields, get_logger
 from gw2api.storage import replace_patiently, why_not, write_json_atomically
@@ -74,6 +74,8 @@ KEEP_SNAPSHOTS: dict[str, int | None] = {
 }
 #: The kinds whose market index the window reads.
 INDEXED_KINDS = ("listings", "listings-watch")
+#: Nothing is said about a change of his until it has waited this long (decided).
+WAITING_SECONDS = 120.0
 
 
 class CopyRefused(RuntimeError):
@@ -257,7 +259,7 @@ def band_words(settings: Any, *, opened_at: _dt.datetime | None = None) -> str:
     refreshed = _parse(record.get("refreshed_at"))
     if opened_at is not None and (refreshed is None or refreshed < opened_at):
         return f"showing the copy from {_hm(copy_time(record))}; refreshing from the NAS"
-    return ""
+    return waiting_words(settings)
 
 
 def no_copy_words(record: dict[str, Any]) -> str:
@@ -272,6 +274,23 @@ def nas_down_words(record: dict[str, Any]) -> str:
     if not copy_ready(record):
         return no_copy_words(record)
     return f"the NAS is not answering since {_hm(record['nas_down_since'])}; showing the copy from {_hm(copy_time(record))}"
+
+
+def waiting_words(settings: Any, *, now: _dt.datetime | None = None) -> str:
+    """"1 change waiting for DEDICATED-PC since 14:31", or "" while nothing has waited
+    two minutes (decided: nothing is said under two minutes)."""
+    if not reads_copy(settings):
+        return ""
+    record = read_record(settings)
+    now = now or _utc_now()
+    waiting = [row for row in (record.get("waiting") or [])
+               if isinstance(row, Mapping) and _parse(row.get("changed_at")) is not None
+               and (now - _parse(row.get("changed_at"))).total_seconds() >= WAITING_SECONDS]
+    if not waiting:
+        return ""
+    since = min(str(row.get("changed_at")) for row in waiting)
+    return (f"{len(waiting)} change{'s' if len(waiting) > 1 else ''} waiting for {_machine(record)} "
+            f"since {_hm(since)}")
 
 
 def health_words(settings: Any) -> tuple[str, str, bool]:
@@ -468,7 +487,9 @@ class LocalCopy:
                 seed_from_the_mirror(self.settings, log=self.log)
                 if nas.answering(self.mirror):                   # else taken again next minute
                     mine[OWNER_PART] = {"published_at": owner, "copied_at": self.now().isoformat()}
+            self._take_his_changes_back()
             self._land_published(raw)
+            said["journal"] = self._publish_the_journal(published)
         except nas.NasNotAnswering as exc:
             self._nas_down(exc)
             said["problem"] = nas_down_words(self.record)
@@ -567,6 +588,65 @@ class LocalCopy:
             "files": len(wanted), "bytes": sum(stat[0] for stat in wanted.values())}
         self._save_quietly()
         return copied, removed, size
+
+    def _take_his_changes_back(self) -> None:
+        """What the recording PC has merged and published, back into this PC's files,
+        record by record (block 3, section 5).  Once a minute, with the refresh."""
+        from .viewer import merge_from_the_master
+
+        try:
+            merge_from_the_master(self.settings, log=self.log)
+        except Exception as exc:  # noqa: BLE001 - never why a refresh stops
+            self.log.warning("his files could not be taken back %s", fields(error=str(exc)))
+
+    # -- what this PC changed ------------------------------------------------------
+
+    def _publish_the_journal(self, published: Mapping[str, Any]) -> int:
+        """This PC's journal to peers/<MACHINE>/changes.jsonl: the second and last thing a
+        viewer writes under the mirror.  Lines the recording PC has merged are trimmed.
+
+        Returns how many changes are still waiting to be merged.
+        """
+        from . import records
+        from .publish import PEERS_DIRNAME
+
+        path = records.journal_path(self.settings)
+        machine = records.machine_now()
+        merged = self._merged_seq(machine)
+        if merged:
+            records.trim_journal(self.settings, merged_seq=merged)
+        if not path.is_file():
+            return 0
+        raw = path.read_bytes()
+        if raw != self.record.get("journal_bytes_hint"):
+            target = self.mirror / PEERS_DIRNAME / machine / records.JOURNAL_FILENAME
+
+            def put(_: str) -> None:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                landing = target.with_name(f"{target.name}.{uuid.uuid4().hex[:8]}{COPYING}")
+                landing.write_bytes(raw)
+                replace_patiently(landing, target, tries=4, seconds=2.0, log=self.log)
+
+            nas.look(target.parent, put, seconds=LIST_SECONDS, again=True)
+            self.record["journal_bytes_hint"] = len(raw)
+        self.record["journal_seq"] = records.last_seq(path)
+        self.record["journal_merged_seq"] = merged
+        waiting = [line for line in records.read_journal(path, after=merged)]
+        self.record["waiting"] = [{"seq": line.get("seq"), "changed_at": line.get("changed_at")}
+                                  for line in waiting]
+        return len(waiting)
+
+    def _merged_seq(self, machine: str) -> int:
+        """What the recording PC says it has merged of this PC's journal."""
+        from .publish import PUBLISHED_FILENAME                      # noqa: F401 - the shape below
+
+        try:
+            said = nas.look(self.mirror / "owner" / "merged.json",
+                            lambda p: json.loads(Path(p).read_text(encoding="utf-8")), seconds=10, again=True)
+        except (OSError, ValueError):
+            return int(self.record.get("journal_merged_seq") or 0)
+        row = (said.get("machines") or {}).get(machine) or {}
+        return int(row.get("seq") or 0)
 
     def _copy_one(self, rel: str, size: int) -> bool:
         """One file, whole: poured beside its name from the NAS, then renamed.  False when
@@ -747,5 +827,6 @@ class CopyKeeper:
 
 
 __all__ = ["LocalCopy", "CopyKeeper", "CopyPart", "CopyRefused", "CannotWrite", "PARTS", "LOAD_PARTS",
+           "waiting_words", "WAITING_SECONDS",
            "KEEP_SNAPSHOTS", "reads_copy", "copy_root", "read_record", "copy_ready", "copy_time", "copy_bytes",
            "band_words", "nas_down_words", "no_copy_words", "health_words", "REFRESH_SECONDS"]

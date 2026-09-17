@@ -25,6 +25,9 @@ WHOLE_KINDS = ("transactions",)
 #: currency rates the plans spend, and the trades he wrote down by hand.
 OWNER_FOLDERS = ("projects", "recipes", "alerts", "command-center", "graph", "ledger")
 OWNER_FILES = (("market", "watch.json"),)
+#: ...and what this PC has merged of the other PCs' journals, published at the root of
+#: owner/ so a viewer can count what is still waiting (block 3, section 4).
+OWNER_ELSEWHERE = ((("peers", "merged.json"), "owner/merged.json"),)
 #: Owner files that are logs of what happened rather than what he set.
 OWNER_SKIPPED = ("log.jsonl", "watch.jsonl")
 #: Folders in the reference directory that belong to someone else or to one PC:
@@ -49,6 +52,8 @@ def _owner_files(state: Path) -> list[tuple[Path, str]]:
             found.append((path, rel))
     for parts in OWNER_FILES:
         found += one(state.joinpath(*parts), "owner/" + "/".join(parts))
+    for parts, rel in OWNER_ELSEWHERE:
+        found += one(state.joinpath(*parts), rel)
     return found
 
 
@@ -175,4 +180,4 @@ def publishing_health(worker: PublishWorker | None) -> dict[str, Any] | None:
 
 
 __all__ = ["recorder_parts", "refresh_parts", "puller_parts", "WrittenPages", "start_publishing",
-           "publishing_health", "OWNER_FOLDERS", "OWNER_FILES", "RECENT_KINDS", "WHOLE_KINDS"]
+           "publishing_health", "OWNER_FOLDERS", "OWNER_FILES", "OWNER_ELSEWHERE", "RECENT_KINDS", "WHOLE_KINDS"]

@@ -1229,14 +1229,32 @@ def _peer_rows(settings: Settings, now: _dt.datetime) -> list[Row]:
         machine = str(peer.get("machine") or "another PC").upper()
         written = parse_time(str(peer.get("written_at") or ""))
         name = f"{machine} window"
+        waiting = _changes_waiting(settings, machine, now)
         if written is not None and now - written <= PEER_ALLOWANCE:
             read = peer.get("read_mirror_at") or peer.get("written_at")
-            rows.append(Row(f"peer-{machine}", name, Chip("alive"), f"alive, read the mirror at {when(read)}",
+            rows.append(Row(f"peer-{machine}", name, Chip("alive"),
+                            f"alive, read the mirror at {when(read)}" + waiting,
                             [str(peer.get("window_words") or "")] if peer.get("window_words") else []))
         else:
             rows.append(Row(f"peer-{machine}", name, Chip("not heard from", "warn"),
-                            f"not heard from since {when(peer.get('written_at'))}", []))
+                            f"not heard from since {when(peer.get('written_at'))}" + waiting, []))
     return rows
+
+
+def _changes_waiting(settings: Settings, machine: str, now: _dt.datetime) -> str:
+    """" · 2 changes waiting": what that PC wrote down that this one has not merged."""
+    from .local_copy import WAITING_SECONDS
+    from .peers import waiting_for_this_pc
+
+    try:
+        lines = waiting_for_this_pc(settings, machine)
+    except Exception:                                # noqa: BLE001 - a row is never what fails
+        return ""
+    old = [line for line in lines
+           if (parse_time(str(line.get("changed_at") or "")) or now) <= now - _dt.timedelta(seconds=WAITING_SECONDS)]
+    if not old:
+        return ""
+    return f" · {len(old)} change{'s' if len(old) > 1 else ''} waiting"
 
 
 def _own_window_row(settings: Settings, now: _dt.datetime) -> Row:
