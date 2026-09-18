@@ -53,9 +53,9 @@ class OnePartAtATime(unittest.TestCase):
         self.state.reload_part = self._watched(self.state.reload_part)     # type: ignore[method-assign]
 
     def _watched(self, real):  # type: ignore[no-untyped-def]
-        def reload_part(part: str) -> float:
+        def reload_part(part: str, why=()):                    # noqa: ANN001, ANN202
             self.parts.append(part)
-            return real(part)
+            return real(part, why)
         return reload_part
 
     def test_nothing_moved_reloads_nothing(self) -> None:
@@ -163,8 +163,10 @@ class WhatTheLogSays(unittest.TestCase):
         write_prices(root / "archive" / "market", NOW - _dt.timedelta(minutes=1),
                      {1: (100, 10, 200, 5)}, run="q")
         state.refresh_if_changed()
-        self.assertTrue(any(line.startswith("reloaded prices in ") and line.endswith(" s")
-                            for line in heard.lines), heard.lines)
+        said = [line for line in heard.lines if line.startswith("reloaded prices in ")]
+        self.assertTrue(said, heard.lines)
+        # ...and says which mark moved, because three marks belong to this part.
+        self.assertRegex(said[0], r"^reloaded prices in \d+\.\d s \(prices \S+ -> \S+\)$")
 
     def test_the_reference_data_says_so_too(self) -> None:
         root = temp_root()

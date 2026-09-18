@@ -41,7 +41,7 @@ import urllib.parse
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Iterable, Mapping
 
 from gw2api.clock import utc_now
 from gw2api.client import GW2Client
@@ -2558,12 +2558,28 @@ class AppState:
                  if kind in PART_OF_MARK and held.get(kind) != value}
         return [part for part in PART_ORDER if part in moved]
 
-    def reload_part(self, part: str) -> float:
+    def marks_that_moved(self, part: str, fresh: Mapping[str, str]) -> list[str]:
+        """Which of this part's marks moved, and from what to what.
+
+        The part alone was not enough to read a log by: three marks belong to the
+        prices part and two to the books, and a window reloading twice in a
+        minute could not be told from one reloading once for two reasons.
+        """
+        held = dict(self._marks or {})
+        said = []
+        for kind, value in fresh.items():
+            if PART_OF_MARK.get(kind) != part or held.get(kind) == value:
+                continue
+            was, now = str(held.get(kind) or "nothing"), str(value or "nothing")
+            said.append(f"{kind} {was[:24]} -> {now[:24]}")
+        return said
+
+    def reload_part(self, part: str, why: Iterable[str] = ()) -> float:
         """Read one part of the data again, and only what that part feeds.
 
-        Each one says in the log what it was and how long it took, so a window
-        that reloads every minute says which part is moving (step 6, block 6,
-        section 1).
+        Each one says in the log what it was, what moved and how long it took, so
+        a window that reloads every minute says which part is moving and why
+        (step 6, block 6, section 1).
         """
         started = time.monotonic()
         if part == "prices":
@@ -2581,7 +2597,8 @@ class AppState:
         else:                                        # pragma: no cover - PART_ORDER holds the rest
             raise ValueError(f"there is no part called {part}")
         seconds = time.monotonic() - started
-        self.log.info("reloaded %s in %.1f s", part, seconds)
+        said = "; ".join(why)
+        self.log.info("reloaded %s in %.1f s%s", part, seconds, f" ({said})" if said else "")
         return seconds
 
     def forget_the_plans(self) -> None:
@@ -2656,7 +2673,7 @@ class AppState:
             self.log.info("reloaded reference in %.1f s", self.load_seconds)
             return True
         for part in moved:
-            self.reload_part(part)
+            self.reload_part(part, self.marks_that_moved(part, fresh))
             # This part's marks, the moment it has been read, rather than all of
             # them at the end: a plan asked for in between was built on a mark
             # that was about to change and thrown away for nothing - the same
