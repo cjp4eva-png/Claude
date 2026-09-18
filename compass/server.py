@@ -64,7 +64,7 @@ from .graph.currencies import COIN_ID, GEM_ID
 from .graph.factory import (build_graph, currencies_a_plan_pays_in, ensure_rates,
                             price_what_the_plans_spend, prices_behind_the_rates,
                             stale_currencies, state_path)
-from .graph.loaders import Price, SnapshotIndex, _latest_complete
+from .graph.loaders import Price, _latest_complete
 from .graph.model import Book, Item, Step, Tier, format_gold
 from .graph.valuation import Graph, listing_fee, net_after_fees, net_of_a_sale
 from .holdings import fetch_holdings
@@ -1303,24 +1303,6 @@ class AppState:
 
     # -- loading ------------------------------------------------------------
 
-    def index_the_books(self, market: Any) -> None:
-        """Index the newest order-book sweeps, so a lookup does not re-read the file.
-
-        Its own method because the books are read again on their own when a newer
-        sweep lands, without the item data being read again with them (step 6,
-        block 6, section 1).
-        """
-        index_dir = state_path(self.settings, "market", "index")
-        archive = Path(self.settings.storage.directory) / "market"
-        published_index = market.published_index_dir
-        for kind in ("listings", "listings-watch"):
-            latest = _latest_complete(archive / kind)
-            if latest is None:
-                continue
-            if SnapshotIndex.ensure(latest, index_dir / kind,
-                                    published=published_index / kind if published_index else None) is not None:
-                market._scanned[str(latest)] = 1              # the next lookup goes through the index
-
     def load(self) -> None:
         started = time.monotonic()
         if self.viewer:
@@ -1330,8 +1312,9 @@ class AppState:
         marks = self.marks()
         self.stage = "reading item data and prices"
         graph = build_graph(self.settings)
-        self.stage = "indexing buy orders and sell listings"
-        self.index_the_books(graph.market)
+        # The order books are not read here at all: the index of a snapshot is made
+        # on the first lookup that walks it (block 7, section 2), so a window that
+        # opens on the Command Center never pays for a book nobody asked about.
         self.stage = "reading your trades"
         ledger = Ledger.load(self.settings.storage.directory, self.manual_path, again=self.ledger)
         material_ids = self._load_materials()
@@ -2641,7 +2624,6 @@ class AppState:
             was = graph.market
         fresh = replace(was, _books={}, _book_missing=set(), _book_loaded_for=set(),
                         _scanned={}, listings_at=None, watch_at=None)
-        self.index_the_books(fresh)
         with self.lock:
             if self.graph is not None:
                 self.graph = self.graph.again_with(market=fresh)

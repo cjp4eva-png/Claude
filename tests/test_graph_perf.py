@@ -37,13 +37,19 @@ class CostMemoTests(unittest.TestCase):
 
 
 class SnapshotIndexTests(unittest.TestCase):
-    def test_the_second_lookup_in_a_snapshot_builds_and_uses_the_index(self) -> None:
+    def test_the_first_lookup_in_a_snapshot_builds_and_uses_the_index(self) -> None:
+        """Block 7, section 2: the index is made by the first lookup that walks
+        this snapshot, not by the reload that noticed it and not by the second
+        lookup.  It used to be made when the sweep landed, which put 5.3 s on
+        DEDICATED-PC's reload and 6.2 s on a viewer's for a book nobody had asked
+        about; before that the first lookup scanned the whole file and only the
+        second one indexed it, so the file was read twice."""
         root = temp_root()
         _, _ = build_world(root, book_missing=[12])
         index_dir = root / "state" / "market" / "index"
         market = MarketData.load(root / "archive", index_dir)
         market.ensure_books([1])
-        self.assertFalse(index_dir.exists(), "the first request is a plain scan")
+        self.assertTrue(index_dir.exists(), "the first lookup made it")
         market.ensure_books([4])
         latest = _latest_complete(root / "archive" / "market" / "listings")
         stem = latest.name.split(".jsonl")[0]

@@ -386,8 +386,14 @@ class MarketData:
             # can touch is asked for together).  A second request for the same file means the
             # walk found something the preload could not foresee; from then on an index of
             # the file answers each lookup by itself.
+            # The index is made - or DEDICATED-PC's taken - on the first lookup that
+            # needs this snapshot, and kept (step 6, block 7, section 2).  It used to
+            # be made the moment a sweep landed, which put 5.3 s on DEDICATED-PC's
+            # reload and 6.2 s on a viewer's for a book nobody had asked about yet;
+            # and before that, the first lookup scanned the whole 20 MB file and only
+            # the second one indexed it, so the work was done twice.
             index = None
-            if self.index_dir is not None and self._scanned.get(str(latest), 0) >= 1:
+            if self.index_dir is not None:
                 index = SnapshotIndex.ensure(latest, self.index_dir / kind,
                                              published=(self.published_index_dir / kind
                                                         if self.published_index_dir else None))
