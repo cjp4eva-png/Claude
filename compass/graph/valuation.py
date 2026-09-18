@@ -361,6 +361,27 @@ class Graph:
         self._offers_costing: dict[int, tuple[VendorOffer, ...]] = {}
         self._value_books_for: set[int] = set()
 
+    def again_with(self, *, market: MarketData | None = None,
+                   account: "AccountState | None" = None) -> "Graph":
+        """This graph with one part read again, and every other part the same object.
+
+        A new graph rather than a change in place (step 6, block 6, section 1): a
+        cost walk or a plan build holds the graph it started on, and swapping a
+        part underneath it would leave half its answer worked out from prices
+        that have gone.  The reference data, the research tables and the curated
+        ones are read only and are shared; nothing costed is, because every memo
+        was worked out from the part that has just moved.
+        """
+        return Graph(self.reference, market if market is not None else self.market,
+                     account if account is not None else self.account,
+                     curated=self.curated, places=self.places, research=self.research,
+                     promotions=self.promotions, drops=self.drops, salvage=self.salvage,
+                     pact=self.pact, vault=self.vault, gw2app=self.gw2app,
+                     currency_rates=self.currency_rates,
+                     currency_overrides=self.currency_overrides,
+                     yours=self.yours, disagreements=self.disagreements,
+                     max_depth=self.max_depth, journal=self.journal)
+
     def account_changed(self, account: "AccountState | None") -> None:
         """A newer read of the account.
 

@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import gzip
+import hashlib
 import json
 import mimetypes
 import threading
@@ -97,6 +98,32 @@ SPANS: dict[str, _dt.timedelta | None] = {
     "7d": _dt.timedelta(days=7), "30d": _dt.timedelta(days=30), "1y": _dt.timedelta(days=365), "all": None,
 }
 REFRESH_SECONDS = 30.0
+
+#: Which part of the resident data each mark belongs to (step 6, block 6,
+#: section 1).  A mark that moves reloads its own part and nothing else: on the
+#: PC he plays on, every reload used to rebuild the item data, the books and the
+#: plans for a change that touched one of them - 7 to 30 seconds, most minutes.
+PART_OF_MARK: dict[str, str] = {
+    "prices": "prices", "exchange": "prices",
+    "listings": "listings", "listings-watch": "listings",
+    "holdings": "account", "account": "account",
+    "transactions": "trades", "manual": "trades",
+    "recipes": "recipes", "disagreements": "recipes",
+    "projects": "projects",
+    "reference": "reference",
+}
+#: The order the parts are reloaded in, and the words the log uses for each.
+#: The reference data is first because everything else rests on it: when it has
+#: moved, the whole world is read again and the rest of this list is moot.
+PART_ORDER: tuple[str, ...] = ("reference", "prices", "listings", "account", "trades",
+                               "recipes", "projects")
+#: The marks a plan is built from.  A health file and a series bucket are in
+#: neither this nor PART_OF_MARK: they reload nothing, and no plan rests on
+#: them.  A newer order book is not here either - a plan keeps the money it was
+#: worked out with, and its own price age says when that was - so a watch-lane
+#: sweep every five minutes cannot throw away a build he waited half a minute for.
+PLAN_MARKS: tuple[str, ...] = ("reference", "prices", "holdings", "account",
+                               "recipes", "disagreements", "projects")
 
 #: The route kinds, in the game's own words.
 ROUTE_LABELS = {"tp_buy": "Buy", "craft": "Craft", "forge": "Mystic Forge", "vendor_buy": "Vendor",
@@ -781,15 +808,27 @@ class AppState:
         return None
 
     def _mark_of(self, graph: Graph, store: Any) -> tuple[Any, ...]:
-        """What a plan is built from: the projects file, the reference data, and
-        the account snapshot.  When none of those has moved, neither has any
-        plan, and walking every cost tree again costs a minute he watches."""
+        """What a plan is built from: the projects file, the item data, the prices,
+        what he holds and his own recipes.  When none of those has moved, neither
+        has any plan, and walking every cost tree again costs a minute he watches.
+
+        Never the time of the window's last reload (step 6, block 6, section 1):
+        the window reloads a part at a time now, and keying on the reload threw
+        every plan away when a health file or a series bucket had landed - which
+        nothing on a plan rests on.
+        """
         try:
             stamp = self.projects_path.stat().st_mtime_ns
         except OSError:
             stamp = 0
         account_at = getattr(getattr(graph, "account", None), "account_at", "") or ""
-        return (stamp, self.loaded_at.isoformat() if self.loaded_at else "", len(store), account_at)
+        return (stamp, self.plan_data_mark(), len(store), account_at)
+
+    def plan_data_mark(self) -> str:
+        """The marks of the parts a plan is built from, as one word."""
+        with self.lock:
+            held = dict(self._marks or {})
+        return "|".join(str(held.get(kind) or "") for kind in PLAN_MARKS)
 
     #: How long the last plan build actually took, so the screen can say it
     #: rather than guess.  Kept on disk as well as in memory: the first look
@@ -890,6 +929,12 @@ class AppState:
             except OSError:
                 pass
             mark = (stamp, mark[1], mark[2], mark[3])
+            # ...and the window's own mark of the file, or the next refresh would
+            # read this save as his projects having changed and drop the plans
+            # again (step 6, block 6, section 1).
+            with self.lock:
+                if self._marks is not None:
+                    self._marks["projects"] = self.marks()["projects"]
         built = {"plans": plans, "reservations": reservations, "overlaps": shared}
         with self.lock:
             self._plans, self._plans_mark = built, mark
@@ -1208,22 +1253,71 @@ class AppState:
                 out[name] = str(path.stat().st_mtime_ns) if path.is_file() else ""
             except OSError:
                 out[name] = ""
-        # And the reference data, which the refresh job adopts while this is
-        # running.  The manifest is rewritten on every adoption, so its stamp is
-        # the one thing that says "the item data you are holding is out of date"
-        # - without it nothing here would notice until somebody restarted it.
-        manifest = Path(self.settings.reference.directory) / MANIFEST_FILENAME
+        # His projects, which a merge from the other PC lands in this file while
+        # this is running (block 3).  What it reloads is the plans: the file
+        # itself is read afresh on every request.
         try:
-            out["reference"] = str(manifest.stat().st_mtime_ns) if manifest.is_file() else ""
+            out["projects"] = str(self.projects_path.stat().st_mtime_ns) if self.projects_path.is_file() else ""
         except OSError:
-            out["reference"] = ""
+            out["projects"] = ""
+        # And the reference data, which the refresh job adopts while this is
+        # running.  The manifest is rewritten on every adoption, so it is the one
+        # thing that says "the item data you are holding is out of date" - without
+        # it nothing here would notice until somebody restarted it.
+        out["reference"] = self.reference_mark()
         return out
+
+    def reference_mark(self) -> str:
+        """Which datasets the manifest names, and which copy of each.
+
+        Read from the manifest's own words, never from its timestamp.  The
+        refresh job rewrites the file whenever it has merely looked at a source
+        ("last_checked"), and on the PC he plays on the copy of it is brought
+        over with a new timestamp of its own; both used to read as "the item data
+        has changed" and rebuilt the whole world for nothing.  A dataset actually
+        adopted changes its file, its hash, its version or its adopted time, and
+        any of those changes this (step 6, block 6, section 1).
+        """
+        manifest = Path(self.settings.reference.directory) / MANIFEST_FILENAME
+        if not manifest.is_file():
+            return ""
+        try:
+            said = json.loads(manifest.read_text(encoding="utf-8"))
+            sources = said.get("sources") or {}
+            named = "\n".join(
+                "|".join(str((sources.get(name) or {}).get(field) or "")
+                         for field in ("file", "content_hash", "upstream_version", "adopted_at", "bytes"))
+                for name in sorted(sources))
+        except (OSError, ValueError, AttributeError, TypeError):
+            try:
+                return str(manifest.stat().st_mtime_ns)   # unreadable: its time is all there is
+            except OSError:
+                return ""
+        return hashlib.sha256(named.encode("utf-8")).hexdigest()
 
     @property
     def loaded(self) -> bool:
         return self.graph is not None and self.ledger is not None
 
     # -- loading ------------------------------------------------------------
+
+    def index_the_books(self, market: Any) -> None:
+        """Index the newest order-book sweeps, so a lookup does not re-read the file.
+
+        Its own method because the books are read again on their own when a newer
+        sweep lands, without the item data being read again with them (step 6,
+        block 6, section 1).
+        """
+        index_dir = state_path(self.settings, "market", "index")
+        archive = Path(self.settings.storage.directory) / "market"
+        published_index = market.published_index_dir
+        for kind in ("listings", "listings-watch"):
+            latest = _latest_complete(archive / kind)
+            if latest is None:
+                continue
+            if SnapshotIndex.ensure(latest, index_dir / kind,
+                                    published=published_index / kind if published_index else None) is not None:
+                market._scanned[str(latest)] = 1              # the next lookup goes through the index
 
     def load(self) -> None:
         started = time.monotonic()
@@ -1235,16 +1329,7 @@ class AppState:
         self.stage = "reading item data and prices"
         graph = build_graph(self.settings)
         self.stage = "indexing buy orders and sell listings"
-        index_dir = state_path(self.settings, "market", "index")
-        archive = Path(self.settings.storage.directory) / "market"
-        published_index = graph.market.published_index_dir
-        for kind in ("listings", "listings-watch"):
-            latest = _latest_complete(archive / kind)
-            if latest is None:
-                continue
-            if SnapshotIndex.ensure(latest, index_dir / kind,
-                                    published=published_index / kind if published_index else None) is not None:
-                graph.market._scanned[str(latest)] = 1        # the next lookup goes through the index
+        self.index_the_books(graph.market)
         self.stage = "reading your trades"
         ledger = Ledger.load(self.settings.storage.directory, self.manual_path)
         material_ids = self._load_materials()
@@ -2397,16 +2482,120 @@ class AppState:
             if self._marks is not None:
                 self._marks["manual"] = self.marks()["manual"]
 
+    def parts_that_moved(self, fresh: Mapping[str, str]) -> list[str]:
+        """Which parts of the resident data these marks say have changed.
+
+        In PART_ORDER, so the log reads the same way every time and the
+        reference data - which everything else rests on - is seen first.
+        """
+        held = dict(self._marks or {})
+        moved = {PART_OF_MARK[kind] for kind, value in fresh.items()
+                 if kind in PART_OF_MARK and held.get(kind) != value}
+        return [part for part in PART_ORDER if part in moved]
+
+    def reload_part(self, part: str) -> float:
+        """Read one part of the data again, and only what that part feeds.
+
+        Each one says in the log what it was and how long it took, so a window
+        that reloads every minute says which part is moving (step 6, block 6,
+        section 1).
+        """
+        started = time.monotonic()
+        if part == "prices":
+            self._reload_prices()
+        elif part == "listings":
+            self._reload_books()
+        elif part == "account":
+            self._reload_account()
+        elif part == "trades":
+            self.reload_ledger()
+        elif part == "recipes":
+            self.recipes_changed()
+        elif part == "projects":
+            self.forget_the_plans()
+        else:                                        # pragma: no cover - PART_ORDER holds the rest
+            raise ValueError(f"there is no part called {part}")
+        seconds = time.monotonic() - started
+        self.log.info("reloaded %s in %.1f s", part, seconds)
+        return seconds
+
+    def forget_the_plans(self) -> None:
+        """The plans are out of date, whatever else is not."""
+        with self.lock:
+            self._plans = self._plans_mark = None
+
+    def _reload_prices(self) -> None:
+        """A newer prices sweep: the prices, the gem exchange, and everything
+        costed from them.  The order books already read are carried over - they
+        are sweeps of their own, with their own times on them - and so is the
+        note of which snapshot has been indexed."""
+        from .graph.factory import load_market
+
+        fresh = load_market(self.settings)
+        with self.lock:
+            graph = self.graph
+            if graph is None:
+                return
+            was = graph.market
+            fresh._books, fresh._book_missing = was._books, was._book_missing
+            fresh._book_loaded_for, fresh._scanned = was._book_loaded_for, was._scanned
+            fresh.listings_at, fresh.watch_at = was.listings_at, was.watch_at
+            self.graph = graph.again_with(market=fresh)
+            self._plans = self._plans_mark = None
+        with self._jobs_lock:
+            self._jobs.clear()                       # every Get more answer was priced from the old sweep
+
+    def _reload_books(self) -> None:
+        """A newer order-book sweep: the books already read are dropped, the new
+        snapshot is indexed, and the prices in hand are kept as they are."""
+        from dataclasses import replace
+
+        with self.lock:
+            graph = self.graph
+            if graph is None:
+                return
+            was = graph.market
+        fresh = replace(was, _books={}, _book_missing=set(), _book_loaded_for=set(),
+                        _scanned={}, listings_at=None, watch_at=None)
+        self.index_the_books(fresh)
+        with self.lock:
+            if self.graph is not None:
+                self.graph = self.graph.again_with(market=fresh)
+
+    def _reload_account(self) -> None:
+        """A newer read of what he holds: every costed answer counted it."""
+        account = AccountState.load(self.settings.storage.directory)
+        with self.lock:
+            graph = self.graph
+            if graph is None:
+                return
+            self.graph = graph.again_with(account=account)
+            self._plans = self._plans_mark = None
+
     def refresh_if_changed(self) -> bool:
         if self.viewer and not self.reads_copy:
             from .viewer import mirror_answers
 
             if not mirror_answers(self.settings):
                 return False                         # keep what was loaded; the screens say why
-        if self._marks is None or self.marks() != self._marks:
+        fresh = self.marks()
+        if self._marks is None:
             self.load()
             return True
-        return False
+        moved = self.parts_that_moved(fresh)
+        if not moved:
+            return False
+        if "reference" in moved:
+            # Everything rests on the item data, so this one part is the whole world.
+            self.load()
+            self.log.info("reloaded reference in %.1f s", self.load_seconds)
+            return True
+        for part in moved:
+            self.reload_part(part)
+        with self.lock:
+            self._marks = dict(fresh)
+            self.loaded_at = _dt.datetime.now(tz=_dt.timezone.utc)
+        return True
 
     def read_on_the_recording_pc(self, what: str) -> str:
         """"this PC has no API key; prices are read on DEDICATED-PC and published at 10:02"."""

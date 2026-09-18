@@ -36,13 +36,25 @@ def routes_path(settings: Settings) -> Path:
     return state_path(settings, "graph", "currency-routes.json")
 
 
-def build_graph(settings: Settings) -> Graph:
-    reference = ReferenceData.load(settings.reference.directory)
+def load_market(settings: Settings) -> MarketData:
+    """The recorder's latest prices and order books, as every reader of them loads them.
+
+    One place, because the window reads them again on their own when a newer
+    sweep lands (step 6, block 6, section 1) and a second spelling of this would
+    drift from the one the graph was built with.
+    """
     from ..viewer import is_viewer, state_for_reading
 
-    market = MarketData.load(settings.storage.directory, state_path(settings, "market", "index"),
-                             published_index_dir=state_for_reading(settings, "market", "index")
-                             if is_viewer(settings) else None)
+    return MarketData.load(settings.storage.directory, state_path(settings, "market", "index"),
+                           published_index_dir=state_for_reading(settings, "market", "index")
+                           if is_viewer(settings) else None)
+
+
+def build_graph(settings: Settings) -> Graph:
+    reference = ReferenceData.load(settings.reference.directory)
+    from ..viewer import is_viewer
+
+    market = load_market(settings)
     account = AccountState.load(settings.storage.directory)
     curated = MysticCraftingData.load(settings.reference.directory)
     places = Places.load(settings.reference.directory)
@@ -236,6 +248,6 @@ def prices_behind_the_rates(graph: Graph, wanted: Iterable[int] | None = None) -
     return min(real) if real else ""
 
 
-__all__ = ["build_graph", "ensure_rates", "rates_are_current", "stale_currencies", "rates_path", "routes_path",
+__all__ = ["build_graph", "load_market", "ensure_rates", "rates_are_current", "stale_currencies", "rates_path", "routes_path",
            "state_path", "currencies_a_plan_pays_in", "price_what_the_plans_spend",
            "prices_behind_the_rates", "BEING_WORKED_OUT"]
