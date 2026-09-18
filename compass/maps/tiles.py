@@ -50,8 +50,10 @@ ZOOM_FILENAME = "closest-zoom.json"
 #: it; it has never answered, and asking once a continent is cheap.
 TRY_ZOOMS: tuple[int, ...] = (8, 7, 6, 5, 4, 3, 2, 1, 0)
 
-#: What a tile nobody could fetch is worth on screen.  The map draws a dark
-#: square with these words rather than a hole or an exception.
+#: What the window's own route answers when it has no tile: a 404 with these
+#: words in it, which is an answer and not an error on the page.  Nothing is
+#: drawn for it - the map ground shows where the tile would have been - so this
+#: no longer travels in the payload the screen draws from (block 8, section 6).
 NO_TILE = "no tile"
 
 
@@ -338,7 +340,8 @@ class Tiles:
             "covered": {"left": left, "top": top, "right": right, "bottom": bottom},
             "rect": {"left": self.left, "top": self.top,
                      "right": self.right, "bottom": self.bottom},
-            "no_tile": NO_TILE,
+            # No words for a tile that is not there: it draws nothing at all now,
+            # so there is nothing to write on it (block 8, section 6).
             "tiles": [{"x": x, "y": y,
                        "left": x * self.size, "top": y * self.size,
                        "url": f"/tiles/{self.continent}/{self.floor}/{self.zoom}/{x}/{y}.jpg"}

@@ -24,8 +24,10 @@ NOW = _dt.datetime(2026, 9, 15, 20, 0, tzinfo=_dt.timezone.utc)
 
 
 class TheEmptyWordsTests(unittest.TestCase):
-    def test_all_four_of_them_are_the_boards(self) -> None:
-        self.assertEqual("no tile", screen.NO_TILE)
+    def test_all_of_them_are_the_boards(self) -> None:
+        # "no tile" was one of them until block 8: a tile the service does not
+        # have draws nothing now, so it has no words on the screen at all.
+        self.assertFalse(hasattr(screen, "NO_TILE"))
         self.assertEqual("no position received yet", screen.NO_POSITION)
         self.assertEqual("no timed thing on this map", screen.NOTHING_TIMED)
         self.assertTrue(screen.NOT_WVW.startswith("Not a WvW map."))

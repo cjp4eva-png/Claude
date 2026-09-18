@@ -644,14 +644,8 @@ dialog .err{color:var(--down);font-size:12px}
   color: var(--muted);
   text-align: center;
 }
-.maptile.notile {
-  display: grid;
-  place-items: center;
-  background: var(--map-ground);
-  color: var(--muted);
-  font-size: 11px;
-  border: 1px solid var(--line);
-}
+/* A tile the service does not have has no rule here at all any more: it draws
+   nothing and the map ground shows through (block 8, section 6). */
 .mapmark {
   position: absolute;
   transform: translate(-50%, -50%);

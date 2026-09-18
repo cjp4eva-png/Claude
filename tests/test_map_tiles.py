@@ -253,8 +253,11 @@ class WhatTheScreenIsHandedTests(unittest.TestCase):
         self.assertEqual({"left": 35328, "top": 9984, "right": 38656, "bottom": 13312},
                          self.payload["covered"])
 
-    def test_and_the_words_for_a_tile_that_is_not_there(self) -> None:
-        self.assertEqual(NO_TILE, self.payload["no_tile"])
+    def test_and_no_words_at_all_for_a_tile_that_is_not_there(self) -> None:
+        """It draws nothing now, so there is nothing to write on it (block 8, 6)."""
+        self.assertNotIn("no_tile", self.payload)
+        # The window's own route still answers a 404 with those words in it: that
+        # is an answer to a request, not something drawn on the map.
         self.assertEqual("no tile", NO_TILE)
 
     def test_the_zoom_it_is_drawn_at_and_the_closest_there_is(self) -> None:

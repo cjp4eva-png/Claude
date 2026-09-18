@@ -146,11 +146,15 @@
         img.alt = "";
         img.loading = "lazy";
         img.dataset.key = key;
-        // A tile the service does not have is a dark square with the words on
-        // it, never a broken picture and never an error on the page.
+        // A tile the service does not have draws NOTHING: no node, no label, no
+        // border - the map ground shows where it would have been.  It used to
+        // draw a bordered box with "no tile" written in it, and on a small map
+        // most of the view is those boxes: Mistlock Sanctuary's window asks for
+        // 121 tiles and the service has 56, so the island sat in a grid of them,
+        // in the map window and on the Command Center's panel alike (block 8,
+        // section 6).  The cache goes on counting what is missing, in the log.
         img.addEventListener("error", function () {
-          img.classList.add("gone");
-          img.replaceWith(self.noTile(tile, size));
+          img.remove();
           delete self.tiles[key];
         });
         img.src = tile.url;
@@ -240,13 +244,6 @@
       this.marks.appendChild(pin);
     }
     if (this.options.onDrawn) this.options.onDrawn(this, box);
-  };
-
-  Engine.prototype.noTile = function (tile, size) {
-    var said = node("div", "maptile notile", (this.data.tiles.no_tile || "no tile"));
-    this.place(said, tile.left, tile.top, size, size);
-    this.picture.appendChild(said);
-    return said;
   };
 
   Engine.prototype.edge = function (value) {

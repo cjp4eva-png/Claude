@@ -42,8 +42,9 @@ TIMED_SOURCE = "the game's clock, from the Estreya schedule"
 WVW_SOURCE = "owner and last flip from the match feed, read once a minute while a WvW map is shown"
 PIN_SOURCE = "the waypoint chip you clicked on the Command Center"
 
-#: The empty words.  Nothing here sounds and nothing pops up.
-NO_TILE = "no tile"
+#: The empty words.  Nothing here sounds and nothing pops up.  A tile the
+#: service does not have used to be one of them; it has no words at all now and
+#: draws nothing, so the map ground shows (block 8, section 6).
 NO_POSITION = "no position received yet"
 #: What it says on the PC he plays on when the game is shut and Black Box has gone
 #: quiet too (block 4, section 2).  The time is the last packet that did arrive.
@@ -267,7 +268,7 @@ def panel(**parts: Any) -> dict[str, Any]:
 
 __all__ = ["TITLE", "SUBLINE", "BUTTON", "WINDOW_TITLE", "CARDS", "THIS_MAP", "YOUR_POSITION",
            "TIMED_HERE", "PLACES", "WVW", "PIN", "THIS_MAP_SOURCE", "PLACES_SOURCE",
-           "TIMED_SOURCE", "WVW_SOURCE", "PIN_SOURCE", "FROM_THE_GAME_SOURCE", "NO_TILE",
+           "TIMED_SOURCE", "WVW_SOURCE", "PIN_SOURCE", "FROM_THE_GAME_SOURCE",
            "NO_POSITION", "NOTHING_LIVE",
            "NOTHING_LIVE_EVER", "nothing_live", "NOT_WVW", "NOTHING_TIMED",
            "NO_PIN", "NO_MAP", "POSITION_SOURCE", "position_card",
