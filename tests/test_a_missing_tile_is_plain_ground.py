@@ -38,6 +38,19 @@ class NothingIsDrawnForItTests(unittest.TestCase):
         self.assertIn("img.remove()", body)
         self.assertIn("delete self.tiles[key]", body,
                       "and it is forgotten, so a later draw does not position a dead node")
+        self.assertIn("self.gone[key] = true", body,
+                      "and remembered as gone, so it is never asked for again")
+
+    def test_and_is_never_asked_for_again_while_this_map_is_on_the_screen(self) -> None:
+        """The page draws once a second.  A tile that was only taken off came
+        straight back on the next draw, failed again and was taken off again -
+        so a map with 65 missing tiles asked for all 65 of them every second,
+        and a fresh batch of the browser's own broken-picture boxes was on the
+        screen at every instant."""
+        self.assertIn("if (self.gone[key]) return;", self.engine)
+        at = self.engine.index("Engine.prototype.forget = function ()")
+        body = self.engine[at:self.engine.index(chr(10) + "  };", at)]
+        self.assertIn("this.gone = {};", body, "a new map starts asking again")
 
     def test_the_stylesheet_has_no_rule_for_one_either(self) -> None:
         self.assertNotIn(".maptile.notile", self.css)

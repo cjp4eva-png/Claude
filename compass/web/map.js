@@ -54,6 +54,7 @@
     //  and then the new size only widens the box he is looking through.
     this.hisView = false;
     this.tiles = {};                      // "x,y" -> the img on the page
+    this.gone = {};                       // ...and the ones the service has not got
     this.build();
   }
 
@@ -126,6 +127,8 @@
     // own: a new map opens fitted, as it always has (block 8, section 7).
     this.hisView = false;
     this.tiles = {};
+    // ...and which tiles the service had not got, because those were this map's.
+    this.gone = {};
     this.picture.textContent = "";
     this.marks.textContent = "";
     this.mapPicture = null;
@@ -203,20 +206,29 @@
 
     this.data.tiles.tiles.forEach(function (tile) {
       var key = tile.x + "," + tile.y;
+      // A tile the service has not got draws NOTHING, and is never asked for
+      // again while this map is on the screen.  It used to draw a bordered box
+      // with "no tile" written in it, and on a small map most of the view is
+      // those: Mistlock Sanctuary's window asks for 121 tiles and the service
+      // has 56, so the island sat in a grid of them, in the map window and on
+      // the Command Center's panel alike (block 8, section 6).
+      //
+      // Remembering which ones are gone is what makes that true rather than
+      // nearly true: the page draws once a second, and a tile that was only
+      // taken off the page came straight back on the next draw, was asked for
+      // again, failed again and was taken off again - so the window asked this
+      // map's 65 missing tiles of itself every second for ever, and at any
+      // instant a freshly-made batch of them was on the screen showing the
+      // browser's own broken-picture box.
+      if (self.gone[key]) return;
       var img = self.tiles[key];
       if (!img) {
         img = node("img", "maptile");
         img.alt = "";
         img.loading = "lazy";
         img.dataset.key = key;
-        // A tile the service does not have draws NOTHING: no node, no label, no
-        // border - the map ground shows where it would have been.  It used to
-        // draw a bordered box with "no tile" written in it, and on a small map
-        // most of the view is those boxes: Mistlock Sanctuary's window asks for
-        // 121 tiles and the service has 56, so the island sat in a grid of them,
-        // in the map window and on the Command Center's panel alike (block 8,
-        // section 6).  The cache goes on counting what is missing, in the log.
         img.addEventListener("error", function () {
+          self.gone[key] = true;
           img.remove();
           delete self.tiles[key];
         });
