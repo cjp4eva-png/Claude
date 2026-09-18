@@ -263,6 +263,8 @@ class AppState:
         self._plan_done = threading.Event()
         self._plans: dict[str, Any] | None = None
         self._plans_mark: tuple[Any, ...] | None = None
+        #: The last claims worked out, kept past a rebuild (section 4).
+        self._last_reservations: Any = None
         self._account_lock = threading.Lock()        # one on-demand read at a time
         self._client: GW2Client | None = None
         #: Datasets the manifest names that this disk has not got yet (section 2).
@@ -796,6 +798,24 @@ class AppState:
             built = self._plans
         return (built or {}).get("reservations")
 
+    def reservations_or_the_last(self) -> tuple[Any, bool]:
+        """What his projects have claimed: the plans in hand, or - while they are
+        being worked out again - the last claims worked out, and whether these are
+        those older ones.
+
+        A rebuild takes about half a minute after a prices or account reload, and
+        for that half minute nothing had claimed anything, so a safe-to-sell count
+        was everything he holds: 1,727 Globs of Ectoplasm where 1,204 were free,
+        at 06:23 on 18 September.  A count with that name must never be the
+        unreserved one (block 7, section 4).
+        """
+        with self.lock:
+            built, last = self._plans, self._last_reservations
+        found = (built or {}).get("reservations")
+        if found is not None:
+            return found, False
+        return last, last is not None
+
     def plans_ready(self) -> dict[str, Any] | None:
         """The plans, if they are already built; never the minute of building them.
 
@@ -940,6 +960,10 @@ class AppState:
         built = {"plans": plans, "reservations": reservations, "overlaps": shared}
         with self.lock:
             self._plans, self._plans_mark = built, mark
+            # Kept past the next drop: while the plans are being worked out again,
+            # these are what his projects had claimed, and a safe-to-sell count
+            # stands on them rather than on nothing (section 4).
+            self._last_reservations = reservations
         # What these routes pay in, worked out behind the screen.  Never in front
         # of it: the plan is shown with the rates it has and their age, and when
         # fresher ones land the cache is dropped so the next ask rebuilds on them.
@@ -1806,7 +1830,8 @@ class AppState:
                  if (transactions or held_total) else CostBasis())
         position = position_payload(graph, ledger, item, basis,
                                     holdback=self.holdbacks().get(str(item.id)),
-                                    reservations=self.reservations(),
+                                    reservations=self.reservations_or_the_last()[0],
+                                    reserved_older=self.reservations_or_the_last()[1],
                                     material_ids=self.material_ids,
                                     now=now or _dt.datetime.now(tz=_dt.timezone.utc))
         return {"units": int(position["committed"]["safe_to_sell"] or 0),
@@ -3386,8 +3411,16 @@ def _since(stamp: str | None) -> str:
     return parsed.astimezone().strftime("%Y-%m-%d %H:%M") if parsed else "an unknown time"
 
 
+#: What the reserved line says when the plans behind it are being worked out
+#: again, and what the safe-to-sell count says when none has ever been worked
+#: out on this window (block 7, section 4).
+BEING_WORKED_OUT = "being worked out"
+NOT_PLANNED_YET = "your projects have not been planned yet"
+NO_COUNT_YET = "your projects have not been planned yet, so there is no count yet"
+
+
 def position_payload(graph: Graph, ledger: Ledger, item: Item, basis: CostBasis, *, holdback: dict[str, Any] | None,
-                     reservations: Any = None,
+                     reservations: Any = None, reserved_older: bool = False,
                      material_ids: set[int], now: _dt.datetime) -> dict[str, Any]:
     """The My position tab: cost of what you hold, where they are, committed and free."""
     ok, _ = graph.tradable(item)
@@ -3458,12 +3491,21 @@ def position_payload(graph: Graph, ledger: Ledger, item: Item, basis: CostBasis,
     reserved = sum(c.units for c in claims)
     names = [{"project": c.project, "units": c.units, "pinned": c.pinned} for c in claims]
     if reservations is None:
-        note = "your projects have not been planned yet"
+        note = NOT_PLANNED_YET
     elif not claims:
         note = "no project needs this"
     else:
         note = "; ".join(c.describe() for c in claims)
-    safe = max(0, (held or 0) - reserved - held_back)
+    # While the plans are being worked out again - about half a minute after a
+    # prices or account reload - the last claims worked out stand, and say so.
+    # Nothing that nothing has claimed is ever shown as safe to sell: at 06:23 on
+    # 18 September that was 1,727 Globs of Ectoplasm where 1,204 were free
+    # (block 7, section 4).
+    if reserved_older and reservations is not None:
+        note = f"{note} · {BEING_WORKED_OUT}"
+    safe = None if reservations is None else max(0, (held or 0) - reserved - held_back)
+    safe_note = (NO_COUNT_YET if reservations is None
+                 else BEING_WORKED_OUT if reserved_older else "")
     ages = graph.freshness(now)
     return {
         "cost": cost,
@@ -3471,13 +3513,14 @@ def position_payload(graph: Graph, ledger: Ledger, item: Item, basis: CostBasis,
         "holdings_age": _age_text(ages.get("holdings_minutes")),
         "committed": {"reserved": reserved, "reserved_names": names, "reserved_note": note,
                       "held_back": held_back, "held_back_note": str((holdback or {}).get("note") or ""),
-                      "safe_to_sell": safe},
+                      "safe_to_sell": safe, "safe_note": safe_note, "reserved_older": bool(reserved_older)},
     }
 
 
 def item_payload(graph: Graph, ledger: Ledger, series: SeriesStore, item: Item, *, quantity: int | None,
                  now: _dt.datetime | None = None, holdback: dict[str, Any] | None = None,
                  material_ids: set[int] | None = None, reservations: Any = None,
+                 reserved_older: bool = False,
                  archive: Any = None, checked: Any = None,
                  plans_reading: bool = False) -> dict[str, Any]:
     from .drops import where_you_got_it
@@ -3521,6 +3564,7 @@ def item_payload(graph: Graph, ledger: Ledger, series: SeriesStore, item: Item, 
     }
     waiting_sells = ledger.open_sells.get(item.id, [])
     position_tab = position_payload(graph, ledger, item, basis, holdback=holdback, reservations=reservations,
+                                    reserved_older=reserved_older,
                                     material_ids=material_ids or set(), now=now)
     safe_to_sell = position_tab["committed"]["safe_to_sell"]
     return {
@@ -3534,7 +3578,12 @@ def item_payload(graph: Graph, ledger: Ledger, series: SeriesStore, item: Item, 
         "book_note": ("" if book is not None else (reason if not ok else
                       "the last depth sweep asked for this item and it did not come back" if graph.market.book_missing(item.id)
                       else "buy orders and sell listings not recorded for this item yet")),
-        "walk": walk(book, quantity if quantity is not None else safe_to_sell),
+        # The quantity box is not the safe-to-sell count and never was called one:
+        # where there is no count yet it starts from what he holds less what he
+        # holds back, which is what it started from before (block 7, section 4).
+        "walk": walk(book, quantity if quantity is not None else
+                     (safe_to_sell if safe_to_sell is not None
+                      else max(0, (held or 0) - int((holdback or {}).get("units") or 0)))),
         "safe_to_sell": safe_to_sell,
         "position": {"held": held, "listed": ledger.listed(item.id), "on_order": ledger.on_order(item.id),
                      "in_delivery": ledger.in_delivery(item.id), "holdings_note": holdings_note,
@@ -3991,7 +4040,8 @@ class CompassHandler(BaseHTTPRequestHandler):
                                             plans_reading=state.reservations() is None,
                                             holdback=state.holdbacks().get(str(item.id)),
                                             material_ids=state.material_ids,
-                                            reservations=state.reservations(),
+                                            reservations=state.reservations_or_the_last()[0],
+                                            reserved_older=state.reservations_or_the_last()[1],
                                             archive=state.reader().archive))
                 elif sub == "walk":
                     qty = int((query.get("qty") or ["0"])[0])

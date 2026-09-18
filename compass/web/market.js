@@ -176,7 +176,7 @@
       priceBox = unitsBox = marginBox = null;
       if (chosen.kind === "enough_buy_orders") {
         unitsBox = box("how many to sell", chosen.units,
-                       defaults.units ? (defaults.count_note || COUNT_IS) : "");
+                       defaults.count_note || (defaults.units ? COUNT_IS : ""));
         priceBox = box("above", chosen.price === null ? "" : moneyText(chosen.price),
                        defaults.price_from || "");
       } else if (chosen.kind === "over_my_cost") {
@@ -388,20 +388,21 @@
   }
 
   // Safe to sell is what he holds, less what he has held back, less what his
-  // projects have claimed; and until the plans are read nothing has claimed
-  // anything.  So for the first minute and a half the count is everything he
-  // holds less his holdback, and the note says exactly that: it used to say
-  // "everything you hold", which is a different number the moment a holdback
-  // is set, and he sets them.
+  // projects have claimed.  While the plans are being worked out again the
+  // count stands on the last claims worked out and says so; until any have been
+  // worked out at all there is no count, and it says that instead of offering
+  // everything he holds (block 7, section 4).
   var COUNT_IS = "your safe-to-sell count";
-  var COUNT_UNREAD = "your safe-to-sell count · plans being read, so this is everything you hold, "
-                   + "less what you hold back, for now";
+  var COUNT_OLDER = "your safe-to-sell count · from the claims as they were, being worked out again";
+  var COUNT_NONE = "your projects have not been planned yet, so there is no count yet";
 
   function defaultsFrom(payload) {
     var cost = (payload.position_tab || {}).cost || {};
-    return { units: payload.safe_to_sell || 0, price: cost.break_even || null,
+    var committed = (payload.position_tab || {}).committed || {};
+    var none = payload.safe_to_sell === null || payload.safe_to_sell === undefined;
+    return { units: none ? 0 : payload.safe_to_sell, price: cost.break_even || null,
              average: cost.average || null,
-             count_note: payload.plans_reading ? COUNT_UNREAD : COUNT_IS,
+             count_note: none ? COUNT_NONE : (committed.reserved_older ? COUNT_OLDER : COUNT_IS),
              price_from: cost.break_even ? "your break-even" : "" };
   }
 

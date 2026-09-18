@@ -208,11 +208,16 @@ class TheHoldbackWordTests(unittest.TestCase):
         return self.JOINS.sub("", (WEB / "market.js").read_text(encoding="utf-8"))
 
     def test_the_words(self) -> None:
-        self.assertIn('var COUNT_UNREAD = "your safe-to-sell count · plans being read, so this is '
-                      'everything you hold, less what you hold back, for now";', self.said())
+        """Block 7, section 4 took the count off "everything you hold" altogether:
+        while the plans are worked out again the last claims stand, so the note
+        says which claims the count is against rather than that there are none."""
+        self.assertIn('var COUNT_OLDER = "your safe-to-sell count · from the claims as they were, '
+                      'being worked out again";', self.said())
+        self.assertIn('var COUNT_NONE = "your projects have not been planned yet, so there is no '
+                      'count yet";', self.said())
 
-    def test_it_no_longer_says_everything_you_hold_full_stop(self) -> None:
-        self.assertNotIn("this is everything you hold for now", self.said())
+    def test_it_no_longer_says_everything_you_hold_at_all(self) -> None:
+        self.assertNotIn("everything you hold", self.said())
 
     def test_the_settled_words_are_untouched(self) -> None:
         self.assertIn('var COUNT_IS = "your safe-to-sell count";', self.said())
@@ -221,7 +226,8 @@ class TheHoldbackWordTests(unittest.TestCase):
         """The words have to be true of the number beside them."""
         said = (Path(__file__).resolve().parent.parent / "compass" / "server.py").read_text(
             encoding="utf-8")
-        self.assertIn("safe = max(0, (held or 0) - reserved - held_back)", said)
+        self.assertIn("safe = None if reservations is None else max(0, (held or 0) - reserved - held_back)",
+                      said)
 
 
 if __name__ == "__main__":  # pragma: no cover

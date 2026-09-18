@@ -62,7 +62,12 @@ class PositionTabTests(unittest.TestCase):
         self.assertIn("not recorded since", p["places"][11]["note"])
         self.assertEqual(("on the trading post, listed to sell", None), places[12], "no trading post history yet: said in place")
         self.assertEqual(463, p["total"])
-        self.assertEqual(463, p["committed"]["safe_to_sell"])
+        # With no plans worked out there is no safe-to-sell count at all: a count
+        # nothing has claimed against is everything he holds, and that is not what
+        # the words mean (block 7, section 4).
+        self.assertIsNone(p["committed"]["safe_to_sell"])
+        self.assertEqual("your projects have not been planned yet, so there is no count yet",
+                         p["committed"]["safe_note"])
         self.assertEqual("your projects have not been planned yet", p["committed"]["reserved_note"],
                          "with no plans worked out, the screen says so rather than showing a zero "
                          "that would make a sale look safe")
@@ -123,11 +128,12 @@ class PositionTabTests(unittest.TestCase):
         self.assertGreaterEqual(cost["break_even"], 236, "the listing that returns 200 after the 15% fee")
         self.assertEqual("2026-09-10", cost["recorded_since"])
         self.assertEqual(50, p["committed"]["held_back"])
-        self.assertEqual(70, p["committed"]["safe_to_sell"])
+        self.assertIsNone(p["committed"]["safe_to_sell"], "no plan has been worked out, so no count")
         view = item_payload(graph, ledger, AppState(make_settings(self.root)).series, self.ref.items[1], quantity=None, now=NOW,
                             holdback={"units": 50}, material_ids={1})
-        self.assertEqual(70, view["walk"]["quantity"], "the Item Prices tab's quantity box starts from safe to sell")
-        self.assertEqual(70, view["safe_to_sell"])
+        self.assertEqual(70, view["walk"]["quantity"],
+                         "the quantity box still starts from what he holds less his holdback")
+        self.assertIsNone(view["safe_to_sell"])
 
     def test_the_holdback_is_set_through_the_server_and_kept(self) -> None:
         settings = make_settings(self.root)

@@ -322,7 +322,10 @@ window.compassMarks = (function () {
 
     // buy orders and sell listings
     var qty = $("qty");
-    if (state.qty === null) { qty.value = d.safe_to_sell || 0; }
+    // The box starts from what the walk was worked out for: the safe-to-sell
+    // count where there is one, and what he holds less his holdback where the
+    // plans have never been worked out (block 7, section 4).
+    if (state.qty === null) { qty.value = (d.walk && d.walk.quantity) || 0; }
     renderWalk(d.walk);
     var b = d.book;
     $("buy-head").textContent = "Buy orders" + (b.buy_levels ? " · " + b.buy_levels.toLocaleString() + " prices" : "");
@@ -358,7 +361,8 @@ window.compassMarks = (function () {
   var BOOK_CAP = 10, TRADES_CAP = 10, CHARACTERS_CAP = 5;
   function bookRows(tbody, rows) {
     if (!rows.length) { tbody.innerHTML = '<tr><td colspan="3" class="empty">none recorded</td></tr>'; return; }
-    var total = rows[rows.length - 1].running || 1, walk = state.qty !== null ? state.qty : (state.data.safe_to_sell || 0);
+    var total = rows[rows.length - 1].running || 1,
+        walk = state.qty !== null ? state.qty : ((state.data.walk && state.data.walk.quantity) || 0);
     var html = rows.map(function (r) {
       var w = Math.min(100, Math.round(r.running / total * 100)), reached = walk && r.running - r.units < walk;
       return '<tr class="depth' + (reached ? "" : " muted") + '" style="--w:' + w + '%"><td>' + money(r.price) + '</td><td class="n">' + r.units.toLocaleString() +
@@ -417,7 +421,15 @@ window.compassMarks = (function () {
     $("p-committed").innerHTML =
       "<tr><td>Reserved by projects</td><td class=\"n num\">" + cm.reserved.toLocaleString() + '</td><td class="note">' + cm.reserved_note + "</td></tr>" +
       "<tr><td>Held back by you</td><td class=\"n num\">" + cm.held_back.toLocaleString() + '</td><td class="note"><span class="holdback"><input id="holdback-units" type="number" min="0" step="1" value="' + cm.held_back + '"> <input id="holdback-note" type="text" placeholder="why (optional)" value="' + (cm.held_back_note || "").replace(/"/g, "&quot;") + '" style="width:200px"> <button type="button" id="holdback-save">hold back</button></span></td></tr>' +
-      '<tr class="total"><td>Safe to sell</td><td class="n num">' + cm.safe_to_sell.toLocaleString() + '</td><td class="note">held ' + (held === null ? "not recorded" : held.toLocaleString()) + " − reserved − held back</td></tr>";
+      // No count at all until his projects have been planned once: a count that
+      // nothing has claimed against is everything he holds, and that is not what
+      // "safe to sell" means (block 7, section 4).  The note beside it is the
+      // server's when it has something to say.
+      '<tr class="total"><td>Safe to sell</td><td class="n num">'
+      + (cm.safe_to_sell === null || cm.safe_to_sell === undefined ? "—" : cm.safe_to_sell.toLocaleString())
+      + '</td><td class="note">'
+      + (cm.safe_note || ("held " + (held === null ? "not recorded" : held.toLocaleString()) + " − reserved − held back"))
+      + "</td></tr>";
     $("holdback-save").addEventListener("click", function () {
       var units = parseInt($("holdback-units").value || "0", 10), note = $("holdback-note").value || "";
       fetch("/api/holdback", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ item_id: state.id, units: units, note: note }) })

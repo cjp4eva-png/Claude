@@ -128,12 +128,16 @@ class TheWatchFormSaysSoTests(unittest.TestCase):
     def test_the_note_says_which_figure_it_is_showing(self) -> None:
         said = self.JOINS.sub("", (WEB / "market.js").read_text(encoding="utf-8"))
         self.assertIn('var COUNT_IS = "your safe-to-sell count";', said)
-        self.assertIn("your safe-to-sell count · plans being read, so this is everything you "
-                      "hold, less what you hold back, for now", said)
+        # Block 7, section 4: the count is never the unreserved one, so the note
+        # says which claims it is against - the last ones - or that there are no
+        # claims worked out at all and therefore no count.
+        self.assertIn("your safe-to-sell count · from the claims as they were, being worked out again",
+                      said)
+        self.assertIn("your projects have not been planned yet, so there is no count yet", said)
 
     def test_it_is_chosen_by_what_the_payload_says(self) -> None:
         said = (WEB / "market.js").read_text(encoding="utf-8")
-        self.assertIn("payload.plans_reading ? COUNT_UNREAD : COUNT_IS", said)
+        self.assertIn("none ? COUNT_NONE : (committed.reserved_older ? COUNT_OLDER : COUNT_IS)", said)
 
     def test_the_item_payload_carries_whether_they_are_being_read(self) -> None:
         said = (Path(__file__).resolve().parent.parent / "compass" / "server.py").read_text(
@@ -155,7 +159,7 @@ class TheWatchFormSaysSoTests(unittest.TestCase):
             encoding="utf-8")
         at = said.index("plans_reading=state.")
         window = said[at - 1200:at + 400]
-        self.assertIn("reservations=state.reservations()", window,
+        self.assertIn("reservations=state.reservations_or_the_last()[0]", window,
                       "the figure and the note are read in the same breath")
         self.assertNotIn("plans_reading=state.plans_ready()", said)
 
@@ -231,7 +235,10 @@ class TheOtherPlacesTests(unittest.TestCase):
     def test_the_item_screens_committed_table_already_did(self) -> None:
         said = (Path(__file__).resolve().parent.parent / "compass" / "server.py").read_text(
             encoding="utf-8")
-        self.assertIn('note = "your projects have not been planned yet"', said)
+        # The sentence moved into a constant in block 7, so the Item screen and
+        # the watch form say it in one voice; it is still the same sentence.
+        self.assertIn('NOT_PLANNED_YET = "your projects have not been planned yet"', said)
+        self.assertIn("note = NOT_PLANNED_YET", said)
 
 
 class TheParkingSublineTests(unittest.TestCase):
