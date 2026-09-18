@@ -42,6 +42,7 @@ from gw2api.observability import fields, get_logger, lost_log_lines, working_set
 from gw2api.settings import Settings
 from gw2api.storage import TROUBLES, write_json_atomically
 
+from . import shared
 from .manifest import parse_time
 from .pipeline import (DAILY_AFTER_A_BUILD_CHANGE_DAYS, RETIRED, ReferenceStore,
                        RefreshOutcome)
@@ -499,7 +500,7 @@ class RefreshJob:
             if not path.is_file():
                 continue
             try:
-                raw = json.loads(path.read_text(encoding="utf-8"))
+                raw = json.loads(shared.read_text(path))
             except (OSError, ValueError):
                 continue
             done = raw.get("completed")
@@ -694,7 +695,7 @@ def read_health(settings: Settings) -> dict[str, Any] | None:
     if not path.is_file():
         return None
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return json.loads(shared.read_text(path))
     except (OSError, ValueError):
         return None
 
@@ -705,7 +706,7 @@ def read_marker(settings: Settings) -> dict[str, Any] | None:
     if not path.is_file():
         return None
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return json.loads(shared.read_text(path))
     except (OSError, ValueError):
         return None
 

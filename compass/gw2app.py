@@ -39,6 +39,7 @@ from gw2api.provenance import new_request_id
 from gw2api.settings import Settings
 from gw2api.storage import TROUBLES, write_json_atomically, replace_patiently
 
+from . import shared
 from .http import HttpClient, HttpError
 
 BASE_URL = "https://gw2.app/api/v1"
@@ -258,7 +259,7 @@ class Gw2AppPuller:
         path = self.state_dir / PROGRESS_FILENAME
         if path.is_file():
             try:
-                progress = Progress.from_dict(json.loads(path.read_text(encoding="utf-8")))
+                progress = Progress.from_dict(json.loads(shared.read_text(path)))
             except (OSError, ValueError, TypeError):
                 return Progress()
             # The file it came from is cleaned the first time it is read with
@@ -318,7 +319,7 @@ class Gw2AppPuller:
             if path.suffix == ".gz":
                 with gzip.open(path, "rt", encoding="utf-8") as handle:
                     return json.load(handle)
-            return json.loads(path.read_text(encoding="utf-8"))
+            return json.loads(shared.read_text(path))
         except (OSError, ValueError):
             return None
 
@@ -390,7 +391,7 @@ class Gw2AppPuller:
         if not path.is_file():
             return None
         try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
+            raw = json.loads(shared.read_text(path))
         except (OSError, ValueError):
             return None
         build = raw.get("game_build")
@@ -480,8 +481,8 @@ class Gw2AppPuller:
             return held[1]
         seen: float | None = None
         try:
-            raw = json.loads((Path(self.settings.reference.directory) / "manifest.json")
-                             .read_text(encoding="utf-8"))
+            raw = json.loads(shared.read_text(
+                Path(self.settings.reference.directory) / "manifest.json"))
             update = raw.get("game_update") or {}
             if update.get("build") is not None and int(update["build"]) == int(build):
                 at = _parse(update.get("seen_at"))
@@ -892,7 +893,7 @@ def read_health(settings: Settings) -> dict[str, Any] | None:
     if not path.is_file():
         return None
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return json.loads(shared.read_text(path))
     except (OSError, ValueError):
         return None
 

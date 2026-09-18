@@ -36,7 +36,6 @@ from __future__ import annotations
 import datetime as _dt
 import json
 import os
-import shutil
 import tempfile
 import threading
 import time
@@ -48,7 +47,7 @@ from gw2api.observability import fields
 from gw2api.settings import PATHS_ONLY_UNDER_ENV
 from gw2api.storage import replace_patiently, write_json_atomically
 
-from . import nas
+from . import nas, shared
 
 PUBLISHED_FILENAME = "published.json"
 PARTS_DIRNAME = "parts"
@@ -340,7 +339,12 @@ class Publisher:
 
         def put(_: str) -> None:
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(source, landing)
+            # Opened so that whoever writes this file can still rename their new one
+            # over it while this reads (7.3, and block 6 section 3.1): the recorder
+            # writes state/positions/latest.json about once a second and this part is
+            # looked at every five, and a plain copy made 25 of its saves retry
+            # between midnight and 03:10 on 18 September.
+            shared.copy_from(source, landing)
             replace_patiently(landing, target, tries=4, seconds=2.0)
 
         nas.look(target, put, seconds=FILE_SECONDS)
@@ -363,7 +367,11 @@ class Publisher:
             found = {}
             for path in sorted(parts.glob("*.json")):
                 try:
-                    found[path.stem] = json.loads(path.read_text(encoding="utf-8"))
+                    # Every program on this PC publishes its own parts here and reads
+                    # all of them to write published.json, so each of these is a file
+                    # another program replaces: "save retried file=position.json" at
+                    # 02:44:02 on 18 September was this read holding it (3.1).
+                    found[path.stem] = json.loads(shared.read_text(path))
                 except (OSError, ValueError):
                     continue
             write_json_atomically(self.root / PUBLISHED_FILENAME, {

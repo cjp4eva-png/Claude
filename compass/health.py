@@ -34,6 +34,7 @@ from typing import Any, Iterable, Mapping
 
 from gw2api.settings import Settings
 
+from . import shared
 from .manifest import MANIFEST_FILENAME, Manifest, parse_time
 from .processes import look_at, machine_name, pid_in
 
@@ -181,7 +182,10 @@ def _read_json(path: Path) -> tuple[dict[str, Any] | None, str]:
     if not path.is_file():
         return None, f"no health file at {path.name} yet"
     try:
-        found = json.loads(path.read_text(encoding="utf-8"))
+        # Read so the program that writes it can still rename its new one over it:
+        # the recorder rewrites market-health.json every minute and this window
+        # reads it every minute, and a plain read made its saves retry (3.1).
+        found = json.loads(shared.read_text(path))
         if not isinstance(found, dict):
             raise ValueError("not a health file")
     except (OSError, ValueError):
@@ -1274,7 +1278,8 @@ def read_peers(settings: Settings) -> list[dict[str, Any]]:
             return found
         for path in sorted(base.glob(f"*/{PEER_FILENAME}")):
             try:
-                said = json.loads(path.read_text(encoding="utf-8"))
+                # Another PC writes each of these every minute (3.1).
+                said = json.loads(shared.read_text(path))
             except (OSError, ValueError):
                 continue
             if isinstance(said, dict) and str(said.get("machine") or "").upper() != mine:

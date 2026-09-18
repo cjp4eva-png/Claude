@@ -46,6 +46,7 @@ from gw2api.ratelimit import Priority
 from gw2api.settings import Settings
 from gw2api.storage import TROUBLES, SweepState, StateStore, fingerprint, why_not, write_json_atomically
 
+from . import shared
 from .account import FAST_AREAS, SLOW_AREAS, fetch_account_rows, fetch_characters
 from .archive import SnapshotWriter, growth_report
 from .maps import position as position_feed
@@ -677,7 +678,7 @@ class MarketRecorder:
         if not path.is_file():
             return {}
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
+            data = json.loads(shared.read_text(path))
             return {str(k): {str(i): str(s) for i, s in v.items()} for k, v in data.items() if isinstance(v, dict)}
         except (OSError, json.JSONDecodeError, AttributeError):
             return {}
@@ -821,7 +822,7 @@ class MarketRecorder:
         found: dict[str, Any] = {}
         if path.is_file():
             try:
-                found = json.loads(path.read_text(encoding="utf-8"))
+                found = json.loads(shared.read_text(path))
             except (OSError, ValueError):
                 found = {}
         lanes = found.get("lanes") or {}
@@ -1380,7 +1381,7 @@ class MarketRecorder:
         keep = []
         for path in self.state_dir.glob("sweep-*.json"):
             try:
-                raw = json.loads(path.read_text(encoding="utf-8"))
+                raw = json.loads(shared.read_text(path))
             except (OSError, ValueError):
                 continue
             if raw.get("output_file") and not raw.get("finished_at"):
@@ -1638,7 +1639,7 @@ def read_health(settings: Settings) -> dict[str, Any] | None:
     if not path.is_file():
         return None
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        return json.loads(shared.read_text(path))
     except (OSError, json.JSONDecodeError):
         return None
 

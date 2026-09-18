@@ -102,7 +102,10 @@ def _notes(settings: Any) -> Path:
 
 def _read(path: Path) -> dict[str, Any]:
     try:
-        found = json.loads(path.read_text(encoding="utf-8"))
+        # Through shared: the copy's own published.json is replaced by this PC's
+        # copy refresher while the window reads it, and a plain read would make
+        # that save retry (block 3, 7.3; block 6, section 3.1).
+        found = json.loads(shared.read_text(path))
         return found if isinstance(found, dict) else {}
     except (OSError, ValueError):
         return {}

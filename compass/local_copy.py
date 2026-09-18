@@ -205,7 +205,9 @@ def read_record(settings: Any) -> dict[str, Any]:
         if held is not None and held[0] == stamp:
             return held[1]
     try:
-        found = json.loads(path.read_text(encoding="utf-8"))
+        # The refresher on this PC replaces this file every minute while the window
+        # and the health window read it, so it is read the way the mirror is (3.1).
+        found = json.loads(shared.read_text(path))
     except (OSError, ValueError):
         with _READ_LOCK:
             held = _READ.get(key)
