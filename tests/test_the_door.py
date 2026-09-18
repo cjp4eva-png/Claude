@@ -22,6 +22,7 @@ import json
 import re
 import secrets
 import shutil
+import socket
 import threading
 import time
 import unittest
@@ -47,6 +48,19 @@ PHRASE = "a long walk to Lion's Arch"
 def meta() -> dict:
     return {"io.modelcontextprotocol/protocolVersion": MODERN, "io.modelcontextprotocol/clientCapabilities": {},
             "io.modelcontextprotocol/clientInfo": {"name": "test", "version": "1"}}
+
+
+def a_free_port() -> int:
+    """A port the OS has just handed out, for a door of this test's own.
+
+    ``door.json`` cannot say 0 and mean "ask the OS": ``port_of`` reads 0 as
+    "not set" and falls through to ``DEFAULT_PORT``, which is the port a real
+    door listens on.  A test that took it would fight the owner's own door and
+    any second copy of this suite.
+    """
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return int(probe.getsockname()[1])
 
 
 class Clock:
@@ -320,7 +334,7 @@ class TheDoorProcess(unittest.TestCase):
         fake = mock.MagicMock(loaded=True)
         fake.state.stage = "ready"
         data = read_door(self.state)
-        data["port"] = 0
+        data["port"] = mine = a_free_port()
         (door_folder(self.state) / "door.json").write_text(json.dumps(data), encoding="utf-8")
         with mock.patch("compass.mcp.World", return_value=fake):
             runner = threading.Thread(target=run_door, args=(self.settings,), kwargs={"beat_seconds": 0.05})
@@ -331,6 +345,7 @@ class TheDoorProcess(unittest.TestCase):
             beat = door_module.read_health(self.state)
             self.assertTrue(beat.get("alive"))
             port = beat["port"]
+            self.assertEqual(mine, port, "the door listened on its own port, not the default one")
             connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
             connection.request("GET", "/.well-known/oauth-authorization-server")
             self.assertEqual(200, connection.getresponse().status)
