@@ -265,6 +265,8 @@ class AppState:
         self._plans_mark: tuple[Any, ...] | None = None
         self._account_lock = threading.Lock()        # one on-demand read at a time
         self._client: GW2Client | None = None
+        #: Datasets the manifest names that this disk has not got yet (section 2).
+        self._waiting_for: list[str] = []
 
     # -- projects -----------------------------------------------------------
 
@@ -1333,15 +1335,78 @@ class AppState:
         self.stage = "reading your trades"
         ledger = Ledger.load(self.settings.storage.directory, self.manual_path)
         material_ids = self._load_materials()
+        waiting = self.datasets_not_here_yet()
         with self.lock:
             self.graph, self.ledger = graph, ledger
             self.material_ids = material_ids
             self._marks = marks
+            self.forget_what_the_reference_data_fed()
+            self._waiting_for = waiting
             self.loaded_at = _dt.datetime.now(tz=_dt.timezone.utc)
             self.load_seconds = time.monotonic() - started
             self.stage = "ready"
             self.error = None
         self.log.info("window data loaded seconds=%.1f", self.load_seconds)
+        if waiting:
+            self.log.info("waiting for %d dataset(s) the manifest names: %s",
+                          len(waiting), ", ".join(waiting))
+
+    #: Everything that is read once off the reference store and kept beside the
+    #: resident data.  All of it is dropped when the reference data is read
+    #: again: a dataset adopted while the window was open was invisible to it
+    #: until somebody restarted it - maps-without-tiles reached the PC he plays
+    #: on at 23:43:58 on 17 September and its map still answered "picture: None"
+    #: at 23:48:25 (step 6, block 6, section 2).
+    REFERENCE_CACHES: tuple[str, ...] = ("_achievements", "_requirements", "_masteries",
+                                         "_acquisition_text", "_project_index", "_without_tiles",
+                                         "_icons", "_events", "_skin_names", "_spots",
+                                         "_event_facts")
+
+    def forget_what_the_reference_data_fed(self) -> None:
+        """Drop every answer that was read off the reference store, so the next
+        ask reads the datasets the manifest now names - the new ones included."""
+        with self.lock:
+            for name in self.REFERENCE_CACHES:
+                setattr(self, name, None)
+
+    def datasets_not_here_yet(self) -> list[str]:
+        """Datasets the manifest names whose file is not on this disk yet.
+
+        The manifest is published and copied after the datasets beside it, but a
+        dataset of eight megabytes can still land a second later: on 17 September
+        the copy's manifest named maps-without-tiles at 23:43:57 and the file
+        itself arrived at 23:43:58.  A reader that read the manifest in between
+        would hold "there is no such dataset" for as long as it ran, so what is
+        not here yet is waited for and read when it lands - never skipped for good.
+        """
+        reference = Path(self.settings.reference.directory)
+        try:
+            said = json.loads((reference / MANIFEST_FILENAME).read_text(encoding="utf-8"))
+            sources = said.get("sources") or {}
+        except (OSError, ValueError, AttributeError, TypeError):
+            return []
+        return [name for name in sorted(sources)
+                if str((sources.get(name) or {}).get("file") or "")
+                and not (reference / str(sources[name]["file"])).is_file()]
+
+    def take_what_landed_since(self) -> bool:
+        """A dataset the manifest named and this disk did not have, now here.
+
+        The manifest has not changed, so no mark has moved; what changed is that
+        the file it named has arrived.  The reference data is read again for it.
+        """
+        with self.lock:
+            waiting = list(getattr(self, "_waiting_for", ()) or ())
+        if not waiting:
+            return False
+        still = set(self.datasets_not_here_yet())
+        landed = [name for name in waiting if name not in still]
+        if not landed:
+            return False
+        self.log.info("%s landed; reading the reference data again", ", ".join(landed))
+        self.load()
+        self.log.info("reloaded reference in %.1f s", self.load_seconds)
+        return True
 
     # -- the Command Center -------------------------------------------------
 
@@ -2584,7 +2649,7 @@ class AppState:
             return True
         moved = self.parts_that_moved(fresh)
         if not moved:
-            return False
+            return self.take_what_landed_since()
         if "reference" in moved:
             # Everything rests on the item data, so this one part is the whole world.
             self.load()
@@ -2592,6 +2657,15 @@ class AppState:
             return True
         for part in moved:
             self.reload_part(part)
+            # This part's marks, the moment it has been read, rather than all of
+            # them at the end: a plan asked for in between was built on a mark
+            # that was about to change and thrown away for nothing - the same
+            # fault as the projects file re-stamping itself (§1, and plans()).
+            with self.lock:
+                if self._marks is not None:
+                    for kind, value in fresh.items():
+                        if PART_OF_MARK.get(kind) == part:
+                            self._marks[kind] = value
         with self.lock:
             self._marks = dict(fresh)
             self.loaded_at = _dt.datetime.now(tz=_dt.timezone.utc)

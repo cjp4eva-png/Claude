@@ -225,6 +225,17 @@ class WhatAPlanRestsOn(unittest.TestCase):
         for kind in PLAN_MARKS:
             self.assertIn(kind, PART_OF_MARK, f"{kind} is a plan's input and must have a part")
 
+    def test_every_mark_the_window_watches_belongs_to_a_part(self) -> None:
+        """A mark with no part in the table is a mark that reloads nothing at all,
+        and it would go unnoticed - the shape of a guard that names its files one
+        by one and misses the next one."""
+        root = temp_root()
+        build_world(root)
+        state = AppState(make_settings(root))
+        state.load()
+        for kind in state.marks():
+            self.assertIn(kind, PART_OF_MARK, f"{kind} is watched but belongs to no part")
+
 
 class TheManifestIsReadForWhatItSays(unittest.TestCase):
     """Its timestamp moves for a look that changed nothing, and on the PC he plays
