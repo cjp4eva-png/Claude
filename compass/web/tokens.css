@@ -38,7 +38,7 @@
   /* The live map (2026-09-15).  The picture is ArenaNet's own art, so these are
      only the marks Compass puts on top of it and the ground under a tile that
      is not there. */
-  --map-ground: #10141a;     /* behind the tiles, and a tile the service has not got */
+  --map-ground: #2a3948;     /* behind the tiles: a map's own slate, never black (block 4, 3.2) */
   --map-mark: #e8ecf0;       /* a waypoint, a vista, a landmark */
   --map-mark-edge: #0d1116;  /* the dark ring that keeps a mark readable on any art */
   --map-sector: #cbd4de;     /* a sector's name, drawn across its ground */

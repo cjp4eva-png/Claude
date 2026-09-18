@@ -218,8 +218,14 @@ dialog .err{color:var(--down);font-size:12px}
 .chip.BLOCKED{background:var(--t5);border-color:var(--t5-line);color:var(--t5-label)}
 .chip.DONE{background:var(--t1);border-color:var(--t1-line);color:var(--t1-label)}
 .chip.startnow{background:var(--t5-line);color:var(--t5-label);margin-left:8px}
+/* The code chip, on every screen that shows a waypoint code (block 4, 3.4 and
+   3.6): the same shape, the same tints, and every colour a token.  The white
+   ground it used to carry on the map is gone - it is the surface every other
+   chip sits on. */
 .wp{display:inline-flex;align-items:center;vertical-align:middle;line-height:1;margin:0 4px;padding:4px 9px;font-variant-numeric:tabular-nums;
-    font-size:12px;border:1px solid var(--line);border-radius:4px;color:var(--accent);background:var(--bg);white-space:nowrap;cursor:pointer}
+    font-size:12px;border:1px solid var(--line);border-radius:4px;color:var(--accent);background:var(--surface-2);white-space:nowrap;cursor:pointer}
+.wp:hover{border-color:var(--accent)}
+.wp.copied{background:var(--t4);border-color:var(--t4-line);color:var(--t4-label)}
 .wp.done{color:var(--up);border-color:var(--up)}
 .wp.plain{color:var(--muted);cursor:default}
 .linkish{background:none;border:0;padding:0 0 0 6px;color:var(--accent);cursor:pointer;white-space:nowrap;font:inherit}
@@ -595,6 +601,32 @@ dialog .err{color:var(--down);font-size:12px}
   display: block;
   image-rendering: auto;
 }
+/* A map the tile service has no picture of (block 4, section 3.7): the wiki's
+   own picture over the map's rectangle, or one sentence on the plain ground. */
+/* The wiki's picture is not the same shape as the map's rectangle - Mistlock
+   Sanctuary's is 494x529 against a 2,048-pixel square - so it keeps its own
+   shape inside the rectangle rather than being stretched to fill it: a stretched
+   picture puts every place a little further out the further it is from the
+   middle. */
+.mapwiki { position: absolute; display: block; image-rendering: auto; object-fit: contain; }
+/* What a wiki picture says about itself, along the bottom of the map. */
+.mapsaid {
+  position: absolute;
+  left: 0; right: 0; bottom: 0;
+  margin: 0; padding: 4px 8px;
+  background: var(--map-mark-edge);
+  color: var(--muted);
+  font-size: 11px;
+  text-align: center;
+  opacity: .92;
+}
+.mapnopicture {
+  position: absolute; inset: 0;
+  display: grid; place-items: center;
+  margin: 0; padding: 12px;
+  color: var(--muted);
+  text-align: center;
+}
 .maptile.notile {
   display: grid;
   place-items: center;
@@ -625,6 +657,24 @@ dialog .err{color:var(--down);font-size:12px}
 }
 .mapmark.copyable { cursor: copy; }
 .mapmark.copied { background: var(--accent); }
+/* The game's own icon, at its own size: the picture replaces the shape rather
+   than sitting on top of it (block 4, section 3.1). */
+.mapmark.hasicon {
+  width: auto; height: auto;
+  background: none;
+  border: none;
+  border-radius: 0;
+  filter: drop-shadow(0 0 2px var(--map-mark-edge));
+}
+.mapmark.hasicon.copied { background: none; }
+.mapmark.hasicon.copied .mapicon { filter: drop-shadow(0 0 4px var(--accent)); }
+/* The wiki's files are the game's own art at 32x32, and the two waypoints at
+   64x64.  Drawn at their own size a waypoint would be a fifth of the Command
+   Center's 320-pixel panel, so they are drawn at the size the game draws them on
+   its map: a waypoint a little larger than everything else. */
+.mapicon { display: block; pointer-events: none; width: 16px; height: 16px; }
+.mapmark.waypoint .mapicon, .mapmark.waypoint-contested .mapicon { width: 20px; height: 20px; }
+.legendicon { display: inline-block; vertical-align: middle; margin-right: 4px; }
 .maplabel {
   position: absolute;
   left: 10px; top: -6px;
@@ -634,6 +684,9 @@ dialog .err{color:var(--down);font-size:12px}
   text-shadow: 0 0 3px var(--map-mark-edge), 0 0 2px var(--map-mark-edge);
   pointer-events: none;
 }
+/* How long until a timed thing starts (block 4, section 3.5): beside the time
+   it starts at, in the same quiet grey as the rest of the line. */
+.countdown { color: var(--muted); white-space: nowrap; }
 .mapsector {
   position: absolute;
   transform: translate(-50%, -50%);
@@ -644,23 +697,52 @@ dialog .err{color:var(--down);font-size:12px}
   white-space: nowrap;
   pointer-events: none;
 }
+/* Where he is (block 4, section 3.3): large, high-contrast, a ring that pulses,
+   and always over everything else - the one thing on the map he looks for
+   first.  No facing: the owner asked for no arrow, so there is none to draw. */
 .mapyou {
   position: absolute;
   transform: translate(-50%, -50%);
-  width: 11px; height: 11px; border-radius: 50%;
+  width: 16px; height: 16px; border-radius: 50%;
   background: var(--map-you);
-  border: 2px solid var(--map-mark-edge);
+  border: 3px solid var(--map-mark-edge);
+  box-shadow: 0 0 0 2px var(--map-you), 0 0 6px 2px var(--map-mark-edge);
+  z-index: 3;
 }
-.mapyou.stale { background: var(--map-you-stale); }
+.mapyou::after {
+  content: "";
+  position: absolute;
+  inset: -8px;
+  border-radius: 50%;
+  border: 2px solid var(--map-you);
+  animation: mapyoupulse 1.8s ease-out infinite;
+  pointer-events: none;
+}
+@keyframes mapyoupulse {
+  0%   { transform: scale(0.55); opacity: 0.9; }
+  100% { transform: scale(1.35); opacity: 0; }
+}
+/* A dot that has stopped moving must not look live: the ring stops with it. */
+.mapyou.stale { background: var(--map-you-stale); box-shadow: 0 0 0 2px var(--map-you-stale); }
+.mapyou.stale::after { animation: none; opacity: 0.25; }
+@media (prefers-reduced-motion: reduce) {
+  .mapyou::after { animation: none; opacity: 0.5; }
+}
 .mapyouname {
   position: absolute;
-  transform: translate(-50%, 8px);
+  transform: translate(-50%, 14px);
   color: var(--map-you);
-  font-size: 11px;
+  font-size: 12px;
+  font-weight: 600;
   line-height: 1;
   white-space: nowrap;
-  text-shadow: 0 0 3px var(--map-mark-edge);
+  /* Outlined on every side, so the name reads on water and on grass alike. */
+  text-shadow:
+    -1px -1px 0 var(--map-mark-edge), 1px -1px 0 var(--map-mark-edge),
+    -1px  1px 0 var(--map-mark-edge), 1px  1px 0 var(--map-mark-edge),
+     0    0   4px var(--map-mark-edge);
   pointer-events: none;
+  z-index: 3;
 }
 .mappin {
   position: absolute;

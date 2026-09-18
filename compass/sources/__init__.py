@@ -30,6 +30,8 @@ from .mysticcrafting import MysticCraftingSource
 from .wardrobe import WardrobeAnalyserSource
 from .wiki import DropRatesSource, GemStoreSource, SalvageRatesSource
 from .legendaries import LegendariesSource
+from .map_icons import MapIconsSource
+from .maps_without_tiles import MapsWithoutTilesSource
 from .wiki_acquisition import WikiAcquisitionSource
 from .wiki_events import WikiEventsSource
 from .wiki_spots import WikiSpotsSource
@@ -41,7 +43,7 @@ WEB_SOURCE_CLASSES = (
     WikiRequirementsSource, WikiAcquisitionSource, WikiPromotionsSource, WikiEventsSource, WikiSpotsSource,
     LegendariesSource,
     DisclosureOfOddsSource, GemStoreSource, CommerceBlacklistSource, Gw2AppPsnaSource,
-    PeuResearchSource,
+    PeuResearchSource, MapIconsSource, MapsWithoutTilesSource,
 )
 
 
@@ -92,5 +94,5 @@ __all__ = [
     "arenanet_source_names", "WEB_SOURCE_CLASSES",
     "MysticCraftingSource", "EstreyaEventsSource", "WardrobeAnalyserSource", "ArenaNetSource",
     "DropRatesSource", "SalvageRatesSource", "WikiRequirementsSource", "WikiAcquisitionSource", "WikiPromotionsSource", "WikiEventsSource", "WikiSpotsSource", "LegendariesSource", "GemStoreSource", "DisclosureOfOddsSource",
-    "CommerceBlacklistSource",
+    "CommerceBlacklistSource", "MapIconsSource", "MapsWithoutTilesSource",
 ]

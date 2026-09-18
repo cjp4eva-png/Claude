@@ -64,7 +64,7 @@ def timed_on(reference_dir: str | Path, found: Any, now: _dt.datetime) -> list[d
             parts.append(waypoint)
         rows.append({
             "name": name, "when": " · ".join([at] + ([often] if often else [])),
-            "at": window[0].isoformat(), "often": often,
+            "at": window[0].isoformat(), "until": window[1].isoformat(), "often": often,
             "where": waypoint or where, "chat_link": code,
             "because": "the schedule names this map" if by_map else "it starts at a waypoint here",
             "line": " · ".join(parts) + (f" {code}" if code else ""),

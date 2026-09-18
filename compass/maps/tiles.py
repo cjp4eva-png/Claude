@@ -120,7 +120,12 @@ class TileCache:
         self._asked = 0
         self._fetched = 0
         self._missing: set[str] = set()
-        self._zooms: dict[int, int] = self._load_zooms()
+        #: A zoom written down before this was kept per floor: it still answers for
+        #: any floor of that continent until one of them is probed.
+        self._continent_zooms: dict[int, int] = {}
+        self._zooms: dict[tuple[int, int], int] = self._load_zooms()
+        #: Pairs nothing answered for, so they are not asked again this run.
+        self._nothing_answered: dict[tuple[int, int], int] = {}
 
     # -- where the bytes are -------------------------------------------------
 
@@ -140,7 +145,9 @@ class TileCache:
     def _zoom_file(self) -> Path:
         return self.root / ZOOM_FILENAME
 
-    def _load_zooms(self) -> dict[int, int]:
+    def _load_zooms(self) -> dict[tuple[int, int], int]:
+        """What was written down before: "1/-31" per continent and floor, and a bare
+        "1" from before this was kept per floor, which answers for any floor of it."""
         path = self._zoom_file()
         if not path.is_file():
             return {}
@@ -148,10 +155,14 @@ class TileCache:
             raw = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return {}
-        out: dict[int, int] = {}
+        out: dict[tuple[int, int], int] = {}
         for key, value in (raw.get("closest") or {}).items():
             try:
-                out[int(key)] = int(value)
+                if "/" in str(key):
+                    continent, floor = str(key).split("/", 1)
+                    out[(int(continent), int(floor))] = int(value)
+                else:
+                    self._continent_zooms[int(key)] = int(value)
             except (TypeError, ValueError):
                 continue
         return out
@@ -161,38 +172,53 @@ class TileCache:
             self.root.mkdir(parents=True, exist_ok=True)
             self._zoom_file().write_text(json.dumps({
                 "what": "The closest zoom ArenaNet's tile service really answers for each "
-                        "continent. The API reports one it does not serve, so it is asked once "
-                        "and written down here.",
-                "closest": {str(k): v for k, v in sorted(self._zooms.items())},
+                        "continent and floor. The API reports one it does not serve - it says 6 "
+                        "for the Mists, which answers nothing, while 7 answers - so it is asked "
+                        "once per floor and written down here.",
+                "closest": {f"{c}/{f}": v for (c, f), v in sorted(self._zooms.items())},
             }, indent=2) + "\n", encoding="utf-8")
         except OSError as exc:
             self._say("could not write the closest zoom: %s", exc)
 
     def closest_zoom(self, continent: int, floor: int, probe: tuple[int, int] = (0, 0),
                      highest: int | None = None) -> int:
-        """The closest zoom this continent really answers, asked once and kept.
+        """The closest zoom this continent and floor really answer, asked once and kept.
 
-        ``highest`` is what the API claims; the probe starts there and walks
-        out.  Nothing is ever drawn from wider than the answer.
+        Per **floor**, and the whole ladder is tried whatever the API claims.  Both
+        of those were measured on 17 September: the API says continent 2's highest
+        zoom is 6, and 6 answers 404 for Armistice Bastion's floor while 7 answers
+        with the map - so a probe that never looked above the API's word drew every
+        map in the Mists as a grid of "no tile" squares, and re-probed them on every
+        reload because nothing had been written down.  ``highest`` is kept as the
+        starting point where it is higher than the ladder's own first rung.
         """
-        continent = int(continent)
+        continent, floor = int(continent), int(floor)
         with self._lock:
-            known = self._zooms.get(continent)
+            known = self._zooms.get((continent, floor), self._continent_zooms.get(continent))
+            if known is None and (continent, floor) in self._nothing_answered:
+                known = self._nothing_answered[(continent, floor)]
+                return known
         if known is not None:
             return known
-        zooms = [z for z in TRY_ZOOMS if highest is None or z <= int(highest)]
+        zooms = list(TRY_ZOOMS)
+        if highest is not None and int(highest) > zooms[0]:
+            zooms = [int(highest)] + zooms
         for zoom in zooms:
-            tile = Tile(continent, int(floor), zoom, int(probe[0]), int(probe[1]))
+            tile = Tile(continent, floor, zoom, int(probe[0]), int(probe[1]))
             if self.held(tile) or self._fetch(tile) is not None:
                 with self._lock:
-                    self._zooms[continent] = zoom
+                    self._zooms[(continent, floor)] = zoom
                 self._write_zooms()
-                self._say("the tile service's closest zoom for continent %s is %s", continent, zoom)
+                self._say("the tile service's closest zoom for continent %s floor %s is %s",
+                          continent, floor, zoom)
                 return zoom
         # Nothing answered at all.  Take the API's word so the arithmetic has a
-        # number, and say so; every tile will be the "no tile" square.
+        # number, say so, and do not ask again this run: a map with no tiles is on
+        # the curated list and never reaches here twice (block 4, section 3.7).
         answer = int(highest) if highest is not None else TRY_ZOOMS[1]
-        self._say("no zoom answered for continent %s; assuming %s", continent, answer)
+        with self._lock:
+            self._nothing_answered[(continent, floor)] = answer
+        self._say("no zoom answered for continent %s floor %s; assuming %s", continent, floor, answer)
         return answer
 
     # -- fetching ------------------------------------------------------------

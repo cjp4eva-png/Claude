@@ -235,11 +235,13 @@ class WhatTheScreenIsHandedTests(unittest.TestCase):
                          self.payload["counts"])
 
     def test_and_the_legend_under_the_map_in_the_boards_order(self) -> None:
-        self.assertEqual([{"kind": "waypoint", "shape": "dot"},
-                          {"kind": "vista", "shape": "triangle"},
-                          {"kind": "landmark", "shape": "small dot"},
-                          {"kind": "mastery point", "shape": "diamond"},
-                          {"kind": "sector", "shape": "SECTOR names"}],
+        # Each entry also carries the icon it draws with now (block 4, 3.1); the
+        # shape stays for a machine that has not loaded the icons yet.
+        self.assertEqual([{"kind": "waypoint", "shape": "dot", "icon": "waypoint"},
+                          {"kind": "vista", "shape": "triangle", "icon": "vista"},
+                          {"kind": "landmark", "shape": "small dot", "icon": "landmark"},
+                          {"kind": "mastery point", "shape": "diamond", "icon": "mastery:none"},
+                          {"kind": "sector", "shape": "SECTOR names", "icon": ""}],
                          self.payload["legend"])
         self.assertEqual(5, len(LEGEND))
 

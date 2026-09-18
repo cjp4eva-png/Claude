@@ -662,7 +662,7 @@ window.compassMarks = (function () {
       if (nd.where) detail.push("where: " + nd.where);
       if (nd.opportunity) detail.push("uses up things of yours worth about " + moneyText(nd.opportunity));
       if (nd.recovered) detail.push("gets back about " + moneyText(nd.recovered));
-      var wp = nd.waypoint ? ' <button type="button" class="wp" data-wp="' + nd.waypoint.replace(/"/g, "&quot;") + '">copy ' + nd.waypoint + "</button>" : "";
+      var wp = nd.waypoint ? " " + window.compassChip.html(nd.waypoint) : "";
       var legs = nd.children && nd.children.length ? stepTree(nd.children) : "";
       return "<li><div class='leg'><span class='kind'>" + nd.label + "</span><span>" + nd.quantity.toLocaleString() + " \u00d7 " + nd.name + have +
         "</span><span class='amount'>" + amount + "</span></div>" +
@@ -672,9 +672,13 @@ window.compassMarks = (function () {
   }
   // One listener for every waypoint code on the page, now and after any re-draw:
   // folds and step trees replace their own rows, which would lose per-button ones.
+  // The chip itself is the one in chip.js, used on every screen (block 4, 3.6).
   document.addEventListener("click", function (e) {
-    var b = e.target.closest && e.target.closest("button.wp");
-    if (b) copyText(b, b.dataset.wp);
+    // Only the chips this listener is for: a screen that builds its own chip
+    // hangs its own click on it and answers there (the Command Center places the
+    // pin as well), and two answers to one click leave it saying "copied".
+    var b = e.target.closest && e.target.closest("button.wp[data-chip]");
+    if (b) window.compassChip.copy(b, b.dataset.code);
   });
   function toggleSteps(button, holder, nodes) {
     button.hidden = !nodes || !nodes.length;
@@ -739,7 +743,7 @@ window.compassMarks = (function () {
     var plan = fromPlan();
     var rows = g.others.map(function (r, i) {
       var cost = (r.true_cost === null || r.true_cost === undefined) ? '<span class="muted">cost not known</span>' : money(r.true_cost);
-      var wp = r.waypoint ? ' <button type="button" class="wp" data-wp="' + r.waypoint.replace(/"/g, "&quot;") + '">copy ' + r.waypoint + "</button>" : "";
+      var wp = r.waypoint ? " " + window.compassChip.html(r.waypoint) : "";
       var use = plan ? "<td class='n'><button type='button' class='btnish use-for' data-way='" + i + "'>" +
         (plan.chosenKey === routeKey(r) ? "✓ used for " + esc(plan.project) : "use for " + esc(plan.project)) + "</button></td>" : "";
       return "<tr" + (r.blocked || r.losing ? " class='stopped'" : "") + "><td class='what'>" + r.label + "</td><td><div class='describe'>" +

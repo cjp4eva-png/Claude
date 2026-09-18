@@ -197,7 +197,7 @@ def places_card(found: Any) -> dict[str, Any]:
             rest.append(f"{many}: none on this map")
     return {
         "title": PLACES, "source": PLACES_SOURCE,
-        "waypoints": [{"name": p.name, "chat_link": p.chat_link, "copy": "copy"}
+        "waypoints": [{"name": p.name, "chat_link": p.chat_link}
                       for p in found.of(WAYPOINT)],
         "counts": rest,
     }

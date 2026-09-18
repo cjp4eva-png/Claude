@@ -53,7 +53,10 @@
   Engine.prototype.show = function (data) {
     var wasMap = this.data && this.data.map ? this.data.map.id : null;
     this.data = data;
-    if (!data || !data.map || !data.tiles) {
+    // A map the tile service has no picture of arrives with a picture of its own
+    // instead of tiles, or with the sentence that says there is none: either way
+    // there is a map to draw (block 4, section 3.7).
+    if (!data || !data.map || (!data.tiles && !data.picture)) {
       this.empty.hidden = false;
       this.empty.textContent = (data && data.this_map && data.this_map.note) || "";
       this.picture.textContent = "";
@@ -67,9 +70,15 @@
     this.draw();
   };
 
+  Engine.prototype.rect = function () {
+    if (this.data && this.data.tiles) return this.data.tiles.rect;
+    return (this.data && this.data.picture && this.data.picture.rect) || null;
+  };
+
   Engine.prototype.fit = function () {
     var box = this.host.getBoundingClientRect();
-    var rect = this.data.tiles.rect;
+    var rect = this.rect();
+    if (!rect) return;
     var wide = rect.right - rect.left, tall = rect.bottom - rect.top;
     if (!box.width || !box.height || !wide || !tall) return;
     this.scale = Math.min(box.width / wide, box.height / tall);
@@ -79,11 +88,25 @@
   };
 
   Engine.prototype.draw = function () {
-    if (!this.data || !this.data.tiles) return;
+    if (!this.data || (!this.data.tiles && !this.data.picture)) return;
     if (!this.fitted) this.fit();
     var box = this.host.getBoundingClientRect();
-    var size = this.data.tiles.size;
     var self = this;
+    if (!this.data.tiles) {
+      this.drawPicture();
+      // Nothing is drawn on top of a wiki picture: it is a picture of the map as
+      // the game draws it, not a tile of the continent, so a place drawn on it
+      // would be in the wrong place (block 4, section 3.7).  The places are in
+      // the card beside the map, with their codes.
+      if (this.data.picture && this.data.picture.places === false) {
+        this.marks.textContent = "";
+        if (this.options.onDrawn) this.options.onDrawn(this, box);
+        return;
+      }
+      this.drawMarks(box);
+      return;
+    }
+    var size = this.data.tiles.size;
 
     this.data.tiles.tiles.forEach(function (tile) {
       var key = tile.x + "," + tile.y;
@@ -106,7 +129,54 @@
       }
       self.place(img, tile.left, tile.top, size, size);
     });
+    this.drawMarks(box);
+  };
 
+  /* The wiki's own picture of a map the tile service has none of, laid over the
+     map's continent rectangle so every place lands where the picture shows it -
+     or, where nobody has a picture either, one sentence and a plain ground
+     (block 4, section 3.7). */
+  Engine.prototype.drawPicture = function () {
+    var said = this.data.picture || {};
+    var rect = said.rect;
+    if (!said.url) {
+      if (!this.noPicture || this.noPicture.parentNode !== this.picture) {
+        this.picture.textContent = "";
+        this.noPicture = node("p", "mapnopicture", said.words || "");
+        this.picture.appendChild(this.noPicture);
+        this.mapPicture = null;
+      }
+      this.noPicture.textContent = said.words || "";
+      return;
+    }
+    if (said.words) {
+      if (!this.pictureNote || this.pictureNote.parentNode !== this.picture) {
+        this.pictureNote = node("p", "mapsaid");
+        this.picture.appendChild(this.pictureNote);
+      }
+      this.pictureNote.textContent = said.words;
+    }
+    var img = this.mapPicture;
+    if (!img || img.dataset.url !== said.url) {
+      this.picture.textContent = "";
+      img = node("img", "mapwiki");
+      img.alt = "";
+      img.dataset.url = said.url;
+      img.src = said.url;
+      this.picture.appendChild(img);
+      this.mapPicture = img;
+      this.noPicture = null;
+      if (this.pictureNote) {
+        this.picture.appendChild(this.pictureNote);          // over the picture, not under it
+      }
+    }
+    if (rect) {
+      this.place(img, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top);
+    }
+  };
+
+  Engine.prototype.drawMarks = function (box) {
+    var self = this;
     this.marks.textContent = "";
     (this.data.map.places || []).forEach(function (place) {
       self.marks.appendChild(self.mark(place));
@@ -141,11 +211,25 @@
     return said;
   };
 
+  Engine.prototype.edge = function (value) {
+    // One rounding, to a whole device pixel. Two tiles that touch are given the
+    // same number for the edge they share, so nothing of the ground behind them
+    // can show through between (block 4, section 3.2). Rounding to a whole CSS
+    // pixel is not enough on a screen scaled to 125%: the browser would still
+    // put an edge half a device pixel out and draw the hairline anyway.
+    var dpr = window.devicePixelRatio || 1;
+    return Math.round(value * dpr) / dpr;
+  };
+
   Engine.prototype.place = function (el, left, top, wide, tall) {
-    el.style.left = ((left - this.at.x) * this.scale) + "px";
-    el.style.top = ((top - this.at.y) * this.scale) + "px";
-    el.style.width = (wide * this.scale) + "px";
-    el.style.height = (tall * this.scale) + "px";
+    var x0 = this.edge((left - this.at.x) * this.scale);
+    var y0 = this.edge((top - this.at.y) * this.scale);
+    var x1 = this.edge((left + wide - this.at.x) * this.scale);
+    var y1 = this.edge((top + tall - this.at.y) * this.scale);
+    el.style.left = x0 + "px";
+    el.style.top = y0 + "px";
+    el.style.width = (x1 - x0) + "px";
+    el.style.height = (y1 - y0) + "px";
   };
 
   Engine.prototype.point = function (el, x, y) {
@@ -164,6 +248,22 @@
     mark.dataset.kind = place.kind;
     mark.title = place.name || place.kind;
     this.point(mark, place.x, place.y);
+    if (place.icon) {
+      // The game's own icon, at its own size (block 4, section 3.1). A machine
+      // that has not loaded the icons answers 404 and the old shape stays: the
+      // map is never a row of broken pictures.
+      var icon = document.createElement("img");
+      icon.className = "mapicon";
+      icon.alt = "";
+      icon.decoding = "async";
+      icon.addEventListener("error", function () {
+        mark.classList.remove("hasicon");
+        icon.remove();
+      });
+      mark.classList.add("hasicon");
+      mark.appendChild(icon);
+      icon.src = "/map-icon/" + encodeURIComponent(place.icon);
+    }
     if (place.name && (place.kind === "waypoint" || this.options.nameEverything)) {
       var label = node("span", "maplabel", place.name);
       mark.appendChild(label);
@@ -179,22 +279,24 @@
   };
 
   Engine.prototype.copy = function (text, near) {
-    // The chat code, on the clipboard, with a word to say it happened. Nothing
-    // pops up: the mark says "copied" for a moment and goes back.
-    var say = function () {
-      near.classList.add("copied");
-      setTimeout(function () { near.classList.remove("copied"); }, 1200);
-    };
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).then(say, function () {});
+    // One place decides what copying does and how long "copied" shows for
+    // (chip.js, block 4, section 3.6).  A mark on the map is a picture with no
+    // words of its own, so it wears the class and says it in its tooltip.
+    var chip = window.compassChip;
+    if (near && near.dataset && near.dataset.code) {
+      chip.copy(near, text);
       return;
     }
-    var box = document.createElement("textarea");
-    box.value = text;
-    document.body.appendChild(box);
-    box.select();
-    try { document.execCommand("copy"); say(); } catch (e) { /* nothing to say */ }
-    box.remove();
+    if (near && near.classList) {
+      var was = near.title;
+      near.classList.add("copied");
+      near.title = chip.SAID;
+      setTimeout(function () {
+        near.classList.remove("copied");
+        near.title = was;
+      }, chip.FOR_MS);
+    }
+    chip.write(text);
   };
 
   /* --------------------------------------------------- zoom and drag ----- */
@@ -294,7 +396,12 @@
       where.appendChild(back);
     }
     (d.timed.rows || []).forEach(function (row) {
-      where.appendChild(source(node("p", "mapline timed", row.line), d.timed.source));
+      var said = source(node("p", "mapline timed", row.line), d.timed.source);
+      // ...and how long until it starts, counting down by itself (block 4, 3.5).
+      if (row.at && window.compassCountdown) {
+        said.appendChild(window.compassCountdown.span(row.at, row.until));
+      }
+      where.appendChild(said);
     });
     if (!(d.timed.rows || []).length && d.timed.empty) {
       where.appendChild(source(node("p", "mapline timed quiet", d.timed.empty),

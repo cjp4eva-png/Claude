@@ -102,8 +102,30 @@ class TheClosestZoomIsProbedOnceTests(unittest.TestCase):
         self.cache.closest_zoom(CONTINENT, FLOOR, (139, 40), highest=8)
         said = json.loads((self.root / "reference" / "tiles" / ZOOM_FILENAME)
                           .read_text(encoding="utf-8"))
-        self.assertEqual({"1": 7}, said["closest"])
+        # Per continent and floor since block 4, section 3.7: the service answers
+        # different zooms on different floors of the Mists.
+        self.assertEqual({f"{CONTINENT}/{FLOOR}": 7}, said["closest"])
         self.assertIn("The API reports one it does not serve", said["what"])
+
+    def test_a_zoom_written_down_before_it_was_kept_per_floor_still_answers(self) -> None:
+        from compass.maps.tiles import ZOOM_FILENAME as NAME
+
+        path = self.root / "reference" / "tiles" / NAME
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"what": "the old shape", "closest": {str(CONTINENT): 7}}),
+                        encoding="utf-8")
+        cache = TileCache(self.settings, http=self.http)
+        asked = len(self.http.asked)
+        self.assertEqual(7, cache.closest_zoom(CONTINENT, FLOOR, (139, 40), highest=8))
+        self.assertEqual(asked, len(self.http.asked), "nothing was asked again")
+
+    def test_the_whole_ladder_is_tried_even_when_the_api_claims_less(self) -> None:
+        """Measured on 17 September: the API says continent 2 stops at zoom 6, and
+        6 answers nothing for Armistice Bastion's floor while 7 answers the map."""
+        http = FakeHttp(closest=7)
+        cache = TileCache(self.settings, http=http)
+        self.assertEqual(7, cache.closest_zoom(CONTINENT, FLOOR, (139, 40), highest=6))
+        self.assertIn("7", [u.rsplit("/", 3)[1] for u in http.asked])
 
     def test_a_continent_that_answers_nothing_still_gives_a_number(self) -> None:
         """Every tile will be the "no tile" square, and it says so rather than

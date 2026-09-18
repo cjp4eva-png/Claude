@@ -90,7 +90,9 @@
       "gemstore",
       "gw2efficiency-blacklist",
       "gw2app-psna",
-      "peu-research"
+      "peu-research",
+      "map-icons",
+      "maps-without-tiles"
     ],
     "urls": {
       "estreya": "https://files.estreya.de/blish-hud/event-table/v1/events.json",

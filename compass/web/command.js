@@ -237,15 +237,9 @@
     if (window.compassMap && window.compassMap.place) {
       window.compassMap.place(text, cameFrom || chipContext(button));
     }
-    var was = button.dataset.was || button.textContent;
-    button.dataset.was = was;
-    function done(ok) {
-      button.textContent = ok ? "copied" : "press Ctrl+C";
-      setTimeout(function () { button.textContent = was; }, ok ? 1200 : 2500);
-    }
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).then(function () { done(true); }, function () { done(false); });
-    } else { done(false); }
+    // ...and the copying itself is the one component every screen uses, so the
+    // words and the two seconds are the same here as on the map (block 4, 3.6).
+    window.compassChip.copy(button, text);
   }
 
   function chipContext(button) {

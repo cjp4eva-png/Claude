@@ -1133,7 +1133,49 @@ def _what_an_ascended_weapon_salvages_into(ctx: Mapping[str, Any]) -> tuple[bool
                   f"recorded salvages")
 
 
+def _waypoint_icon(ctx: Mapping[str, Any]) -> tuple[bool, str]:
+    """The game's own picture for a waypoint, out of the icons dataset."""
+    from ..sources.map_icons import ICONS, Icons, PNG_MAGIC
+
+    folder = ctx.get("reference_dir")
+    if not folder:
+        return False, "nobody said where the reference folder is"
+    icons = Icons.load(folder)
+    if not icons.loaded:
+        return False, "the map icons are not loaded on this machine"
+    row = icons.row("waypoint") or {}
+    body = icons.png("waypoint")
+    if not body.startswith(PNG_MAGIC):
+        return False, f"the waypoint's picture is {len(body):,} bytes and not a PNG"
+    missing = [key for key, _, _ in ((k, r, f) for k, r, f in ICONS) if not icons.rows.get(k)]
+    return True, (f"{row.get('file')}, {len(body):,} bytes, out of {len(icons)} icons"
+                  + (f"; {len(missing)} kind(s) missing" if missing else ""))
+
+
+def _mistlock_has_no_tiles(ctx: Mapping[str, Any]) -> tuple[bool, str]:
+    """Mistlock Sanctuary: no tiles at any zoom, and the wiki's own picture instead."""
+    from ..sources.maps_without_tiles import WithoutTiles, read_head, list_path
+
+    folder = ctx.get("reference_dir")
+    if not folder:
+        return False, "nobody said where the reference folder is"
+    found = WithoutTiles.load(folder)
+    if not len(found):
+        return False, "the list of maps without tiles is not loaded on this machine"
+    row = found.row(1206)
+    if row is None:
+        return False, f"Mistlock Sanctuary is not on the list of {len(found)} maps"
+    picture = found.picture(1206)
+    if not picture:
+        return False, f"{row.get('picture_file') or 'no picture'} is named but not carried"
+    checked = int(read_head(list_path(folder)).get("checked") or 0)
+    return True, (f"{len(found)} maps have no tiles of {checked:,} checked; Mistlock Sanctuary's "
+                  f"picture is {row.get('picture_file')}, {len(picture):,} bytes")
+
+
 ASKERS: dict[str, Callable[[Mapping[str, Any]], tuple[bool, str]]] = {
+    "waypoint-icon-is-the-games-own": _waypoint_icon,
+    "mistlock-sanctuary-has-no-tiles": _mistlock_has_no_tiles,
     "elegy-mosaics-coalescence-needs": _elegy_mosaics,
     "which-mist-band-conflux-uses": _which_mist_band,
     "nothing-in-coalescence-is-blocked": _nothing_blocked_in_coalescence,

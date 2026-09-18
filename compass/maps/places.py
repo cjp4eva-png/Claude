@@ -85,15 +85,27 @@ class MapPlaces:
 
     def payload(self) -> dict[str, Any]:
         """What the panel and the window draw from."""
+        from ..sources.map_icons import key_for_place
+
         (left, top), (right, bottom) = self.continent_rect
+        places = []
+        for place in self.places:
+            said = place.to_dict()
+            # Which of the game's own icons this place is drawn with (block 4,
+            # section 3.1).  A sector has none: it is a name across the zone.
+            said["icon"] = key_for_place(place.kind, region=str((place.extra or {}).get("region") or ""),
+                                         map_region=self.region)
+            places.append(said)
         return {
             "id": self.id, "name": self.name, "region": self.region,
             "continent": self.continent, "floor": self.floor,
             "rect": {"left": left, "top": top, "right": right, "bottom": bottom},
             "label": list(self.label) if self.label else None,
-            "places": [p.to_dict() for p in self.places],
+            "places": places,
             "counts": self.counts(),
-            "legend": [{"kind": kind, "shape": shape} for kind, shape in LEGEND],
+            "legend": [{"kind": kind, "shape": shape,
+                        "icon": key_for_place(kind, map_region=self.region)}
+                       for kind, shape in LEGEND],
         }
 
 

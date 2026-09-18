@@ -46,13 +46,14 @@
       var p = node("p", "timed");
       p.appendChild(node("strong", null, row.name));
       p.appendChild(document.createTextNode(" · " + row.when));
+      if (row.at && window.compassCountdown) {
+        p.appendChild(window.compassCountdown.span(row.at, row.until));
+      }
       if (row.where) {
         p.appendChild(document.createTextNode(" · starts at " + row.where));
         if (row.chat_link) {
-          var chip = node("button", "chip", row.chat_link);
-          chip.type = "button";
-          chip.addEventListener("click", function () { engine.copy(row.chat_link, chip); });
-          p.appendChild(chip);
+          p.appendChild(document.createTextNode(" "));
+          p.appendChild(window.compassChip.make(row.chat_link));
         }
       }
       return p;
@@ -65,11 +66,8 @@
     var parts = (d.places.waypoints || []).map(function (wp) {
       var p = node("p", "waypoint");
       p.appendChild(node("strong", null, wp.name));
-      var chip = node("button", "chip", wp.chat_link);
-      chip.type = "button";
-      chip.addEventListener("click", function () { engine.copy(wp.chat_link, chip); });
-      p.appendChild(chip);
-      p.appendChild(node("span", "source", " " + wp.copy));
+      p.appendChild(document.createTextNode(" "));
+      p.appendChild(window.compassChip.make(wp.chat_link));
       return p;
     });
     if ((d.places.counts || []).length) {
@@ -112,10 +110,22 @@
   }
 
   function legend(d) {
+    // The game's own icon beside each kind, where this machine has loaded them
+    // (block 4, section 3.1); the shape stays as the words for one that has not.
     var where = document.getElementById("map-legend");
     where.textContent = "";
     ((d.map && d.map.legend) || []).forEach(function (row) {
-      where.appendChild(node("span", null, row.shape + " " + row.kind));
+      var said = node("span", null);
+      if (row.icon) {
+        var icon = document.createElement("img");
+        icon.className = "mapicon legendicon";
+        icon.alt = "";
+        icon.addEventListener("error", function () { icon.remove(); });
+        icon.src = "/map-icon/" + encodeURIComponent(row.icon);
+        said.appendChild(icon);
+      }
+      said.appendChild(document.createTextNode(row.kind));
+      where.appendChild(said);
     });
   }
 

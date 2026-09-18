@@ -1,0 +1,23 @@
+{
+  "dataset": "map-icons",
+  "what": "The game's own map icons, from the wiki, loaded once (block 4, section 3.1). Both maps draw every place with its icon instead of dots, triangles and diamonds, so a missing picture is a map that has gone back to shapes. Every kind a map draws must have a picture here and every picture must really be a PNG - the source itself refuses to adopt a copy that fails either, and this is the floor underneath that.",
+  "unit": "field",
+  "measured_at": "2026-09-17",
+  "requires": [
+    {
+      "name": "icons",
+      "minimum": 17,
+      "note": "Seventeen files: the waypoint and the contested waypoint, the point of interest, the vista, two hero challenges, the renown heart, five mastery insights, the adventure, the dungeon, the raid, the strike mission and the jumping puzzle."
+    },
+    {
+      "name": "kinds",
+      "minimum": 12,
+      "note": "Twelve kinds; the hero challenge and the mastery insight carry more than one picture each, by region."
+    },
+    {
+      "name": "bytes",
+      "minimum": 4000,
+      "note": "The pictures together. A file of empty rows would pass a count of rows and fail this."
+    }
+  ]
+}

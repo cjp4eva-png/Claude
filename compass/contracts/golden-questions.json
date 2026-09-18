@@ -183,7 +183,7 @@
     },
     {
       "id": "no-developer-text-on-any-line",
-      "asks": "Does any line of any plan carry developer text, or say “not priced” without saying why?",
+      "asks": "Does any line of any plan carry developer text, or say \u201cnot priced\u201d without saying why?",
       "answer": "none, on either acceptance plan; and every unpriced cell says why",
       "source": "api",
       "needs": [
@@ -435,6 +435,28 @@
       ],
       "after_adoption": false,
       "note": "Read 2026-09-14 through the loaded salvage research for Zojja's Claymore (item 46762), which resolves to the wiki's Ball of Dark Energy/Salvage Rate page: 147 recorded salvages, a Ball of Dark Energy and a Vision Crystal each time. A count of research pages would hold while the outcomes behind them changed."
+    },
+    {
+      "id": "waypoint-icon-is-the-games-own",
+      "asks": "Is there a picture for a waypoint on the map, and is it really a PNG?",
+      "answer": "yes: 'Waypoint (map icon).png' from the wiki, 5,275 bytes, 64x64",
+      "source": "wiki",
+      "needs": [
+        "map-icons"
+      ],
+      "after_adoption": true,
+      "note": "Measured on 2026-09-17, the day the seventeen icons were loaded. Both maps draw every place with its own icon; a missing picture is a map that has gone back to dots and triangles."
+    },
+    {
+      "id": "mistlock-sanctuary-has-no-tiles",
+      "asks": "Does the tile service have a picture of Mistlock Sanctuary, and does the wiki?",
+      "answer": "the tile service has none at any zoom; the wiki has 'Mistlock Sanctuary map.jpg'",
+      "source": "curated",
+      "needs": [
+        "maps-without-tiles"
+      ],
+      "after_adoption": true,
+      "note": "Measured on 2026-09-17 against every one of the 1,086 maps the API knows: 64 have no tiles, 15 of them have a wiki picture. A map on that list is never asked of the tile service again."
     }
   ]
 }

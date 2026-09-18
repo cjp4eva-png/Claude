@@ -362,19 +362,68 @@ class AppState:
             payload["map"] = None
             payload["tiles"] = None
             return payload
-        cache = self.tiles()
-        zoom = cache.closest_zoom(found.continent, found.floor,
-                                  probe=_a_tile_of(found), highest=self._highest_zoom(found))
         payload["map"] = found.payload()
         if payload["position"]["dot"]:
             payload["map"]["you"] = payload["position"]["dot"]
         if pin and pin.get("map_id") == found.id:
             payload["map"]["pin"] = {"x": pin.get("x"), "y": pin.get("y"),
                                      "name": pin.get("name")}
+        # A map the tile service has no picture of is never asked for tiles again
+        # (block 4, section 3.7): the wiki's own picture is laid over its
+        # rectangle, or it says there is none and draws its places on the ground.
+        without = self.maps_without_tiles()
+        if found.id in without:
+            payload["tiles"] = None
+            payload["picture"] = self.map_picture_payload(found, without)
+            return payload
+        cache = self.tiles()
+        zoom = cache.closest_zoom(found.continent, found.floor,
+                                  probe=_a_tile_of(found), highest=self._highest_zoom(found))
+        payload["picture"] = None
         payload["tiles"] = Tiles(found.continent, found.floor,
                                  [list(found.continent_rect[0]), list(found.continent_rect[1])],
                                  zoom, zoom).payload()
         return payload
+
+    def maps_without_tiles(self) -> Any:
+        """The list of maps the tile service answers nothing for, read once and kept."""
+        from .sources.maps_without_tiles import WithoutTiles
+        from .viewer import read_root
+
+        with self.lock:
+            found = getattr(self, "_without_tiles", None)
+        if found is None:
+            try:
+                found = WithoutTiles.load(read_root(self.settings) / "reference"
+                                          if self.viewer else self.settings.reference.directory)
+            except Exception as exc:  # noqa: BLE001 - a map is never a crash
+                self.log.debug("could not read the maps without tiles: %s", exc)
+                found = WithoutTiles()
+            with self.lock:
+                self._without_tiles = found
+        return found
+
+    def map_picture_payload(self, found: Any, without: Any) -> dict[str, Any]:
+        """What to draw instead of tiles: the wiki's picture, or the sentence."""
+        from .sources.maps_without_tiles import NO_PICTURE, NOT_TO_THE_GRID
+
+        row = without.row(found.id) or {}
+        (left, top), (right, bottom) = found.continent_rect
+        rect = {"left": left, "top": top, "right": right, "bottom": bottom}
+        # The picture itself is on its own line in the dataset, because several maps
+        # of one name share one; the map's line only names it.
+        if not (row.get("picture_file") and without.picture(found.id)):
+            # No picture anywhere: the places are drawn on a plain ground, where the
+            # map data puts them, and the sentence says why there is no map under them.
+            return {"url": "", "words": NO_PICTURE, "file": "", "places": True, "rect": rect}
+        return {"url": f"/map-picture/{int(found.id)}", "words": NOT_TO_THE_GRID,
+                "file": str(row.get("picture_file") or ""),
+                "places": False, "rect": rect}
+
+    def map_picture(self, map_id: Any) -> tuple[bytes, str]:
+        """One map picture's bytes and its type, or nothing at all."""
+        without = self.maps_without_tiles()
+        return without.picture(map_id), without.picture_type(map_id)
 
     @staticmethod
     def _away_from_him(found: Any, position: Any, maps: Mapping[int, Any]) -> bool:
@@ -519,6 +568,31 @@ class AppState:
         from .viewer import read_root
 
         return read_root(self.settings) / "state"
+
+    def map_icons(self) -> Any:
+        """The game's own map icons on this machine, read once and kept."""
+        from .sources.map_icons import Icons
+        from .viewer import read_root
+
+        with self.lock:
+            found = getattr(self, "_icons", None)
+        if found is None:
+            try:
+                found = Icons.load(read_root(self.settings) / "reference"
+                                   if self.viewer else self.settings.reference.directory)
+            except Exception as exc:  # noqa: BLE001 - an icon is never a crash
+                self.log.debug("could not read the map icons: %s", exc)
+                found = Icons()
+            with self.lock:
+                self._icons = found
+        return found
+
+    def map_icon(self, key: str) -> bytes:
+        """One icon's bytes, or empty when this machine has not loaded them."""
+        from .sources.map_icons import bytes_of
+
+        row = self.map_icons().rows.get(str(key or ""))
+        return bytes_of(row) if row else b""
 
     def position_source_words(self) -> str:
         """On a viewer, which position it is showing."""
@@ -3346,6 +3420,39 @@ class CompassHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _map_picture(self, state: "AppState", key: str) -> None:
+        """The wiki's picture of one map, out of the curated list (block 4, 3.7)."""
+        body, kind = state.map_picture(key) if key.isdigit() else (b"", "")
+        if not body:
+            self._json({"error": "no picture"}, 404)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", kind or "image/jpeg")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "public, max-age=604800")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _map_icon(self, state: "AppState", key: str) -> None:
+        """One map icon, by its kind: "waypoint", "hero:Heart of Thorns".
+
+        Answered from the adopted dataset, which is one file of base64 pictures;
+        a key nobody has an icon for is a 404 and the page draws its old shape.
+        """
+        import urllib.parse as _parse
+
+        body = state.map_icon(_parse.unquote(key))
+        if not body:
+            self._json({"error": "no icon"}, 404)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "image/png")
+        self.send_header("Content-Length", str(len(body)))
+        # An icon never changes: the dataset is loaded once and never again.
+        self.send_header("Cache-Control", "public, max-age=604800")
+        self.end_headers()
+        self.wfile.write(body)
+
     def _alert_sound(self, state: "AppState", name: str) -> None:
         """The .wav he imported, served to the page that plays it.
 
@@ -3405,6 +3512,13 @@ class CompassHandler(BaseHTTPRequestHandler):
             elif path == "/api/health":
                 from .health import picture
                 self._json(picture(state.settings))
+            elif path.startswith("/map-picture/"):
+                # The wiki's own picture of a map the tile service has none of.
+                self._map_picture(state, path[len("/map-picture/"):])
+            elif path.startswith("/map-icon/"):
+                # The game's own map icon, out of the reference dataset: the page
+                # asks for one per kind and the browser keeps it (block 4, 3.1).
+                self._map_icon(state, path[len("/map-icon/"):])
             elif path.startswith("/tiles/"):
                 # ArenaNet's own picture of a zone, kept on this PC after the
                 # first view.  Nothing here runs unless a map is being drawn:

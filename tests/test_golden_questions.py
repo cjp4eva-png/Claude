@@ -44,7 +44,9 @@ class TheQuestionsAreWrittenDownTests(unittest.TestCase):
                           "nothing-in-coalescence-is-blocked", "coalescence-collections",
                           "no-developer-text-on-any-line",
                           "the-newest-legendary-weapons",
-                          "storm-wizard-acquisition-sentence"}, pending)
+                          "storm-wizard-acquisition-sentence",
+                          "waypoint-icon-is-the-games-own",
+                          "mistlock-sanctuary-has-no-tiles"}, pending)
 
 
 class AskingThemTests(unittest.TestCase):

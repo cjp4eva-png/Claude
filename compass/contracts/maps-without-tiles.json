@@ -1,0 +1,23 @@
+{
+  "dataset": "maps-without-tiles",
+  "what": "The maps ArenaNet's tile service has no picture of, checked once against every map the API knows (block 4, section 3.7). A map on this list is never asked of the tile service again: the wiki's own picture of it is laid over its continent rectangle, or it says nobody has a picture of it. Measured on 17 September 2026: 1,086 maps checked, 64 of them with no tiles at any zoom, 15 of those with a wiki picture, 8 distinct pictures between them (six fractal maps share one).",
+  "unit": "field",
+  "measured_at": "2026-09-17",
+  "requires": [
+    {
+      "name": "checked",
+      "minimum": 900,
+      "note": "Every map in the API was asked about: 1,086 on 17 September. A run that checked a handful means the map data was not loaded."
+    },
+    {
+      "name": "maps",
+      "minimum": 20,
+      "note": "64 maps had no tiles on 17 September: instances, story steps, guild halls, fractals, Mistlock Sanctuary. A list of one or two means the check did not really run."
+    },
+    {
+      "name": "pictures",
+      "minimum": 5,
+      "note": "8 distinct wiki pictures on 17 September, shared between 15 maps. Each is stored once."
+    }
+  ]
+}
