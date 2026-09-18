@@ -448,15 +448,15 @@
       "note": "Measured on 2026-09-17, the day the seventeen icons were loaded. Both maps draw every place with its own icon; a missing picture is a map that has gone back to dots and triangles."
     },
     {
-      "id": "mistlock-sanctuary-has-no-tiles",
-      "asks": "Does the tile service have a picture of Mistlock Sanctuary, and does the wiki?",
-      "answer": "the tile service has none at any zoom; the wiki has 'Mistlock Sanctuary map.jpg'",
+      "id": "mistlock-sanctuary-is-drawn-by-the-service",
+      "asks": "Does the tile service draw Mistlock Sanctuary, and what is on the no-tiles list?",
+      "answer": "yes: the service answers for tiles of its rectangle, so it is not on the no-tiles list; the maps on that list answer for no tile of theirs, and the ones with a wiki picture carry it",
       "source": "curated",
       "needs": [
         "maps-without-tiles"
       ],
       "after_adoption": true,
-      "note": "Measured on 2026-09-17 against every one of the 1,086 maps the API knows: 64 have no tiles, 15 of them have a wiki picture. A map on that list is never asked of the tile service again."
+      "note": "Measured on 18 September 2026 against every one of the 1,086 maps the API knows, asking about the middle of each rectangle rather than its corner: 40 have no tile anywhere, 9 of them have a wiki picture. Mistlock Sanctuary's corner tile /1/-31/7/181/130.jpg answers 404 while 49 of the 81 tiles around its rectangle answer 200, and the corner question put it on the list."
     }
   ]
 }

@@ -25,7 +25,7 @@ import json
 import threading
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable, Iterator
+from typing import Any, Iterable, Iterator, Sequence
 
 from gw2api.settings import Settings
 
@@ -180,7 +180,8 @@ class TileCache:
         except OSError as exc:
             self._say("could not write the closest zoom: %s", exc)
 
-    def closest_zoom(self, continent: int, floor: int, probe: tuple[int, int] = (0, 0),
+    def closest_zoom(self, continent: int, floor: int,
+                     probe: "tuple[int, int] | Sequence[tuple[int, int]]" = (0, 0),
                      highest: int | None = None) -> int:
         """The closest zoom this continent and floor really answer, asked once and kept.
 
@@ -203,15 +204,22 @@ class TileCache:
         zooms = list(TRY_ZOOMS)
         if highest is not None and int(highest) > zooms[0]:
             zooms = [int(highest)] + zooms
+        # More than one tile may be asked about at each zoom, and the middle of the
+        # map comes first: Mistlock Sanctuary's top-left corner answers 404 at every
+        # zoom while the middle of it answers 200 at zoom 7, and probing the corner
+        # alone drew the whole map as a grid of "no tile" squares (block 7, section
+        # 5, the same fault as the check's).
+        at = [probe] if (probe and isinstance(probe[0], int)) else list(probe or [(0, 0)])
         for zoom in zooms:
-            tile = Tile(continent, floor, zoom, int(probe[0]), int(probe[1]))
-            if self.held(tile) or self._fetch(tile) is not None:
-                with self._lock:
-                    self._zooms[(continent, floor)] = zoom
-                self._write_zooms()
-                self._say("the tile service's closest zoom for continent %s floor %s is %s",
-                          continent, floor, zoom)
-                return zoom
+            for x, y in at:
+                tile = Tile(continent, floor, zoom, int(x), int(y))
+                if self.held(tile) or self._fetch(tile) is not None:
+                    with self._lock:
+                        self._zooms[(continent, floor)] = zoom
+                    self._write_zooms()
+                    self._say("the tile service's closest zoom for continent %s floor %s is %s",
+                              continent, floor, zoom)
+                    return zoom
         # Nothing answered at all.  Take the API's word so the arithmetic has a
         # number, say so, and do not ask again this run: a map with no tiles is on
         # the curated list and never reaches here twice (block 4, section 3.7).

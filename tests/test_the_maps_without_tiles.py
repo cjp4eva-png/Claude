@@ -16,10 +16,11 @@ import json
 import unittest
 from pathlib import Path
 
+from compass.maps.tiles import tiles_for
 from compass.sources.maps_without_tiles import (MOST_BYTES, NO_PICTURE, MapsWithoutTilesSource,
                                                 WithoutTiles, a_tile_of, list_path, picture_kind,
                                                 picture_of_row, read_head, read_pictures, read_rows,
-                                                tile_url)
+                                                tile_url, tiles_of)
 
 from tests.compass_support import make_settings, temp_root
 
@@ -133,11 +134,22 @@ class TheCheckTests(unittest.TestCase):
         self.fetch(service)
         zooms = [url for url in service.asked if url.count("/") == 7 and "tiles" in url]
         self.assertTrue(zooms)
-        # Continent 1 answers at the first zoom it is asked; continent 2 answers
-        # nothing, so every zoom is tried - once, not once per map.
+        # Continent 1 answers at the first zoom it is asked, and its two maps cost
+        # one request each after that: the ladder is walked once for the floor, not
+        # once per map.
+        continent_one = [url for url in zooms if "/1/1/" in url]
+        self.assertLessEqual(len(continent_one), 3, f"the ladder once, then a tile a map: {continent_one}")
+        # Continent 2 answers nothing at all.  Its one map is asked about at the
+        # floor's ladder and then, because nothing answered, at every zoom again
+        # with its middle and its four corners - block 7, section 5: a floor's zoom
+        # is decided by whichever map the pass met first, and that map may answer
+        # nowhere while another on the same floor is drawn.
+        from compass.sources.maps_without_tiles import CORNER_PROBES, MOST_PROBES
+
         continent_two = [url for url in zooms if "/2/" in url]
-        self.assertLessEqual(len(continent_two), len(("8", "7", "6", "5", "4", "3", "2", "1", "0")) + 1,
-                             "the whole ladder once, and nothing else")
+        ladder = len(("8", "7", "6", "5", "4", "3", "2", "1", "0"))
+        self.assertLessEqual(len(continent_two), ladder * (1 + CORNER_PROBES) + MOST_PROBES,
+                             "bounded, and only for a map that answers nothing")
 
     def test_one_picture_for_the_many_maps_that_share_a_name(self) -> None:
         from compass.maps.places import MapPlaces
@@ -262,6 +274,100 @@ class WhatTheWindowDoesWithItTests(unittest.TestCase):
         self.assertEqual(NO_PICTURE, said["words"])
         self.assertTrue(said["places"], "with no picture the places are drawn on the ground")
         self.assertEqual("ArenaNet's tile service has no picture of this map", NO_PICTURE)
+
+
+class TheCornerIsNotTheMapTests(unittest.TestCase):
+    """Block 7, section 5.  The check asked for the first tile of each rectangle -
+    its top-left corner - and Mistlock Sanctuary's corner answers 404 while 49 of
+    the 81 tiles around its rectangle answer 200.  The map the service draws
+    perfectly well went on the list, and the window drew a stretched wiki picture
+    with nothing on it: the owner's "looks like shit"."""
+
+    class ACornerless:
+        """The service as it really answered on 18 September: this one tile 404s,
+        everything else at that zoom answers."""
+
+        def __init__(self, dead: tuple[int, int] = (181, 130)) -> None:
+            self.dead, self.asked = dead, []
+
+        def get(self, url: str, **kwargs):        # noqa: ANN001, ANN201
+            self.asked.append(url)
+
+            class Answer:
+                pass
+
+            answer = Answer()
+            if "tiles" in url:
+                parts = url.split("/")
+                x, y = int(parts[6]), int(parts[7].split(".")[0])
+                ok = (x, y) != self.dead
+                answer.status, answer.body = (200, b"\xff\xd8\xff a tile") if ok else (404, b"")
+                return answer
+            answer.status, answer.body = 200, NOT_A_PICTURE
+            return answer
+
+    def setUp(self) -> None:
+        from compass.maps.places import MapPlaces
+
+        self.root = temp_root()
+        self.settings = make_settings(self.root)
+        # Mistlock Sanctuary's real rectangle, off the API on 18 September.
+        self.maps = {MISSING: MapPlaces(id=MISSING, name="Mistlock Sanctuary", region="Fractals of the Mists",
+                                        continent=1, floor=-31,
+                                        continent_rect=((46368, 33520), (48416, 35568)),
+                                        map_rect=((0, 0), (100, 100)))}
+
+    def test_the_middle_of_the_rectangle_is_asked_about_first(self) -> None:
+        at = tiles_of(((46368, 33520), (48416, 35568)), 7)
+        self.assertNotEqual((181, 130), at[0], "the corner was what it used to ask about")
+        (x0, y0, x1, y1), every = tiles_for(((46368, 33520), (48416, 35568)), 7, 7, margin=1)
+        self.assertEqual(sorted(every), sorted(at), "every tile is still asked about, in a new order")
+        # The design session probed a 9 x 9 around the rectangle and found 49 of
+        # the 81 answering; the window itself draws 11 x 11 for this map - the
+        # rectangle's nine tiles each way plus its one-tile margin - and this is
+        # that set, whole, in a new order.
+        self.assertEqual(121, len(at), "the 11 x 11 the window draws, margin and all")
+        middle = (int((x0 + x1) / 2), int((y0 + y1) / 2))
+        self.assertIn(at[0], [(middle[0], middle[1]), (middle[0] + 1, middle[1]),
+                              (middle[0], middle[1] + 1), (middle[0] + 1, middle[1] + 1)])
+
+    def test_a_map_whose_corner_alone_is_missing_is_not_on_the_list(self) -> None:
+        from unittest import mock
+
+        service = self.ACornerless()
+        source = MapsWithoutTilesSource(service)
+        with mock.patch("compass.maps.maps_on_disk", return_value=self.maps):
+            fetched = source.fetch(self.root / "staging", self.settings)
+        self.assertEqual([], [row["map_id"] for row in read_rows(fetched.path)],
+                         "the service draws this map, so it is drawn")
+        self.assertEqual(0, read_head(fetched.path)["maps"])
+        tiles = [url for url in service.asked if "tiles" in url]
+        self.assertLessEqual(len(tiles), 2, f"one tile answered, so one was asked for: {tiles}")
+
+    def test_a_map_with_no_tile_at_all_is_still_on_the_list_and_says_how_it_was_asked(self) -> None:
+        from unittest import mock
+
+        class Nothing(self.ACornerless):
+            def get(self, url: str, **kwargs):    # noqa: ANN001, ANN201
+                answer = super().get(url, **kwargs)
+                if "tiles" in url:
+                    answer.status, answer.body = 404, b""
+                return answer
+
+        service = Nothing()
+        source = MapsWithoutTilesSource(service)
+        with mock.patch("compass.maps.maps_on_disk", return_value=self.maps):
+            fetched = source.fetch(self.root / "staging", self.settings)
+        rows = read_rows(fetched.path)
+        self.assertEqual([MISSING], [row["map_id"] for row in rows])
+        self.assertIn("answers nothing for this map at any zoom", rows[0]["why"])
+        self.assertIn("the middle and the four corners", rows[0]["why"])
+
+    def test_the_probes_are_capped_so_the_pass_ends(self) -> None:
+        from compass.sources.maps_without_tiles import MOST_PROBES
+
+        self.assertEqual(24, MOST_PROBES)
+        self.assertLess(MOST_PROBES, 81, "a rectangle can be forty tiles across")
 
 
 class TheContractTests(unittest.TestCase):

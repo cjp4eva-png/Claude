@@ -1,23 +1,23 @@
 {
   "dataset": "maps-without-tiles",
-  "what": "The maps ArenaNet's tile service has no picture of, checked once against every map the API knows (block 4, section 3.7). A map on this list is never asked of the tile service again: the wiki's own picture of it is laid over its continent rectangle, or it says nobody has a picture of it. Measured on 17 September 2026: 1,086 maps checked, 64 of them with no tiles at any zoom, 15 of those with a wiki picture, 8 distinct pictures between them (six fractal maps share one).",
+  "what": "The maps ArenaNet's tile service has no picture of, checked once against every map the API knows (block 4, section 3.7; the check corrected in block 7, section 5). A map on this list is never asked of the tile service again: the wiki's own picture of it is drawn at its own size on the ground, or it says nobody has a picture of it. Measured on 18 September 2026, asking the service about the middle of each map's rectangle, then its four corners, then outward, and then the middle at every other zoom: 1,086 maps checked, 31 of them with no tile anywhere, 6 of those with a wiki picture, 3 distinct pictures between them. The old corner-only question had listed 64, a third of them maps the service draws - Mistlock Sanctuary among them, whose corner tile answers 404 while the tiles around its rectangle answer 200.",
   "unit": "field",
-  "measured_at": "2026-09-17",
+  "measured_at": "2026-09-18",
   "requires": [
     {
       "name": "checked",
       "minimum": 900,
-      "note": "Every map in the API was asked about: 1,086 on 17 September. A run that checked a handful means the map data was not loaded."
+      "note": "Every map in the API was asked about: 1,086 on 18 September. A run that checked a handful means the map data was not loaded."
     },
     {
       "name": "maps",
-      "minimum": 20,
-      "note": "64 maps had no tiles on 17 September: instances, story steps, guild halls, fractals, Mistlock Sanctuary. A list of one or two means the check did not really run."
+      "minimum": 15,
+      "note": "31 maps had no tile anywhere on 18 September: instances, story steps, guild halls, lounges. A list of one or two means the check did not really run."
     },
     {
       "name": "pictures",
-      "minimum": 5,
-      "note": "8 distinct wiki pictures on 17 September, shared between 15 maps. Each is stored once."
+      "minimum": 2,
+      "note": "3 distinct wiki pictures on 18 September, shared between 6 maps. Each is stored once. It was 8 between 15 maps while the list held maps that have tiles."
     }
   ]
 }

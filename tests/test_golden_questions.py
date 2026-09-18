@@ -47,7 +47,7 @@ class TheQuestionsAreWrittenDownTests(unittest.TestCase):
                           "the-newest-legendary-weapons",
                           "storm-wizard-acquisition-sentence",
                           "waypoint-icon-is-the-games-own",
-                          "mistlock-sanctuary-has-no-tiles"}, pending)
+                          "mistlock-sanctuary-is-drawn-by-the-service"}, pending)
 
 
 class AskingThemTests(unittest.TestCase):

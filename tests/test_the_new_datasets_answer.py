@@ -29,7 +29,10 @@ from tests.compass_support import make_settings, temp_root
 from tests.test_the_map_icons import Handed as IconService
 from tests.test_the_maps_without_tiles import AMapWorld, Service as TileService, A_JPEG
 
-WIKI_PICTURE = "https://wiki.guildwars2.com/wiki/Special:FilePath/Mistlock_Sanctuary_map.jpg"
+#: The picture belongs to the map the service draws nothing of.  Since block 7,
+#: section 5 that is not Mistlock Sanctuary: the service draws that one, and the
+#: question about this dataset now asks that it is NOT on the list.
+WIKI_PICTURE = "https://wiki.guildwars2.com/wiki/Special:FilePath/Armistice_Bastion_map.jpg"
 
 
 class AMachineWithBothDatasets(unittest.TestCase):
@@ -46,9 +49,20 @@ class AMachineWithBothDatasets(unittest.TestCase):
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(fetched.path.read_bytes())
 
+        from compass.maps.places import MapPlaces
+
         world = AMapWorld()
-        # The map the picture belongs to is the one the question asks about.
-        world.maps[1206] = world.maps.pop(1206)
+        # Mistlock Sanctuary as the service really answers for it: drawn, so off
+        # the list.  Armistice Bastion is the one with no tiles anywhere, and the
+        # wiki's picture is its own (block 7, section 5).
+        world.maps[1206] = MapPlaces(id=1206, name="Mistlock Sanctuary",
+                                     region="Fractals of the Mists", continent=1, floor=-31,
+                                     continent_rect=((100, 100), (356, 356)),
+                                     map_rect=((0, 0), (100, 100)))
+        world.maps[1315] = MapPlaces(id=1315, name="Armistice Bastion", region="The Mists",
+                                     continent=2, floor=3,
+                                     continent_rect=((40_000, 40_000), (40_256, 40_256)),
+                                     map_rect=((0, 0), (100, 100)))
         maps = MapsWithoutTilesSource(TileService(pictures={WIKI_PICTURE: A_JPEG}))
         with mock.patch("compass.maps.maps_on_disk", return_value=world.maps):
             got = maps.fetch(self.root / "staging-maps", self.settings)

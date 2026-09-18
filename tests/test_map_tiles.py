@@ -34,9 +34,13 @@ class Answer:
 class FakeHttp:
     """The tile service, with a zoom it refuses and a row above the floor."""
 
-    def __init__(self, *, closest: int = 7, missing: set[str] | None = None) -> None:
+    def __init__(self, *, closest: int = 7, missing: set[str] | None = None,
+                 only: set[tuple[int, int, int]] | None = None) -> None:
         self.closest = closest
         self.missing = missing or set()
+        #: (zoom, x, y) triples that are the ONLY tiles this service has - for the
+        #: shape of a map drawn at one place and nowhere else (block 7, section 5).
+        self.only = only
         self.asked: list[str] = []
 
     def get(self, url: str, **kwargs):           # noqa: ANN001, ARG002
@@ -44,6 +48,11 @@ class FakeHttp:
         parts = url.rsplit("/", 5)[-5:]
         zoom = int(parts[2])
         key = "/".join(parts)
+        if self.only is not None:
+            at = (zoom, int(parts[3]), int(parts[4].split(".")[0]))
+            if at not in self.only:
+                raise HttpError("not found", url=url, status=404)
+            return Answer(f"tile {key}".encode())
         if zoom > self.closest or key in self.missing:
             raise HttpError("not found", url=url, status=404)
         return Answer(f"tile {key}".encode())
@@ -97,6 +106,31 @@ class TheClosestZoomIsProbedOnceTests(unittest.TestCase):
         again = TileCache(self.settings, http=self.http)
         self.assertEqual(7, again.closest_zoom(CONTINENT, FLOOR, (139, 40), highest=8))
         self.assertEqual(asked, len(self.http.asked), "nor did a new cache")
+
+    def test_more_than_one_tile_may_be_asked_about_at_each_zoom(self) -> None:
+        """Block 7, section 5: the window asked about one tile - the top-left corner
+        of the map - and Mistlock Sanctuary's corner answers 404 at every zoom while
+        its middle answers 200 at zoom 7, so the window took the API's word for the
+        zoom and drew the whole map as a grid of "no tile" squares."""
+        http = FakeHttp(closest=7, only={(7, 200, 60)})
+        cache = TileCache(self.settings, http=http)
+        self.assertEqual(7, cache.closest_zoom(CONTINENT, FLOOR, [(139, 40), (200, 60)], highest=8),
+                         "the second tile answered, so the zoom is the one it answered at")
+
+    def test_the_window_asks_about_the_middle_first_then_the_corners(self) -> None:
+        from compass.server import _probe_tiles_for
+        from compass.maps.places import MapPlaces
+        from compass.sources.maps_without_tiles import CORNER_PROBES, tiles_of
+
+        found = MapPlaces(id=1206, name="Mistlock Sanctuary", region="Fractals of the Mists",
+                          continent=1, floor=-31,
+                          continent_rect=((46368, 33520), (48416, 35568)),
+                          map_rect=((0, 0), (100, 100)))
+        said = _probe_tiles_for(found)
+        self.assertEqual(CORNER_PROBES, len(said))
+        self.assertEqual(tiles_of(found.continent_rect, 7)[:CORNER_PROBES], said)
+        self.assertNotEqual((181, 130), said[0], "the corner is no longer what it asks about first")
+        self.assertIn((180, 129), said, "and the corners are still asked about")
 
     def test_the_file_says_what_it_is_for(self) -> None:
         self.cache.closest_zoom(CONTINENT, FLOOR, (139, 40), highest=8)
@@ -243,8 +277,15 @@ class TheServerServesThemTests(unittest.TestCase):
         good = CompassHandler.A_TILE.match("1/1/7/144/45.jpg")
         self.assertIsNotNone(good)
         self.assertEqual(("1", "1", "7", "144", "45"), good.groups())
+        # Every floor of the Mists is negative - Mistlock Sanctuary is continent 1
+        # floor -31 - and until block 7 the window answered "not a tile" to its own
+        # page for all of them (block 7, section 5).
+        mists = CompassHandler.A_TILE.match("1/-31/7/185/134.jpg")
+        self.assertIsNotNone(mists, "a negative floor is a floor")
+        self.assertEqual(("1", "-31", "7", "185", "134"), mists.groups())
         for bad in ("../../config.local.json", "1/1/7/144/45.png", "1/1/7/144",
-                    "a/1/7/144/45.jpg", "1/1/7/144/45.jpg/x"):
+                    "a/1/7/144/45.jpg", "1/1/7/144/45.jpg/x", "1/--31/7/185/134.jpg",
+                    "1/-/7/185/134.jpg", "-1/1/7/144/45.jpg"):
             self.assertIsNone(CompassHandler.A_TILE.match(bad), bad)
 
     def test_it_is_answered_from_the_cache(self) -> None:

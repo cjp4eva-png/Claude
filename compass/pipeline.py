@@ -724,7 +724,22 @@ class ReferenceStore:
         threshold = self.settings.reference.collapse_threshold
         notes = NOT_A_COLLAPSE | {str(key) for key in (validation.notes or ())}
         fell: list[str] = []
-        if entry.has_copy:
+        # A copy built by older code is not a yardstick.  When the rules that
+        # build a dataset change, its counts change with them, and that is the
+        # whole point of the change: block 7's maps-without-tiles check asked the
+        # tile service about the corner of each map's rectangle and listed 64
+        # maps, and asking about the middle listed 40 - the 24 that left are maps
+        # the service draws perfectly well.  The contract above still applies, so
+        # a collapse to nothing is still refused; what is not refused is a change
+        # the new builder was written to make.
+        older = bool(getattr(source, "builds_from_local_data", False)) and \
+            int(entry.builder_version or 0) < int(getattr(source, "builder_version", 0) or 0)
+        if older:
+            self.log.info("%s %s", name, fields(
+                built_by=f"version {getattr(source, 'builder_version', 0)}",
+                was=f"version {entry.builder_version or 0}",
+                note="counts are not compared with a copy the old rules built"))
+        if entry.has_copy and not older:
             for key, before in entry.record_counts.items():
                 after = validation.counts.get(key)
                 if after is None or before <= 0 or after >= before * threshold:

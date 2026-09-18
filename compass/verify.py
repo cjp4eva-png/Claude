@@ -114,7 +114,7 @@ _FILE_ONLY = frozenset({
     "peu-rich-orichalcum-vein",
     "peu-best-node-farm",
     "waypoint-icon-is-the-games-own",
-    "mistlock-sanctuary-has-no-tiles",
+    "mistlock-sanctuary-is-drawn-by-the-service",
 })
 
 

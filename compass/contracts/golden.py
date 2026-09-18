@@ -1160,30 +1160,47 @@ def _waypoint_icon(ctx: Mapping[str, Any]) -> tuple[bool, str]:
     return True, f"{row.get('file')}, {len(body):,} bytes, out of {len(icons)} icons"
 
 
-def _mistlock_has_no_tiles(ctx: Mapping[str, Any]) -> tuple[bool, str]:
-    """Mistlock Sanctuary: no tiles at any zoom, and the wiki's own picture instead."""
+def _mistlock_is_drawn(ctx: Mapping[str, Any]) -> tuple[bool, str]:
+    """Mistlock Sanctuary is drawn by the tile service, so it is not on the list.
+
+    It was on it until 18 September: the check asked the service for the first
+    tile of each map's rectangle, and Mistlock Sanctuary's corner answers 404
+    while 49 of the 81 tiles around its rectangle answer 200 (block 7, section
+    5).  The window drew the wiki's 494-pixel picture stretched over the whole
+    map with nothing on it.  So: that map off the list, and every map still on it
+    carrying a reason and, where the wiki has one, a picture.
+    """
     from ..sources.maps_without_tiles import WithoutTiles, read_head, list_path
 
     folder = ctx.get("reference_dir")
     if not folder:
         return False, "nobody said where the reference folder is"
     found = WithoutTiles.load(folder)
-    if not len(found):
+    head = read_head(list_path(folder))
+    checked = int(head.get("checked") or 0)
+    if not checked:
         return False, "the list of maps without tiles is not loaded on this machine"
-    row = found.row(1206)
-    if row is None:
-        return False, f"Mistlock Sanctuary is not on the list of {len(found)} maps"
-    picture = found.picture(1206)
-    if not picture:
-        return False, f"{row.get('picture_file') or 'no picture'} is named but not carried"
-    checked = int(read_head(list_path(folder)).get("checked") or 0)
-    return True, (f"{len(found)} maps have no tiles of {checked:,} checked; Mistlock Sanctuary's "
-                  f"picture is {row.get('picture_file')}, {len(picture):,} bytes")
+    if found.row(1206) is not None:
+        return False, ("Mistlock Sanctuary is still on the list of maps with no tiles, and the "
+                       "service draws it")
+    if not len(found):
+        return False, f"nothing at all is on the list, of {checked:,} maps checked"
+    with_a_picture = [row for row in found.rows.values() if row.get("picture_file")]
+    carried = [row for row in with_a_picture if found.picture(row.get("map_id"))]
+    if len(carried) != len(with_a_picture):
+        return False, (f"{len(with_a_picture) - len(carried)} of {len(with_a_picture)} maps name a "
+                       f"picture the list does not carry")
+    without = [row for row in found.rows.values() if not row.get("why")]
+    if without:
+        return False, f"{len(without)} maps are on the list with no reason on them"
+    return True, (f"Mistlock Sanctuary is drawn by the service and is off the list; {len(found)} "
+                  f"maps of {checked:,} answer for no tile of their own, {len(carried)} of them "
+                  f"with the wiki's picture carried")
 
 
 ASKERS: dict[str, Callable[[Mapping[str, Any]], tuple[bool, str]]] = {
     "waypoint-icon-is-the-games-own": _waypoint_icon,
-    "mistlock-sanctuary-has-no-tiles": _mistlock_has_no_tiles,
+    "mistlock-sanctuary-is-drawn-by-the-service": _mistlock_is_drawn,
     "elegy-mosaics-coalescence-needs": _elegy_mosaics,
     "which-mist-band-conflux-uses": _which_mist_band,
     "nothing-in-coalescence-is-blocked": _nothing_blocked_in_coalescence,

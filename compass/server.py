@@ -410,7 +410,7 @@ class AppState:
             return payload
         cache = self.tiles()
         zoom = cache.closest_zoom(found.continent, found.floor,
-                                  probe=_a_tile_of(found), highest=self._highest_zoom(found))
+                                  probe=_probe_tiles_for(found), highest=self._highest_zoom(found))
         payload["picture"] = None
         payload["tiles"] = Tiles(found.continent, found.floor,
                                  [list(found.continent_rect[0]), list(found.continent_rect[1])],
@@ -3000,12 +3000,19 @@ def _name_of(maps: Mapping[int, Any], position: Any) -> str:
     return getattr(found, "name", "") or ""
 
 
-def _a_tile_of(found: Any) -> tuple[int, int]:
-    """A tile inside a map, for probing which zoom the service answers."""
-    from .maps.tiles import TILE
+def _probe_tiles_for(found: Any) -> list[tuple[int, int]]:
+    """Which tiles of a map to ask about when probing the service's closest zoom:
+    the middle of its rectangle, then its four corners.
 
-    (left, top), _ = found.continent_rect
-    return int(left // TILE), int(top // TILE)
+    The corner alone was asked until block 7, section 5, and Mistlock Sanctuary's
+    corner answers 404 at every zoom while its middle answers 200 at zoom 7 - so
+    the window took the API's word for the zoom and drew the map as a grid of "no
+    tile" squares.  The same rule as the check that decides whether a map has
+    tiles at all, and the same helper.
+    """
+    from .sources.maps_without_tiles import CORNER_PROBES, tiles_of
+
+    return tiles_of(found.continent_rect, 7)[:CORNER_PROBES]
 
 
 def _continent_rows(settings: Any) -> list[dict[str, Any]]:
@@ -3789,7 +3796,13 @@ class CompassHandler(BaseHTTPRequestHandler):
 
     #: One tile's address, and nothing else.  A page asking for a tile must not
     #: be able to ask for anything else on the disk.
-    A_TILE = re.compile(r"^(\d{1,3})/(\d{1,3})/(\d{1,2})/(\d{1,5})/(\d{1,5})\.jpg$")
+    #:
+    #: The floor may be negative, and until block 7 it could not: every floor of
+    #: the Mists is one (Mistlock Sanctuary is continent 1 floor -31), so
+    #: /tiles/1/-31/7/185/134.jpg did not match, the window answered "not a tile"
+    #: to its own page, and every map in the Mists drew as a grid of "no tile"
+    #: squares however well the service answered for it.
+    A_TILE = re.compile(r"^(\d{1,3})/(-?\d{1,3})/(\d{1,2})/(\d{1,5})/(\d{1,5})\.jpg$")
 
     def _tile(self, state: "AppState", address: str) -> None:
         """One map tile: from the folder, or fetched once and kept there.

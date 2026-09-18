@@ -66,14 +66,74 @@ PICTURES = ((b"\xff\xd8\xff", "image/jpeg"), (b"\x89PNG\r\n\x1a\n", "image/png")
 #: A picture bigger than this is not a map picture.
 MOST_BYTES = 8 * 1024 * 1024
 
+#: How many tiles of one map's rectangle are asked about before it counts as
+#: having none.  The service answers one request a second and there are 1,086
+#: maps, so every tile of every rectangle is not a pass anybody would wait for -
+#: some rectangles are forty tiles across.  These are the ones nearest the
+#: middle, which is where a map that is drawn at all is drawn; Mistlock
+#: Sanctuary's middle answers on the first request.
+MOST_PROBES = 24
+
+#: ...and how many at every other zoom, for a map that answered at none of the
+#: chosen zoom's: the middle and the four corners.  A floor's zoom is decided by
+#: whichever of its maps the pass met first, and that map may be drawn at no zoom
+#: at all: floor 76's first map is Mother of Stars: Cosmic Observatory, which
+#: answers nowhere, and the Cosmic Observatory beside it answers at zoom 7.
+CORNER_PROBES = 5
+
+#: ...and how many at every OTHER zoom, for a map that answered at none of the
+#: chosen zoom's tiles: the middle and the four corners again.  The middle alone
+#: was tried and measured on 18 September: it left 39 maps on the list where
+#: asking about the corners too leaves 31, and those eight are maps drawn at one
+#: corner at a zoom the floor's own choice is not.  The window probes the middle
+#: and the corners at every zoom for a map that is not on this list, so a map it
+#: would draw must not be on it.
+
 
 def a_tile_of(rect: Any, zoom: int) -> tuple[int, int]:
-    """The first tile of a rectangle at this zoom: the one the map starts with."""
+    """The first tile of a rectangle at this zoom: the one the map starts with.
+
+    Kept because it is what the window's own zoom probe uses; the check asks
+    about the middle of a rectangle instead (``tiles_of``), because the corner
+    is exactly where a map that IS drawn can answer nothing.
+    """
     from ..maps.tiles import tiles_for          # here, not at the top: compass.maps
                                                 # reads the screens, which read the
                                                 # sources, and a cycle is a crash.
     (x0, y0, _, _), _ = tiles_for(rect, zoom, zoom, margin=0)
     return x0, y0
+
+
+def tiles_of(rect: Any, zoom: int, *, margin: int = 1) -> list[tuple[int, int]]:
+    """Every tile the window would draw for this rectangle, the middle ones first.
+
+    The middle first, and that is the whole of block 7 section 5: the check asked
+    for the FIRST tile of each rectangle - its top-left corner - and Mistlock
+    Sanctuary's corner, /1/-31/7/181/130.jpg, answers 404 while 49 of the 81
+    tiles around its rectangle answer 200.  So a map the service draws perfectly
+    well went on the list as having no picture at all, and the window drew the
+    wiki's 494-pixel picture stretched across it with nothing on it.
+
+    The margin is the window's own: the tiles it draws are the rectangle's plus
+    one all round, so a tile that only the margin covers still counts as a tile
+    of this map.
+    """
+    from ..maps.tiles import tiles_for
+
+    (x0, y0, x1, y1), tiles = tiles_for(rect, zoom, zoom, margin=margin)
+    middle_x, middle_y = (x0 + x1) / 2.0, (y0 + y1) / 2.0
+    outward = sorted(tiles, key=lambda at: ((at[0] - middle_x) ** 2 + (at[1] - middle_y) ** 2, at))
+    # The middle, then the four corners, then outward from the middle.  The
+    # corners because some maps are drawn at one corner and nowhere else -
+    # Bloodtide Coast (Public)'s tile (186, 125) answers 200 at zoom 7 and its
+    # middle and other three corners answer 404 - and asking about the middle
+    # alone put four such maps on the list that the old corner question had
+    # rightly kept off it (measured 18 September, block 7 section 5).
+    held = set(tiles)
+    first = [outward[0]] + [at for at in ((x0, y0), (x1, y0), (x0, y1), (x1, y1))
+                            if at in held and at != outward[0]]
+    seen = set(first)
+    return first + [at for at in outward if at not in seen]
 
 
 def zooms_to_try() -> tuple[int, ...]:
@@ -115,7 +175,14 @@ class MapsWithoutTilesSource(ReferenceSource):
     #: It is built here, out of the map data on this PC and what the service says,
     #: so a change to how it is built brings it round again.
     builds_from_local_data = True
-    builder_version = 1
+    #: 3 since block 7.  1 asked about the corner of each rectangle and put maps
+    #: the service draws on the list; 2 asked about the middle alone, which put
+    #: four maps drawn at one corner and nowhere else on it, and left a map on it
+    #: whose floor's zoom had been decided by a neighbour that answers nowhere.
+    #: 3 and 4 ask about the middle, then the corners, then outward; 3 asked
+    #: about the middle alone at the other zooms and 4 asks about their corners
+    #: too, which is eight more maps the service really draws.
+    builder_version = 4
 
     def __init__(self, http: HttpClient | None = None) -> None:
         self.http = http
@@ -139,18 +206,58 @@ class MapsWithoutTilesSource(ReferenceSource):
 
     def closest_zoom(self, http: HttpClient, found: Any, known: dict[tuple[int, int], int | None]
                      ) -> int | None:
-        """The closest zoom this continent and floor really answer, asked once each."""
+        """The closest zoom this continent and floor really answer, asked once each.
+
+        Asked about the middle of this map's rectangle rather than its corner: a
+        corner is where the service stops answering while the map itself is drawn
+        (block 7, section 5).
+        """
         key = (int(found.continent), int(found.floor))
         if key in known:
             return known[key]
         answer: int | None = None
         for zoom in zooms_to_try():
-            if self.answers(http, found.continent, found.floor, zoom,
-                            a_tile_of(found.continent_rect, zoom)):
+            middle = tiles_of(found.continent_rect, zoom)[0]
+            if self.answers(http, found.continent, found.floor, zoom, middle):
                 answer = zoom
                 break
         known[key] = answer
         return answer
+
+    def first_tile_that_answers(self, http: HttpClient, found: Any, zoom: int,
+                                most: int = MOST_PROBES) -> tuple[int, int] | None:
+        """The first tile of this map's rectangle the service has, middle first.
+
+        Stops at the first one that answers: one request for a map the service
+        draws, and at most ``most`` for one it does not.
+        """
+        for at in tiles_of(found.continent_rect, zoom)[:most]:
+            if self.answers(http, found.continent, found.floor, zoom, at):
+                return at
+        return None
+
+    def a_tile_the_service_has(self, http: HttpClient, found: Any,
+                              known: dict[tuple[int, int], int | None]
+                              ) -> tuple[int, tuple[int, int]] | None:
+        """The first zoom and tile of this map the service answers for, or None.
+
+        The continent and floor's closest zoom first, because it is the one the
+        window draws and it is asked once per floor; then this map's own zooms
+        with the middle and the corners, because a floor's zoom is decided by
+        whichever of its maps the pass met first and that map may answer nowhere.
+        """
+        zoom = self.closest_zoom(http, found, known)
+        if zoom is not None:
+            at = self.first_tile_that_answers(http, found, zoom)
+            if at is not None:
+                return zoom, at
+        for other in zooms_to_try():
+            if other == zoom:
+                continue
+            at = self.first_tile_that_answers(http, found, other, most=CORNER_PROBES)
+            if at is not None:
+                return other, at
+        return None
 
     def picture_of(self, http: HttpClient, name: str,
                    kept: dict[str, dict[str, Any]] | None = None) -> dict[str, Any]:
@@ -198,15 +305,20 @@ class MapsWithoutTilesSource(ReferenceSource):
         for map_id in sorted(maps):
             found = maps[map_id]
             checked += 1
-            zoom = self.closest_zoom(http, found, known)
-            if zoom is not None and self.answers(http, found.continent, found.floor, zoom,
-                                                 a_tile_of(found.continent_rect, zoom)):
-                continue
+            if self.a_tile_the_service_has(http, found, known) is not None:
+                continue                         # the service draws this map: it draws it
+            zoom = known.get((int(found.continent), int(found.floor)))
+            whole = len(tiles_of(found.continent_rect, zoom if zoom is not None else 7))
+            probed = min(MOST_PROBES, whole)
             row: dict[str, Any] = {
                 "map_id": int(found.id), "name": found.name, "region": found.region,
                 "continent": int(found.continent), "floor": int(found.floor),
                 "rect": [list(found.continent_rect[0]), list(found.continent_rect[1])],
-                "why": "the tile service answers nothing at any zoom",
+                "why": (f"the tile service answers for no tile of this map: {probed} of its {whole} "
+                        f"tiles asked at zoom {zoom} - the middle, its four corners, then outward -"
+                        f" and the middle and corners at every other zoom" if zoom is not None
+                        else "the tile service answers nothing for this map at any zoom: the middle "
+                             "and the four corners of its rectangle were asked about at each"),
                 "source": "checked against the tile service", "confidence": self.confidence,
             }
             row.update(self.picture_of(http, found.name, kept))
