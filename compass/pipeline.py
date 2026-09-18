@@ -111,6 +111,13 @@ class Validation:
     counts: dict[str, int] = field(default_factory=dict)
     version: str | None = None
     problems: list[str] = field(default_factory=list)
+    #: Counts that are notes rather than records: how many rows the data could
+    #: not account for, how many of them two sources disagree about, how many the
+    #: game has not caught up with yet.  One of these falling to zero is the data
+    #: getting better, and the collapse guard must never refuse a copy over it -
+    #: it is written in the log and in the manifest instead.  The builder is what
+    #: knows which of its counts are notes, so the builder is what says so.
+    notes: set[str] = field(default_factory=set)
 
     @property
     def ok(self) -> bool:
@@ -708,19 +715,32 @@ class ReferenceStore:
         if self.settings.reference.check_contracts:
             problems.extend(contract_problems(name, validation.counts))
         # Then the count-against-previous check, as a second net behind it.
+        # It judges **record counts**: how many things the dataset holds.  A count
+        # that is a note - rows nobody could account for, a disagreement between
+        # two sources, things the game has not caught up with - may rightly fall to
+        # zero, and one that did refused the legendary list on every pass from the
+        # moment build 207242 gave the last wiki-only legendary its item
+        # (block 5, section 3).  Those are written down, not refused.
         threshold = self.settings.reference.collapse_threshold
+        notes = NOT_A_COLLAPSE | {str(key) for key in (validation.notes or ())}
+        fell: list[str] = []
         if entry.has_copy:
             for key, before in entry.record_counts.items():
-                if key in NOT_A_COLLAPSE:
-                    # Fewer missing rows is the data getting better.  It shows in
-                    # the diff; it is never a reason to refuse the copy.
-                    continue
                 after = validation.counts.get(key)
-                if after is not None and before > 0 and after < before * threshold:
-                    problems.append(
-                        f"record count collapsed: {key} {before} -> {after} "
-                        f"(below {threshold:.0%} of the current copy)"
-                    )
+                if after is None or before <= 0 or after >= before * threshold:
+                    continue
+                if key in notes:
+                    fell.append(f"{key} {before} -> {after}")
+                    continue
+                problems.append(
+                    f"record count collapsed: {key} {before} -> {after} "
+                    f"(below {threshold:.0%} of the current copy)"
+                )
+        if fell:
+            # Said out loud, and kept in the manifest beside the copy, because a
+            # count falling away is worth seeing even when it is good news.
+            self.log.info("%s %s", name, fields(sub_counts_fell="; ".join(fell)))
+            entry.notes = [f"{now.date()}: {said}" for said in fell]
         if problems:
             return self._failure(
                 entry, staging, "rejected as invalid: " + "; ".join(problems), now, started,

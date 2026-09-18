@@ -719,6 +719,15 @@ class LegendariesSource(ReferenceSource):
         # down and one of them is wrong, which is exactly what the count is for.
         disagreed = [r for r in rows if r.get("precursor_in_the_recipe") is False]
         result.counts["precursor the forge recipe does not take"] = len(disagreed)
+        # Which of these counts are notes rather than records.  Every one of them
+        # may rightly fall to zero: the game catches up with the wiki, the armory
+        # answers for something it did not, two sources stop disagreeing.  The
+        # record counts are the list itself and the kinds in it (block 5, 3).
+        result.notes = {"in the armory and named by no wiki list",
+                        "on the wiki with no item yet",
+                        "in the Legendary Armory",
+                        "with a precursor",
+                        "precursor the forge recipe does not take"}
         return result
 
     def content_hash(self, path: Path) -> str:

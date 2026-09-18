@@ -46,6 +46,10 @@ class FakeSource(ReferenceSource):
         #: one.  Left out of the counts entirely unless it is set, so the tests
         #: that assert the whole record_counts dict are untouched.
         self.missing: int | None = None
+        #: A count of this source's own that is a note rather than a record - the
+        #: shape the legendary list's "on the wiki with no item yet" has.  The
+        #: builder is what says which of its counts are notes (block 5, 3).
+        self.waiting_on_the_game: int | None = None
 
     def fetch(self, staging: Path, settings: Settings) -> Fetched:
         self.fetches += 1
@@ -61,9 +65,13 @@ class FakeSource(ReferenceSource):
     def validate(self, path: Path) -> Validation:
         data = json.loads(path.read_text(encoding="utf-8"))
         counts = {"rows": len(data["rows"])}
+        notes: set[str] = set()
         if self.missing is not None:
             counts["missing"] = self.missing
-        return Validation(counts=counts, version=str(data.get("version")))
+        if self.waiting_on_the_game is not None:
+            counts["on the wiki with no item yet"] = self.waiting_on_the_game
+            notes.add("on the wiki with no item yet")
+        return Validation(counts=counts, version=str(data.get("version")), notes=notes)
 
     def diff(self, old: Path, new: Path) -> list[str]:
         a = set(json.loads(old.read_text())["rows"])
@@ -336,6 +344,56 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual("rejected", outcome.action)
         self.assertIn("rows 10 -> 1", outcome.message)
         self.assertNotIn("missing", outcome.message)
+
+    def test_a_sub_count_the_builder_calls_a_note_may_fall_to_zero(self) -> None:
+        """The legendary list, refused on every pass from 19:23 on 17 September.
+
+        Build 207242 gave the last legendary the wiki listed without a game item
+        its item, so "on the wiki with no item yet" rightly fell from 1 to 0 -
+        and the guard read a note falling away as the dataset collapsing.  The
+        copy in use stayed at build 207177 and the health window said "1 problem"
+        until this was fixed.
+        """
+        store = self.store()
+        self.source.waiting_on_the_game = 1
+        store.refresh("estreya")
+        self.assertEqual({"rows": 10, "on the wiki with no item yet": 1},
+                         store.manifest.get("estreya").record_counts)
+
+        self.source.waiting_on_the_game = 0
+        self.source.upstream = {"version": "2", "rows": list(range(10))}
+        outcome = store.refresh("estreya", force=True)
+        self.assertEqual("adopted", outcome.action)
+        self.assertEqual({"rows": 10, "on the wiki with no item yet": 0},
+                         store.manifest.get("estreya").record_counts)
+
+    def test_and_the_fall_is_written_down_in_the_log_and_the_manifest(self) -> None:
+        store = self.store()
+        self.source.waiting_on_the_game = 1
+        store.refresh("estreya")
+        self.source.waiting_on_the_game = 0
+        self.source.upstream = {"version": "2", "rows": list(range(10))}
+        with self.assertLogs(self.log, level="INFO") as captured:
+            store.refresh("estreya", force=True)
+        self.assertTrue(any("on the wiki with no item yet 1 -> 0" in line for line in captured.output),
+                        str(captured.output))
+        notes = store.manifest.get("estreya").notes
+        self.assertTrue(any("on the wiki with no item yet 1 -> 0" in note for note in notes), notes)
+
+    def test_but_the_record_count_falling_below_the_threshold_is_still_refused(self) -> None:
+        """The guard is not switched off by a note: the records themselves are
+        still watched, and a dataset that really collapsed is still refused."""
+        store = self.store()
+        self.source.waiting_on_the_game = 1
+        store.refresh("estreya")
+        self.source.waiting_on_the_game = 0
+        self.source.upstream = {"version": "2", "rows": [1, 2]}      # 10 -> 2, below 80%
+        outcome = store.refresh("estreya", force=True)
+        self.assertEqual("rejected", outcome.action)
+        self.assertIn("record count collapsed: rows 10 -> 2", outcome.message)
+        self.assertNotIn("on the wiki", outcome.message)
+        self.assertEqual(10, len(json.loads(self.live(store).read_text())["rows"]),
+                         "the copy in use is untouched")
 
     def test_which_counts_are_faults_rather_than_records(self) -> None:
         from compass.pipeline import NOT_A_COLLAPSE

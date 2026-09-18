@@ -83,6 +83,10 @@ class SourceEntry:
     #: simply fetched: nothing of ours decides what is in it.
     builder_version: int | None = None
     record_counts: dict[str, int] = field(default_factory=dict)
+    #: Sub-counts that fell away at the last refresh - "on the wiki with no item
+    #: yet 1 -> 0" - kept beside the copy because a count that goes is worth
+    #: seeing even when its going is the data getting better (block 5, section 3).
+    notes: list[str] = field(default_factory=list)
     #: A refreshed copy held back for review: file, content_hash,
     #: upstream_version, bytes, record_counts, fetched_at, changes[].
     pending: dict[str, Any] | None = None
@@ -110,6 +114,7 @@ class SourceEntry:
     def to_dict(self) -> dict[str, Any]:
         out = dict(self.__dict__)
         out["record_counts"] = dict(self.record_counts)
+        out["notes"] = list(self.notes)
         out["pending"] = dict(self.pending) if self.pending else None
         return out
 
@@ -120,6 +125,8 @@ class SourceEntry:
         data.setdefault("name", "")
         if data.get("record_counts") is None:
             data["record_counts"] = {}
+        if data.get("notes") is None:
+            data["notes"] = []
         return cls(**data)
 
 
