@@ -777,8 +777,11 @@ dialog .err{color:var(--down);font-size:12px}
 .maplines .mapline.quiet { color: var(--muted); }
 
 /* The map's own window: the map on the left, the six cards on the right. */
-.mapwindow { display: grid; grid-template-columns: 1fr 320px; gap: 12px; height: 100%; }
-.mapwindow .mapengine { height: 100%; min-height: 320px; }
+.mapwindow { display: grid; grid-template-columns: 1fr 320px; gap: 12px; height: 100%; min-height: 0; }
+/* The map takes what the column has left after the legend, so its own box grows
+   with the window and the engine's watcher re-fits it (block 8, section 7). */
+.mapcolumn { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.mapwindow .mapengine { flex: 1 1 auto; min-height: 320px; }
 .mapcards { display: flex; flex-direction: column; gap: 8px; overflow: auto; }
 .mapcard { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; }
 .mapcard h3 { margin: 0 0 4px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }

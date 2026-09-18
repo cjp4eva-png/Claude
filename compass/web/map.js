@@ -33,6 +33,10 @@
     this.scale = 1;
     this.at = { x: 0, y: 0 };            // continent pixels at the top left
     this.fitted = false;
+    //: Whether he has zoomed or dragged since the last fit.  A window that
+    //  changes size re-fits the map - unless he has put it where he wants it,
+    //  and then the new size only widens the box he is looking through.
+    this.hisView = false;
     this.tiles = {};                      // "x,y" -> the img on the page
     this.build();
   }
@@ -48,6 +52,36 @@
     this.empty.hidden = true;
     this.host.appendChild(this.empty);
     if (this.options.interactive) this.listen();
+    this.watchTheBox();
+  };
+
+  /* The map fills its window again when the window changes size.
+
+     Engine.fit ran once, on the first draw, and nothing watched the box after
+     that: maximizing the map window left the tiles at the first fit's size in
+     the top-left corner with the rest of the window empty (the owner's second
+     screenshot, 18 September).  The panel on the Command Center has the same
+     shape when its column changes width.
+
+     What it does NOT do is throw away where he put the map: a wheel or a drag
+     says the view is his, and then a resize only re-reads the box so the tiles
+     are drawn across the whole of it.  A new map - or a new kind of map - clears
+     that, because its rectangle is its own. */
+  Engine.prototype.watchTheBox = function () {
+    var self = this;
+    if (typeof ResizeObserver !== "function") return;
+    this.watching = new ResizeObserver(function () { self.boxChanged(); });
+    this.watching.observe(this.host);
+  };
+
+  Engine.prototype.boxChanged = function () {
+    if (!this.data || (!this.data.tiles && !this.data.picture)) return;
+    var box = this.host.getBoundingClientRect();
+    if (!box.width || !box.height) return;          // hidden: there is nothing to fit to
+    if (this.was && this.was.width === box.width && this.was.height === box.height) return;
+    this.was = { width: box.width, height: box.height };
+    if (!this.hisView) this.fitted = false;
+    this.draw();
   };
 
   /* Which of the three things this map is drawn as.  A page that is open when
@@ -68,6 +102,9 @@
      the next draw positioned things that were no longer on the page. */
   Engine.prototype.forget = function () {
     this.fitted = false;
+    // ...and where he had put the last map, because this one's rectangle is its
+    // own: a new map opens fitted, as it always has (block 8, section 7).
+    this.hisView = false;
     this.tiles = {};
     this.picture.textContent = "";
     this.marks.textContent = "";
@@ -115,6 +152,8 @@
     this.at = { x: rect.left - (box.width / this.scale - wide) / 2,
                 y: rect.top - (box.height / this.scale - tall) / 2 };
     this.fitted = true;
+    this.hisView = false;                 // a fit is the map's view, not his
+    this.was = { width: box.width, height: box.height };
   };
 
   Engine.prototype.draw = function () {
@@ -351,6 +390,9 @@
       self.scale = Math.max(least, Math.min(most, self.scale * step));
       self.at = { x: atX - (event.clientX - box.left) / self.scale,
                   y: atY - (event.clientY - box.top) / self.scale };
+      // He has put the map where he wants it: a window that changes size after
+      // this widens the box and keeps his view (block 8, section 7).
+      self.hisView = true;
       self.draw();
     }, { passive: false });
 
@@ -362,6 +404,8 @@
       if (!dragging || !self.data) return;
       self.at = { x: dragging.at.x - (event.clientX - dragging.x) / self.scale,
                   y: dragging.at.y - (event.clientY - dragging.y) / self.scale };
+      // A drag that moved is his view; a click that did not move is not.
+      if (event.clientX !== dragging.x || event.clientY !== dragging.y) self.hisView = true;
       self.draw();
     });
     window.addEventListener("mouseup", function () {

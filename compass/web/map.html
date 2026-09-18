@@ -30,7 +30,11 @@
     </span>
   </header>
   <div class="mapwindow">
-    <div>
+    <!-- The map takes the column's height and the legend sits under it, so the
+         map's own box grows with the window.  It used to be a percentage of a
+         box that did not grow with it, so maximizing left the tiles in the
+         corner (block 8, section 7). -->
+    <div class="mapcolumn">
       <div class="mapengine" id="map-picture"></div>
       <p class="maplegend" id="map-legend"></p>
     </div>

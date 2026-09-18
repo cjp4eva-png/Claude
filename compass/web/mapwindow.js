@@ -195,5 +195,8 @@
   // The position arrives once a second when it arrives at all, so the window
   // reads at the same pace; nothing else on this page moves.
   setInterval(function () { draw(chosen); }, 1000);
-  window.addEventListener("resize", function () { if (engine) { engine.fitted = false; engine.draw(); } });
+  // The engine watches its own box now (block 8, section 7).  This page used to
+  // force a re-fit on every window resize, which threw away wherever he had
+  // dragged the map to; and a window resize is not the same thing as the map's
+  // box changing size, which is what actually matters.
 })();
