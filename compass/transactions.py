@@ -222,6 +222,14 @@ class Ledger:
     current_at: str | None = None
     snapshots: int = 0
     manual_path: Path | None = None
+    #: The snapshots this ledger has already read: {path: (size, time)}.  A later
+    #: read folds in only what is new (step 6, block 7, section 1): on a viewer
+    #: the mirror keeps every transactions snapshot the recorder has ever written,
+    #: and reading all of them over the NAS took 25.8 s every six minutes.
+    read_files: dict[str, tuple[int, int]] = field(default_factory=dict)
+    #: The (kind, id) pairs already taken, so a row cannot be counted twice when
+    #: the next snapshot repeats it - the same "first one wins" as a whole read.
+    seen_keys: set[tuple[str, int]] = field(default_factory=set)
 
     @property
     def loaded(self) -> bool:
@@ -249,15 +257,50 @@ class Ledger:
 
     # -- loading ---------------------------------------------------------------
 
+    def without_the_manual_entries(self) -> "Ledger":
+        """A copy of this ledger holding only what the recorder's snapshots said.
+
+        A copy, never this one changed in place: a screen may be reading this
+        ledger while the next read is being folded in.  The manual entries come
+        off because they are read again from his file at the end of every read
+        and would otherwise be counted twice.
+        """
+        history = {item: [t for t in trades if t.source != "manual"]
+                   for item, trades in self.history.items()}
+        return Ledger(history={item: trades for item, trades in history.items() if trades},
+                      open_buys={item: list(v) for item, v in self.open_buys.items()},
+                      open_sells={item: list(v) for item, v in self.open_sells.items()},
+                      delivery=dict(self.delivery), delivery_coins=self.delivery_coins,
+                      areas=dict(self.areas), recorded_since=self.recorded_since,
+                      current_at=self.current_at, snapshots=self.snapshots,
+                      manual_path=self.manual_path, read_files=dict(self.read_files),
+                      seen_keys=set(self.seen_keys))
+
     @classmethod
-    def load(cls, archive_dir: str | Path, manual_path: str | Path | None = None) -> "Ledger":
-        ledger = cls(manual_path=Path(manual_path) if manual_path else None)
+    def load(cls, archive_dir: str | Path, manual_path: str | Path | None = None,
+             *, again: "Ledger | None" = None) -> "Ledger":
+        """Every trade of his the recorder has written down, and his own entries.
+
+        ``again`` is the ledger from the last read: where every snapshot it read
+        is still there unchanged, only the snapshots that have arrived since are
+        read, which is the whole difference between 25.8 s and a tenth of one.
+        A snapshot that has gone from the archive - or one whose bytes changed -
+        means the lot is read again, so what left really has left.
+        """
         root = Path(archive_dir) / "market" / "transactions"
         files = sorted(p for p in root.rglob("*.jsonl*") if p.is_file() and not p.name.endswith(".part")) if root.is_dir() else []
-        seen: set[tuple[str, int]] = set()
+        now = {str(path): _stamp_of(path) for path in files}
+        ledger, todo = None, files
+        if again is not None and again.read_files and again.manual_path == (Path(manual_path) if manual_path else None) \
+                and all(now.get(rel) == stamp for rel, stamp in again.read_files.items()):
+            ledger = again.without_the_manual_entries()
+            todo = [path for path in files if str(path) not in again.read_files]
+        if ledger is None:
+            ledger = cls(manual_path=Path(manual_path) if manual_path else None)
+        seen = ledger.seen_keys
         latest_current: list[dict[str, Any]] = []
         latest_header: dict[str, Any] = {}
-        for path in files:
+        for path in todo:
             header, rows, trailer = iter_snapshot(path)
             current: list[dict[str, Any]] = []
             areas: dict[str, tuple[bool, str | None]] = {}
@@ -281,6 +324,7 @@ class Ledger:
                     current.append(row)
             if not trailer.get("complete", False):
                 continue
+            ledger.read_files[str(path)] = now[str(path)]
             ledger.snapshots += 1
             if ledger.recorded_since is None:
                 ledger.recorded_since = header.get("started_at")
@@ -288,6 +332,14 @@ class Ledger:
                 latest_current, latest_header = current, header
                 for area, status in areas.items():
                     ledger.areas[area] = status
+        if latest_current or latest_header:
+            # What is open, in delivery and being asked for is the newest snapshot's
+            # alone, so a newer one replaces it rather than adding to it.  Where no
+            # new snapshot carried any, what was read before still stands.
+            ledger.open_buys.clear()
+            ledger.open_sells.clear()
+            ledger.delivery.clear()
+            ledger.delivery_coins = 0
         for row in latest_current:
             kind = row.get("kind")
             try:
@@ -303,11 +355,21 @@ class Ledger:
                     ledger.delivery_coins = int(row.get("coins") or 0)
             except (KeyError, TypeError, ValueError):
                 continue
-        ledger.current_at = latest_header.get("started_at")
+        if latest_header:
+            ledger.current_at = latest_header.get("started_at")
         if ledger.manual_path is not None:
             for entry in read_manual(ledger.manual_path):
                 ledger.history.setdefault(entry.item_id, []).append(entry)
         return ledger
+
+
+def _stamp_of(path: Path) -> tuple[int, int]:
+    """A snapshot's size and time, so a file that changed is read again."""
+    try:
+        stat = path.stat()
+        return int(stat.st_size), int(stat.st_mtime_ns)
+    except OSError:
+        return (-1, -1)
 
 
 # ------------------------------------------------------------ manual entries --

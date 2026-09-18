@@ -1333,7 +1333,7 @@ class AppState:
         self.stage = "indexing buy orders and sell listings"
         self.index_the_books(graph.market)
         self.stage = "reading your trades"
-        ledger = Ledger.load(self.settings.storage.directory, self.manual_path)
+        ledger = Ledger.load(self.settings.storage.directory, self.manual_path, again=self.ledger)
         material_ids = self._load_materials()
         waiting = self.datasets_not_here_yet()
         with self.lock:
@@ -2541,7 +2541,7 @@ class AppState:
             self._jobs.clear()
 
     def reload_ledger(self) -> None:
-        ledger = Ledger.load(self.settings.storage.directory, self.manual_path)
+        ledger = Ledger.load(self.settings.storage.directory, self.manual_path, again=self.ledger)
         with self.lock:
             self.ledger = ledger
             if self._marks is not None:
