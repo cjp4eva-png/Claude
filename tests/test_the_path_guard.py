@@ -42,6 +42,9 @@ HIS = {
     "storage.published_directory": r"N:\GW2 Compass\published",
     "logging.directory": r"C:\Users\Alvar\GW2Compass\logs",
     "reference.directory": r"C:\Users\Alvar\GW2Compass\reference",
+    # The folder two sessions' scratch settings wrote tiles into before it had a
+    # setting of its own for the guard to watch (block 8, section 8).
+    "reference.tiles_directory": r"C:\Users\Alvar\GW2Compass\reference\tiles",
     "reference.local_files_directory": r"N:\GW2 Compass",
     "drops.archive_path": r"\\192.168.1.88\NAZ\GW2BlackBox-rebuild\archives\DEDICATED-PC\archive.db",
     "drops.backups_directory": r"\\192.168.1.88\NAZ\GW2BlackBox-rebuild\archives",
