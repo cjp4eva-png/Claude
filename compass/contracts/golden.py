@@ -436,7 +436,13 @@ def _where_the_band_is(graph: Any, account: Any, name: str) -> str:
     for item_id, item in graph.reference.items.items():
         if item.name != name:
             continue
-        bags, gear, armory = (int(account.holdings.get(item_id) or 0), int(account.in_gear(item_id)),
+        # account.holdings holds a Holding, not a number, and int() of one raises.
+        # It answered for months because the band was on a character's finger and
+        # holdings had no row for it at all; the day it reached his bags the
+        # question stopped being asked: "could not be asked: int() argument must
+        # be a string, a bytes-like object or a real number, not 'Holding'"
+        # (18 September, block 7).
+        bags, gear, armory = (int(account.owned(item_id)), int(account.in_gear(item_id)),
                               int(account.in_armory(item_id)))
         if not (bags or gear or armory):
             continue

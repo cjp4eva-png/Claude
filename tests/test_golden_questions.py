@@ -11,6 +11,7 @@ from __future__ import annotations
 import unittest
 from unittest import mock
 
+from compass.account import Holding
 from compass.contracts import ask_all, load_questions
 from compass.contracts.golden import ASKERS, Question
 
@@ -213,7 +214,16 @@ class TheMistBandQuestionsDoNotMoveWithPricesTests(unittest.TestCase):
         graph.reference, graph.curated = reference, Curated()
 
         class Account:
-            holdings = {4: 1} if counted == "bags" else {}
+            # The real AccountState holds a Holding per item, not a number, and
+            # answers `owned`; this said {4: 1} and the question read it with
+            # int(), which worked here and raised on his own account the day the
+            # band reached his bags (block 7).  A fixture that lies about the
+            # shape is worse than no fixture.
+            holdings = {4: Holding(total=1)} if counted == "bags" else {}
+
+            def owned(self, item_id):
+                held = self.holdings.get(item_id)
+                return held.total if held else 0
 
             def in_gear(self, item_id):
                 return 1 if counted == "gear" and item_id == 4 else 0
