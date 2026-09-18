@@ -338,7 +338,7 @@ def _name_of(row: Any, key: str) -> str:
 
 
 def keep_our_own_records(settings: Any, *, log: Any = None) -> dict[str, Any]:
-    """The first start on the version whose records carry ids: this PC keeps its own.
+    """This PC's own records keep their place: they get their ids, and his merge in.
 
     Block 3 took the master whole here, because a viewer's records had no ids and
     there was nothing to merge them by.  That threw away anything made on this PC
@@ -348,30 +348,41 @@ def keep_our_own_records(settings: Any, *, log: Any = None) -> dict[str, Any]:
     So (block 4, section 1.2) this PC's own records are given their ids first,
     stamped with the time the file itself was last written - never "now", or a
     record from July would outrank a change made on the other PC this morning - and
-    then the master is merged into them by the ordinary rule: the newer stamp wins,
-    and a record that is only here stays.  Nothing of his is replaced and nothing is
-    thrown away.  Done once; after that every pass merges record by record.
+    then the master merges into them by the ordinary rule: the newer stamp wins, and
+    a record that is only here stays.
+
+    **The id pass runs at every start, file by file** (block 5, section 2).  It used
+    to sit behind one note saying the master had been taken, and CHINO-DESKTOP had
+    that note from block 3 - so when block 4 gave it a recipes file with three
+    recipes in it, nothing ever looked at that file: no ids, no journal, and
+    DEDICATED-PC never heard of them.  A file that already has its ids costs one
+    read; a file that has not is stamped and written down for the other PC.
+
+    The copy of each file as it was - ``.before-merge`` - is still kept once, the
+    first time this runs, and the note is what says it was.
     """
     from . import records
 
     if not is_viewer(settings):
         return {}
     done_path = _notes(settings) / TOOK_THE_MASTER
-    if _read(done_path).get("taken_at"):
-        return {}
+    first = not _read(done_path).get("taken_at")
     state = Path(settings.storage.state_directory)
-    # A copy of each file as it was, once, before anything merges into it.
-    for kind, described in records.KINDS.items():
-        target = described.path(state)
-        kept = Path(str(target) + BEFORE_MERGE)
-        if target.is_file() and not kept.exists():
-            try:
-                kept.write_bytes(target.read_bytes())
-            except OSError:
-                pass
+    if first:
+        # A copy of each file as it was, once, before anything merges into it.
+        for kind, described in records.KINDS.items():
+            target = described.path(state)
+            kept = Path(str(target) + BEFORE_MERGE)
+            if target.is_file() and not kept.exists():
+                try:
+                    kept.write_bytes(target.read_bytes())
+                except OSError:
+                    pass
     given = records.give_ids(settings, log=log)
     said: dict[str, Any] = {"taken_at": _now().isoformat(), "given_ids": given,
-                            "files": {}, "merged": merge_from_the_master(settings, log=log)}
+                            "first_start": first, "files": {}}
+    if first:
+        said["merged"] = merge_from_the_master(settings, log=log)
     for kind, described in records.KINDS.items():
         rel = "/".join(described.parts)
         target = described.path(state)
@@ -379,15 +390,17 @@ def keep_our_own_records(settings: Any, *, log: Any = None) -> dict[str, Any]:
             continue
         here = records.records_in(records.read_payload(target, kind), kind)
         said["files"][rel] = {"records_here": len(here), "given_ids": given.get(kind, 0)}
-    if log is not None:
-        log.info("kept this PC's own records and merged %s's into them: %s",
-                 source_machine(settings),
+    if log is not None and (first or given):
+        log.info("this PC's own records: %s",
                  ", ".join(f"{rel} {what['records_here']} record(s)"
+                           + (f", {what['given_ids']} given an id" if what["given_ids"] else "")
                            for rel, what in said["files"].items()) or "nothing here yet")
-    _write(done_path, {"what": "The first start on the version where every record has an id: this PC's "
-                               "own records were given ids and kept, and the recording PC's were merged "
-                               "into them. After this they merge record by record.",
-                       **said})
+    if first:
+        _write(done_path, {"what": "The first start on the version where every record has an id: this "
+                                   "PC's own records were kept, a copy of each file as it was is beside "
+                                   "it, and the recording PC's records were merged in. The ids "
+                                   "themselves are asked for at every start, file by file.",
+                           **said})
     return said
 
 

@@ -820,12 +820,20 @@ def _unstamped(row: Mapping[str, Any]) -> bool:
     return not row.get("id") or not row.get("changed_at") or not row.get("changed_on")
 
 
-def give_ids(settings: Any, *, log: Any = None) -> dict[str, int]:
-    """Every record of his that has no id or no stamp yet gets one, here on the recording PC.
+def give_ids(settings: Any, *, log: Any = None, journal: bool = True) -> dict[str, int]:
+    """Every record of his that has no id or no stamp yet gets one - **per file, at
+    every start**, wherever it runs.
 
-    Done once, the first time the recorder loads his files on this version.  It must
-    happen before a viewer takes them, or each PC would give the same record an id of
-    its own and neither would recognise the other's.
+    It used to be "done once, the first time the recorder loads his files", and on a
+    viewer it was behind one note saying the master had been taken.  CHINO-DESKTOP had
+    that note from block 3, so when block 4 gave it a recipes file with three recipes
+    in it, the pass never looked: the file sat there with no ids, nothing was written
+    in the journal, and DEDICATED-PC never heard of them (block 5, section 2).  Each
+    file is now asked on its own, every time, and a file that already has its ids
+    costs one read.
+
+    On a viewer, what is stamped here is written in the journal as well: the recording
+    PC has no copy of those records, so the journal is the only way they travel.
     """
     state = Path(settings.storage.state_directory)
     given: dict[str, int] = {}
@@ -846,7 +854,41 @@ def give_ids(settings: Any, *, log: Any = None) -> dict[str, int]:
         given[kind] = len(without)
         if log is not None:
             log.info("%s: %d record(s) were given an id and a stamp", "/".join(described.parts), len(without))
+        if journal:
+            _journal_the_ids(settings, kind, path, {described.named_by(row) for row in without}, log=log)
     return given
+
+
+def _journal_the_ids(settings: Any, kind: str, path: Path, named: set[str], *,
+                     log: Any = None) -> int:
+    """On a viewer: the records this pass stamped, written down for the other PC.
+
+    ``save_merged`` writes down what *changed*, and a record that was only given an
+    id has not changed anything it says - so nothing would travel without this.  On
+    the recording PC it does nothing: its files are the master.
+    """
+    if settings is None:
+        return 0
+    try:
+        from .viewer import is_viewer
+
+        if not is_viewer(settings):
+            return 0
+    except Exception:                                  # noqa: BLE001 - never why a save fails
+        return 0
+    described = KINDS[kind]
+    rows = records_in(read_payload(path, kind), kind)
+    lines = [{"kind": kind, "file": "/".join(described.parts), "id": str(row.get("id") or ""),
+              "record": row, "changed_at": str(row.get("changed_at") or ""),
+              "changed_on": str(row.get("changed_on") or "")}
+             for row in rows.values() if described.named_by(row) in named and row.get("id")]
+    if not lines:
+        return 0
+    append_journal(settings, lines, log=log)
+    if log is not None:
+        log.info("%s: %d record(s) of this PC's own were written down for %s",
+                 "/".join(described.parts), len(lines), master_machine(settings))
+    return len(lines)
 
 
 def _ids_line_by_line(path: Path, payload: Mapping[str, Any], kind: str, *, machine: str,

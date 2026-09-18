@@ -227,12 +227,106 @@ class AViewerOnAnOlderVersion(TwoPCs):
         answered = records.records_in(records.read_payload(questions, "questions"), "questions")
         self.assertEqual(["no"], [r["answered"] for r in answered.values()])
 
-    def test_it_happens_once(self) -> None:
+    def test_the_copy_beside_is_kept_once_and_the_ids_are_asked_for_every_start(self) -> None:
+        """Block 5, section 2: what made CHINO-DESKTOP's three recipes invisible was
+        one note standing in front of every file."""
         from compass.viewer import keep_our_own_records
 
         with self.as_b(), mock.patch.object(records, "_now", clock(5)):
-            self.assertTrue(keep_our_own_records(self.settings))
-            self.assertEqual({}, keep_our_own_records(self.settings), "once only")
+            first = keep_our_own_records(self.settings)
+            self.assertTrue(first["first_start"])
+            self.assertIn("merged", first)
+            again = keep_our_own_records(self.settings)
+            self.assertTrue(again, "it still looks at every file")
+            self.assertFalse(again["first_start"], "but the copy beside was kept once")
+            self.assertNotIn("merged", again)
+
+
+class TheCaseThatDidNotTravel(TwoPCs):
+    """CHINO-DESKTOP on the evening of 17 September, exactly as it was.
+
+    Its questions file already carried ids (block 3 gave it them when it took the
+    master whole), so the note saying "this PC has been through the id pass" was
+    there - and the recipes file block 4 had just given it, with three recipes and
+    no ids, was never looked at.  No ids, no journal line, and DEDICATED-PC never
+    heard of the three recipes he confirmed at 18:22, 18:24 and 18:26.
+    """
+
+    THREE = (("Gift of Janthir Wanderlust", 902, "2026-09-17T22:22:14+00:00"),
+             ("Gift of the Mistburned Isles", 903, "2026-09-17T22:24:41+00:00"),
+             ("Gift of Darkness", 900, "2026-09-17T22:26:01+00:00"))
+
+    def setUp(self) -> None:
+        super().setUp()
+        from compass.viewer import TOOK_THE_MASTER, _notes
+
+        # Its recipes file: three recipes, written before any of this, no ids.
+        path = records.KINDS["recipes"].path(self.b_state)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"what": "Recipes you told Compass yourself."}) + "\n"
+                        + "".join(json.dumps({
+                            "kind": "recipe", "output_item_id": item_id, "output": name,
+                            "output_count": 1, "where": MYSTIC_FORGE,
+                            "source": "seen on your account, you confirmed",
+                            "recorded_at": when, "seen_at": when,
+                            "inputs": [{"item_id": 101, "name": "Pile of Crystalline Dust",
+                                        "quantity": 250}]}) + "\n"
+                            for name, item_id, when in self.THREE), encoding="utf-8")
+        # ...and its questions file, which already has its ids.
+        questions = records.KINDS["questions"].path(self.b_state)
+        questions.parent.mkdir(parents=True, exist_ok=True)
+        questions.write_text(json.dumps({"questions": [
+            {"id": "q1", "item_id": 55, "item": "Conflux", "answered": "no",
+             "seen_at": "2026-09-17T22:20:00+00:00", "changed_at": "2026-09-17T22:20:00+00:00",
+             "changed_on": "CHINO-DESKTOP"}]}), encoding="utf-8")
+        # ...and the note from block 3 that used to stand in front of every file.
+        note = _notes(self.settings) / TOOK_THE_MASTER
+        note.parent.mkdir(parents=True, exist_ok=True)
+        note.write_text(json.dumps({"what": "block 3's note", "taken_at": at(-60).isoformat()}),
+                        encoding="utf-8")
+
+    def start_the_window(self, minutes: float = 1):    # noqa: ANN201
+        from compass.viewer import keep_our_own_records
+
+        with self.as_b(), mock.patch.object(records, "_now", clock(minutes)):
+            return keep_our_own_records(self.settings, log=None)
+
+    def test_the_recipes_are_given_ids_even_though_the_questions_file_has_them(self) -> None:
+        said = self.start_the_window()
+        self.assertEqual(3, said["given_ids"].get("recipes"), said["given_ids"])
+        self.assertNotIn("questions", said["given_ids"], "that file already had its ids")
+        rows = lines_of(records.KINDS["recipes"].path(self.b_state))
+        self.assertEqual(3, len(rows))
+        for row in rows:
+            with self.subTest(recipe=row["output"]):
+                self.assertTrue(row["id"])
+                self.assertEqual("CHINO-DESKTOP", row["changed_on"])
+                self.assertEqual(row["seen_at"], row["changed_at"], "its own time, not today's")
+
+    def test_they_are_written_down_for_the_other_pc(self) -> None:
+        self.start_the_window()
+        lines = [l for l in records.read_journal(records.journal_path(self.settings))
+                 if l.get("kind") == "recipes"]
+        self.assertEqual(3, len(lines))
+        self.assertEqual({"Gift of Janthir Wanderlust", "Gift of the Mistburned Isles",
+                          "Gift of Darkness"}, {l["record"]["output"] for l in lines})
+        self.assertEqual({"CHINO-DESKTOP"}, {l["changed_on"] for l in lines})
+
+    def test_and_they_reach_the_recording_pc(self) -> None:
+        self.start_the_window()
+        self.refresh_b(minutes=2)
+        self.merge_on_a(minutes=3)
+        rows = lines_of(records.KINDS["recipes"].path(self.a_state))
+        self.assertEqual({"Gift of Janthir Wanderlust", "Gift of the Mistburned Isles",
+                          "Gift of Darkness"}, {r["output"] for r in rows})
+        self.assertEqual({"CHINO-DESKTOP"}, {r["changed_on"] for r in rows})
+
+    def test_the_second_start_gives_nothing_and_writes_nothing(self) -> None:
+        self.start_the_window()
+        before = records.read_journal(records.journal_path(self.settings))
+        said = self.start_the_window(minutes=2)
+        self.assertEqual({}, said["given_ids"])
+        self.assertEqual(len(before), len(records.read_journal(records.journal_path(self.settings))))
 
 
 class WhatAScreenReads(TwoPCs):

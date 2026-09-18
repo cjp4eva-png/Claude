@@ -161,7 +161,12 @@ class TheOwnersFilesTests(AMirror):
         self.assertEqual(1, said["given_ids"].get("projects"), "its own record was given an id")
         kept = Path(str(mine) + BEFORE_MERGE)
         self.assertIn("made on CHINO-DESKTOP", kept.read_text(encoding="utf-8"), "its own copy is kept beside")
-        self.assertEqual({}, keep_our_own_records(self.settings), "once only")
+        # The copy beside and the master's merge happen once; the ids are asked
+        # for at every start, file by file (block 5, section 2).
+        again = keep_our_own_records(self.settings)
+        self.assertFalse(again["first_start"], "the copy beside is kept once")
+        self.assertNotIn("merged", again)
+        self.assertEqual({}, again["given_ids"], "and by now nothing is without one")
 
     def test_after_that_a_record_changed_here_stays_and_the_others_follow(self) -> None:
         from compass import records
