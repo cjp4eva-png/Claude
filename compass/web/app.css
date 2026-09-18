@@ -613,7 +613,19 @@ dialog .err{color:var(--down);font-size:12px}
    shape inside the rectangle rather than being stretched to fill it: a stretched
    picture puts every place a little further out the further it is from the
    middle. */
-.mapwiki { position: absolute; display: block; image-rendering: auto; object-fit: contain; }
+/* The wiki's own picture, at its own size, in the middle of the ground, never
+   blown up (block 7, section 5): a 494-pixel picture stays 494 pixels and the
+   ground shows around it.  Only a picture bigger than the window is brought
+   down, and then in proportion. */
+.mapwiki {
+  position: absolute;
+  left: 50%; top: 50%;
+  transform: translate(-50%, -50%);
+  display: block;
+  max-width: 100%; max-height: 100%;
+  image-rendering: auto;
+  object-fit: contain;
+}
 /* What a wiki picture says about itself, along the bottom of the map. */
 .mapsaid {
   position: absolute;

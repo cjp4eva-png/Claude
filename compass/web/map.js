@@ -50,8 +50,35 @@
     if (this.options.interactive) this.listen();
   };
 
+  /* Which of the three things this map is drawn as.  A page that is open when
+     the kind changes - the game moved him from a tiled map to a pictured one, or
+     a new maps-without-tiles landed and a picture became tiles - has to draw the
+     new kind and clear what the old one left, and on 18 September at 04:26 it did
+     not: CHINO-DESKTOP's open page went blank and a fresh load drew it (block 7,
+     section 5). */
+  Engine.prototype.kindOf = function (data) {
+    if (!data || !data.map) return "";
+    if (data.tiles) return "tiles";
+    return data.picture && data.picture.url ? "picture" : "ground";
+  };
+
+  /* Everything the last kind drew, gone: the tiles it kept by key, the picture,
+     the sentence, the marks, and the fit, because the new kind's rectangle is
+     its own.  The nodes were detached by textContent but still held here, so
+     the next draw positioned things that were no longer on the page. */
+  Engine.prototype.forget = function () {
+    this.fitted = false;
+    this.tiles = {};
+    this.picture.textContent = "";
+    this.marks.textContent = "";
+    this.mapPicture = null;
+    this.noPicture = null;
+    this.pictureNote = null;
+  };
+
   Engine.prototype.show = function (data) {
     var wasMap = this.data && this.data.map ? this.data.map.id : null;
+    var wasKind = this.kind;
     this.data = data;
     // A map the tile service has no picture of arrives with a picture of its own
     // instead of tiles, or with the sentence that says there is none: either way
@@ -59,14 +86,17 @@
     if (!data || !data.map || (!data.tiles && !data.picture)) {
       this.empty.hidden = false;
       this.empty.textContent = (data && data.this_map && data.this_map.note) || "";
-      this.picture.textContent = "";
-      this.marks.textContent = "";
+      this.kind = "";
+      this.forget();
       return;
     }
     this.empty.hidden = true;
     // The map switching is the thing that has to be obvious: a new zone starts
     // fitted again, and the one he was looking at keeps where he had dragged it.
-    if (wasMap !== data.map.id) { this.fitted = false; this.tiles = {}; this.picture.textContent = ""; }
+    // A change of kind on the same map counts as a new map to draw: its picture
+    // is not its tiles and its rectangle is its own.
+    this.kind = this.kindOf(data);
+    if (wasMap !== data.map.id || wasKind !== this.kind) { this.forget(); }
     this.draw();
   };
 
@@ -157,7 +187,9 @@
       this.pictureNote.textContent = said.words;
     }
     var img = this.mapPicture;
-    if (!img || img.dataset.url !== said.url) {
+    // The DOM, not only the url: after a change of kind the img this held was
+    // detached, and positioning a detached node draws nothing at all.
+    if (!img || img.parentNode !== this.picture || img.dataset.url !== said.url) {
       this.picture.textContent = "";
       img = node("img", "mapwiki");
       img.alt = "";
@@ -170,9 +202,15 @@
         this.picture.appendChild(this.pictureNote);          // over the picture, not under it
       }
     }
-    if (rect) {
-      this.place(img, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top);
-    }
+    // Drawn at the picture's own size, in the middle of the ground, and never
+    // blown up: it used to be stretched across the map's continent rectangle,
+    // which turned the wiki's 494 x 529 picture of Mistlock Sanctuary into a
+    // blurred wall with nothing on it (block 7, section 5).  A picture larger
+    // than the window is brought down to fit, by the stylesheet.
+    img.style.left = "";
+    img.style.top = "";
+    img.style.width = "";
+    img.style.height = "";
   };
 
   Engine.prototype.drawMarks = function (box) {
