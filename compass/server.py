@@ -31,6 +31,7 @@ import datetime as _dt
 import gzip
 import hashlib
 import json
+import math
 import mimetypes
 import threading
 from contextlib import contextmanager
@@ -430,22 +431,43 @@ class AppState:
     def trails_card(self, found: Any) -> dict[str, Any]:
         """The Trails card for the map on screen: his trails of it, and the words."""
         from .screens import map as screen
-        from .trails import COLOURS
+        from .trails import COLOURS, units_per_pixel
 
         rows: list[dict[str, Any]] = []
+        per_pixel = 0.0
         if found is not None:
+            per_pixel = units_per_pixel(found.map_rect, found.continent_rect)
             try:
-                rows = [self._trail_row(trail, found)
+                rows = [self._trail_row(trail, found, per_pixel)
                         for trail in self.trails().on_map(found.id)]
             except Exception as exc:  # noqa: BLE001 - a trail is never a dead map
                 self.log.warning("could not read your trails: %s", exc, exc_info=True)
-        return screen.trails_card(rows, colours=COLOURS,
+        return screen.trails_card(rows, colours=COLOURS, units_per_pixel=per_pixel,
                                   playing_here=self.from_the_game() is not None)
 
-    def _trail_row(self, trail: Any, found: Any) -> dict[str, Any]:
+    def _trail_row(self, trail: Any, found: Any, per_pixel: float) -> dict[str, Any]:
         from .screens import map as screen
 
-        return screen.trail_row(trail)
+        return screen.with_its_length(screen.trail_row(trail), trail, per_pixel,
+                                      self._waypoint_nearest(found, trail.first_point()))
+
+    @staticmethod
+    def _waypoint_nearest(found: Any, point: Any) -> Any:
+        """The waypoint of this map nearest where the trail starts, or nothing.
+
+        A map with no waypoint - a fractal, an instance - says nothing there
+        rather than naming one on another map.
+        """
+        from .maps.places import WAYPOINT
+
+        if found is None or not point:
+            return None
+        best, howNear = None, None
+        for place in found.of(WAYPOINT):
+            away = math.dist((place.x, place.y), (point[0], point[1]))
+            if howNear is None or away < howNear:
+                best, howNear = place, away
+        return best
 
     def trails_post(self, path: str, body: Mapping[str, Any]) -> dict[str, Any]:
         """Everything he does to a trail, from the map window: one door in.

@@ -23,6 +23,9 @@
   var engine = null;
   var mapId = null;
   var colours = ["teal"];
+  //: How many game units one continent pixel is on the map on screen, and how
+  //  fast he runs: what turns a line into "about 2 min on foot".
+  var perPixel = 0, perSecond = 294;
   //: The trail being drawn or recorded right now, before it is saved.
   var making = null;
   //: The trail picked off the list: the toolbar acts on it.
@@ -183,6 +186,25 @@
     var many = making ? making.points.length : 0;
     at("trail-save").disabled = many < 2;
     at("trail-undo").disabled = !many;
+    say("trail-length", many >= 2 ? howLong(making) : "");
+  }
+
+  /* How long a walk the trail he is drawing would be, said the same way the
+     list says it: the map's own units per continent pixel, the game's own
+     running speed, rounded up to the minute. */
+  function howLong(trail) {
+    var legs = 0;
+    for (var i = 1; i < trail.points.length; i++) {
+      legs += Math.hypot(trail.points[i][0] - trail.points[i - 1][0],
+                         trail.points[i][1] - trail.points[i - 1][1]);
+    }
+    if (trail.loop && trail.points.length > 1) {
+      var first = trail.points[0], last = trail.points[trail.points.length - 1];
+      legs += Math.hypot(first[0] - last[0], first[1] - last[1]);
+    }
+    var minutes = Math.ceil((legs * perPixel) / perSecond / 60);
+    return minutes <= 1 ? words.length_short
+                        : (words.length || "").replace("{minutes}", minutes);
   }
 
   function save(reload) {
@@ -268,6 +290,8 @@
     var said = d.trails || {};
     words = said.words || {};
     colours = said.colours && said.colours.length ? said.colours : colours;
+    perPixel = said.units_per_pixel || perPixel;
+    perSecond = said.units_per_second || perSecond;
     var wasMap = mapId;
     mapId = d.map ? d.map.id : null;
     if (wasMap === null) wire(reload);

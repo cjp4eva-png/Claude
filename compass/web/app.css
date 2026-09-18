@@ -816,10 +816,19 @@ dialog .err{color:var(--down);font-size:12px}
   background: var(--surface-2); color: var(--text);
   border: 1px solid var(--line); border-radius: 4px; padding: 3px 6px; flex: 1 1 auto;
 }
-/* One trail's row in the card beside the map. */
-.trailrow { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+/* One trail's row in the card beside the map: its name, what it is, how long a
+   walk it is, where it starts, and the three things he can do to it. */
+.trailrow { border-top: 1px solid var(--line); padding: 6px 0 2px; }
+.trailrow:first-child { border-top: none; padding-top: 0; }
 .trailrow.hidden { opacity: .55; }
+.trailrow.picked { box-shadow: inset 3px 0 0 var(--accent); padding-left: 6px; }
+.trailrow p { margin: 2px 0; }
+.trailname { display: flex; align-items: baseline; gap: 6px; }
 .trailswatch { width: 10px; height: 10px; border-radius: 50%; border: 1px solid var(--trail-casing); }
+.traillength { color: var(--muted); }
+.trailcontrols { display: flex; gap: 6px; flex-wrap: wrap; }
+.trailcontrols .btnish.on { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+.maplines .mapline.trails { color: var(--text); }
 
 .showmap { margin-left: auto; }
 .showmap input {

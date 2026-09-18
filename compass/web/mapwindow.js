@@ -110,18 +110,77 @@
   }
 
   /* His trails of the map on screen.  One row each: the colour it is drawn in,
-     its name, and what it is - "6 points · drawn by clicking on CHINO-DESKTOP,
-     18 Sep 14:20". */
+     its name, what it is - "6 points · drawn by clicking on CHINO-DESKTOP, 18
+     Sep 14:20" - how long a walk it is, the waypoint it starts from with its
+     code, and the three things he can do to it.
+
+     Picking a row picks the trail: the toolbar above the map then acts on it. */
   function trails(d) {
     var said = d.trails || {};
-    var parts = (said.rows || []).map(function (row) {
-      var line = node("p", "trailrow" + (row.shown === false ? " hidden" : ""));
+    var words = said.words || {};
+    var again = function () { draw(chosen); };
+    var picked = window.compassTrails ? window.compassTrails.picked() : null;
+    var parts = [];
+    (said.rows || []).forEach(function (row) {
+      var box = node("div", "trailrow" + (row.shown === false ? " hidden" : "") +
+                     (picked && picked.id === row.id ? " picked" : ""));
+      var top = node("p", "trailname");
       var swatch = node("span", "trailswatch");
       swatch.style.background = "var(--trail-" + (row.colour || "teal") + ")";
-      line.appendChild(swatch);
-      line.appendChild(node("strong", null, row.name));
-      line.appendChild(node("span", "source", row.line));
-      return line;
+      top.appendChild(swatch);
+      var name = node("button", "linkish", row.name);
+      name.type = "button";
+      name.addEventListener("click", function () {
+        window.compassTrails.pick(picked && picked.id === row.id ? null : row);
+        again();
+      });
+      top.appendChild(name);
+      box.appendChild(top);
+      box.appendChild(node("p", "source", row.line));
+      if (row.length) box.appendChild(node("p", "traillength", row.length));
+      // The waypoint it starts from, with the code that takes him there: the
+      // same chip every waypoint in Compass is copied from.
+      if (row.start) {
+        var start = node("p", "trailstart");
+        start.appendChild(document.createTextNode(row.start.words + " "));
+        if (row.start.chat_link) {
+          start.appendChild(window.compassChip.make(row.start.chat_link));
+        }
+        box.appendChild(start);
+      }
+      var controls = node("p", "trailcontrols");
+      var shown = node("button", "btnish switch" + (row.shown === false ? "" : " on"),
+                       row.shown === false ? words.hidden : words.shown);
+      shown.type = "button";
+      shown.addEventListener("click", function () {
+        window.compassTrails.post("/api/trails/show",
+                                  { id: row.id, shown: row.shown === false }).then(again);
+      });
+      controls.appendChild(shown);
+      var rename = node("button", "btnish", words.rename);
+      rename.type = "button";
+      rename.addEventListener("click", function () {
+        window.compassTrails.pick(row);
+        var box2 = document.getElementById("trail-name");
+        box2.value = row.name;
+        box2.focus();
+        box2.select();
+      });
+      controls.appendChild(rename);
+      var gone = node("button", "btnish quiet", words.delete);
+      gone.type = "button";
+      // Asked once, in the row it is in: nothing in this window pops up.
+      gone.addEventListener("click", function () {
+        if (gone.dataset.asked !== "yes") {
+          gone.dataset.asked = "yes";
+          gone.textContent = (words.delete_asks || "").replace("{name}", row.name);
+          return;
+        }
+        window.compassTrails.post("/api/trails/delete", { id: row.id }).then(again);
+      });
+      controls.appendChild(gone);
+      box.appendChild(controls);
+      parts.push(box);
     });
     if (!parts.length) parts = [node("p", "quiet", said.empty || "")];
     return card(said.title, parts, said.source);

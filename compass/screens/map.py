@@ -70,6 +70,17 @@ STOP_NAME = "what is here"
 STOP_NOTE = "anything worth remembering"
 #: With no trail on this map yet.
 NO_TRAILS = "No trail on this map yet. Draw one, or record one by walking it."
+#: How long walking it would take, which is the only length worth saying: a
+#: trail is 1,700 continent pixels long, and that answers nothing.
+LENGTH = "about {minutes} min on foot"
+LENGTH_SHORT = "under a minute on foot"
+#: The waypoint of its map nearest the point it starts from.
+START = "start: {name}"
+#: The two other things a row can do, beside its switch.
+RENAME = "rename"
+DELETE = "delete"
+#: The switch itself, both ways round.
+SHOWN, HIDDEN = "shown", "hidden"
 #: How a trail says where it came from, in its row.
 DRAWN_BY = {"clicked": "drawn by clicking", "walked": "walked"}
 #: And what deleting one asks, once.
@@ -294,6 +305,14 @@ def follow_card(away: bool) -> dict[str, Any]:
     return {"show": bool(away), "words": FOLLOW, "why": FOLLOW_WHY}
 
 
+def length_words(seconds: float) -> str:
+    """"about 2 min on foot", or "under a minute on foot"."""
+    from ..trails import minutes_on_foot
+
+    minutes = minutes_on_foot(seconds)
+    return LENGTH_SHORT if minutes <= 1 else LENGTH.format(minutes=minutes)
+
+
 def trail_row(trail: Any, *, machine_names: bool = True) -> dict[str, Any]:
     """One trail as the window draws it and as its row reads.
 
@@ -318,6 +337,17 @@ def trail_row(trail: Any, *, machine_names: bool = True) -> dict[str, Any]:
     }
 
 
+def with_its_length(row: dict[str, Any], trail: Any, units_per_pixel: float,
+                    waypoint: Any = None) -> dict[str, Any]:
+    """The row, and the two things beside it: how long a walk it is, and where
+    it starts from."""
+    row["length"] = length_words(trail.seconds(units_per_pixel))
+    row["start"] = ({"words": START.format(name=waypoint.name), "name": waypoint.name,
+                     "chat_link": getattr(waypoint, "chat_link", "")}
+                    if waypoint is not None else None)
+    return row
+
+
 def _day_and_clock(stamp: Any) -> str:
     """"18 Sep 14:20" in his own clock, or ""."""
     text = str(stamp or "").strip().replace("Z", "+00:00")
@@ -334,19 +364,28 @@ def _day_and_clock(stamp: Any) -> str:
 
 
 def trails_card(rows: Iterable[Mapping[str, Any]], *, colours: Iterable[str] = (),
-                playing_here: bool = False) -> dict[str, Any]:
+                playing_here: bool = False, units_per_pixel: float = 0.0) -> dict[str, Any]:
     """The Trails card: his trails of the map on screen, and the toolbar's words."""
+    from ..trails import UNITS_PER_SECOND
+
     rows = list(rows)
     return {
         "title": TRAILS, "source": TRAILS_SOURCE, "rows": rows,
         "empty": "" if rows else NO_TRAILS,
         "colours": list(colours),
+        # What the toolbar needs to say the length of a trail he has not saved:
+        # the map's own units per continent pixel, which is 24 on Queensdale and
+        # 12 on Mistlock Sanctuary, and the game's own running speed.
+        "units_per_pixel": float(units_per_pixel),
+        "units_per_second": UNITS_PER_SECOND,
         "words": {"draw": DRAW, "record": RECORD, "undo": UNDO, "reverse": REVERSE,
                   "loop": LOOP, "numbers": NUMBERS, "erase": ERASE, "save": SAVE,
                   "mark": MARK_A_STOP, "name": NAME_BOX, "hint": DRAW_HINT,
                   "stop": RECORDING, "recording_hint": RECORDING_HINT,
                   "stop_name": STOP_NAME, "stop_note": STOP_NOTE,
-                  "left_the_map": LEFT_THE_MAP, "delete_asks": DELETE_ASKS},
+                  "left_the_map": LEFT_THE_MAP, "delete_asks": DELETE_ASKS,
+                  "rename": RENAME, "delete": DELETE, "shown": SHOWN, "hidden": HIDDEN,
+                  "length": LENGTH, "length_short": LENGTH_SHORT},
         # "Record a trail" is greyed where the game is not running: the position
         # only reaches the PC the game runs on (block 8, section 3).
         "can_record": bool(playing_here),
@@ -371,4 +410,6 @@ __all__ = ["TITLE", "SUBLINE", "BUTTON", "WINDOW_TITLE", "CARDS", "THIS_MAP", "Y
            "TRAILS", "TRAILS_SOURCE", "DRAW", "RECORD", "UNDO", "REVERSE", "LOOP", "NUMBERS",
            "ERASE", "SAVE", "MARK_A_STOP", "NAME_BOX", "DRAW_HINT", "RECORDING",
            "RECORDING_HINT", "LEFT_THE_MAP", "NOT_PLAYING_HERE", "STOP_NAME", "STOP_NOTE",
-           "NO_TRAILS", "DRAWN_BY", "DELETE_ASKS", "trail_row", "trails_card"]
+           "NO_TRAILS", "DRAWN_BY", "DELETE_ASKS", "trail_row", "trails_card",
+           "LENGTH", "LENGTH_SHORT", "START", "RENAME", "DELETE", "SHOWN", "HIDDEN",
+           "length_words", "with_its_length"]

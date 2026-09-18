@@ -722,6 +722,20 @@
       far.addEventListener("click", function () { showPinnedMap(d.pin); });
       where.appendChild(far);
     }
+    // The trails of this map that are shown, by name only: the panel is 320
+    // pixels across and everything else about them is in the map's own window
+    // (block 8, section 5).
+    var shown = ((d.trails && d.trails.rows) || []).filter(function (row) {
+      return row.shown !== false;
+    });
+    if (shown.length) {
+      var line = node("p", "mapline trails");
+      line.appendChild(node("strong", null, d.trails.title + ": "));
+      line.appendChild(document.createTextNode(shown.map(function (row) {
+        return row.name;
+      }).join(" · ")));
+      where.appendChild(source(line, d.trails.source));
+    }
   }
 
   function place(chatLink, cameFrom) {
