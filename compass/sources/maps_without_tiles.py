@@ -75,11 +75,14 @@ MOST_BYTES = 8 * 1024 * 1024
 MOST_PROBES = 24
 
 #: ...and how many at every other zoom, for a map that answered at none of the
-#: chosen zoom's: the middle and the four corners.  A floor's zoom is decided by
-#: whichever of its maps the pass met first, and that map may be drawn at no zoom
-#: at all: floor 76's first map is Mother of Stars: Cosmic Observatory, which
-#: answers nowhere, and the Cosmic Observatory beside it answers at zoom 7.
-CORNER_PROBES = 5
+#: chosen zoom's: the middle, the rectangle's own four corners, and the margin's
+#: four.  A floor's zoom is decided by whichever of its maps the pass met first,
+#: and that map may be drawn at no zoom at all: floor 76's first map is Mother of
+#: Stars: Cosmic Observatory, and at zoom 7 the service answers for the top-left
+#: corner of its rectangle and eleven tiles beside it - which is why the
+#: rectangle's own corners are asked about, and why this is nine and not five
+#: (block 9, section 2).
+CORNER_PROBES = 9
 
 #: ...and how many at every OTHER zoom, for a map that answered at none of the
 #: chosen zoom's tiles: the middle and the four corners again.  The middle alone
@@ -121,17 +124,29 @@ def tiles_of(rect: Any, zoom: int, *, margin: int = 1) -> list[tuple[int, int]]:
     from ..maps.tiles import tiles_for
 
     (x0, y0, x1, y1), tiles = tiles_for(rect, zoom, zoom, margin=margin)
+    # The rectangle's OWN corners, asked about before the margin's.  With a margin
+    # of one all round, the corners of the covered grid sit a tile outside the map
+    # on every side - and for Mother of Stars: Cosmic Observatory that was the
+    # whole fault: the service answers at zoom 7 for exactly twelve tiles, x 92-94
+    # and y 87-90, the top-left corner of its rectangle, while the margin's corner
+    # beside it (91/87) answers 404.  92/88 was this probe's 165th request and it
+    # stopped at 24, so a map the service draws went on the list and the window
+    # drew the plain ground and the sentence (block 9, section 2).
+    (own_x0, own_y0, own_x1, own_y1), _ = tiles_for(rect, zoom, zoom, margin=0)
     middle_x, middle_y = (x0 + x1) / 2.0, (y0 + y1) / 2.0
     outward = sorted(tiles, key=lambda at: ((at[0] - middle_x) ** 2 + (at[1] - middle_y) ** 2, at))
-    # The middle, then the four corners, then outward from the middle.  The
-    # corners because some maps are drawn at one corner and nowhere else -
-    # Bloodtide Coast (Public)'s tile (186, 125) answers 200 at zoom 7 and its
-    # middle and other three corners answer 404 - and asking about the middle
-    # alone put four such maps on the list that the old corner question had
-    # rightly kept off it (measured 18 September, block 7 section 5).
+    # The middle, then the rectangle's own four corners, then the margin's four,
+    # then outward from the middle.  Corners at all because some maps are drawn at
+    # one corner and nowhere else - Bloodtide Coast (Public)'s tile (186, 125)
+    # answers 200 at zoom 7 and its middle and other three corners answer 404 -
+    # and asking about the middle alone put four such maps on the list that the
+    # old corner question had rightly kept off it (18 September, block 7).
     held = set(tiles)
-    first = [outward[0]] + [at for at in ((x0, y0), (x1, y0), (x0, y1), (x1, y1))
-                            if at in held and at != outward[0]]
+    first = [outward[0]]
+    for at in ((own_x0, own_y0), (own_x1, own_y0), (own_x0, own_y1), (own_x1, own_y1),
+               (x0, y0), (x1, y0), (x0, y1), (x1, y1)):
+        if at in held and at not in first:
+            first.append(at)
     seen = set(first)
     return first + [at for at in outward if at not in seen]
 
@@ -175,14 +190,17 @@ class MapsWithoutTilesSource(ReferenceSource):
     #: It is built here, out of the map data on this PC and what the service says,
     #: so a change to how it is built brings it round again.
     builds_from_local_data = True
-    #: 3 since block 7.  1 asked about the corner of each rectangle and put maps
-    #: the service draws on the list; 2 asked about the middle alone, which put
-    #: four maps drawn at one corner and nowhere else on it, and left a map on it
-    #: whose floor's zoom had been decided by a neighbour that answers nowhere.
-    #: 3 and 4 ask about the middle, then the corners, then outward; 3 asked
-    #: about the middle alone at the other zooms and 4 asks about their corners
-    #: too, which is eight more maps the service really draws.
-    builder_version = 4
+    #: 1 asked about the corner of each rectangle and put maps the service draws
+    #: on the list; 2 asked about the middle alone, which put four maps drawn at
+    #: one corner and nowhere else on it, and left a map on it whose floor's zoom
+    #: had been decided by a neighbour that answers nowhere.  3 and 4 ask about
+    #: the middle, then the corners, then outward; 3 asked about the middle alone
+    #: at the other zooms and 4 asks about their corners too, which is eight more
+    #: maps the service really draws.  5 asks about the RECTANGLE'S OWN corners
+    #: before the margin's: 4's corners were the covered grid's, a tile outside
+    #: the map on every side, and Mother of Stars: Cosmic Observatory is drawn at
+    #: the corner of its rectangle and nowhere else (block 9, section 2).
+    builder_version = 5
 
     def __init__(self, http: HttpClient | None = None) -> None:
         self.http = http
