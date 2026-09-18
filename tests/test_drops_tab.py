@@ -399,11 +399,63 @@ class WhatItNeverDoesTests(unittest.TestCase):
         now = _dt.datetime(2026, 9, 14, 12, 0).astimezone()
         said = screen.build([], since=DAY, until=DAY, present=False, now=now,
                             trades=[screen.trade_row(a_sale(), Named("Mystic Coin"))])
-        self.assertEqual("1 shown today · 0 drops · Black Box's rows missing", said["count"])
+        self.assertEqual("1 shown today · 0 drops among them · Black Box's rows missing", said["count"])
 
     def test_with_both_records_read_the_count_says_nothing_is_missing(self) -> None:
         said = screen.build(one_day(), since=DAY, until=DAY)
         self.assertNotIn("missing", said["count"])
+
+
+class TheHeaderSaysWhatItCountsTests(unittest.TestCase):
+    """Block 6, section 3.2.  The tab said "274 drops" to him on 17 September while
+    the archive held 2,284 drops of 5,506 events that day, and the two read like two
+    different days.  274 was right for what it counted - the drops among the rows
+    this tab read and the four controls let through - and the header now says so."""
+
+    NOW = _dt.datetime(2026, 9, 17, 23, 0).astimezone()
+    DAY_17 = "2026-09-17"
+
+    def a_day_like_his(self, drops: int = 274, read: int = 5000, recorded: int = 5506):
+        """His 17 September in shape: a day too big to read whole, most of whose
+        rows are not drops."""
+        feed = [(an_event(id=n, occurred_at=f"{self.DAY_17}T06:00:00+00:00", name=f"Thing {n}"),
+                 Verdict(KIND_DROP, says="dropped")) for n in range(1, drops + 1)]
+        feed += [(an_event(id=drops + n, occurred_at=f"{self.DAY_17}T06:00:00+00:00", name="Coin",
+                           entity_kind="currency", entity_id=1, quantity=3, rarity="",
+                           unit_price_copper=None), Verdict(KIND_COIN, says="out of a bag"))
+                 for n in range(1, read - drops + 1)]
+        return screen.build([(self.DAY_17, feed)], since=self.DAY_17, until=self.DAY_17,
+                            now=self.NOW, recorded_by_day={self.DAY_17: recorded})
+
+    def test_the_count_says_what_the_drops_are_of(self) -> None:
+        said = self.a_day_like_his()
+        self.assertEqual("5,000 shown today · 274 drops among them", said["count"])
+        self.assertEqual(274, said["drops"])
+
+    def test_the_day_heading_says_it_the_same_way(self) -> None:
+        heading = self.a_day_like_his()["days"][0]["heading"]
+        self.assertEqual("today · 5,000 of the newest 5,000 read, out of 5,506 recorded "
+                         "that day · 274 drops among them", heading)
+        # The two lines are about the same rows, and say so in the same words.
+        self.assertIn("274 drops among them", self.a_day_like_his()["count"])
+
+    def test_a_day_read_whole_still_says_the_days_drops(self) -> None:
+        """Nothing was left out, so the drops are the day's drops and need no
+        qualifier - "12 recorded · 12 drops"."""
+        feed = [(an_event(id=n, occurred_at=f"{self.DAY_17}T06:00:00+00:00", name=f"Thing {n}"),
+                 Verdict(KIND_DROP, says="dropped")) for n in range(1, 13)]
+        said = screen.build([(self.DAY_17, feed)], since=self.DAY_17, until=self.DAY_17,
+                            now=self.NOW, recorded_by_day={self.DAY_17: 12})
+        self.assertEqual("today · 12 recorded · 12 drops", said["days"][0]["heading"])
+        self.assertEqual("12 shown today · 12 drops among them", said["count"])
+
+    def test_a_filter_narrows_what_the_drops_are_among(self) -> None:
+        """With a search on, "among them" is the rows the search left, which is the
+        whole point of saying what the number is of."""
+        said = screen.build(one_day(), since=DAY, until=DAY, search="viper")
+        self.assertEqual(1, said["shown"])
+        self.assertIn("1 shown", said["count"])
+        self.assertIn("1 drops among them", said["count"])
 
 
 class TheFoldLooksLikeEveryOtherFoldTests(unittest.TestCase):

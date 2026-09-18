@@ -83,20 +83,30 @@ COLUMNS: tuple[tuple[str, str], ...] = (
     ("worth", "worth"), ("from", "from"), ("who", "who, where"))
 
 NOT_PRICED = "not priced"
-#: What the count beside the filters says, of the rows actually shown.
-COUNT = "{rows:,} shown {when} · {drops:,} drops"
+#: What the count beside the filters says: how many rows are on the screen for
+#: the range, and how many OF THOSE are drops.
+#:
+#: It used to read "274 drops" beside a day whose own heading said 5,506 rows
+#: were recorded, and his archive held 2,284 drops that day, so the two looked
+#: like two different days (block 5's report section 5, block 6 section 3.2).
+#: The number is the same number - the drops among the rows this tab read and
+#: the four controls let through, which on 17 September was 274 of the newest
+#: 5,000 rows of a 5,506-row day - and it now says what it is of.
+COUNT = "{rows:,} shown {when} · {drops:,} drops among them"
 #: ...and what it adds when one of the two records could not be read at all.  A
 #: count that quietly dropped a whole record would be the screen understating
 #: the day without saying so.
 MISSING = "Black Box's rows missing"
-#: One day's heading inside the range.
+#: One day's heading inside the range.  Where every row of the day is on the
+#: screen the drops are the day's drops; where they are not, the heading says
+#: what the count is of, in the same words as the line above it (3.2).
 DAY_ALL = "{day} · {recorded:,} recorded · {drops:,} drops"
-DAY_SOME = "{day} · {shown:,} of {recorded:,} recorded · {drops:,} drops"
+DAY_SOME = "{day} · {shown:,} of {recorded:,} recorded · {drops:,} drops among them"
 #: A day too big to read whole.  One day of Black Box's first import holds most
 #: of a million rows, and the feed reads the newest few thousand of it; a
 #: heading that said "0 of 979,541" would be claiming a search nobody ran.
 DAY_CAPPED = ("{day} · {shown:,} of the newest {read:,} read, out of {recorded:,} recorded "
-              "that day · {drops:,} drops")
+              "that day · {drops:,} drops among them")
 SHOW = "show"
 #: How many of a day's rows are on the screen before the fold.  Every other list
 #: in Compass shows a few rows and folds the rest; this tab listed all 274 of
