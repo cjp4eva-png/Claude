@@ -37,6 +37,11 @@
 
   function at(id) { return document.getElementById(id); }
 
+  //: What redraws the list after a write.  Held so a recording that ends by
+  //  itself - a waypoint, a portal - can refresh it too.
+  var reloadTheList = null;
+  function keepTheReload(reload) { reloadTheList = reload || reloadTheList; }
+
   function say(id, text, title) {
     var el = at(id);
     if (!el) return;
@@ -58,7 +63,9 @@
     if (!draw) return;
     draw.addEventListener("click", function () { start("clicked"); });
     record.addEventListener("click", function () {
-      if (walk) { stopRecording(); return; }
+      // Stop ends the recording and saves what was walked; a second press
+      // starts another walk, because one trail is one walk on one map.
+      if (walk) { stopRecording(); save(reload); return; }
       start("walked");
       startRecording();
     });
@@ -270,9 +277,13 @@
       // The id comes back on the first write, so the next one changes the same
       // trail rather than making another beside it.
       if (said && said.id) { making.id = said.id; making.name = said.name || making.name; }
+      if (reloadTheList) reloadTheList();
     });
   }
 
+  /* A waypoint, a portal, or the game putting him on another map: a trail is one
+     walk on one map, so the recording ends and says why.  What was walked up to
+     there is kept - it is a real walk, and losing it would be worse. */
   function leftTheMap() {
     stopRecording(words.left_the_map);
     if (making && making.points.length >= 2) keepWhatIsWalkedSoFar();
@@ -299,6 +310,7 @@
     // he drew it on, so it is left there and the toolbar starts again.
     if (wasMap !== null && wasMap !== mapId && making && !walk) { making = null; }
     if (wasMap !== null && wasMap !== mapId && walk) { leftTheMap(); }
+    keepTheReload(reload);
     fill(said);
     if (walk) heard(d.map && d.map.you, mapId);
     redraw();
