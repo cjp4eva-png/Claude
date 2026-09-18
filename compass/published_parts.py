@@ -22,8 +22,9 @@ RECENT_KINDS = ("prices", "listings", "listings-watch", "holdings", "account", "
 WHOLE_KINDS = ("transactions",)
 #: The owner's own files a new PC starts from, by folder under state: projects and
 #: what they are built with, his recipes, alerts, watch conditions, his list, the
-#: currency rates the plans spend, and the trades he wrote down by hand.
-OWNER_FOLDERS = ("projects", "recipes", "alerts", "command-center", "graph", "ledger")
+#: currency rates the plans spend, the trades he wrote down by hand, and the
+#: trails he drew or walked (block 8, section 1).
+OWNER_FOLDERS = ("projects", "recipes", "alerts", "command-center", "graph", "ledger", "trails")
 OWNER_FILES = (("market", "watch.json"),)
 #: ...and what this PC has merged of the other PCs' journals, published at the root of
 #: owner/ so a viewer can count what is still waiting (block 3, section 4).

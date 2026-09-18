@@ -102,6 +102,13 @@ KINDS: dict[str, RecordFile] = {
     "recipes": RecordFile("recipes", ("recipes", "you-told-me.jsonl"), ("lines",), jsonl=True,
                           named_by=lambda row: _name_a_recipe_line(row),
                           what="the recipes you told Compass"),
+    # A line he drew on one map or recorded by walking it (block 8, section 1).
+    # Before it has an id it is known by its map and its name, so the same trail
+    # saved on two PCs in the same minute stays one trail.
+    "trails": RecordFile("trails", ("trails", "trails.json"), ("trails",),
+                         named_by=lambda row: f"trail:{row.get('map_id')}:"
+                                              f"{str(row.get('name') or '').lower()}",
+                         what="your trails"),
 }
 
 
@@ -1060,9 +1067,12 @@ def apply_line(state_dir: str | os.PathLike[str], line: Mapping[str, Any], *, se
 def _words(kind: str, row: Mapping[str, Any], *, was: Mapping[str, Any] | None = None,
            removed: bool = False) -> str:
     """"project Aurora priority High -> Low (changed 14:31)"."""
+    # A kind with no word of its own is called by its own name rather than
+    # raising: a new record file used to make every merge of it skip the line
+    # with "a change could not be applied: KeyError" (block 8, section 1).
     what = {"projects": "project", "earned": "row", "mine": "list entry", "watch": "watch condition",
             "holdbacks": "held back", "alerts": "alert", "questions": "forge answer",
-            "recipes": "recipe"}[kind]
+            "recipes": "recipe", "trails": "trail"}.get(kind, kind)
     name = str(row.get("name") or row.get("item") or row.get("output") or row.get("what")
                or row.get("id") or "")
     when = _at(row.get("changed_at") or row.get("removed_at"))

@@ -42,7 +42,10 @@ def viewer_settings(mirror: Path, root: Path, *, local_copy: str = "", **storage
                     "state_directory": str(root / "state"), "published_directory": str(mirror),
                     "nas_directory": str(root / "nas-archive"), **storage},
         "logging": {"directory": str(root / "logs"), "console": False},
+        # The reference folder is the mirror; the tiles are this PC's own and go
+        # nowhere near it (block 8, section 8).
         "reference": {"directory": str(mirror / "reference"), "local_files_directory": str(root / "nas"),
+                      "tiles_directory": str(root / "tiles"),
                       "check_contracts": False, "urls": {"estreya": "", "wardrobe": ""}},
         # Never his own NAS copy of Black Box's archive: this PC's test folder.
         "drops": {"archive_path": str(root / "blackbox" / "archive.db"),
@@ -126,6 +129,7 @@ class WhoIsAViewerTests(AMirror):
                         "nas_directory": str(self.viewer_root / "nas-archive")},
             "logging": {"directory": str(self.viewer_root / "logs"), "console": False},
             "reference": {"directory": str(self.mirror / "reference"),
+                          "tiles_directory": str(self.viewer_root / "tiles"),
                           "local_files_directory": str(self.viewer_root / "nas")},
             "drops": {"archive_path": str(self.viewer_root / "blackbox" / "archive.db"),
                       "backups_directory": str(self.viewer_root / "blackbox" / "archives")},
