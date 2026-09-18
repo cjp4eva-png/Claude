@@ -72,6 +72,7 @@
   },
   "reference": {
     "directory": "%UserProfile%/GW2Compass/reference",
+    "tiles_directory": "%UserProfile%/GW2Compass/reference/tiles",
     "local_files_directory": "N:/GW2 Compass",
     "cadence_days": {},
     "auto_adopt": {},

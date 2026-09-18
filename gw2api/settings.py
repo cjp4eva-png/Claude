@@ -57,6 +57,13 @@ DEFAULT_LOG_DIR = f"{DEFAULT_DATA_ROOT}/logs"
 #: The reference store (curated and static datasets) and the config folder,
 #: laid out as the external-data-layer spec §2.2 asks.
 DEFAULT_REFERENCE_DIR = f"{DEFAULT_DATA_ROOT}/reference"
+#: Where the map keeps ArenaNet's tiles.  Its own setting rather than a folder
+#: inside whatever ``reference.directory`` happens to be: a window pointed at
+#: another PC's reference data for the sake of real data would otherwise write
+#: its tiles into that PC's store, and twice it did (block 8, section 8).  The
+#: default is the same folder as before, so a PC that produces its own reference
+#: data changes nothing.
+DEFAULT_TILES_DIR = f"{DEFAULT_REFERENCE_DIR}/tiles"
 DEFAULT_CONFIG_DIR = f"{DEFAULT_DATA_ROOT}/config"
 DEFAULT_WATCHLIST_FILE = f"{DEFAULT_CONFIG_DIR}/watchlist.json"
 #: Where the hand-obtained files (Mystic Crafting DB, wardrobe JSON, event
@@ -387,6 +394,13 @@ OPTIONS: tuple[Option, ...] = (
            "Mystic Forge recipes, unlock pools, event schedules) plus the manifest "
            "that records which version of each is loaded and when. Replaceable: if "
            "it were deleted, a refresh rebuilds it."),
+    Option("reference.tiles_directory", TEXT, DEFAULT_TILES_DIR,
+           "Folder holding the map tiles fetched from ArenaNet's tile service, and the "
+           "note of which zoom each floor is really drawn at. Its own setting, not a "
+           "folder inside reference.directory: a window whose reference.directory points "
+           "at another PC's data must not write its tiles into that PC's store. Set it "
+           "somewhere of this PC's own whenever reference.directory is not this PC's own. "
+           "Replaceable: if it were deleted, the map fetches the tiles again."),
     Option("reference.local_files_directory", TEXT, DEFAULT_LOCAL_FILES_DIR,
            "Folder holding the files you obtained by hand - the Mystic Crafting "
            "database, the wardrobe unlock file and the event schedule. A refresh "
@@ -805,6 +819,7 @@ class ReferenceSettings:
     """The reference store: where curated datasets live and how they refresh."""
 
     directory: str = DEFAULT_REFERENCE_DIR
+    tiles_directory: str = DEFAULT_TILES_DIR
     local_files_directory: str = DEFAULT_LOCAL_FILES_DIR
     cadence_days: Mapping[str, float] = field(
         default_factory=lambda: dict(OPTIONS_BY_PATH["reference.cadence_days"].default)
@@ -1068,6 +1083,10 @@ def settings_from_values(
         ),
         reference=ReferenceSettings(
             directory=reference_dir,
+            # Never folded into the copy the way reference.directory is: the tiles
+            # are this PC's own, on this PC's own disk, whoever's reference data
+            # the window is reading.
+            tiles_directory=expand_path(str(values["reference.tiles_directory"]), env),
             local_files_directory=expand_path(str(values["reference.local_files_directory"]), env),
             cadence_days=dict(values["reference.cadence_days"]),
             auto_adopt=dict(values["reference.auto_adopt"]),
@@ -1124,6 +1143,7 @@ PATHS_IN_SETTINGS: tuple[tuple[str, str], ...] = (
     ("storage.published_directory", "the mirror"),
     ("logging.directory", "the log folder"),
     ("reference.directory", "the reference data"),
+    ("reference.tiles_directory", "the map's tile cache"),
     ("reference.local_files_directory", "the hand-loaded files"),
     ("drops.archive_path", "Black Box's archive"),
     ("drops.backups_directory", "Black Box's backups"),
@@ -1303,7 +1323,7 @@ __all__ = [
     "Settings", "LoggingSettings", "StorageSettings", "SweepSettings", "ReferenceSettings", "MarketSettings", "GraphSettings",
     "ViewerSettings",
     "expand_path", "KNOWN_REFERENCE_SOURCES", "ARENANET_REFERENCE_SOURCES", "WEB_REFERENCE_SOURCES",
-    "DEFAULT_DATA_ROOT", "DEFAULT_REFERENCE_DIR",
+    "DEFAULT_DATA_ROOT", "DEFAULT_REFERENCE_DIR", "DEFAULT_TILES_DIR",
     "DEFAULT_CONFIG_DIR", "DEFAULT_LOCAL_FILES_DIR", "DEFAULT_NAS_ARCHIVE_DIR", "DEFAULT_PUBLISHED_DIR", "DEFAULT_LOCAL_COPY_DIR",
     "SettingsError", "Option", "OPTIONS", "load_settings", "settings_from_values",
     "PATHS_ONLY_UNDER_ENV", "PATHS_IN_SETTINGS", "PATHS_LOG_ENV",

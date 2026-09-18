@@ -108,11 +108,15 @@ class TileCache:
     def __init__(self, settings: Settings, *, http: HttpClient | None = None,
                  logger: Any = None, hosts: tuple[str, ...] = HOSTS) -> None:
         self.settings = settings
-        from ..viewer import cache_root
+        from ..viewer import tiles_root
 
-        # Under the reference folder where Compass records; under this PC's own
-        # state on a viewer, whose reference folder is the mirror.
-        self.root = cache_root(settings, DIRNAME)
+        # reference.tiles_directory, and nothing else.  It used to be a folder
+        # inside reference.directory, which is right while that folder is this
+        # PC's own and wrong the moment it is not: a window pointed at another
+        # PC's reference data - a check, a screenshot on the real data - wrote
+        # its tiles into that PC's store, twice (block 8, section 8).  The note
+        # of which zoom each floor is really drawn at goes here too.
+        self.root = tiles_root(settings)
         self.hosts = hosts
         self.log = logger
         self._http = http

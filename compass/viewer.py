@@ -90,10 +90,27 @@ def state_for_reading(settings: Any, *parts: str) -> Path:
 
 
 def cache_root(settings: Any, name: str) -> Path:
-    """Tiles, WvW objectives and the web engine's loader: never written into a mirror."""
+    """WvW objectives and the web engine's loader: never written into a mirror."""
     if is_viewer(settings):
         return Path(settings.storage.state_directory) / CACHE_DIRNAME / name
     return Path(settings.reference.directory) / name
+
+
+def tiles_root(settings: Any) -> Path:
+    """Where this PC keeps ArenaNet's tiles: its own setting and nothing else.
+
+    It used to be a folder inside ``reference.directory``, which is fine while
+    that folder is this PC's own and wrong the moment it is not: a window pointed
+    at another PC's reference data - which is what a check or a screenshot on the
+    real data needs - wrote its tiles into that PC's store, twice (block 8,
+    section 8).  The setting's default is the same folder as before, so a PC that
+    produces its own reference data is unchanged; a viewer's template names a
+    folder of its own.
+    """
+    said = str(getattr(settings.reference, "tiles_directory", "") or "").strip()
+    if said:
+        return Path(said)
+    return cache_root(settings, "tiles")
 
 
 def _notes(settings: Any) -> Path:
@@ -415,6 +432,10 @@ NO_KEY_ENV = "COMPASS_VIEWER_HAS_NO_KEY"
 
 #: Where a viewer keeps its copy of what it reads from the mirror.
 TEMPLATE_LOCAL_COPY = "%UserProfile%/GW2Compass/copy"
+#: ...and where it keeps the map's tiles: this PC's own folder, the one a viewer
+#: has always used, now a setting rather than a rule buried in cache_root.  Its
+#: reference.directory is the mirror, so the tiles cannot follow it.
+TEMPLATE_TILES = f"%UserProfile%/GW2Compass/state/{CACHE_DIRNAME}/tiles"
 
 
 def viewer_template(published: str = TEMPLATE_PUBLISHED) -> dict[str, Any]:
@@ -437,7 +458,10 @@ def viewer_template(published: str = TEMPLATE_PUBLISHED) -> dict[str, Any]:
             "gap_database": "%UserProfile%/GW2Compass/gaps.sqlite",
         },
         "logging": {"directory": "%UserProfile%/GW2Compass/logs"},
-        "reference": {"directory": f"{published}/reference"},
+        # The tiles are this PC's own and must never go near the mirror: this is
+        # where a viewer has always kept them, now said out loud (block 8, 8).
+        "reference": {"directory": f"{published}/reference",
+                      "tiles_directory": TEMPLATE_TILES},
         "viewer": {"local_copy_directory": TEMPLATE_LOCAL_COPY},
     }
 
@@ -450,6 +474,6 @@ def refused(settings: Any, program: str) -> str:
     return REFUSED.format(machine=source_machine(settings), program=program)
 
 
-__all__ = ["is_viewer", "reads_copy", "read_root", "state_for_reading", "keep_our_own_records", "BEFORE_MERGE", "cache_root", "published", "published_at", "source_machine",
+__all__ = ["is_viewer", "reads_copy", "read_root", "state_for_reading", "keep_our_own_records", "BEFORE_MERGE", "cache_root", "tiles_root", "published", "published_at", "source_machine",
            "mirror_answers", "mirror_words", "not_published_words", "seed_from_the_mirror",
            "merge_from_the_master", "refused", "viewer_template", "NO_KEY_ENV"]

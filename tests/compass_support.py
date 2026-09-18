@@ -73,6 +73,10 @@ def make_settings(root: Path, *, archive_path: str = "", backups_directory: str 
         "logging": {"directory": str(root / "logs"), "console": False},
         "reference": {
             "directory": str(root / "reference"),
+            # The tile cache has its own setting since block 8, and its default is
+            # the owner's own folder: a test that left it alone would fetch tiles
+            # into his store, which is the accident the setting exists to stop.
+            "tiles_directory": str(root / "reference" / "tiles"),
             "local_files_directory": str(root / "nas"),
             # A test world holds a handful of rows on purpose, so the contracts -
             # whose floors come from the real account - do not apply to it.  That
@@ -107,6 +111,10 @@ def paths_inside(root: Path) -> dict:
                     "published_directory": str(root / "published")},
         "logging": {"directory": str(root / "logs"), "console": False},
         "reference": {"directory": str(root / "reference"),
+                      # Its own setting since block 8, and its default is his own
+                      # folder: a test that left it alone would fetch tiles into
+                      # his store, which is what the setting exists to stop.
+                      "tiles_directory": str(root / "reference" / "tiles"),
                       "local_files_directory": str(root / "nas")},
         "drops": {"archive_path": str(root / "blackbox" / "archive.db"),
                   "backups_directory": str(root / "blackbox" / "archives")},
