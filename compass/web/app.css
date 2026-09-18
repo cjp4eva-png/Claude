@@ -437,6 +437,11 @@ dialog .err{color:var(--down);font-size:12px}
 .drow .day{color:var(--muted);padding:6px 8px}
 /* One day inside the range, with its own counts above its own rows. */
 .dayhead{color:var(--muted);font-size:12px;padding:10px 8px 4px;border-top:1px solid var(--line)}
+/* The Drops tab's fold, the same shape as the market's: a day of his holds
+   hundreds of rows and the newest fifty are on the screen (block 5, section 5). */
+#drops .fold{background:none;border:0;color:var(--accent);cursor:pointer;font:inherit;
+             font-size:12px;padding:8px;text-align:left;display:block;width:100%}
+#drops .fold:hover{text-decoration:underline}
 /* The four controls: the range, the search and the floor on worth. */
 .dcontrols{display:flex;align-items:center;gap:8px;padding:8px;font-size:13px;flex-wrap:wrap;
            border-top:1px solid var(--line)}

@@ -98,6 +98,13 @@ DAY_SOME = "{day} · {shown:,} of {recorded:,} recorded · {drops:,} drops"
 DAY_CAPPED = ("{day} · {shown:,} of the newest {read:,} read, out of {recorded:,} recorded "
               "that day · {drops:,} drops")
 SHOW = "show"
+#: How many of a day's rows are on the screen before the fold.  Every other list
+#: in Compass shows a few rows and folds the rest; this tab listed all 274 of
+#: 17 September's drops, and the owner asked for the same shape here
+#: (17 September, block 5 section 5).
+FOLD_AT = 50
+#: The fold's words, the same ones every other fold in Compass uses.
+MORE = "{count:,} more"
 #: When the archive is not there at all.
 NO_ARCHIVE = ("Black Box's archive is not being read on this computer, so there is nothing "
               "to show yet.")
@@ -299,6 +306,17 @@ def _heading(words: str, shown: int, read: int, recorded: int, drops: int) -> st
     return DAY_SOME.format(day=words, shown=shown, recorded=recorded, drops=drops)
 
 
+def _fold_of(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """How many of this day's rows are on the screen, and what the fold says.
+
+    The rows themselves all travel: the fold opens in place, without asking the
+    window for the day again.
+    """
+    more = max(0, len(rows) - FOLD_AT)
+    return {"at_first": min(len(rows), FOLD_AT), "more": more,
+            "more_words": MORE.format(count=more) if more else ""}
+
+
 def build(feed: Sequence[tuple[str, Sequence[tuple[Event, Verdict]]]] = (), *,
           since: str = "", until: str = "", which: str = ALL, search: str = "",
           at_least: int = 0, trades: Sequence[Mapping[str, Any]] = (),
@@ -342,6 +360,7 @@ def build(feed: Sequence[tuple[str, Sequence[tuple[Event, Verdict]]]] = (), *,
             "day": day, "words": words, "rows": kept, "shown": len(kept),
             "recorded": recorded, "read": len(rows), "drops": drops,
             "heading": _heading(words, len(kept), len(rows), recorded, drops),
+            **_fold_of(kept),
         })
     # A trade on a day Black Box recorded nothing still happened.
     for day in sorted(ours, reverse=True):
@@ -353,7 +372,8 @@ def build(feed: Sequence[tuple[str, Sequence[tuple[Event, Verdict]]]] = (), *,
         words = _day_words(day, now)
         days.append({"day": day, "words": words, "rows": kept, "shown": len(kept),
                      "recorded": len(rows), "read": len(rows), "drops": 0,
-                     "heading": _heading(words, len(kept), len(rows), len(rows), 0)})
+                     "heading": _heading(words, len(kept), len(rows), len(rows), 0),
+                     **_fold_of(kept)})
     days.sort(key=lambda d: d["day"], reverse=True)
 
     return {

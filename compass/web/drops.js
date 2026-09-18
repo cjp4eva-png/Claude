@@ -12,7 +12,10 @@
   "use strict";
   var $ = function (id) { return document.getElementById(id); };
   var state = { data: null, since: "", until: "", filter: "", search: "", worth: 0,
-                datesSet: false, typing: null, open: false };
+                datesSet: false, typing: null, open: false,
+                // Which days he has opened out past the newest fifty; forgotten
+                // whenever a new answer arrives, like every other fold.
+                showAllDays: {} };
 
   function api(path) {
     return fetch(path, { cache: "no-store" }).then(function (r) { return r.json(); });
@@ -56,6 +59,7 @@
     if (state.datesSet) q.push("dates=set");
     return api("/api/drops" + (q.length ? "?" + q.join("&") : "")).then(function (d) {
       state.data = d;
+      state.showAllDays = {};          // a new answer, a new day: folded again
       state.since = d.since;
       state.until = d.until;
       state.filter = d.which || "all";
@@ -97,11 +101,24 @@
     // trading-post rows, and the screen used to throw all thirteen away.
     if (d.none) body.appendChild(el("div", "empty", d.none));
     if (d.empty) { body.appendChild(el("div", "empty", d.empty)); return; }
-    // Grouped by day, each day with its own heading and its own counts.
+    // Grouped by day, each day with its own heading and its own counts, and the
+    // newest fifty of it on the screen with the shared fold under them: a day of
+    // his holds hundreds of rows, and no list in Compass scrolls for hundreds
+    // (block 5, section 5).
     (d.days || []).forEach(function (one) {
       if (!one.rows.length) return;
       body.appendChild(el("div", "dayhead", one.heading));
-      one.rows.forEach(function (r) { body.appendChild(rowOf(d, r)); });
+      var first = state.showAllDays[one.day] ? one.rows.length : (one.at_first || one.rows.length);
+      one.rows.slice(0, first).forEach(function (r) { body.appendChild(rowOf(d, r)); });
+      if (one.more && !state.showAllDays[one.day]) {
+        var fold = el("button", "fold", one.more_words);
+        fold.type = "button";
+        fold.addEventListener("click", function () {
+          state.showAllDays[one.day] = true;
+          render(d);
+        });
+        body.appendChild(fold);
+      }
     });
   }
 

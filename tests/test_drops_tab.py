@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import unittest
+from pathlib import Path
 
 from compass.blackbox import (Event, KIND_COIN, KIND_CURRENCY, KIND_DROP, KIND_MOVE,
                               KIND_PURCHASE, KIND_SALE, KIND_SPENT, KIND_USED)
@@ -265,6 +266,54 @@ class TheFourControlsComposeTests(unittest.TestCase):
         self.assertEqual("nothing in this range matches", said["empty"])
 
 
+class FiftyThenTheFoldTests(unittest.TestCase):
+    """His own 17 September: 274 drops in one day, all of them listed.  Every
+    other list in Compass shows a few rows and folds the rest, and he asked for
+    the same shape here (block 5, section 5)."""
+
+    NOW = _dt.datetime(2026, 9, 14, 23, 0).astimezone()
+
+    def many(self, how_many: int):                     # noqa: ANN201
+        return [(an_event(id=n, name=f"Thing {n}"), Verdict(KIND_DROP, says="dropped"))
+                for n in range(1, how_many + 1)]
+
+    def test_a_day_of_274_shows_fifty_and_folds_the_rest(self) -> None:
+        said = screen.build(one_day(self.many(274)), since=DAY, until=DAY, now=self.NOW)
+        day = said["days"][0]
+        self.assertEqual(50, day["at_first"])
+        self.assertEqual(224, day["more"])
+        self.assertEqual("224 more", day["more_words"])
+        self.assertEqual(274, len(day["rows"]), "every row still travels: the fold opens in place")
+
+    def test_and_the_heading_keeps_the_days_total(self) -> None:
+        said = screen.build(one_day(self.many(274)), since=DAY, until=DAY, now=self.NOW)
+        self.assertIn("274 recorded", said["days"][0]["heading"])
+        self.assertIn("274 drops", said["days"][0]["heading"])
+        self.assertIn("274 shown", said["count"])
+
+    def test_a_day_with_fewer_than_fifty_has_no_fold_at_all(self) -> None:
+        said = screen.build(one_day(self.many(12)), since=DAY, until=DAY, now=self.NOW)
+        day = said["days"][0]
+        self.assertEqual(12, day["at_first"])
+        self.assertEqual(0, day["more"])
+        self.assertEqual("", day["more_words"])
+
+    def test_exactly_fifty_is_not_folded_either(self) -> None:
+        day = screen.build(one_day(self.many(50)), since=DAY, until=DAY, now=self.NOW)["days"][0]
+        self.assertEqual(50, day["at_first"])
+        self.assertEqual(0, day["more"])
+
+    def test_the_fold_counts_what_is_shown_not_what_was_recorded(self) -> None:
+        """With a filter on, the fold is about the rows on the screen: 60 drops
+        filtered down to 3 is three rows and no fold, whatever the day holds."""
+        feed = self.many(60) + [(an_event(id=999, name="Spike", quantity=-9, rarity="Junk"),
+                                 Verdict(KIND_SALE, says="sold to a vendor"))]
+        said = screen.build(one_day(feed), since=DAY, until=DAY, which=screen.SALES, now=self.NOW)
+        day = said["days"][0]
+        self.assertEqual(1, day["shown"])
+        self.assertEqual(0, day["more"])
+
+
 class AnEmptyAnswerSaysSinceWhenTests(unittest.TestCase):
     """"Nothing in this range matches" never said whether nothing happened or
     nothing was recorded, which are different answers to his question."""
@@ -355,6 +404,29 @@ class WhatItNeverDoesTests(unittest.TestCase):
     def test_with_both_records_read_the_count_says_nothing_is_missing(self) -> None:
         said = screen.build(one_day(), since=DAY, until=DAY)
         self.assertNotIn("missing", said["count"])
+
+
+class TheFoldLooksLikeEveryOtherFoldTests(unittest.TestCase):
+    """The fold is a shared control, so it is drawn like the shared control.
+
+    Left to the base rule it came out in the body's own colour with no padding,
+    which is not what "224 more" looks like anywhere else in Compass.
+    """
+
+    STYLE = Path(__file__).resolve().parents[1] / "compass" / "web" / "app.css"
+
+    def test_the_drops_fold_is_the_accent_colour_and_fills_the_row(self) -> None:
+        style = self.STYLE.read_text(encoding="utf-8")
+        self.assertIn("#drops .fold{", style, "the Drops tab styles its own fold")
+        rule = style[style.index("#drops .fold{"):]
+        rule = rule[:rule.index("}") + 1]
+        self.assertIn("color:var(--accent)", rule)
+        self.assertIn("cursor:pointer", rule)
+        self.assertIn("width:100%", rule)
+
+    def test_the_words_are_the_shared_words(self) -> None:
+        self.assertEqual("224 more", screen.MORE.format(count=224))
+        self.assertEqual("1,224 more", screen.MORE.format(count=1224))
 
 
 if __name__ == "__main__":  # pragma: no cover
