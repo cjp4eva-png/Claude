@@ -1160,9 +1160,9 @@ def _write_them_down(settings: "Settings", source: str) -> None:
 
 def _only_under_the_test_folder(settings: "Settings", source: str) -> None:
     """Refuse settings that reach outside the folder the tests are allowed to touch."""
-    _write_them_down(settings, source)
     guard = os.environ.get(PATHS_ONLY_UNDER_ENV)
     if not guard:
+        _write_them_down(settings, source)
         return
     escaped = []
     for path, what in PATHS_IN_SETTINGS:
@@ -1178,6 +1178,7 @@ def _only_under_the_test_folder(settings: "Settings", source: str) -> None:
             f"{PATHS_ONLY_UNDER_ENV} if this is not a test.",
             path=source,
         )
+    _write_them_down(settings, source)
 
 
 def find_config_file(

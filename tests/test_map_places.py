@@ -20,7 +20,7 @@ from compass.maps.places import (ADVENTURE, HEART, HERO, LANDMARK, LEGEND, MASTE
                                  SECTOR, SHAPES, VISTA, WAYPOINT, MapPlaces, Place, map_named,
                                  maps_on_disk, to_continent, to_map_coords)
 
-from tests.compass_support import temp_root
+from tests.compass_support import outside_the_test_folder, temp_root
 
 #: Bava Nisos, cut down to one of each thing, in the shape api-continents has.
 BAVA = {
@@ -70,7 +70,9 @@ def _his_reference() -> "Path | None":
     try:
         from gw2api.settings import load_settings
 
-        folder = Path(load_settings().reference.directory)
+        with outside_the_test_folder("the map truths read his own map data on this machine; "
+                                     "they only read"):
+            folder = Path(load_settings().reference.directory)
     except Exception:                            # noqa: BLE001 - no settings is a skip
         return None
     return folder if (folder / "api-continents" / "continents.jsonl").is_file() else None

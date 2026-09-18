@@ -12,18 +12,32 @@ library's logger because those same tests strip every handler off it when they
 finish, which would take a guard with them.
 """
 
+import atexit
 import logging
 import os
+import shutil
 import tempfile
 
 logging.lastResort = logging.NullHandler()
 
-# Every path a test's settings resolve to - the archive, the state, the reference,
+# One folder for this run, and everything a test makes goes inside it: tempfile is
+# pointed at it, so every mkdtemp and mkstemp lands there, and so are TMP and TEMP,
+# so does every program a test starts.  It is removed when the run ends.
+#
+# Before this each run left its folders behind: 398,402 of them had gathered in his
+# temporary folder by 17 September, and making one more folder in a directory that
+# size is slow, so the suite was paying for every run it had ever done.
+_RUN_FOLDER = tempfile.mkdtemp(prefix="compass-run-")
+tempfile.tempdir = _RUN_FOLDER
+os.environ["TMP"] = os.environ["TEMP"] = _RUN_FOLDER
+atexit.register(shutil.rmtree, _RUN_FOLDER, ignore_errors=True)
+
+# And every path a test's settings resolve to - the archive, the state, the reference,
 # the mirror, the copy, Black Box's archive and its backups, the logs, the watchlist -
-# must lie inside that folder too, or the settings refuse to load.  A test of mine wrote
+# must lie inside that folder, or the settings refuse to load.  A test of mine wrote
 # fourteen bytes over his own Black Box archive on 17 September because its settings
 # named none and the default was his (block 4, section 0).
-os.environ["COMPASS_PATHS_ONLY_UNDER"] = tempfile.gettempdir()
+os.environ["COMPASS_PATHS_ONLY_UNDER"] = _RUN_FOLDER
 
 
 # ---------------------------------------------------------------------------

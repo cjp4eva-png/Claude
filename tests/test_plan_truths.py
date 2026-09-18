@@ -25,6 +25,7 @@ import unittest
 from contextlib import contextmanager
 from pathlib import Path
 
+from tests.compass_support import outside_the_test_folder
 from tools.plan_check_settings import write_scratch_settings
 
 #: What the engine says to whoever is building it, which no line says to him.
@@ -56,7 +57,9 @@ def the_real_plans():
     from compass.cli import _project_world
 
     try:
-        with a_store_of_our_own() as config:
+        with a_store_of_our_own() as config,                 outside_the_test_folder("the plan truths are built from his own reference data "
+                                        "and archive - that is what they are for - and everything "
+                                        "they write goes to a temporary folder"):
             world = _project_world(argparse.Namespace(config=config))
             if world.graph.account is None or not world.graph.reference.items:
                 return None, None, None
@@ -457,7 +460,8 @@ class TheEarnedTableTests(unittest.TestCase):
         try:
             # The same store of our own: this reads his data and must not write
             # to it either, however little it means to.
-            with a_store_of_our_own() as config:
+            with a_store_of_our_own() as config,                     outside_the_test_folder("this reads his own reference data and never writes "
+                                            "to it"):
                 cls.world = _project_world(argparse.Namespace(config=config))
         except Exception:                        # noqa: BLE001 - no data is a skip
             raise unittest.SkipTest("the real reference data is not on this machine")
