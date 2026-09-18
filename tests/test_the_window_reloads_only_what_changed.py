@@ -82,6 +82,22 @@ class OnePartAtATime(unittest.TestCase):
         book = self.state.graph.market.book(1)
         self.assertEqual(321, book.buys[0].unit_price, "the new sweep's book answers")
 
+    def test_a_newer_gem_exchange_touches_the_exchange_alone(self) -> None:
+        """It is written seconds after the prices sweep and not always in that
+        order, and it used to re-read the whole prices file and throw away every
+        costed answer for a ladder of a few hundred bytes."""
+        prices = self.state.graph.market.prices
+        at = NOW - _dt.timedelta(minutes=1)
+        writer = SnapshotWriter.start(self.archive, "exchange", "e" * 32, at)
+        writer.write_header({"kind": "exchange", "started_at": at.isoformat()})
+        writer.write_rows([{"direction": "coins_to_gems", "quantity_in": 10000,
+                            "coins_per_gem": 400, "quantity_out": 25}])
+        writer.finish({"records": 1})
+        self.assertTrue(self.state.refresh_if_changed())
+        self.assertEqual(["exchange"], self.parts)
+        self.assertIs(prices, self.state.graph.market.prices, "the prices were not read again")
+        self.assertEqual(400, self.state.graph.market.exchange.coins_to_gems[0].coins_per_gem)
+
     def test_a_newer_holdings_read_reloads_the_account(self) -> None:
         write_holdings(self.archive, NOW - _dt.timedelta(minutes=1),
                        [{"kind": "area", "area": "bank", "observed": True},

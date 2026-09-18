@@ -104,7 +104,7 @@ REFRESH_SECONDS = 30.0
 #: PC he plays on, every reload used to rebuild the item data, the books and the
 #: plans for a change that touched one of them - 7 to 30 seconds, most minutes.
 PART_OF_MARK: dict[str, str] = {
-    "prices": "prices", "exchange": "prices",
+    "prices": "prices", "exchange": "exchange",
     "listings": "listings", "listings-watch": "listings",
     "holdings": "account", "account": "account",
     "transactions": "trades", "manual": "trades",
@@ -115,8 +115,8 @@ PART_OF_MARK: dict[str, str] = {
 #: The order the parts are reloaded in, and the words the log uses for each.
 #: The reference data is first because everything else rests on it: when it has
 #: moved, the whole world is read again and the rest of this list is moot.
-PART_ORDER: tuple[str, ...] = ("reference", "prices", "listings", "account", "trades",
-                               "recipes", "projects")
+PART_ORDER: tuple[str, ...] = ("reference", "prices", "listings", "exchange", "account",
+                               "trades", "recipes", "projects")
 #: The marks a plan is built from.  A health file and a series bucket are in
 #: neither this nor PART_OF_MARK: they reload nothing, and no plan rests on
 #: them.  A newer order book is not here either - a plan keeps the money it was
@@ -2586,6 +2586,8 @@ class AppState:
             self._reload_prices()
         elif part == "listings":
             self._reload_books()
+        elif part == "exchange":
+            self._reload_exchange()
         elif part == "account":
             self._reload_account()
         elif part == "trades":
@@ -2643,6 +2645,24 @@ class AppState:
         with self.lock:
             if self.graph is not None:
                 self.graph = self.graph.again_with(market=fresh)
+
+    def _reload_exchange(self) -> None:
+        """A newer reading of the gem exchange: the gem store's box, and nothing else.
+
+        Its own part, because the recorder writes it seconds after the prices
+        sweep and not always in the same order: on the scratch viewer at 05:17:40
+        the exchange landed first and re-read the whole 27,987-row prices file,
+        and the prices snapshot at 05:18:14 re-read it again - two reloads, every
+        costed answer thrown away twice, for a 496-byte ladder.  Nothing costed
+        rests on it: a plan never pays in gems (currencies_a_plan_pays_in leaves
+        coin and gems out), so the value is set where it stands.
+        """
+        from .graph.loaders import _load_exchange
+
+        found = _load_exchange(Path(self.settings.storage.directory) / "market" / "exchange")
+        with self.lock:
+            if self.graph is not None:
+                self.graph.market.exchange = found
 
     def _reload_account(self) -> None:
         """A newer read of what he holds: every costed answer counted it."""
