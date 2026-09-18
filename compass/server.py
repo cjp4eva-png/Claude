@@ -212,6 +212,10 @@ class AppState:
         self.series = SeriesStore(state_for_reading(settings, "market", "series"))
         #: On a viewer: its own ear on the position feed, when no recorder here holds it.
         self._listener: Any = None
+        #: And on the PC where the game runs, the game's own MumbleLink, read here
+        #: rather than waited for over the network (block 4, section 2).  Built on
+        #: first use; on a PC with no game there is simply no block to read.
+        self._mumble: Any = None
         #: On a viewer: each screen's last answer, for when the NAS stops answering.
         self._payloads: dict[str, Any] = {}
         self.material_ids: set[int] = set()
@@ -455,17 +459,36 @@ class AppState:
         return found
 
     def position(self) -> Any:
-        """Where he is: the newest packet Black Box sent from the playing PC.
+        """Where he is: the game's own word for it on the PC where the game runs,
+        and the newest packet Black Box sent otherwise.
 
-        Read from disk every time rather than kept, because the recorder writes
-        it once a second and this is what "live" means here.
+        Read every time rather than kept, because the recorder writes the packet
+        once a second and the game moves every frame: this is what "live" means
+        here.  Mumble wins while it ticks - it is the game itself, with no network
+        between - and the moment it stops the packets answer again, so a PC where
+        he is not playing shows the PC where he is.
         """
         from .maps import position
 
+        here = self.from_the_game()
+        if here is not None:
+            return here
         try:
             return position.read_latest(self._position_state())
         except Exception as exc:  # noqa: BLE001 - a position is never a crash
             self.log.debug("could not read the position: %s", exc)
+            return None
+
+    def from_the_game(self) -> Any:
+        """The game's own position on this PC, or None when it is not running here."""
+        from .maps import mumble
+
+        try:
+            if self._mumble is None:
+                self._mumble = mumble.Reader()
+            return self._mumble.look()
+        except Exception as exc:  # noqa: BLE001 - a position is never a crash
+            self.log.debug("could not read the game's own position: %s", exc)
             return None
 
     def account_skipped_for_want_of_a_key(self) -> bool:
@@ -527,8 +550,27 @@ class AppState:
 
         position = self.position()
         maps = maps_on_disk(str(self.settings.reference.directory))
-        return self._said_where_from(screen.position_card(position, found, now, on_map=_name_of(maps, position),
-                                                          problem=self.position_problem()))
+        card = screen.position_card(position, found, now, on_map=_name_of(maps, position),
+                                    problem=self.position_problem())
+        return self._said_where_from(self._nothing_live(card, position, now))
+
+    def _nothing_live(self, card: dict[str, Any], position: Any, now: _dt.datetime) -> dict[str, Any]:
+        """On the PC he plays on, with the game shut and the packets stopped, the card
+        says exactly that rather than "last seen at 21:04" (block 4, section 2)."""
+        from .screens import map as screen
+        from .maps.position import GONE_SECONDS
+
+        if position is not None and getattr(position, "source", ""):
+            return card                                  # the game is talking to us
+        if self._mumble is None:
+            return card                                  # nothing has ever looked for a game here
+        old = position is None
+        if position is not None:
+            seconds = position.seconds_since(now)
+            old = seconds is not None and seconds >= GONE_SECONDS
+        if old:
+            card["line"] = screen.nothing_live(getattr(position, "arrived_at", "") if position else "")
+        return card
 
     def _said_where_from(self, card: dict[str, Any]) -> dict[str, Any]:
         """On a viewer, the position card says whose position it is: heard here, or published."""

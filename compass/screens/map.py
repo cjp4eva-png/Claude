@@ -40,6 +40,17 @@ PIN_SOURCE = "the waypoint chip you clicked on the Command Center"
 #: The empty words.  Nothing here sounds and nothing pops up.
 NO_TILE = "no tile"
 NO_POSITION = "no position received yet"
+#: What it says on the PC he plays on when the game is shut and Black Box has gone
+#: quiet too (block 4, section 2).  The time is the last packet that did arrive.
+NOTHING_LIVE = ("no position: the game is not running on this PC, and nothing heard "
+                "from Black Box since {clock}")
+NOTHING_LIVE_EVER = ("no position: the game is not running on this PC, and nothing has "
+                     "been heard from Black Box")
+
+
+def nothing_live(last_heard: Any = "") -> str:
+    """The sentence for a PC with no game running and no packet arriving."""
+    return NOTHING_LIVE.format(clock=_clock(last_heard)) if last_heard else NOTHING_LIVE_EVER
 NOT_WVW = ("Not a WvW map. On a WvW map the objectives show live: owner and when each last "
            "flipped, from the match feed.")
 NOTHING_TIMED = "no timed thing on this map"
@@ -127,7 +138,7 @@ def position_card(position: Any, found: Any, now: _dt.datetime, *,
     is on, never the one being looked at, because a line that says he is
     somewhere he is not is worse than a line that says nothing.
     """
-    from ..maps.position import GONE_SECONDS, STALE_SECONDS, ago_words, map_words
+    from ..maps.position import GONE_SECONDS, STALE_SECONDS, ago_words, from_words, map_words
 
     if position is None:
         # A cut latest.json is not "no position received yet": that is what it
@@ -139,9 +150,11 @@ def position_card(position: Any, found: Any, now: _dt.datetime, *,
     where = on_map or (found.name if found is not None and position.map_id == here else "")
     # A map the reference does not know is still a map, said with its number.
     where = map_words(where, position.map_id)
-    # Packets come from any PC he plays on, so the line says which.
-    if position.machine:
-        where = f"{where}, from {position.machine}"
+    # The game on this PC, or a packet from whichever PC he plays on: the line
+    # says which, because they are not the same thing (block 4, section 2).
+    said = from_words(position)
+    if said:
+        where = f"{where}, {said}"
     ago = position.seconds_since(now)
     at = position.on(found)
     dot = None
@@ -249,7 +262,8 @@ def panel(**parts: Any) -> dict[str, Any]:
 
 __all__ = ["TITLE", "SUBLINE", "BUTTON", "WINDOW_TITLE", "CARDS", "THIS_MAP", "YOUR_POSITION",
            "TIMED_HERE", "PLACES", "WVW", "PIN", "THIS_MAP_SOURCE", "PLACES_SOURCE",
-           "TIMED_SOURCE", "WVW_SOURCE", "PIN_SOURCE", "NO_TILE", "NO_POSITION", "NOT_WVW", "NOTHING_TIMED",
+           "TIMED_SOURCE", "WVW_SOURCE", "PIN_SOURCE", "NO_TILE", "NO_POSITION", "NOTHING_LIVE",
+           "NOTHING_LIVE_EVER", "nothing_live", "NOT_WVW", "NOTHING_TIMED",
            "NO_PIN", "NO_MAP", "POSITION_SOURCE", "position_card",
            "BECAUSE_POSITION", "BECAUSE_DROP", "BECAUSE_PIN",
            "BECAUSE_CHOSEN", "FOLLOW", "FOLLOW_WHY", "follow_card", "this_map", "drop_words", "places_card", "timed_card", "wvw_card",

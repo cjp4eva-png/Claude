@@ -1,0 +1,330 @@
+"""The game's own position, read on the PC where the game runs.
+
+Block 4, section 2.  Guild Wars 2 writes a block of shared memory called
+"MumbleLink" while it runs - the same block Mumble itself reads - and on the PC
+where the game runs the window reads it directly.  No network, no Black Box, no
+second of delay: it is the game telling this window where he is.
+
+The block's standard layout, and the only parts of it that are read here::
+
+    uiVersion        uint32
+    uiTick           uint32          the game moved: it counts up while he plays
+    fAvatarPosition  float[3]        metres, y up
+    fAvatarFront     float[3]        which way he faces - NOT read (see below)
+    fAvatarTop       float[3]
+    name             wchar[256]      "Guild Wars 2"
+    fCameraPosition  float[3]
+    fCameraFront     float[3]
+    fCameraTop       float[3]
+    identity         wchar[256]      JSON: the character's name, map_id and the rest
+    context_len      uint32
+    context          byte[256]       mapId, mapType, shardId, buildId, uiState,
+                                     compassWidth/Height/Rotation, playerX, playerY,
+                                     mapCenterX/Y, mapScale, processId, mountIndex
+    description      wchar[2048]
+
+``playerX`` and ``playerY`` in the context are **continent coordinates** - the
+same numbers the game's own compass draws with, and the same ones every map in
+Compass is drawn in - so they are used as they are.  The metres in
+``fAvatarPosition`` are the fallback for a block whose context is too short to
+hold them, and that conversion (``Z_SIGN``, inches per metre, the map rectangle)
+is the settled one in ``compass.maps.position``; nothing here changes it.
+
+**The facing is not read.**  The owner asked for no arrow and no heading, so
+``fAvatarFront`` is stepped over rather than parsed: there is nothing here for a
+screen to draw it from.
+
+Nothing in this module writes anything, and on a PC where the game is not
+running there is simply no block to read: ``look`` answers None and the screens
+fall back to Black Box's packets exactly as before.
+"""
+
+from __future__ import annotations
+
+import datetime as _dt
+import json
+import struct
+from typing import Any, Callable
+
+#: What the whole block is, in bytes.  Windows hands out a page at a time, so a
+#: mapping of this size is what the game makes and what is opened here.
+BLOCK_BYTES = 5460
+
+#: The name the game gives the shared memory.  One name, on every Windows PC.
+TAG = "MumbleLink"
+
+#: Where each part starts inside the block.
+UI_VERSION_AT = 0
+UI_TICK_AT = 4
+AVATAR_AT = 8                       # 3 floats: metres, y up
+NAME_AT = 44                        # after avatar position, front and top
+IDENTITY_AT = 592                   # after the name and the three camera vectors
+CONTEXT_LEN_AT = 1104
+CONTEXT_AT = 1108
+DESCRIPTION_AT = 1364
+
+#: Inside the context, after the 28 bytes of server address::
+#:
+#:     28 mapId  32 mapType  36 shardId  40 instance  44 buildId  48 uiState
+#:     52 compassWidth  54 compassHeight  56 compassRotation
+#:     60 playerX  64 playerY  68 mapCenterX  72 mapCenterY  76 mapScale
+#:     80 processId  84 mountIndex
+CONTEXT_MAP_ID_AT = 28
+CONTEXT_MAP_TYPE_AT = 32
+CONTEXT_SHARD_AT = 36
+CONTEXT_BUILD_AT = 44
+CONTEXT_UI_STATE_AT = 48
+#: Where the game's own compass says he is: playerX, then playerY.
+CONTEXT_PLAYER_AT = 60
+CONTEXT_MOUNT_AT = 84
+
+#: How long after its last change the tick counts as stopped: the game is not
+#: running, or it is sitting at a loading screen.  Two seconds of a game that
+#: ticks every frame is a long time.
+STOPPED_SECONDS = 5.0
+
+#: What the card says this position came from.
+FROM_THIS_PC = "this PC's game"
+
+
+def _utc_now() -> _dt.datetime:
+    from gw2api.clock import utc_now
+
+    return utc_now()
+
+
+class Block:
+    """What one read of the shared memory said, unpacked and nothing more."""
+
+    def __init__(self, raw: bytes) -> None:
+        self.raw = raw
+
+    # -- the plain numbers ---------------------------------------------------
+
+    @property
+    def ui_version(self) -> int:
+        return self._u32(UI_VERSION_AT)
+
+    @property
+    def ui_tick(self) -> int:
+        return self._u32(UI_TICK_AT)
+
+    @property
+    def metres(self) -> tuple[float, float, float]:
+        """fAvatarPosition, as the game gives it: x, y (up), z."""
+        try:
+            return struct.unpack_from("<3f", self.raw, AVATAR_AT)
+        except struct.error:
+            return (0.0, 0.0, 0.0)
+
+    @property
+    def name(self) -> str:
+        return self._text(NAME_AT, 256)
+
+    @property
+    def identity(self) -> dict[str, Any]:
+        """The identity JSON: the character's name, map_id, profession and the rest."""
+        said = self._text(IDENTITY_AT, 256)
+        if not said:
+            return {}
+        try:
+            found = json.loads(said)
+        except ValueError:
+            return {}
+        return found if isinstance(found, dict) else {}
+
+    @property
+    def context_length(self) -> int:
+        return self._u32(CONTEXT_LEN_AT)
+
+    # -- the context ---------------------------------------------------------
+
+    @property
+    def map_id(self) -> int | None:
+        found = self._context_u32(CONTEXT_MAP_ID_AT)
+        return found or None
+
+    @property
+    def continent(self) -> tuple[float, float] | None:
+        """playerX and playerY: where the game's own compass says he is.
+
+        These are continent coordinates already, which is why they are preferred
+        over converting the metres.  A context too short to hold them answers
+        None and the metres are used instead.
+        """
+        if self.context_length < CONTEXT_PLAYER_AT + 8:
+            return None
+        try:
+            across, down = struct.unpack_from("<2f", self.raw, CONTEXT_AT + CONTEXT_PLAYER_AT)
+        except struct.error:
+            return None
+        if not (across or down):
+            return None
+        return float(across), float(down)
+
+    @property
+    def map_type(self) -> int:
+        return self._context_u32(CONTEXT_MAP_TYPE_AT)
+
+    @property
+    def shard_id(self) -> int:
+        return self._context_u32(CONTEXT_SHARD_AT)
+
+    @property
+    def build_id(self) -> int:
+        return self._context_u32(CONTEXT_BUILD_AT)
+
+    @property
+    def ui_state(self) -> int:
+        """The bits the game sets: the map open, in combat, and the rest."""
+        return self._context_u32(CONTEXT_UI_STATE_AT)
+
+    @property
+    def mount(self) -> int:
+        """Which mount he is on, 0 for none."""
+        if self.context_length < CONTEXT_MOUNT_AT + 1:
+            return 0
+        try:
+            return int(self.raw[CONTEXT_AT + CONTEXT_MOUNT_AT])
+        except IndexError:
+            return 0
+
+    def _context_u32(self, at: int) -> int:
+        if self.context_length < at + 4:
+            return 0
+        return self._u32(CONTEXT_AT + at)
+
+    @property
+    def character(self) -> str:
+        return str(self.identity.get("name") or "")
+
+    def _u32(self, at: int) -> int:
+        try:
+            return int(struct.unpack_from("<I", self.raw, at)[0])
+        except struct.error:
+            return 0
+
+    def _text(self, at: int, length: int) -> str:
+        """One of the block's wide-character strings, up to its first NUL."""
+        try:
+            said = self.raw[at:at + length * 2].decode("utf-16-le", "replace")
+        except (UnicodeDecodeError, IndexError):
+            return ""
+        return said.split("\x00", 1)[0].strip()
+
+    @property
+    def playing(self) -> bool:
+        """Whether this block is a game at all: a name, a tick and a map."""
+        return bool(self.ui_tick and self.map_id and self.character)
+
+
+def open_block(tag: str = TAG) -> Any:
+    """The shared memory, or None where there is none (nothing is created).
+
+    On Windows a mapping of this name exists only while the game is running, so
+    None here means "the game is not running on this PC" and nothing worse.
+    """
+    import mmap
+
+    try:
+        return mmap.mmap(-1, BLOCK_BYTES, tagname=tag, access=mmap.ACCESS_READ)
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+class Reader:
+    """Reads the block, and remembers whether it is still ticking.
+
+    One of these is kept by the window, and ``look`` is what a screen asks.  A
+    game that has been closed leaves its last block behind with the tick frozen,
+    so the tick is watched rather than trusted: when it has not moved for
+    ``STOPPED_SECONDS`` this PC has no live position and the packets answer.
+    """
+
+    def __init__(self, *, tag: str = TAG, now: Callable[[], _dt.datetime] | None = None,
+                 open_it: Callable[[str], Any] | None = None, machine: str = "") -> None:
+        self.tag = tag
+        self.now = now or _utc_now
+        self.open_it = open_it or open_block
+        self._machine = machine
+        self._map: Any = None
+        self._tick = 0
+        self._tick_at: _dt.datetime | None = None
+        #: What the last read said, for a screen that asks twice in one pass.
+        self.last: Any = None
+
+    # -- one read ------------------------------------------------------------
+
+    def block(self) -> Block | None:
+        if self._map is None:
+            self._map = self.open_it(self.tag)
+            if self._map is None:
+                return None
+        try:
+            self._map.seek(0)
+            raw = self._map.read(BLOCK_BYTES)
+        except (OSError, ValueError):
+            self._forget()
+            return None
+        if not raw or len(raw) < DESCRIPTION_AT:
+            return None
+        return Block(raw)
+
+    def _forget(self) -> None:
+        try:
+            if self._map is not None:
+                self._map.close()
+        except (OSError, ValueError, BufferError):
+            pass
+        self._map = None
+
+    def ticking(self, block: Block | None = None) -> bool:
+        """Whether the game is moving on this PC right now."""
+        block = block if block is not None else self.block()
+        if block is None or not block.playing:
+            return False
+        now = self.now()
+        if block.ui_tick != self._tick:
+            self._tick, self._tick_at = block.ui_tick, now
+            return True
+        if self._tick_at is None:
+            self._tick_at = now
+            return True
+        return (now - self._tick_at).total_seconds() < STOPPED_SECONDS
+
+    def machine(self) -> str:
+        if not self._machine:
+            from ..processes import machine_name
+
+            self._machine = machine_name()
+        return self._machine
+
+    def look(self) -> Any:
+        """Where the game says he is, or None when it is not running here.
+
+        The answer is an ordinary :class:`compass.maps.position.Position`, so every
+        screen and every sum that already reads a packet reads this the same way -
+        with ``source`` saying it came from the game on this PC.
+        """
+        from .position import Position
+
+        block = self.block()
+        if block is None or not block.playing or not self.ticking(block):
+            self.last = None
+            return None
+        x, y, z = block.metres
+        at = self.now().isoformat()
+        found = block.continent
+        self.last = Position(
+            machine=self.machine(), character=block.character, map_id=block.map_id,
+            x=float(x), y=float(y), z=float(z),
+            facing=None,                       # the owner asked for no facing.  None, always.
+            at=at, arrived_at=at, source=FROM_THIS_PC,
+            continent=found)
+        return self.last
+
+    def close(self) -> None:
+        self._forget()
+
+
+__all__ = ["TAG", "BLOCK_BYTES", "STOPPED_SECONDS", "FROM_THIS_PC", "Block", "Reader", "open_block"]

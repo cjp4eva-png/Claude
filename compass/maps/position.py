@@ -90,6 +90,14 @@ class Position:
     facing: tuple[float, float] | None
     at: str
     arrived_at: str
+    #: Where this came from, when it is not a packet: "this PC's game" when the
+    #: window read the game's own MumbleLink here (block 4, section 2).  Empty for
+    #: a packet, which says which machine sent it instead.
+    source: str = ""
+    #: Continent coordinates the source gave outright, rather than metres to convert:
+    #: MumbleLink's context carries the numbers the game's own compass draws with,
+    #: and they are preferred over any sum of ours.
+    continent: tuple[float, float] | None = None
 
     @classmethod
     def from_payload(cls, payload: Mapping[str, Any], arrived_at: str = "") -> "Position | None":
@@ -123,15 +131,26 @@ class Position:
             pair = (_finite(facing[0]), _finite(facing[1])) if facing else None
         except (IndexError, KeyError, TypeError, ValueError):
             pair = None
+        found = payload.get("continent")
+        try:
+            here = (_finite(found[0]), _finite(found[1])) if found else None
+        except (IndexError, KeyError, TypeError, ValueError):
+            here = None
         return cls(machine=machine.strip(), character=character.strip(), map_id=int(map_id),
                    x=x, y=y, z=z, facing=pair,
                    at=str(payload.get("at") or ""),
-                   arrived_at=str(arrived_at or ""))
+                   arrived_at=str(arrived_at or ""),
+                   source=str(payload.get("source") or ""), continent=here)
 
     def payload(self) -> dict[str, Any]:
-        return {"machine": self.machine, "character": self.character, "map_id": self.map_id,
+        said = {"machine": self.machine, "character": self.character, "map_id": self.map_id,
                 "x": self.x, "y": self.y, "z": self.z,
                 "facing": list(self.facing) if self.facing else None, "at": self.at}
+        if self.source:
+            said["source"] = self.source
+        if self.continent is not None:
+            said["continent"] = list(self.continent)
+        return said
 
     def inches(self) -> tuple[float, float]:
         """Mumble's x and z in the game's inches, which the map data speaks.
@@ -141,9 +160,16 @@ class Position:
         return self.x * INCHES_PER_METRE, self.z * INCHES_PER_METRE * Z_SIGN
 
     def on(self, found: Any) -> tuple[float, float] | None:
-        """This position in continent pixels, or None when it is not that map."""
+        """This position in continent pixels, or None when it is not that map.
+
+        Where the source already speaks continent coordinates - the game's own
+        MumbleLink context does - they are used as they are: they are the numbers
+        the game's compass draws with, and no sum of ours can be closer.
+        """
         if found is None or self.map_id != getattr(found, "id", None):
             return None
+        if self.continent is not None:
+            return self.continent
         across, down = self.inches()
         return to_continent(across, down, found.map_rect, found.continent_rect)
 
@@ -520,11 +546,19 @@ def _no_constants(word: str) -> Any:
     raise ValueError(f"{word} is not a number a position can hold")
 
 
+def from_words(position: Position) -> str:
+    """"from this PC's game", or "from CHINO-DESKTOP" when a packet brought it."""
+    if position.source:
+        return f"from {position.source}"
+    return f"from {position.machine}" if position.machine else ""
+
+
 def where_words(position: Position, found_name: str, now: _dt.datetime) -> str:
     """"Babyrasta on Mistlock Sanctuary, from CHINO-DESKTOP, 3 min ago"."""
     who = position.character or "someone"
     where = map_words(found_name, position.map_id)
-    machine = f", from {position.machine}" if position.machine else ""
+    said = from_words(position)
+    machine = f", {said}" if said else ""
     return f"{who} on {where}{machine}, {ago_words(position.seconds_since(now), position.arrived_at)}"
 
 
@@ -544,5 +578,6 @@ def health_clause(position: Position | None, found_name: str, now: _dt.datetime,
 
 __all__ = ["PORT", "DIRNAME", "LATEST", "INCHES_PER_METRE", "Z_SIGN", "STALE_SECONDS", "GONE_SECONDS",
            "NONE_YET", "Position", "Listener", "folder_of", "path_of", "day_path",
-           "read_latest", "read_latest_said", "keep", "health_clause", "where_words", "ago_words",
+           "read_latest", "read_latest_said", "keep", "health_clause", "where_words", "from_words",
+           "ago_words",
            "map_words", "UNREADABLE"]
