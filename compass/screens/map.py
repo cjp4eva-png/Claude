@@ -21,10 +21,12 @@ BUTTON = "Open the map in its own window"
 #: The window's title bar and taskbar button.
 WINDOW_TITLE = "Compass map"
 
-#: The six cards down the right of the window, in the board's order.
+#: The cards down the right of the window, in the board's order.  Trails is the
+#: seventh, added in block 8 and first because it is the one he acts on.
 THIS_MAP, YOUR_POSITION, TIMED_HERE, PLACES, WVW, PIN = (
     "This map", "Your position", "Timed here", "Places", "WvW", "Pin")
-CARDS: tuple[str, ...] = (THIS_MAP, YOUR_POSITION, TIMED_HERE, PLACES, WVW, PIN)
+TRAILS = "Trails"
+CARDS: tuple[str, ...] = (TRAILS, THIS_MAP, YOUR_POSITION, TIMED_HERE, PLACES, WVW, PIN)
 
 #: Where each card's facts come from, said on the card as the board says it.
 THIS_MAP_SOURCE = ("switches by itself when you change map · the picture is the game's own map, "
@@ -41,6 +43,37 @@ POSITION_SOURCE = ("from Black Box on the PC that plays, once a second over the 
 TIMED_SOURCE = "the game's clock, from the Estreya schedule"
 WVW_SOURCE = "owner and last flip from the match feed, read once a minute while a WvW map is shown"
 PIN_SOURCE = "the waypoint chip you clicked on the Command Center"
+TRAILS_SOURCE = "yours: drawn on this map or recorded by walking it, and shared with your other PC"
+
+#: The trail toolbar, word for word, and nothing else on it (block 8, section 2).
+DRAW = "Draw a trail"
+RECORD = "Record a trail"
+UNDO = "Undo"
+REVERSE = "Reverse"
+LOOP = "Loop"
+NUMBERS = "Numbers"
+ERASE = "Erase"
+SAVE = "Save"
+MARK_A_STOP = "Mark a stop"
+NAME_BOX = "name this trail"
+#: While he is drawing.
+DRAW_HINT = "click to add a point · double-click to finish"
+#: ...and while he is walking one (section 3).
+RECORDING = "Stop"
+RECORDING_HINT = "recording as you walk · Stop when you are done"
+#: What ends a recording by itself, and why.
+LEFT_THE_MAP = "recording stopped: you left the trail's map"
+#: Why "Record a trail" is not there to press on a PC the game is not running on.
+NOT_PLAYING_HERE = "the game is not running on this PC"
+#: What a stop is asked for, in two short boxes.
+STOP_NAME = "what is here"
+STOP_NOTE = "anything worth remembering"
+#: With no trail on this map yet.
+NO_TRAILS = "No trail on this map yet. Draw one, or record one by walking it."
+#: How a trail says where it came from, in its row.
+DRAWN_BY = {"clicked": "drawn by clicking", "walked": "walked"}
+#: And what deleting one asks, once.
+DELETE_ASKS = "delete {name}? it cannot be undone"
 
 #: The empty words.  Nothing here sounds and nothing pops up.  A tile the
 #: service does not have used to be one of them; it has no words at all now and
@@ -261,6 +294,66 @@ def follow_card(away: bool) -> dict[str, Any]:
     return {"show": bool(away), "words": FOLLOW, "why": FOLLOW_WHY}
 
 
+def trail_row(trail: Any, *, machine_names: bool = True) -> dict[str, Any]:
+    """One trail as the window draws it and as its row reads.
+
+    "6 points · drawn by clicking on CHINO-DESKTOP, 18 Sep 14:20" - what it is,
+    how it was made, where and when, which is everything a row of his needs to
+    say before the length and the waypoint go beside it.
+    """
+    made = DRAWN_BY.get(trail.made_by, trail.made_by)
+    where = trail.changed_on if machine_names else ""
+    when = _day_and_clock(trail.changed_at)
+    said = f"{len(trail.points):,} point{'' if len(trail.points) == 1 else 's'} · {made}"
+    if where:
+        said += f" on {where}"
+    if when:
+        said += f", {when}"
+    return {
+        "id": trail.id, "name": trail.name, "colour": trail.colour,
+        "points": [[x, y] for x, y in trail.points],
+        "stops": [s.to_dict() for s in trail.stops],
+        "loop": bool(trail.loop), "numbers": bool(trail.numbers), "shown": bool(trail.shown),
+        "made_by": trail.made_by, "line": said,
+    }
+
+
+def _day_and_clock(stamp: Any) -> str:
+    """"18 Sep 14:20" in his own clock, or ""."""
+    text = str(stamp or "").strip().replace("Z", "+00:00")
+    if not text:
+        return ""
+    try:
+        at = _dt.datetime.fromisoformat(text)
+    except ValueError:
+        return ""
+    if at.tzinfo is None:
+        at = at.replace(tzinfo=_dt.timezone.utc)
+    local = at.astimezone()
+    return f"{local.day} {local:%b} {local:%H:%M}"
+
+
+def trails_card(rows: Iterable[Mapping[str, Any]], *, colours: Iterable[str] = (),
+                playing_here: bool = False) -> dict[str, Any]:
+    """The Trails card: his trails of the map on screen, and the toolbar's words."""
+    rows = list(rows)
+    return {
+        "title": TRAILS, "source": TRAILS_SOURCE, "rows": rows,
+        "empty": "" if rows else NO_TRAILS,
+        "colours": list(colours),
+        "words": {"draw": DRAW, "record": RECORD, "undo": UNDO, "reverse": REVERSE,
+                  "loop": LOOP, "numbers": NUMBERS, "erase": ERASE, "save": SAVE,
+                  "mark": MARK_A_STOP, "name": NAME_BOX, "hint": DRAW_HINT,
+                  "stop": RECORDING, "recording_hint": RECORDING_HINT,
+                  "stop_name": STOP_NAME, "stop_note": STOP_NOTE,
+                  "left_the_map": LEFT_THE_MAP, "delete_asks": DELETE_ASKS},
+        # "Record a trail" is greyed where the game is not running: the position
+        # only reaches the PC the game runs on (block 8, section 3).
+        "can_record": bool(playing_here),
+        "why_not_record": "" if playing_here else NOT_PLAYING_HERE,
+    }
+
+
 def panel(**parts: Any) -> dict[str, Any]:
     """The Command Center's 320-pixel square, and the lines under it."""
     return {"title": TITLE, "subline": SUBLINE, "button": BUTTON, **parts}
@@ -274,4 +367,8 @@ __all__ = ["TITLE", "SUBLINE", "BUTTON", "WINDOW_TITLE", "CARDS", "THIS_MAP", "Y
            "NO_PIN", "NO_MAP", "POSITION_SOURCE", "position_card",
            "BECAUSE_POSITION", "BECAUSE_DROP", "BECAUSE_PIN",
            "BECAUSE_CHOSEN", "FOLLOW", "FOLLOW_WHY", "follow_card", "this_map", "drop_words", "places_card", "timed_card", "wvw_card",
-           "pin_card", "panel"]
+           "pin_card", "panel",
+           "TRAILS", "TRAILS_SOURCE", "DRAW", "RECORD", "UNDO", "REVERSE", "LOOP", "NUMBERS",
+           "ERASE", "SAVE", "MARK_A_STOP", "NAME_BOX", "DRAW_HINT", "RECORDING",
+           "RECORDING_HINT", "LEFT_THE_MAP", "NOT_PLAYING_HERE", "STOP_NAME", "STOP_NOTE",
+           "NO_TRAILS", "DRAWN_BY", "DELETE_ASKS", "trail_row", "trails_card"]

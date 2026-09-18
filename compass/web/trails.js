@@ -1,0 +1,319 @@
+/* His trails: drawing one by clicking, recording one by walking, and the list.
+
+   Step 6, block 8.  The toolbar's words all come down in the payload, so this
+   file decides nothing about what the window says - only what a press does.
+
+   One trail is one walk on one map.  While he is drawing, the map still drags
+   and wheel-zooms: a drag is not a click, and only a click that left the map
+   where it was adds a point.
+
+   Nothing here sounds and nothing pops up; a stop is named in two boxes under
+   the toolbar, and a delete asks in the row it is in. */
+(function () {
+  "use strict";
+
+  //: How near a click has to land on an existing point to mean that point,
+  //  in screen pixels - which is what "click it" means to a hand with a mouse.
+  var NEAR = 10;
+  //: How often a recording is written down while he walks, so a window that is
+  //  closed loses at most this much of the walk (block 8, section 3).
+  var WRITE_EVERY_MS = 30000;
+
+  var words = {};
+  var engine = null;
+  var mapId = null;
+  var colours = ["teal"];
+  //: The trail being drawn or recorded right now, before it is saved.
+  var making = null;
+  //: The trail picked off the list: the toolbar acts on it.
+  var picked = null;
+  //: Whether the next click marks a stop rather than adding a plain point.
+  var marking = false;
+  //: The walk, while one is being recorded (section 3).
+  var walk = null;
+
+  function at(id) { return document.getElementById(id); }
+
+  function say(id, text, title) {
+    var el = at(id);
+    if (!el) return;
+    el.textContent = text || "";
+    if (title !== undefined) el.title = title || "";
+  }
+
+  function post(path, body) {
+    return fetch(path, { method: "POST", headers: { "Content-Type": "application/json" },
+                         body: JSON.stringify(body || {}) })
+      .then(function (r) { return r.json(); })
+      .catch(function () { return { error: "the window could not be reached" }; });
+  }
+
+  /* ------------------------------------------------------- the toolbar ---- */
+
+  function wire(reload) {
+    var draw = at("trail-draw"), record = at("trail-record"), mark = at("trail-mark");
+    if (!draw) return;
+    draw.addEventListener("click", function () { start("clicked"); });
+    record.addEventListener("click", function () {
+      if (walk) { stopRecording(); return; }
+      start("walked");
+      startRecording();
+    });
+    mark.addEventListener("click", function () {
+      marking = !marking;
+      mark.classList.toggle("on", marking);
+      if (walk && marking) { markHere(); }
+    });
+    at("trail-undo").addEventListener("click", undo);
+    at("trail-reverse").addEventListener("click", reverse);
+    at("trail-loop").addEventListener("click", function () { flip("loop"); });
+    at("trail-numbers").addEventListener("click", function () { flip("numbers"); });
+    at("trail-erase").addEventListener("click", erase);
+    at("trail-save").addEventListener("click", function () { save(reload); });
+    at("trail-name").addEventListener("keydown", function (event) {
+      if (event.key === "Enter") { event.preventDefault(); save(reload); }
+    });
+    var name = at("trail-stop-name"), note = at("trail-stop-note");
+    [name, note].forEach(function (box) {
+      box.addEventListener("keydown", function (event) {
+        if (event.key === "Enter") { event.preventDefault(); keepTheStop(); }
+      });
+    });
+  }
+
+  function start(how) {
+    making = { map_id: mapId, name: at("trail-name").value || "", colour: colours[0],
+               points: [], stops: [], loop: false, numbers: true, made_by: how, id: "" };
+    picked = null;
+    marking = false;
+    at("trail-mark").hidden = false;
+    at("trail-mark").classList.remove("on");
+    engine.drawingWith(how === "clicked" ? { point: addPoint, finished: finish } : null);
+    say("trail-hint", how === "clicked" ? words.hint : words.recording_hint);
+    redraw();
+  }
+
+  function finish() {
+    engine.drawingWith(null);
+    say("trail-hint", "");
+  }
+
+  function addPoint(x, y) {
+    if (!making) return;
+    if (marking) {
+      var near = nearest(x, y);
+      if (near < 0) { making.points.push([x, y]); near = making.points.length - 1; }
+      askAboutTheStop(near);
+    } else {
+      making.points.push([x, y]);
+    }
+    redraw();
+  }
+
+  /* The point he clicked, when he clicked one: an existing point becomes a stop
+     rather than gaining a second point on top of itself. */
+  function nearest(x, y) {
+    var best = -1, howNear = NEAR / (engine.scale || 1);
+    (making.points || []).forEach(function (p, i) {
+      var away = Math.hypot(p[0] - x, p[1] - y);
+      if (away <= howNear) { howNear = away; best = i; }
+    });
+    return best;
+  }
+
+  function askAboutTheStop(index) {
+    var box = at("trail-stop-box");
+    box.hidden = false;
+    box.dataset.at = String(index);
+    at("trail-stop-name").value = "";
+    at("trail-stop-note").value = "";
+    at("trail-stop-name").focus();
+  }
+
+  function keepTheStop() {
+    var box = at("trail-stop-box");
+    var index = parseInt(box.dataset.at, 10);
+    if (making && index >= 0) {
+      making.stops = (making.stops || []).filter(function (s) { return s.at !== index; });
+      making.stops.push({ at: index, name: at("trail-stop-name").value.trim(),
+                          note: at("trail-stop-note").value.trim() });
+      making.stops.sort(function (a, b) { return a.at - b.at; });
+    }
+    box.hidden = true;
+    marking = false;
+    at("trail-mark").classList.remove("on");
+    redraw();
+  }
+
+  function undo() {
+    if (!making || !making.points.length) return;
+    var last = making.points.length - 1;
+    making.points.pop();
+    making.stops = (making.stops || []).filter(function (s) { return s.at !== last; });
+    redraw();
+  }
+
+  function reverse() {
+    if (!making || !making.points.length) return;
+    var last = making.points.length - 1;
+    making.points.reverse();
+    making.stops = (making.stops || []).map(function (s) {
+      return { at: last - s.at, name: s.name, note: s.note };
+    }).sort(function (a, b) { return a.at - b.at; });
+    redraw();
+  }
+
+  function flip(which) {
+    if (!making) return;
+    making[which] = !making[which];
+    at("trail-" + which).classList.toggle("on", !!making[which]);
+    redraw();
+  }
+
+  function erase() {
+    if (!making) return;
+    making.points = [];
+    making.stops = [];
+    redraw();
+  }
+
+  function redraw() {
+    if (!engine) return;
+    engine.showTheOneBeingDrawn(making);
+    var many = making ? making.points.length : 0;
+    at("trail-save").disabled = many < 2;
+    at("trail-undo").disabled = !many;
+  }
+
+  function save(reload) {
+    if (!making || making.points.length < 2) return;
+    making.name = at("trail-name").value.trim() || making.name;
+    post("/api/trails", making).then(function (said) {
+      if (said && said.error) { say("trail-hint", said.error); return; }
+      making = null;
+      marking = false;
+      at("trail-mark").hidden = true;
+      at("trail-name").value = "";
+      engine.drawingWith(null);
+      say("trail-hint", "");
+      redraw();
+      if (reload) reload();
+    });
+  }
+
+  /* --------------------------------------------- recording by walking ----- */
+
+  function startRecording() {
+    walk = { since: Date.now(), written: Date.now(), map: mapId, last: null };
+    at("trail-record").textContent = words.stop;
+    at("trail-record").classList.add("on");
+  }
+
+  function stopRecording(why) {
+    walk = null;
+    at("trail-record").textContent = words.record;
+    at("trail-record").classList.remove("on");
+    engine.drawingWith(null);
+    if (why) say("trail-hint", why);
+  }
+
+  //: How far he has to have moved for a point to be kept, in continent pixels,
+  //  and how far is too far to be a walk at all: a waypoint or a portal.
+  var MOVED = 4, JUMPED = 300;
+
+  function heard(position, onMap) {
+    // Called with every read of the map payload: the position arrives once a
+    // second, and a standing character adds nothing at all.
+    if (!walk || !making) return;
+    if (!position) return;
+    if (onMap !== walk.map) { leftTheMap(); return; }
+    var here = [position.x, position.y];
+    if (walk.last) {
+      var away = Math.hypot(here[0] - walk.last[0], here[1] - walk.last[1]);
+      if (away > JUMPED) { leftTheMap(); return; }
+      if (away < MOVED) return;
+    }
+    walk.last = here;
+    making.points.push(here);
+    redraw();
+    if (Date.now() - walk.written >= WRITE_EVERY_MS && making.points.length >= 2) {
+      walk.written = Date.now();
+      keepWhatIsWalkedSoFar();
+    }
+  }
+
+  function keepWhatIsWalkedSoFar() {
+    var name = at("trail-name").value.trim() || making.name;
+    post("/api/trails", Object.assign({}, making, { name: name })).then(function (said) {
+      // The id comes back on the first write, so the next one changes the same
+      // trail rather than making another beside it.
+      if (said && said.id) { making.id = said.id; making.name = said.name || making.name; }
+    });
+  }
+
+  function leftTheMap() {
+    stopRecording(words.left_the_map);
+    if (making && making.points.length >= 2) keepWhatIsWalkedSoFar();
+  }
+
+  function markHere() {
+    if (!making || !making.points.length) return;
+    askAboutTheStop(making.points.length - 1);
+  }
+
+  /* ------------------------------------------------------- what is shown -- */
+
+  function show(d, theEngine, reload) {
+    engine = theEngine;
+    var said = d.trails || {};
+    words = said.words || {};
+    colours = said.colours && said.colours.length ? said.colours : colours;
+    var wasMap = mapId;
+    mapId = d.map ? d.map.id : null;
+    if (wasMap === null) wire(reload);
+    // A new map while he is drawing: the trail he was drawing belongs to the map
+    // he drew it on, so it is left there and the toolbar starts again.
+    if (wasMap !== null && wasMap !== mapId && making && !walk) { making = null; }
+    if (wasMap !== null && wasMap !== mapId && walk) { leftTheMap(); }
+    fill(said);
+    if (walk) heard(d.map && d.map.you, mapId);
+    redraw();
+  }
+
+  function fill(said) {
+    if (!at("trail-draw")) return;
+    say("trail-draw", words.draw);
+    if (!walk) say("trail-record", words.record);
+    at("trail-record").disabled = !said.can_record;
+    at("trail-record").title = said.why_not_record || "";
+    say("trail-mark", words.mark);
+    say("trail-undo", words.undo);
+    say("trail-reverse", words.reverse);
+    say("trail-loop", words.loop);
+    say("trail-numbers", words.numbers);
+    say("trail-erase", words.erase);
+    say("trail-save", words.save);
+    at("trail-name").placeholder = words.name || "";
+    at("trail-stop-name").placeholder = words.stop_name || "";
+    at("trail-stop-note").placeholder = words.stop_note || "";
+    at("trail-loop").classList.toggle("on", !!(making && making.loop));
+    at("trail-numbers").classList.toggle("on", !(making && !making.numbers));
+  }
+
+  window.compassTrails = {
+    show: show,
+    // For the list card and its controls (section 5).
+    post: post,
+    pick: function (row) {
+      picked = row;
+      making = row ? JSON.parse(JSON.stringify(row)) : null;
+      if (making) { making.map_id = mapId; at("trail-name").value = making.name || ""; }
+      marking = false;
+      at("trail-mark").hidden = !making;
+      engine.drawingWith(null);
+      redraw();
+    },
+    picked: function () { return picked; },
+    making: function () { return making; },
+  };
+})();

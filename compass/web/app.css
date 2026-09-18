@@ -599,8 +599,19 @@ dialog .err{color:var(--down);font-size:12px}
   user-select: none;
 }
 .mapengine.dragging { cursor: grabbing; }
-.mappicture, .mapmarks { position: absolute; inset: 0; }
+.mappicture, .mapmarks, .maptrails { position: absolute; inset: 0; }
 .mapmarks { pointer-events: none; }
+/* His trails, over the tiles and under the places (block 8, section 4).  Only a
+   stop takes the mouse, so the map still drags everywhere else. */
+.maptrails { pointer-events: none; overflow: visible; }
+.maptrails .trailstop { pointer-events: auto; cursor: help; }
+.maptrails .trailstop text { font: 600 10px/1 "Segoe UI", system-ui, sans-serif; }
+/* The one he is drawing right now: the same line, a little softer, so it reads
+   as not yet saved. */
+.maptrails .maptrail.drawing { opacity: .85; }
+/* While he is drawing, the map is a crosshair. */
+.mapengine.drawing { cursor: crosshair; }
+.mapengine.drawing.dragging { cursor: grabbing; }
 .maptile {
   position: absolute;
   display: block;
@@ -788,6 +799,27 @@ dialog .err{color:var(--down);font-size:12px}
 .mapcard p { margin: 4px 0; }
 .mapcard .source { color: var(--muted); }
 .maplegend { display: flex; gap: 12px; flex-wrap: wrap; color: var(--muted); margin: 6px 0 0; }
+
+/* The trail toolbar, above the map (block 8, section 2).  These controls and no
+   others; their words all come down in the payload. */
+.trailbar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 0 0 6px; }
+.trailbar input {
+  background: var(--surface-2); color: var(--text);
+  border: 1px solid var(--line); border-radius: 4px; padding: 3px 6px; min-width: 160px;
+}
+.trailbar .btnish.on { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+.trailbar .btnish:disabled { opacity: .5; cursor: default; }
+.trailhint { color: var(--muted); }
+/* The two short boxes a stop is named in, while one is being added. */
+.trailstopbox { display: flex; gap: 6px; margin: 0 0 6px; }
+.trailstopbox input {
+  background: var(--surface-2); color: var(--text);
+  border: 1px solid var(--line); border-radius: 4px; padding: 3px 6px; flex: 1 1 auto;
+}
+/* One trail's row in the card beside the map. */
+.trailrow { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.trailrow.hidden { opacity: .55; }
+.trailswatch { width: 10px; height: 10px; border-radius: 50%; border: 1px solid var(--trail-casing); }
 
 .showmap { margin-left: auto; }
 .showmap input {

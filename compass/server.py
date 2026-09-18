@@ -388,6 +388,7 @@ class AppState:
             "wvw": screen.wvw_card(self.wvw_on(found, now)),
             "places": screen.places_card(found),
             "follow": screen.follow_card(self._away_from_him(found, position, maps)),
+            "trails": self.trails_card(found),
             "at": now.isoformat(),
         }
         if found is None:
@@ -416,6 +417,97 @@ class AppState:
                                  [list(found.continent_rect[0]), list(found.continent_rect[1])],
                                  zoom, zoom).payload()
         return payload
+
+    # ------------------------------------------------------------- his trails --
+
+    def trails(self) -> Any:
+        """His trails, read fresh: a small file that his own clicks change, and
+        that the other PC's merge changes under him."""
+        from .trails import Trails
+
+        return Trails(self.settings.storage.state_directory)
+
+    def trails_card(self, found: Any) -> dict[str, Any]:
+        """The Trails card for the map on screen: his trails of it, and the words."""
+        from .screens import map as screen
+        from .trails import COLOURS
+
+        rows: list[dict[str, Any]] = []
+        if found is not None:
+            try:
+                rows = [self._trail_row(trail, found)
+                        for trail in self.trails().on_map(found.id)]
+            except Exception as exc:  # noqa: BLE001 - a trail is never a dead map
+                self.log.warning("could not read your trails: %s", exc, exc_info=True)
+        return screen.trails_card(rows, colours=COLOURS,
+                                  playing_here=self.from_the_game() is not None)
+
+    def _trail_row(self, trail: Any, found: Any) -> dict[str, Any]:
+        from .screens import map as screen
+
+        return screen.trail_row(trail)
+
+    def trails_post(self, path: str, body: Mapping[str, Any]) -> dict[str, Any]:
+        """Everything he does to a trail, from the map window: one door in.
+
+        Every one of them writes through the record file, so a trail he saves
+        here is a trail the other PC gets - and nothing else writes this file.
+        """
+        from .trails import CLICKED, DEFAULT_COLOUR, MADE_BY, Stop, Trail
+
+        store = self.trails()
+        what = path.rsplit("/", 1)[-1]
+        if what == "trails":                       # save: a new trail, or one drawn again
+            made = str(body.get("made_by") or CLICKED)
+            try:
+                trail = Trail(
+                    map_id=int(body.get("map_id") or 0),
+                    name=str(body.get("name") or "").strip(),
+                    points=[[float(p[0]), float(p[1])] for p in body.get("points") or ()],
+                    stops=[Stop.read(s) for s in body.get("stops") or ()],
+                    colour=str(body.get("colour") or "").strip() or DEFAULT_COLOUR,
+                    loop=bool(body.get("loop")), numbers=bool(body.get("numbers", True)),
+                    shown=bool(body.get("shown", True)),
+                    made_by=made if made in MADE_BY else CLICKED,
+                )
+            except (IndexError, KeyError, TypeError, ValueError) as exc:
+                return {"error": f"that is not a trail: {exc}"}
+            if not trail.name:
+                trail.name = store.a_name_for(trail.map_id, self._map_name(trail.map_id))
+            asked = str(body.get("id") or "")
+            try:
+                saved = (store.replace(asked, trail) if asked and store.find(asked)
+                         else store.add(trail))
+            except ValueError as exc:
+                return {"error": str(exc)}
+            self.log.info("trail saved %s", fields(name=saved.name, map=saved.map_id,
+                                                   points=len(saved.points),
+                                                   stops=len(saved.stops), made_by=saved.made_by))
+            return {"ok": True, "id": saved.id, "name": saved.name}
+        found = str(body.get("id") or "")
+        try:
+            if what == "rename":
+                said = store.rename(found, str(body.get("name") or ""))
+                return {"ok": True, "id": said.id, "name": said.name}
+            if what == "show":
+                said = store.show(found, bool(body.get("shown", True)))
+                return {"ok": True, "id": said.id, "shown": said.shown}
+            if what == "delete":
+                said = store.remove(found)
+                self.log.info("trail deleted %s", fields(name=said.name, map=said.map_id))
+                return {"ok": True, "id": said.id, "name": said.name}
+        except ValueError as exc:
+            return {"error": str(exc)}
+        return {"error": f"there is no such thing to do with a trail as {what!r}"}
+
+    def _map_name(self, map_id: Any) -> str:
+        from .maps import maps_on_disk
+
+        try:
+            found = maps_on_disk(str(self.settings.reference.directory)).get(int(map_id))
+        except Exception:  # noqa: BLE001 - a name is never a crash
+            return ""
+        return getattr(found, "name", "") or ""
 
     def maps_without_tiles(self) -> Any:
         """The list of maps the tile service answers nothing for, read once and kept."""
@@ -4261,6 +4353,12 @@ class CompassHandler(BaseHTTPRequestHandler):
         if parsed.path == "/api/watch/remove":
             try:
                 self._json(self.state.watch_remove(body))
+            except (KeyError, ValueError, TypeError) as exc:
+                self._json({"error": str(exc)}, 400)
+            return
+        if parsed.path.startswith("/api/trails"):
+            try:
+                self._json(self.state.trails_post(parsed.path, body))
             except (KeyError, ValueError, TypeError) as exc:
                 self._json({"error": str(exc)}, 400)
             return

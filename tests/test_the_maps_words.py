@@ -47,23 +47,24 @@ class EveryCardSaysWhereItsFactsCameFromTests(unittest.TestCase):
         self.folder = a_folder(BAVA)
         self.settings = make_settings(self.folder.parent)
 
-    def test_the_six_cards_carry_a_source(self) -> None:
+    def test_the_seven_cards_carry_a_source(self) -> None:
         from compass.server import AppState
 
         payload = AppState(self.settings).map_payload({}, now=NOW)
-        for name in ("this_map", "position", "timed", "places", "wvw", "pin"):
+        for name in ("trails", "this_map", "position", "timed", "places", "wvw", "pin"):
             self.assertTrue(payload[name].get("source"),
                             f"the {name} card says nothing about where its facts come from")
 
     def test_and_each_one_says_something_of_its_own(self) -> None:
         said = {screen.THIS_MAP_SOURCE, screen.POSITION_SOURCE, screen.TIMED_SOURCE,
-                screen.PLACES_SOURCE, screen.WVW_SOURCE, screen.PIN_SOURCE}
-        self.assertEqual(6, len(said))
+                screen.PLACES_SOURCE, screen.WVW_SOURCE, screen.PIN_SOURCE,
+                screen.TRAILS_SOURCE}
+        self.assertEqual(7, len(said))
 
     def test_the_window_prints_every_one_of_them(self) -> None:
         window = (WEB / "mapwindow.js").read_text(encoding="utf-8")
         for card in ("d.this_map.source", "d.position.source", "d.timed.source",
-                     "d.places.source", "d.wvw.source", "d.pin.source"):
+                     "d.places.source", "d.wvw.source", "d.pin.source", "said.source"):
             self.assertIn(card, window)
 
     def test_and_every_line_on_the_panel_carries_one(self) -> None:

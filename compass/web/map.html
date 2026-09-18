@@ -35,6 +35,27 @@
          box that did not grow with it, so maximizing left the tiles in the
          corner (block 8, section 7). -->
     <div class="mapcolumn">
+      <!-- The trail toolbar: these words and no others (block 8, section 2).
+           Every one of them comes down in the payload, so the window says what
+           the design session wrote and nothing it invented. -->
+      <div class="trailbar" id="trail-bar">
+        <button type="button" class="btnish" id="trail-draw"></button>
+        <button type="button" class="btnish" id="trail-record"></button>
+        <button type="button" class="btnish" id="trail-mark" hidden></button>
+        <button type="button" class="btnish" id="trail-undo"></button>
+        <button type="button" class="btnish" id="trail-reverse"></button>
+        <button type="button" class="btnish switch" id="trail-loop"></button>
+        <button type="button" class="btnish switch" id="trail-numbers"></button>
+        <button type="button" class="btnish" id="trail-erase"></button>
+        <input id="trail-name" autocomplete="off">
+        <button type="button" class="btnish" id="trail-save"></button>
+        <span class="trailhint" id="trail-hint"></span>
+      </div>
+      <!-- ...and the two short boxes a stop is named in, while one is added. -->
+      <div class="trailstopbox" id="trail-stop-box" hidden>
+        <input id="trail-stop-name" autocomplete="off">
+        <input id="trail-stop-note" autocomplete="off">
+      </div>
       <div class="mapengine" id="map-picture"></div>
       <p class="maplegend" id="map-legend"></p>
     </div>
@@ -44,6 +65,7 @@
 <script src="/static/chip.js"></script>
 <script src="/static/countdown.js"></script>
 <script src="/static/map.js"></script>
+<script src="/static/trails.js"></script>
 <script src="/static/mapwindow.js"></script>
 </body>
 </html>

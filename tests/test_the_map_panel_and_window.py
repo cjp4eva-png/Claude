@@ -30,10 +30,12 @@ class TheWordsAreTheBoardsTests(unittest.TestCase):
                          "places, WvW objectives live when you are there", screen.SUBLINE)
         self.assertEqual("Open the map in its own window", screen.BUTTON)
 
-    def test_the_window_and_its_six_cards_in_the_boards_order(self) -> None:
+    def test_the_window_and_its_seven_cards_in_the_boards_order(self) -> None:
+        # Trails is the seventh, added in block 8, and it is first because it is
+        # the card he acts on rather than reads.
         self.assertEqual("Compass map", screen.WINDOW_TITLE)
-        self.assertEqual(("This map", "Your position", "Timed here", "Places", "WvW", "Pin"),
-                         screen.CARDS)
+        self.assertEqual(("Trails", "This map", "Your position", "Timed here", "Places",
+                          "WvW", "Pin"), screen.CARDS)
 
     def test_the_command_center_carries_the_maps_own_words(self) -> None:
         from compass.screens import command

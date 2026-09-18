@@ -109,6 +109,24 @@
     return card(d.pin.title, parts, d.pin.source);
   }
 
+  /* His trails of the map on screen.  One row each: the colour it is drawn in,
+     its name, and what it is - "6 points · drawn by clicking on CHINO-DESKTOP,
+     18 Sep 14:20". */
+  function trails(d) {
+    var said = d.trails || {};
+    var parts = (said.rows || []).map(function (row) {
+      var line = node("p", "trailrow" + (row.shown === false ? " hidden" : ""));
+      var swatch = node("span", "trailswatch");
+      swatch.style.background = "var(--trail-" + (row.colour || "teal") + ")";
+      line.appendChild(swatch);
+      line.appendChild(node("strong", null, row.name));
+      line.appendChild(node("span", "source", row.line));
+      return line;
+    });
+    if (!parts.length) parts = [node("p", "quiet", said.empty || "")];
+    return card(said.title, parts, said.source);
+  }
+
   function legend(d) {
     // The game's own icon beside each kind, where this machine has loaded them
     // (block 4, section 3.1); the shape stays as the words for one that has not.
@@ -149,9 +167,15 @@
         back.textContent = (d.follow && d.follow.words) || "";
         back.title = (d.follow && d.follow.why) || "";
       }
+      // His trails: the toolbar's words, the one he is drawing, and the list.
+      // It comes before the engine draws again, because what it hands back is
+      // what the engine draws over the tiles.
+      if (window.compassTrails) {
+        window.compassTrails.show(d, engine, function () { draw(chosen); });
+      }
       var cards = document.getElementById("map-cards");
       cards.textContent = "";
-      [thisMap, position, timed, places, wvw, pin].forEach(function (make) {
+      [trails, thisMap, position, timed, places, wvw, pin].forEach(function (make) {
         cards.appendChild(make(d));
       });
       legend(d);

@@ -17,10 +17,26 @@
 
   var SHAPES = { "dot": 7, "triangle": 8, "small dot": 4, "diamond": 7 };
 
+  var SVGNS = "http://www.w3.org/2000/svg";
+  /* How far apart the chevrons that say which way a trail is walked sit, in
+     SCREEN pixels: they keep their size and their spacing however far he zooms,
+     the way the icons do, so zooming in shows more of them rather than bigger
+     ones.  The Command Center's panel is 320 pixels across and spaces them
+     wider, because on a small map every 28 would be a dotted line. */
+  var CHEVRON_EVERY = 28, CHEVRON_EVERY_SMALL = 40;
+  /* The chevron itself, and the marks at the two ends. */
+  var CHEVRON = 4, START_RING = 4.5, END_DOT = 3.5, STOP_DISC = 8;
+
   function node(tag, cls, text) {
     var made = document.createElement(tag);
     if (cls) made.className = cls;
     if (text !== undefined && text !== null) made.textContent = text;
+    return made;
+  }
+
+  function svg(tag, cls) {
+    var made = document.createElementNS(SVGNS, tag);
+    if (cls) made.setAttribute("class", cls);
     return made;
   }
 
@@ -45,8 +61,12 @@
     this.host.classList.add("mapengine");
     this.host.textContent = "";
     this.picture = node("div", "mappicture");
+    // His trails, between the tiles and the places: a trail is drawn over the
+    // map and under the waypoints and the icons (block 8, section 4).
+    this.lines = svg("svg", "maptrails");
     this.marks = node("div", "mapmarks");
     this.host.appendChild(this.picture);
+    this.host.appendChild(this.lines);
     this.host.appendChild(this.marks);
     this.empty = node("p", "mapempty");
     this.empty.hidden = true;
@@ -169,6 +189,10 @@
       // the card beside the map, with their codes.
       if (this.data.picture && this.data.picture.places === false) {
         this.marks.textContent = "";
+        // A trail is in continent pixels, and a wiki picture is not to the grid:
+        // a line drawn on it would be in the wrong place, for the same reason a
+        // waypoint would be.  Its trails are in the card beside the map.
+        while (this.lines.firstChild) this.lines.removeChild(this.lines.firstChild);
         if (this.options.onDrawn) this.options.onDrawn(this, box);
         return;
       }
@@ -256,8 +280,159 @@
     img.style.height = "";
   };
 
+  /* ------------------------------------------------------------- trails --- */
+
+  /* Every trail of this map that is shown, and the one he is drawing right now.
+
+     The line is his, in continent pixels, so it is placed through the engine's
+     own coordinates and drags and zooms with the tiles.  What does NOT scale is
+     the line's thickness, its chevrons and its stops: those keep their size on
+     screen the way the icons do, so a trail is as readable zoomed out as in. */
+  Engine.prototype.drawTrails = function (box) {
+    var self = this;
+    this.lines.setAttribute("viewBox", "0 0 " + Math.max(1, box.width) + " " +
+                            Math.max(1, box.height));
+    this.lines.setAttribute("width", Math.max(1, box.width));
+    this.lines.setAttribute("height", Math.max(1, box.height));
+    while (this.lines.firstChild) this.lines.removeChild(this.lines.firstChild);
+    var rows = ((this.data.trails && this.data.trails.rows) || []).filter(function (row) {
+      return row.shown !== false;
+    });
+    if (this.beingDrawn && this.beingDrawn.points.length) rows = rows.concat([this.beingDrawn]);
+    rows.forEach(function (trail) { self.drawTrail(trail); });
+  };
+
+  Engine.prototype.onScreen = function (trail) {
+    var self = this;
+    var seen = (trail.points || []).map(function (p) {
+      return [(p[0] - self.at.x) * self.scale, (p[1] - self.at.y) * self.scale];
+    });
+    if (trail.loop && seen.length > 1) seen = seen.concat([seen[0]]);
+    return seen;
+  };
+
+  Engine.prototype.drawTrail = function (trail) {
+    var seen = this.onScreen(trail);
+    if (!seen.length) return;
+    var colour = "var(--trail-" + (trail.colour || "teal") + ")";
+    var group = svg("g", "maptrail" + (trail.drawing ? " drawing" : ""));
+    this.lines.appendChild(group);
+    if (seen.length > 1) {
+      var d = seen.map(function (p, i) {
+        return (i ? "L" : "M") + p[0].toFixed(1) + " " + p[1].toFixed(1);
+      }).join(" ");
+      // The casing first, so the colour sits on top of it: a 1px dark edge is
+      // what keeps a thin line readable on snow and on the sea alike.
+      group.appendChild(this.stroke(d, "var(--trail-casing)", 4));
+      group.appendChild(this.stroke(d, colour, 2));
+      this.chevrons(group, seen);
+    }
+    // The two ends: a ring where it starts, a dot where it ends.  A loop has no
+    // end, because its end is its start.
+    group.appendChild(this.ring(seen[0], colour));
+    if (!trail.loop && seen.length > 1) {
+      group.appendChild(this.dot(seen[seen.length - 1], colour));
+    }
+    if (trail.numbers !== false && this.options.stopNumbers !== false) {
+      this.stops(group, trail, seen);
+    }
+  };
+
+  Engine.prototype.stroke = function (d, colour, wide) {
+    var path = svg("path");
+    path.setAttribute("d", d);
+    path.setAttribute("fill", "none");
+    path.setAttribute("stroke", colour);
+    path.setAttribute("stroke-width", wide);
+    path.setAttribute("stroke-linecap", "round");
+    path.setAttribute("stroke-linejoin", "round");
+    return path;
+  };
+
+  /* A small chevron every so many SCREEN pixels along the line, pointing the way
+     it is walked.  Walking the polyline rather than each leg is what keeps the
+     spacing even across a corner, and why zooming in shows more of them. */
+  Engine.prototype.chevrons = function (group, seen) {
+    var every = this.options.chevronEvery || CHEVRON_EVERY;
+    var left = every / 2;                       // not one right on the start ring
+    for (var i = 1; i < seen.length; i++) {
+      var ax = seen[i - 1][0], ay = seen[i - 1][1];
+      var bx = seen[i][0], by = seen[i][1];
+      var run = Math.hypot(bx - ax, by - ay);
+      if (!run) continue;
+      var ux = (bx - ax) / run, uy = (by - ay) / run;
+      var turn = (Math.atan2(uy, ux) * 180) / Math.PI;
+      for (var at = left; at <= run; at += every) {
+        var x = ax + ux * at, y = ay + uy * at;
+        var arrow = svg("path", "trailchevron");
+        arrow.setAttribute("d", "M" + (-CHEVRON) + " " + (-CHEVRON) + " L0 0 L" +
+                           (-CHEVRON) + " " + CHEVRON);
+        arrow.setAttribute("fill", "none");
+        arrow.setAttribute("stroke", "var(--trail-chevron)");
+        arrow.setAttribute("stroke-width", 1.5);
+        arrow.setAttribute("stroke-linecap", "round");
+        arrow.setAttribute("stroke-linejoin", "round");
+        arrow.setAttribute("transform", "translate(" + x.toFixed(1) + " " + y.toFixed(1) +
+                           ") rotate(" + turn.toFixed(1) + ")");
+        group.appendChild(arrow);
+      }
+      left = every - ((run - left) % every);
+      if (left > every) left -= every;
+    }
+  };
+
+  Engine.prototype.ring = function (at, colour) {
+    var ring = svg("circle", "trailstart");
+    ring.setAttribute("cx", at[0].toFixed(1));
+    ring.setAttribute("cy", at[1].toFixed(1));
+    ring.setAttribute("r", START_RING);
+    ring.setAttribute("fill", "none");
+    ring.setAttribute("stroke", colour);
+    ring.setAttribute("stroke-width", 2);
+    return ring;
+  };
+
+  Engine.prototype.dot = function (at, colour) {
+    var dot = svg("circle", "trailend");
+    dot.setAttribute("cx", at[0].toFixed(1));
+    dot.setAttribute("cy", at[1].toFixed(1));
+    dot.setAttribute("r", END_DOT);
+    dot.setAttribute("fill", colour);
+    dot.setAttribute("stroke", "var(--trail-casing)");
+    dot.setAttribute("stroke-width", 1);
+    return dot;
+  };
+
+  /* A stop's number in a small dark disc, with its name and note on hover and on
+     a tap - an SVG <title> is what both of those read. */
+  Engine.prototype.stops = function (group, trail, seen) {
+    (trail.stops || []).forEach(function (stop, i) {
+      var at = seen[stop.at];
+      if (!at) return;
+      var mark = svg("g", "trailstop");
+      mark.setAttribute("transform", "translate(" + at[0].toFixed(1) + " " + at[1].toFixed(1) + ")");
+      var disc = svg("circle");
+      disc.setAttribute("r", STOP_DISC);
+      disc.setAttribute("fill", "var(--trail-stop)");
+      disc.setAttribute("stroke", "var(--trail-" + (trail.colour || "teal") + ")");
+      disc.setAttribute("stroke-width", 1.5);
+      mark.appendChild(disc);
+      var number = svg("text");
+      number.setAttribute("text-anchor", "middle");
+      number.setAttribute("dy", "0.35em");
+      number.setAttribute("fill", "var(--trail-stop-text)");
+      number.textContent = String(i + 1);
+      mark.appendChild(number);
+      var said = svg("title");
+      said.textContent = [stop.name, stop.note].filter(Boolean).join(" · ");
+      if (said.textContent) mark.appendChild(said);
+      group.appendChild(mark);
+    });
+  };
+
   Engine.prototype.drawMarks = function (box) {
     var self = this;
+    this.drawTrails(box);
     this.marks.textContent = "";
     (this.data.map.places || []).forEach(function (place) {
       self.marks.appendChild(self.mark(place));
@@ -408,10 +583,45 @@
       if (event.clientX !== dragging.x || event.clientY !== dragging.y) self.hisView = true;
       self.draw();
     });
-    window.addEventListener("mouseup", function () {
+    window.addEventListener("mouseup", function (event) {
+      // A click that did not move the map, while he is drawing, is a point.
+      // A drag is not a click: the map still drags and wheel-zooms while a
+      // trail is being drawn (block 8, section 2).
+      if (dragging && self.onPoint && !self.movedSince(dragging, event)) {
+        var box = self.host.getBoundingClientRect();
+        if (event.clientX >= box.left && event.clientX <= box.right &&
+            event.clientY >= box.top && event.clientY <= box.bottom) {
+          self.onPoint(self.at.x + (event.clientX - box.left) / self.scale,
+                       self.at.y + (event.clientY - box.top) / self.scale);
+        }
+      }
       dragging = null;
       self.host.classList.remove("dragging");
     });
+    this.host.addEventListener("dblclick", function (event) {
+      if (!self.onPoint) return;
+      event.preventDefault();
+      if (self.onFinished) self.onFinished();
+    });
+  };
+
+  Engine.prototype.movedSince = function (from, event) {
+    // Three pixels of slop: a click with a mouse is never perfectly still.
+    return Math.abs(event.clientX - from.x) > 3 || Math.abs(event.clientY - from.y) > 3;
+  };
+
+  /* While he is drawing: the cursor is a crosshair, clicks become points, and
+     the line he has so far is drawn with everything else. */
+  Engine.prototype.drawingWith = function (handlers) {
+    this.onPoint = handlers && handlers.point;
+    this.onFinished = handlers && handlers.finished;
+    this.host.classList.toggle("drawing", !!this.onPoint);
+  };
+
+  /* The trail being drawn right now, drawn under his hand rather than saved. */
+  Engine.prototype.showTheOneBeingDrawn = function (trail) {
+    this.beingDrawn = trail ? Object.assign({ drawing: true }, trail) : null;
+    this.draw();
   };
 
   Engine.prototype.leastScale = function () {
@@ -436,7 +646,12 @@
   function panel() {
     var host = document.getElementById("cc-map-picture");
     if (!host) return;
-    if (!state.engine) state.engine = new Engine(host, { interactive: false });
+    // The panel is 320 pixels across: its trails carry no numbers and no names,
+    // and its chevrons sit wider apart, or a short trail is a dotted line.
+    if (!state.engine) {
+      state.engine = new Engine(host, { interactive: false, stopNumbers: false,
+                                        chevronEvery: CHEVRON_EVERY_SMALL });
+    }
     read(function (d) {
       var title = document.getElementById("cc-map-title");
       if (title) title.textContent = d.title;
