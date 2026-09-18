@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import datetime as _dt
 import json
+import mmap
+import os
 import struct
 import unittest
 
@@ -189,6 +191,49 @@ class WhatTheWindowReadsTests(unittest.TestCase):
         self.assertEqual(before, self.blocks[0])
 
 
+@unittest.skipUnless(os.name == "nt", "the game's block is a Windows named mapping")
+class TheWindowNeverTakesTheBlockFromTheGameTests(unittest.TestCase):
+    """Found on 18 September while proving block 5's section 4.
+
+    The obvious way to read a named piece of shared memory in Python *creates* it
+    when it is not there, read-only - and Windows then refuses the game its own
+    read-write mapping when it starts.  A Compass window left open on the PC he
+    plays on would have taken MumbleLink away from the game, and from Black Box,
+    which reads it to broadcast his position.  Measured here, in this order:
+    a writer alone succeeds; a reader beside a writer succeeds; a writer after a
+    read-only *create* fails.  So Compass opens and never creates.
+    """
+
+    TAG = "CompassTestMumbleLink"
+
+    def test_opening_a_block_that_is_not_there_creates_nothing(self) -> None:
+        self.assertIsNone(mumble.open_block(self.TAG), "nothing of that name exists yet")
+        # ...and because nothing was created, the game can still make its own.
+        writer = mmap.mmap(-1, mumble.BLOCK_BYTES, tagname=self.TAG, access=mmap.ACCESS_WRITE)
+        self.addCleanup(writer.close)
+        writer.seek(0)
+        writer.write(a_block())
+        opened = mumble.open_block(self.TAG)
+        self.assertIsNotNone(opened, "and once the game is there, the window reads it")
+        self.addCleanup(opened.close)
+        opened.seek(0)
+        self.assertEqual(a_block()[:64], opened.read(mumble.BLOCK_BYTES)[:64])
+
+    def test_the_way_that_would_have_broken_it(self) -> None:
+        """The measurement itself, so nobody goes back to mmap by accident."""
+        reader = mmap.mmap(-1, mumble.BLOCK_BYTES, tagname=self.TAG + "2", access=mmap.ACCESS_READ)
+        self.addCleanup(reader.close)
+        with self.assertRaises(OSError):
+            mmap.mmap(-1, mumble.BLOCK_BYTES, tagname=self.TAG + "2", access=mmap.ACCESS_WRITE)
+
+    def test_and_a_reader_beside_a_writer_is_fine_which_is_the_real_case(self) -> None:
+        writer = mmap.mmap(-1, mumble.BLOCK_BYTES, tagname=self.TAG + "3", access=mmap.ACCESS_WRITE)
+        self.addCleanup(writer.close)
+        opened = mumble.open_block(self.TAG + "3")
+        self.assertIsNotNone(opened)
+        self.addCleanup(opened.close)
+
+
 class WhatTheCardSaysTests(unittest.TestCase):
     def a_position(self, **over):               # type: ignore[no-untyped-def]
         said = {"machine": "CHINO-DESKTOP", "character": "El Chavo Del Ochö", "map_id": 1442,
@@ -272,6 +317,28 @@ class WhichOneTheWindowShowsTests(unittest.TestCase):
         found = self.state.position()
         self.assertEqual("", found.source, "the packet, as before")
         self.assertEqual("Babyrasta", found.character)
+
+    def test_the_note_under_a_line_from_the_game_says_the_game(self) -> None:
+        """Block 5, section 4.  On CHINO-DESKTOP at 23:23 the line read "from this
+        PC's game" and the note under it still said the window was listening for
+        Black Box's packets."""
+        from compass.screens.map import FROM_THE_GAME_SOURCE
+
+        self.a_packet(NOW)
+        card = self.state.position_payload(None, NOW)
+        self.assertIn("from this PC's game", card["line"])
+        self.assertEqual(FROM_THE_GAME_SOURCE, card["source"])
+        self.assertEqual("read from the game on this PC, once a second", card["source"])
+
+    def test_and_the_note_under_a_line_from_the_packets_is_the_packets(self) -> None:
+        from compass.screens.map import POSITION_SOURCE
+
+        self.a_packet(NOW)
+        self.blocks[0] = bytes(mumble.BLOCK_BYTES)          # no game on this PC
+        card = self.state.position_payload(None, NOW)
+        self.assertIn("Babyrasta", card["line"])
+        self.assertNotIn("this PC's game", card["line"])
+        self.assertEqual(POSITION_SOURCE, card["source"])
 
     def test_with_the_game_shut_and_the_packets_old_the_card_says_both(self) -> None:
         long_ago = NOW - _dt.timedelta(hours=2)

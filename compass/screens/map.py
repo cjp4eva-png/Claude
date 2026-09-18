@@ -31,6 +31,11 @@ THIS_MAP_SOURCE = ("switches by itself when you change map · the picture is the
                    "from ArenaNet's tile service at its closest zoom, kept on this PC after the "
                    "first view")
 PLACES_SOURCE = "from the game's own map data, refreshed with the build"
+#: The note under a line the game itself gave us (block 5, section 4).  On
+#: CHINO-DESKTOP at 23:23 the line read "from this PC's game" while the note
+#: underneath still said the window was listening for Black Box: right line,
+#: wrong note.  The note follows the line now.
+FROM_THE_GAME_SOURCE = "read from the game on this PC, once a second"
 POSITION_SOURCE = ("from Black Box on the PC that plays, once a second over the home network; "
                    "the game only tells the PC it runs on")
 TIMED_SOURCE = "the game's clock, from the Estreya schedule"
@@ -262,7 +267,8 @@ def panel(**parts: Any) -> dict[str, Any]:
 
 __all__ = ["TITLE", "SUBLINE", "BUTTON", "WINDOW_TITLE", "CARDS", "THIS_MAP", "YOUR_POSITION",
            "TIMED_HERE", "PLACES", "WVW", "PIN", "THIS_MAP_SOURCE", "PLACES_SOURCE",
-           "TIMED_SOURCE", "WVW_SOURCE", "PIN_SOURCE", "NO_TILE", "NO_POSITION", "NOTHING_LIVE",
+           "TIMED_SOURCE", "WVW_SOURCE", "PIN_SOURCE", "FROM_THE_GAME_SOURCE", "NO_TILE",
+           "NO_POSITION", "NOTHING_LIVE",
            "NOTHING_LIVE_EVER", "nothing_live", "NOT_WVW", "NOTHING_TIMED",
            "NO_PIN", "NO_MAP", "POSITION_SOURCE", "position_card",
            "BECAUSE_POSITION", "BECAUSE_DROP", "BECAUSE_PIN",

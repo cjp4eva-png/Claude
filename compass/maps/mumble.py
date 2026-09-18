@@ -218,17 +218,76 @@ class Block:
         return bool(self.ui_tick and self.map_id and self.character)
 
 
+class Opened:
+    """A view of the game's own block: seek, read, close, and nothing else."""
+
+    def __init__(self, handle: Any, address: int, kernel32: Any) -> None:
+        self.handle = handle
+        self.address = address
+        self.kernel32 = kernel32
+        self.at = 0
+
+    def seek(self, at: int) -> None:
+        self.at = max(0, int(at))
+
+    def read(self, count: int) -> bytes:
+        import ctypes
+
+        left = max(0, BLOCK_BYTES - self.at)
+        if not left or self.address == 0:
+            return b""
+        return ctypes.string_at(self.address + self.at, min(int(count), left))
+
+    def close(self) -> None:
+        if self.address:
+            self.kernel32.UnmapViewOfFile(self.address)
+            self.address = 0
+        if self.handle:
+            self.kernel32.CloseHandle(self.handle)
+            self.handle = None
+
+
 def open_block(tag: str = TAG) -> Any:
-    """The shared memory, or None where there is none (nothing is created).
+    """The game's own block, **opened and never created**.
 
-    On Windows a mapping of this name exists only while the game is running, so
-    None here means "the game is not running on this PC" and nothing worse.
+    The obvious way to read a named piece of shared memory in Python is
+    ``mmap.mmap(-1, size, tagname=...)``, and it is wrong here: mmap *creates*
+    the mapping when it is not there, read-only, and Windows will then refuse the
+    game its own read-write one when it starts.  Measured on 18 September on this
+    PC: a writer alone succeeds, a reader beside a writer succeeds, and a writer
+    after a read-only open fails with "[WinError 87] The parameter is incorrect".
+    A window left open on the PC he plays on would have taken MumbleLink away
+    from the game - and from Black Box, which reads it to broadcast his position.
+
+    So the section is opened by name with OpenFileMapping, which creates nothing:
+    no mapping means the game is not running on this PC, and that is all it means.
     """
-    import mmap
+    import os
 
+    if os.name != "nt":
+        return None
+    import ctypes
+    import ctypes.wintypes as wintypes
+
+    FILE_MAP_READ = 0x0004
     try:
-        return mmap.mmap(-1, BLOCK_BYTES, tagname=tag, access=mmap.ACCESS_READ)
-    except (OSError, ValueError, TypeError):
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenFileMappingW.restype = wintypes.HANDLE
+        kernel32.OpenFileMappingW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
+        kernel32.MapViewOfFile.restype = ctypes.c_void_p
+        kernel32.MapViewOfFile.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.DWORD,
+                                           wintypes.DWORD, ctypes.c_size_t]
+        kernel32.UnmapViewOfFile.argtypes = [ctypes.c_void_p]
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        handle = kernel32.OpenFileMappingW(FILE_MAP_READ, False, tag)
+        if not handle:
+            return None                       # nothing of that name: no game here
+        address = kernel32.MapViewOfFile(handle, FILE_MAP_READ, 0, 0, BLOCK_BYTES)
+        if not address:
+            kernel32.CloseHandle(handle)
+            return None
+        return Opened(handle, int(address), kernel32)
+    except (OSError, ValueError, TypeError, AttributeError):
         return None
 
 
@@ -327,4 +386,5 @@ class Reader:
         self._forget()
 
 
-__all__ = ["TAG", "BLOCK_BYTES", "STOPPED_SECONDS", "FROM_THIS_PC", "Block", "Reader", "open_block"]
+__all__ = ["TAG", "BLOCK_BYTES", "STOPPED_SECONDS", "FROM_THIS_PC", "Block", "Reader", "Opened",
+           "open_block"]

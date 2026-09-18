@@ -351,7 +351,8 @@ class AppState:
             "pin": screen.pin_card(pin, found),
             "position": self._said_where_from(screen.position_card(position, found, now,
                                                                    on_map=_name_of(maps, position),
-                                                                   problem=self.position_problem())),
+                                                                   problem=self.position_problem()),
+                                              position),
             "timed": screen.timed_card(self.timed_on(found, now)),
             "wvw": screen.wvw_card(self.wvw_on(found, now)),
             "places": screen.places_card(found),
@@ -626,7 +627,7 @@ class AppState:
         maps = maps_on_disk(str(self.settings.reference.directory))
         card = screen.position_card(position, found, now, on_map=_name_of(maps, position),
                                     problem=self.position_problem())
-        return self._said_where_from(self._nothing_live(card, position, now))
+        return self._said_where_from(self._nothing_live(card, position, now), position)
 
     def _nothing_live(self, card: dict[str, Any], position: Any, now: _dt.datetime) -> dict[str, Any]:
         """On the PC he plays on, with the game shut and the packets stopped, the card
@@ -646,8 +647,19 @@ class AppState:
             card["line"] = screen.nothing_live(getattr(position, "arrived_at", "") if position else "")
         return card
 
-    def _said_where_from(self, card: dict[str, Any]) -> dict[str, Any]:
-        """On a viewer, the position card says whose position it is: heard here, or published."""
+    def _said_where_from(self, card: dict[str, Any], position: Any = None) -> dict[str, Any]:
+        """The note under the position line: where that line came from.
+
+        A line the game gave us says so (block 5, section 4): the note used to go
+        on saying the window was listening for Black Box's packets even while the
+        line above it read "from this PC's game".  Otherwise it is the packets, and
+        on a viewer it says whether they were heard here or published.
+        """
+        from .screens.map import FROM_THE_GAME_SOURCE
+
+        if position is not None and getattr(position, "source", ""):
+            card["source"] = FROM_THE_GAME_SOURCE
+            return card
         if self.viewer:
             card["source"] = self.position_source_words()
         return card
