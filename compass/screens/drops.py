@@ -102,6 +102,12 @@ MISSING = "Black Box's rows missing"
 #: what the count is of, in the same words as the line above it (3.2).
 DAY_ALL = "{day} · {recorded:,} recorded · {drops:,} drops"
 DAY_SOME = "{day} · {shown:,} of {recorded:,} recorded · {drops:,} drops among them"
+#: ...and when the rows on the screen were read.  Both numbers in a heading come
+#: from that one read: the rows used to be up to ten minutes older than the count
+#: beside them, which is how "163 of the newest 163 read, out of 5,563 recorded
+#: that day" happened on 18 September - two clocks, not a wrong count (block 7,
+#: section 3).
+READ_AT = "read at {clock}"
 #: A day too big to read whole.  One day of Black Box's first import holds most
 #: of a million rows, and the feed reads the newest few thousand of it; a
 #: heading that said "0 of 979,541" would be claiming a search nobody ran.
@@ -306,14 +312,18 @@ def matches(row: Mapping[str, Any], *, which: str = ALL, search: str = "",
     return True
 
 
-def _heading(words: str, shown: int, read: int, recorded: int, drops: int) -> str:
+def _heading(words: str, shown: int, read: int, recorded: int, drops: int,
+             read_at: str = "") -> str:
     """One day's line: what is on screen, out of what was looked at, out of what
-    the day holds.  The three are only ever collapsed when they are the same."""
+    the day holds, and when those rows were read.  The three numbers are only
+    ever collapsed when they are the same, and all of them come from one read."""
     if shown == recorded:
-        return DAY_ALL.format(day=words, recorded=recorded, drops=drops)
-    if read < recorded:
-        return DAY_CAPPED.format(day=words, shown=shown, read=read, recorded=recorded, drops=drops)
-    return DAY_SOME.format(day=words, shown=shown, recorded=recorded, drops=drops)
+        said = DAY_ALL.format(day=words, recorded=recorded, drops=drops)
+    elif read < recorded:
+        said = DAY_CAPPED.format(day=words, shown=shown, read=read, recorded=recorded, drops=drops)
+    else:
+        said = DAY_SOME.format(day=words, shown=shown, recorded=recorded, drops=drops)
+    return f"{said} · {READ_AT.format(clock=read_at)}" if read_at else said
 
 
 def _fold_of(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
@@ -331,6 +341,7 @@ def build(feed: Sequence[tuple[str, Sequence[tuple[Event, Verdict]]]] = (), *,
           since: str = "", until: str = "", which: str = ALL, search: str = "",
           at_least: int = 0, trades: Sequence[Mapping[str, Any]] = (),
           now: _dt.datetime | None = None, recorded_by_day: Mapping[str, int] | None = None,
+          read_at_by_day: Mapping[str, str] | None = None,
           present: bool = True, searched_every_day: bool = False,
           archive_path: Any = "", black_box_from: str = "", trades_from: str = "",
           swapped: bool = False, bad_date: str = "", unreachable: str = "") -> dict[str, Any]:
@@ -369,7 +380,9 @@ def build(feed: Sequence[tuple[str, Sequence[tuple[Event, Verdict]]]] = (), *,
         days.append({
             "day": day, "words": words, "rows": kept, "shown": len(kept),
             "recorded": recorded, "read": len(rows), "drops": drops,
-            "heading": _heading(words, len(kept), len(rows), recorded, drops),
+            "heading": _heading(words, len(kept), len(rows), recorded, drops,
+                                read_at=str((read_at_by_day or {}).get(day) or "")),
+            "read_at": str((read_at_by_day or {}).get(day) or ""),
             **_fold_of(kept),
         })
     # A trade on a day Black Box recorded nothing still happened.
@@ -429,6 +442,6 @@ __all__ = ["build", "row_of", "trade_row", "sale_words", "under", "matches", "su
            "ON_THIS_PC", "MISSING", "nothing_between", "NOTHING_BETWEEN", "BLACK_BOX_BEGINS",
            "OUR_TRADES_BEGIN", "AFTER_TODAY", "NOT_A_DATE", "WRONG_WAY_ROUND",
            "FILTERS", "COLUMNS", "UNDER", "ALL", "DROPS", "SALES", "COINS", "NOT_PRICED",
-           "COUNT", "DAY_ALL", "DAY_SOME", "DAY_CAPPED", "NO_ARCHIVE", "NOTHING_MATCHES", "COMPASS_RECORD",
+           "COUNT", "DAY_ALL", "DAY_SOME", "DAY_CAPPED", "READ_AT", "NO_ARCHIVE", "NOTHING_MATCHES", "COMPASS_RECORD",
            "THE_TRADING_POST", "BY_HAND", "FROM_LABEL", "TO_LABEL", "SEARCH_LABEL",
            "WORTH_LABEL", "SEARCH_EVERY_DAY", "SOLD", "BOUGHT", "ARRIVED", "LEFT"]

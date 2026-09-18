@@ -1920,16 +1920,21 @@ class AppState:
         wanted = sorted((d for d in has_rows if since <= d <= until), reverse=True)
         if not wanted and since == until:
             wanted = [since]                         # today, even before anything is recorded
-        feed = [(day, self._day_verdicts(day)) for day in wanted]
         # Counted the local way, the way the rows themselves were read: the
         # archive's own day list groups by the UTC date, and an evening's play
         # would be split across two headings if that were the number shown.
-        recorded: dict[str, int] = {}
+        # This count is the question "has the day moved since the rows were
+        # read"; what the screen shows is the count taken with the rows.
+        now_counted: dict[str, int] = {}
         for day in wanted:
             try:
-                recorded[day] = reader.archive.count(day)
+                now_counted[day] = reader.archive.count(day)
             except Exception:                        # noqa: BLE001 - a day that will not count
                 continue
+        days = {day: self._day_verdicts(day, now_counted.get(day)) for day in wanted}
+        feed = [(day, said["verdicts"]) for day, said in days.items()]
+        recorded = {day: said["counted"] for day, said in days.items() if said.get("counted") is not None}
+        read_at = {day: _clock(said["read_at"]) for day, said in days.items() if said.get("read_at")}
         reader.look(day=until)
         # Since when each record begins, read off the records themselves, so an
         # empty range can say what is not there rather than only that it is.
@@ -1941,35 +1946,64 @@ class AppState:
         trades_from = min((str(r.get("day") or "") for r in ours if r.get("day")), default="")
         return screen.build(feed, since=since, until=until, which=which, search=search,
                             at_least=at_least, trades=ours,
-                            recorded_by_day=recorded, present=reader.archive.present,
+                            recorded_by_day=recorded, read_at_by_day=read_at,
+                            present=reader.archive.present,
                             unreachable=reader.archive.unreachable,
                             searched_every_day=searched_every_day,
                             archive_path=self.settings.drops.archive_path,
                             black_box_from=first_event, trades_from=trades_from,
                             swapped=swapped, bad_date=bad_date)
 
-    def _day_verdicts(self, day: str) -> list[Any]:
-        """One day of Black Box's rows, read once and kept while the reader is fresh."""
+    #: How often a day may be read again when the archive says it has moved.  The
+    #: rows used to be kept for the reader's ten minutes while the count beside
+    #: them was read afresh on every request, so the heading held two numbers from
+    #: two moments - "163 of the newest 163 read, out of 5,563 recorded that day"
+    #: on 18 September (block 7, section 3).
+    DAY_AGAIN_SECONDS = 60.0
+
+    def _day_verdicts(self, day: str, counted: int | None = None) -> dict[str, Any]:
+        """One day of Black Box's rows, the archive's count of that day taken with
+        them, and when the two were read.
+
+        The rows are kept while the reader is fresh and while the day's count has
+        not moved; when it has, they are read again - at most once a minute, so a
+        busy day cannot make every request a read.  The count that goes on the
+        screen is the one taken with the rows, never a newer one.
+        """
         from .drops import read_day
 
         reader = self.reader()
         with self.lock:
             kept = dict(getattr(self, "_drops_days", {}))
-        known = {} if reader.due() else dict(kept)
-        if day in known:
-            return known[day]
+        held = kept.get(day)
+        now = utc_now()
+        if held is not None:
+            moved = counted is not None and held.get("counted") != counted
+            if not reader.due() and not moved:
+                return held
+            since = (now - held["read_at"]).total_seconds() if held.get("read_at") else None
+            if since is not None and since < self.DAY_AGAIN_SECONDS:
+                return held                          # read again, but never twice in a minute
         if not reader.archive.present and reader.archive.unreachable:
             # The NAS is not answering: the rows read before it stopped stay on
             # the screen, never "nothing to show yet" beside 920 of them.
-            return kept.get(day, [])
+            return held or {"verdicts": [], "counted": None, "read_at": None}
         try:
             verdicts, _ = read_day(reader.archive, self.settings.storage.directory, day=day)
         except Exception:                            # noqa: BLE001 - a day that will not read
             verdicts = []
-        known[day] = verdicts
+        try:
+            # Taken here, with the rows, so the two numbers in the heading are of
+            # one moment: a count read a minute later belongs to a different day's
+            # worth of play.
+            counted_now = reader.archive.count(day)
+        except Exception:                            # noqa: BLE001 - a day that will not count
+            counted_now = counted
+        fresh = {"verdicts": verdicts, "counted": counted_now, "read_at": now}
+        kept[day] = fresh
         with self.lock:
-            self._drops_days = known
-        return verdicts
+            self._drops_days = kept
+        return fresh
 
     def _trade_rows(self) -> list[dict[str, Any]]:
         """Our own trades as feed rows, newest first.
