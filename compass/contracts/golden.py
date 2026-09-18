@@ -1135,7 +1135,7 @@ def _what_an_ascended_weapon_salvages_into(ctx: Mapping[str, Any]) -> tuple[bool
 
 def _waypoint_icon(ctx: Mapping[str, Any]) -> tuple[bool, str]:
     """The game's own picture for a waypoint, out of the icons dataset."""
-    from ..sources.map_icons import ICONS, Icons, PNG_MAGIC
+    from ..sources.map_icons import ICONS, Icons, PNG_MAGIC, key_of
 
     folder = ctx.get("reference_dir")
     if not folder:
@@ -1147,9 +1147,11 @@ def _waypoint_icon(ctx: Mapping[str, Any]) -> tuple[bool, str]:
     body = icons.png("waypoint")
     if not body.startswith(PNG_MAGIC):
         return False, f"the waypoint's picture is {len(body):,} bytes and not a PNG"
-    missing = [key for key, _, _ in ((k, r, f) for k, r, f in ICONS) if not icons.rows.get(k)]
-    return True, (f"{row.get('file')}, {len(body):,} bytes, out of {len(icons)} icons"
-                  + (f"; {len(missing)} kind(s) missing" if missing else ""))
+    missing = [key_of(kind, region) for kind, region, _ in ICONS
+               if not icons.rows.get(key_of(kind, region))]
+    if missing:
+        return False, f"{len(missing)} kind(s) have no picture: {', '.join(missing[:4])}"
+    return True, f"{row.get('file')}, {len(body):,} bytes, out of {len(icons)} icons"
 
 
 def _mistlock_has_no_tiles(ctx: Mapping[str, Any]) -> tuple[bool, str]:

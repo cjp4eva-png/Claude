@@ -1,0 +1,125 @@
+"""(Step 6, block 5, section 1) The golden questions of the two new datasets,
+asked the way the refresh job asks them.
+
+On 17 September at 23:16 the refresh job fetched all seventeen map icons and then
+refused the copy: "map-icons: 1 golden question(s) no longer answer as written
+down … got 'could not be asked: name 'k''".  The question's own code raised, and a
+question that raises is a refused adoption - the dataset never landed on any PC
+and both maps went on drawing without icons.
+
+The fault could not be caught by asking the question of an empty machine: with no
+icons loaded it answered "the map icons are not loaded on this machine" and never
+reached the broken line.  It is caught here by building a **real adopted copy** in
+a scratch reference folder and asking every question of it, which is what the
+refresh job does the moment a copy is in place.
+"""
+
+from __future__ import annotations
+
+import json
+import unittest
+from pathlib import Path
+
+from compass.contracts.golden import ASKERS, ask_all, load_questions
+from compass.sources.map_icons import MapIconsSource, icons_path
+from compass.sources.maps_without_tiles import MapsWithoutTilesSource, list_path
+from compass.verify import questions_about, verifier
+
+from tests.compass_support import make_settings, temp_root
+from tests.test_the_map_icons import Handed as IconService
+from tests.test_the_maps_without_tiles import AMapWorld, Service as TileService, A_JPEG
+
+WIKI_PICTURE = "https://wiki.guildwars2.com/wiki/Special:FilePath/Mistlock_Sanctuary_map.jpg"
+
+
+class AMachineWithBothDatasets(unittest.TestCase):
+    """A reference folder with both datasets really adopted in it."""
+
+    def setUp(self) -> None:
+        from unittest import mock
+
+        self.root = temp_root()
+        self.settings = make_settings(self.root)
+        icons = MapIconsSource(IconService())
+        fetched = icons.fetch(self.root / "staging-icons", self.settings)
+        target = icons_path(self.settings.reference.directory)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(fetched.path.read_bytes())
+
+        world = AMapWorld()
+        # The map the picture belongs to is the one the question asks about.
+        world.maps[1206] = world.maps.pop(1206)
+        maps = MapsWithoutTilesSource(TileService(pictures={WIKI_PICTURE: A_JPEG}))
+        with mock.patch("compass.maps.maps_on_disk", return_value=world.maps):
+            got = maps.fetch(self.root / "staging-maps", self.settings)
+        listed = list_path(self.settings.reference.directory)
+        listed.parent.mkdir(parents=True, exist_ok=True)
+        listed.write_bytes(got.path.read_bytes())
+
+    def world(self) -> dict:
+        return {"reference_dir": str(self.settings.reference.directory),
+                "state_dir": str(self.settings.storage.state_directory)}
+
+    # -- the questions themselves --------------------------------------------
+
+    def test_every_question_of_the_two_new_datasets_answers_on_a_real_copy(self) -> None:
+        for dataset in ("map-icons", "maps-without-tiles"):
+            questions = questions_about(dataset)
+            self.assertTrue(questions, f"nothing asks anything about {dataset}")
+            for answer in ask_all(self.world(), include_pending=True, questions=questions):
+                with self.subTest(dataset=dataset, question=answer.question.id):
+                    self.assertNotIn("could not be asked", answer.got,
+                                     f"{answer.question.id} raised: {answer.got}")
+                    self.assertTrue(answer.ok, f"{answer.question.id}: {answer.got}")
+
+    def test_the_refresh_job_would_have_adopted_both(self) -> None:
+        """The verifier is what the job calls the moment a copy is in place: an
+        empty list is "every question still answers as written down"."""
+        ask = verifier(self.settings, world_builder=lambda settings: self.world())
+        for dataset in ("map-icons", "maps-without-tiles"):
+            with self.subTest(dataset=dataset):
+                self.assertEqual([], ask(dataset))
+
+    def test_neither_question_needs_a_whole_world_built_to_ask_it(self) -> None:
+        """They read one file under the reference folder.  Building the graph,
+        the items and the plans to ask "is this a PNG" is eight minutes of work
+        for nothing - and it is what made one broken line cost an adoption."""
+        from compass.verify import _needs_the_world  # noqa: PLC2701 - the test asks what the job asks
+
+        for dataset in ("map-icons", "maps-without-tiles"):
+            with self.subTest(dataset=dataset):
+                self.assertFalse(_needs_the_world(questions_about(dataset)))
+
+    def test_a_missing_icon_is_answered_not_raised(self) -> None:
+        path = icons_path(self.settings.reference.directory)
+        rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+        rows = [r for r in rows if r.get("key") != "vista"]
+        path.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+        answers = ask_all(self.world(), include_pending=True,
+                          questions=questions_about("map-icons"))
+        said = " ".join(a.got for a in answers)
+        self.assertNotIn("could not be asked", said)
+        self.assertIn("no picture", said)
+
+
+class NoQuestionEverRaisesTests(unittest.TestCase):
+    """Whatever it is asked of, an asker answers."""
+
+    def test_not_one_of_them_raises_on_a_machine_with_nothing_on_it(self) -> None:
+        for question_id, asker in ASKERS.items():
+            with self.subTest(question=question_id):
+                try:
+                    answered = asker({})
+                except Exception as exc:  # noqa: BLE001 - that is the thing being tested
+                    self.fail(f"{question_id} raised {exc.__class__.__name__}: {exc}")
+                self.assertIn(len(answered), (2, 3))
+                self.assertIsInstance(answered[0], bool)
+
+    def test_and_every_question_written_down_has_one(self) -> None:
+        for question in load_questions():
+            with self.subTest(question=question.id):
+                self.assertIn(question.id, ASKERS)
+
+
+if __name__ == "__main__":  # pragma: no cover
+    unittest.main()

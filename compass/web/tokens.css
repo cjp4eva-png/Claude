@@ -42,7 +42,8 @@
   --map-mark: #e8ecf0;       /* a waypoint, a vista, a landmark */
   --map-mark-edge: #0d1116;  /* the dark ring that keeps a mark readable on any art */
   --map-sector: #cbd4de;     /* a sector's name, drawn across its ground */
-  --map-you: #5fb3c7;        /* where you are */
+  --map-you: #ff4fd8;        /* where you are: a magenta no map ground has (17 September) */
+  --map-you-rim: #ffffff;    /* the rim around it, so the dot reads on any art */
   --map-you-stale: #98a4b1;  /* where you were, when nothing has arrived lately */
   --map-pin: #e0a24e;        /* the one pin */
 }

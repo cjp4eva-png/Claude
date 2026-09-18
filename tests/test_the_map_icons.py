@@ -200,6 +200,78 @@ class WhatTheMapAndTheWindowReadTests(unittest.TestCase):
         self.assertTrue(all("icon" in row for row in payload["legend"]))
 
 
+def _braced(text: str, at: int) -> str:
+    """One CSS block, from its opening brace to the brace that closes it."""
+    start = text.index("{", at)
+    depth, i = 0, start
+    while i < len(text):
+        if text[i] == "{":
+            depth += 1
+        elif text[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return text[start:i + 1]
+        i += 1
+    return text[start:]
+
+
+class TheSizesAndTheMarkerTests(unittest.TestCase):
+    """What the owner settled on the mockup on 17 September, kept where a screen
+    reads it: the stylesheet.  A decision about how big a thing is drawn belongs
+    in one place, and this is the test that says so."""
+
+    STYLE = Path(__file__).resolve().parents[1] / "compass" / "web" / "app.css"
+    TOKENS = Path(__file__).resolve().parents[1] / "compass" / "web" / "tokens.css"
+
+    def style(self) -> str:
+        return self.STYLE.read_text(encoding="utf-8")
+
+    def test_an_icon_is_22_px_and_a_waypoint_28(self) -> None:
+        said = self.style()
+        self.assertIn(".mapicon { display: block; pointer-events: none; width: 22px; height: 22px; }", said)
+        self.assertIn(".mapmark.waypoint .mapicon, .mapmark.waypoint-contested .mapicon "
+                      "{ width: 28px; height: 28px; }", said)
+
+    def test_his_marker_is_the_small_magenta_dot_with_a_rim_and_an_outline(self) -> None:
+        said = self.style()
+        marker = said.split(".mapyou {", 1)[1].split("}", 1)[0]
+        self.assertIn("width: 10px; height: 10px", marker)
+        self.assertIn("background: var(--map-you)", marker)
+        self.assertIn("border: 2px solid var(--map-you-rim)", marker)
+        self.assertIn("box-shadow: 0 0 0 1px var(--map-mark-edge)", marker)
+        self.assertIn("box-sizing: content-box", marker)   # the dot is 10 px, not 6
+
+    def test_the_magenta_and_the_rim_are_tokens_and_nothing_else_is(self) -> None:
+        tokens = self.TOKENS.read_text(encoding="utf-8")
+        self.assertIn("--map-you: #ff4fd8", tokens)
+        self.assertIn("--map-you-rim: #ffffff", tokens)
+        # ...and the map's own files carry no colour at all.
+        for name in ("map.js", "mapwindow.js", "chip.js", "countdown.js"):
+            text = (self.STYLE.parent / name).read_text(encoding="utf-8")
+            with self.subTest(file=name):
+                self.assertNotRegex(text, r"#[0-9a-fA-F]{3,8}\b")
+                self.assertNotIn("rgb(", text)
+
+    def test_the_ring_pulses_while_the_position_is_live_and_stops_when_it_is_stale(self) -> None:
+        said = self.style()
+        ring = said.split(".mapyou::after {", 1)[1].split("}", 1)[0]
+        self.assertIn("animation: mapyoupulse", ring)
+        self.assertIn("@keyframes mapyoupulse", said)
+        self.assertIn(".mapyou.stale::after { animation: none;", said)
+
+    def test_the_pulse_is_not_taken_away_for_reduced_motion(self) -> None:
+        """He asked for the pulse; the one exception block that used to turn it
+        off is gone, and no other rule may take it away."""
+        said = self.style()
+        at = said.find("@media (prefers-reduced-motion")
+        while at != -1:
+            inside = _braced(said, at)
+            with self.subTest(block=inside[:60]):
+                self.assertNotIn(".mapyou", inside, "his marker's pulse is not for a media query "
+                                                    "to turn off: he asked for it")
+            at = said.find("@media (prefers-reduced-motion", at + 1)
+
+
 class TheContractTests(unittest.TestCase):
     def test_the_contract_is_shipped_and_the_floors_are_what_was_loaded(self) -> None:
         from compass.contracts.contract import load_contracts

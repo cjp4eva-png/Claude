@@ -113,6 +113,8 @@ _FILE_ONLY = frozenset({
     "storm-wizard-acquisition-sentence",
     "peu-rich-orichalcum-vein",
     "peu-best-node-farm",
+    "waypoint-icon-is-the-games-own",
+    "mistlock-sanctuary-has-no-tiles",
 })
 
 

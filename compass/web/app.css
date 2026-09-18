@@ -669,11 +669,10 @@ dialog .err{color:var(--down);font-size:12px}
 .mapmark.hasicon.copied { background: none; }
 .mapmark.hasicon.copied .mapicon { filter: drop-shadow(0 0 4px var(--accent)); }
 /* The wiki's files are the game's own art at 32x32, and the two waypoints at
-   64x64.  Drawn at their own size a waypoint would be a fifth of the Command
-   Center's 320-pixel panel, so they are drawn at the size the game draws them on
-   its map: a waypoint a little larger than everything else. */
-.mapicon { display: block; pointer-events: none; width: 16px; height: 16px; }
-.mapmark.waypoint .mapicon, .mapmark.waypoint-contested .mapicon { width: 20px; height: 20px; }
+   64x64.  The owner picked the drawn sizes off the design session's mockup on
+   17 September: a waypoint 28 px, everything else 22 px, on both maps. */
+.mapicon { display: block; pointer-events: none; width: 22px; height: 22px; }
+.mapmark.waypoint .mapicon, .mapmark.waypoint-contested .mapicon { width: 28px; height: 28px; }
 .legendicon { display: inline-block; vertical-align: middle; margin-right: 4px; }
 .maplabel {
   position: absolute;
@@ -697,37 +696,39 @@ dialog .err{color:var(--down);font-size:12px}
   white-space: nowrap;
   pointer-events: none;
 }
-/* Where he is (block 4, section 3.3): large, high-contrast, a ring that pulses,
-   and always over everything else - the one thing on the map he looks for
-   first.  No facing: the owner asked for no arrow, so there is none to draw. */
+/* Where he is, as he settled it on the mockup on 17 September: a small dot in a
+   magenta no map ground has, a white rim and a dark outline so it reads on
+   water, grass, stone and snow alike, and a ring that pulses out of it whenever
+   the position is live.  Smaller than the icons around it and still the first
+   thing the eye finds.  No facing: he asked for no arrow, so there is none.
+   The pulse is his: it is not turned off for "reduce motion" - only a position
+   that has gone stale stops it. */
 .mapyou {
   position: absolute;
+  box-sizing: content-box;
   transform: translate(-50%, -50%);
-  width: 16px; height: 16px; border-radius: 50%;
+  width: 10px; height: 10px; border-radius: 50%;
   background: var(--map-you);
-  border: 3px solid var(--map-mark-edge);
-  box-shadow: 0 0 0 2px var(--map-you), 0 0 6px 2px var(--map-mark-edge);
+  border: 2px solid var(--map-you-rim);
+  box-shadow: 0 0 0 1px var(--map-mark-edge);
   z-index: 3;
 }
 .mapyou::after {
   content: "";
   position: absolute;
-  inset: -8px;
+  inset: -7px;
   border-radius: 50%;
   border: 2px solid var(--map-you);
   animation: mapyoupulse 1.8s ease-out infinite;
   pointer-events: none;
 }
 @keyframes mapyoupulse {
-  0%   { transform: scale(0.55); opacity: 0.9; }
-  100% { transform: scale(1.35); opacity: 0; }
+  0%   { transform: scale(0.5); opacity: 0.95; }
+  100% { transform: scale(1.6); opacity: 0; }
 }
 /* A dot that has stopped moving must not look live: the ring stops with it. */
-.mapyou.stale { background: var(--map-you-stale); box-shadow: 0 0 0 2px var(--map-you-stale); }
+.mapyou.stale { background: var(--map-you-stale); }
 .mapyou.stale::after { animation: none; opacity: 0.25; }
-@media (prefers-reduced-motion: reduce) {
-  .mapyou::after { animation: none; opacity: 0.5; }
-}
 .mapyouname {
   position: absolute;
   transform: translate(-50%, 14px);
