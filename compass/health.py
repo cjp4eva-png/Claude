@@ -448,7 +448,16 @@ def _puller_row(settings: Settings, now: _dt.datetime) -> Row:
     lane = health.get("peu") or {}
     if lane:
         notes.insert(0, _peu_words(lane))
-    if left:
+    # What it is on this minute, while its start-up work runs: reading its cache,
+    # preparing a re-read, bundling the pages.  That work is minutes long and it
+    # used to be silent, so the row called a working program frozen and told him
+    # to end it in Task Manager (block 9, section 3).  It says the word while the
+    # health file is fresh; "frozen" is for a health file that has gone stale.
+    doing = str(health.get("doing") or "")
+    if doing:
+        saying = doing[0].upper() + doing[1:]
+        chip = Chip("working", "busy")
+    elif left:
         saying = re_read[0].upper() + re_read[1:] if re_read else f"Re-reading {left:,} pages"
         if rate:
             saying += f", at {rate:.1f} a second"

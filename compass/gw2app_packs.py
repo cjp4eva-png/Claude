@@ -120,6 +120,13 @@ class PagePacks:
             self._ids.setdefault(shard_of(item_id), set()).add(int(item_id))
             self._dirty.add(shard_of(item_id))
 
+    def due(self, now: float | None = None) -> bool:
+        """Whether a save would do any work.  Asked before one is started, so the
+        puller can say what it is doing while it takes its minute (block 9, 3)."""
+        now = time.monotonic() if now is None else now
+        with self._lock:
+            return bool(self._built and self._dirty and now - self._saved_at >= SAVE_SECONDS)
+
     def save_if_due(self, now: float | None = None) -> list[Path]:
         now = time.monotonic() if now is None else now
         with self._lock:

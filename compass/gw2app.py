@@ -29,6 +29,7 @@ import gzip
 import json
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable
@@ -69,6 +70,15 @@ DAILY_ITEMS: tuple[int, ...] = (20316,)
 BLACK_LION_STATUETTE = 86694
 BACKOFF_FIRST = 30.0
 BACKOFF_MAX = 1800.0
+
+#: What the puller is on while it starts, in the health row's own words.  Its
+#: start-up work is minutes long and used to be silent, so the health window
+#: called a working program frozen and told him to end it in Task Manager
+#: (block 9, section 3).  One word for each piece of it.
+READING_THE_CACHE = "reading its cache"
+PREPARING_THE_REREAD = "preparing the re-read for build {build}"
+BUNDLING = "bundling {pages} pages"
+
 HEALTH_FILENAME = "health.json"
 PROGRESS_FILENAME = "progress.json"
 #: Where the refresh job writes down the game build it last saw.  The puller
@@ -221,6 +231,10 @@ class Gw2AppPuller:
 
         self.packs = PagePacks(self.root, log=self.log)
         self.progress = self._load_progress()
+        #: What it is on right now, for the health row: "reading its cache",
+        #: "preparing the re-read for build 207318", "bundling 74,175 pages".
+        #: Empty between jobs, when the queue itself is what there is to say.
+        self.doing = ""
         self._done: dict[str, set[int]] = {kind: self._scan(kind) for kind in ("prices", "hourly", "items")}
         self._plan: list[Task] = []
         self._plan_built_at: float | None = None
@@ -454,7 +468,11 @@ class Gw2AppPuller:
             # 74,262-page re-read again a minute after it finished.
             self._reread_done(skipped=0)
             return False
-        order = self._reread_order(build)
+        # Every plan built, which is a minute of work, and every cached page put
+        # in order behind it: minutes in a program that is otherwise asleep, and
+        # silent until this block (section 3).
+        with self._beating(PREPARING_THE_REREAD.format(build=build)):
+            order = self._reread_order(build)
         self.progress.reread_build = build
         self.progress.reread_left = order
         self.progress.reread_total = len(order)
@@ -584,7 +602,11 @@ class Gw2AppPuller:
         if reread is not None:
             return reread
         if not self._plan or (self._plan_built_at is not None and self.clock.monotonic() - self._plan_built_at > 3600):
-            self.build_plan()
+            # Every item the graph knows, sorted into the order of work: a scan
+            # of the cache and of his holdings, and the first thing a puller that
+            # has just started does (block 9, section 3).
+            with self._beating(READING_THE_CACHE):
+                self.build_plan()
         while self._plan:
             task = self._plan[0]
             if task.kind == "item" and int(task.key) in self._done["items"] and int(task.key) not in DAILY_ITEMS:
@@ -731,6 +753,57 @@ class Gw2AppPuller:
         self.write_health()
         return False
 
+    #: How often the health file is written while a piece of START-UP work runs.
+    #: Half the minute the health window waits before it calls a program frozen,
+    #: so a working puller is never once called dead.
+    WORKING_BEAT_SECONDS = 30.0
+
+    @contextmanager
+    def _beating(self, doing: str) -> Any:
+        """A heartbeat every half minute while a long piece of work runs, saying
+        what it is on.
+
+        On 18 September the owner powered DEDICATED-PC off and on by mistake.
+        Every program came back by itself at 18:46; the puller fetched pages
+        until 18:48:33 and then said nothing until 18:56:21, while it worked out
+        the re-read queue for build 207318 and bundled 74,175 pages.  Its health
+        file still carried the OLD process's 18:45:03, so for ten minutes the
+        health window said "gw2.app puller frozen - Alive since 18:46, but
+        nothing heard since 18:45" and told him to end pythonw.exe in Task
+        Manager.  It was not frozen; it was working, silently.
+
+        The same shape the recorder was given in correction 11, and on the wall
+        clock rather than this program's, because the point is to be seen from
+        outside while the thread doing the work is busy.
+        """
+        self.doing = doing
+        # Said before the work, not after it - and without the lanes, because one
+        # of the things this beats through IS a lane saving.
+        self.write_health(save_lanes=False)
+        stop = threading.Event()
+
+        def beat() -> None:
+            while not stop.wait(self.WORKING_BEAT_SECONDS):
+                try:
+                    self.write_health(save_lanes=False)
+                except Exception:  # noqa: BLE001 - a heartbeat is never what fails the work
+                    pass
+
+        thread = threading.Thread(target=beat, name="gw2app-heartbeat", daemon=True)
+        thread.start()
+        try:
+            yield
+        finally:
+            stop.set()
+            thread.join(timeout=5.0)
+            self.doing = ""
+            # ...and said again the moment it is done, so the row does not go on
+            # naming work that has finished until the next beat.
+            try:
+                self.write_health(save_lanes=False)
+            except Exception:  # noqa: BLE001 - a health file is never what fails the work
+                pass
+
     #: How long it waits after a page it could not keep before trying again.
     WRITE_RETRY_SECONDS = 60.0
     write_blocked_until = 0.0
@@ -752,6 +825,12 @@ class Gw2AppPuller:
         if not self.progress.started_at:
             self.progress.started_at = self.clock.now().isoformat()
         self.log.info("gw2app puller starting %s", fields(cache=str(self.root)))
+        # Before anything else: a health file of THIS process's own.  The one on
+        # disk is the last process's, and after a restart the health window read
+        # it for ten minutes and called a program that had just started frozen
+        # (block 9, section 3).
+        self.doing = READING_THE_CACHE
+        self.write_health(save_lanes=False)
         self.remove_leftovers()
         self._start_publishing()
         threading.Thread(target=self._summarise, name="gw2app-sources", daemon=True).start()
@@ -846,6 +925,10 @@ class Gw2AppPuller:
             "eta_hours": round(remaining / max(rate, 0.01) / 3600.0, 1) if remaining else 0.0,
             "passes": self.progress.passes,
             "next_check_at": self.next_check_at,
+            # What it is on this minute, from the heartbeat it writes while its
+            # start-up work runs: "reading its cache", "preparing the re-read for
+            # build 207318", "bundling 74,175 pages" (block 9, section 3).
+            "doing": self.doing,
             "cache": str(self.root),
             "cannot_write": TROUBLES.to_health(),
             "log_lines_lost": lost_log_lines(),
@@ -856,18 +939,39 @@ class Gw2AppPuller:
             **{name: report() for name, report in self.lanes.items()},
         }
 
-    def write_health(self) -> Path:
-        try:
-            self.sources.save_if_due()           # published on its own small lane
-            self.packs.save_if_due()             # and the bundles on theirs
-        except OSError:
-            pass                                 # the next beat tries again
+    def write_health(self, *, save_lanes: bool = True) -> Path:
+        """The health file, and the two small lanes that save with it.
+
+        ``save_lanes`` is False for the heartbeat that beats WHILE one of those
+        lanes is saving: bundling 74,175 pages takes a minute, and a heartbeat
+        that waited for it would be the silence it is there to prevent.
+        """
+        if save_lanes:
+            try:
+                self.sources.save_if_due()       # published on its own small lane
+                self._bundle_if_due()            # and the bundles on theirs
+            except OSError:
+                pass                             # the next beat tries again
         path = self.state_dir / HEALTH_FILENAME
         try:
             self.state_dir.mkdir(parents=True, exist_ok=True)
             return write_json_atomically(path, self.health_payload())
         except OSError:
             return path                          # written down with the rest; the next beat tries again
+
+    def _bundle_if_due(self) -> None:
+        """The 256 bundles a window on another PC reads, saved when they are due.
+
+        It took 60 seconds on 18 September, inside the call that writes the
+        health file - so the health file was not written for a minute at the
+        very moment the health window was deciding whether this program was
+        alive.  It says what it is doing now, and beats while it does it.
+        """
+        if not self.packs.due():
+            return
+        pages = len(self._done["items"])
+        with self._beating(BUNDLING.format(pages=f"{pages:,}")):
+            self.packs.save_if_due()
 
     def write_ended(self, reason: str) -> None:
         """The last words in the health file: "ended: <reason>", and when."""
