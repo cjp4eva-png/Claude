@@ -70,7 +70,7 @@ from .graph.valuation import Graph, listing_fee, net_after_fees, net_of_a_sale
 from .holdings import fetch_holdings
 from .manifest import MANIFEST_FILENAME, parse_time
 from .position import CostBasis, Sale, fifo
-from . import gamelists
+from . import gamelists, shared
 from .projects import (EarnedTable, Index as ProjectIndex, Project, ProjectStore, RequirementData,
                        load_gw2app_sources, load_minis, load_wardrobe_sources, load_wiki_item_ids,
                        matches as project_matches, overlaps as project_overlaps, what_he_holds,
@@ -1275,23 +1275,43 @@ class AppState:
         # you are holding is out of date".
         for name, path in (("recipes", RecipeBook.file(self.settings.storage.state_directory)),
                            ("disagreements", Disagreements.file(self.settings.storage.state_directory))):
-            try:
-                out[name] = str(path.stat().st_mtime_ns) if path.is_file() else ""
-            except OSError:
-                out[name] = ""
+            out[name] = self.owner_file_mark(path)
         # His projects, which a merge from the other PC lands in this file while
         # this is running (block 3).  What it reloads is the plans: the file
         # itself is read afresh on every request.
-        try:
-            out["projects"] = str(self.projects_path.stat().st_mtime_ns) if self.projects_path.is_file() else ""
-        except OSError:
-            out["projects"] = ""
+        out["projects"] = self.owner_file_mark(self.projects_path)
         # And the reference data, which the refresh job adopts while this is
         # running.  The manifest is rewritten on every adoption, so it is the one
         # thing that says "the item data you are holding is out of date" - without
         # it nothing here would notice until somebody restarted it.
         out["reference"] = self.reference_mark()
         return out
+
+    def owner_file_mark(self, path: Path) -> str:
+        """What one of his files says, never when it was written.
+
+        Judged by content, the way the manifest is (block 6, section 1): every
+        one of these files carries a ``written_at`` that moves on every save, and
+        a program that saves one without changing a record used to read as "his
+        projects have changed".  CHINO-DESKTOP logged "reloaded projects in 0.0 s"
+        every minute of 18 September and rebuilt every plan behind it - 2.4
+        seconds a time - while nothing of his had changed since 17 September
+        18:18 (block 7, section 6).
+        """
+        try:
+            if not path.is_file():
+                return ""
+            raw = shared.read_bytes(path)
+        except OSError:
+            return ""
+        try:
+            said = json.loads(raw)
+        except ValueError:
+            return hashlib.sha256(raw).hexdigest()   # a line file: its bytes are what it says
+        if isinstance(said, dict):
+            said.pop("written_at", None)
+        return hashlib.sha256(json.dumps(said, sort_keys=True, separators=(",", ":"),
+                                         default=str).encode("utf-8")).hexdigest()
 
     def reference_mark(self) -> str:
         """Which datasets the manifest names, and which copy of each.

@@ -621,7 +621,12 @@ def save_merged(path: str | os.PathLike[str], payload: Mapping[str, Any], *, kin
             _keep_before_ids(path, log)
         if journal:
             _journal(settings, kind, path, result, at, machine, log=log)
-        _write(path, result.payload, described, log)
+        # The same rule as apply_line: a save that would change nothing leaves the
+        # file - and its time - alone (block 7, section 6).
+        if _would_change(result.payload, disk, kind):
+            _write(path, result.payload, described, log)
+        else:
+            result.payload = dict(disk)
     note_loaded(path, result.payload, kind)
     if log is not None and (result.changed or result.removed):
         log.debug("%s: %d changed, %d removed", path.name, len(result.changed), len(result.removed))
@@ -658,6 +663,32 @@ def _payload_from(payload: Mapping[str, Any], disk: Mapping[str, Any], merged: M
     if stones:
         out[REMOVED] = sorted(stones.values(), key=lambda row: str(row.get("id")))
     return out
+
+
+def _as_written(said: Mapping[str, Any], kind: str) -> tuple[Any, ...]:
+    """Everything in one of his files that a reader can see, without its time.
+
+    ``written_at`` moves on every write by design, so a comparison of whole
+    payloads always differs.  Everything else is compared - every record whole,
+    its id and its stamps included, every tombstone, and whatever else the file
+    carries - so "would this write change anything" has an honest answer
+    (block 7, section 6).
+    """
+    described = KINDS[kind]
+    records = {key: {k: v for k, v in row.items() if k != "__list__"}
+               for key, row in records_in(said, kind).items()}
+    stones = {key: dict(row) for key, row in tombstones_in(said).items()}
+    rest = ({} if described.as_map else
+            {k: v for k, v in said.items()
+             if k not in described.lists and k not in (REMOVED, "written_at")})
+    return records, stones, rest
+
+
+def _would_change(payload: Mapping[str, Any], disk: Mapping[str, Any], kind: str) -> bool:
+    """Whether writing this payload would change what the file says."""
+    if not disk:
+        return True
+    return _as_written(payload, kind) != _as_written(disk, kind)
 
 
 def _write(path: Path, payload: Mapping[str, Any], described: RecordFile, log: Any) -> None:
@@ -1012,7 +1043,16 @@ def apply_line(state_dir: str | os.PathLike[str], line: Mapping[str, Any], *, se
                 said = _words(kind, merged, was=keeper)
             theirs[key] = merged
         payload = _payload_from(disk or {}, disk or {}, theirs, _keep_tombstones(stones, at), kind, at)
-        _write(path, payload, described, log)
+        # Written only when it would say something different.  It used to be
+        # written on every line of every published file, once a minute, whether
+        # or not a record had changed - which moved the file's time, and the
+        # window keys its plans on that: CHINO-DESKTOP logged "reloaded projects"
+        # and rebuilt every plan every minute of 18 September while nothing of
+        # his had changed since 17 September 18:18 (block 7, section 6).
+        if _would_change(payload, disk or {}, kind):
+            _write(path, payload, described, log)
+        else:
+            payload = dict(disk or {})
     note_loaded(path, payload, kind)
     return said
 
