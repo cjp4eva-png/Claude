@@ -17,7 +17,7 @@ from __future__ import annotations
 import datetime as _dt
 import json
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 
 from gw2api.observability import fields
 from gw2api.storage import write_json_atomically
@@ -28,6 +28,47 @@ from .publish import PEERS_DIRNAME, published_root
 #: Where this PC writes down what it has merged, and where it is published.
 MERGED_DIRNAME = "peers"
 MERGED_FILENAME = "merged.json"
+
+#: How often the log says that a change is waiting for a newer Compass here.
+#: Once when it is first met, then once an hour: the merge runs every minute,
+#: and a line that waits until the owner updates this PC would otherwise write
+#: fourteen hundred identical warnings a day.
+SAY_IT_AGAIN_SECONDS = 3600.0
+
+#: What waits and why, in the words the viewer's band and the health window's
+#: recorder row BOTH use: one sentence, from one source (block 9, section 1).
+WAITING = "{count} change{s} waiting for {machine} since {clock} - it needs a newer Compass there"
+#: ...and the log's own line, which names the file so it can be acted on.
+WAITING_LOG = ("{count} change{s} from {machine} {verb} for a version of Compass that knows "
+               "{file} (since {clock})")
+
+
+def _clock(stamp: Any) -> str:
+    """A time of day in his own clock, or "?"."""
+    text = str(stamp or "").strip().replace("Z", "+00:00")
+    if not text:
+        return "?"
+    try:
+        at = _dt.datetime.fromisoformat(text)
+    except ValueError:
+        return "?"
+    if at.tzinfo is None:
+        at = at.replace(tzinfo=_dt.timezone.utc)
+    return at.astimezone().strftime("%H:%M")
+
+
+def waiting_words(waiting: Any, machine: str) -> str:
+    """"1 change waiting for CHINO-DESKTOP since 18:22 - it needs a newer Compass there".
+
+    ``waiting`` is one machine's row out of ``merged.json``.  Empty for nothing.
+    """
+    if not isinstance(waiting, Mapping):
+        return ""
+    count = int(waiting.get("count") or 0)
+    if count <= 0:
+        return ""
+    return WAITING.format(count=f"{count:,}", s="s" if count > 1 else "",
+                          machine=machine, clock=_clock(waiting.get("since")))
 
 
 def merged_path(settings: Any) -> Path:
@@ -64,7 +105,7 @@ class PeerMerge:
 
     def look(self) -> dict[str, Any]:
         """Read every peer's journal and apply what is new.  Raises nothing."""
-        said: dict[str, Any] = {"machines": {}, "applied": 0, "skipped": 0}
+        said: dict[str, Any] = {"machines": {}, "applied": 0, "skipped": 0, "waiting": 0}
         if self.root is None:
             return said
         mine = records.machine_now()
@@ -84,31 +125,59 @@ class PeerMerge:
             except OSError:
                 continue
             applied = skipped = 0
-            for line in lines:
+            waited: dict[str, Any] | None = None
+            for at, line in enumerate(lines):
                 try:
                     words = records.apply_line(self.state, line, settings=self.settings, log=self.log)
+                except records.UnknownKind as unknown:
+                    # A change this version has never heard of: the OTHER PC is on a
+                    # newer Compass.  The cursor stays where it is, this turn and every
+                    # turn, and the lines behind it wait with it in their own order -
+                    # skipping it moved the cursor past it for ever and lost it (block
+                    # 9, section 1).
+                    waited = self._waits(machine, unknown, line, len(lines) - at)
+                    break
                 except Exception as exc:  # noqa: BLE001 - one line is never why the job stops
+                    # Broken beyond reading: no record and no tombstone, or a record
+                    # that will not merge.  Broken for ever, so it is skipped and the
+                    # cursor moves on, as it always has.
                     self.log.warning("a change from %s could not be applied %s", machine,
                                      fields(seq=line.get("seq"), error=f"{exc.__class__.__name__}: {exc}"))
                     skipped += 1
+                    machines[machine] = {**(machines.get(machine) or {}),
+                                         "seq": int(line.get("seq") or known),
+                                         "merged_at": self.now().isoformat()}
                     continue
                 if words:
                     self.log.info("merged from %s: %s", machine, words)
                     applied += 1
                 else:
                     skipped += 1
-                machines[machine] = {"seq": int(line.get("seq") or known),
+                machines[machine] = {**(machines.get(machine) or {}),
+                                     "seq": int(line.get("seq") or known),
                                      "merged_at": self.now().isoformat()}
+            # Nothing waits any more: the version that knows the kind is running.
+            row = machines.setdefault(machine, {"seq": known})
+            if waited is None:
+                if row.pop("waiting", None) is not None:
+                    self.log.info("nothing from %s is waiting for a newer Compass here", machine)
+            else:
+                row["waiting"] = waited
             if lines:
                 said["machines"][machine] = {"lines": len(lines), "applied": applied, "skipped": skipped,
-                                             "seq": int((machines.get(machine) or {}).get("seq") or 0)}
+                                             "seq": int(row.get("seq") or 0),
+                                             "waiting": int((waited or {}).get("count") or 0)}
                 said["applied"] += applied
                 said["skipped"] += skipped
+                said["waiting"] += int((waited or {}).get("count") or 0)
                 self.log.info("merged %s", fields(machine=machine, lines=len(lines), applied=applied,
-                                                  skipped=skipped))
+                                                  skipped=skipped,
+                                                  waiting=int((waited or {}).get("count") or 0) or None))
         self.merged["written_at"] = self.now().isoformat()
         self.merged["what"] = ("What this PC has folded in from the other PCs' journals: the last line of "
-                               "each machine's journal it has merged, and when.")
+                               "each machine's journal it has merged, and when. A machine with a "
+                               "\"waiting\" row has written changes this version of Compass does not "
+                               "understand; they are kept, in order, until a version that does runs here.")
         try:
             merged_path(self.settings).parent.mkdir(parents=True, exist_ok=True)
             write_json_atomically(merged_path(self.settings), self.merged)
@@ -117,19 +186,86 @@ class PeerMerge:
         self.last_words = self.words(said)
         return said
 
+    def _waits(self, machine: str, unknown: Any, line: Any, behind: int) -> dict[str, Any]:
+        """What waits, when it was first met, and the log line - once an hour.
+
+        ``behind`` counts this line and every line behind it: they all wait, in
+        their own order, because a journal is read in order and a change made
+        after another may depend on it.
+        """
+        was = ((self.merged.get("machines") or {}).get(machine) or {}).get("waiting") or {}
+        first = int(line.get("seq") or 0)
+        # First met now, or still the same line as last time: the time it was first
+        # met is kept, so "since 18:22" stays 18:22 however long it waits.
+        same = int(was.get("first_seq") or 0) == first and str(was.get("file") or "") == unknown.file
+        since = str(was.get("since") or "") if same else self.now().isoformat()
+        said_at = str(was.get("said_at") or "") if same else ""
+        waiting = {"count": behind, "first_seq": first, "kind": unknown.kind,
+                   "file": unknown.file, "since": since or self.now().isoformat()}
+        if self._due_to_say(said_at):
+            self.log.warning(WAITING_LOG.format(
+                count=f"{behind:,}", s="s" if behind > 1 else "", machine=machine,
+                verb="wait" if behind > 1 else "waits", file=unknown.file,
+                clock=_clock(waiting["since"])))
+            waiting["said_at"] = self.now().isoformat()
+        else:
+            waiting["said_at"] = said_at
+        return waiting
+
+    def _due_to_say(self, said_at: str) -> bool:
+        if not said_at:
+            return True                                   # never said: say it now
+        try:
+            last = _dt.datetime.fromisoformat(said_at)
+        except ValueError:
+            return True
+        if last.tzinfo is None:
+            last = last.replace(tzinfo=_dt.timezone.utc)
+        return (self.now() - last).total_seconds() >= SAY_IT_AGAIN_SECONDS
+
+    def waiting(self) -> dict[str, dict[str, Any]]:
+        """Every machine with changes waiting for a newer Compass here."""
+        out: dict[str, dict[str, Any]] = {}
+        for machine, row in (self.merged.get("machines") or {}).items():
+            said = (row or {}).get("waiting") or {}
+            if int(said.get("count") or 0) > 0:
+                out[machine] = dict(said)
+        return out
+
     def words(self, said: dict[str, Any] | None = None) -> str:
         """"merged 2 change(s) from CHINO-DESKTOP", or "nothing waiting"."""
         said = said or {}
         by_machine = said.get("machines") or {}
+        held = [waiting_words(row, machine) for machine, row in self.waiting().items()]
         if not by_machine:
-            return "nothing waiting from another PC"
-        return " · ".join(f"merged {row.get('applied', 0)} change(s) from {machine}"
-                          for machine, row in by_machine.items())
+            return " · ".join(held) or "nothing waiting from another PC"
+        return " · ".join([f"merged {row.get('applied', 0)} change(s) from {machine}"
+                           for machine, row in by_machine.items()] + [w for w in held if w])
 
     def to_health(self) -> dict[str, Any]:
         return {"words": self.last_words or "nothing waiting from another PC",
                 "machines": (self.merged.get("machines") or {}),
+                # What waits for a newer Compass here, in the words the viewer's
+                # band uses too: one source for both (block 9, section 1).
+                "waiting": self.waiting(),
+                "waiting_words": " · ".join(w for w in
+                                            (waiting_words(row, machine)
+                                             for machine, row in self.waiting().items()) if w),
                 "written_at": self.merged.get("written_at")}
+
+
+def waiting_here(settings: Any) -> dict[str, dict[str, Any]]:
+    """Every machine whose changes wait for a newer Compass on THIS PC.
+
+    Read off what was written down rather than worked out again, so the health
+    window and the merge job say the same thing.
+    """
+    out: dict[str, dict[str, Any]] = {}
+    for machine, row in (read_merged(settings).get("machines") or {}).items():
+        said = (row or {}).get("waiting") or {}
+        if int(said.get("count") or 0) > 0:
+            out[machine] = dict(said)
+    return out
 
 
 def waiting_for_this_pc(settings: Any, machine: str) -> list[dict[str, Any]]:
@@ -145,4 +281,6 @@ def waiting_for_this_pc(settings: Any, machine: str) -> list[dict[str, Any]]:
         return []
 
 
-__all__ = ["PeerMerge", "read_merged", "merged_path", "waiting_for_this_pc", "MERGED_DIRNAME", "MERGED_FILENAME"]
+__all__ = ["PeerMerge", "read_merged", "merged_path", "waiting_for_this_pc", "waiting_here",
+           "waiting_words", "MERGED_DIRNAME", "MERGED_FILENAME", "WAITING", "WAITING_LOG",
+           "SAY_IT_AGAIN_SECONDS"]

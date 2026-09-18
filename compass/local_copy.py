@@ -292,11 +292,23 @@ def nas_down_words(record: dict[str, Any]) -> str:
 
 def waiting_words(settings: Any, *, now: _dt.datetime | None = None) -> str:
     """"1 change waiting for DEDICATED-PC since 14:31", or "" while nothing has waited
-    two minutes (decided: nothing is said under two minutes)."""
+    two minutes (decided: nothing is said under two minutes).
+
+    Where the recording PC has said WHY it has not merged them - a change of a
+    kind its Compass has never heard of - the band says that instead, in the
+    words that PC wrote down: "1 change waiting for DEDICATED-PC since 18:22 -
+    it needs a newer Compass there".  Nothing here is worked out twice; the
+    recording PC is the one that knows (block 9, section 1).
+    """
     if not reads_copy(settings):
         return ""
     record = read_record(settings)
     now = now or _utc_now()
+    held = record.get("waiting_there") or {}
+    if isinstance(held, Mapping) and int(held.get("count") or 0) > 0:
+        from .peers import waiting_words as said
+
+        return said(held, _machine(record))
     waiting = [row for row in (record.get("waiting") or [])
                if isinstance(row, Mapping) and _parse(row.get("changed_at")) is not None
                and (now - _parse(row.get("changed_at"))).total_seconds() >= WAITING_SECONDS]
@@ -688,7 +700,12 @@ class LocalCopy:
         return len(waiting)
 
     def _merged_seq(self, machine: str) -> int:
-        """What the recording PC says it has merged of this PC's journal."""
+        """What the recording PC says it has merged of this PC's journal.
+
+        ...and what it says it could NOT merge, and why: a change of a kind its
+        Compass has never heard of waits there rather than being lost, and the
+        band on this window says so in that PC's own words (block 9, section 1).
+        """
         from .publish import PUBLISHED_FILENAME                      # noqa: F401 - the shape below
 
         try:
@@ -696,6 +713,7 @@ class LocalCopy:
         except (OSError, ValueError):
             return int(self.record.get("journal_merged_seq") or 0)
         row = (said.get("machines") or {}).get(machine) or {}
+        self.record["waiting_there"] = dict(row.get("waiting") or {})
         return int(row.get("seq") or 0)
 
     def _copy_one(self, rel: str, size: int) -> bool:

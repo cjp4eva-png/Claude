@@ -1470,7 +1470,16 @@ class MarketRecorder:
             "log_lines_lost": lost_log_lines(),
             # The mirror on the NAS: "published 10:02", the first copy's progress, or the wait.
             "publishing": self._publishing_health(),
+            # What the other PCs wrote down and this one folded in - and what it
+            # could not, because their Compass is newer than this one (block 9, 1).
+            "merging": self._merging_health(),
         }
+
+    def _merging_health(self) -> dict[str, Any] | None:
+        try:
+            return self.merging.to_health() if self.merging is not None else None
+        except Exception:                        # noqa: BLE001 - a line of the health file is never what fails
+            return None
 
     def _publishing_health(self) -> dict[str, Any] | None:
         from .published_parts import publishing_health

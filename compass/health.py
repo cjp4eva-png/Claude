@@ -378,6 +378,13 @@ def _recorder_row(settings: Settings, now: _dt.datetime) -> Row:
     if clock_words:
         # "this PC's clock is 180 minutes behind the API since 14:58", first.
         notes.insert(0, clock_words)
+    # A change from the other PC that this version cannot understand: it waits, it
+    # is not lost, and this row says so in the same words the viewer's band uses,
+    # from the same source (block 9, section 1).  First, because it is the one
+    # thing on this row he has to do something about.
+    held = str((health.get("merging") or {}).get("waiting_words") or "")
+    if held:
+        notes.insert(0, held)
     feed = (health.get("position") or {})
     if feed.get("clause"):
         notes.append(str(feed["clause"]))

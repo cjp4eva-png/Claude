@@ -56,6 +56,29 @@ STAMPS = "stamps"
 BEFORE_IDS = ".before-ids"
 
 
+class UnknownKind(Exception):
+    """A change naming a record file this version of Compass has never heard of.
+
+    Not the same thing as a change that is broken.  A broken line is broken for
+    ever and is skipped; this one is a change the OTHER PC understands and this
+    one does not - a newer Compass over there - and it will apply perfectly well
+    once this PC is on that version too.  So it is never skipped: the merge
+    stops at it and waits, and the lines behind it wait with it (block 9,
+    section 1).
+
+    On 18 September at 18:22 two trails went the other way: the recorder on the
+    morning's code met them, said "names a file this version does not know",
+    moved its cursor past them, and they were never read again - the owner had
+    to change both trails by hand to send them a second time.
+    """
+
+    def __init__(self, kind: str, file: str = "", machine: str = "") -> None:
+        self.kind = kind
+        self.file = file or kind
+        self.machine = machine
+        super().__init__(f"{self.file} is a record file this version of Compass does not know")
+
+
 @dataclass(frozen=True)
 class RecordFile:
     """One of his files: where it lives, and where its records are inside it."""
@@ -978,6 +1001,12 @@ def catch_up_from_the_journal(settings: Any, *, log: Any = None) -> int:
         try:
             if apply_line(settings.storage.state_directory, line, settings=settings, log=log):
                 caught += 1
+        except UnknownKind as exc:
+            # This PC's own journal, naming a file this version does not know: the
+            # window was downgraded under it.  Left where it is, so the version
+            # that wrote it can still catch it up.
+            if log is not None:
+                log.warning("a change of this PC's own waits for a newer Compass here (%s)", exc.file)
         except Exception as exc:  # noqa: BLE001 - one line is never why a window does not open
             if log is not None:
                 log.warning("a change of this PC's own could not be caught up: %s", exc)
@@ -991,13 +1020,16 @@ def apply_line(state_dir: str | os.PathLike[str], line: Mapping[str, Any], *, se
     """One journal line into this PC's file, by the same rule as any other write.
 
     Returns what it did, in plain words, or "" when the line was skipped.
+
+    Raises :class:`UnknownKind` for a line naming a record file this version has
+    never heard of.  It used to warn and return "" - which read as "skipped" to
+    the merge job, and a skipped line moves the cursor past it for ever (block 9,
+    section 1).  The caller decides what waiting means; nothing is logged here,
+    because the merge says it once an hour rather than once a minute.
     """
     kind = str(line.get("kind") or "")
     if kind not in KINDS:
-        if log is not None:
-            log.warning("a change from %s names a file this version does not know (%s); skipped",
-                        line.get("changed_on"), line.get("file") or kind)
-        return ""
+        raise UnknownKind(kind, str(line.get("file") or kind), str(line.get("changed_on") or ""))
     described = KINDS[kind]
     path = described.path(state_dir)
     record = line.get("record")
@@ -1086,7 +1118,7 @@ def _words(kind: str, row: Mapping[str, Any], *, was: Mapping[str, Any] | None =
     return f"{what} {name} {', '.join(changes[:3]) or 'changed'} (changed {clock})"
 
 
-__all__ = ["RecordFile", "KINDS", "KIND_NAMES", "Merged", "FileLock", "kind_of", "new_id", "records_in",
+__all__ = ["RecordFile", "KINDS", "KIND_NAMES", "Merged", "FileLock", "UnknownKind", "kind_of", "new_id", "records_in",
            "read_lines", "lines_in", "payload_of", "append_records",
            "catch_up_from_the_journal", "give_ids", "use", "settings_here",
            "record_key", "tombstones_in", "stamp_record", "merge_record", "save_merged", "read_payload",

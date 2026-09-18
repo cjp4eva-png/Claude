@@ -224,18 +224,23 @@ class DedicatedPcFoldsThemIn(TwoPCs):
             self.assertEqual("Low", found["Aurora"]["priority"], state.__name__)
             self.assertEqual("High", found["Conflux"]["priority"], state.__name__)
 
-    def test_a_line_that_cannot_be_applied_is_skipped_and_the_job_carries_on(self) -> None:
+    def test_a_line_that_cannot_be_read_at_all_is_skipped_and_the_job_carries_on(self) -> None:
+        """Broken beyond reading is broken for ever: skipped, and the cursor moves
+        on.  A change of a KIND this version does not know is a different thing
+        and waits instead - block 9, section 1, with tests of its own."""
         self.change_on_b("Aurora", "Low", minutes=1)
         self.refresh_b(minutes=1)
         path = self.mirror / PEERS_DIRNAME / self.b_machine / "changes.jsonl"
         lines = path.read_text(encoding="utf-8").splitlines()
-        path.write_text("\n".join(["{not json at all", json.dumps({"seq": 9, "kind": "no-such-file", "record": {}}),
+        path.write_text("\n".join(["{not json at all",
+                                   json.dumps({"seq": 9, "kind": "projects", "record": None}),
                                    *lines]) + "\n", encoding="utf-8")
         heard = Heard()
         said = self.merge_on_a(minutes=2, log=heard)
         self.assertEqual(1, said["applied"])
+        self.assertEqual(0, said["waiting"], "a broken line does not hold the queue up")
         self.assertEqual("Low", self.a_projects()["Aurora"]["priority"])
-        self.assertTrue(any("does not know" in line for line in heard.lines), heard.lines)
+        self.assertTrue(any("carried no record" in line for line in heard.lines), heard.lines)
 
 
 class TheViewerTakesTheMasterBack(TwoPCs):
