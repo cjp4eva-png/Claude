@@ -142,32 +142,33 @@ class WhoIsAViewerTests(AMirror):
 
 
 class TheOwnersFilesTests(AMirror):
-    """His own files are records now (block 3): the first start takes the master whole,
-    and after that every record merges on its own."""
+    """His own files are records now (block 3), and from block 4, section 1.2 the
+    first start on this version keeps this PC's own records and merges his into
+    them, rather than taking the master whole and losing what was made here."""
 
-    def test_the_first_start_takes_the_master_whole_and_keeps_what_was_here(self) -> None:
+    def test_the_first_start_keeps_what_was_made_here_and_merges_his_in(self) -> None:
         from compass import records
-        from compass.viewer import BEFORE_MERGE, take_the_master_once
+        from compass.viewer import BEFORE_MERGE, keep_our_own_records
 
         state = Path(self.settings.storage.state_directory)
         mine = records.KINDS["projects"].path(state)
         mine.parent.mkdir(parents=True, exist_ok=True)
         mine.write_text(json.dumps({"projects": [{"name": "made on CHINO-DESKTOP"}]}), encoding="utf-8")
-        said = take_the_master_once(self.settings)
-        self.assertEqual([], [p["name"] for p in json.loads(mine.read_text(encoding="utf-8"))["projects"]
-                              if p["name"] == "made on CHINO-DESKTOP"])
+        said = keep_our_own_records(self.settings)
+        names = {row["name"] for row in records.records_in(records.read_payload(mine, "projects"),
+                                                           "projects").values()}
+        self.assertIn("made on CHINO-DESKTOP", names, "nothing of a viewer's is thrown away")
+        self.assertEqual(1, said["given_ids"].get("projects"), "its own record was given an id")
         kept = Path(str(mine) + BEFORE_MERGE)
         self.assertIn("made on CHINO-DESKTOP", kept.read_text(encoding="utf-8"), "its own copy is kept beside")
-        self.assertEqual(["made on CHINO-DESKTOP"],
-                         said["files"]["projects/projects.json"]["only_here"], "and the difference is written down")
-        self.assertEqual({}, take_the_master_once(self.settings), "once only")
+        self.assertEqual({}, keep_our_own_records(self.settings), "once only")
 
     def test_after_that_a_record_changed_here_stays_and_the_others_follow(self) -> None:
         from compass import records
-        from compass.viewer import merge_from_the_master, take_the_master_once
+        from compass.viewer import keep_our_own_records, merge_from_the_master
 
         state = Path(self.settings.storage.state_directory)
-        take_the_master_once(self.settings)
+        keep_our_own_records(self.settings)
         theirs = self.mirror / "owner" / "projects" / "projects.json"
         records.save_merged(theirs, {"projects": [{"name": "Aurora", "priority": "High"},
                                                   {"name": "Bolt", "priority": "Normal"}]},

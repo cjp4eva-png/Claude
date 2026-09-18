@@ -303,7 +303,7 @@ def merge_from_the_master(settings: Any, *, log: Any = None) -> dict[str, int]:
         except OSError:
             continue                                     # not published yet, or the NAS is not answering
         try:
-            payload = json.loads(raw.decode("utf-8"))
+            payload = records.payload_of(raw.decode("utf-8"), kind)
         except (ValueError, UnicodeDecodeError):
             if log is not None:
                 log.warning("the published %s did not read; it is left for the next minute", rel)
@@ -337,14 +337,20 @@ def _name_of(row: Any, key: str) -> str:
     return str(row.get("id") or key)
 
 
-def take_the_master_once(settings: Any, *, log: Any = None) -> dict[str, Any]:
-    """The first start on the version that gives records ids: the published master files
-    are taken whole.
+def keep_our_own_records(settings: Any, *, log: Any = None) -> dict[str, Any]:
+    """The first start on the version whose records carry ids: this PC keeps its own.
 
-    This PC's records have no ids yet, so there is nothing to merge them by.  Its own
-    copy of each file is kept beside as ``.before-merge`` and every difference is written
-    to the log, so nothing he made can go quietly.  Done once; after that the files merge
-    record by record.
+    Block 3 took the master whole here, because a viewer's records had no ids and
+    there was nothing to merge them by.  That threw away anything made on this PC
+    while it was on the older version, which is the wrong way round: his answers are
+    his wherever he gave them.
+
+    So (block 4, section 1.2) this PC's own records are given their ids first,
+    stamped with the time the file itself was last written - never "now", or a
+    record from July would outrank a change made on the other PC this morning - and
+    then the master is merged into them by the ordinary rule: the newer stamp wins,
+    and a record that is only here stays.  Nothing of his is replaced and nothing is
+    thrown away.  Done once; after that every pass merges record by record.
     """
     from . import records
 
@@ -353,52 +359,34 @@ def take_the_master_once(settings: Any, *, log: Any = None) -> dict[str, Any]:
     done_path = _notes(settings) / TOOK_THE_MASTER
     if _read(done_path).get("taken_at"):
         return {}
-    root = published_root(settings) / "owner"                            # type: ignore[operator]
     state = Path(settings.storage.state_directory)
-    said: dict[str, Any] = {"taken_at": _now().isoformat(), "files": {}}
+    # A copy of each file as it was, once, before anything merges into it.
     for kind, described in records.KINDS.items():
-        rel = "/".join(described.parts)
-        source, target = root / rel, state / rel
-        try:
-            text = nas.look(source, shared.read_bytes, seconds=60)
-        except OSError:
-            continue                                     # not published: nothing to take
-        mine = records.records_in(records.read_payload(target, kind), kind) if target.is_file() else {}
-        try:
-            theirs = records.records_in(json.loads(text.decode("utf-8")), kind)
-        except (ValueError, UnicodeDecodeError):
-            continue
-        named = {described.named_by(r) for r in theirs.values()}
-        only_here = [_name_of(row, key) for key, row in mine.items() if described.named_by(row) not in named]
-        differed = [_name_of(row, key) for key, row in mine.items()
-                    if described.named_by(row) in named
-                    and row != next(r for r in theirs.values() if described.named_by(r) == described.named_by(row))]
-        if target.is_file():
-            kept = Path(str(target) + BEFORE_MERGE)
+        target = described.path(state)
+        kept = Path(str(target) + BEFORE_MERGE)
+        if target.is_file() and not kept.exists():
             try:
                 kept.write_bytes(target.read_bytes())
             except OSError:
                 pass
-        try:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            tmp = target.with_name(target.name + ".taking.tmp")
-            tmp.write_bytes(text)
-            os.replace(tmp, target)
-        except OSError as exc:
-            if log is not None:
-                log.warning("could not take %s from the mirror: %s", rel, exc)
+    given = records.give_ids(settings, log=log)
+    said: dict[str, Any] = {"taken_at": _now().isoformat(), "given_ids": given,
+                            "files": {}, "merged": merge_from_the_master(settings, log=log)}
+    for kind, described in records.KINDS.items():
+        rel = "/".join(described.parts)
+        target = described.path(state)
+        if not target.is_file():
             continue
-        records.note_loaded(target, records.read_payload(target, kind), kind)
-        said["files"][rel] = {"records_taken": len(theirs), "here_before": len(mine),
-                              "only_here": only_here, "differed": differed}
-        if log is not None:
-            log.info("took %s from %s whole: %d record(s); this PC had %d%s", rel, source_machine(settings),
-                     len(theirs), len(mine),
-                     f", of which {len(only_here)} were only here and {len(differed)} differed" if mine else "")
-            for name in only_here:
-                log.warning("%s: %s was only on this PC; the copy from before is kept beside it", rel, name)
-    _write(done_path, {"what": "The first take of the owner's files from the recording PC, whole, on the "
-                               "version where every record has an id. After this they merge record by record.",
+        here = records.records_in(records.read_payload(target, kind), kind)
+        said["files"][rel] = {"records_here": len(here), "given_ids": given.get(kind, 0)}
+    if log is not None:
+        log.info("kept this PC's own records and merged %s's into them: %s",
+                 source_machine(settings),
+                 ", ".join(f"{rel} {what['records_here']} record(s)"
+                           for rel, what in said["files"].items()) or "nothing here yet")
+    _write(done_path, {"what": "The first start on the version where every record has an id: this PC's "
+                               "own records were given ids and kept, and the recording PC's were merged "
+                               "into them. After this they merge record by record.",
                        **said})
     return said
 
@@ -446,6 +434,6 @@ def refused(settings: Any, program: str) -> str:
     return REFUSED.format(machine=source_machine(settings), program=program)
 
 
-__all__ = ["is_viewer", "reads_copy", "read_root", "state_for_reading", "take_the_master_once", "BEFORE_MERGE", "cache_root", "published", "published_at", "source_machine",
+__all__ = ["is_viewer", "reads_copy", "read_root", "state_for_reading", "keep_our_own_records", "BEFORE_MERGE", "cache_root", "published", "published_at", "source_machine",
            "mirror_answers", "mirror_words", "not_published_words", "seed_from_the_mirror",
            "merge_from_the_master", "refused", "viewer_template", "NO_KEY_ENV"]

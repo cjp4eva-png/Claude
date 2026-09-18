@@ -1110,6 +1110,8 @@ MET_MANY = "{count:,} watch conditions met"
 STORE_CHANGE = "{count:,} store change"
 STORE_CHANGES = "{count:,} store changes"
 QUIET_NOTE = "each part opens its box on the Market screen · nothing sounds, nothing pops up"
+#: How many forges are said before the rest are folded into "and N more".
+FORGES_SHOWN = 3
 
 
 def met_words(count: int) -> str:
@@ -1124,26 +1126,48 @@ def store_words(count: int) -> str:
     return (STORE_CHANGE if count == 1 else STORE_CHANGES).format(count=count)
 
 
-def quiet_line(*, last_looked: str = "", met: int = 0, store: int = 0) -> dict[str, Any]:
+def forged_words(said: Sequence[str]) -> str:
+    """"Gift of Darkness forged at 18:26, matched the known recipe", and the rest folded."""
+    shown = list(said[:FORGES_SHOWN])
+    hidden = len(said) - len(shown)
+    if hidden > 0:
+        shown.append(f"{hidden:,} more")
+    return " · ".join(shown)
+
+
+def quiet_line(*, last_looked: str = "", met: int = 0, store: int = 0,
+               forged: Sequence[str] = ()) -> dict[str, Any]:
     """"Since you last looked, 23:00: 2 watch conditions met · 1 store change".
 
     Both halves are links to their own box on the Market screen, and both say
     so when there is nothing: an empty line would read as a screen that had
     forgotten to say anything.
+
+    A forge Compass matched to a recipe already on record is said here too, once,
+    and then never again: "Gift of Darkness forged at 18:26, matched the known
+    recipe" (block 4, section 1.3).  Nothing was asked and nothing is waiting, so
+    it is a sentence rather than a count, and when there was none it is not shown
+    at all - the two halves above always say themselves, this one has nothing to
+    report when nothing was forged.
     """
     from .ages import clock
 
     said = clock(last_looked)
+    forged = [str(s) for s in forged if str(s).strip()]
+    parts = [
+        {"key": "watch", "words": met_words(int(met)), "count": int(met), "opens": "watch"},
+        {"key": "gems", "words": store_words(int(store)), "count": int(store),
+         "opens": "gems"},
+    ]
+    if forged:
+        parts.append({"key": "forged", "words": forged_words(forged), "count": len(forged),
+                      "opens": ""})
     return {
         "lead": SINCE.format(clock=said) if said else SINCE_FIRST,
         "since": str(last_looked or ""),
-        "parts": [
-            {"key": "watch", "words": met_words(int(met)), "count": int(met), "opens": "watch"},
-            {"key": "gems", "words": store_words(int(store)), "count": int(store),
-             "opens": "gems"},
-        ],
+        "parts": parts,
         "note": QUIET_NOTE,
-        "anything": bool(met or store),
+        "anything": bool(met or store or forged),
     }
 
 

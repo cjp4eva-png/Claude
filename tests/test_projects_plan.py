@@ -294,6 +294,27 @@ class ThePlanTests(unittest.TestCase):
         self.assertEqual("done today, you said", line.marked)
         self.assertEqual(said["Gift of Battle"], line.said_done_at)
 
+    def test_a_forge_compass_matched_marks_the_step_done_without_asking_anyone(self) -> None:
+        """Block 4, section 1.3: it happened, a recipe on record explained it, and
+        nobody was asked and nobody has to tick it."""
+        forged = {"Gift of Battle": "2026-09-17T18:26:00+00:00"}
+        earned = EarnedTable([Earned(item="Gift of Battle", activity="WvW reward track", confirmed=True)])
+        plan = PlanBuilder(graph=self.graph(), earned=earned, forged=forged).build(
+            Project(name="Aurora", item_id=5))
+        line = next(l for l in plan.lines if l.step == "Gift of Battle")
+        self.assertEqual(DONE, line.state)
+        self.assertIn("Compass saw you forge it", line.marked)
+        self.assertEqual(forged["Gift of Battle"], line.said_done_at)
+
+    def test_a_forge_from_before_the_project_started_says_nothing_about_its_steps(self) -> None:
+        forged = {"Gift of Battle": "2026-08-01T10:00:00+00:00"}
+        earned = EarnedTable([Earned(item="Gift of Battle", activity="WvW reward track", confirmed=True)])
+        plan = PlanBuilder(graph=self.graph(), earned=earned, forged=forged).build(
+            Project(name="Aurora", item_id=5, started_at="2026-09-01T00:00:00+00:00"))
+        line = next(l for l in plan.lines if l.step == "Gift of Battle")
+        self.assertNotEqual(DONE, line.state)
+        self.assertEqual("", line.said_done_at)
+
     def test_the_longest_lead_is_first_and_marked_start_now(self) -> None:
         earned = EarnedTable([Earned(item="Gift of Battle", activity="WvW reward track", confirmed=True)])
         plan = PlanBuilder(graph=self.graph(), earned=earned,

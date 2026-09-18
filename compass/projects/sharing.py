@@ -170,6 +170,7 @@ def serving_order(projects: Sequence[Project], progress: Mapping[str, float]) ->
 
 def plan_all(store: ProjectStore, *, graph: Any, earned: EarnedTable | None = None,
              pace: Mapping[str, float] | None = None,
+             forged: Mapping[str, str] | None = None,
              data: Any = None, achievements: Mapping[int, Mapping[str, Any]] | None = None,
              index: Any = None, acquisition_text: Mapping[str, str] | None = None,
              masteries: Mapping[int, Mapping[str, Any]] | None = None,
@@ -199,7 +200,8 @@ def plan_all(store: ProjectStore, *, graph: Any, earned: EarnedTable | None = No
             except Exception:                        # noqa: BLE001 - a progress note is a courtesy
                 pass
         return PlanBuilder(graph=graph, earned=earned, pinned=project.pinned,
-                           said_done=project.said_done, reserved=taken, reserved_to=holders,
+                           said_done=project.said_done, forged=forged, reserved=taken,
+                           reserved_to=holders,
                            pace=pace, chosen=project.chosen, data=data,
                            achievements=achievements, index=index, masteries=masteries,
                            acquisition_text=acquisition_text, events=events,

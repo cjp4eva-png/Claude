@@ -12,6 +12,15 @@ what went: "Conflux appeared, and a Gift of the World, an Attuned Mist Band
 from these?"  His yes is the recipe; his no is recorded as a no, and that event
 is never asked about again.
 
+And from block 4, section 1.3, a fourth thing keeps it quiet, the biggest of
+them: when a recipe already on record explains exactly what happened - his own,
+the addon's, the API's or the wiki's - there is nothing to ask.  The forge is
+written down as ``seen on your account, matched the known recipe``, the step a
+project was waiting on reads done, and the Command Center says it once on its
+quiet line.  A question is asked only when nothing on record matches what
+arrived, or when what left does not match the recipe - and then it names the
+difference: "the recipe says 250 Mystic Runestones; 248 left".
+
 Three things keep it quiet:
 
 * only a legendary, or something a project is working towards, is ever asked
@@ -53,9 +62,40 @@ SUB = ("Yes opens the recipe with these items filled in, for you to confirm or c
        "is saved. No records nothing and does not ask again.")
 YES = "Yes, I forged it"
 NO = "No"
+#: What the band adds when a recipe on record nearly explains it.
+DIFFERS = "the recipe says {wanted:,} {name}; {left:,} left"
 
 #: How many of the things that left are named before the rest are folded away.
 FOLD_AT = 10
+
+
+def write_down(state_dir: str | Path, seen: "Matched", *,
+               now: _dt.datetime | None = None) -> Any:
+    """A forge a recipe on record explains, written into his recipes file.
+
+    What goes down is the recipe's own ingredients and the time it was seen - not
+    everything that left the account in those ten minutes - because that is what
+    happened.  The line says so in his own words: "seen on your account, matched the
+    known recipe" (block 4, section 1.3).
+    """
+    from .recipes import MATCHED_THE_RECIPE, MYSTIC_FORGE, Input, RecipeBook
+
+    names = {int(l.item_id): l.name for l in seen.left}
+    inputs = [Input(int(i.item_id), str(getattr(i, "name", "") or names.get(int(i.item_id), "")),
+                    int(i.quantity)) for i in _inputs_of(seen.recipe)]
+    if not inputs:
+        return None
+    book = RecipeBook.load(state_dir)
+    return book.add(output_item_id=int(seen.item_id), output=seen.item, inputs=inputs,
+                    where=MYSTIC_FORGE, source=MATCHED_THE_RECIPE, seen_at=seen.seen_at, now=now)
+
+
+def _whose(recipe: Any) -> str:
+    """Whose recipe explained it, for the log line."""
+    source = str(getattr(recipe, "source", "") or "")
+    if source:
+        return "your own recipe"
+    return "a recipe the data already knows"
 
 
 def _an(name: str) -> str:
@@ -111,6 +151,9 @@ class Question:
     #: Set when a recipe for this output was already on record, so only its own
     #: inputs were named rather than everything that left.
     from_recipe: bool = False
+    #: Where what left does not match the recipe on record, said in his words:
+    #: "the recipe says 250 Mystic Runestones; 248 left" (block 4, section 1.3).
+    difference: str = ""
 
     @property
     def clock(self) -> str:
@@ -123,7 +166,8 @@ class Question:
 
     @property
     def words(self) -> str:
-        return ASKS.format(made=self.item, left=name_list(self.left))
+        said = ASKS.format(made=self.item, left=name_list(self.left))
+        return f"{said} ({self.difference})" if self.difference else said
 
     @property
     def sub(self) -> str:
@@ -134,12 +178,14 @@ class Question:
     def to_dict(self) -> dict[str, Any]:
         return {"id": self.id, "item_id": self.item_id, "item": self.item, "seen_at": self.seen_at,
                 "left": [l.to_dict() for l in self.left], "answered": self.answered,
-                "answered_at": self.answered_at, "from_recipe": self.from_recipe}
+                "answered_at": self.answered_at, "from_recipe": self.from_recipe,
+                "difference": self.difference}
 
     def for_screen(self) -> dict[str, Any]:
         """What the band draws: its words, and the two answers."""
         return {"id": self.id, "item_id": self.item_id, "item": self.item, "lead": self.lead,
                 "words": self.words, "sub": self.sub, "yes": YES, "no": NO,
+                "difference": self.difference,
                 "left": [l.to_dict() for l in self.left]}
 
     @classmethod
@@ -150,7 +196,8 @@ class Question:
                        left=[Left(int(l["item_id"]), str(l.get("name") or ""), int(l.get("quantity") or 0))
                              for l in row.get("left") or () if isinstance(l, Mapping)],
                        answered=str(row.get("answered") or ""), answered_at=str(row.get("answered_at") or ""),
-                       from_recipe=bool(row.get("from_recipe")))
+                       from_recipe=bool(row.get("from_recipe")),
+                       difference=str(row.get("difference") or ""))
         except (KeyError, TypeError, ValueError):
             return None
 
@@ -164,6 +211,32 @@ def _parse(stamp: Any) -> _dt.datetime | None:
     except ValueError:
         return None
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=_dt.timezone.utc)
+
+
+@dataclass
+class Matched:
+    """A forge nobody needs to be asked about: a recipe on record explains it.
+
+    Block 4, section 1.3.  It carries what the recipe said and what left, so the
+    recorder can write the line in his recipes file and say it once on the quiet
+    line, and nothing else happens: no band, no question, no waiting.
+    """
+
+    item_id: int
+    item: str
+    seen_at: str
+    left: list["Left"] = field(default_factory=list)
+    #: The recipe that explained it - his own, or the addon's.
+    recipe: Any = None
+    #: Where it came from, for the log: "your own recipe" or "the addon's recipe".
+    whose: str = ""
+
+    @property
+    def words(self) -> str:
+        """"Gift of Darkness forged at 18:26, matched the known recipe"."""
+        at = _parse(self.seen_at)
+        return f"{self.item} forged at {at.astimezone().strftime('%H:%M') if at else '?'}, " \
+               f"matched the known recipe"
 
 
 class Questions:
@@ -382,11 +455,15 @@ class ForgeWatch:
     # -- one look -----------------------------------------------------------
 
     def look(self, counts: Mapping[int, int], *, now: _dt.datetime | None = None,
-             questions: Questions | None = None) -> Question | None:
+             questions: Questions | None = None) -> "Question | Matched | None":
         """Compare this read with the last, and ask if something was forged.
 
         The new counts are remembered whatever the answer, so a question is only
         ever asked about one interval - the one it was seen in.
+
+        Where a recipe on record explains what happened, nothing is asked: a
+        ``Matched`` comes back instead of a ``Question``, and the recorder writes
+        it down (block 4, section 1.3).
         """
         now = now or _dt.datetime.now(tz=_dt.timezone.utc)
         before, before_at = self.last_seen()
@@ -407,14 +484,27 @@ class ForgeWatch:
         made = worth_asking[0]
         if self.archive_root is not None and bought_on_the_trading_post(self.archive_root, made, since):
             return None                      # his own trades already say where it came from
-        named, from_recipe = self._name_what_left(made, gone)
+        named, recipe, difference = self._explained_by_a_recipe(made, gone)
+        if recipe is not None and not difference:
+            # The data already knows how this is made and every ingredient left in
+            # the right number.  Nothing to ask him about.
+            return Matched(item_id=made, item=self._name(made), seen_at=now.isoformat(),
+                           left=named, recipe=recipe, whose=_whose(recipe))
         question = Question(id=now.isoformat(), item_id=made, item=self._name(made),
-                            seen_at=now.isoformat(), left=named, from_recipe=from_recipe)
+                            seen_at=now.isoformat(), left=named, from_recipe=recipe is not None,
+                            difference=difference)
         (questions or Questions.load(self.state_dir)).add(question)
         return question
 
     def _name_what_left(self, made: int, gone: list[Left]) -> tuple[list[Left], bool]:
-        """What the question names: the recipe's own inputs where one is on
+        """What the question names, and whether a recipe on record named it."""
+        named, recipe, _ = self._explained_by_a_recipe(made, gone)
+        return named, recipe is not None
+
+    def _explained_by_a_recipe(self, made: int, gone: list[Left]) -> tuple[list[Left], Any, str]:
+        """The recipe on record that explains this arrival, and what does not fit.
+
+        What the question names: the recipe's own inputs where one is on
         record, and everything that left where none is.
 
         "On record" is his own recorded recipes *and* the ones the data already
@@ -425,9 +515,13 @@ class ForgeWatch:
         never consulted.
 
         A recipe only explains the arrival if **all** of its inputs left: three
-        of four is a different thing happening.
+        of four is a different thing happening.  And it only explains it *fully*
+        when at least as many of each left as the recipe asks for; where one is
+        short, that is the difference the question names rather than a match
+        (block 4, section 1.3).
         """
         by_id = {l.item_id: l for l in gone}
+        near: tuple[list[Left], Any, str] | None = None
         for recipe in (self.recipes_for(made) if self.recipes_for is not None else ()):
             inputs = list(_inputs_of(recipe))
             if not inputs:
@@ -435,8 +529,17 @@ class ForgeWatch:
             if not all(int(i.item_id) in by_id for i in inputs):
                 continue
             # In the recipe's own order, because that is the order he knows it in.
-            return [by_id[int(i.item_id)] for i in inputs], True
-        return sorted(gone, key=lambda l: (-l.quantity, l.name)), False
+            named = [by_id[int(i.item_id)] for i in inputs]
+            short = [DIFFERS.format(wanted=int(i.quantity), name=by_id[int(i.item_id)].name,
+                                    left=by_id[int(i.item_id)].quantity)
+                     for i in inputs if by_id[int(i.item_id)].quantity < int(i.quantity)]
+            if not short:
+                return named, recipe, ""
+            if near is None:
+                near = (named, recipe, " · ".join(short[:3]))
+        if near is not None:
+            return near
+        return sorted(gone, key=lambda l: (-l.quantity, l.name)), None, ""
 
     def name_again(self, question: "Question") -> bool:
         """Re-read a question that is still waiting, with the rule as it is now.
@@ -481,6 +584,7 @@ class ForgeWatch:
 
 
 __all__ = [
-    "_inputs_of","ForgeWatch", "Question", "Questions", "Left", "counts_from", "armory_counts",
+    "_inputs_of","ForgeWatch", "Question", "Questions", "Matched", "write_down", "Left",
+    "counts_from", "armory_counts",
            "bought_on_the_trading_post", "name_list", "LEAD", "ASKS", "SUB", "YES", "NO",
            "LAST_SEEN", "QUESTIONS", "FOLD_AT"]

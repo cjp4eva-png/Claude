@@ -12,6 +12,12 @@ Mystic Crafting addon has carried that recipe all along (Recipe 10469901).
 never asked.  Now both are, a recipe only explains the arrival when **all** of
 its inputs left, and a question already waiting is read again with the new rule
 rather than left to be answered on the old one.
+
+And from block 4, section 1.3, a recipe that explains the arrival answers the
+question instead of narrowing it: this forge is written down as "seen on your
+account, matched the known recipe" and he is never asked about it.  The naming
+rule is still what a question uses when one is asked - a near miss, or nothing on
+record - so it is still tested here.
 """
 
 from __future__ import annotations
@@ -21,7 +27,8 @@ import sqlite3
 import unittest
 from pathlib import Path
 
-from compass.forgewatch import ForgeWatch, Question, Questions, Left, _inputs_of
+from compass.forgewatch import (ForgeWatch, Matched, Question, Questions, Left, _inputs_of,
+                                write_down)
 
 from tests.compass_support import make_settings, temp_root
 
@@ -98,33 +105,34 @@ class TheAddonsRecipeIsOnRecordTests(unittest.TestCase):
         return ForgeWatch(self.root / "state", names=NAMES, goals=(),
                           archive_root=self.root / "archive", recipes_for=recipes_for)
 
-    def test_the_bands_words_name_the_four_gifts_and_not_the_eighteen(self) -> None:
+    def test_the_four_gifts_explain_it_and_he_is_not_asked_at_all(self) -> None:
+        """His own case, under the rule as it is now: the addon's recipe explains
+        the arrival, so there is nothing to ask and nothing waiting on him."""
         watch = self.a_watch(self.addon.forge_recipes)
         watch.look(HELD_BEFORE, now=BEFORE)
-        question = watch.look(HELD_AFTER, now=AFTER)
-        self.assertIsNotNone(question)
-        self.assertEqual(
-            "Gift of Janthir Wanderlust appeared, and a Gift of Lowland Shore, a Gift of Janthir "
-            "Syntri, a Gift of Mistburned Barrens and a Gift of Bava Nisos left. Did you forge "
-            "Gift of Janthir Wanderlust from these?", question.words)
-        self.assertTrue(question.from_recipe)
+        seen = watch.look(HELD_AFTER, now=AFTER)
+        self.assertIsInstance(seen, Matched)
+        self.assertEqual("Gift of Janthir Wanderlust", seen.item)
+        self.assertIn("matched the known recipe", seen.words)
+        self.assertEqual([], Questions.load(self.root / "state").questions)
 
     def test_they_are_named_in_the_recipes_own_order(self) -> None:
         watch = self.a_watch(self.addon.forge_recipes)
         watch.look(HELD_BEFORE, now=BEFORE)
-        question = watch.look(HELD_AFTER, now=AFTER)
-        self.assertEqual([SHORE, SYNTRI, BARRENS, BAVA], [l.item_id for l in question.left])
+        seen = watch.look(HELD_AFTER, now=AFTER)
+        self.assertEqual([SHORE, SYNTRI, BARRENS, BAVA], [l.item_id for l in seen.left])
 
-    def test_yes_opens_the_form_with_exactly_those_four_rows(self) -> None:
+    def test_the_line_it_writes_down_carries_exactly_those_four_rows(self) -> None:
         watch = self.a_watch(self.addon.forge_recipes)
         watch.look(HELD_BEFORE, now=BEFORE)
-        question = watch.look(HELD_AFTER, now=AFTER)
+        seen = watch.look(HELD_AFTER, now=AFTER)
+        recipe = write_down(self.root / "state", seen, now=AFTER)
         self.assertEqual(
             [{"item_id": SHORE, "name": "Gift of Lowland Shore", "quantity": 1},
              {"item_id": SYNTRI, "name": "Gift of Janthir Syntri", "quantity": 1},
              {"item_id": BARRENS, "name": "Gift of Mistburned Barrens", "quantity": 1},
              {"item_id": BAVA, "name": "Gift of Bava Nisos", "quantity": 1}],
-            question.for_screen()["left"])
+            [i.to_dict() for i in recipe.inputs])
 
     def test_a_made_up_arrival_with_no_recipe_on_record_lists_everything_that_left(self) -> None:
         """The block's second truth, and the behaviour that must not change: with
@@ -167,8 +175,8 @@ class TheAddonsRecipeIsOnRecordTests(unittest.TestCase):
 
         watch = self.a_watch(on_record)
         watch.look(HELD_BEFORE, now=BEFORE)
-        question = watch.look(HELD_AFTER, now=AFTER)
-        self.assertEqual([BAVA, SHORE, BARRENS, SYNTRI], [l.item_id for l in question.left],
+        seen = watch.look(HELD_AFTER, now=AFTER)
+        self.assertEqual([BAVA, SHORE, BARRENS, SYNTRI], [l.item_id for l in seen.left],
                          "the order he wrote down, not the addon's")
 
     def test_both_kinds_of_recipe_have_their_inputs_read(self) -> None:

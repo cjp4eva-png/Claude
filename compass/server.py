@@ -51,7 +51,7 @@ from gw2api.settings import Settings
 from .account import FAST_AREAS, AccountState, fetch_account_rows, fetch_characters
 from .command import API_KINDS, CADENCES, Mine, OWN_WORDS
 from .recipes import (DISCIPLINES, MYSTIC_FORGE, Disagreements, Input as RecipeInput, RecipeBook,
-                      SEEN_AND_CONFIRMED, YOU_TOLD_ME)
+                      SEEN_AND_CONFIRMED, YOU_TOLD_ME, forged_at)
 from .screens import command as command_screen
 from .screens.command import PARKING_KIND
 from .sources.estreya import load_events
@@ -742,6 +742,7 @@ class AppState:
         # behind that walk against 26 to 46 otherwise.
         with self._engine_for_a_plan():
             plans, reservations = plan_all(store, graph=graph, earned=earned,
+                                           forged=forged_at(self.settings.storage.state_directory),
                                            data=self.requirements(), achievements=self.achievements(),
                                            index=self.project_index(earned),
                                            acquisition_text=self.acquisition_text(),
@@ -1931,10 +1932,15 @@ class AppState:
         from .alerts import KIND_WATCH, read_log
         from .gemstore import read_changes
 
+        from .recipes import forged_words, matched_forges
+
         since = self.last_looked()
         met = len(read_log(self.settings.storage.state_directory, kind=KIND_WATCH, since=since))
         store = len(read_changes(self.settings.storage.state_directory, since=since))
-        line = command_screen.quiet_line(last_looked=since, met=met, store=store)
+        # And the forges nobody had to be asked about, said once (block 4, section 1.3).
+        forged = [forged_words(r) for r in
+                  matched_forges(self.settings.storage.state_directory, since=since)]
+        line = command_screen.quiet_line(last_looked=since, met=met, store=store, forged=forged)
         # And a NAS that is not answering, in the same plain sentence every
         # screen says it in: the Command Center said nothing on 16 September.
         from . import nas
@@ -2414,10 +2420,10 @@ class AppState:
                 if not self.wait_for_the_copy():
                     return
             elif self.viewer:
-                from .viewer import merge_from_the_master, seed_from_the_mirror, take_the_master_once
+                from .viewer import keep_our_own_records, merge_from_the_master, seed_from_the_mirror
 
                 try:
-                    take_the_master_once(self.settings, log=self.log)
+                    keep_our_own_records(self.settings, log=self.log)
                     seed_from_the_mirror(self.settings, log=self.log)
                     merge_from_the_master(self.settings, log=self.log)
                 except Exception as exc:  # noqa: BLE001 - the window opens on what it has

@@ -1748,10 +1748,13 @@ class ProjectWorld:
 
     def plans(self):
         def make():
+            from .recipes import forged_at
+
             return plan_all(self.store, graph=self.graph, earned=self.earned, data=self.data,
                             achievements=self.achievements, index=self.index,
                             acquisition_text=self.acquisition_text, masteries=self.masteries,
-                            events=self.events, event_facts=self.event_facts, seen=self.seen)
+                            events=self.events, event_facts=self.event_facts, seen=self.seen,
+                            forged=forged_at(self.settings.storage.state_directory))
 
         found = make()
         # What these routes pay in, worked out the way a Get more walk works it

@@ -88,7 +88,11 @@ def a_full_mirror(mirror: Path) -> None:
     put(mirror, "state/refresh/health.json", "{}")
     put(mirror, "state/refresh/last-build.json", "{}")
     put(mirror, "state/positions/latest.json", "{}")
-    put(mirror, "owner/projects/projects.json", '{"projects": []}')
+    # One record in it, because his files reach this PC by merging record by record
+    # now (block 4, section 1.2) rather than being copied whole.
+    put(mirror, "owner/projects/projects.json",
+        '{"projects": [{"id": "p1", "name": "Aurora", "kind": "item", '
+        '"changed_at": "2026-09-17T12:00:00+00:00", "changed_on": "DEDICATED-PC"}]}')
     put(mirror, "peers/SOMEONE/health.json", "{}")
     put(mirror, "parts/archive.json", "{}")
     say_published(mirror, **{name: T0 for name in ALL_PARTS})

@@ -24,6 +24,14 @@ Two kinds of line say how the recipe came to be known:
 ``seen on your account, you confirmed``
     Compass saw a legendary arrive while its inputs left, asked him, and he said
     yes.  The words say both halves: Compass saw it, he confirmed it.
+``seen on your account, matched the known recipe``
+    Compass saw the same thing, and a recipe already on record - his own, the
+    addon's, the API's or the wiki's - explains it exactly.  There is nothing to
+    ask him: the line records that it happened and when (block 4, section 1.3).
+
+Every line carries an id, when it changed and the machine that changed it, like
+the records in block 3's seven files.  The file is appended to and never
+rewritten, and the two PCs merge it by taking the lines they have not got.
 """
 
 from __future__ import annotations
@@ -45,6 +53,8 @@ FILENAME = "you-told-me.jsonl"
 #: and they reach the screen unchanged.
 YOU_TOLD_ME = "you told me"
 SEEN_AND_CONFIRMED = "seen on your account, you confirmed"
+#: A forge the data already explained: written down, never asked about.
+MATCHED_THE_RECIPE = "seen on your account, matched the known recipe"
 
 #: Where a recipe happens, when it happens at the forge.  Anything else is a
 #: crafting discipline or a vendor's name, and both are only ever picked from a
@@ -119,9 +129,11 @@ class YourRecipe:
         happened and that he confirmed it - the time matters there, because it is
         the thing he is being asked to remember.
         """
-        if self.source == SEEN_AND_CONFIRMED:
+        if self.source in (SEEN_AND_CONFIRMED, MATCHED_THE_RECIPE):
+            said = ("you confirmed" if self.source == SEEN_AND_CONFIRMED
+                    else "matched the known recipe")
             return f"forged on {day_and_month(self.seen_at or self.recorded_at)} at " \
-                   f"{clock(self.seen_at or self.recorded_at)}, you confirmed"
+                   f"{clock(self.seen_at or self.recorded_at)}, {said}"
         return f"{YOU_TOLD_ME} · {day_and_month(self.recorded_at)}"
 
     @property
@@ -244,15 +256,19 @@ class RecipeBook:
         return cls(recipes, decisions, path=path)
 
     def _append(self, row: Mapping[str, Any]) -> Path:
+        """One more line, with its id and its stamp, written down for the other PC too.
+
+        Block 4, section 1.1: this file is a record file like block 3's seven.  The
+        line goes through the record machinery, which gives it an id, the time and
+        the machine, and - on a viewer - writes it in the journal the recording PC
+        merges from.  The file itself is still only ever appended to.
+        """
+        from . import records
+
         path = self.path
         if path is None:
             raise ValueError("this recipe book was not loaded from a file, so nothing can be added to it")
-        path.parent.mkdir(parents=True, exist_ok=True)
-        first = not path.is_file() or not path.stat().st_size
-        with path.open("a", encoding="utf-8") as out:
-            if first:
-                out.write(json.dumps({"what": WHAT}) + "\n")
-            out.write(json.dumps(row) + "\n")
+        records.append_records(path, [dict(row)], kind="recipes", heading=WHAT)
         return path
 
     # -- what is in it ------------------------------------------------------
@@ -289,9 +305,12 @@ class RecipeBook:
         """Write one recipe down.  Nothing is replaced; the newest is the one used."""
         if not inputs:
             raise ValueError("a recipe with nothing going into it is not a recipe")
-        same = self._same_already(output_item_id, inputs, where, source)
-        if same is not None:
-            return same                       # a double-click is not a second recipe
+        if source != MATCHED_THE_RECIPE:
+            # A forge Compass matched is an event with its own time: two of them are
+            # two lines.  Everything else: a double-click is not a second recipe.
+            same = self._same_already(output_item_id, inputs, where, source)
+            if same is not None:
+                return same
         recipe = YourRecipe(
             output_item_id=int(output_item_id), output=str(output), output_count=max(1, int(output_count)),
             inputs=tuple(inputs), where=str(where), source=source,
@@ -322,6 +341,46 @@ class RecipeBook:
                               else f"you chose {against or 'the other'} recipe")})
         self.decisions.append(decision)
         return decision
+
+
+def matched_forges(state_dir: str | Path, *, since: str = "") -> list[YourRecipe]:
+    """Every forge a recipe on record explained, oldest first, newest last.
+
+    ``since`` is a time: only the ones seen after it.  This is what the Command
+    Center's quiet line counts and what a plan line reads to know a step was done
+    at the forge while nobody was looking.
+    """
+    book = RecipeBook.load(state_dir)
+    after = _parse(since)
+    found = []
+    for recipe in book.recipes:
+        if recipe.source != MATCHED_THE_RECIPE:
+            continue
+        when = _parse(recipe.seen_at or recipe.recorded_at)
+        if after is not None and (when is None or when <= after):
+            continue
+        found.append(recipe)
+    return sorted(found, key=lambda r: str(r.seen_at or r.recorded_at))
+
+
+def forged_words(recipe: YourRecipe) -> str:
+    """"Gift of Darkness forged at 18:26, matched the known recipe" - the owner's words."""
+    return f"{recipe.output} forged at {clock(recipe.seen_at or recipe.recorded_at)}, " \
+           f"matched the known recipe"
+
+
+def forged_at(state_dir: str | Path) -> dict[str, str]:
+    """Thing made -> when it was last forged with a recipe on record.
+
+    A plan line for a step of that name reads done from this: the forge happened,
+    the data explained it, and nobody had to be asked or to tick anything.
+    """
+    when: dict[str, str] = {}
+    for recipe in matched_forges(state_dir):
+        name = str(recipe.output or "").strip()
+        if name:
+            when[name] = str(recipe.seen_at or recipe.recorded_at)
+    return when
 
 
 #: Where the disagreements are kept: not in his own file, because this is not
@@ -492,5 +551,6 @@ def _recipe_from(row: Mapping[str, Any]) -> YourRecipe | None:
 
 __all__ = ["RecipeBook", "YourRecipe", "Input", "Decision", "Disagreement", "Disagreements",
            "DIRNAME", "FILENAME", "DISAGREEMENTS", "WHAT", "DISAGREES", "THE_WIKI", "THE_ADDON",
-           "YOU_TOLD_ME", "SEEN_AND_CONFIRMED", "MYSTIC_FORGE", "DISCIPLINES",
+           "YOU_TOLD_ME", "SEEN_AND_CONFIRMED", "MATCHED_THE_RECIPE", "MYSTIC_FORGE", "DISCIPLINES",
+           "matched_forges", "forged_words", "forged_at",
            "compare_with_others", "wiki_lists", "day_and_month", "clock"]

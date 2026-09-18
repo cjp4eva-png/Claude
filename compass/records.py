@@ -71,6 +71,8 @@ class RecordFile:
     named_by: Callable[[Mapping[str, Any]], str] = lambda row: str(row.get("id") or "")
     #: Maps inside a record whose keys are records in their own right.
     inner: tuple[str, ...] = ()
+    #: A file of one record per line, appended and never rewritten (his recipes).
+    jsonl: bool = False
     #: What the file is called in a sentence.
     what: str = ""
 
@@ -92,7 +94,31 @@ KINDS: dict[str, RecordFile] = {
                          named_by=lambda row: f"rule:{row.get('number')}", what="your alerts"),
     "questions": RecordFile("questions", ("recipes", "seen-questions.json"), ("questions",),
                             what="the forge questions you answered"),
+    # One line per record, appended and never rewritten: a recipe he told Compass, a
+    # forge Compass matched to a recipe already on record, and what he decided when
+    # somebody else's recipe disagreed with his.  The file travels line by line
+    # (block 4, section 1.1): a viewer journals each new line, and the merge on the
+    # recording PC appends the lines it has not got - union by id, nothing rewritten.
+    "recipes": RecordFile("recipes", ("recipes", "you-told-me.jsonl"), ("lines",), jsonl=True,
+                          named_by=lambda row: _name_a_recipe_line(row),
+                          what="the recipes you told Compass"),
 }
+
+
+def _name_a_recipe_line(row: Mapping[str, Any]) -> str:
+    """What names one line of his recipes file before it has an id.
+
+    A recipe is the same recipe when it makes the same thing, in the same place,
+    from the same ingredients, said the same way, at the same moment - the moment
+    included, because two forges of one recipe are two things that happened.
+    """
+    kind = str(row.get("kind") or "")
+    if kind == "recipe":
+        inputs = ",".join(f"{i.get('item_id')}x{i.get('quantity')}"
+                          for i in row.get("inputs") or () if isinstance(i, Mapping))
+        when = str(row.get("seen_at") or row.get("recorded_at") or "")
+        return f"recipe:{row.get('output_item_id')}:{row.get('where')}:{row.get('source')}:{inputs}:{when}"
+    return f"{kind}:{row.get('output_item_id')}:{row.get('at')}"
 #: The files a viewer and DEDICATED-PC keep in step, in a stable order.
 KIND_NAMES = tuple(KINDS)
 
@@ -428,10 +454,112 @@ def read_payload(path: str | os.PathLike[str], kind: str | None = None) -> dict[
     from .wholefile import read_whole
 
     kind = kind or kind_of(path)
+    if kind and KINDS[kind].jsonl:
+        return read_lines(path)
     read = read_whole(path, what=KINDS[kind].what if kind else "")
     if read.missing or read.data is None:
         return {}
     return dict(read.data) if isinstance(read.data, Mapping) else {}
+
+
+def payload_of(text: str, kind: str) -> dict[str, Any]:
+    """One of his files as it arrived over the network, whichever shape it has."""
+    if KINDS[kind].jsonl:
+        return lines_in(text)
+    found = json.loads(text)
+    return dict(found) if isinstance(found, Mapping) else {}
+
+
+def lines_in(text: str) -> dict[str, Any]:
+    """A one-line-per-record file's content as a payload: its heading, then its records."""
+    what, lines = "", []
+    for said in text.splitlines():
+        said = said.strip()
+        if not said:
+            continue
+        try:
+            row = json.loads(said)
+        except ValueError:
+            continue
+        if not isinstance(row, Mapping):
+            continue
+        if set(row) == {"what"}:
+            what = str(row["what"])
+            continue
+        lines.append(dict(row))
+    return {"what": what, "lines": lines}
+
+
+def read_lines(path: str | os.PathLike[str]) -> dict[str, Any]:
+    """A one-line-per-record file as a payload: its heading, then its records.
+
+    A line nobody can read is left out rather than stopping the read: the file is
+    appended to while it is being read, so the last line can be half-written.
+    """
+    path = Path(path)
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return {}
+    return lines_in(text)
+
+
+def append_records(path: str | os.PathLike[str], rows: Iterable[Mapping[str, Any]], *,
+                   kind: str | None = None, settings: Any = None, log: Any = None,
+                   now: Callable[[], _dt.datetime] | None = None, machine: str | None = None,
+                   journal: bool = True, heading: str = "") -> Merged:
+    """Add lines to an append-only record file: nothing in it is ever rewritten.
+
+    A line this file already has - by its id, or by what names it when it has none -
+    is not added again, so the same line arriving twice from the other PC is one line
+    here.  This is the whole of the merge for such a file: union by id.
+    """
+    path = Path(path)
+    kind = kind or kind_of(path)
+    if kind is None or not KINDS[kind].jsonl:
+        raise ValueError(f"{path.name} is not one of the owner's line-by-line record files")
+    described = KINDS[kind]
+    settings = settings if settings is not None else _SETTINGS
+    machine = machine or machine_now()
+    at = (now or _now)()                   # read here, never a default fixed when this module loaded
+    result = Merged(path=path, payload={})
+    with FileLock(path):
+        disk = read_payload(path, kind)
+        there = records_in(disk, kind)
+        named = {described.named_by(row) for row in there.values()}
+        add: list[dict[str, Any]] = []
+        for row in rows:
+            row = {k: v for k, v in dict(row).items() if k != "__list__"}
+            if str(row.get("id") or "") in there or described.named_by(row) in named:
+                continue                                  # this file already has this line
+            row.setdefault("id", new_id())
+            row.setdefault("changed_at", at.isoformat())
+            row.setdefault("changed_on", machine)
+            add.append(row)
+            named.add(described.named_by(row))
+        if add:
+            _append_lines(path, add, heading or described.what)
+            result.changed.extend(add)
+            if journal:
+                _journal(settings, kind, path, result, at, machine, log=log)
+        result.payload = {"what": disk.get("what") or heading,
+                          "lines": [dict(row) for row in there.values()] + add}
+    note_loaded(path, result.payload, kind)
+    if log is not None and add:
+        log.debug("%s: %d line(s) added", path.name, len(add))
+    return result
+
+
+def _append_lines(path: Path, rows: Iterable[Mapping[str, Any]], heading: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    first = not path.is_file() or not path.stat().st_size
+    with path.open("a", encoding="utf-8") as out:
+        if first and heading:
+            out.write(json.dumps({"what": heading}) + "\n")
+        for row in rows:
+            out.write(json.dumps(row, default=str) + "\n")
+        out.flush()
+        os.fsync(out.fileno())
 
 
 def save_merged(path: str | os.PathLike[str], payload: Mapping[str, Any], *, kind: str | None = None,
@@ -711,11 +839,50 @@ def give_ids(settings: Any, *, log: Any = None) -> dict[str, int]:
         if not without:
             continue
         note_loaded(path, payload, kind)
-        save_merged(path, payload, kind=kind, settings=settings, log=log, journal=False)
+        if described.jsonl:
+            _ids_line_by_line(path, payload, kind, machine=machine_now(), log=log)
+        else:
+            save_merged(path, payload, kind=kind, settings=settings, log=log, journal=False)
         given[kind] = len(without)
         if log is not None:
             log.info("%s: %d record(s) were given an id and a stamp", "/".join(described.parts), len(without))
     return given
+
+
+def _ids_line_by_line(path: Path, payload: Mapping[str, Any], kind: str, *, machine: str,
+                      log: Any = None) -> None:
+    """The one rewrite an append-only file ever has: the day it is given ids.
+
+    Each line keeps its own time - a recipe says when it was recorded, a forge when it
+    was seen - so a line written in July does not arrive stamped today and outrank a
+    change the other PC made this morning.  The file as it was is kept beside it.
+    """
+    when = _at_the_file(path)
+    lines = []
+    for row in records_in(payload, kind).values():
+        row = {k: v for k, v in dict(row).items() if k != "__list__"}
+        row.setdefault("id", new_id())
+        said = str(row.get("seen_at") or row.get("recorded_at") or row.get("at") or "")
+        row["changed_at"] = str(row.get("changed_at") or said or when)
+        row["changed_on"] = str(row.get("changed_on") or machine)
+        lines.append(row)
+    _keep_before_ids(path, log)
+    heading = str(payload.get("what") or KINDS[kind].what)
+    tmp = path.with_name(path.name + ".ids.tmp")
+    with tmp.open("w", encoding="utf-8") as out:
+        out.write(json.dumps({"what": heading}) + "\n")
+        for row in lines:
+            out.write(json.dumps(row, default=str) + "\n")
+    replace_patiently(tmp, path)
+    note_loaded(path, {"what": heading, "lines": lines}, kind)
+
+
+def _at_the_file(path: Path) -> str:
+    """When the file itself was last written, for a line that carries no time at all."""
+    try:
+        return _dt.datetime.fromtimestamp(path.stat().st_mtime, tz=_dt.timezone.utc).isoformat()
+    except OSError:
+        return _now().isoformat()
 
 
 def catch_up_from_the_journal(settings: Any, *, log: Any = None) -> int:
@@ -762,6 +929,14 @@ def apply_line(state_dir: str | os.PathLike[str], line: Mapping[str, Any], *, se
     at = (now or _now)()
     settings = settings if settings is not None else _SETTINGS
     master = master_machine(settings)
+    if described.jsonl:
+        # Append-only: his recipes file takes the other PC's line if it has not got it,
+        # and nothing already in it is ever rewritten.
+        if not isinstance(record, Mapping):
+            return ""                                    # a tombstone has no meaning here
+        added = append_records(path, [record], kind=kind, settings=settings, log=log,
+                               now=now, journal=False)
+        return _words(kind, dict(record)) if added.changed else ""
     with FileLock(path):
         disk = read_payload(path, kind)
         theirs = records_in(disk, kind)
@@ -804,8 +979,10 @@ def _words(kind: str, row: Mapping[str, Any], *, was: Mapping[str, Any] | None =
            removed: bool = False) -> str:
     """"project Aurora priority High -> Low (changed 14:31)"."""
     what = {"projects": "project", "earned": "row", "mine": "list entry", "watch": "watch condition",
-            "holdbacks": "held back", "alerts": "alert", "questions": "forge answer"}[kind]
-    name = str(row.get("name") or row.get("item") or row.get("what") or row.get("id") or "")
+            "holdbacks": "held back", "alerts": "alert", "questions": "forge answer",
+            "recipes": "recipe"}[kind]
+    name = str(row.get("name") or row.get("item") or row.get("output") or row.get("what")
+               or row.get("id") or "")
     when = _at(row.get("changed_at") or row.get("removed_at"))
     clock = when.astimezone().strftime("%H:%M") if when else "?"
     if removed:
@@ -818,6 +995,7 @@ def _words(kind: str, row: Mapping[str, Any], *, was: Mapping[str, Any] | None =
 
 
 __all__ = ["RecordFile", "KINDS", "KIND_NAMES", "Merged", "FileLock", "kind_of", "new_id", "records_in",
+           "read_lines", "lines_in", "payload_of", "append_records",
            "catch_up_from_the_journal", "give_ids", "use", "settings_here",
            "record_key", "tombstones_in", "stamp_record", "merge_record", "save_merged", "read_payload",
            "note_loaded", "loaded_keys", "append_journal", "read_journal", "trim_journal", "journal_path",

@@ -829,6 +829,7 @@ class PlanBuilder:
     def __init__(self, *, graph: Graph, earned: EarnedTable | None = None,
                  pinned: Mapping[str, int] | None = None,
                  said_done: Mapping[str, str] | None = None,
+                 forged: Mapping[str, str] | None = None,
                  reserved: Mapping[int, int] | None = None,
                  reserved_to: Mapping[int, list[tuple[str, int, bool]]] | None = None,
                  pace: Mapping[str, float] | None = None,
@@ -902,6 +903,12 @@ class PlanBuilder:
         self.earned = earned or EarnedTable()
         self.pinned = dict(pinned or {})
         self.said_done = dict(said_done or {})
+        #: Thing made -> when Compass saw it forged with a recipe on record behind it.
+        #: A step of that name is done: it happened, the data explained it, and nobody
+        #: was asked and nobody has to tick it (block 4, section 1.3).
+        self.forged = dict(forged or {})
+        #: The project being walked, set when a build starts.
+        self.project: Any = None
         #: The way he picked for a step on the Item screen, by step name.  His
         #: choice wins over the cheapest route: he said how he wants to do it.
         self.chosen = {k: dict(v) for k, v in (chosen or {}).items()}
@@ -959,7 +966,17 @@ class PlanBuilder:
 
     # -- one goal ------------------------------------------------------------
 
+    def _forged_at(self, name: str) -> str:
+        """When this was forged with a recipe on record, if it was since this project
+        started.  A forge from before it began says nothing about its steps."""
+        said = self.forged.get(name) or ""
+        started = str(getattr(self.project, "started_at", "") or "")
+        if said and started and said < started:
+            return ""
+        return said
+
     def build(self, project: Project) -> Plan:
+        self.project = project
         plan = Plan(project=project)
         self.named_events = set()
         item = self._item(project)
@@ -2246,6 +2263,14 @@ class PlanBuilder:
             return line
         if said:
             line.state, line.marked, line.said_done_at = DONE, "done today, you said", said
+            line.time = "done"
+            return line
+        forged = self._forged_at(step.name)
+        if forged:
+            from ..recipes import clock
+
+            line.state, line.said_done_at = DONE, forged
+            line.marked = f"done, Compass saw you forge it at {clock(forged)}"
             line.time = "done"
             return line
         gone = self._gone(step.name)

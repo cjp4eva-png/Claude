@@ -65,19 +65,24 @@ class TwoLooksAtTheAccountTests(unittest.TestCase):
 
     def test_with_a_recipe_on_record_the_band_reads_as_the_board_has_it(self) -> None:
         # The owner's own example, word for word: his recipe's order is the order
-        # he knows it in, so that is the order the question names them in.
+        # he knows it in, so that is the order the question names them in.  His
+        # recipe asks for two tributes and one left, so there is still a question
+        # here: a recipe that fits exactly is answered rather than asked (block 4,
+        # section 1.3, and tests/test_a_forge_the_data_explains.py).
         from compass.recipes import Input
 
         book = RecipeBook.load(self.root / "state")
         book.add(output_item_id=CONFLUX, output="Conflux", where="Mystic Forge",
                  inputs=[Input(WORLD, "Gift of the World", 1), Input(BAND, "Attuned Mist Band (Infused)", 1),
-                         Input(TRIBUTE, "Mystic Tribute", 1), Input(CONQUERING, "Gift of Conquering", 1)])
+                         Input(TRIBUTE, "Mystic Tribute", 2), Input(CONQUERING, "Gift of Conquering", 1)])
         watch = a_watch(self.root, recipes_for=book.for_output)
         watch.look(self.before(), now=FIRST)
         question = watch.look({CONFLUX: 1, 9: 250}, now=LATER)
-        self.assertEqual("Conflux appeared, and a Gift of the World, an Attuned Mist Band (Infused), "
-                         "a Mystic Tribute and a Gift of Conquering left. Did you forge Conflux from these?",
-                         question.words)
+        self.assertTrue(question.words.startswith(
+            "Conflux appeared, and a Gift of the World, an Attuned Mist Band (Infused), "
+            "a Mystic Tribute and a Gift of Conquering left. Did you forge Conflux from these?"),
+            question.words)
+        self.assertIn("the recipe says 2 Mystic Tribute; 1 left", question.words)
 
     def test_it_names_what_left_in_that_interval_and_nothing_else(self) -> None:
         self.watch.look(self.before(), now=FIRST)
@@ -123,7 +128,7 @@ class TwoLooksAtTheAccountTests(unittest.TestCase):
         from compass.recipes import Input
 
         book.add(output_item_id=CONFLUX, output="Conflux", where="Mystic Forge",
-                 inputs=[Input(WORLD, "Gift of the World", 1), Input(TRIBUTE, "Mystic Tribute", 1)])
+                 inputs=[Input(WORLD, "Gift of the World", 1), Input(TRIBUTE, "Mystic Tribute", 2)])
         watch = a_watch(self.root, recipes_for=book.for_output)
         watch.look(self.before(), now=FIRST)
         question = watch.look({CONFLUX: 1, 9: 250}, now=LATER)

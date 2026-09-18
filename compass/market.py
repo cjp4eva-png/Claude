@@ -539,7 +539,7 @@ class MarketRecorder:
         job is recording, and this rides along.
         """
         try:
-            from .forgewatch import ForgeWatch, armory_counts, counts_from
+            from .forgewatch import ForgeWatch, Matched, armory_counts, counts_from, write_down
             from .projects import ProjectStore
             from .recipes import RecipeBook
 
@@ -560,12 +560,20 @@ class MarketRecorder:
                                    reference_dir=self.settings.reference.directory,
                                    goals={p.item_id for p in store.projects if p.item_id},
                                    recipes_for=recipes_for)
-                question = watch.look(held, now=self.clock.now())
-                if question is not None:
-                    self.log.info("forge seen %s", fields(item=question.item, id=question.item_id,
-                                                          left=len(question.left),
+                seen = watch.look(held, now=self.clock.now())
+                if isinstance(seen, Matched):
+                    # The data already knew how it is made, so he is not asked: the
+                    # forge is written down and the Command Center says it once.
+                    write_down(state_dir, seen, now=self.clock.now())
+                    self.log.info("forge matched %s", fields(item=seen.item, id=seen.item_id,
+                                                             inputs=len(seen.left), by=seen.whose,
+                                                             note="written down; he was not asked"))
+                elif seen is not None:
+                    self.log.info("forge seen %s", fields(item=seen.item, id=seen.item_id,
+                                                          left=len(seen.left),
                                                           named_by="a recipe on record"
-                                                          if question.from_recipe else "what left"))
+                                                          if seen.from_recipe else "what left",
+                                                          difference=seen.difference or None))
                 # A question asked before the addon's recipes counted named
                 # everything that left.  The rule changed under it, so it is
                 # read again rather than left to be answered on the old one.

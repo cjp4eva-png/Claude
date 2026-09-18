@@ -501,7 +501,11 @@ class Questions:
             store.add(goal)
             earned = EarnedTable.load(state.settings.storage.state_directory)
             with state._engine_lock:                                       # one cost walk at a time
-                plans, reservations = plan_all(store, graph=graph, earned=earned, data=state.requirements(),
+                from compass.recipes import forged_at
+
+                forged = forged_at(state.settings.storage.state_directory)
+                plans, reservations = plan_all(store, graph=graph, earned=earned, forged=forged,
+                                               data=state.requirements(),
                                                achievements=state.achievements(),
                                                index=state.project_index(earned),
                                                acquisition_text=state.acquisition_text(),
