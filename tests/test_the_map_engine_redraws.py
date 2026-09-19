@@ -22,22 +22,65 @@ from pathlib import Path
 
 WEB = Path(__file__).resolve().parent.parent / "compass" / "web"
 
-#: Where Edge is, in the order they are tried.  The window itself runs on the
-#: WebView2 runtime, which is this same engine.
+#: Where a browser of the window's own engine is, in the order they are tried.
+#: Edge first, because the window itself runs on the WebView2 runtime and that is
+#: Edge's engine; then Chrome, which is the same engine again.
 EDGES = (
     Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Microsoft" / "Edge"
     / "Application" / "msedge.exe",
     Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Microsoft" / "Edge"
     / "Application" / "msedge.exe",
+    Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Google" / "Chrome"
+    / "Application" / "chrome.exe",
+    Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Google" / "Chrome"
+    / "Application" / "chrome.exe",
 )
+
+#: The one that really prints a page, worked out once for the whole run.
+_WORKS: "Path | None | str" = "not asked yet"
+
+
+def _prints_a_page(browser: Path) -> bool:
+    """Whether this browser really prints what it is asked to print.
+
+    Measured on 18 September: with the owner's own Edge open - fourteen
+    processes of it - headless Edge hands every url to the running instance and
+    exits at once, printing nothing and writing no screenshot, with no error of
+    any kind.  A test that took that for a fault would call the code broken
+    because a browser window was open, so the harness asks first, and falls
+    through to the next browser of the same engine.  Closing his browser to run
+    a test is not something to do.
+    """
+    import tempfile
+
+    folder = Path(tempfile.mkdtemp(prefix="browser-check-"))
+    try:
+        out = subprocess.run(
+            [str(browser), "--headless=new", "--disable-gpu", "--no-first-run", "--no-sandbox",
+             "--disable-extensions", f"--user-data-dir={folder}", "--virtual-time-budget=2000",
+             "--dump-dom", "data:text/html,<p id=here>yes</p>"],
+            capture_output=True, timeout=120)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return b'id="here"' in out.stdout or b"id=here" in out.stdout
 
 
 def edge() -> Path | None:
+    """A browser of the window's own engine that this machine will really drive."""
+    global _WORKS
+    if _WORKS != "not asked yet":
+        return _WORKS                                        # type: ignore[return-value]
+    found: Path | None = None
     for path in EDGES:
-        if path.is_file():
-            return path
-    found = shutil.which("msedge")
-    return Path(found) if found else None
+        if path.is_file() and _prints_a_page(path):
+            found = path
+            break
+    if found is None:
+        where = shutil.which("msedge") or shutil.which("chrome")
+        if where and _prints_a_page(Path(where)):
+            found = Path(where)
+    _WORKS = found
+    return found
 
 
 #: The four payloads, in the order the page is driven through them: a tiled map,

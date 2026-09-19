@@ -35,14 +35,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-WEB = Path(__file__).resolve().parent.parent / "compass" / "web"
-
-EDGES = (
-    Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Microsoft" / "Edge"
-    / "Application" / "msedge.exe",
-    Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "Microsoft" / "Edge"
-    / "Application" / "msedge.exe",
-)
+from tests.test_the_map_engine_redraws import WEB, edge
 
 #: A 1x1 transparent PNG, so the tiles really load and are really placed: a tile
 #: whose picture fails is taken off the page now (block 8, section 6), and this
@@ -129,14 +122,6 @@ PAGE = """<!doctype html><meta charset="utf-8">
   });
 </script>
 """
-
-
-def edge() -> Path | None:
-    for path in EDGES:
-        if path.is_file():
-            return path
-    found = shutil.which("msedge")
-    return Path(found) if found else None
 
 
 class TheMapRefitsTests(unittest.TestCase):
