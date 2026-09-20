@@ -31,7 +31,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
-from .curated import VendorCost, VendorOffer, vendor_display_name
+from .curated import ForgeIngredient, ForgeRecipe, VendorCost, VendorOffer, vendor_display_name
 
 BLACK_LION_CHEST = 20316
 BLACK_LION_STATUETTE = 86694
@@ -229,6 +229,42 @@ class Gw2AppData:
                     return waypoint
         return None
 
+    # ------------------------------------------------- hand-made recipes --
+
+    #: What each kind of hand-made recipe is called on a row, and where it says
+    #: it happens.  Block 11, section 1: 168 entries over 153 item pages, and
+    #: nothing in Compass read one before - which is why a Perfect Mist Core
+    #: read "no known way to obtain this" while its own page said "double-click
+    #: 4 Mist Core Fragments".
+    CUSTOM_KINDS = {"DoubleClick": ("combine", "double-click {inputs}"),
+                    "Charge": ("combine", "charge it with {inputs}"),
+                    "Interaction": ("visit", "{inputs}"),
+                    "Salvage": ("salvage", "salvage {inputs}")}
+
+    def custom_recipes(self, item_id: int) -> list[ForgeRecipe]:
+        """The ways of MAKING this that only gw2.app's page knows.
+
+        Handed back in the shape the cost model already walks, so a combine is
+        priced, its ingredients become rows, and the screen says what it is -
+        never a second kind of route with a second set of rules.
+        """
+        found: list[ForgeRecipe] = []
+        for entry in self._entries(self.page(item_id), "acquisitionMethods", "customrecipe"):
+            ingredients = _custom_ingredients(entry)
+            if not ingredients:
+                continue
+            said = str(entry.get("kind") or "")
+            kind, shape = self.CUSTOM_KINDS.get(said, ("combine", "{inputs}"))
+            names = " + ".join(f"{i.quantity:,} {_plural(i.name, i.quantity)}" if i.name
+                               else f"{i.quantity:,} of item {i.item_id}" for i in ingredients)
+            found.append(ForgeRecipe(
+                id=-int(entry.get("id") or 0), name=str(entry.get("custom_id") or "").replace("-", " "),
+                output_item_id=int(entry.get("output_item_id") or item_id),
+                output_count=max(1, int(entry.get("output_count_min") or entry.get("output_count") or 1)),
+                ingredients=ingredients, random=str(entry.get("chance_kind") or "Guaranteed") != "Guaranteed",
+                where_words=shape.format(inputs=names), step_kind=kind))
+        return found
+
     # --------------------------------------------------------------- forge --
 
     def forge_expected(self, output_item_id: int) -> list[tuple[frozenset[tuple[int, int]], float]]:
@@ -289,6 +325,32 @@ class Gw2AppData:
         except OSError:
             return False
         return True
+
+
+def _custom_ingredients(entry: Mapping[str, Any]) -> tuple[ForgeIngredient, ...]:
+    """What a hand-made recipe asks for, named from the page's own item list."""
+    by_id = {int(row["id"]): str(row.get("name") or "")
+             for row in (entry.get("ingredient_items") or ())
+             if isinstance(row, Mapping) and str(row.get("id") or "").isdigit()}
+    found: list[ForgeIngredient] = []
+    for raw in entry.get("ingredients") or ():
+        if not isinstance(raw, Mapping) or str(raw.get("type") or "Item").lower() != "item":
+            continue
+        try:
+            ident, many = int(raw.get("id") or 0), int(raw.get("count") or 0)
+        except (TypeError, ValueError):
+            continue
+        if ident and many:
+            found.append(ForgeIngredient(ident, many, by_id.get(ident, "")))
+    return tuple(found)
+
+
+def _plural(name: str, many: int) -> str:
+    """"4 Mist Core Fragments" - only where a count makes it plural."""
+    said = str(name or "")
+    if many <= 1 or not said or said.endswith(("s", "x", "z")):
+        return said
+    return said + "s"
 
 
 def _norm(text: str) -> str:

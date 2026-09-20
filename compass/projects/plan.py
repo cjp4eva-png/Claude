@@ -62,6 +62,20 @@ PLANNED_FOR_SPEED = "the quickest way that fits, because this project is planned
 #:             it runs.
 #:   WAITING - an input of this plan is not done yet.
 READY, WAITING, BLOCKED, DONE = "READY", "WAITING", "BLOCKED", "DONE"
+#: The fifth state, decided by him on 20 September ("AGREED"): BLOCKED means
+#: only that the game stops him today and the row says what opens it; when
+#: Compass simply has no way on record the row says NOT KNOWN, in its own
+#: colour and counted in its own box, so "Blocked 0" can never sit above a row
+#: nobody knows how to get (block 11, section 2).
+NOT_KNOWN = "NOT KNOWN"
+
+#: Two more kinds of row, from the ways gw2.app's pages know: something made by
+#: double-clicking or charging it, and somewhere he goes (block 11, section 1).
+COMBINE, VISIT = "combine", "visit"
+
+#: The one sentence that says Compass does not know, from the one place that may
+#: say it (block 11, section 1).
+from ..everywhere import NOT_KNOWN_ROW  # noqa: E402 - the words, not a cycle
 
 #: The kinds of doing.  A project is a statement of intent to *make* the thing,
 #: so its own line is always one of the making kinds; buying belongs to the
@@ -80,10 +94,23 @@ _OBTAINS: Mapping[str, int] = {
     "unknown": 8, "owned": 9,
 }
 
+def _is_a_loop(step: Any) -> bool:
+    """Whether this child is the cost model saying "that way runs in a circle".
+
+    It is left in the tree as an explanation, not as work: walking it counted
+    the thing a second time, and his Perfect Mist Core read "need 2" the moment
+    a combine's inputs became steps (block 11, section 1).
+    """
+    return step.kind == "unknown" and "a loop" in str(step.note or "")
+
+
 #: Steps whose inputs are themselves steps.  A vendor's price is walked as well
 #: as a recipe's: 250 Orrian Pearls is a thing he has to get.
 DESCEND_INTO: frozenset[str] = frozenset(
-    {"craft", "forge", "open", "salvage", "redeem", "use", "vendor_buy"})
+    {"craft", "forge", "open", "salvage", "redeem", "use", "vendor_buy",
+     # The ways gw2.app's own pages know: four Mist Core Fragments are a step
+     # of his just as much as 250 Orrian Pearls (block 11, section 1).
+     "combine", "visit"})
 
 #: What counts as simply buying the finished thing.  If this is what the cost
 #: model picks for the goal itself, the plan takes the making route instead and
@@ -97,6 +124,8 @@ KIND_OF: Mapping[str, str] = {
     "tp_buy": BUY, "vendor_buy": BUY, "currency": BUY, "redeem": BUY, "gem": BUY,
     "craft": CRAFT,
     "forge": FORGE,
+    # The ways gw2.app's pages know and no recipe table holds (block 11, s. 1).
+    "combine": COMBINE, "visit": VISIT,
     "open": EARN, "salvage": EARN, "salvage_held": EARN, "use": EARN,
 }
 
@@ -117,7 +146,7 @@ SHOWN = 10
 #: ten visible lines should be; WAITING is everything whose inputs are not done,
 #: with the goal's own line last of them; DONE is the record of what is behind
 #: him.
-STATE_ORDER: Mapping[str, int] = {BLOCKED: 1, READY: 2, WAITING: 3, DONE: 4}
+STATE_ORDER: Mapping[str, int] = {BLOCKED: 1, NOT_KNOWN: 2, READY: 3, WAITING: 4, DONE: 5}
 
 
 @dataclass(frozen=True)
@@ -309,6 +338,9 @@ class Summary:
     play_unmeasured: int = 0              # steps whose length nobody has measured
     blocked: int = 0
     blocked_first: str = ""
+    #: The rows nobody knows a way to, counted apart from the blocked ones.
+    not_known: int = 0
+    not_known_first: str = ""
 
     @property
     def fraction(self) -> float:
@@ -336,6 +368,9 @@ class Summary:
 
     def blocked_text(self) -> str:
         return f"{self.blocked:,} step" + ("" if self.blocked == 1 else "s")
+
+    def not_known_text(self) -> str:
+        return f"{self.not_known:,} step" + ("" if self.not_known == 1 else "s")
 
 
 @dataclass
@@ -715,6 +750,26 @@ def _one_forge(line: Line, account: Any) -> None:
     line.waypoints = [where] + [w for w in line.waypoints if w != where]
 
 
+def _reference_folder(graph: Any) -> str:
+    """Where the reference data this graph was built from lives.
+
+    The graph keeps the data, not the folder it came from, so this asks the one
+    thing that always knows: the settings the program loaded.  A plan built in a
+    test with no settings falls back to the loader's own default, which under
+    the path guard is the test's own folder.
+    """
+    for where in (getattr(graph, "reference_dir", ""),
+                  getattr(getattr(graph, "reference", None), "directory", "")):
+        if where:
+            return str(where)
+    try:
+        from gw2api.settings import load_settings
+
+        return str(load_settings(None, require_file=False).reference.directory)
+    except Exception:                                # noqa: BLE001 - no settings is no folder
+        return "."
+
+
 def _clauses_of(said: str) -> list[str]:
     return [part.strip() for part in str(said or "").split(";") if part.strip()]
 
@@ -840,9 +895,16 @@ class PlanBuilder:
                  events: Mapping[str, Mapping[str, Any]] | None = None,
                  event_facts: Mapping[str, Any] | None = None,
                  seen: Mapping[int, Any] | None = None,
+                 everywhere: Any = None,
                  now: _dt.datetime | None = None,
                  max_lines: int = 400) -> None:
         self.graph = graph
+        #: Every source on disk that can speak about a thing, asked in one place
+        #: (block 11, section 1).  A plan never writes "Compass does not know"
+        #: without asking it first; built here when nobody handed one in, so a
+        #: test that builds a PlanBuilder by hand gets the same answers as the
+        #: window.
+        self._everywhere = everywhere
         #: What Black Box's feed has seen drop lately, by item id.  Empty when
         #: nothing has read it, which reads as "nothing seen" rather than as a
         #: fault: the feed is a courtesy on top of the account's own reads.
@@ -1534,9 +1596,19 @@ class PlanBuilder:
             line.unconfirmed = True
             return
         if a_part:
-            # Never a bare name.  Nothing on record is an answer too, and saying
-            # it is better than repeating which collection this belongs to.
-            said(_join("nothing on record says where this comes from", CHECK_IN_GAME))
+            # Never a bare name - and never "nothing on record" before every
+            # source has been asked (block 11, section 1).  Ninety-three parts of
+            # his Obsidian Light Pants plan were places on ArenaNet's own map.
+            way = self._known_way(step.what, getattr(step, "item_id", None))
+            if way is not None:
+                line.kind = way.kind or line.kind
+                if way.waypoint and way.waypoint not in line.waypoints:
+                    line.waypoints.append(way.waypoint)
+                said(way.words)
+                if line.state == BLOCKED:
+                    line.state, line.unblock = READY, ""
+                return
+            said(NOT_KNOWN_ROW)
             line.unconfirmed = True
 
     def _not_unlocked(self, record: Mapping[str, Any]) -> str:
@@ -1909,7 +1981,10 @@ class PlanBuilder:
         def count(nodes: Iterable[Step], within: tuple[int | None, str] | None = None) -> None:
             """Walk the tree, adding up what each thing is wanted for."""
             for node in nodes:
-                if node.kind == "recovered":
+                if node.kind == "recovered" or _is_a_loop(node):
+                    # A route the cost model abandoned because it runs in a
+                    # circle is an explanation, not a need: counting it made his
+                    # Perfect Mist Core read "need 2" (block 11, section 1).
                     continue
                 key = (node.item_id, node.name)
                 if key == within:
@@ -1978,7 +2053,9 @@ class PlanBuilder:
                 # what goes into it, and the order of the plan is the order of
                 # the doing.  A vendor's price is walked too - 250 Orrian Pearls
                 # is a step, and the festival it needs is what makes it wait.
-                self._walk([c for c in step.children if c.kind != "recovered"], plan, seen, depth=depth + 1)
+                self._walk([c for c in step.children
+                            if c.kind != "recovered" and not _is_a_loop(c)],
+                           plan, seen, depth=depth + 1)
             if key in seen or not _act_on(step):
                 continue
             seen.add(key)
@@ -2377,18 +2454,28 @@ class PlanBuilder:
                 shut = self._closed_road(step.name)
                 if shut:
                     line.state = BLOCKED           # every road on record has closed
-                line.unblock = (f"the only road on record: {shut}" if shut else
-                                step.note or "nothing in the data says where this comes from")
-                line.how = line.unblock
-                # The structured data has no road.  The wiki often says in prose what
-                # no property records, and its sentence beats "nothing in the data
-                # says where this comes from", which is only true of the structured
-                # part.  Prose is not a measurement, so it is marked check in game.
-                said = self.acquisition_text.get(step.name)
-                if said:
-                    line.unblock = f"the wiki says: {_shorten(said, PROSE_ON_A_LINE)}"
-                    line.how = _join(line.unblock, CHECK_IN_GAME)
-                    line.unconfirmed = True
+                    line.unblock = f"the only road on record: {shut}"
+                    line.how = line.unblock
+                else:
+                    # Every source, before anything is called unknown (block 11,
+                    # section 1): a hand-made recipe on gw2.app's own page, a
+                    # place on ArenaNet's map, a currency the game describes.
+                    way = self._known_way(step.name, step.item_id)
+                    if way is not None:
+                        line.kind = way.kind or line.kind
+                        line.how = line.unblock = way.words
+                        if way.waypoint and way.waypoint not in line.waypoints:
+                            line.waypoints.append(way.waypoint)
+                        line.unblock = ""
+                    else:
+                        prose = self.acquisition_text.get(step.name)
+                        if prose:
+                            line.how = _shorten(prose, PROSE_ON_A_LINE)
+                            line.unblock = ""
+                            line.unconfirmed = True
+                        else:
+                            line.unblock = step.note or NOT_KNOWN_ROW
+                            line.how = line.unblock
 
         # -- the earned-by-playing table, where no database can answer --------
         row = self.earned.find(step.name, step.item_id) if hasattr(self.earned, "find") else None
@@ -2746,15 +2833,47 @@ class PlanBuilder:
             line.unconfirmed = True
         return _join(said, "replacement if you lose it: see other ways")
 
+    @property
+    def everywhere(self) -> Any:
+        """The one lookup, built from what this plan already has open."""
+        if self._everywhere is None:
+            from ..everywhere import Everywhere
+
+            self._everywhere = Everywhere(
+                reference_dir=_reference_folder(self.graph),
+                graph=self.graph, data=self.data, achievements=self.achievements,
+                curated=getattr(self.graph, "curated", None),
+                recipes=getattr(self.graph, "yours", None),
+                account=getattr(self.graph, "account", None))
+        return self._everywhere
+
+    def _known_way(self, name: str, item_id: int | None = None) -> Any:
+        """The first way any source on disk knows of getting this, or None."""
+        try:
+            found = self.everywhere.ways(item_id=item_id, name=name)
+        except Exception:                            # noqa: BLE001 - a source that will not answer
+            return None
+        return found[0] if found else None
+
     def _last_resort(self, line: Line) -> str:
-        """Something true, when everything else has been taken off a line."""
+        """Something true, when everything else has been taken off a line.
+
+        Every source on disk is asked before this says nothing is known (block
+        11, section 1): the way it finds is the line's own way, not a note.
+        """
         road = self._open_road(line.step)
         if road is not None:
             return road[1]
+        way = self._known_way(line.step, line.item_id)
+        if way is not None:
+            line.kind = way.kind or line.kind
+            if way.waypoint and way.waypoint not in line.waypoints:
+                line.waypoints.append(way.waypoint)
+            return way.words
         prose = self.acquisition_text.get(line.step)
         if prose:
-            return _join(f"the wiki says: {_shorten(prose, PROSE_ON_A_LINE)}", CHECK_IN_GAME)
-        return _join("nothing on record says where this comes from", CHECK_IN_GAME)
+            return _shorten(prose, PROSE_ON_A_LINE)
+        return NOT_KNOWN_ROW
 
     def _chips(self, plan: Plan) -> None:
         """Every chat code on every line becomes a chip, not text in a sentence.

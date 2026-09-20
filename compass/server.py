@@ -960,6 +960,31 @@ class AppState:
         account_at = getattr(getattr(graph, "account", None), "account_at", "") or ""
         return (stamp, self.plan_data_mark(), len(store), account_at)
 
+    def everywhere(self, graph: Any = None) -> Any:
+        """The one lookup over every source on disk (block 11, section 1).
+
+        Built once per resident graph and thrown away with it: the sources it
+        reads are the same files the graph was built from, and a new graph means
+        a new reference folder to ask.
+        """
+        from .everywhere import Everywhere
+
+        if graph is None:
+            graph, _ = self.snapshot()
+        with self.lock:
+            found = getattr(self, "_everywhere", None)
+            if found is not None and found.graph is graph:
+                return found
+        made = Everywhere(reference_dir=self.settings.reference.directory,
+                          state_dir=self.settings.storage.state_directory, graph=graph,
+                          data=self.requirements(), achievements=self.achievements(),
+                          curated=getattr(graph, "curated", None),
+                          recipes=getattr(graph, "yours", None),
+                          account=getattr(graph, "account", None))
+        with self.lock:
+            self._everywhere = made
+        return made
+
     def plan_data_mark(self) -> str:
         """The marks of the parts a plan is built from, as one word."""
         with self.lock:
@@ -1045,6 +1070,7 @@ class AppState:
         # behind that walk against 26 to 46 otherwise.
         with self._engine_for_a_plan():
             plans, reservations = plan_all(store, graph=graph, earned=earned,
+                                           everywhere=self.everywhere(graph),
                                            forged=forged_at(self.settings.storage.state_directory),
                                            data=self.requirements(), achievements=self.achievements(),
                                            index=self.project_index(earned),

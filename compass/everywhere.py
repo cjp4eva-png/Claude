@@ -1,0 +1,607 @@
+"""Every source on disk that can speak about a thing, asked in one place.
+
+Block 11, section 1.  His words on 20 September, after the fourth time in a week
+that he was told "there is no data" when there was: *"YOU KEEP DOING THIS ... SO
+MUCH WASTED TIME AND TOKENS AND MY MONEY BECAUSE OF THIS!!!"*  He was talking to
+the design session; Compass has the same fault, and most of that night's findings
+are cases of it:
+
+* "no known way to obtain this" on a Perfect Mist Core, while gw2.app's own page
+  for it says: double-click four Mist Core Fragments;
+* "nothing on record says where this comes from" on ninety-three places that are
+  all in ArenaNet's map data, on the right map, with coordinates;
+* "cannot tell" on skins the account record answers; a seller with no waypoint, a
+  meta with no timer, a locked collection, a WvW rank.
+
+So there is one lookup, and **only it may say Compass does not know**.  Every
+screen asks it before writing any sentence of that kind; the sentences
+themselves are the constants below and live nowhere else.
+
+What it asks, for one thing, by id and by name:
+
+* his own recorded recipes, ArenaNet's crafting recipes, and the Mystic Crafting
+  addon's recipes - the forge's and the rest;
+* that addon's live vendor offers;
+* **every kind** of entry on gw2.app's page for it, in ``acquisitionMethods`` and
+  in ``usedIn``: vendoritem, containeritem, recipe, mysticforgerecipe,
+  achievement, dailypsna, wvlisting - and ``customrecipe``, which nothing read
+  before this block and which is how a Perfect Mist Core is made;
+* the wiki's facts: who sells it, what contains it, what drops it, where it is
+  gathered, what rewards it;
+* the achievements whose own reward it is;
+* ArenaNet's map data: a name that is a waypoint, a point of interest, a sector
+  or a map is a **place**, and a place is somewhere he can go;
+* the map chests and the timers feed;
+* the wallet: a currency the game describes in its own words.
+
+A viewer PC holds no item pages - its copy takes the packs, the one-file summary
+and the feeds instead (``compass.local_copy``) - so every read of a page goes
+through :class:`compass.graph.gw2app_data.Gw2AppData`, which reads a pack when
+the pages are not there.  Nothing here reads a page file directly.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Iterable, Mapping, Sequence
+
+# ---------------------------------------------------------------- the words --
+#
+# The only sentences in Compass that say it does not know.  They are here, and
+# nowhere else, because a sentence that can be written in six places is a
+# sentence six screens can write without asking (list item 48).
+
+#: A plan row nobody knows a way to.  The picture's own words (page 1, the
+#: NOT KNOWN row).
+NOT_KNOWN_ROW = ('Compass does not know how this is got. Nothing it has says: check in game, '
+                 'and tell Compass with "record how it is made".')
+#: What the Get more tab says in place of a price when no way is on record.
+NOT_KNOWN_COST = "no known way to obtain this"
+#: What a collection says when even the wiki's own page does not say what opens it.
+NOT_KNOWN_UNLOCK = "nothing on record says what unlocks it"
+#: What a gem store row says when nothing can ever tell whether he owns it.
+CANNOT_TELL = "cannot tell"
+
+#: Every one of them, for the test that walks the screens.
+SENTENCES: tuple[str, ...] = (NOT_KNOWN_ROW, NOT_KNOWN_COST, NOT_KNOWN_UNLOCK, CANNOT_TELL,
+                              "nothing on record says where this comes from",
+                              "nothing in the data says where this comes from",
+                              "nothing on record says how to do this",
+                              "nothing on record says the ordinary way to get this")
+
+#: What a row's "kind" column reads for each way this lookup can find.
+CRAFT, FORGE, COMBINE, BUY, OPEN, EARN, VISIT, SALVAGE, GET = (
+    "craft", "forge", "combine", "buy", "open", "earn", "visit", "salvage", "get")
+
+
+@dataclass(frozen=True)
+class Ingredient:
+    """One thing a way asks for: an item of his, or a currency of his wallet."""
+
+    item_id: int
+    quantity: int
+    name: str = ""
+    #: Set instead of ``item_id`` when the game asks for a wallet currency.
+    currency_id: int = 0
+
+    @property
+    def is_currency(self) -> bool:
+        return bool(self.currency_id)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"item_id": self.item_id, "quantity": self.quantity, "name": self.name,
+                "currency_id": self.currency_id}
+
+
+@dataclass(frozen=True)
+class Way:
+    """One way of getting a thing, from whichever source knows it."""
+
+    kind: str
+    #: What the row says in "how, where, who", in plain words.
+    words: str
+    #: Which source knew.  For the report and the tests; never shown to him
+    #: (list item 30: no source talk).
+    source: str
+    ingredients: tuple[Ingredient, ...] = ()
+    place: str = ""
+    waypoint: str = ""
+    #: The thing this way makes or gives, where it is an item of its own.
+    item_id: int | None = None
+    #: A chance rather than a certainty says so on the line.
+    chance: str = ""
+    #: How many one turn of this way gives, where the source says.
+    gives: int = 1
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"kind": self.kind, "words": self.words, "source": self.source,
+                "ingredients": [i.to_dict() for i in self.ingredients], "place": self.place,
+                "waypoint": self.waypoint, "item_id": self.item_id, "chance": self.chance,
+                "gives": self.gives}
+
+
+def _plural_name(name: str, many: int) -> str:
+    """"4 Mist Core Fragments" - only where a count makes it plural."""
+    said = str(name or "")
+    if many <= 1 or not said or said.endswith(("s", "x", "z")):
+        return said
+    return said + "s"
+
+
+def _and_then(parts: Iterable[str]) -> str:
+    said = [p for p in parts if p]
+    if len(said) <= 1:
+        return said[0] if said else ""
+    return " + ".join(said)
+
+
+class Everywhere:
+    """The one lookup.  Built once per read and handed to every screen.
+
+    Every source is read lazily and kept: a plan asks about hundreds of things
+    and the item pages, the map data and the wiki facts are each read once.
+    """
+
+    def __init__(self, *, reference_dir: str | Path, state_dir: str | Path | None = None,
+                 graph: Any = None, data: Any = None, gw2app: Any = None, curated: Any = None,
+                 recipes: Any = None, account: Any = None,
+                 achievements: Mapping[int, Mapping[str, Any]] | None = None) -> None:
+        self.reference_dir = Path(reference_dir)
+        self.state_dir = Path(state_dir) if state_dir else None
+        self.graph = graph
+        #: The wiki's facts (compass.projects.requirements.RequirementData).
+        self._data = data
+        self._gw2app = gw2app
+        self._curated = curated
+        self._recipes = recipes
+        self.account = account
+        self._achievements = achievements
+        self._places: dict[str, tuple[str, Any]] | None = None
+        self._rewarded_by: dict[int, list[tuple[int, str]]] | None = None
+        self._api_recipes: dict[int, list[Any]] | None = None
+        self._currencies: dict[int, Mapping[str, Any]] | None = None
+        self._asked: dict[tuple[int, str], tuple[Way, ...]] = {}
+
+    # -- the sources, each read once -----------------------------------------
+
+    @property
+    def gw2app(self) -> Any:
+        if self._gw2app is None:
+            from .graph.gw2app_data import Gw2AppData
+
+            bundled = not (self.reference_dir / "gw2app" / "items").is_dir()
+            self._gw2app = Gw2AppData(self.reference_dir, bundled=bundled)
+        return self._gw2app
+
+    @property
+    def curated(self) -> Any:
+        if self._curated is None and self.graph is not None:
+            self._curated = getattr(self.graph, "curated", None)
+        return self._curated
+
+    @property
+    def data(self) -> Any:
+        return self._data
+
+    def item(self, item_id: int) -> Any:
+        """The API's own record of an item, or None."""
+        reference = getattr(self.graph, "reference", None)
+        items = getattr(reference, "items", None) if reference is not None else None
+        return items.get(int(item_id)) if items else None
+
+    def _named(self, name: str) -> Any:
+        reference = getattr(self.graph, "reference", None)
+        if reference is None or not name:
+            return None
+        found = getattr(reference, "by_name", None)
+        try:
+            return found(name) if callable(found) else None
+        except Exception:                                # noqa: BLE001 - a name nobody knows
+            return None
+
+    # -- the map data --------------------------------------------------------
+
+    def place(self, name: str) -> tuple[str, Any] | None:
+        """``(map name, Place)`` where this name is somewhere on ArenaNet's map.
+
+        Ninety-three rows of his Obsidian Light Pants plan read "nothing on
+        record says where this comes from"; every one of them is the name of a
+        waypoint or a point of interest, on the right map, with coordinates.
+        """
+        if self._places is None:
+            self._places = {}
+            try:
+                from .maps.places import maps_on_disk
+
+                for found in maps_on_disk(str(self.reference_dir)).values():
+                    for one in found.places:
+                        key = _key(one.name)
+                        if key and key not in self._places:
+                            self._places[key] = (found.name, one)
+            except Exception:                            # noqa: BLE001 - no map data is an answer
+                self._places = {}
+        return self._places.get(_key(name))
+
+    # -- the achievements ----------------------------------------------------
+
+    def rewarded_by(self, item_id: int) -> list[tuple[int, str]]:
+        """The achievements whose own reward is this item: ``(id, name)``."""
+        if self._rewarded_by is None:
+            self._rewarded_by = {}
+            for record in (self._achievements or {}).values():
+                name = str(record.get("name") or "")
+                for reward in record.get("rewards") or ():
+                    if str(reward.get("type")) == "Item" and reward.get("id"):
+                        self._rewarded_by.setdefault(int(reward["id"]), []).append(
+                            (int(record.get("id") or 0), name))
+        return self._rewarded_by.get(int(item_id), [])
+
+    # -- ArenaNet's recipes --------------------------------------------------
+
+    def api_recipes(self, item_id: int) -> list[Any]:
+        reference = getattr(self.graph, "reference", None)
+        by_output = getattr(reference, "recipes_by_output", None) if reference is not None else None
+        if by_output is not None:
+            return list(by_output.get(int(item_id)) or ())
+        if self._api_recipes is None:
+            from .forgewatch import api_recipes_by_output
+
+            self._api_recipes = {k: list(v) for k, v in
+                                 api_recipes_by_output(self.reference_dir).items()}
+        return list(self._api_recipes.get(int(item_id)) or ())
+
+    # -- the wallet ----------------------------------------------------------
+
+    def currency(self, currency_id: int) -> Mapping[str, Any] | None:
+        """The game's own record of a currency: its name, icon and description."""
+        if self._currencies is None:
+            self._currencies = {}
+            path = self.reference_dir / "api-currencies" / "currencies.jsonl"
+            if path.is_file():
+                try:
+                    for line in path.read_text(encoding="utf-8").splitlines():
+                        row = json.loads(line)
+                        row = row.get("data", row)
+                        if row.get("id") is not None:
+                            self._currencies[int(row["id"])] = row
+                except (OSError, ValueError):
+                    self._currencies = {}
+        return self._currencies.get(int(currency_id))
+
+    def currency_named(self, name: str) -> Mapping[str, Any] | None:
+        self.currency(0)                                 # loads them
+        for row in (self._currencies or {}).values():
+            if _key(str(row.get("name") or "")) == _key(name):
+                return row
+        return None
+
+    # ------------------------------------------------------------- the ask --
+
+    def knows(self, *, item_id: int | None = None, name: str = "") -> bool:
+        """Whether ANY source on disk can say how this thing is got."""
+        return bool(self.ways(item_id=item_id, name=name))
+
+    def ways(self, *, item_id: int | None = None, name: str = "") -> tuple[Way, ...]:
+        """Every way on record of getting this, from every source, in one list.
+
+        The order is the order a row would rather say: what makes it, then who
+        sells it, then what it comes out of, then what is earned, then where it
+        is.  Nothing here ranks them by price - that is the cost model's work -
+        and nothing here invents anything: a way is in this list because a file
+        on his disk says so.
+        """
+        key = (int(item_id or 0), _key(name))
+        if key in self._asked:
+            return self._asked[key]
+        found: list[Way] = []
+        if item_id:
+            found += self._recipes_for(int(item_id))
+            found += self._page_ways(int(item_id))
+            found += self._vendor_ways(int(item_id))
+            found += self._achievement_ways(int(item_id))
+        if name:
+            found += self._wiki_ways(name)
+            found += self._place_ways(name)
+            found += self._currency_ways(name)
+        said = tuple(_without_doubles(found))
+        self._asked[key] = said
+        return said
+
+    # -- one source at a time ------------------------------------------------
+
+    def _recipes_for(self, item_id: int) -> list[Way]:
+        """What makes it: his own recipes, ArenaNet's, and the addon's."""
+        found: list[Way] = []
+        book = self._recipes
+        if book is not None:
+            for recipe in book.for_output(item_id):
+                found.append(Way(kind=FORGE if _is_forge(recipe) else CRAFT,
+                                 words=_recipe_words(recipe), source="your own recipes",
+                                 ingredients=_ingredients_of(recipe), item_id=item_id,
+                                 gives=int(getattr(recipe, "output_count", 1) or 1)))
+        for recipe in self.api_recipes(item_id):
+            found.append(Way(kind=CRAFT, words=_recipe_words(recipe), source="api-recipes",
+                             ingredients=_ingredients_of(recipe), item_id=item_id,
+                             gives=int(getattr(recipe, "output_count", 1) or 1)))
+        addon = self.curated
+        if addon is not None:
+            try:
+                for recipe in addon.forge_recipes(item_id):
+                    if recipe.random:
+                        continue
+                    found.append(Way(kind=FORGE, words=_recipe_words(recipe),
+                                     source="the addon's forge recipes",
+                                     ingredients=_ingredients_of(recipe), item_id=item_id,
+                                     gives=int(recipe.output_count or 1)))
+                for recipe in addon.other_recipes(item_id):
+                    found.append(Way(kind=CRAFT, words=_recipe_words(recipe),
+                                     source="the addon's recipes",
+                                     ingredients=_ingredients_of(recipe), item_id=item_id,
+                                     gives=int(recipe.output_count or 1)))
+            except Exception:                            # noqa: BLE001 - a database that will not answer
+                pass
+        return found
+
+    def _page_ways(self, item_id: int) -> list[Way]:
+        """gw2.app's page for it, every kind of entry.
+
+        ``customrecipe`` is the one nothing read before block 11: 168 entries
+        over 153 pages, of four kinds - Interaction, Salvage, DoubleClick and
+        Charge - and a Perfect Mist Core is one of them.
+        """
+        try:
+            page = self.gw2app.page(item_id)
+        except Exception:                                # noqa: BLE001 - no page is an answer
+            return []
+        if not page:
+            return []
+        found: list[Way] = []
+        for entry in (page.get("data") or {}).get("acquisitionMethods") or ():
+            if not isinstance(entry, Mapping):
+                continue
+            for kind, body in entry.items():
+                if not isinstance(body, Mapping):
+                    continue
+                way = self._way_of(kind, body, item_id)
+                if way is not None:
+                    found.append(way)
+        return found
+
+    def _way_of(self, kind: str, body: Mapping[str, Any], item_id: int) -> Way | None:
+        """One entry of a gw2.app page, in the words a row would say."""
+        if kind == "customrecipe":
+            return self._custom_recipe(body, item_id)
+        if kind == "vendoritem":
+            vendor = body.get("vendor") or {}
+            who = str(vendor.get("name") or "").strip()
+            where = ", ".join(str(l) for l in (vendor.get("locations") or ()))
+            if not who:
+                return None
+            return Way(kind=BUY, words=", ".join(p for p in (who, where) if p),
+                       source="gw2.app's page", place=where, item_id=item_id,
+                       waypoint=str(((vendor.get("waypoint") or {}) or {}).get("chat_link") or ""),
+                       ingredients=_page_ingredients(body))
+        if kind == "containeritem":
+            container = (body.get("container") or body.get("input_item")
+                         or (body.get("ingredient_items") or [{}])[0] or {})
+            said = str(container.get("name") or "").strip()
+            if not said:
+                return None
+            chance = str(body.get("chance_kind") or "")
+            return Way(kind=OPEN, words=f"open {said}", source="gw2.app's page",
+                       item_id=item_id, chance="" if chance in ("", "Guaranteed") else chance.lower(),
+                       gives=max(1, int(body.get("output_item_count") or 1)))
+        if kind in ("recipe", "mysticforgerecipe"):
+            inputs = _page_ingredients(body)
+            if not inputs:
+                return None
+            made = COMBINE if kind == "recipe" and not body.get("disciplines") else (
+                FORGE if kind == "mysticforgerecipe" else CRAFT)
+            where = "Mystic Forge: " if kind == "mysticforgerecipe" else ""
+            return Way(kind=made, words=where + _and_then(
+                f"{i.quantity:,} {i.name}" if i.name else f"{i.quantity:,} of item {i.item_id}"
+                for i in inputs), source="gw2.app's page", ingredients=inputs, item_id=item_id,
+                gives=max(1, int(body.get("output_item_count") or 1)))
+        if kind == "achievement":
+            said = str((body.get("achievement") or {}).get("name") or body.get("name") or "")
+            return Way(kind=EARN, words=f"a reward of {said}" if said else "",
+                       source="gw2.app's page", item_id=item_id) if said else None
+        if kind == "dailypsna":
+            return Way(kind=BUY, words="a Pact Supply Network Agent, one a day",
+                       source="gw2.app's page", item_id=item_id)
+        if kind == "wvlisting":
+            return Way(kind=BUY, words="the Wizard's Vault", source="gw2.app's page",
+                       item_id=item_id)
+        return None
+
+    #: What each kind of hand-made recipe is called on a row, in his words.
+    CUSTOM_WORDS = {"DoubleClick": ("combine", "double-click {inputs}"),
+                    "Interaction": ("visit", "{inputs}"),
+                    "Salvage": ("salvage", "salvage {inputs}"),
+                    "Charge": ("combine", "charge it with {inputs}")}
+
+    def _custom_recipe(self, body: Mapping[str, Any], item_id: int) -> Way | None:
+        """A way the game has and no recipe table holds (block 11, section 1).
+
+        The Perfect Mist Core is the case that found it: its page says
+        ``{"customrecipe": {"kind": "DoubleClick", "ingredients": [4 Mist Core
+        Fragments]}}`` and Compass read none of it, so the row said "no known
+        way to obtain this".
+        """
+        inputs = _page_ingredients(body)
+        said = str(body.get("kind") or "")
+        kind, shape = self.CUSTOM_WORDS.get(said, (COMBINE, "{inputs}"))
+        names = _and_then(f"{i.quantity:,} {_plural_name(i.name, i.quantity)}" if i.name
+                          else f"{i.quantity:,} of item {i.item_id}" for i in inputs)
+        if not names and not str(body.get("custom_id") or ""):
+            return None
+        words = shape.format(inputs=names or str(body.get("custom_id") or "").replace("-", " "))
+        chance = str(body.get("chance_kind") or "")
+        return Way(kind=kind, words=words, source="gw2.app's page (a hand-made recipe)",
+                   ingredients=inputs, item_id=item_id,
+                   chance="" if chance in ("", "Guaranteed") else chance.lower(),
+                   gives=max(1, int(body.get("output_item_count") or 1)))
+
+    def _vendor_ways(self, item_id: int) -> list[Way]:
+        """The addon database's live offers: who sells it and what they ask."""
+        addon = self.curated
+        if addon is None:
+            return []
+        try:
+            offers = addon.vendor_offers(item_id)
+        except Exception:                                # noqa: BLE001
+            return []
+        found = []
+        for offer in offers:
+            where = ", ".join(offer.locations)
+            found.append(Way(kind=BUY, words=", ".join(p for p in (offer.vendor_name, where) if p),
+                             source="the addon's vendors", place=where, item_id=item_id,
+                             ingredients=tuple(
+                                 Ingredient(item_id=c.id if c.kind == "item" else 0,
+                                            quantity=c.amount, currency_id=c.id if c.kind == "currency" else 0)
+                                 for c in offer.costs)))
+        return found
+
+    def _achievement_ways(self, item_id: int) -> list[Way]:
+        return [Way(kind=EARN, words=f"a reward of {name}", source="api-achievements",
+                    item_id=item_id)
+                for _id, name in self.rewarded_by(item_id) if name]
+
+    #: The wiki's acquisition properties, and what a row calls each.
+    WIKI_ROADS = {"Sells item": (BUY, "Has vendor", "sold by"),
+                  "Contains item": (OPEN, "Contained in", "it comes out of"),
+                  "Drops item": (EARN, "Dropped by", "dropped by"),
+                  "Gathered item": (EARN, "Gathered from", "gather it from"),
+                  "Rewards item": (EARN, "Rewarded by", "rewarded by")}
+
+    def _wiki_ways(self, name: str) -> list[Way]:
+        if self.data is None or not name:
+            return []
+        found = []
+        try:
+            facts = self.data.for_page(name, group="acquisition")
+        except Exception:                                # noqa: BLE001
+            return []
+        for fact in facts:
+            road = self.WIKI_ROADS.get(fact.property)
+            if road is None:
+                continue
+            kind, field_name, verb = road
+            where = ((fact.extra or {}).get(field_name) or [""])[0]
+            if not where:
+                continue
+            found.append(Way(kind=kind, words=f"{verb} {where}", source="the wiki's facts",
+                             place=where))
+        return found
+
+    def _place_ways(self, name: str) -> list[Way]:
+        """A name that is somewhere on the map is somewhere he can go."""
+        found = self.place(name)
+        if found is None:
+            return []
+        map_name, one = found
+        what = str(one.kind or "place").replace("_", " ")
+        return [Way(kind=VISIT, words=f"the {what} {one.name} in {map_name}",
+                    source="api-continents", place=map_name,
+                    waypoint=str(getattr(one, "chat_link", "") or ""))]
+
+    def _currency_ways(self, name: str) -> list[Way]:
+        """A wallet currency, described the way the game describes it.
+
+        List item 36: "PvP League Ticket - one of 3 containers: it comes out of
+        Envelope of 5 League Tickets" is not how a player gets tickets.  The
+        game's own description is: "Earned when crossing division thresholds
+        during PvP league seasons."
+        """
+        row = self.currency_named(name)
+        if row is None:
+            return []
+        said = str(row.get("description") or "").strip()
+        if not said:
+            return []
+        return [Way(kind=EARN, words=said[0].lower() + said[1:] if said[:1].isupper() and
+                    not said.startswith("Earned") else said, source="api-currencies")]
+
+
+def _key(name: str) -> str:
+    return re.sub(r"\s+", " ", str(name or "")).strip().lower()
+
+
+def _is_forge(recipe: Any) -> bool:
+    return "forge" in str(getattr(recipe, "where", "") or "").lower()
+
+
+def _ingredients_of(recipe: Any) -> tuple[Ingredient, ...]:
+    """One recipe's ingredients, whichever kind of recipe it is.
+
+    His own recorded recipes call them ``inputs``; the addon's call them
+    ``ingredients``; ArenaNet's carry a kind so a currency is not read as an
+    item.  One reader, because a row shows them all the same way.
+    """
+    found: list[Ingredient] = []
+    for raw in (getattr(recipe, "inputs", None) or getattr(recipe, "ingredients", None) or ()):
+        kind = str(getattr(raw, "kind", "") or "Item")
+        ident = int(getattr(raw, "item_id", 0) or getattr(raw, "id", 0) or 0)
+        many = int(getattr(raw, "quantity", 0) or getattr(raw, "count", 0) or 0)
+        name = str(getattr(raw, "name", "") or "")
+        if kind.lower() == "currency":
+            found.append(Ingredient(item_id=0, quantity=many, name=name, currency_id=ident))
+        elif ident:
+            found.append(Ingredient(item_id=ident, quantity=many, name=name))
+    return tuple(found)
+
+
+def _page_ingredients(body: Mapping[str, Any]) -> tuple[Ingredient, ...]:
+    """The ingredients of one gw2.app entry, items and currencies alike.
+
+    An entry names what it wants by id; the names sit beside it in
+    ``ingredient_items`` and ``ingredient_currencies``, in the same order the
+    page lists them, so a row can read "double-click 4 Mist Core Fragments"
+    rather than "4 of item 77531".
+    """
+    items = [row for row in body.get("ingredient_items") or () if isinstance(row, Mapping)]
+    monies = [row for row in body.get("ingredient_currencies") or () if isinstance(row, Mapping)]
+    by_id = {int(row["id"]): str(row.get("name") or "")
+             for row in items + monies if str(row.get("id") or "").isdigit()}
+    found: list[Ingredient] = []
+    for raw in body.get("ingredients") or ():
+        if not isinstance(raw, Mapping):
+            continue
+        try:
+            ident, many = int(raw.get("id") or 0), int(raw.get("count") or 0)
+        except (TypeError, ValueError):
+            continue
+        kind = str(raw.get("type") or "Item").lower()
+        name = str((raw.get("item") or {}).get("name") or raw.get("name") or by_id.get(ident, ""))
+        if kind == "currency":
+            found.append(Ingredient(item_id=0, quantity=many, name=name, currency_id=ident))
+        elif ident:
+            found.append(Ingredient(item_id=ident, quantity=many, name=name))
+    return tuple(found)
+
+
+def _recipe_words(recipe: Any) -> str:
+    """"250 Fine Rift Essence + 100 Masterwork Rift Essence + ..."."""
+    return _and_then(f"{i.quantity:,} {i.name}" if i.name else f"{i.quantity:,} of item {i.item_id}"
+                     for i in _ingredients_of(recipe))
+
+
+def _without_doubles(found: Sequence[Way]) -> list[Way]:
+    """One way per (kind, words): two sources saying the same thing are one way."""
+    out: list[Way] = []
+    seen: set[tuple[str, str]] = set()
+    for way in found:
+        key = (way.kind, _key(way.words))
+        if key in seen or not way.words:
+            continue
+        seen.add(key)
+        out.append(way)
+    return out
+
+
+__all__ = ["Everywhere", "Way", "Ingredient", "SENTENCES", "NOT_KNOWN_ROW", "NOT_KNOWN_COST",
+           "NOT_KNOWN_UNLOCK", "CANNOT_TELL",
+           "CRAFT", "FORGE", "COMBINE", "BUY", "OPEN", "EARN", "VISIT", "SALVAGE", "GET"]

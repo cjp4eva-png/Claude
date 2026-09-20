@@ -1746,11 +1746,28 @@ class ProjectWorld:
     #: What Black Box's feed has seen drop today, by item id.
     seen: dict
 
+    @property
+    def everywhere(self):
+        """Every source on disk, asked in one place (block 11, section 1)."""
+        from .everywhere import Everywhere
+
+        found = getattr(self, "_everywhere", None)
+        if found is None:
+            found = Everywhere(reference_dir=self.settings.reference.directory,
+                               state_dir=self.settings.storage.state_directory, graph=self.graph,
+                               data=self.data, achievements=self.achievements,
+                               curated=getattr(self.graph, "curated", None),
+                               recipes=getattr(self.graph, "yours", None),
+                               account=getattr(self.graph, "account", None))
+            object.__setattr__(self, "_everywhere", found)
+        return found
+
     def plans(self):
         def make():
             from .recipes import forged_at
 
             return plan_all(self.store, graph=self.graph, earned=self.earned, data=self.data,
+                            everywhere=self.everywhere,
                             achievements=self.achievements, index=self.index,
                             acquisition_text=self.acquisition_text, masteries=self.masteries,
                             events=self.events, event_facts=self.event_facts, seen=self.seen,

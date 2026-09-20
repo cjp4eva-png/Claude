@@ -1486,6 +1486,16 @@ class Graph:
                     self._ledger.restore(before)
                     options.append((self._forge_step(item, shortfall, forge, depth=depth, stack=stack | {item.id}), 0))
                     states.append(self._ledger.snapshot())
+            # And the ways only gw2.app's own page knows: double-click four
+            # fragments, charge a thing, salvage it (block 11, section 1).  The
+            # same walk, so its ingredients become rows like any recipe's.
+            if self.gw2app is not None:
+                for made in self.gw2app.custom_recipes(item.id):
+                    self._ledger.restore(before)
+                    options.append((self._forge_step(item, shortfall, made, depth=depth,
+                                                     stack=stack | {item.id}), 0))
+                    states.append(self._ledger.snapshot())
+            if self.curated is not None:
                 for offer in self.curated.vendor_offers(item.id):
                     self._ledger.restore(before)
                     options.append((self._vendor_step(item, shortfall, offer, depth=depth, stack=stack | {item.id}), 0))
@@ -2023,7 +2033,12 @@ class Graph:
                                                {"item_id": item.id, "item": item.name, "recipe": forge.name,
                                                 "ours": round(ours, 3), "gw2app": expected, "recorded_attempts": distribution.attempts})
         where_words = forge.where_words or "Mystic Forge"
-        note = f"{where_words} {runs:,}x" + (f", makes {produced:,}" if produced != quantity else "") + chance_note
+        # A way that is not the forge says its own words once: "double-click 4
+        # Mist Core Fragments", not that sentence followed by "1x" (block 11,
+        # section 1).  How many turns it takes is the row's own arithmetic.
+        plainly = bool(forge.step_kind) and forge.step_kind not in ("forge", "craft")
+        note = (where_words if plainly else f"{where_words} {runs:,}x") + (
+            f", makes {produced:,}" if produced != quantity and not plainly else "") + chance_note
         if forge.random:
             if distribution is not None and distribution.success_probability > 0:
                 confidence = worst(confidence, "estimated")

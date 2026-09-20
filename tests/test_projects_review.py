@@ -207,9 +207,12 @@ class RemediesTests(unittest.TestCase):
 
 
 class WhatTheWikiSaysTests(unittest.TestCase):
-    """An uncurated step shows the wiki's own sentence, marked check in game."""
+    """An uncurated step shows the sentence itself - never where it came from."""
 
-    def test_the_sentence_replaces_nothing_in_the_data_says(self) -> None:
+    def test_the_sentence_is_the_lines_own_way(self) -> None:
+        # Block 11: the words say the fact, not the dataset (list item 30), and
+        # a thing nobody can price is not a thing that is blocked: the sentence
+        # is how, and nothing sits in unblock.
         from compass.graph.model import Step
         builder = PlanBuilder(graph=a_graph(),
                               acquisition_text={"Mordrem Bloom": "Rewards for successful event "
@@ -218,9 +221,9 @@ class WhatTheWikiSaysTests(unittest.TestCase):
         step = Step("unknown", 99, "Mordrem Bloom", 1, None, "unknown",
                     "nothing in the data says where this comes from")
         line = builder._line(step, Plan(project=Project(name="x")))
-        self.assertIn("the wiki says:", line.unblock)
-        self.assertIn("Brisban Wildlands", line.unblock)
-        self.assertIn("check in game", line.how)
+        self.assertIn("Brisban Wildlands", line.how)
+        self.assertNotIn("the wiki says", line.how)
+        self.assertEqual("", line.unblock)
         self.assertTrue(line.unconfirmed)
 
     def test_without_a_sentence_it_still_says_what_it_does_not_know(self) -> None:
