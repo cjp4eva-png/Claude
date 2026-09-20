@@ -131,6 +131,7 @@ PARTS: tuple[CopyPart, ...] = (
     CopyPart("recorder-health", files=("state/market/market-health.json",)),
     CopyPart("puller-health", files=("state/gw2app/health.json",)),
     CopyPart("refresh-health", files=("state/refresh/health.json", "state/refresh/last-build.json")),
+    CopyPart("gemstore", files=("state/market/gemstore-changes.jsonl",)),
     CopyPart("position", files=("state/positions/latest.json",)),
     CopyPart("reference", folders=("reference",), skip_dirs=("gw2app",), last=("reference/manifest.json",)),
     CopyPart("archive", folders=("archive/market",)),

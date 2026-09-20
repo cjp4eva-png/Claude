@@ -1630,11 +1630,11 @@ class AppState:
         nothing is worked out from one.  What he owns is shown only for skins,
         which the API can confirm, and reads "cannot tell" for everything else.
         """
-        from .gemstore import GONE, owns, read_changes, skins_by_name
+        from .gemstore import GONE, changes_for, owns, skins_by_name
         from .screens import market as screen
 
         since = (now - _dt.timedelta(days=screen.GEM_DAYS)).isoformat()
-        changes = read_changes(self.settings.storage.state_directory, since=since)
+        changes = changes_for(self.settings, since=since)
         exchange = getattr(graph.market, "exchange", None)
         by_name = self.skin_names()
         account = getattr(graph, "account", None)
@@ -1768,9 +1768,17 @@ class AppState:
         """Read one item's prices and book from the game, this second.
 
         Two requests at interactive priority, and nothing else: not the whole
-        market, not the account, and nothing written to the archive.  The window
-        keeps the answer for its own screens until the recorder's next sweep
-        overtakes it.
+        market, not the account, and nothing written to the archive or the
+        mirror.  The window keeps the answer for its own screens until the
+        recorder's next sweep overtakes it.
+
+        On every PC (block 10, section 8).  ``commerce/prices`` and
+        ``commerce/listings`` are public - they need no key at all - and this
+        used to answer "this PC has no API key; prices are read on DEDICATED-PC
+        and published at 03:21" on the machine he plays on.  His words: "i
+        shouldnt have to wait until dedicated pc reads the prices ... if im
+        manually trying to update it should."  The account is a different
+        question and still says where it is read.
         """
         from gw2api.client import Priority
 
@@ -2384,13 +2392,13 @@ class AppState:
         wiped before he had read it.
         """
         from .alerts import KIND_WATCH, read_log
-        from .gemstore import read_changes
+        from .gemstore import changes_for
 
         from .recipes import forged_words, matched_forges
 
         since = self.last_looked()
         met = len(read_log(self.settings.storage.state_directory, kind=KIND_WATCH, since=since))
-        store = len(read_changes(self.settings.storage.state_directory, since=since))
+        store = len(changes_for(self.settings, since=since))
         # And the forges nobody had to be asked about, said once (block 4, section 1.3).
         forged = [forged_words(r) for r in
                   matched_forges(self.settings.storage.state_directory, since=since)]

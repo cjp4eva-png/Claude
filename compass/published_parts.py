@@ -95,10 +95,19 @@ def refresh_parts(settings: Any) -> list[Part]:
                                                    skip_files=REFERENCE_SKIPPED_FILES)
                 if not path.name.endswith(".previous")]
 
+    from .gemstore import DIRNAME as GEMSTORE_DIR, FILENAME as GEMSTORE_CHANGES
+
     return [
         Part("reference", datasets, prune=("reference/",), last=("reference/manifest.json",), every=3600.0),
         Part("refresh-health", lambda: one(state / "refresh" / "health.json", "state/refresh/health.json")
              + one(state / "refresh" / "last-build.json", "state/refresh/last-build.json"),
+             yields=False, every=60.0),
+        # What moved in the gem store, written by this job when it adopts a list.
+        # It is not a record of his, so nothing merges it and no journal carries
+        # it: it travels the way the job's other products travel, and the window
+        # on the other PC reads the copy (block 10, section 7).
+        Part("gemstore", lambda: one(state / GEMSTORE_DIR / GEMSTORE_CHANGES,
+                                     f"state/{GEMSTORE_DIR}/{GEMSTORE_CHANGES}"),
              yields=False, every=60.0),
     ]
 

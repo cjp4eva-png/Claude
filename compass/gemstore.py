@@ -234,9 +234,29 @@ def write_changes(state_dir: str | Path, changes: Sequence[Change]) -> Path:
     return path
 
 
+def changes_for(settings: Any, *, since: str = "") -> list[Change]:
+    """Everything written down, newest first - read where this PC keeps it.
+
+    The refresh job writes this file on the PC that adopts the gem store list,
+    and only there.  It is published with the refresh job's other products and
+    copied by the viewer's local copy, so a window on the other PC reads the
+    copy: on CHINO-DESKTOP the box said "Nothing has changed since Wednesday 9
+    September" while seventy-nine changes were on record (block 10, section 7).
+
+    One reader, which knows which PC it is on.  A viewer never writes it.
+    """
+    from .viewer import state_for_reading
+
+    return read_changes_at(state_for_reading(settings, DIRNAME, FILENAME), since=since)
+
+
 def read_changes(state_dir: str | Path, *, since: str = "") -> list[Change]:
-    """Everything written down, newest first."""
-    path = changes_path(state_dir)
+    """Everything written down on THIS PC, newest first."""
+    return read_changes_at(changes_path(state_dir), since=since)
+
+
+def read_changes_at(path: Path, *, since: str = "") -> list[Change]:
+    """Everything one copy of the record says, newest first."""
     if not path.is_file():
         return []
     out: list[Change] = []
@@ -273,6 +293,7 @@ def note_adoption(state_dir: str | Path, reference_dir: str | Path, *, live: Pat
 
 
 __all__ = ["Change", "changes_between", "changes_path", "write_changes", "read_changes",
+           "read_changes_at", "changes_for",
            "note_adoption", "entries_of", "read_copy", "seen_in_history",
            "skins_by_name", "owns",
            "NEW", "BACK", "BACK_UNKNOWN", "PRICE_DOWN", "SALE", "GONE", "KINDS", "WORDS",
