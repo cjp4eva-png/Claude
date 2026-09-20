@@ -1562,13 +1562,20 @@ class AppState:
         return found
 
     def reader(self):
-        """The window's own reader of Black Box's archive, started once."""
+        """The window's own reader of Black Box's archive, started once.
+
+        Two files where Black Box is running here: its live archive on this PC
+        and the combined copy every computer backs up into (block 10, section
+        9).  Where the live one is not there, the combined copy is the whole
+        feed, as it always was.
+        """
         from .blackbox import Reader
 
         with self.lock:
             found = getattr(self, "_reader", None)
             if found is None:
-                found = Reader(self.settings.drops.archive_path)
+                found = Reader(self.settings.drops.archive_path,
+                               live_path=self.settings.drops.live_archive_path)
                 self._reader = found
         return found
 
@@ -1589,6 +1596,49 @@ class AppState:
             self._seen = (found, None)
         self.reader().look()
         return found
+
+    def drops_since(self, *, day: str = "", after: str = "", which: str = "",
+                    search: str = "", at_least: int = 0) -> dict[str, Any]:
+        """The rows of one day that landed after ``after``, for the page's own poll.
+
+        Block 10, section 9.  While the Drops tab is showing and the source is
+        live, the page asks for this every couple of seconds; nearly every ask
+        is one small indexed query that answers nothing.  When something has
+        landed, the day is read again properly - the same classification the
+        whole tab is built from, never a shortcut - and only the rows newer than
+        what the page holds come back, through the filters it has set.
+        """
+        from .blackbox import today as _today
+        from .screens import drops as screen
+
+        reader = self.reader()
+        day = day or _today()
+        which = which or screen.ALL
+        found = reader.newer_than(after, day=day) if after else []
+        if not found:
+            return {"day": day, "rows": [], "live": reader.live_here, "newest": after,
+                    "read_at": _clock(_utc(utc_now()))}
+        fresh = self._day_verdicts(day)
+        whole = [screen.row_of(event, verdict) for event, verdict in fresh["verdicts"]]
+        ours = [dict(row) for row in self._trade_rows() if str(row.get("day") or "") == day]
+        rows = [row for row in whole if str(row.get("at") or "") >= str(after)]
+        kept = [row for row in rows
+                if screen.matches(row, which=which, search=search, at_least=at_least)]
+        kept.sort(key=lambda r: str(r.get("at") or ""), reverse=True)
+        # The day's heading, in the server's own words and the same arithmetic
+        # the whole tab is built with, so the counts on screen follow the rows.
+        together = whole + ours
+        on_screen = [row for row in together
+                     if screen.matches(row, which=which, search=search, at_least=at_least)]
+        recorded = int(fresh.get("counted") or len(whole)) + len(ours)
+        read_at = _clock(_utc(fresh.get("read_at"))) if fresh.get("read_at") else ""
+        return {"day": day, "rows": kept, "live": reader.live_here,
+                "newest": max((str(r.get("at") or "") for r in whole), default=after),
+                "counted": fresh.get("counted"), "read_at": read_at,
+                "heading": screen.day_heading(
+                    day, shown=len(on_screen), read=len(together), recorded=recorded,
+                    drops=sum(1 for r in on_screen if r.get("kind") == screen.KIND_DROP),
+                    read_at=read_at, now=utc_now())}
 
     #: How far back the Drops tab will list days.  The recorder started on
     #: 2026-09-10; this is generous enough that a search across "every recorded
@@ -2117,7 +2167,7 @@ class AppState:
                             searched_every_day=searched_every_day,
                             archive_path=self.settings.drops.archive_path,
                             black_box_from=first_event, trades_from=trades_from,
-                            swapped=swapped, bad_date=bad_date)
+                            swapped=swapped, bad_date=bad_date, live=reader.live_here)
 
     #: How often a day may be read again when the archive says it has moved.  The
     #: rows used to be kept for the reader's ten minutes while the count beside
@@ -2147,7 +2197,10 @@ class AppState:
             if not reader.due() and not moved:
                 return held
             since = (now - held["read_at"]).total_seconds() if held.get("read_at") else None
-            if since is not None and since < self.DAY_AGAIN_SECONDS:
+            # A live source is never held for the minute: the file is on this
+            # disk and the whole point of reading it is that a drop is on the
+            # screen within a few seconds of landing (block 10, section 9).
+            if not reader.live_here and since is not None and since < self.DAY_AGAIN_SECONDS:
                 return held                          # read again, but never twice in a minute
         if not reader.archive.present and reader.archive.unreachable:
             # The NAS is not answering: the rows read before it stopped stay on
@@ -4132,6 +4185,12 @@ class CompassHandler(BaseHTTPRequestHandler):
                 self._json({"band": state.band()})
             elif path.startswith("/api/alert-sound/"):
                 self._alert_sound(state, path[len("/api/alert-sound/"):])
+            elif path == "/api/drops/since":
+                self._json(state.drops_since(
+                    day=(query.get("day") or [""])[0], after=(query.get("after") or [""])[0],
+                    which=(query.get("which") or [""])[0],
+                    search=(query.get("search") or [""])[0],
+                    at_least=int((query.get("at_least") or ["0"])[0] or 0)))
             elif path == "/api/drops":
                 self._json(state.drops_screen(
                     since=(query.get("from") or [""])[0],

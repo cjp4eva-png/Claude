@@ -410,6 +410,7 @@ which line to look at and why.
 | Setting | Default | What it does |
 |---|---|---|
 | `archive_path` | `\\192.168.1.88\NAZ\GW2BlackBox-rebuild\archives\DEDICATED-PC\archive.db` | GW2 Black Box's drop archive, which Compass reads and never writes. The default is the combined copy Black Box publishes to the NAS, which is a few hours behind; point this at the archive on the computer you play on and the drop feed becomes live. |
+| `live_archive_path` | `%LocalAppData%\BlackBoxArchive\archive.db` | GW2 Black Box's live archive on this computer - the file it is writing as you play. Where it exists, the Drops tab shows this computer's own drops from it within a few seconds, and everything other computers recorded from the combined copy above. Read, never written. |
 | `backups_directory` | `\\192.168.1.88\NAZ\GW2BlackBox-rebuild\archives` | The NAS folder GW2 Black Box backs each computer's archive up into, one folder per computer. The health window reads it to say when each computer last backed its drops up. Read, never written. |
 
 #### `graph` — the conversion graph: what you choose to override

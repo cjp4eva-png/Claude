@@ -48,6 +48,9 @@ HIS = {
     "reference.local_files_directory": r"N:\GW2 Compass",
     "drops.archive_path": r"\\192.168.1.88\NAZ\GW2BlackBox-rebuild\archives\DEDICATED-PC\archive.db",
     "drops.backups_directory": r"\\192.168.1.88\NAZ\GW2BlackBox-rebuild\archives",
+    # Black Box's live file on the PC he plays on: the one a test that named
+    # no path of its own would have read (block 10, section 9).
+    "drops.live_archive_path": r"C:\Users\Alvaro\AppData\Local\BlackBoxArchive\archive.db",
     "market.watchlist_file": r"C:\Users\Alvar\GW2Compass\config\watchlist.json",
     "viewer.local_copy_directory": r"C:\Users\Alvar\GW2Compass\copy",
 }

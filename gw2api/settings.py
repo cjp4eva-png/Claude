@@ -101,6 +101,11 @@ WEB_REFERENCE_SOURCES: tuple[str, ...] = (
 #: reads it and never writes it; see compass/blackbox.py for why this copy and
 #: not the one under %LocalAppData%.
 DEFAULT_DROP_ARCHIVE = r"\\192.168.1.88\NAZ\GW2BlackBox-rebuild\archives\DEDICATED-PC\archive.db"
+#: Where GW2 Black Box keeps the archive it is writing right now, on the machine
+#: it is running on.  Where this file exists, the Drops tab reads this PC's own
+#: rows from it as they land (block 10, section 9); where it does not, nothing
+#: changes and the combined copy above is the whole feed.
+DEFAULT_LIVE_DROP_ARCHIVE = r"%LocalAppData%\BlackBoxArchive\archive.db"
 DEFAULT_DROP_BACKUPS = r"\\192.168.1.88\NAZ\GW2BlackBox-rebuild\archives"
 DEFAULT_USER_AGENT = "GW2Compass/0.1 (+https://github.com/cjp4eva-png/Claude)"
 DEFAULT_WIKI_API_URL = "https://wiki.guildwars2.com/api.php"
@@ -384,6 +389,11 @@ OPTIONS: tuple[Option, ...] = (
            "The default is the combined copy Black Box publishes to the NAS, which "
            "is a few hours behind; point this at the archive on the computer you "
            "play on and the drop feed becomes live."),
+    Option("drops.live_archive_path", TEXT, DEFAULT_LIVE_DROP_ARCHIVE,
+           "GW2 Black Box's live archive on this computer - the file it is writing as "
+           "you play. Where it exists, the Drops tab shows this computer's own drops "
+           "from it within a few seconds, and everything other computers recorded from "
+           "the combined copy above. Read, never written."),
     Option("drops.backups_directory", TEXT, DEFAULT_DROP_BACKUPS,
            "The NAS folder GW2 Black Box backs each computer's archive up into, one "
            "folder per computer. The health window reads it to say when each computer "
@@ -811,6 +821,7 @@ class DropsSettings:
     """Where Black Box's archive is.  Read-only, always."""
 
     archive_path: str = DEFAULT_DROP_ARCHIVE
+    live_archive_path: str = DEFAULT_LIVE_DROP_ARCHIVE
     backups_directory: str = DEFAULT_DROP_BACKUPS
 
 
@@ -1079,6 +1090,7 @@ def settings_from_values(
         ),
         drops=DropsSettings(
             archive_path=expand_path(str(values["drops.archive_path"]), env),
+            live_archive_path=expand_path(str(values["drops.live_archive_path"]), env),
             backups_directory=expand_path(str(values["drops.backups_directory"]), env),
         ),
         reference=ReferenceSettings(
@@ -1146,6 +1158,7 @@ PATHS_IN_SETTINGS: tuple[tuple[str, str], ...] = (
     ("reference.tiles_directory", "the map's tile cache"),
     ("reference.local_files_directory", "the hand-loaded files"),
     ("drops.archive_path", "Black Box's archive"),
+    ("drops.live_archive_path", "Black Box's live archive on this PC"),
     ("drops.backups_directory", "Black Box's backups"),
     ("market.watchlist_file", "the watchlist"),
     ("viewer.local_copy_directory", "the local copy"),

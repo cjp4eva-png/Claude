@@ -15,7 +15,12 @@
                 datesSet: false, typing: null, open: false,
                 // Which days he has opened out past the newest fifty; forgotten
                 // whenever a new answer arrives, like every other fold.
-                showAllDays: {} };
+                showAllDays: {},
+                // The live feed (block 10, section 9): the newest row this page
+                // holds, the keys it has already drawn, and the timer that asks
+                // for what has landed since.  Nothing polls unless this PC is
+                // where Black Box is writing and this tab is the one showing.
+                newest: "", keys: {}, ticking: 0 };
 
   function api(path) {
     return fetch(path, { cache: "no-store" }).then(function (r) { return r.json(); });
@@ -63,9 +68,81 @@
       state.since = d.since;
       state.until = d.until;
       state.filter = d.which || "all";
+      rememberWhatIsOnScreen(d);
       render(d);
+      keepUp();
       return d;
     });
+  }
+
+  // ------------------------------------------------------ the live feed ----
+  // Where Black Box is writing on this PC, a drop is on this page within about
+  // three seconds of landing: every couple of seconds the page asks for the
+  // rows newer than the newest it holds, which is one small query and usually
+  // no rows at all.  Nothing is asked while another screen is showing, and
+  // nothing is asked at all when the rows come off the NAS copy - that file
+  // moves every few hours.
+  function rememberWhatIsOnScreen(d) {
+    state.keys = {};
+    state.newest = "";
+    (d.days || []).forEach(function (one) {
+      (one.rows || []).forEach(function (r) {
+        if (r.key) state.keys[r.key] = true;
+        if (r.at && r.at > state.newest) state.newest = r.at;
+      });
+    });
+  }
+
+  function keepUp() {
+    if (state.ticking) { window.clearTimeout(state.ticking); state.ticking = 0; }
+    var d = state.data;
+    if (!d || !d.live || !state.open || !state.newest) return;
+    state.ticking = window.setTimeout(askForWhatLanded,
+                                      Math.max(1, (d.every_seconds || 2)) * 1000);
+  }
+
+  function askForWhatLanded() {
+    state.ticking = 0;
+    var d = state.data;
+    if (!d || !d.live || !state.open) return;
+    var q = ["day=" + encodeURIComponent(d.until || d.since),
+             "after=" + encodeURIComponent(state.newest)];
+    if (state.filter) q.push("which=" + encodeURIComponent(state.filter));
+    if (state.search) q.push("search=" + encodeURIComponent(state.search));
+    if (state.worth) q.push("at_least=" + state.worth);
+    api("/api/drops/since?" + q.join("&")).then(function (fresh) {
+      landed(fresh);
+      keepUp();
+    }).catch(function () { keepUp(); });
+  }
+
+  function landed(fresh) {
+    var d = state.data;
+    if (!d || !fresh || !fresh.rows) return;
+    var mine = fresh.rows.filter(function (r) { return !r.key || !state.keys[r.key]; });
+    if (fresh.newest && fresh.newest > state.newest) state.newest = fresh.newest;
+    if (!mine.length) return;
+    var day = (d.days || []).filter(function (one) { return one.day === fresh.day; })[0];
+    if (!day) {
+      // The first row of a new day: the whole tab is read again rather than a
+      // heading being written here, because the heading and its counts are the
+      // server's words and not this file's.
+      load();
+      return;
+    }
+    mine.forEach(function (r) { if (r.key) state.keys[r.key] = true; });
+    day.rows = mine.concat(day.rows);
+    day.shown = (day.shown || 0) + mine.length;
+    day.read = (day.read || 0) + mine.length;
+    // What landed is above the fold, not behind it: the fold keeps the same
+    // tail it had rather than hiding the rows he is waiting for.
+    if (day.at_first) day.at_first += mine.length;
+    if (fresh.counted !== null && fresh.counted !== undefined) day.recorded = fresh.counted;
+    day.drops = (day.drops || 0) + mine.filter(function (r) { return r.kind === "drop"; }).length;
+    // The heading is the server's words, worked out from the same rows.
+    if (fresh.heading) day.heading = fresh.heading;
+    if (fresh.read_at) day.read_at = fresh.read_at;
+    render(d);
   }
 
   // The search runs as he types, a beat behind, so a long word is one request.
@@ -210,9 +287,18 @@
     load();
   }
 
-  // Told by the one function that decides which screen is shown.
-  function shown(name) { state.open = name === "drops"; }
+  // Told by the one function that decides which screen is shown.  A tab he has
+  // left asks for nothing: the timer is dropped when he goes and set again when
+  // he comes back.
+  function shown(name) {
+    state.open = name === "drops";
+    if (state.open) keepUp();
+    else if (state.ticking) { window.clearTimeout(state.ticking); state.ticking = 0; }
+  }
 
   $("nav-drops").addEventListener("click", open);
-  window.compassDrops = { open: open, shown: shown, reload: load };
+  window.compassDrops = { open: open, shown: shown, reload: load,
+                          // Named so a test can drive the poll without waiting
+                          // on a clock it does not own.
+                          askNow: askForWhatLanded };
 })();

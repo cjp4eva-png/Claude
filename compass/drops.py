@@ -387,17 +387,7 @@ def item_types_for(archive: Any, item_ids: Iterable[int]) -> dict[int, str]:
     It is what tells a container being opened from a trophy being sold, and it
     is the archive's own word for it rather than a shape that looks likely.
     """
-    wanted = sorted({int(i) for i in item_ids if i is not None})
-    if not wanted:
-        return {}
-    found: dict[int, str] = {}
-    with archive.reading() as conn:
-        for start in range(0, len(wanted), 500):
-            some = wanted[start:start + 500]
-            marks = ",".join("?" * len(some))
-            for row in conn.execute(f"SELECT id, item_type FROM items WHERE id IN ({marks})", some):
-                found[int(row["id"])] = str(row["item_type"] or "")
-    return found
+    return archive.item_types(item_ids)
 
 
 def classify_all(events: Sequence[Event], *, holdings: Holdings | None = None,

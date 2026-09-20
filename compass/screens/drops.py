@@ -27,6 +27,7 @@ from typing import Any, Mapping, Sequence
 
 from ..blackbox import (KIND_COIN, KIND_CURRENCY, KIND_DROP, KIND_MOVE, KIND_PURCHASE,
                         KIND_SALE, KIND_SPENT, Event, today)
+from ..blackbox import LIVE_EVERY_SECONDS
 from ..drops import MOVED, Verdict
 from ..graph.model import format_gold
 from ..graph.valuation import net_of_a_sale
@@ -39,25 +40,35 @@ SUBLINE_WHAT = ("everything Black Box recorded, plus your trading-post trades fr
                 "record, newest first: drops, what you sold, what you spent")
 SUBLINE_WHERE = ("Black Box's rows from {source}, up to a few hours behind until Compass runs "
                  "where you play")
+#: ...and what it says when Compass IS running where he plays: the second half
+#: follows the source rather than saying the same thing whatever it reads
+#: (block 10, section 9).  It said "up to a few hours behind" over rows that
+#: were seconds old.
+SUBLINE_LIVE = ("Black Box's rows from the archive on this PC, live as they land, and what other "
+                "computers recorded from the NAS copy")
 #: What each kind of path is called, in his words rather than as a file name.
 ON_THE_NAS = "the NAS copy of the combined archive"
 ON_THIS_PC = "the archive on this PC"
 
 
-def source_words(archive_path: Any = "") -> str:
+def source_words(archive_path: Any = "", live: bool = False) -> str:
     """Which copy Black Box's rows are being read from, named by its kind.
 
     A share is the combined archive every computer backs up into; anything else
     is a copy sitting on this one.  Named by what it is, because a file path on
-    a subline tells him nothing he wants to know.
+    a subline tells him nothing he wants to know.  ``live`` is the one case
+    where neither name is the whole answer: Black Box is writing on this very PC
+    and the rows come off that file as they land.
     """
+    if live:
+        return SUBLINE_LIVE
     said = str(archive_path or "")
     on_the_nas = said.startswith("\\\\") or said.startswith("//")
     return SUBLINE_WHERE.format(source=ON_THE_NAS if on_the_nas else ON_THIS_PC)
 
 
-def subline(archive_path: Any = "") -> str:
-    return f"{SUBLINE_WHAT} · {source_words(archive_path)}"
+def subline(archive_path: Any = "", live: bool = False) -> str:
+    return f"{SUBLINE_WHAT} · {source_words(archive_path, live)}"
 
 
 #: What the tab said before any path was known.  Kept so a caller that names no
@@ -223,6 +234,9 @@ def row_of(event: Event, verdict: Verdict) -> dict[str, Any]:
         # Black Box's rows carry no mark: it is the record this tab is named for.
         "record": "",
         "at": event.occurred_at,
+        # The event's own identity, so a row that arrives twice - once in the
+        # live file and once in the copy the NAS keeps - is one row.
+        "key": event.dedup_key,
     }
 
 
@@ -337,6 +351,16 @@ def _fold_of(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
             "more_words": MORE.format(count=more) if more else ""}
 
 
+def day_heading(day: str, *, shown: int, read: int, recorded: int, drops: int,
+                read_at: str = "", now: _dt.datetime | None = None) -> str:
+    """One day's heading, for a poll that has just put new rows on it.
+
+    The same words the whole tab is built with: a page that wrote its own
+    heading would be a page writing words, which none of them do.
+    """
+    return _heading(_day_words(day, now), shown, read, recorded, drops, read_at=read_at)
+
+
 def build(feed: Sequence[tuple[str, Sequence[tuple[Event, Verdict]]]] = (), *,
           since: str = "", until: str = "", which: str = ALL, search: str = "",
           at_least: int = 0, trades: Sequence[Mapping[str, Any]] = (),
@@ -344,7 +368,8 @@ def build(feed: Sequence[tuple[str, Sequence[tuple[Event, Verdict]]]] = (), *,
           read_at_by_day: Mapping[str, str] | None = None,
           present: bool = True, searched_every_day: bool = False,
           archive_path: Any = "", black_box_from: str = "", trades_from: str = "",
-          swapped: bool = False, bad_date: str = "", unreachable: str = "") -> dict[str, Any]:
+          swapped: bool = False, bad_date: str = "", unreachable: str = "",
+          live: bool = False) -> dict[str, Any]:
     """The whole screen for a range of days and the four controls.
 
     ``feed`` is each day in the range with what Black Box recorded that day,
@@ -400,7 +425,10 @@ def build(feed: Sequence[tuple[str, Sequence[tuple[Event, Verdict]]]] = (), *,
     days.sort(key=lambda d: d["day"], reverse=True)
 
     return {
-        "title": TITLE, "subline": subline(archive_path),
+        "title": TITLE, "subline": subline(archive_path, live),
+        # Whether this PC's own rows are coming off Black Box's live file: what
+        # tells the page to keep asking for the ones that land while he reads.
+        "live": bool(live), "every_seconds": LIVE_EVERY_SECONDS if live else 0,
         "filters": [{"key": name, "label": name, "on": name == which} for name in FILTERS],
         "columns": [{"key": key, "label": label} for key, label in COLUMNS],
         "since": since, "until": until, "from_label": FROM_LABEL, "to_label": TO_LABEL,
@@ -437,7 +465,7 @@ def build(feed: Sequence[tuple[str, Sequence[tuple[Event, Verdict]]]] = (), *,
     }
 
 
-__all__ = ["build", "row_of", "trade_row", "sale_words", "under", "matches", "subline",
+__all__ = ["SUBLINE_LIVE", "day_heading", "build", "row_of", "trade_row", "sale_words", "under", "matches", "subline",
            "source_words", "TITLE", "SUBLINE", "SUBLINE_WHAT", "SUBLINE_WHERE", "ON_THE_NAS",
            "ON_THIS_PC", "MISSING", "nothing_between", "NOTHING_BETWEEN", "BLACK_BOX_BEGINS",
            "OUR_TRADES_BEGIN", "AFTER_TODAY", "NOT_A_DATE", "WRONG_WAY_ROUND",

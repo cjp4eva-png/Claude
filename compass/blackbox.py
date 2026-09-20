@@ -12,13 +12,21 @@ locked.  Black Box's own merge writes that file every few hours while Compass
 is reading it; a reader that took a lock would be a reader that stopped the
 recorder.
 
-**Which copy.** On this computer the archive Compass reads is the combined one
-Black Box publishes to the NAS.  The copy under ``%LocalAppData%`` is the live
-one on this machine, and is deliberately not the default: the tools that built
-Compass see a stale private copy of that folder, so a figure read from it could
-be hours wrong with nothing to say so.  The day Compass runs on the computer he
-plays on, ``drops.archive_path`` in the settings points at that machine's own
-archive and the feed becomes live.
+**Which copy - both of them.** ``drops.archive_path`` is the combined archive
+Black Box publishes to the NAS: every computer's rows, a few hours behind.
+``drops.live_archive_path`` is the file Black Box is writing on THIS computer
+right now, and where it exists this PC's own rows come from it as they land,
+while everything other computers recorded still comes from the combined copy.
+The two are joined on the events' own ``dedup_key``, so a row that is in both
+is one row (block 10, section 9).
+
+His words on 19 September, after the switch was set by hand: "the drops window
+is still like 10 to 15 seconds behind the actual drops if not more".  It was
+reading a file nobody re-read for a minute, on a page with no timer at all.
+
+With the NAS not answering, the live file alone is the feed and the tab says
+so.  With no live file, nothing changes: the combined copy is the whole feed,
+as it always was.
 
 **What a move is.** Black Box classes some events itself, in ``event_class``: an
 infusion taken out of one character's gear and put into another's left his bags
@@ -41,6 +49,11 @@ from . import nas
 #: Where the combined archive is published.  A default in the code, overridden
 #: by ``drops.archive_path`` when Compass runs where he plays.
 DEFAULT_ARCHIVE = r"\\192.168.1.88\NAZ\GW2BlackBox-rebuild\archives\DEDICATED-PC\archive.db"
+
+#: How often the page asks for rows newer than the newest it holds, while it is
+#: showing and the source is live.  Three seconds is the target he set; two is
+#: the ask, and one small indexed query is what it costs.
+LIVE_EVERY_SECONDS = 2.0
 
 #: The schema this code was written against, read from the archive's own
 #: ``schema_version`` table.  A different number is not refused - the tables
@@ -256,6 +269,21 @@ class Archive:
                 pass
         return found
 
+    def item_types(self, item_ids: Iterable[int]) -> dict[int, str]:
+        """What the archive calls each of these things: Container, Trophy, and so on."""
+        wanted = sorted({int(i) for i in item_ids if i is not None})
+        if not wanted:
+            return {}
+        found: dict[int, str] = {}
+        with self.reading() as conn:
+            for start in range(0, len(wanted), 500):
+                some = wanted[start:start + 500]
+                marks = ",".join("?" * len(some))
+                for row in conn.execute(
+                        f"SELECT id, item_type FROM items WHERE id IN ({marks})", some):
+                    found[int(row["id"])] = str(row["item_type"] or "")
+        return found
+
     def newest(self) -> Event | None:
         with self.reading() as conn:
             row = conn.execute(_SELECT + " ORDER BY e.occurred_at DESC, e.id DESC LIMIT 1").fetchone()
@@ -269,12 +297,17 @@ class Archive:
 
     # -- the feed ------------------------------------------------------------
 
-    def feed(self, *, day: str = "", since_id: int = 0, limit: int = 500) -> list[Event]:
+    def feed(self, *, day: str = "", since_id: int = 0, since_at: str = "",
+             limit: int = 500) -> list[Event]:
         """The rows of one local day, newest first.
 
         A local day, not a UTC one: what he means by "today" is his own clock,
         and the archive stamps in UTC.  The window is worked out here and the
         query is given plain bounds, so the index does the work.
+
+        ``since_at`` is the cursor the window's own poll uses: a time, not an
+        id, because two archives read as one have ids of their own and only the
+        clock means the same thing in both (block 10, section 9).
         """
         where: list[str] = []
         args: list[Any] = []
@@ -285,6 +318,9 @@ class Archive:
         if since_id:
             where.append("e.id > ?")
             args.append(since_id)
+        if since_at:
+            where.append("e.occurred_at >= ?")
+            args.append(str(since_at))
         sql = _SELECT + (" WHERE " + " AND ".join(where) if where else "")
         sql += " ORDER BY e.occurred_at DESC, e.id DESC LIMIT ?"
         args.append(int(limit))
@@ -310,12 +346,129 @@ class Archive:
         with self.reading() as conn:
             return int(conn.execute(sql, args).fetchone()[0])
 
+    def keys_on(self, day: str = "") -> set[str]:
+        """The dedup keys of one local day, for counting two copies without doubles."""
+        sql = "SELECT dedup_key, id FROM events"
+        args: list[Any] = []
+        if day:
+            start, end = _day_bounds(day)
+            sql += " WHERE occurred_at >= ? AND occurred_at < ?"
+            args += [start, end]
+        with self.reading() as conn:
+            return {str(row["dedup_key"] or f"id:{row['id']}") for row in conn.execute(sql, args)}
+
     def days(self, *, limit: int = 14) -> list[tuple[str, int]]:
         """The days with rows in them, newest first, and how many each holds."""
         sql = ("SELECT substr(occurred_at, 1, 10) AS d, COUNT(*) AS n FROM events "
                "GROUP BY d ORDER BY d DESC LIMIT ?")
         with self.reading() as conn:
             return [(str(row["d"]), int(row["n"])) for row in conn.execute(sql, (int(limit),))]
+
+
+class Both:
+    """Black Box's live file on this PC and the combined copy, read as one archive.
+
+    The same questions an :class:`Archive` answers, asked of both and joined on
+    the events' own ``dedup_key``: a row the live file and the combined copy
+    both hold is one row, and the live one wins because it is this PC's own.
+
+    The live file is asked first and always: it is a local file and a read of it
+    costs nothing.  The combined copy is on the NAS behind a five-second
+    timeout, and when it does not answer the live rows are still the feed -
+    ``unreachable`` says so in the same sentence every screen uses.
+    """
+
+    def __init__(self, live: "Archive", combined: "Archive") -> None:
+        self.live = live
+        self.combined = combined
+
+    # -- what a caller asks of any archive ----------------------------------
+
+    @property
+    def path(self) -> Path:
+        """The combined copy's, because that is the one that can stop answering."""
+        return self.combined.path
+
+    @property
+    def live_here(self) -> bool:
+        """Whether Black Box's own file is on this PC to read."""
+        return self.live.path.is_file()
+
+    @property
+    def present(self) -> bool:
+        return self.live_here or self.combined.present
+
+    @property
+    def unreachable(self) -> str:
+        return self.combined.unreachable
+
+    def _both(self, ask: str, *args: Any, **kw: Any) -> tuple[Any, Any]:
+        """Ask the live file, then the combined copy; neither one's trouble stops the other."""
+        out: list[Any] = []
+        for archive in (self.live, self.combined):
+            try:
+                out.append(getattr(archive, ask)(*args, **kw))
+            except Exception:                    # noqa: BLE001 - a copy that will not answer
+                out.append(None)
+        return out[0], out[1]
+
+    def feed(self, *, day: str = "", since_id: int = 0, since_at: str = "",
+             limit: int = 500) -> list[Event]:
+        mine, theirs = self._both("feed", day=day, since_id=since_id, since_at=since_at,
+                                  limit=limit)
+        return _joined(mine or [], theirs or [])[:int(limit)]
+
+    def history_for(self, item_id: int, *, limit: int = 200) -> list[Event]:
+        mine, theirs = self._both("history_for", int(item_id), limit=limit)
+        return _joined(mine or [], theirs or [])[:int(limit)]
+
+    def count(self, day: str = "") -> int:
+        """How many rows that day holds across the two, counted without doubles."""
+        mine, theirs = self._both("keys_on", day)
+        return len((mine or set()) | (theirs or set()))
+
+    def days(self, *, limit: int = 14) -> list[tuple[str, int]]:
+        mine, theirs = self._both("days", limit=limit)
+        found: dict[str, int] = {}
+        for day, rows in list(mine or ()) + list(theirs or ()):
+            found[day] = max(found.get(day, 0), int(rows))
+        return sorted(found.items(), reverse=True)[:int(limit)]
+
+    def first_day(self) -> str:
+        mine, theirs = self._both("first_day")
+        said = [d for d in (mine, theirs) if d]
+        return min(said) if said else ""
+
+    def newest(self) -> Event | None:
+        mine, theirs = self._both("newest")
+        found = [e for e in (mine, theirs) if e is not None]
+        return max(found, key=lambda e: (e.occurred_at, e.id)) if found else None
+
+    def item_types(self, item_ids: Iterable[int]) -> dict[int, str]:
+        wanted = list(item_ids)
+        mine, theirs = self._both("item_types", wanted)
+        return {**(theirs or {}), **(mine or {})}
+
+    def schema_version(self) -> int | None:
+        mine, theirs = self._both("schema_version")
+        return mine if mine is not None else theirs
+
+    def table_counts(self) -> dict[str, int]:
+        mine, theirs = self._both("table_counts")
+        return mine or theirs or {}
+
+
+def _joined(mine: Sequence[Event], theirs: Sequence[Event]) -> list[Event]:
+    """Two feeds as one, newest first, with no event counted twice.
+
+    The live file's row wins: it is this PC's own, and the combined copy's copy
+    of it is hours older by definition.  A row with no dedup key of its own is
+    kept on its id, so nothing is ever dropped for want of one.
+    """
+    found: dict[str, Event] = {}
+    for event in list(theirs) + list(mine):
+        found[event.dedup_key or f"id:{event.id}"] = event
+    return sorted(found.values(), key=lambda e: (e.occurred_at, e.id), reverse=True)
 
 
 def _day_bounds(day: str) -> tuple[str, str]:
@@ -343,8 +496,13 @@ class Reader:
     """
 
     def __init__(self, path: str | Path | None = None, *,
+                 live_path: str | Path | None = None,
                  every_minutes: float = EVERY_MINUTES) -> None:
-        self.archive = Archive(path)
+        # Where Black Box is writing on this PC, when it is: the feed is that
+        # file plus the combined copy, joined (block 10, section 9).
+        live = Archive(live_path) if live_path else None
+        self.archive: Any = Both(live, Archive(path)) if live is not None and live.path.is_file() \
+            else Archive(path)
         self.every = _dt.timedelta(minutes=float(every_minutes))
         self.lock = threading.Lock()
         self.looked_at: _dt.datetime | None = None
@@ -354,7 +512,20 @@ class Reader:
         self._feed: list[Event] = []
         self._day: str = ""
 
+    @property
+    def live_here(self) -> bool:
+        """Whether this PC's own rows are read live, as Black Box writes them."""
+        return bool(getattr(self.archive, "live_here", False))
+
     def due(self, now: _dt.datetime | None = None) -> bool:
+        """Whether it is time to read again.
+
+        A live source is never held: the file is on this disk, the query is
+        small, and the whole point of it is that a drop is on the screen within
+        a few seconds of landing.
+        """
+        if self.live_here:
+            return True
         now = now or _dt.datetime.now(tz=_dt.timezone.utc)
         return self.looked_at is None or (now - self.looked_at) >= self.every
 
@@ -394,8 +565,23 @@ class Reader:
             return []
         return sorted(found, key=lambda e: (e.occurred_at, e.id))
 
+    def newer_than(self, stamp: str, *, day: str = "", limit: int = 200) -> list[Event]:
+        """Everything recorded at or after ``stamp``, newest first.
 
-__all__ = ["Archive", "Event", "Reader", "DEFAULT_ARCHIVE", "KNOWN_SCHEMA", "EVERY_MINUTES",
+        What the Drops page asks for every couple of seconds while it is showing
+        and the source is live: one small indexed query, and nothing at all when
+        nothing has landed.
+        """
+        if not stamp:
+            return []
+        try:
+            return self.archive.feed(day=day, since_at=str(stamp), limit=limit)
+        except (sqlite3.Error, OSError):
+            return []
+
+
+__all__ = ["Archive", "Both", "Event", "Reader", "DEFAULT_ARCHIVE", "KNOWN_SCHEMA",
+           "EVERY_MINUTES", "LIVE_EVERY_SECONDS",
            "MOVE", "DROP", "COIN_ID", "today",
            "KIND_DROP", "KIND_SALE", "KIND_PURCHASE", "KIND_COIN", "KIND_CURRENCY",
            "KIND_SPENT", "KIND_MOVE", "KIND_USED"]

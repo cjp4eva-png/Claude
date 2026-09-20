@@ -43,8 +43,8 @@ class FakeClock:
         self._mono += delta.total_seconds()
 
 
-def make_settings(root: Path, *, archive_path: str = "", backups_directory: str = "",
-                  **reference_overrides: Any) -> Settings:
+def make_settings(root: Path, *, archive_path: str = "", live_archive_path: str = "",
+                  backups_directory: str = "", **reference_overrides: Any) -> Settings:
     """Settings whose every folder lives under ``root``.
 
     ``archive_path`` is Black Box's archive: one setting for the whole of
@@ -56,6 +56,10 @@ def make_settings(root: Path, *, archive_path: str = "", backups_directory: str 
         # Never the real NAS copy: the default is his, and a test that writes one byte
         # of it breaks his Drops tab until Black Box's backup runs again.
         "drops": {"archive_path": archive_path or str(root / "blackbox" / "archive.db"),
+                  # Black Box's live file on this PC has its own setting since
+                  # block 10, and its default is a real path under AppData: a
+                  # test that left it alone would read the owner's own drops.
+                  "live_archive_path": live_archive_path or str(root / "blackbox" / "live.db"),
                   "backups_directory": backups_directory or str(root / "blackbox" / "archives")},
         # Every other path the settings carry, inside this test's own folder too, or the
         # guard in gw2api.settings refuses to load them at all (block 4, section 0).
@@ -117,6 +121,7 @@ def paths_inside(root: Path) -> dict:
                       "tiles_directory": str(root / "reference" / "tiles"),
                       "local_files_directory": str(root / "nas")},
         "drops": {"archive_path": str(root / "blackbox" / "archive.db"),
+                  "live_archive_path": str(root / "blackbox" / "live.db"),
                   "backups_directory": str(root / "blackbox" / "archives")},
         "market": {"watchlist_file": str(root / "config" / "watchlist.json")},
         "viewer": {"local_copy_directory": ""},
