@@ -688,6 +688,71 @@ def appointments(store: ProjectStore, plans: Mapping[str, Plan], mine: Any,
             "none_pinned": NO_PINS, "pin_box": PIN_BOX}
 
 
+# ------------------------------------------------------ what is shut -----
+
+BLOCKED_TITLE = "What the game is stopping"
+BLOCKED_SUBLINE = ("per project: what is shut today, the one thing that opens it, and how many "
+                   "steps are waiting behind it \u00b7 what is waiting on the rest of a plan is "
+                   "not here")
+NOTHING_SHUT = "Nothing on your projects is shut today."
+#: And the line under it, when a plan holds a row nobody knows a way to.
+NOT_KNOWN_LINE = "Compass does not know how to get {many:,} thing{s}: {named}"
+
+
+#: What a shut road actually says, as against where the seller happens to
+#: stand: the clause naming one of these is the reason, wherever it sits in the
+#: sentence (block 11, section 9).
+SHUT_BECAUSE = ("not unlocked yet", "reach wvw rank", "needs wvw rank", "not trained",
+                "no longer in the game", "discontinued", "must be learned",
+                "not unlocked on this account", "festival", "the only road on record")
+
+
+def _root_cause(line: Any) -> str:
+    """The one reason a row is shut, without the chain behind it."""
+    said = str(getattr(line, "unblock", "") or getattr(line, "how", "") or "").strip()
+    clauses = [one.strip(" .;") for one in said.replace(" \u00b7 ", "; ").split("; ") if one.strip()]
+    for clause in clauses:
+        if any(mark in clause.lower() for mark in SHUT_BECAUSE):
+            return clause
+    return clauses[0] if clauses else ""
+
+
+def what_is_shut(store: ProjectStore, plans: Mapping[str, Plan]) -> dict[str, Any]:
+    """Per project: what the game stops, said once, and what waits behind it.
+
+    The root cause is named once per project - "Coalescence I: Unbridled is not
+    unlocked: loot a victory chest from any raid encounter" - with the number of
+    steps behind it, rather than ninety-six rows each repeating the sentence.
+    WAITING is not BLOCKED and is not here (block 11, section 9).
+    """
+    rows: list[dict[str, Any]] = []
+    unknown: list[str] = []
+    for project, plan in _served(store, plans):
+        shut = [l for l in plan.lines if l.state == "BLOCKED"]
+        nobody_knows = [l for l in plan.lines if l.state == "NOT KNOWN"]
+        unknown.extend(f"{l.step} ({project.name})" for l in nobody_knows)
+        if not shut:
+            continue
+        causes: dict[str, list[Any]] = {}
+        for line in shut:
+            causes.setdefault(_root_cause(line) or "nothing says what opens it", []).append(line)
+        first = max(causes.items(), key=lambda one: len(one[1]))
+        rows.append({
+            "project": project.name,
+            "steps": len(shut),
+            "cause": first[0],
+            "what": first[1][0].step,
+            "behind": len(first[1]) - 1,
+            "others": sorted({cause for cause in causes if cause != first[0]})[:2],
+        })
+    said = ""
+    if unknown:
+        said = NOT_KNOWN_LINE.format(many=len(unknown), s="" if len(unknown) == 1 else "s",
+                                     named=", ".join(unknown[:3]))
+    return {"title": BLOCKED_TITLE, "subline": BLOCKED_SUBLINE, "rows": rows,
+            "none": NOTHING_SHUT, "not_known": said}
+
+
 # --------------------------------------------------------- the checklist --
 
 CHECKLIST_TITLE = "Today's checklist"
@@ -1281,6 +1346,10 @@ def build(store: ProjectStore, plans: Mapping[str, Plan], *, account: Any = None
                    "subline": (f"{GAUGES_SUBLINE} · {WAITING_FOR_PLANS}" if reading
                                else GAUGES_SUBLINE),
                    "bars": [g.to_dict() for g in gauges_for(store, plans, actions)]},
+        # What the game is stopping, and what nobody knows a way to: a High
+        # project with ninety-six shut steps used to look fine here (block 11,
+        # section 9).
+        "shut": what_is_shut(store, plans),
         "appointments": appointments(store, plans, mine, events, now, reading),
         "checklist": checklist(account, mine, store, plans, names, now, lists, spots, graph,
                                archive, reading),
@@ -1312,6 +1381,7 @@ def print_do_next(store: ProjectStore, plans: Mapping[str, Plan], account: Any =
 __all__ = ["Action", "actions_for", "print_do_next", "the_rest", "why_now", "short_cap", "group_key",
            "WORKING_OUT", "WORKING_OUT_SECONDS", "WORKING_OUT_UNMEASURED",
            "Gauge", "gauges_for", "map_panel", "appointments", "checklist", "daily_crafts",
+           "what_is_shut", "BLOCKED_TITLE", "BLOCKED_SUBLINE", "NOTHING_SHUT", "NOT_KNOWN_LINE",
            "vault_row", "next_window", "build",
            "SHOWN", "TITLE", "SUBLINE", "COLUMNS", "VIEW_THE_REST", "PLAN_LINK", "TICK",
            "GAUGES_TITLE", "GAUGES_SUBLINE", "MAP_TITLE", "MAP_SUBLINE", "MAP_PIN",

@@ -309,6 +309,42 @@
     });
   }
 
+  // ------------------------------------ what the game is stopping --------
+  // One row per project: what is shut, the one thing that opens it, and how
+  // many steps wait behind it.  A board that lists only what can be done now
+  // showed nothing at all of a High project with ninety-six shut steps (block
+  // 11, section 9, his item 16).
+  function renderShut(d) {
+    var shut = d.shut || {};
+    var rows = shut.rows || [];
+    $("cc-shut-title").textContent = shut.title || "";
+    $("cc-shut-sub").textContent = shut.subline || "";
+    var mount = $("cc-shut-rows");
+    mount.innerHTML = "";
+    if (!rows.length) {
+      mount.appendChild(el("div", "empty", shut.none || ""));
+    } else {
+      rows.forEach(function (r) {
+        var row = el("div", "ccrow");
+        row.appendChild(el("span", "c-proj", r.project));
+        var what = el("span", "c-what");
+        what.appendChild(el("span", null, r.what + ": " + r.cause
+          + (r.behind ? " \u00b7 " + r.behind.toLocaleString() + " step"
+                        + (r.behind === 1 ? "" : "s") + " wait behind it" : "")));
+        if (r.others && r.others.length) {
+          what.appendChild(el("div", "rnote", r.others.join(" \u00b7 ")));
+        }
+        row.appendChild(what);
+        row.appendChild(el("span", "c-n", r.steps.toLocaleString() + " shut"));
+        mount.appendChild(row);
+      });
+    }
+    var unknown = $("cc-shut-unknown");
+    unknown.textContent = shut.not_known || "";
+    unknown.hidden = !shut.not_known;
+    $("cc-shut").hidden = false;
+  }
+
   // ------------------------------------ appointments and the checklist ---
   function renderAppointments(d) {
     var a = d.appointments;
@@ -545,6 +581,7 @@
       renderDoNext(d);
       renderMap(d);
       renderGauges(d);
+      renderShut(d);
       renderAppointments(d);
       renderChecklist(d);
       if (state.restoreScroll) {

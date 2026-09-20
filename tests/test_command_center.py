@@ -762,7 +762,9 @@ class TheWholeScreenTests(unittest.TestCase):
         built = command.build(store, plans, account=None, mine=Mine(), names=ref.items,
                               events={}, now=NOW)
         self.assertEqual("Command Center", built["title"])
-        self.assertEqual({"title", "do_next", "map", "gauges", "appointments", "checklist",
+        # "shut" since block 11, section 9: what the game is stopping, which a
+        # board that lists only what can be done now never showed.
+        self.assertEqual({"title", "do_next", "map", "gauges", "shut", "appointments", "checklist",
                           "reading", "intro", "reading_what", "quiet"}, set(built))
         self.assertFalse(built["reading"], "the plans are built, so nothing is being read")
         self.assertEqual("", built["intro"])

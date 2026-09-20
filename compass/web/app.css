@@ -367,11 +367,28 @@ dialog .err{color:var(--down);font-size:12px}
 .ask .text{flex:1}
 .ask .sub{color:var(--muted);font-size:12px;margin-top:2px}
 
+/* What the game is stopping: one row per project, above the two columns. */
+.shutstrip .ccrow{align-items:baseline}
+.shutstrip .c-n{flex:0 0 auto;margin-left:auto;color:var(--t5-label)}
+.shutstrip .rnote{color:var(--muted);font-size:12px;margin-top:2px}
+
 /* The Command Center (board of 2026-09-13): two columns, Do next on the left,
    the map's reserved space and the gauges on the right, appointments and the
    checklist full width underneath. */
-.cols{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:14px;align-items:start}
-.rightcol{display:flex;flex-direction:column;gap:14px}
+/* One block, not two columns that each end where their own text runs out:
+   both sides start and end on the same line (block 11, section 9, his item
+   17).  "align-items:start" was what let the right-hand side float. */
+.cols{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:14px;align-items:stretch}
+.cols > .panel, .rightcol > .panel{margin-bottom:0}
+.rightcol{display:flex;flex-direction:column;gap:14px;min-height:0}
+/* The map's own size, fixed: the square picture, the room for its lines, and
+   its button.  Nothing it says or fails to say changes it. */
+.rightcol > .panel.map{flex:0 0 auto}
+.rightcol > .panel.map .mapengine{aspect-ratio:1/1;width:100%}
+.rightcol > .panel.map .maplines{height:76px;overflow:hidden}
+/* And the gauges take the rest of it, down to the foot of Do next. */
+.rightcol > .panel.gauges{flex:1 1 auto;display:flex;flex-direction:column;min-height:0}
+.rightcol > .panel.gauges #cc-gauges{flex:1 1 auto;min-height:0}
 .ccrow{display:flex;align-items:baseline;gap:10px;padding:8px;border-top:1px solid var(--line);
        font-size:13px;line-height:1.7}
 .ccrow.head{border-top:0;color:var(--muted)}
