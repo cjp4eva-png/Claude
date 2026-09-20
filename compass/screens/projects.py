@@ -185,6 +185,9 @@ def _line_row(line: Line, ways_open: Sequence[dict[str, Any]] = ()) -> dict[str,
                                      int((ways_open[0] or {}).get("of_many") or 0))
                      if ways_open else ""),
         "state": line.state, "kind": line.kind, "step": line.step, "item_id": line.item_id,
+        # The game's own picture, drawn by the one shared control (block 11,
+        # section 11).
+        "icon": line.icon, "rarity": line.rarity, "currency_id": line.currency_id,
         "need": line.need, "have": line.have, "short": line.short,
         "get": line.get, "time": line.time, "how": line.how,
         "start_now": line.start_now_days, "start_now_at": line.start_now_at,

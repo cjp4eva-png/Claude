@@ -173,6 +173,9 @@
     // The clock goes in front of every line whose clock is already running, not
     // only the ones that jumped: the mark is about the deadline, not the order.
     if (a.start_now || a.start_now_at) what.appendChild(clockMark());
+    // One line, one thing: its picture stands in front of it.  A folded trip
+    // names a place rather than a thing and carries none (block 11, section 11).
+    window.compassIcon.before(what, a);
     what.appendChild(el("span", null, a.what));
     if (a.start_now || a.start_now_at) {
       what.appendChild(el("span", "chip startnow", a.start_now_at
@@ -221,7 +224,9 @@
     var box = el("div", "ccbehind");
     (a.behind || []).forEach(function (b) {
       var line = el("div", "ccbehindrow");
-      line.appendChild(el("span", "step", b.step));
+      var step = el("span", "step", b.step);
+      line.appendChild(step);
+      window.compassIcon.beside(step, b);
       line.appendChild(el("span", "need", b.need.toLocaleString() + " needed, " + b.have.toLocaleString() + " held"));
       line.appendChild(el("span", "get", b.get));
       box.appendChild(line);
@@ -328,6 +333,7 @@
         var row = el("div", "ccrow");
         row.appendChild(el("span", "c-proj", r.project));
         var what = el("span", "c-what");
+        window.compassIcon.before(what, r);
         what.appendChild(el("span", null, r.what + ": " + r.cause
           + (r.behind ? " \u00b7 " + r.behind.toLocaleString() + " step"
                         + (r.behind === 1 ? "" : "s") + " wait behind it" : "")));

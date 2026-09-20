@@ -49,10 +49,10 @@
     if (!b) { box.hidden = true; return; }
     box.hidden = false;
     box.appendChild(el("span", "lbl", b.label));
-    var icon = el("span", "d-icon r-" + (b.rarity || "Basic").toLowerCase());
-    if (b.icon) icon.style.backgroundImage = "url(" + b.icon + ")";
-    box.appendChild(icon);
-    box.appendChild(el("span", "r-" + (b.rarity || "Basic").toLowerCase() + "-text", b.name));
+    var name = el("span", "r-" + (b.rarity || "Basic").toLowerCase() + "-text", b.name);
+    box.appendChild(name);
+    // The one shared control, in front of the name (block 11, section 11).
+    window.compassIcon.beside(name, b);
     if (b.quantity > 1) box.appendChild(el("span", "muted", "x" + b.quantity.toLocaleString()));
     box.appendChild(el("span", "coin", money(b.worth)));
     box.appendChild(el("span", "muted", b.who + " · " + b.when));
@@ -82,7 +82,9 @@
     (b.others || []).forEach(function (o) {
       var line = el("div", "bandrow");
       line.appendChild(el("span", "lbl", "Alert " + o.rule));
-      line.appendChild(el("span", "r-" + (o.rarity || "Basic").toLowerCase() + "-text", o.name));
+      var named = el("span", "r-" + (o.rarity || "Basic").toLowerCase() + "-text", o.name);
+      line.appendChild(named);
+      window.compassIcon.beside(named, o);
       line.appendChild(el("span", "coin", money(o.worth)));
       line.appendChild(el("span", "muted", o.who));
       more.appendChild(line);

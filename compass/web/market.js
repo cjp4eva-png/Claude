@@ -231,12 +231,9 @@
     var value = row[column.key];
     if (column.key === "item") {
       if (row.tag) holder.appendChild(el("span", "tag", row.tag));
-      if (row.icon) {
-        var img = el("img");
-        img.src = row.icon;
-        img.alt = "";
-        holder.appendChild(img);
-      }
+      // The one shared control, the same square and border the Drops tab has
+      // always drawn (block 11, section 11).
+      window.compassIcon.before(holder, row);
       holder.appendChild(el("span", row.rarity ? "rarity-" + row.rarity : null, value || ""));
       return holder;
     }

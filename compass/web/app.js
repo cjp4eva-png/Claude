@@ -183,7 +183,8 @@ window.compassMarks = (function () {
         if (!lastMatches.length) { results.innerHTML = '<li class="pick">no item name contains that</li>'; }
         lastMatches.forEach(function (m) {
           var li = document.createElement("li"); li.dataset.id = m.id;
-          li.innerHTML = '<img src="' + (m.icon || "") + '" alt="">' +
+          li.dataset.item = String(m.id);
+          li.innerHTML = window.compassIcon.html(m) +
             '<div><div class="rarity-' + m.rarity.toLowerCase() + '">' + m.name + '</div><div class="sub">' + m.rarity + " · " + m.type + " · id " + m.id +
             (m.held ? " · you hold " + m.held.toLocaleString() : "") + "</div></div>";
           li.addEventListener("mousedown", function (e) { e.preventDefault(); open(m.id); });
@@ -345,7 +346,16 @@ window.compassMarks = (function () {
     // not rename the window.
     if (whichScreen() === "item") document.title = it.name + " — GW2 Compass";
     if (window.compassProjects) window.compassProjects.banner(state.id, d.projects || null);
-    $("icon").src = it.icon || ""; $("name").textContent = it.name; $("name").className = "rarity-" + it.rarity.toLowerCase();
+    // The title's picture is the one shared control, bordered in the rarity's
+    // colour like every other name on every screen (block 11, section 11).  An
+    // item the game gives no picture for shows none, never an empty square.
+    var head = $("icon");
+    head.className = "gicon big" + (it.rarity ? " " + window.compassIcon.rarityClass(it.rarity) : "");
+    head.style.backgroundImage = it.icon ? "url(" + it.icon + ")" : "";
+    head.hidden = !it.icon;
+    if (it.icon) head.dataset.iconFor = String(it.id); else delete head.dataset.iconFor;
+    $("name").dataset.item = String(it.id);
+    $("name").textContent = it.name; $("name").className = "rarity-" + it.rarity.toLowerCase();
     $("rarity").textContent = it.rarity; $("type").textContent = it.type; $("chat").textContent = it.chat_link || "no chat code";
     $("prices-age").textContent = "prices " + d.freshness.prices_text;
 
@@ -728,7 +738,11 @@ window.compassMarks = (function () {
       if (nd.recovered) detail.push("gets back about " + moneyText(nd.recovered));
       var wp = nd.waypoint ? " " + window.compassChip.html(nd.waypoint) : "";
       var legs = nd.children && nd.children.length ? stepTree(nd.children) : "";
-      return "<li><div class='leg'><span class='kind'>" + nd.label + "</span><span>" + nd.quantity.toLocaleString() + " \u00d7 " + nd.name + have +
+      // Every leg names a thing, so every leg carries its picture (block 11,
+      // section 11).  It is a cell of its own row, not a name inside a sentence.
+      var mark = (nd.item_id === null || nd.item_id === undefined) ? "" : " data-item='" + nd.item_id + "'";
+      return "<li><div class='leg'><span class='kind'>" + nd.label + "</span><span" + mark + ">"
+        + window.compassIcon.html(nd) + nd.quantity.toLocaleString() + " \u00d7 " + nd.name + have +
         "</span><span class='amount'>" + amount + "</span></div>" +
         (detail.length ? "<div class='detail'>" + detail.join(" \u00b7 ") + wp + "</div>" : (wp ? "<div class='detail'>" + wp + "</div>" : "")) +
         (nd.blocked ? "<div class='detail blocked'>blocked: " + nd.blocked + "</div>" : "") + legs + "</li>";

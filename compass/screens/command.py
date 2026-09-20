@@ -160,6 +160,13 @@ class Action:
     #: is not the one being served first.  The clock mark says so on the screen.
     clock_mark: bool = False
     kind: str = ""
+    #: The game's own picture for what this action names, when it names one
+    #: thing.  A trip folding six steps names no single item, so it carries
+    #: none (block 11, section 11).
+    item_id: int | None = None
+    icon: str = ""
+    rarity: str = ""
+    currency_id: int = 0
     #: Set on the line that stands for a project whose plan is not built yet:
     #: "working out Conflux's plan" (block 10, section 6).  It is not something
     #: he can do, so it can never be ticked and nothing hangs behind it.
@@ -180,6 +187,8 @@ class Action:
                 "count": self.count, "can_tick": self.can_tick, "said_done_at": self.said_done_at,
                 "start_now": self.start_now_days, "start_now_at": self.start_now_at,
                 "clock_mark": self.clock_mark, "kind": self.kind,
+                "item_id": self.item_id, "icon": self.icon, "rarity": self.rarity,
+                "currency_id": self.currency_id,
                 "working_out": self.working_out,
                 "show_the": SHOW_THE.format(n=self.count) if self.count > 1 else ""}
 
@@ -188,6 +197,8 @@ def _behind(line: Line) -> dict[str, Any]:
     """One of the lines folded into an action, as the fold lists them."""
     return {"step": line.step, "need": line.need, "have": line.have, "get": line.get,
             "time": line.time, "how": line.how, "item_id": line.item_id,
+            "icon": getattr(line, "icon", "") or "", "rarity": getattr(line, "rarity", "") or "",
+            "currency_id": getattr(line, "currency_id", 0) or 0,
             "waypoints": list(line.waypoints)}
 
 
@@ -455,7 +466,13 @@ def actions_for(store: ProjectStore, plans: Mapping[str, Plan],
                 start_now_days=line.start_now_days, start_now_at=line.start_now_at,
                 clock_mark=bool(line.start_now_days or line.start_now_at)
                 and project.priority != first_priority,
-                kind=line.kind, lines=list(group))
+                kind=line.kind, lines=list(group),
+                # One thing named, one picture; a folded trip names the place
+                # rather than a thing, so it shows none (block 11, section 11).
+                item_id=(None if grouped else line.item_id),
+                icon=("" if grouped else getattr(line, "icon", "") or ""),
+                rarity=("" if grouped else getattr(line, "rarity", "") or ""),
+                currency_id=(0 if grouped else getattr(line, "currency_id", 0) or 0))
             made.append(action)
         for action in made:
             (start_now if (action.start_now_days or action.start_now_at) else rest).append(action)
@@ -742,6 +759,12 @@ def what_is_shut(store: ProjectStore, plans: Mapping[str, Plan]) -> dict[str, An
             "steps": len(shut),
             "cause": first[0],
             "what": first[1][0].step,
+            # The strip names one step per project: it gets its picture, drawn
+            # by the one shared control (block 11, section 11).
+            "item_id": first[1][0].item_id,
+            "icon": getattr(first[1][0], "icon", "") or "",
+            "rarity": getattr(first[1][0], "rarity", "") or "",
+            "currency_id": getattr(first[1][0], "currency_id", 0) or 0,
             "behind": len(first[1]) - 1,
             "others": sorted({cause for cause in causes if cause != first[0]})[:2],
         })

@@ -93,11 +93,15 @@ def band(fired: Sequence[Fired], *, now: _dt.datetime | None = None) -> dict[str
     return {
         "label": f"Alert {newest.rule}",
         "name": newest.name, "rarity": newest.rarity, "icon": newest.icon,
+        # Which item the band is about, so its name carries the one shared icon
+        # like every other name on every other screen (block 11, section 11).
+        "item_id": newest.item_id,
         "quantity": newest.quantity, "worth": newest.worth,
         "who": " · ".join(p for p in (newest.character, newest.map_name) if p),
         "when": said, "sound": newest.sound, "dismiss": DISMISS,
         "more": MORE_TODAY.format(count=len(others)) if others else "",
         "others": [{"name": o.name, "rarity": o.rarity, "worth": o.worth,
+                    "item_id": o.item_id, "icon": o.icon,
                     "who": " · ".join(p for p in (o.character, o.map_name) if p),
                     "rule": o.rule} for o in reversed(others)],
         "key": f"{newest.at}|{newest.item_id}",

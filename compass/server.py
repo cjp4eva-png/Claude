@@ -3549,12 +3549,46 @@ def _route_source(step: Step) -> str:
     return CONFIDENCE_SOURCE.get(step.confidence, step.confidence)
 
 
-def _step_node(step: Step) -> dict[str, Any]:
+def look_of(graph: Graph, item_id: Any = None, name: str = "") -> dict[str, Any]:
+    """What the one shared icon control needs: the game's own picture and the rarity.
+
+    An item gives both.  A wallet currency gives its picture and no rarity,
+    because a currency has none - the Drops tab has always drawn those with no
+    border.  A thing the game gives no picture for gives nothing at all, and the
+    screen draws no square rather than an empty one (block 11, section 11).
+    """
+    item = graph.reference.items.get(int(item_id)) if item_id else None
+    if item is not None:
+        return {"icon": getattr(item, "icon", "") or "", "rarity": getattr(item, "rarity", "") or "",
+                "currency": False}
+    said = str(name or "").strip()
+    if said:
+        by_name = getattr(graph, "_currency_pictures", None)
+        if by_name is None:
+            pictures = getattr(graph.reference, "currency_icons", {}) or {}
+            by_name = {str(called): pictures.get(int(cid), "")
+                       for cid, called in (graph.reference.currencies or {}).items()}
+            try:
+                graph._currency_pictures = by_name      # worked out once per world
+            except AttributeError:
+                pass
+        if by_name.get(said):
+            which = next((int(cid) for cid, called in (graph.reference.currencies or {}).items()
+                          if str(called) == said), 0)
+            return {"icon": by_name[said], "rarity": "", "currency": True, "currency_id": which}
+    return {"icon": "", "rarity": "", "currency": False}
+
+
+def _step_node(step: Step, graph: Graph | None = None) -> dict[str, Any]:
     """One leg of the route as the page draws it, its own legs beneath it."""
     node = step.to_dict()
     node["label"] = ROUTE_LABELS.get(step.kind, step.kind)
     node["waypoint"] = _waypoint(step.where)
-    node["children"] = [_step_node(child) for child in step.children]
+    # Every leg names a thing, so every leg carries its picture (block 11,
+    # section 11).
+    if graph is not None:
+        node.update(look_of(graph, step.item_id, step.name))
+    node["children"] = [_step_node(child, graph) for child in step.children]
     return node
 
 
@@ -3596,7 +3630,7 @@ def _recipe_words(step: Step) -> str:
     return said
 
 
-def _route_row(step: Step, *, yields: int | None) -> dict[str, Any]:
+def _route_row(step: Step, *, yields: int | None, graph: Graph | None = None) -> dict[str, Any]:
     """One row of 'Other ways': what it is, where, what it truly costs, and the note
     that says how well it is known, why it is blocked, or that it destroys value."""
     cost = _true_cost(step)
@@ -3623,7 +3657,7 @@ def _route_row(step: Step, *, yields: int | None) -> dict[str, Any]:
             # finish it today (block 11, section 8).
             "days": days, "today": days <= 1 and not step.blocked,
             "recipe": _recipe_words(step),
-            "quantity": step.quantity, "steps": [_step_node(step)]}
+            "quantity": step.quantity, "steps": [_step_node(step, graph)]}
 
 
 #: "daily limits make it at least 354 day(s)", "daily-limited: 12 craft(s), one
@@ -3698,7 +3732,7 @@ def getmore_payload(graph: Graph, item: Item, quantity: int) -> dict[str, Any]:
         "recipe": _recipe_words(best) if best else "",
         "craft_minutes": round(result.craft_time_ms / 60000, 1) if result.craft_time_ms else 0,
         "gated_days": result.gated_days, "gated_by": result.gated_by,
-        "steps": [_step_node(step) for step in result.steps],
+        "steps": [_step_node(step, graph) for step in result.steps],
     }
     if result.fastest is None:
         fastest: dict[str, Any] = {"same": True}
@@ -3708,8 +3742,9 @@ def getmore_payload(graph: Graph, item: Item, quantity: int) -> dict[str, Any]:
                    "time": result.fastest.describe_time, "extra": result.fastest.extra,
                    "describe": result.fastest.step.note or "",
                    "where": result.fastest.step.where, "waypoint": _waypoint(result.fastest.step.where),
-                   "steps": [_step_node(result.fastest.step)]}
-    others = sorted((_route_row(step, yields=yields) for step in result.alternatives), key=_rank_route)
+                   "steps": [_step_node(result.fastest.step, graph)]}
+    others = sorted((_route_row(step, yields=yields, graph=graph) for step in result.alternatives),
+                    key=_rank_route)
     # The box is the cheapest way he can finish TODAY (his decision, 20
     # September).  A road the game rations - 354 Heavy Crafting Bags, one a day
     # - is not lost: it goes into the table below with its days, where it can

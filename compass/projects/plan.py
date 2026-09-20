@@ -226,6 +226,15 @@ class Line:
     have: int
     item_id: int | None = None
     achievement_id: int | None = None
+    #: The game's own picture for what this row names, and its rarity, so every
+    #: screen that shows the row draws the same icon with the same border
+    #: (block 11, section 11).  Empty where the game gives no picture.
+    icon: str = ""
+    rarity: str = ""
+    #: Set instead of item_id when the row names a wallet currency: 35,000
+    #: Karma is a thing on the screen like any other, and its picture is the
+    #: wallet's own.
+    currency_id: int = 0
     #: What the rest costs, in the currency it is paid in.  Never converted.
     get: str = "not priced: nothing on record prices it"
     get_copper: int | None = None
@@ -1208,6 +1217,9 @@ class PlanBuilder:
         # reads "needs 181 ...; you have 99" as one clause and took the recipe
         # out with it when this was written earlier.
         self._recipes_on_the_rows(plan)
+        # The game's own picture for every row, whatever the row's words ended
+        # up being (block 11, section 11).
+        self._the_pictures(plan)
         # After the words are final, because a way quotes the line's own route,
         # and before the boxes, because planning for speed can change what a
         # line costs and the boxes must add up what the lines now say.
@@ -2394,6 +2406,35 @@ class PlanBuilder:
                 return current
             seen.add(nxt.step)
             current = nxt
+
+    def _the_pictures(self, plan: Plan) -> None:
+        """The icon and rarity of what each row names.
+
+        His words: "wherever we name an item".  The row is the one place that
+        knows what it names, so the picture is worked out here once and every
+        screen that draws the row - the plan, the Command Center's Do next, the
+        strip of what is shut - shows the same one (block 11, section 11).
+
+        A row naming a wallet currency gets the wallet's own picture and no
+        rarity, because a currency has none.  A row naming something the game
+        gives no picture for keeps nothing: an empty square is worse than none.
+        """
+        items = self.graph.reference.items
+        pictures = getattr(self.graph.reference, "currency_icons", {}) or {}
+        for line in plan.lines:
+            item = items.get(int(line.item_id)) if line.item_id else None
+            if item is not None:
+                line.icon = getattr(item, "icon", "") or ""
+                line.rarity = getattr(item, "rarity", "") or ""
+                continue
+            if not self._currency_ids:
+                self._currency_ids = {str(said): int(cid)
+                                      for cid, said in (self.graph.reference.currencies or {}).items()}
+            currency_id = self._currency_ids.get(line.step)
+            if currency_id is not None:
+                line.icon = pictures.get(currency_id, "")
+                line.rarity = ""
+                line.currency_id = int(currency_id)
 
     def _in_the_wallet(self, name: str) -> int | None:
         """How much of a currency he holds, by its name, or None if not a currency."""

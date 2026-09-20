@@ -30,14 +30,17 @@ a{color:var(--accent)}
 .results{position:absolute;top:100%;left:0;right:0;margin:4px 0 0;padding:0;list-style:none;background:var(--surface-2);border:1px solid var(--line);border-radius:4px;max-height:420px;overflow:auto;z-index:5;box-shadow:0 8px 24px var(--shadow)}
 .results li{display:grid;grid-template-columns:28px 1fr auto;gap:10px;align-items:center;padding:6px 10px;cursor:pointer;border-bottom:1px solid var(--line)}
 .results li:hover,.results li.sel{background:var(--surface)}
-.results img{width:28px;height:28px;border-radius:3px}
+/* The search list draws the one shared icon, in the column its picture had. */
+.results .gicon{width:28px;height:28px;flex:0 0 28px;margin-right:0;vertical-align:0}
 .results .sub{font-size:12px;color:var(--muted)}
 .results .pick{font-size:12px;color:var(--muted);padding:6px 10px}
 
 /* item screen */
 .page{padding:16px 20px 40px;max-width:1400px;margin:0 auto}
 .title{display:flex;align-items:center;gap:14px;margin-bottom:14px}
-.title img{width:48px;height:48px;border-radius:4px;background:var(--surface)}
+/* The title's picture is the one shared control at the size a title wants
+   (block 11, section 11): the same square, the same rarity border. */
+.title .gicon.big{width:48px;height:48px;flex:0 0 48px;margin-right:0;border-width:3px}
 .title h1{font-size:22px}
 .title .meta{color:var(--muted);font-size:13px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .title code{background:var(--surface-2);border:1px solid var(--line);border-radius:3px;padding:1px 6px;font-size:12px}
@@ -220,7 +223,7 @@ dialog .err{color:var(--down);font-size:12px}
 .whybox{display:none;position:fixed;z-index:60;width:min(460px,70vw);
         background:var(--surface-2);border:1px solid var(--line);border-radius:6px;
         padding:9px 11px;color:var(--text);font-size:12px;line-height:1.6;text-align:left;
-        white-space:normal;box-shadow:0 6px 18px rgba(0,0,0,.45)}
+        white-space:normal;box-shadow:0 6px 18px var(--shadow)}
 .whywrap:hover .whybox,.whybox.open{display:block}
 
 /* the plan */
@@ -465,8 +468,18 @@ dialog .err{color:var(--down);font-size:12px}
 .drow.head{color:var(--muted);font-size:12px;border-top:0}
 .drow.moved{opacity:.55}
 .drow .d-time{flex:0 0 52px;color:var(--muted);font-variant-numeric:tabular-nums}
-.drow .d-icon{flex:0 0 26px;height:26px;border-radius:4px;background:var(--surface-2) center/cover no-repeat;
-              border:2px solid transparent}
+/* One item icon, everywhere Compass names an item (block 11, section 11): the
+   game's own picture in a small square bordered in the rarity's colour.  It was
+   the Drops tab's; it is shared now, and the Drops tab uses this one. */
+.gicon{display:inline-block;vertical-align:-4px;flex:0 0 20px;width:20px;height:20px;border-radius:4px;
+       background:var(--surface-2) center/cover no-repeat;border:2px solid transparent;margin-right:6px}
+/* A wallet currency has no rarity, so no border - as the Drops tab draws it. */
+.gicon.cur{border-color:transparent}
+/* The feed's rows have always carried a bigger one, in their own column. */
+.drow .gicon{flex:0 0 26px;width:26px;height:26px;margin-right:0}
+/* The feed's rows are a grid: a row the game gives no picture for keeps its
+   column open and draws nothing in it (block 11, section 11). */
+.drow .nopic{flex:0 0 26px;height:26px}
 .drow .d-what{flex:1 1 280px;min-width:0}
 .drow .d-qty{flex:0 0 74px;text-align:right;font-variant-numeric:tabular-nums}
 .drow .d-worth{flex:0 0 110px;text-align:right;font-variant-numeric:tabular-nums}
@@ -562,7 +575,8 @@ dialog .err{color:var(--down);font-size:12px}
            border-top:0}
 .mrow .m-cell{flex:1 1 auto;min-width:0}
 .mrow .m-item{flex:1 1 240px;display:flex;align-items:center;gap:6px}
-.mrow .m-item img{width:22px;height:22px;border-radius:3px}
+/* The boards use the shared icon now; the row's own gap does the spacing. */
+.mrow .m-item .gicon{margin-right:0}
 .mrow .m-condition{flex:1 1 260px}
 .mrow .m-now{flex:0 0 90px}
 .mrow .m-decides{flex:1 1 320px;color:var(--muted)}

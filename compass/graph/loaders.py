@@ -36,6 +36,10 @@ class ReferenceData:
     recipes_by_id: dict[int, Recipe]
     currencies: dict[int, str]
     blacklist: set[int]
+    #: The wallet's own pictures, by currency id.  A currency has no rarity, so
+    #: it is drawn with no border - as the Drops tab has always drawn it (block
+    #: 11, section 11).
+    currency_icons: dict[int, str] = field(default_factory=dict)
     #: /v2/dailycrafting ids ("charged_quartz_crystal"): items limited to one craft per day.
     daily_slugs: set[str] = field(default_factory=set)
     #: (lower-cased name, mastery id, level index, label) for every track and level name.
@@ -127,11 +131,14 @@ class ReferenceData:
                         recipes_by_ingredient.setdefault(ingredient.id, []).append(recipe)
 
         currencies: dict[int, str] = {}
+        currency_icons: dict[int, str] = {}
         currencies_file = root / "api-currencies" / "currencies.jsonl"
         if currencies_file.is_file():
             for row in read_rows(currencies_file):
                 if row.get("id") is not None:
                     currencies[int(row["id"])] = str(row.get("name") or row["id"])
+                    if row.get("icon"):
+                        currency_icons[int(row["id"])] = str(row["icon"])
 
         daily_slugs: set[str] = set()
         daily_file = root / "api-dailycrafting" / "dailycrafting.jsonl"
@@ -177,7 +184,8 @@ class ReferenceData:
 
         data = cls(items=items, recipes_by_output=recipes_by_output, recipes_by_id=recipes_by_id,
                    recipes_by_ingredient=recipes_by_ingredient,
-                   currencies=currencies, blacklist=blacklist, daily_slugs=daily_slugs,
+                   currencies=currencies, currency_icons=currency_icons,
+                   blacklist=blacklist, daily_slugs=daily_slugs,
                    mastery_names=mastery_names, versions=versions)
         for item in items.values():
             data._by_name.setdefault(item.name.lower(), []).append(item.id)

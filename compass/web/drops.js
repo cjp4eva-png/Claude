@@ -256,10 +256,22 @@
     // hiding it would be Compass deciding what he may see.
     var row = el("div", "drow" + (r.moved ? " moved" : ""));
     row.appendChild(el("span", "d-time", r.time));
-    var icon = el("span", "d-icon" + (r.currency ? "" : " r-" + (r.rarity || "Basic").toLowerCase()));
-    if (r.icon) icon.style.backgroundImage = "url(" + r.icon + ")";
+    // The one shared control, the same piece every other screen uses now
+    // (block 11, section 11).  A row with no picture on record keeps its
+    // column: the feed's rows are a grid, and a missing square would shift
+    // every one of them.
+    var icon = window.compassIcon.make({ item_id: r.item_id, icon: r.icon,
+                                         rarity: r.currency ? "" : (r.rarity || "Basic"),
+                                         currency: !!r.currency, currency_id: r.currency_id || 0 })
+            // No picture on record draws no square - and the feed is a grid, so
+            // its column is held open by something that draws nothing at all.
+            || el("span", "nopic");
     row.appendChild(icon);
     var what = el("span", "d-what");
+    // Which thing this row names, so the promise can be counted (block 11,
+    // section 11).
+    if (r.item_id) what.dataset.item = String(r.item_id);
+    else if (r.currency_id) what.dataset.currency = "c" + r.currency_id;
     var name = el("span", r.currency ? "" : "r-" + (r.rarity || "Basic").toLowerCase() + "-text", r.name);
     if (r.item_id) {
       what.appendChild(clicky("linkish", r.name, function () {

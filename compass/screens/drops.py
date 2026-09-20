@@ -222,6 +222,9 @@ def row_of(event: Event, verdict: Verdict) -> dict[str, Any]:
         "rarity": event.rarity,
         "currency": event.entity_kind == "currency",
         "item_id": event.entity_id if event.entity_kind == "item" else None,
+        # Which wallet currency, when it is one: the row names it like any
+        # other thing, and is counted like any other (block 11, section 11).
+        "currency_id": event.entity_id if event.entity_kind == "currency" else 0,
         "quantity": event.quantity,
         # Never nought for unknown: a thing nobody priced is not worth nothing.
         "worth": event.worth,

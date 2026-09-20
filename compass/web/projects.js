@@ -392,6 +392,9 @@
         // The same amber clock the Command Center puts on this line: a step
         // whose clock is already running says so on whichever screen he reads.
         if (line.start_now || line.start_now_at) cell.appendChild(window.compassMarks.clock());
+        // The game's own picture before the name, the one shared control
+        // (block 11, section 11).
+        window.compassIcon.before(cell, line);
         cell.appendChild(el("span", null, line.step));
         if (line.ways_label) {
           cell.appendChild(clicky("fold linkish", line.ways_label + " \u25be", function () {
