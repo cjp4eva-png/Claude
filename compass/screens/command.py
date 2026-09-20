@@ -160,6 +160,10 @@ class Action:
     #: is not the one being served first.  The clock mark says so on the screen.
     clock_mark: bool = False
     kind: str = ""
+    #: Set on the line that stands for a project whose plan is not built yet:
+    #: "working out Conflux's plan" (block 10, section 6).  It is not something
+    #: he can do, so it can never be ticked and nothing hangs behind it.
+    working_out: bool = False
     #: The plan lines this action was built from.  Kept so the words on the
     #: screen can be checked against them, and never re-found by name.
     lines: list[Any] = field(default_factory=list, repr=False)
@@ -176,6 +180,7 @@ class Action:
                 "count": self.count, "can_tick": self.can_tick, "said_done_at": self.said_done_at,
                 "start_now": self.start_now_days, "start_now_at": self.start_now_at,
                 "clock_mark": self.clock_mark, "kind": self.kind,
+                "working_out": self.working_out,
                 "show_the": SHOW_THE.format(n=self.count) if self.count > 1 else ""}
 
 
@@ -386,8 +391,34 @@ def _served(store: ProjectStore, plans: Mapping[str, Plan]) -> list[tuple[Projec
     return [(p, plans[p.name]) for p in store.active if p.name in plans]
 
 
+#: The line a project whose plan is not built yet has of its own, so that a
+#: project he has just added or re-ordered is on the screen at once rather than
+#: missing from it while the plans are worked out again (block 10, section 6).
+WORKING_OUT = "working out {project}'s plan"
+WORKING_OUT_SECONDS = "about {seconds:.0f} s last time"
+WORKING_OUT_UNMEASURED = "how long is not on record yet"
+
+
+def _being_worked_out(store: ProjectStore, plans: Mapping[str, Plan],
+                      seconds: float | None = None) -> list[Action]:
+    """One line for each active project whose plan is not built yet.
+
+    Above everything else, in the store's own order.  A project with no plan has
+    no lines at all, and leaving it out altogether is how the Command Center came
+    to show Obsidian Light Pants as HIGH and no Conflux for three minutes after
+    he had changed both - with no word that anything was being worked out.
+    """
+    waiting = [p for p in store.active if p.name not in plans]
+    said = (WORKING_OUT_SECONDS.format(seconds=seconds) if seconds
+            else WORKING_OUT_UNMEASURED)
+    return [Action(number=0, project=project.name, priority=project.priority.upper(),
+                   what=WORKING_OUT.format(project=project.name), time=said, marked="",
+                   step="", working_out=True)
+            for project in waiting]
+
+
 def actions_for(store: ProjectStore, plans: Mapping[str, Plan],
-                account: Any = None) -> list[Action]:
+                account: Any = None, reading_seconds: float | None = None) -> list[Action]:
     """Everything he could do now, in the order to do it."""
     served = _served(store, plans)
     first_priority = served[0][0].priority if served else ""
@@ -431,12 +462,14 @@ def actions_for(store: ProjectStore, plans: Mapping[str, Plan],
 
     start_now.sort(key=lambda a: (PRIORITIES.index(_title(a.priority)) if _title(a.priority) in PRIORITIES else 9,
                                   -a.start_now_days))
-    ordered = start_now + rest
+    ordered = _being_worked_out(store, plans, reading_seconds) + start_now + rest
     # "Same vendor as Conflux's Philosopher's Stones": said only of a place
     # already named above, and only of a place - the trading post is not one.
     places: dict[str, Any] = {}
     for number, action in enumerate(ordered, start=1):
         action.number = number
+        if action.working_out:
+            continue                      # not a thing to do: a plan being read
         action.why = why_now(action, action.lines, jumped=_higher(first_priority), places=places)
         if not _a_place(action):
             continue
@@ -1189,7 +1222,7 @@ def build(store: ProjectStore, plans: Mapping[str, Plan], *, account: Any = None
     """
     now = now or _dt.datetime.now(tz=_dt.timezone.utc)
     quiet = quiet if quiet is not None else quiet_line()
-    actions = actions_for(store, plans, account)
+    actions = actions_for(store, plans, account, reading_seconds if reading else None)
     looting = loot_your_spots(mine, spots, graph, now, archive)
     if looting is not None:
         actions = actions + [looting]
@@ -1249,6 +1282,7 @@ def print_do_next(store: ProjectStore, plans: Mapping[str, Plan], account: Any =
 
 
 __all__ = ["Action", "actions_for", "print_do_next", "the_rest", "why_now", "short_cap", "group_key",
+           "WORKING_OUT", "WORKING_OUT_SECONDS", "WORKING_OUT_UNMEASURED",
            "Gauge", "gauges_for", "map_panel", "appointments", "checklist", "daily_crafts",
            "vault_row", "next_window", "build",
            "SHOWN", "TITLE", "SUBLINE", "COLUMNS", "VIEW_THE_REST", "PLAN_LINK", "TICK",

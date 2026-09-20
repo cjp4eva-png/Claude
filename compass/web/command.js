@@ -158,7 +158,7 @@
   }
 
   function actionRow(d, a) {
-    var wrap = el("div", "ccaction");
+    var wrap = el("div", "ccaction" + (a.working_out ? " working" : ""));
     var row = el("div", "ccrow");
     var number = el("span", "c-n", String(a.number));
     // Only a line that jumped the wall carries the arrow; the column is the same
@@ -571,8 +571,13 @@
       try { sessionStorage.removeItem(HAND_OFF); } catch (e) { /* ignore */ }
       if (state.data) { renderDoNext(state.data); }
     }
-    if (!state.data) reload();
-    else if (state.restoreScroll) {
+    // Always ask again.  Showing this screen used to redraw whatever it had
+    // last been told, so a priority he had just saved, and a project he had just
+    // added, were not on it - Obsidian Light Pants still read HIGH and Conflux
+    // was not there at all, for three minutes, with no word that anything was
+    // being worked out (block 10, section 6).
+    reload();
+    if (state.restoreScroll) {
       var to = state.restoreScroll;
       state.restoreScroll = 0;
       window.scrollTo(0, to);
