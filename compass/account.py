@@ -47,6 +47,93 @@ DAILY_CRAFT_ITEMS: dict[str, int] = {
 }
 DAILY_ITEM_SLUGS: dict[int, str] = {item_id: slug for slug, item_id in DAILY_CRAFT_ITEMS.items()}
 
+
+@dataclass(frozen=True)
+class Address:
+    """One /v2 address that needs his key, and what recording it means.
+
+    The API's own list of addresses (https://api.guildwars2.com/v2.json, read
+    20 September) carries 77 that need a key.  This is the table of the ones
+    this block added, each read whole, each its own area so that one refusal
+    never costs the others (block 11, section 12).
+    """
+
+    endpoint: str              # account/outfits
+    area: str                  # the area name in the snapshot, and on the health window
+    kind: str                  # the row kind written
+    scopes: tuple[str, ...]    # the permissions the wiki's API page says it wants
+    words: str                 # what a problem about it is called, in his words
+
+
+#: Every address added on 20 September, in the API's own order.  The permissions
+#: are the ones the wiki's API:2 page for each address names (read the same
+#: day); his own key carries all eleven, so none of these is skipped on this PC.
+EVERYTHING_ELSE: tuple[Address, ...] = (
+    Address("account/buildstorage", "buildstorage", "buildstorage", ("account", "builds"),
+            "the build storage"),
+    Address("account/dyes", "dyes", "dyes", ("account", "unlocks"), "unlocked dyes"),
+    Address("account/emotes", "emotes", "emotes", ("account",), "unlocked emotes"),
+    Address("account/finishers", "finishers", "finishers", ("account", "unlocks"),
+            "unlocked finishers"),
+    Address("account/gliders", "gliders", "gliders", ("account", "unlocks"), "unlocked gliders"),
+    Address("account/home/cats", "home_cats", "home_cats", ("account", "progression", "unlocks"),
+            "the cats in the home instance"),
+    Address("account/home/nodes", "home_nodes", "home_nodes", ("account", "progression", "unlocks"),
+            "the gathering nodes in the home instance"),
+    Address("account/homestead/decorations", "homestead_decorations", "homestead_decorations",
+            ("account", "unlocks"), "homestead decorations"),
+    Address("account/homestead/glyphs", "homestead_glyphs", "homestead_glyphs",
+            ("account", "unlocks"), "homestead glyphs"),
+    Address("account/jadebots", "jadebots", "jadebots", ("account", "unlocks"),
+            "unlocked jade bot skins"),
+    Address("account/luck", "luck", "luck", ("account", "progression", "unlocks"),
+            "the luck consumed"),
+    Address("account/mailcarriers", "mailcarriers", "mailcarriers", ("account", "unlocks"),
+            "unlocked mail carriers"),
+    Address("account/minis", "minis", "minis", ("account", "unlocks"), "unlocked miniatures"),
+    Address("account/mounts/skins", "mount_skins", "mount_skins", ("account", "unlocks"),
+            "unlocked mount skins"),
+    Address("account/mounts/types", "mount_types", "mount_types", ("account", "unlocks"),
+            "unlocked mounts"),
+    Address("account/novelties", "novelties", "novelties", ("account", "unlocks"),
+            "unlocked novelties"),
+    Address("account/outfits", "outfits", "outfits", ("account", "unlocks"), "unlocked outfits"),
+    Address("account/progression", "progression", "progression", ("progression", "unlocks"),
+            "account progression (luck and the like)"),
+    Address("account/pvp/heroes", "pvp_heroes", "pvp_heroes", ("account", "unlocks"),
+            "unlocked PvP heroes"),
+    Address("account/skiffs", "skiffs", "skiffs", ("account", "unlocks"), "unlocked skiff skins"),
+    Address("account/titles", "titles", "titles", ("account", "unlocks"), "unlocked titles"),
+    Address("account/wizardsvault/special", "wizardsvault_special", "wizardsvault_special",
+            ("account", "progression"), "the Wizard's Vault's special objectives"),
+    Address("account/wvw", "account_wvw", "account_wvw", ("account", "wvw"),
+            "the WvW team and guild"),
+    Address("commerce/delivery", "delivery", "delivery", ("account", "tradingpost"),
+            "the trading post delivery box"),
+    Address("pvp/stats", "pvp_stats", "pvp_stats", ("account", "pvp"), "PvP statistics"),
+    Address("pvp/standings", "pvp_standings", "pvp_standings", ("account", "pvp"),
+            "PvP standings"),
+    Address("tokeninfo", "key", "key", ("account",), "what this API key carries"),
+)
+
+#: The games themselves are a list of ids that has to be expanded, and the
+#: guilds need one request each, so they are read by hand below.
+PVP_GAMES = Address("pvp/games", "pvp_games", "pvp_game", ("account", "pvp"),
+                    "the last PvP games")
+GUILDS = Address("guild/:id", "guilds", "guild", ("account", "guilds"),
+                 "the guilds this account is in")
+#: The guild's own books.  The wiki's API pages: each wants the ``guilds`` scope
+#: AND a key from that guild's leader, so on an account that leads none of its
+#: guilds they can only ever be recorded as refused.
+GUILD_LEADER_ONLY: tuple[str, ...] = ("log", "members", "ranks", "stash", "storage", "teams",
+                                      "treasury", "upgrades")
+#: What is left in the API's list once these are added: two addresses the API
+#: itself marks not active (account/mail, characters/:id/dungeons), one that
+#: makes a key rather than reading anything (createsubtoken), and the character
+#: sub-addresses that arrive inside the whole character record for free.
+NOT_IN_THE_GAME: tuple[str, ...] = ("account/mail", "characters/:id/dungeons")
+NOT_A_READ: tuple[str, ...] = ("createsubtoken",)
+
 #: Which areas of the account snapshot the fast cycle reads.  Characters come
 #: free with the holdings request, and carry what he is wearing and what each
 #: one can craft; the wallet is what he can spend.  Both move every hour he
@@ -60,12 +147,20 @@ SLOW_AREAS: tuple[str, ...] = ("recipes", "dailycrafting", "masteries", "achieve
                                "mastery_points", "armory", "story", "hero_points",
                                "wizardsvault", "wizardsvault_daily", "wizardsvault_weekly",
                                "mapchests", "worldbosses", "dungeons", "raids", "skins",
-                               "account")
+                               "account",
+                               # Everything else the game says about him (block
+                               # 11, section 12): one address, one area, so one
+                               # refusal never costs the others.
+                               *(one.area for one in EVERYTHING_ELSE),
+                               "pvp_games", "guilds", "sab", "character_records")
 
 #: Which rows each area writes, so a snapshot that did not ask about an area can
 #: be filled in from the last one that did.
 AREA_ROWS: dict[str, tuple[str, ...]] = {
     "characters": ("character", "equipped", "socketed"),
+    # The whole of each character, on the slow cycle: what the plan reads is
+    # above, this is everything else the game said (block 11, section 12).
+    "character_records": ("character_record",),
     "recipes": ("recipes",),
     # Which skins the wardrobe has unlocked.  The one thing the API can confirm
     # about a gem store offer: for an outfit, an emote or a tome it says
@@ -90,6 +185,12 @@ AREA_ROWS: dict[str, tuple[str, ...]] = {
     "hero_points": ("character_hero_points",),
     "wizardsvault": ("wizardsvault_listing",),
     "account": ("account",),
+    # Everything the game says about him that Compass did not keep before
+    # (block 11, section 12).  Each area writes one row of its own kind.
+    **{one.area: (one.kind,) for one in EVERYTHING_ELSE},
+    "pvp_games": (PVP_GAMES.kind,),
+    "guilds": (GUILDS.kind,),
+    "sab": ("character_sab",),
 }
 
 #: How many older snapshots to look back through for "not recorded since".
@@ -245,7 +346,224 @@ def fetch_account_rows(client: GW2Client, *, characters: BulkResult | None = Non
         _wizardsvault(client, rows, problems, priority)
     if "account" in wanted:
         _the_account(client, rows, problems, priority)
+    # Everything else the game says about him, each address its own area (block
+    # 11, section 12).
+    for address in EVERYTHING_ELSE:
+        if address.area not in wanted:
+            continue
+        missing = _permissions_missing(client, address)
+        if missing:
+            rows.append(area_row(address.area, False, _NO_PERMISSION.format(
+                what=address.words, permission=_permission_words(missing))))
+            continue
+        _one_address(client, address, rows, problems, priority)
+    if PVP_GAMES.area in wanted:
+        _pvp_games(client, rows, problems, priority)
+    if GUILDS.area in wanted:
+        _guilds(client, rows, problems, priority)
+    if "sab" in wanted:
+        _sab(client, rows, problems, priority)
+    if "character_records" in wanted:
+        _character_records(client, rows, problems, priority)
     return rows, problems
+
+
+#: What an area says when the key cannot reach it.  Said once, and then it is
+#: not asked again: a permission cannot be added to a key that exists, so
+#: asking every half hour would only buy the same refusal (block 11, section 12).
+_NO_PERMISSION = ("not asked: this API key does not carry the {permission}, which {what} "
+                  "needs. A key's permissions cannot be changed; make a new key with that box "
+                  "ticked.")
+
+
+def _permission_words(missing: tuple[str, ...]) -> str:
+    """"unlocks permission", "progression and unlocks permissions"."""
+    names = [str(one) for one in missing]
+    if len(names) == 1:
+        return f"{names[0]} permission"
+    return f"{', '.join(names[:-1])} and {names[-1]} permissions"
+#: ...and what one says when the game itself wants more than a permission.
+_NOT_THE_LEADER = ("not asked: the game gives this only to a key belonging to that guild's "
+                   "leader, and this account leads none of its guilds")
+
+
+def _permissions_missing(client: GW2Client, address: "Address") -> tuple[str, ...]:
+    """Which of the permissions this address wants the key does not carry.
+
+    One cached request for the whole run: ``/v2/tokeninfo`` answers once and the
+    client keeps it.  A key that cannot be asked at all is not treated as a
+    refusal - the address is tried, and the API's own answer decides.
+    """
+    try:
+        info = client.token_info()
+    except GW2Error:
+        return ()
+    carried = {str(p).lower() for p in (info.permissions or ())}
+    if not carried:
+        return ()
+    return tuple(s for s in address.scopes if s.lower() not in carried)
+
+
+def _whatever_came_back(record: Any) -> Any:
+    """A list arrives wrapped under ``value``; a record arrives as itself."""
+    payload = record.payload if isinstance(record.payload, Mapping) else {}
+    if len(payload) == 1 and "value" in payload:
+        return payload["value"]
+    return dict(payload)
+
+
+def _one_address(client: GW2Client, address: "Address", rows: list[dict[str, Any]],
+                 problems: list[str], priority: Priority) -> None:
+    """One address, kept whole, with its own area row (block 11, section 12)."""
+    try:
+        record = client.get_one(address.endpoint, priority=priority, use_cache=False)
+        value = _whatever_came_back(record)
+        if address.kind == "key":
+            # The key's own record, minus the key's id: the permissions, the
+            # name he gave it and when it was made are the useful part, and the
+            # id is the front of the key itself.
+            value = {k: v for k, v in dict(value).items() if k != "id"}
+        rows.append({"kind": address.kind, "value": value})
+        rows.append(area_row(address.area, True))
+    except GW2Error as exc:
+        problems.append(f"{address.words}: {exc}")
+        rows.append(area_row(address.area, False, str(exc)))
+
+
+def _pvp_games(client: GW2Client, rows: list[dict[str, Any]], problems: list[str],
+               priority: Priority) -> None:
+    """The last PvP games the game still remembers: ids, then the games themselves."""
+    missing = _permissions_missing(client, PVP_GAMES)
+    if missing:
+        rows.append(area_row(PVP_GAMES.area, False, _NO_PERMISSION.format(
+            what=PVP_GAMES.words, permission=_permission_words(missing))))
+        return
+    try:
+        ids = [str(i) for i in client.get_index(PVP_GAMES.endpoint, priority=priority, use_cache=False)]
+    except GW2Error as exc:
+        problems.append(f"{PVP_GAMES.words}: {exc}")
+        rows.append(area_row(PVP_GAMES.area, False, str(exc)))
+        return
+    if not ids:
+        rows.append(area_row(PVP_GAMES.area, True))
+        return
+    try:
+        result = client.get_ids(PVP_GAMES.endpoint, ids, priority=priority, use_cache=False)
+    except GW2Error as exc:
+        problems.append(f"{PVP_GAMES.words}: {exc}")
+        rows.append(area_row(PVP_GAMES.area, False, str(exc)))
+        return
+    for record in result.records:
+        payload = record.payload if isinstance(record.payload, Mapping) else {}
+        rows.append({"kind": PVP_GAMES.kind, "id": str(record.id), "value": dict(payload)})
+    rows.append(area_row(PVP_GAMES.area, True))
+
+
+def _guilds(client: GW2Client, rows: list[dict[str, Any]], problems: list[str],
+            priority: Priority) -> None:
+    """What the key may see of his guilds.
+
+    ``/v2/guild/:id`` answers for any guild he is in, with more fields when the
+    key belongs to its leader.  The eight books under it - the log, the members,
+    the stash, the treasury and the rest - are the leader's alone, so on an
+    account that leads none of its guilds they are recorded as refused, once,
+    rather than asked for every half hour (block 11, section 12).
+    """
+    missing = _permissions_missing(client, GUILDS)
+    if missing:
+        rows.append(area_row(GUILDS.area, False, _NO_PERMISSION.format(
+            what=GUILDS.words, permission=_permission_words(missing))))
+        return
+    try:
+        record = client.get_one("account", priority=priority, use_cache=False)
+        payload = record.payload if isinstance(record.payload, Mapping) else {}
+    except GW2Error as exc:
+        problems.append(f"{GUILDS.words}: {exc}")
+        rows.append(area_row(GUILDS.area, False, str(exc)))
+        return
+    guilds = [str(g) for g in (payload.get("guilds") or ())]
+    leads = {str(g) for g in (payload.get("guild_leader") or ())}
+    ok = True
+    for guild_id in guilds:
+        try:
+            one = client.get_one(f"guild/{guild_id}", priority=priority, use_cache=False)
+            body = one.payload if isinstance(one.payload, Mapping) else {}
+            rows.append({"kind": GUILDS.kind, "id": guild_id, "leader": guild_id in leads,
+                         "value": dict(body)})
+        except GW2Error as exc:
+            ok = False
+            problems.append(f"guild {guild_id}: {exc}")
+    for book in GUILD_LEADER_ONLY:
+        area = f"guild_{book}"
+        if not leads:
+            rows.append(area_row(area, False, _NOT_THE_LEADER))
+            continue
+        good = True
+        for guild_id in sorted(leads):
+            try:
+                one = client.get_one(f"guild/{guild_id}/{book}", priority=priority, use_cache=False)
+                rows.append({"kind": f"guild_{book}", "id": guild_id,
+                             "value": _whatever_came_back(one)})
+            except GW2Error as exc:
+                good = False
+                problems.append(f"guild {guild_id} {book}: {exc}")
+        rows.append(area_row(area, good, None if good else "one or more guilds could not be read"))
+    rows.append(area_row(GUILDS.area, ok, None if ok else "one or more guilds could not be read"))
+
+
+def _character_records(client: GW2Client, rows: list[dict[str, Any]], problems: list[str],
+                       priority: Priority) -> None:
+    """Each character whole, as the game gives it.
+
+    The fast cycle keeps the fields the plan reads - level, profession, what it
+    can craft, what it is wearing.  This keeps everything else the same answer
+    carries: backstory, build tabs, equipment tabs, recipes, skills,
+    specializations, training and bags, which the API offers as thirteen
+    addresses of its own and which cost nothing extra here.
+
+    On the slow cycle because of what it weighs: 28,131 bytes a character on his
+    account, 27 characters, and these change a few times a week (block 11,
+    section 12).
+    """
+    try:
+        result = fetch_characters(client, priority=priority)
+    except GW2Error as exc:
+        problems.append(f"the whole of each character: {exc}")
+        rows.append(area_row("character_records", False, str(exc)))
+        return
+    for record in result.records:
+        whole = record.payload if isinstance(record.payload, Mapping) else {}
+        if not whole:
+            continue
+        rows.append({"kind": "character_record", "name": str(record.get("name") or record.id),
+                     "value": dict(whole)})
+    ok = not result.errors
+    for exc in result.errors:
+        problems.append(f"the whole of each character: {exc}")
+    rows.append(area_row("character_records", ok,
+                         None if ok else "one or more characters could not be read"))
+
+
+def _sab(client: GW2Client, rows: list[dict[str, Any]], problems: list[str],
+         priority: Priority) -> None:
+    """Super Adventure Box, per character: the one character address the whole
+    character record does not carry."""
+    try:
+        names = [str(n) for n in client.get_index("characters", priority=priority, use_cache=False)]
+    except GW2Error as exc:
+        problems.append(f"Super Adventure Box: {exc}")
+        rows.append(area_row("sab", False, str(exc)))
+        return
+    ok = True
+    for name in names:
+        try:
+            record = client.get_one(f"characters/{name}/sab", priority=priority, use_cache=False)
+            rows.append({"kind": "character_sab", "name": name,
+                         "value": _whatever_came_back(record)})
+        except GW2Error as exc:
+            ok = False
+            problems.append(f"Super Adventure Box for {name}: {exc}")
+    rows.append(area_row("sab", ok, None if ok else "one or more characters could not be read"))
 
 
 def _the_account(client: GW2Client, rows: list[dict[str, Any]], problems: list[str],
@@ -1140,6 +1458,7 @@ def vault_short_words(account: "AccountState | None", expected: int | None) -> s
 
 __all__ = ["AccountState", "AchievementProgress", "AreaStatus", "Character", "Holding", "vault_limit",
            "vault_short", "vault_short_words", "VAULT_SHORT",
-           "FAST_AREAS", "SLOW_AREAS", "AREA_ROWS",
+           "FAST_AREAS", "SLOW_AREAS", "AREA_ROWS", "Address", "EVERYTHING_ELSE",
+           "PVP_GAMES", "GUILDS", "GUILD_LEADER_ONLY", "NOT_IN_THE_GAME", "NOT_A_READ",
            "fetch_characters", "fetch_account_rows",
            "DAILY_CRAFT_ITEMS", "DAILY_ITEM_SLUGS", "ACCOUNT_FEATURES"]

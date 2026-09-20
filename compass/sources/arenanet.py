@@ -99,6 +99,27 @@ ENDPOINTS: tuple[EndpointSpec, ...] = (
     EndpointSpec("api-wizardsvault-objectives", "wizardsvault/objectives", "all", 10, "Wizard's Vault objectives", 1),
     EndpointSpec("api-wizardsvault", "wizardsvault", "one", 1,
                  "the Wizard's Vault season: what it is called and when it ends", 1),
+    # What the newly recorded account lists are lists OF (block 11, section 12).
+    # An account answer is a list of ids; without these, "outfit 87" is the most
+    # Compass could ever say about an outfit he owns.  All small, all
+    # build-triggered like the rest.
+    EndpointSpec("api-outfits", "outfits", "all", 100, "every outfit, and the item that unlocks it"),
+    EndpointSpec("api-gliders", "gliders", "all", 100, "every glider skin, and what unlocks it"),
+    EndpointSpec("api-mailcarriers", "mailcarriers", "all", 10, "every mail carrier, and what unlocks it"),
+    EndpointSpec("api-finishers", "finishers", "all", 50, "every finisher, and what unlocks it"),
+    EndpointSpec("api-novelties", "novelties", "all", 150, "every novelty (chairs, instruments, toys)"),
+    EndpointSpec("api-emotes", "emotes", "all", 10, "every emote and the commands it answers to"),
+    EndpointSpec("api-jadebots", "jadebots", "all", 3, "every jade bot skin"),
+    EndpointSpec("api-skiffs", "skiffs", "all", 10, "every skiff skin"),
+    EndpointSpec("api-mount-skins", "mounts/skins", "all", 300, "every mount skin"),
+    EndpointSpec("api-mount-types", "mounts/types", "all", 5, "every mount and its skills"),
+    EndpointSpec("api-colors", "colors", "all", 500, "every dye, its name and how it looks on cloth, leather and metal"),
+    EndpointSpec("api-titles", "titles", "all", 300, "every title and what earns it"),
+    EndpointSpec("api-pvp-heroes", "pvp/heroes", "all", 3, "every PvP hero"),
+    EndpointSpec("api-home-cats", "home/cats", "all", 20, "every cat that can live in the home instance"),
+    EndpointSpec("api-home-nodes", "home/nodes", "all", 30, "every gathering node for the home instance"),
+    EndpointSpec("api-homestead-decorations", "homestead/decorations", "all", 800, "every homestead decoration"),
+    EndpointSpec("api-homestead-glyphs", "homestead/glyphs", "all", 20, "every homestead glyph"),
 )
 
 SPECS_BY_NAME: Mapping[str, EndpointSpec] = {s.name: s for s in ENDPOINTS}

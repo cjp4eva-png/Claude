@@ -223,13 +223,38 @@ class HoldingsAndWatchlistTests(MarketBase):
                          "the wallet, and an area row for each")
         slow = recorder.run_job(recorder.jobs["account"])
         self.assertTrue(slow.ok, slow.error)
-        self.assertEqual(7 * 2 + 4 + 3 + 2 + 6, slow.records,
-                         "recipes, skins, dailies, masteries, achievements, the armory and mastery "
-                         "points, with an area row each; one story and one hero-point row for the one "
-                         "character, with an area row each; two Wizard's Vault listings and the "
-                         "account record, with an area row each; and an area row each for the six "
-                         "the checklist reads - the Vault's daily and weekly objectives, map "
-                         "chests, world bosses, dungeon paths and raid encounters")
+        # What it reads: recipes, skins, dailies, masteries, achievements, the
+        # armory and mastery points, with an area row each; one story and one
+        # hero-point row for the one character, with an area row each; two
+        # Wizard's Vault listings and the account record, with an area row
+        # each; an area row each for the six the checklist reads; and, since
+        # block 11 section 12, an area row for every other address the key can
+        # reach - which this little world answers for none of, so each is
+        # recorded as unread and none of them costs the others anything.
+        self.assertEqual(7 * 2 + 4 + 3 + 2 + 6 + 33, slow.records,
+                         "the old rows, plus one area row for each address added in block 11's "
+                         "section 12 (and the key's own record, which tokeninfo answers)")
+        from compass.account import EVERYTHING_ELSE
+
+        import gzip
+        import json as _json
+
+        written = []
+        with gzip.open(slow.output, "rt", encoding="utf-8") as handle:
+            for line in handle:
+                row = _json.loads(line)
+                if "_compass" not in row:
+                    written.append(row)
+        areas = {r["area"]: r for r in written if r.get("kind") == "area"}
+        for address in EVERYTHING_ELSE:
+            self.assertIn(address.area, areas, address.endpoint)
+        # The key in this little world carries neither unlocks nor guilds, so
+        # those areas say so rather than being asked for: a permission cannot be
+        # added to a key that exists (block 11, section 12).
+        self.assertIn("unlocks permission", areas["outfits"]["error"])
+        self.assertIn("guilds permission", areas["guilds"]["error"])
+        for area in ("recipes", "skins", "masteries", "achievements", "story", "hero_points"):
+            self.assertTrue(areas[area]["observed"], f"{area} still reads")
         from compass.account import AccountState
         read = AccountState.load(self.settings.storage.directory)
         for area in ("achievements", "mastery_points", "story", "hero_points"):
@@ -259,7 +284,12 @@ class HoldingsAndWatchlistTests(MarketBase):
                          "only the listing with a limit; the unlimited one has none")
         self.assertTrue(state.mastery_unlocked(4, 4))
         self.assertEqual(255, state.owned(19721), "250 in materials + 5 in a bag")
-        self.assertEqual(1, len(self.transport.calls_to("/v2/characters?ids=")), "characters fetched once per cycle")
+        # Once in the fast cycle, for the rows the plan reads; once more in the
+        # slow one, for the whole of each character (block 11, section 12).  The
+        # second is a bulk request every half hour - 230,828 bytes on his own
+        # account, measured 2026-09-20 - and never one per character.
+        self.assertEqual(2, len(self.transport.calls_to("/v2/characters?ids=")),
+                         "once per cycle: the fast one for the plan's fields, the slow one whole")
         run = recorder.run_job(recorder.jobs["listings-watch"])
         self.assertEqual(4, run.records)
         header, rows, _ = read_snapshot(self.snapshots("listings-watch")[0])

@@ -687,6 +687,12 @@ def _data_cells(settings: Settings, now: _dt.datetime) -> list[Cell]:
     carried = _characters_not_reread(jobs)
     if carried:
         detail += f" · {carried}"
+    # Which areas the last read did not get, and why the first of them.  A run
+    # only errors when every area fails, so without this a read that quietly
+    # left eight areas unread looked perfect (block 11, section 12).
+    unread = _areas_not_read(last)
+    if unread:
+        detail += f" · {unread}"
     cells.append(Cell("account", "Account read", ago(read_at, now), detail,
                       problem=_overdue(due, now) or bool(short) or bool(failed)))
 
@@ -778,6 +784,24 @@ def _bytes(value: int) -> str:
     from .archive import human_bytes
 
     return human_bytes(value)
+
+
+def _areas_not_read(last: Mapping[str, Any]) -> str:
+    """"3 of the account's areas were not read: unlocked dyes: ...", or "".
+
+    Each address the recorder reads is an area of its own, so one refusal costs
+    the others nothing - and the line has to say that one was refused, or a read
+    missing a third of the account reads as a clean one (block 11, section 12).
+    """
+    problems = [str(p) for p in ((last or {}).get("problems") or ()) if str(p).strip()]
+    if not problems:
+        return ""
+    first = problems[0]
+    if len(first) > 90:
+        first = first[:87].rstrip() + "..."
+    if len(problems) == 1:
+        return f"1 area not read: {first}"
+    return f"{len(problems):,} areas not read, the first: {first}"
 
 
 def account_read_failed(last: Mapping[str, Any]) -> str:

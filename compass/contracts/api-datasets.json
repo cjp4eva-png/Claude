@@ -1,6 +1,6 @@
 {
  "dataset": "api-datasets",
- "what": "The datasets pulled from ArenaNet's own API. One requirement per dataset, each with the row count it must not fall below. Measured on the copies loaded 2026-09-10 and 2026-09-11, and the rest on 2026-09-12, when every remaining dataset was given a floor so that nothing refreshes itself unguarded. api-dungeons and api-raids measured at the source on 2026-09-13, when the checklist began searching over them.",
+ "what": "The datasets pulled from ArenaNet's own API. One requirement per dataset, each with the row count it must not fall below. Measured on the copies loaded 2026-09-10 and 2026-09-11, and the rest on 2026-09-12, when every remaining dataset was given a floor so that nothing refreshes itself unguarded. api-dungeons and api-raids measured at the source on 2026-09-13, when the checklist began searching over them. On 2026-09-20 the seventeen lists behind the newly recorded account unlocks were added - outfits, gliders, mail carriers, finishers, novelties, emotes, jade bots, skiffs, mount skins and types, dyes, titles, PvP heroes, home cats and nodes, homestead decorations and glyphs - each counted at its source the same day.",
  "unit": "dataset",
  "measured_at": "2026-09-12",
  "requires": [
@@ -140,6 +140,91 @@
    "name": "api-raids",
    "minimum": 6,
    "note": "The raids and their wings; the account's own answer is an encounter id."
+  },
+  {
+   "name": "api-outfits",
+   "minimum": 100,
+   "note": "136 on 2026-09-20 (block 11, section 12). Every outfit the game has, on 2026-09-20. The account's own list is ids out of this one."
+  },
+  {
+   "name": "api-gliders",
+   "minimum": 110,
+   "note": "148 on 2026-09-20 (block 11, section 12). Every glider skin, on 2026-09-20."
+  },
+  {
+   "name": "api-mailcarriers",
+   "minimum": 12,
+   "note": "16 on 2026-09-20 (block 11, section 12). Every mail carrier, on 2026-09-20."
+  },
+  {
+   "name": "api-finishers",
+   "minimum": 50,
+   "note": "70 on 2026-09-20 (block 11, section 12). Every finisher, on 2026-09-20."
+  },
+  {
+   "name": "api-novelties",
+   "minimum": 180,
+   "note": "236 on 2026-09-20 (block 11, section 12). Chairs, instruments, tonics, toys and the rest, on 2026-09-20."
+  },
+  {
+   "name": "api-emotes",
+   "minimum": 10,
+   "note": "14 on 2026-09-20 (block 11, section 12). Every emote, on 2026-09-20. Its ids are words, not numbers."
+  },
+  {
+   "name": "api-jadebots",
+   "minimum": 3,
+   "note": "5 on 2026-09-20 (block 11, section 12). Every jade bot skin, on 2026-09-20."
+  },
+  {
+   "name": "api-skiffs",
+   "minimum": 15,
+   "note": "21 on 2026-09-20 (block 11, section 12). Every skiff skin, on 2026-09-20."
+  },
+  {
+   "name": "api-mount-skins",
+   "minimum": 380,
+   "note": "488 on 2026-09-20 (block 11, section 12). Every mount skin, on 2026-09-20."
+  },
+  {
+   "name": "api-mount-types",
+   "minimum": 7,
+   "note": "9 on 2026-09-20 (block 11, section 12). Every mount, on 2026-09-20. Its ids are words."
+  },
+  {
+   "name": "api-colors",
+   "minimum": 500,
+   "note": "643 on 2026-09-20 (block 11, section 12). Every dye, on 2026-09-20, with how it looks on cloth, leather and metal."
+  },
+  {
+   "name": "api-titles",
+   "minimum": 380,
+   "note": "496 on 2026-09-20 (block 11, section 12). Every title, on 2026-09-20, and what earns it."
+  },
+  {
+   "name": "api-pvp-heroes",
+   "minimum": 3,
+   "note": "4 on 2026-09-20 (block 11, section 12). Every PvP hero, on 2026-09-20."
+  },
+  {
+   "name": "api-home-cats",
+   "minimum": 25,
+   "note": "35 on 2026-09-20 (block 11, section 12). Every cat for the home instance, on 2026-09-20."
+  },
+  {
+   "name": "api-home-nodes",
+   "minimum": 40,
+   "note": "57 on 2026-09-20 (block 11, section 12). Every gathering node for the home instance, on 2026-09-20."
+  },
+  {
+   "name": "api-homestead-decorations",
+   "minimum": 900,
+   "note": "1,193 on 2026-09-20 (block 11, section 12). Every homestead decoration, on 2026-09-20."
+  },
+  {
+   "name": "api-homestead-glyphs",
+   "minimum": 25,
+   "note": "36 on 2026-09-20 (block 11, section 12). Every homestead glyph, on 2026-09-20."
   }
  ]
 }

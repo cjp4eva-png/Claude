@@ -191,8 +191,11 @@ class MarketRecorder:
                 "what the account holds (feeds the watchlist), plus characters' crafting and gear, and the wallet"),
             Job("account", "account", None, "account",
                 market.account_interval_minutes, Priority.ACCOUNT_SYNC,
-                "what the account has unlocked, trained and finished: story, hero points, masteries, "
-                "achievements and collections, known recipes, the Legendary Armory"),
+                "everything the game says about the account: story, hero points, masteries, "
+                "achievements and collections, known recipes, the Legendary Armory, and since "
+                "20 September every other address the key can reach - outfits, gliders, dyes, "
+                "minis, titles, mounts, novelties, the homestead, the guilds, PvP, and the whole "
+                "of each character"),
             Job("transactions", "transactions", "commerce/transactions", "transactions",
                 market.transactions_interval_minutes, Priority.ACCOUNT_SYNC,
                 "your own trading-post buys, sells, open orders and delivery box (feeds the cost basis)"),

@@ -165,7 +165,25 @@ def cmd_init(args: argparse.Namespace) -> int:
     return 0
 
 
-def _contract_line(dataset: str, counts: dict, fetched_at: str = "") -> str:
+def _not_pulled_here(contract: Any, reference_dir: str | Path) -> set[str]:
+    """Which of a group's datasets this PC has never pulled.
+
+    A group contract names one dataset per requirement, and each is a folder of
+    its own.  No folder, or an empty one, means the refresh job has not fetched
+    it here yet - which is not the data being short (block 11, section 12).
+    """
+    if contract.unit != "dataset" or not reference_dir:
+        return set()
+    found = set()
+    for requirement in contract.requires:
+        folder = Path(reference_dir) / requirement.name
+        if not folder.is_dir() or not any(folder.iterdir()):
+            found.add(requirement.name)
+    return found
+
+
+def _contract_line(dataset: str, counts: dict, fetched_at: str = "",
+                   reference_dir: str | Path = "") -> str:
     """Whether this dataset satisfies its contract, or exactly what is missing."""
     from .contracts import check, load_contracts
 
@@ -183,7 +201,23 @@ def _contract_line(dataset: str, counts: dict, fetched_at: str = "") -> str:
         return "no contract for this one"
     if not counts:
         return "contract not checked: nothing counted yet"
+    # A dataset of a group that has never been pulled on this PC is held out of
+    # the count and said plainly, rather than read as a dataset that is short.
+    waiting = _not_pulled_here(contract, reference_dir) - set(counts)
+    waiting |= {name for name in _not_pulled_here(contract, reference_dir)
+                if not counts.get(name)}
+    if waiting:
+        from .contracts.contract import Contract
+
+        contract = Contract(dataset=contract.dataset, what=contract.what, unit=contract.unit,
+                            measured_at=contract.measured_at,
+                            requires=tuple(r for r in contract.requires if r.name not in waiting),
+                            minimum_total=contract.minimum_total)
+        counts = {k: v for k, v in counts.items() if k not in waiting}
     result = check(contract, counts)
+    if waiting and result.ok:
+        return (f"{result.describe()}; {len(waiting)} not pulled on this PC yet: "
+                + ", ".join(sorted(waiting)[:4]) + ("..." if len(waiting) > 4 else ""))
     if result.missing and fetched_at and contract.measured_at and fetched_at[:10] < contract.measured_at[:10]:
         # The copy in use was adopted before this contract was written, so these
         # counts were never taken against it.  That is not the same as the data
@@ -2045,7 +2079,8 @@ def cmd_check(args: argparse.Namespace) -> int:
                          state_dir=settings.storage.state_directory,
                          archive_path=settings.drops.archive_path)
         row = rows.get(name) or {}
-        line = _contract_line(name, counts, row.get("fetched_at") or "")
+        line = _contract_line(name, counts, row.get("fetched_at") or "",
+                              settings.reference.directory)
         if name == "legendaries":
             # Its counts are the manifest's; the file itself is checked too, row
             # by row and against the hash the manifest adopted.
