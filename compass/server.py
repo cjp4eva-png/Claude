@@ -1790,8 +1790,6 @@ class AppState:
         item = graph.reference.items.get(item_id)
         if item is None:
             return {"error": f"no item with id {item_id}"}
-        if self.viewer:
-            return {"error": self.read_on_the_recording_pc("prices")}
         client = self.client()
         before = int(getattr(client, "requests_made", 0) or 0)
         now = utc_now()

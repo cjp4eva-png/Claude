@@ -44,11 +44,13 @@ class Client:
 
     def __init__(self, fail: bool = False) -> None:
         self.asked: list[tuple[str, tuple[int, ...]]] = []
+        self.kwargs: list[dict] = []
         self.requests_made = 0
         self.fail = fail
 
     def get_ids(self, endpoint, ids, **kw):
         self.asked.append((endpoint, tuple(ids)))
+        self.kwargs.append(dict(kw))
         self.requests_made += 1
         if self.fail:
             raise RuntimeError("transport failure: getaddrinfo failed")
@@ -91,7 +93,7 @@ class Graph:
         self.reference = Reference()
 
 
-def a_state(client: Client):
+def a_state(client: Client, *, viewer: bool = False):
     """The smallest thing that can answer check_now: the method under test, on
     an object carrying only what it touches."""
     import threading
@@ -103,9 +105,61 @@ def a_state(client: Client):
     state.log = mock.Mock()
     state.graph = Graph()
     state._checked = {}
+    state.viewer = viewer
     state.client = lambda: client
     state.snapshot = lambda: (state.graph, None)
     return state
+
+
+class OnEveryPCTests(unittest.TestCase):
+    """(Block 10, section 8) Prices and the book are public: they need no key.
+
+    On the PC he plays on, Check now answered "this PC has no API key; prices
+    are read on DEDICATED-PC and published at 03:21".  His words: "i shouldnt
+    have to wait until dedicated pc reads the prices ... if im manually trying
+    to update it should."  Prices only: the account is a different question.
+    """
+
+    def test_a_viewer_asks_the_game_itself(self) -> None:
+        client = Client()
+        client.has_key = False
+        said = a_state(client, viewer=True).check_now({"item_id": 19721})
+        self.assertTrue(said["ok"], said)
+        self.assertEqual(2, said["requests"])
+        self.assertEqual([("commerce/prices", (19721,)), ("commerce/listings", (19721,))],
+                         client.asked)
+
+    def test_the_answer_is_the_same_shape_every_screen_reads(self) -> None:
+        client = Client()
+        client.has_key = False
+        state = a_state(client, viewer=True)
+        state.check_now({"item_id": 19721})
+        kept = state.checked(19721)
+        self.assertEqual(2012, kept["price"].buy_price)
+        self.assertEqual(4000, kept["book"].buys[0].quantity)
+        self.assertTrue(kept["at"], "and it carries the second it was read")
+
+    def test_no_key_is_asked_for_and_none_is_sent(self) -> None:
+        client = Client()
+        client.has_key = False
+        a_state(client, viewer=True).check_now({"item_id": 19721})
+        self.assertEqual([], [call for call in client.kwargs if "api_key" in call],
+                         "the endpoints are public; nothing hands a key to them")
+
+    def test_the_account_still_says_where_it_is_read(self) -> None:
+        # Unchanged, and decided with him: prices only in this block.
+        said = (Path(__file__).resolve().parent.parent / "compass" / "server.py").read_text(
+            encoding="utf-8")
+        at = said.index("def read_account_now")
+        body = said[at:said.index(chr(10) + "    def ", at + 10)]
+        self.assertIn('read_on_the_recording_pc("the account")', body)
+
+    def test_check_now_no_longer_turns_a_viewer_away(self) -> None:
+        said = (Path(__file__).resolve().parent.parent / "compass" / "server.py").read_text(
+            encoding="utf-8")
+        at = said.index("def check_now")
+        body = said[at:said.index(chr(10) + "    # ", at + 10)]
+        self.assertNotIn("read_on_the_recording_pc", body)
 
 
 class TwoRequestsAndNothingElseTests(unittest.TestCase):
