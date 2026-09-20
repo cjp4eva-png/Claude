@@ -3514,6 +3514,29 @@ def _loses_against_its_inputs(step: Step, yields: int | None) -> bool:
     return consumed > 0 and (yields + (step.recovered or 0)) < consumed
 
 
+def _recipe_words(step: Step) -> str:
+    """What one run of this road takes, and how many runs - the plan's words.
+
+    "Mystic Forge, 16 throws: each 50 Large Bone + 1 Ancient Bone + 5 Pile of
+    Crystalline Dust + 5 Philosopher's Stone, gives 5 to 12 (about 8.5)".  The
+    same sentence the plan row carries (block 11, sections 7 and 8), written
+    from what the cost model carried out with the step.
+    """
+    each = tuple(getattr(step, "each_run", ()) or ())
+    runs = int(getattr(step, "runs", 0) or 0)
+    if not each or runs <= 0:
+        return ""
+    word = {"craft": ("craft", "crafts"), "forge": ("throw", "throws"),
+            "combine": ("time", "times")}.get(step.kind, ("run", "runs"))
+    what = " + ".join(f"{count:,} {name}" for name, count in each)
+    said = f"{runs:,} {word[0] if runs == 1 else word[1]}: each {what}" if runs > 1 else what
+    gives = getattr(step, "gives", None)
+    if gives:
+        floor, ceiling, average = gives
+        said += f", gives {floor:,} to {ceiling:,} (about {average:g})"
+    return said
+
+
 def _route_row(step: Step, *, yields: int | None) -> dict[str, Any]:
     """One row of 'Other ways': what it is, where, what it truly costs, and the note
     that says how well it is known, why it is blocked, or that it destroys value."""
@@ -3532,11 +3555,33 @@ def _route_row(step: Step, *, yields: int | None) -> dict[str, Any]:
     # blocked, or that loses money, is still his way and must say so.
     if step.told_by and step.told_by not in note:
         note = f"{step.told_by} · {note}" if note else step.told_by
+    days = _days_of(step)
     return {"kind": step.kind, "label": ROUTE_LABELS.get(step.kind, step.kind), "name": step.name,
             "describe": step.note or "", "where": step.where, "waypoint": _waypoint(step.where),
             "gold": step.total, "true_cost": cost, "confidence": step.confidence,
             "blocked": step.blocked, "losing": bool(losing and not step.blocked), "note": note,
+            # How many days the game rations it into, and whether he could
+            # finish it today (block 11, section 8).
+            "days": days, "today": days <= 1 and not step.blocked,
+            "recipe": _recipe_words(step),
             "quantity": step.quantity, "steps": [_step_node(step)]}
+
+
+#: "daily limits make it at least 354 day(s)", "daily-limited: 12 craft(s), one
+#: per day" - what the cost model says when a road is rationed.
+_A_DAY_AT_A_TIME = re.compile(r"at least ([\d,]+) day|daily-limited: ([\d,]+)", re.I)
+
+
+def _days_of(step: Step) -> int:
+    """How many days a road takes because the game rations it, or 0."""
+    found = _A_DAY_AT_A_TIME.search(f"{step.note or ''} {step.blocked or ''}")
+    if found is None:
+        return 0
+    said = found.group(1) or found.group(2) or "0"
+    try:
+        return int(said.replace(",", ""))
+    except ValueError:
+        return 0
 
 
 def _rank_route(row: dict[str, Any]) -> tuple[int, int]:
@@ -3591,6 +3636,7 @@ def getmore_payload(graph: Graph, item: Item, quantity: int) -> dict[str, Any]:
         "describe": (best.note if best else "") or "",
         "where": best.where if best else None, "waypoint": _waypoint(best.where if best else None),
         "source": _route_source(best) if best else "",
+        "recipe": _recipe_words(best) if best else "",
         "craft_minutes": round(result.craft_time_ms / 60000, 1) if result.craft_time_ms else 0,
         "gated_days": result.gated_days, "gated_by": result.gated_by,
         "steps": [_step_node(step) for step in result.steps],
@@ -3605,6 +3651,32 @@ def getmore_payload(graph: Graph, item: Item, quantity: int) -> dict[str, Any]:
                    "where": result.fastest.step.where, "waypoint": _waypoint(result.fastest.step.where),
                    "steps": [_step_node(result.fastest.step)]}
     others = sorted((_route_row(step, yields=yields) for step in result.alternatives), key=_rank_route)
+    # The box is the cheapest way he can finish TODAY (his decision, 20
+    # September).  A road the game rations - 354 Heavy Crafting Bags, one a day
+    # - is not lost: it goes into the table below with its days, where it can
+    # still say that it pays for itself.
+    cheapest["days"] = int(result.gated_days or 0)
+    cheapest["today"] = cheapest["days"] <= 1 and not result.blocked
+    if not cheapest["today"]:
+        doable = [row for row in others if row["today"] and row["true_cost"] is not None]
+        if doable:
+            was = dict(cheapest)
+            swap = doable[0]
+            others = [row for row in others if row is not swap]
+            others.append({**was, "name": item.name,
+                           "note": (was.get("blocked") or "")
+                                   or f"the cheapest on record, but the game rations it into "
+                                      f"{was['days']:,} day(s)",
+                           "steps": was.get("steps") or []})
+            others.sort(key=_rank_route)
+            cheapest = {**swap, "steps": swap.get("steps") or [],
+                        "gold": swap.get("gold"), "true_cost": swap.get("true_cost"),
+                        "per_unit": None, "opportunity": None, "recovered": None,
+                        "confidence": swap.get("confidence"), "blocked": swap.get("blocked"),
+                        "pays_for_itself": False, "source": swap.get("note") or "",
+                        "craft_minutes": 0, "gated_days": swap.get("days") or 0, "gated_by": "",
+                        "instead_of": {"label": was.get("label"), "cost": was.get("true_cost"),
+                                       "days": was["days"]}}
     # "2 ways on record." - every way this tab is showing him: the cheapest, the
     # fastest when it is a different road, and the others under it.  The line
     # beside it is the one that lets him add a way the data does not have.
@@ -3620,10 +3692,34 @@ def getmore_payload(graph: Graph, item: Item, quantity: int) -> dict[str, Any]:
              if getattr(graph, "disagreements", None) is not None else None)
     if found is not None and mine:
         disagreement = {**found.to_dict(), "words": found.words}
+    if cheapest.get("true_cost") is None and cheapest.get("kind") == "unknown":
+        # Only the one lookup may say Compass does not know (block 11, section
+        # 1), and Get more had its own way of saying it.
+        cheapest["known_ways"] = _ways_anyone_knows(graph, item)
     return {"quantity": quantity, "held": graph.account.owned(item.id) if graph.account is not None else None,
             "yields": yields, "cheapest": cheapest, "fastest": fastest, "others": others,
             "ways_on_record": on_record, "yours": mine, "disagreement": disagreement,
             "notes": list(result.notes)}
+
+
+def _ways_anyone_knows(graph: Graph, item: Item) -> list[str]:
+    """Every way any source on his disk knows of getting this, in words.
+
+    Get more printed "no known way" whenever the cost model had no gold figure,
+    which is a different question: the lookup of block 11, section 1 asks every
+    source and the box says what they answer.
+    """
+    try:
+        from .everywhere import Everywhere
+        from .projects.plan import _reference_folder
+
+        look = Everywhere(reference_dir=_reference_folder(graph), graph=graph,
+                          curated=getattr(graph, "curated", None),
+                          recipes=getattr(graph, "yours", None),
+                          account=getattr(graph, "account", None))
+        return [way.words for way in look.ways(item_id=item.id, name=item.name)][:6]
+    except Exception:                                    # noqa: BLE001 - a source that will not answer
+        return []
 
 
 def item_payload_quantity(graph: Graph, state: "AppState", item: Item) -> int:

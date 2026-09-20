@@ -772,14 +772,44 @@ window.compassMarks = (function () {
       renderGetMore(g);
     });
   }
+  // The engine's own phrasings, in his words (block 11, sections 7 and 8).
+  function plainly(said) {
+    return String(said || "")
+      .replace(/\((\d[\d,]*) recorded (openings|salvages|forges|attempts)\)/i,
+               "drop rates from the wiki's drop research: $1 $2 recorded by players, not by you")
+      .replace(/\bthe wiki says:\s*/ig, "")
+      .replace(/\(the wiki's recipe box\)/ig, "")
+      .replace(/\bdaily limits make it at least ([\d,]+) day\(s\)/i,
+               "one a day, so at least $1 days")
+      .replace(/\bdaily-limited: ([\d,]+) craft\(s\), one per day/i,
+               "one craft a day, so at least $1 days")
+      .replace(/\s{2,}/g, " ").trim();
+  }
+
   function renderGetMore(g) {
     $("g-working").hidden = true; $("g-answers").hidden = false;
     state.getQty = g.quantity;
     if (document.activeElement !== $("g-qty")) $("g-qty").value = g.quantity;
     var c = g.cheapest;
-    $("g-cheap").innerHTML = (c.true_cost === null || c.true_cost === undefined) ? '<span class="muted">no known way</span>' :
-      (c.pays_for_itself ? '<span class="up">' + money(c.true_cost) + "</span>" : money(c.true_cost));
-    var sub = c.label + (c.describe ? " \u2014 " + c.describe : "");
+    // Only the one lookup may say Compass does not know (block 11, section 1):
+    // where it has ways on record, the box says them instead of "no known way".
+    var nothingPriced = (c.true_cost === null || c.true_cost === undefined);
+    $("g-cheap").innerHTML = nothingPriced
+      ? '<span class="muted">' + ((c.known_ways && c.known_ways.length) ? "no price on record" : "no way on record") + "</span>"
+      : (c.pays_for_itself ? '<span class="up">' + money(c.true_cost) + "</span>" : money(c.true_cost));
+    var said = c.recipe || plainly(c.describe);
+    var sub = c.label + (said ? " \u2014 " + said : "");
+    // What he asked for: the box is the cheapest he can finish TODAY, and it
+    // says so when a cheaper road exists that the game rations (his decision,
+    // 20 September).
+    if (c.instead_of) {
+      sub += " \u00b7 the cheapest you can finish today; " + (c.instead_of.label || "another way")
+           + " comes to " + moneyText(c.instead_of.cost) + " but the game rations it into "
+           + c.instead_of.days.toLocaleString() + " days - it is in the table below";
+    }
+    if (nothingPriced && c.known_ways && c.known_ways.length) {
+      sub = "ways on record: " + c.known_ways.join("; ");
+    }
     if (c.gold !== null && c.gold !== undefined && c.gold !== c.true_cost) sub += " \u00b7 " + moneyText(c.gold) + " in gold";
     if (c.opportunity) sub += ", " + moneyText(c.opportunity) + " of yours used up";
     if (c.recovered) sub += ", " + moneyText(c.recovered) + " back";
@@ -802,6 +832,14 @@ window.compassMarks = (function () {
       toggleSteps($("g-fast-steps"), $("g-fast-tree"), f.steps);
     }
     $("g-others-head").textContent = "Other ways, for " + g.quantity.toLocaleString();
+    // What the box is and what its colours mean, on the screen rather than in
+    // somebody's head (block 11, section 8, his items 10d and 10f).
+    var sub = $("g-others-sub");
+    if (sub) {
+      sub.textContent = "cheapest first \u00b7 the cost counts the gold you pay and the worth of "
+                      + "what you would use up \u00b7 red = you cannot do it now, or it would lose "
+                      + "money; the row says which";
+    }
     // When the owner came here from a plan, every way carries a button that
     // sends that way back to the plan as his choice.
     var plan = fromPlan();
@@ -810,8 +848,20 @@ window.compassMarks = (function () {
       var wp = r.waypoint ? " " + window.compassChip.html(r.waypoint) : "";
       var use = plan ? "<td class='n'><button type='button' class='btnish use-for' data-way='" + i + "'>" +
         (plan.chosenKey === routeKey(r) ? "✓ used for " + esc(plan.project) : "use for " + esc(plan.project)) + "</button></td>" : "";
+      // Plain words, and the days where the game rations it: "one a day, so at
+      // least 354 days" rather than "daily limits make it at least 354 day(s)".
+      var said = r.recipe || plainly(r.describe || r.name);
+      var note = plainly(r.note || "");
+      if (r.days > 1 && note.indexOf("day") < 0) {
+        note = note ? note + " \u00b7 one a day, so at least " + r.days.toLocaleString() + " days"
+                    : "one a day, so at least " + r.days.toLocaleString() + " days";
+      }
+      if (r.true_cost !== null && r.true_cost !== undefined && r.true_cost < 0) {
+        note = "pays for itself: what comes back is worth more than it costs, about "
+             + moneyText(-r.true_cost) + " ahead" + (note ? " \u00b7 " + note : "");
+      }
       return "<tr" + (r.blocked || r.losing ? " class='stopped'" : "") + "><td class='what'>" + r.label + "</td><td><div class='describe'>" +
-        (r.describe || r.name) + wp + "</div><div class='rnote'>" + r.note + "</div></td><td class='n'>" + cost + "</td>" + use + "</tr>";
+        said + wp + "</div><div class='rnote'>" + note + "</div></td><td class='n'>" + cost + "</td>" + use + "</tr>";
     });
     state.ways = g.others;
     renderWays(g);

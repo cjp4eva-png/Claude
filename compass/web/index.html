@@ -51,6 +51,15 @@
          Each part opens its own box on the Market screen.  Nothing sounds and
          nothing pops up; this is the whole of how he is told. -->
     <div id="cc-quiet" class="quietline" hidden></div>
+    <!-- What the game is stopping, above the two columns: a board that lists
+         only what can be done now never showed the ninety-six shut steps of a
+         High project (block 11, section 9). -->
+    <div class="panel shutstrip" id="cc-shut" hidden>
+      <h2 id="cc-shut-title"></h2>
+      <div class="subline" id="cc-shut-sub"></div>
+      <div id="cc-shut-rows"></div>
+      <div class="empty" id="cc-shut-unknown" hidden></div>
+    </div>
     <div class="cols">
       <div class="panel">
         <h2 id="cc-do-title">Do next</h2>
@@ -239,6 +248,7 @@
       </div>
       <div class="panel">
         <div class="panel-head"><h2 id="g-others-head">Other ways</h2>
+          <span class="sub" id="g-others-sub"></span>
           <div class="subline">best first, true cost includes what you would use up</div></div>
         <table class="routes"><tbody id="g-others"></tbody></table>
         <div class="more" id="g-more-ways"></div>
