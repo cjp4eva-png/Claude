@@ -160,6 +160,12 @@ class Everywhere:
         self.account = account
         self._achievements = achievements
         self._places: dict[str, tuple[str, Any]] | None = None
+        #: The four one-time wiki loads of block 11, section 4, read when first
+        #: asked for and not before: most screens never ask.
+        self._unlocks: dict[str, Any] | None = None
+        self._ranks: dict[int, Any] | None = None
+        self._counted: dict[int, Any] | None = None
+        self._metas: dict[str, Any] | None = None
         self._rewarded_by: dict[int, list[tuple[int, str]]] | None = None
         self._api_recipes: dict[int, list[Any]] | None = None
         self._currencies: dict[int, Mapping[str, Any]] | None = None
@@ -329,6 +335,69 @@ class Everywhere:
             maps[found[0]] = maps.get(found[0], 0) + 1
         where = max(maps, key=lambda one: (maps[one], one))
         return where, len(bits)
+
+    # -- the four one-time wiki loads (block 11, section 4) ------------------
+
+    def what_unlocks(self, name: str) -> str:
+        """What the game wants before it gives him this collection, or "".
+
+        The wiki's own sentence, loaded once per game build: "To unlock this
+        collection, you need to loot a victory chest from any of the available
+        Raid encounters."  Where nobody has written one down the answer is ""
+        and the row says so - never a guess.
+        """
+        if self._unlocks is None:
+            from .sources.wiki_unlocks import load as load_unlocks
+
+            try:
+                self._unlocks = load_unlocks(self.reference_dir)
+            except Exception:                            # noqa: BLE001 - no load is an answer
+                self._unlocks = {}
+        found = self._unlocks.get(str(name or ""))
+        return found.says if found is not None else ""
+
+    def rank_for(self, item_id: int | None) -> Any:
+        """The rank rule an offer names, or None.
+
+        The addon's offers say "requires <the previous wings>" and nothing
+        about a rank; the item's own wiki page says "Only available if you are
+        at least WvW rank 200".
+        """
+        if item_id is None:
+            return None
+        if self._ranks is None:
+            from .sources.wiki_ranks import load as load_ranks
+
+            try:
+                self._ranks = load_ranks(self.reference_dir)
+            except Exception:                            # noqa: BLE001
+                self._ranks = {}
+        return self._ranks.get(int(item_id))
+
+    def counted_by(self, achievement_id: int | None) -> tuple[tuple[int, str], ...]:
+        """The achievements an "all of them" achievement is counting."""
+        if achievement_id is None:
+            return ()
+        if self._counted is None:
+            from .sources.wiki_achievement_parts import load as load_parts
+
+            try:
+                self._counted = load_parts(self.reference_dir)
+            except Exception:                            # noqa: BLE001
+                self._counted = {}
+        found = self._counted.get(int(achievement_id))
+        return found.parts if found is not None else ()
+
+    def meta_of(self, chest_slug: str) -> Any:
+        """The meta that pays a map's daily chest, and how it starts."""
+        if self._metas is None:
+            from .sources.wiki_metas import load as load_metas
+
+            try:
+                self._metas = load_metas(self.reference_dir)
+            except Exception:                            # noqa: BLE001
+                self._metas = {}
+        return self._metas.get(str(chest_slug or ""))
 
     # -- ArenaNet's recipes --------------------------------------------------
 

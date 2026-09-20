@@ -1,0 +1,23 @@
+{
+  "dataset": "wiki-achievement-parts",
+  "what": "Which achievements an 'all of them' achievement is counting, from the category's own wiki page. ArenaNet gives those achievements no bits - only tiers - so his four Ascension rows read '0 of 0 done' with nothing to name. The total comes from the last tier and needs no load; this is for the NAMES, and for his own progress against each of them.",
+  "unit": "achievement",
+  "measured_at": "2026-09-20",
+  "requires": [
+    {
+      "name": "achievements",
+      "minimum": 40,
+      "note": "62 on 2026-09-20: every achievement with no bits whose requirement says 'Complete all ...'. The floor is forty because the list grows with the game and a pull that came back with far fewer read something else."
+    },
+    {
+      "name": "with_parts",
+      "minimum": 8,
+      "note": "15 of 62 on 2026-09-20. The wiki lists the parts in the category table's 'objectives' field, and many category pages do not fill it in - Year of the Ascension Part I does and Parts II, III and IV do not. The floor is eight: the parsing is what this load is, and a count of achievements cannot see it stop working."
+    },
+    {
+      "name": "parts",
+      "minimum": 60,
+      "note": "214 on 2026-09-20, of which eleven are Path of the Ascension I's. The floor is sixty for the same reason."
+    }
+  ]
+}

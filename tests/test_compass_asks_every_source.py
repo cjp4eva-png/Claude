@@ -222,7 +222,7 @@ class TheSentencesLiveInOnePlaceTests(unittest.TestCase):
 #: His own two projects, and four nobody is planning - named wherever they are
 #: quoted, because they are not his (block 11, section 0).
 SCRATCH_PROJECTS = (("Warbringer", 81462), ("The Ascension", 77474),
-                    ("Ad Infinitum", 79895), ("Coalescence", 91505))
+                    ("Ad Infinitum", 74155), ("Coalescence", 91234))
 
 
 class ADoesNotKnowRowIsCheckedAgainstEverySource(unittest.TestCase):

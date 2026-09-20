@@ -1,0 +1,18 @@
+{
+  "dataset": "wiki-unlocks",
+  "what": "What the game wants before it will give him a collection at all, in the collection's own words. ArenaNet flags a collection RequiresUnlock and never says what unlocks it, so a plan that needs one said 'not unlocked yet: nothing on record says what unlocks it' - which was Compass admitting it had not looked. Nineteen steps of his Ad Infinitum plan were sitting behind exactly that.",
+  "unit": "collection",
+  "measured_at": "2026-09-20",
+  "requires": [
+    {
+      "name": "collections",
+      "minimum": 300,
+      "note": "365 on 2026-09-20 - every achievement ArenaNet flags RequiresUnlock. The floor is three hundred: the list grows with the game, and a pull that came back with far fewer read something other than the flag."
+    },
+    {
+      "name": "with_a_sentence",
+      "minimum": 30,
+      "note": "58 of 365 on 2026-09-20. Most collection pages simply do not say what opens them, and those rows say so rather than guessing. The floor is thirty because the sentences are the whole point of the load and a reading that stopped working would empty them while the page count stayed exactly the same."
+    }
+  ]
+}

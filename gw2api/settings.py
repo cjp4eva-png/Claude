@@ -86,6 +86,7 @@ DEFAULT_LOCAL_COPY_DIR = f"{DEFAULT_DATA_ROOT}/copy"
 KNOWN_REFERENCE_SOURCES: tuple[str, ...] = (
     "mysticcrafting", "estreya", "wardrobe", "wiki-drop-rates", "wiki-salvage-rates",
     "wiki-requirements", "wiki-acquisition", "wiki-promotions", "wiki-events", "wiki-spots",
+    "wiki-metas", "wiki-unlocks", "wiki-ranks", "wiki-achievement-parts",
     "legendaries", "blacklion-odds", "gemstore", "gw2efficiency-blacklist", "gw2app-psna", "peu-research",
     "map-icons", "maps-without-tiles",
 )
@@ -94,7 +95,9 @@ KNOWN_REFERENCE_SOURCES: tuple[str, ...] = (
 #: hand-obtained files folder.
 WEB_REFERENCE_SOURCES: tuple[str, ...] = (
     "estreya", "wardrobe", "wiki-drop-rates", "wiki-salvage-rates", "wiki-requirements", "wiki-acquisition",
-    "wiki-promotions", "wiki-events", "wiki-spots", "legendaries", "blacklion-odds", "gemstore",
+    "wiki-promotions", "wiki-events", "wiki-spots", "wiki-metas", "wiki-unlocks",
+    "wiki-ranks", "wiki-achievement-parts",
+    "legendaries", "blacklion-odds", "gemstore",
     "gw2efficiency-blacklist", "gw2app-psna", "peu-research", "map-icons", "maps-without-tiles",
 )
 #: Black Box's combined drop archive, as it is published to the NAS.  Compass

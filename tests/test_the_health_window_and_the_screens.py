@@ -219,6 +219,33 @@ class CheckOnAnEmptyStateTests(unittest.TestCase):
         self.assertIs(OK, mark)
         self.assertTrue(line.startswith("no data yet"), line)
 
+    def test_a_dataset_nobody_has_pulled_here_yet_is_no_data_yet(self) -> None:
+        """Block 11, section 4: the four wiki loads exist before the refresh job
+        has ever run them, and a contract for something nobody has fetched is
+        not a fault of the data."""
+        from compass.cli import OK, contract_verdict
+
+        from tests.compass_support import temp_root
+
+        reference = temp_root() / "reference"
+        reference.mkdir(parents=True)
+        mark, line = contract_verdict("wiki-metas", {}, "contract not checked: nothing counted yet",
+                                      reference)
+        self.assertIs(OK, mark)
+        self.assertTrue(line.startswith("no data yet"), line)
+
+    def test_a_dataset_that_is_there_but_counts_nothing_still_asks_for_a_look(self) -> None:
+        from compass.cli import OK, contract_verdict
+
+        from tests.compass_support import temp_root
+
+        reference = temp_root() / "reference"
+        (reference / "wiki-metas").mkdir(parents=True)
+        (reference / "wiki-metas" / "metas.jsonl").write_text("{}", encoding="utf-8")
+        mark, line = contract_verdict("wiki-metas", {}, "contract not checked: nothing counted yet",
+                                      reference)
+        self.assertIsNot(OK, mark, "a dataset put there by hand is worth a look")
+
 
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()

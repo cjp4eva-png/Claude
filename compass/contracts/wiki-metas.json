@@ -1,0 +1,23 @@
+{
+  "dataset": "wiki-metas",
+  "what": "Which meta event pays each of ArenaNet's nineteen daily map chests, and - for a meta the timers feed knows no time for - the page's own sentences on how it starts and how he can push it along. Without it the plan can say a material comes out of a map's daily chest and never say which meta hands that chest over, when it runs, or what to do on a map whose meta is not on a clock. Nothing on his disk answers either question: api-mapchests names the chests, the timers feed has times by MAP and only for the maps with a clock, and neither names a meta.",
+  "unit": "chest",
+  "measured_at": "2026-09-20",
+  "requires": [
+    {
+      "name": "chests",
+      "minimum": 19,
+      "note": "ArenaNet's own list had nineteen on 2026-09-20 and the load reads all of them, so anything less means the pull stopped part way. It grows when a map is added; the floor stays at the list's own length."
+    },
+    {
+      "name": "with_a_meta",
+      "minimum": 12,
+      "note": "16 of 19 on 2026-09-20. Three have no fact on the wiki at all (Echovald Wilds, Elon Riverlands, Janthir Syntri) and their rows say the map and nothing more, which is honest. The floor is twelve because a reading that stopped following the meta's last event to its meta would empty this while the chest count stayed exactly the same."
+    },
+    {
+      "name": "untimed_with_words",
+      "minimum": 1,
+      "note": "2 on 2026-09-20: The Road to Heitor (Inner Nayos) and Into the Spider's Lair (Citadel of Zakiros), each with the page's own sentence about having no timer. The floor is one for the same reason - the sentences are the whole point of this load, and a count of pages cannot see them go."
+    }
+  ]
+}

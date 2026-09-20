@@ -2054,7 +2054,7 @@ def cmd_check(args: argparse.Namespace) -> int:
             _, problem = read_legendaries(settings.reference.directory)
             if problem:
                 line = f"contract NOT satisfied - {problem}"
-        mark, line = contract_verdict(name, counts, line)
+        mark, line = contract_verdict(name, counts, line, settings.reference.directory)
         bad += 0 if mark is OK else 1
         print(f"{mark} {name}: {line}")
     print()
@@ -2109,15 +2109,27 @@ def cmd_check(args: argparse.Namespace) -> int:
     return 0 if not bad else 1
 
 
-def contract_verdict(name: str, counts: dict, line: str) -> tuple[str, str]:
+def contract_verdict(name: str, counts: dict, line: str,
+                     reference_dir: str | Path = "") -> tuple[str, str]:
     """The mark and the words for one contract line of ``check``.
 
     earned-by-playing is a file he fills in himself: on a new PC's first check
     there is nothing in it yet, and that is "no data yet", not a fault to fail the
     check on - it failed on every empty state until 16 September.
+
+    A dataset that has never been pulled on this PC reads the same way (block
+    11, section 4): the four wiki loads are written before the refresh job has
+    ever run them, and a contract for something nobody has fetched yet is not a
+    fault of the data.  Only where the folder HOLDS something and the store
+    still counts nothing is there anything to look at - that is a dataset put
+    there by hand, or one whose adoption went wrong.
     """
     if name == "earned-by-playing" and not counts:
         return OK, "no data yet: nothing has been written down as earned by playing on this PC"
+    if not counts and reference_dir:
+        folder = Path(reference_dir) / name
+        if not folder.is_dir() or not any(folder.iterdir()):
+            return OK, "no data yet: it has not been pulled on this PC"
     return (OK if line.startswith("contract satisfied") else INFO if "not checked" in line else BAD), line
 
 

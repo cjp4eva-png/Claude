@@ -1,0 +1,18 @@
+{
+  "dataset": "wiki-ranks",
+  "what": "The rank the game wants before a seller will hand something over, read off the item's own wiki page. The addon database's offers carry only 'requires <the previous item>', and of the wiki's 12,729 structured 'Has requirement' facts three speak of a rank and none of them is a Warbringer wings offer. Without this the plan calls General's and Commander's Wings of War 'waiting' while the game is stopping him outright.",
+  "unit": "offer",
+  "measured_at": "2026-09-20",
+  "requires": [
+    {
+      "name": "offers",
+      "minimum": 600,
+      "note": "845 on 2026-09-20: every item a World-versus-World seller offers, from the addon database. The floor is six hundred, well under that, because the seller list changes with the game."
+    },
+    {
+      "name": "with_a_rank",
+      "minimum": 4,
+      "note": "4 of 845 on 2026-09-20, and they are exactly the four Warbringer wings: 50, 100, 200 and 350. The WvW armour sets' own pages name no rank at all. The floor is four because those four are what this load exists for; if a fifth offer starts naming one it will be counted, and if the four stop reading the check says so."
+    }
+  ]
+}

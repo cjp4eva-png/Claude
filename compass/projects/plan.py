@@ -75,7 +75,7 @@ COMBINE, VISIT = "combine", "visit"
 
 #: The one sentence that says Compass does not know, from the one place that may
 #: say it (block 11, section 1).
-from ..everywhere import NOT_KNOWN_ROW  # noqa: E402 - the words, not a cycle
+from ..everywhere import NOT_KNOWN_ROW, NOT_KNOWN_UNLOCK  # noqa: E402 - the words, not a cycle
 
 #: The kinds of doing.  A project is a statement of intent to *make* the thing,
 #: so its own line is always one of the making kinds; buying belongs to the
@@ -577,6 +577,25 @@ _A_SHORTFALL = re.compile(r"\bshort of\b|\bcannot be bought with gold\b", re.I)
 def _is_a_shortfall(reason: str) -> bool:
     """Whether this reason is "he has not got enough yet" rather than "it is shut"."""
     return bool(_A_SHORTFALL.search(reason or ""))
+
+
+def _how_many(record: Mapping[str, Any], progress: Any) -> int:
+    """How many an achievement wants: his own progress, its parts, or its tiers.
+
+    The four Path of the Ascension rows read "0 of 0 done": ArenaNet gives them
+    no bits at all, and their requirement - "Complete all 11 Path of Ascension I
+    achievements" - is a sentence, not a number.  The last tier IS the number,
+    and it is on his disk (block 11, section 4d).
+    """
+    found = int(getattr(progress, "maximum", 0) or 0)
+    if found:
+        return found
+    bits = len(record.get("bits") or ())
+    if bits:
+        return bits
+    counts = [int(tier.get("count") or 0) for tier in record.get("tiers") or ()
+              if isinstance(tier, Mapping)]
+    return max(counts) if counts else 0
 
 
 def _seller_of(where: str) -> str:
@@ -1703,9 +1722,17 @@ class PlanBuilder:
             return ""
         if int(record.get("id") or 0) in (account.achievements or {}):
             return ""
-        said = self.acquisition_text.get(str(record.get("name") or "")) or ""
+        name = str(record.get("name") or "")
+        # The wiki's own sentence, loaded once per game build (block 11,
+        # section 4b).  Before this load, 363 of his 365 locked collections had
+        # nothing to say and the row admitted only that Compass had not looked.
+        try:
+            said = self.everywhere.what_unlocks(name)
+        except Exception:                                # noqa: BLE001 - no load is an answer
+            said = ""
+        said = said or self.acquisition_text.get(name) or ""
         said = re.sub(r"^Notes\.?\s*", "", said).strip(" .;")
-        return _shorten(said, PROSE_ON_A_LINE) if said else "nothing on record says what unlocks it"
+        return _shorten(said, PROSE_ON_A_LINE) if said else NOT_KNOWN_UNLOCK
 
     def _waits_for_the_one_before(self, record: Mapping[str, Any]) -> str:
         """The collection the game unlocks this one after, if there is one."""
@@ -1730,12 +1757,13 @@ class PlanBuilder:
         progress = account.achievement(int(record["id"])) if account is not None and record.get("id") else None
         done = getattr(progress, "done", False)
         current = int(getattr(progress, "current", 0) or 0)
-        total = int(getattr(progress, "maximum", 0) or len(bits) or 0)
+        total = _how_many(record, progress)
         line = Line(state=DONE if done else READY, kind=COLLECT, step=name,
                     need=max(1, total), have=current if not done else max(1, total),
                     achievement_id=int(record["id"]) if record.get("id") else None,
                     get=not_priced(NOT_PRICED_AT_ALL), source="walk:collection",
                     how=f"the collection that rewards {because}")
+        self._name_what_it_counts(line, record)
         if done:
             line.marked, line.get, line.time = "done", "nothing", "done"
             line.can_tick = False
@@ -1785,13 +1813,45 @@ class PlanBuilder:
             return f"{name}{f' - {hint}' if hint else ''}{f' {where}' if where else ''}"
         return ""
 
+    def _name_what_it_counts(self, line: Line, record: Mapping[str, Any]) -> None:
+        """An achievement with no parts of its own counts other achievements.
+
+        ArenaNet gives "Path of the Ascension I: The Thrill of Battle" no bits
+        and says only "Complete all 11 Path of Ascension I achievements"; the
+        eleven are named on the category's own wiki page, and each of them is
+        an achievement his account has its own progress on (block 11, section
+        4d).  They go behind the row's own icon, like a collection's parts.
+        """
+        if record.get("bits") or line.achievement_id is None:
+            return
+        try:
+            counted = self.everywhere.counted_by(int(line.achievement_id))
+        except Exception:                                # noqa: BLE001 - no load is an answer
+            counted = ()
+        if not counted:
+            return
+        account = self.graph.account
+        said = []
+        for part_id, name in counted:
+            progress = (account.achievement(int(part_id))
+                        if account is not None and part_id else None)
+            if progress is not None and getattr(progress, "done", False):
+                said.append(f"{name} (done)")
+            elif progress is not None and int(getattr(progress, "current", 0) or 0):
+                said.append(f"{name} ({int(progress.current):,} of "
+                            f"{int(getattr(progress, 'maximum', 0) or 0):,})")
+            else:
+                said.append(name)
+        line.explain = _join(line.explain,
+                             f"It counts {len(counted):,} achievements: " + "; ".join(said) + ".")
+
     def _reward_remedy(self, line: Line, record: Mapping[str, Any]) -> None:
         """An item a collection rewards: say which collection, and how far on."""
         name = str(record.get("name") or "a collection")
         account = self.graph.account
         progress = account.achievement(int(record["id"])) if account is not None and record.get("id") else None
         current = int(getattr(progress, "current", 0) or 0)
-        total = int(getattr(progress, "maximum", 0) or len(record.get("bits") or ()) or 0)
+        total = _how_many(record, progress)
         line.kind = COLLECT
         line.can_tick = True                  # the API cannot see him claiming it
         if progress is not None and getattr(progress, "done", False):
@@ -1820,6 +1880,7 @@ class PlanBuilder:
             line.can_tick = False
             line.unconfirmed = True
             return
+        self._name_what_it_counts(line, record)
         line.unblock = f"finish the collection {name}" + (f", {current:,} of {total:,} done" if total else "")
         nxt = self._next_bit(record, progress) if progress is not None else ""
         if nxt:
@@ -2385,6 +2446,11 @@ class PlanBuilder:
                                        f"reserved to this project ({pinned:,} pinned)")
             line.how = _join(line.how, f"reserved to this project ({pinned:,} pinned)")
 
+        # -- the rank the game wants before the seller will talk ---------------
+        # Not in any offer on his disk: the item's own wiki page says it, and
+        # the account says how far off he is (block 11, section 4c).
+        self._rank_gate(line)
+
         # -- what the vendor asks of him before he may buy ---------------------
         # Answered from the account, and before any branch can return: an offer
         # that wants a collection he has not finished is not a purchase he can
@@ -2856,6 +2922,47 @@ class PlanBuilder:
             return "the wiki calls it a repurchase"
         return ""
 
+    #: Where WvW rank comes from, in his own words: the same World versus World
+    #: this plan already sends him to for tickets.
+    HOW_RANK_COMES = "rank comes from playing World versus World"
+
+    def _rank_gate(self, line: Line) -> None:
+        """A rank the game wants, checked against his account.
+
+        "General's Wings of War - WAITING" was the plan saying he was queueing
+        for something the game will not sell him: he is WvW rank 107 and it
+        wants 200.  BLOCKED, with how far off he is and where rank comes from.
+        A rank he already has says nothing at all (his rule of 10 September:
+        a requirement he meets is not news).
+        """
+        if line.item_id is None or line.have >= line.need:
+            # Something he already holds is not something a seller is refusing
+            # him: that row is done, and a rank on it would be news about
+            # nothing.
+            return
+        try:
+            rule = self.everywhere.rank_for(int(line.item_id))
+        except Exception:                                # noqa: BLE001 - no load is an answer
+            rule = None
+        if rule is None or not getattr(rule, "rank", None):
+            return
+        from ..graph.gates import Gate
+
+        account = self.graph.account
+        has = getattr(account, "wvw_rank", None) if account is not None else None
+        if has is None:
+            line.how = _join(line.how, f"needs WvW rank {rule.rank:,}; "
+                                       f"the account has not been read for it")
+            line.unconfirmed = True
+            return
+        if int(has) >= int(rule.rank):
+            return                                       # he has it; that is not news
+        short = int(rule.rank) - int(has)
+        line.state = BLOCKED
+        line.unblock = (f"reach WvW rank {rule.rank:,}; you are {int(has):,}, {short:,} to go; "
+                        f"{self.HOW_RANK_COMES}")
+        line.how = _join(line.how, line.unblock)
+
     def _check_the_requirement(self, line: Line) -> bool:
         """What the vendor asks of him, answered from the account.
 
@@ -2925,7 +3032,7 @@ class PlanBuilder:
             line.how = line.how.replace(f"requires {asked}", f"requires {asked}{since}")
             return False
         current = int(getattr(progress, "current", 0) or 0)
-        total = int(getattr(progress, "maximum", 0) or len(record.get("bits") or ()) or 0)
+        total = _how_many(record, progress)
         line.state = WAITING if line.state == READY else line.state
         line.how = line.how.replace(
             f"requires {asked}", f"requires {asked}, {current:,} of {total:,} done")
@@ -3017,7 +3124,7 @@ class PlanBuilder:
         progress = (account.achievement(int(record["id"]))
                     if account is not None and record.get("id") else None)
         done_parts = int(getattr(progress, "current", 0) or 0)
-        total = int(getattr(progress, "maximum", 0) or len(record.get("bits") or ()) or 0)
+        total = _how_many(record, progress)
         left = max(0, total - done_parts)
         where = ""
         try:
