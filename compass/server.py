@@ -2560,6 +2560,11 @@ class AppState:
             raise ValueError("that question is not waiting for an answer any more")
         if question.answered:
             return {"ok": True, "already": question.answered, "question": None}
+        if question.not_asked_any_more:
+            # Closed under him because the rule changed: a way on record makes
+            # the thing, so it is not a question any more (block 10, section 1).
+            return {"ok": True, "already": "not asked any more",
+                    "because": question.not_asked_any_more, "question": self.forge_question()}
         recipe = None
         if said_yes:
             # Yes is not the recipe: the form he confirmed is.  What comes back

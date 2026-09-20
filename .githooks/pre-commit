@@ -68,8 +68,29 @@ CONFIG=$(cd "$WORKTREE" && python tools/plan_check_settings.py "$SCRATCH") || {
 }
 echo "pre-commit: running on a scratch store, not yours."
 
-for GOAL in Aurora Conflux Coalescence; do
-    OUT="$WORKTREE/.plan-check-$GOAL.txt"
+# The projects he actually has, not three names typed in here.  Aurora,
+# Conflux and Coalescence were his on 15 September; by 20 September the list
+# was Obsidian Light Pants and Conflux, and the hook refused every commit
+# with "There is no project called Aurora".  A guard that stops working when
+# he changes his mind about a project is not a guard.
+GOALS=$(cd "$WORKTREE" && python -c "import json,sys
+raw = json.load(open(sys.argv[1], encoding='utf-8'))
+where = raw['storage']['state_directory'] + '/projects/projects.json'
+try:
+    mine = json.load(open(where, encoding='utf-8'))
+except OSError:
+    mine = {}
+for one in mine.get('projects') or ():
+    if not one.get('done_at'):
+        print(one.get('name') or '')" "$CONFIG" | tr -d '\r')
+
+if [ -z "$GOALS" ]; then
+    echo "pre-commit: no projects on the list, so no plan to run.  Carrying on."
+fi
+
+printf '%s\n' "$GOALS" | while IFS= read -r GOAL; do
+    [ -z "$GOAL" ] && continue
+    OUT="$WORKTREE/.plan-check.txt"
     if ! (cd "$WORKTREE" && python -m compass --config "$CONFIG" projects plan "$GOAL" > "$OUT" 2>&1); then
         echo
         echo "pre-commit: REFUSED - 'projects plan $GOAL' failed on what you are committing."
@@ -83,7 +104,7 @@ for GOAL in Aurora Conflux Coalescence; do
         exit 1
     fi
     echo "pre-commit: $GOAL still prints."
-done
+done || exit 1
 
 # And the Command Center's own panel, from the same checkout.  The two screens
 # share the plan's words, and the one time only one of them was re-read after

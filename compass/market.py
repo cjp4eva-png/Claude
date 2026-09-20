@@ -520,7 +520,7 @@ class MarketRecorder:
         account_writer.finish({"records": len(account_rows), "problems": account_problems,
                                "finished_at": self.clock.now().isoformat()})
         run.records += len(account_rows)
-        self._watch_for_a_forge(rows, account_rows)
+        self._watch_for_a_forge(rows)
         run.seconds = self.clock.monotonic() - started
         self._holdings_ids = item_ids(rows)
         self.schedule["_holdings"] = {"ids": sorted(self._holdings_ids), "at": self.clock.now().isoformat()}
@@ -530,38 +530,38 @@ class MarketRecorder:
                                              problems=len(problems) or None, seconds=round(run.seconds, 1)))
         return run
 
-    def _watch_for_a_forge(self, rows: list[dict[str, Any]], account_rows: list[dict[str, Any]]) -> None:
+    def _watch_for_a_forge(self, rows: list[dict[str, Any]]) -> None:
         """Did a legendary arrive while other things left?
 
-        Two consecutive reads of the account, ten minutes apart, are all this is.
-        It never decides anything: where it sees one, it writes down a question
-        for the window to put in front of him, and his answer is the recipe.
-        A fault here is a warning in the log and nothing else - the recorder's
-        job is recording, and this rides along.
+        Two consecutive reads of what he holds, ten minutes apart, are all this
+        is.  It never decides anything: where it sees a forge nothing on record
+        explains, it writes down a question for the window to put in front of
+        him, and his answer is the recipe.  A fault here is a warning in the log
+        and nothing else - the recorder's job is recording, and this rides along.
+
+        The equipped rows that come down the account cycle are not passed in any
+        more: what a character wears is no part of this watch (block 10, section
+        1).
         """
         try:
-            from .forgewatch import ForgeWatch, Matched, armory_counts, counts_from, write_down
+            from .forgewatch import ForgeWatch, Matched, Quiet, armory_counts, counts_from, write_down
             from .projects import ProjectStore
-            from .recipes import RecipeBook
 
             state_dir = Path(self.settings.storage.state_directory)
-            # What the account holds, from everything this cycle can see: the
-            # bags, the bank, material storage and the shared slots, what his
-            # characters are wearing, and the Legendary Armory as the account
-            # cycle last read it.
+            # What he holds: the bags, the bank, material storage and the shared
+            # slots, and nothing else.  What his characters are WEARING is no
+            # part of this watch (block 10, section 1) - a legendary worn out of
+            # the armory was counted twice and read as a forge on every gear
+            # change.  The armory goes in beside it, on its own terms.
             held = counts_from(rows)
-            for item_id, count in counts_from(r for r in account_rows
-                                              if r.get("kind") == "equipped").items():
-                held[item_id] = held.get(item_id, 0) + count
-            for item_id, count in armory_counts(self.settings.storage.directory).items():
-                held[item_id] = held.get(item_id, 0) + count
+            armory = armory_counts(self.settings.storage.directory)
             store = ProjectStore.load(state_dir)
-            with self._recipes_on_record(state_dir) as recipes_for:
+            with self._ways_on_record(state_dir) as (recipes_for, sold_for):
                 watch = ForgeWatch(state_dir, archive_root=self.settings.storage.directory,
                                    reference_dir=self.settings.reference.directory,
                                    goals={p.item_id for p in store.projects if p.item_id},
-                                   recipes_for=recipes_for)
-                seen = watch.look(held, now=self.clock.now())
+                                   recipes_for=recipes_for, sold_for=sold_for)
+                seen = watch.look(held, armory=armory, now=self.clock.now())
                 if isinstance(seen, Matched):
                     # The data already knew how it is made, so he is not asked: the
                     # forge is written down and the Command Center says it once.
@@ -569,29 +569,47 @@ class MarketRecorder:
                     self.log.info("forge matched %s", fields(item=seen.item, id=seen.item_id,
                                                              inputs=len(seen.left), by=seen.whose,
                                                              note="written down; he was not asked"))
+                elif isinstance(seen, Quiet):
+                    # A way on record makes it: nobody is asked and nothing is
+                    # written.  One line says what was seen and why.
+                    self.log.info("forge not asked %s", fields(item=seen.item, id=seen.item_id,
+                                                               left=len(seen.left),
+                                                               because=seen.because,
+                                                               said=seen.words))
                 elif seen is not None:
                     self.log.info("forge seen %s", fields(item=seen.item, id=seen.item_id,
                                                           left=len(seen.left),
-                                                          named_by="a recipe on record"
-                                                          if seen.from_recipe else "what left",
-                                                          difference=seen.difference or None))
-                # A question asked before the addon's recipes counted named
-                # everything that left.  The rule changed under it, so it is
-                # read again rather than left to be answered on the old one.
-                self._name_waiting_again(watch, state_dir)
+                                                          named_by="what left",
+                                                          note="nothing on record makes it"))
+                # The rule changed under the questions that were already waiting:
+                # one it would not ask today is closed rather than left in front
+                # of him to answer on the old rule.
+                self._close_the_ones_nobody_asks(watch, state_dir)
         except Exception as exc:  # noqa: BLE001 - never the reason a holdings cycle fails
             self.log.warning("could not look for a forge on the account: %s", exc, exc_info=True)
 
     @contextmanager
-    def _recipes_on_record(self, state_dir: Path) -> Any:
-        """Every recipe for an item that anybody has written down.
+    def _ways_on_record(self, state_dir: Path) -> Any:
+        """Every way of getting a thing that anybody has written down.
 
-        His own recorded recipes first, because they are his, and then the
-        Mystic Crafting addon's forge recipes.  The addon's database is opened
-        for this one look and closed after it: one connection, on one thread,
-        which is the only way that library is safe to use.
+        Two callables: what makes it, and who sells it.  Between them they are
+        the whole of "nothing on record makes this", which is the only case he
+        is ever asked about (block 10, section 1).
+
+        What makes it: his own recorded recipes first, because they are his,
+        then the Mystic Crafting addon's recipes - the forge ones and the rest -
+        and then ArenaNet's own crafting recipes.  Who sells it: the addon's
+        live vendor offers and gw2.app's page for the thing, both of which leave
+        out a vendor who is not there any more.
+
+        The addon's database is opened for this one look and closed after it:
+        one connection, on one thread, which is the only way that library is
+        safe to use.  ArenaNet's recipes are 8 MB on disk and are read once, the
+        first time something actually appears - never on a quiet cycle.
         """
+        from .forgewatch import api_recipes_by_output
         from .graph.curated import MysticCraftingData
+        from .graph.gw2app_data import Gw2AppData
         from .recipes import RecipeBook
 
         book = RecipeBook.load(state_dir)
@@ -600,19 +618,43 @@ class MarketRecorder:
             addon = MysticCraftingData.load(self.settings.reference.directory)
         except Exception as exc:                 # noqa: BLE001 - his own recipes still count
             self.log.warning("could not read the addon's recipes: %s", exc)
+        gw2app = Gw2AppData(self.settings.reference.directory)
+        theirs: dict[str, Any] = {}
+
+        def arenanet(item_id: int) -> tuple[Any, ...]:
+            if "recipes" not in theirs:
+                theirs["recipes"] = api_recipes_by_output(self.settings.reference.directory)
+            return tuple(theirs["recipes"].get(int(item_id)) or ())
 
         def on_record(item_id: int) -> tuple[Any, ...]:
-            mine = tuple(book.for_output(int(item_id)))
-            if addon is None:
-                return mine
+            found = tuple(book.for_output(int(item_id)))
+            if addon is not None:
+                try:
+                    found += tuple(r for r in addon.forge_recipes(int(item_id)) if not r.random)
+                    found += tuple(addon.other_recipes(int(item_id)))
+                except Exception:                # noqa: BLE001
+                    pass
             try:
-                theirs = tuple(r for r in addon.forge_recipes(int(item_id)) if not r.random)
+                found += arenanet(item_id)
+            except Exception as exc:             # noqa: BLE001 - the others still count
+                self.log.warning("could not read ArenaNet's recipes: %s", exc)
+            return found
+
+        def sold_by(item_id: int) -> tuple[str, ...]:
+            names: list[str] = []
+            if addon is not None:
+                try:
+                    names += [o.vendor_name for o in addon.vendor_offers(int(item_id))]
+                except Exception:                # noqa: BLE001
+                    pass
+            try:
+                names += [o.vendor_name for o in gw2app.vendor_offers(int(item_id))]
             except Exception:                    # noqa: BLE001
-                theirs = ()
-            return mine + theirs
+                pass
+            return tuple(dict.fromkeys(n for n in names if n))
 
         try:
-            yield on_record
+            yield on_record, sold_by
         finally:
             if addon is not None:
                 try:
@@ -620,18 +662,24 @@ class MarketRecorder:
                 except Exception:                # noqa: BLE001 - closing is a courtesy
                     pass
 
-    def _name_waiting_again(self, watch: Any, state_dir: Path) -> None:
+    def _close_the_ones_nobody_asks(self, watch: Any, state_dir: Path) -> None:
+        """Questions still waiting that the rule as it is now would not ask."""
         from .forgewatch import Questions
 
         questions = Questions.load(state_dir)
-        changed = [q for q in questions.waiting if watch.name_again(q)]
-        if not changed:
+        closed = []
+        for question in questions.waiting:
+            because = watch.not_asked_any_more(question)
+            if because:
+                question.not_asked_any_more = because
+                closed.append(question)
+        if not closed:
             return
         questions.save()
-        for question in changed:
-            self.log.info("forge question re-read %s", fields(
-                item=question.item, names=len(question.left),
-                note="a recipe on record explains it"))
+        for question in closed:
+            self.log.info("forge question closed %s", fields(
+                item=question.item, because=question.not_asked_any_more,
+                note="not asked any more"))
 
     def _run_account(self, job: Job) -> JobRun:
         """What he has unlocked, trained and finished.

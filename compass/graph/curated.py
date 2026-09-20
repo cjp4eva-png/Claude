@@ -173,6 +173,22 @@ class MysticCraftingData:
         ).fetchall()
         return self._forge_rows(rows)
 
+    @lru_cache(maxsize=4096)
+    def other_recipes(self, item_id: int) -> tuple[ForgeRecipe, ...]:
+        """The addon's recipes for this item that are NOT forge recipes.
+
+        A crafting recipe is a way of making the thing just as a forge recipe is,
+        and the forge watch asks "does anything on record make this" rather than
+        "does the forge make this" (block 10, section 1).  The shape is the same
+        so one caller can read both.
+        """
+        rows = self._conn.execute(
+            "SELECT Id, Name, OutputItemId, OutputQuantity FROM Recipe "
+            "WHERE IsMysticForgeRecipe = 0 AND OutputItemId = ? AND OutputQuantity > 0 ORDER BY Id",
+            (int(item_id),),
+        ).fetchall()
+        return tuple(r for r in self._forge_rows(rows) if not r.random)
+
     @lru_cache(maxsize=8192)
     def forge_recipes_using(self, item_id: int) -> tuple[ForgeRecipe, ...]:
         """Deterministic forge recipes that consume ``item_id``: what it can be turned into."""

@@ -100,24 +100,29 @@ class AForgeTheDataExplains(unittest.TestCase):
         matched = [r for r in RecipeBook.load(self.state).recipes if r.source == MATCHED_THE_RECIPE]
         self.assertEqual(2, len(matched), "each forge is a thing that happened, with its own time")
 
-    # -- the near miss -----------------------------------------------------------
+    # -- the near miss, which is not a miss any more ------------------------------
 
-    def test_a_forge_whose_inputs_differ_asks_and_names_the_difference(self) -> None:
+    def test_two_runestones_short_is_not_a_difference_worth_asking_about(self) -> None:
+        # Block 10, section 1.  Until then this asked "the recipe says 250 Mystic
+        # Runestone; 248 left".  Two snapshots ten minutes apart cannot tell 248
+        # leaving from 250 leaving and 2 arriving, so the difference was never a
+        # fact; the dust and the ectos left in full, and that is the forge.
         self.watch.look(self.before(), now=FIRST)
-        # Two runestones fewer left than the recipe asks for.
-        question = self.watch.look(self.after({RUNESTONE: 2}), now=LATER)
-        self.assertIsInstance(question, Question)
-        self.assertIn("the recipe says 250 Mystic Runestone; 248 left", question.difference)
-        self.assertIn("the recipe says 250 Mystic Runestone; 248 left", question.words)
-        self.assertTrue(question.from_recipe, "a recipe was found; it just does not fit")
-        self.assertEqual([question.id], [q.id for q in Questions.load(self.state).questions])
+        seen = self.watch.look(self.after({RUNESTONE: 2}), now=LATER)
+        self.assertIsInstance(seen, Matched)
+        self.assertEqual({DUST, ECTO}, {l.item_id for l in seen.left})
+        self.assertEqual([], Questions.load(self.state).questions, "and nothing is waiting on him")
 
-    def test_the_difference_survives_being_written_down_and_read_back(self) -> None:
+    def test_the_line_it_writes_names_every_ingredient_of_the_recipe(self) -> None:
+        # Even the one that was not seen leaving: what is written down is the
+        # recipe, not the difference between two reads.
         self.watch.look(self.before(), now=FIRST)
-        self.watch.look(self.after({RUNESTONE: 2}), now=LATER)
-        again = Questions.load(self.state).questions[0]
-        self.assertIn("248 left", again.difference)
-        self.assertIn("248 left", again.for_screen()["difference"])
+        seen = self.watch.look(self.after({RUNESTONE: 2}), now=LATER)
+        recipe = write_down(self.state, seen, now=LATER)
+        self.assertEqual([(DUST, 250), (RUNESTONE, 250), (ECTO, 250)],
+                         [(i.item_id, i.quantity) for i in recipe.inputs])
+        self.assertEqual(["Pile of Crystalline Dust", "Mystic Runestone", "Glob of Ectoplasm"],
+                         [i.name for i in recipe.inputs])
 
     def test_nothing_on_record_still_asks_about_everything_that_left(self) -> None:
         watch = ForgeWatch(self.state, archive_root=self.root / "archive", names=NAMES,
@@ -129,12 +134,29 @@ class AForgeTheDataExplains(unittest.TestCase):
         self.assertEqual("", question.difference)
         self.assertEqual({DUST, RUNESTONE, ECTO}, {l.item_id for l in question.left})
 
-    def test_a_recipe_missing_one_ingredient_altogether_is_not_a_match(self) -> None:
+    def test_an_ingredient_made_and_used_inside_the_window_is_still_the_same_forge(self) -> None:
+        # The ectos never left the account: he crafted them in the same ten
+        # minutes and spent them (his Mystic Motes went 0 to 0 while seventy-five
+        # of them were made and used).  The dust and the runestones left in full,
+        # so the recipe on record explains it and nobody is asked.
         self.watch.look(self.before(), now=FIRST)
-        # The ectos never left: something else happened here.
-        question = self.watch.look({DARKNESS: 1, ECTO: 250, ORE: 1_000}, now=LATER)
-        self.assertIsInstance(question, Question)
-        self.assertFalse(question.from_recipe)
+        seen = self.watch.look({DARKNESS: 1, ECTO: 250, ORE: 1_000}, now=LATER)
+        self.assertIsInstance(seen, Matched)
+        self.assertEqual({DUST, RUNESTONE}, {l.item_id for l in seen.left})
+
+    def test_a_recipe_none_of_whose_ingredients_left_is_not_a_forge(self) -> None:
+        # Nothing of the recipe left at all: the data knows how the thing is made
+        # and this was not it.  Nobody is asked and nothing is written.
+        from compass.forgewatch import Quiet
+
+        self.watch.look({**self.before(), 555: 3}, now=FIRST)
+        seen = self.watch.look({DARKNESS: 1, DUST: 250, RUNESTONE: 250, ECTO: 250, ORE: 1_000},
+                               now=LATER)
+        self.assertIsInstance(seen, Quiet)
+        self.assertIn("a recipe the data already knows makes it", seen.because)
+        self.assertEqual([], Questions.load(self.state).questions)
+        self.assertFalse(RecipeBook.file(self.state).read_text(encoding="utf-8").count("matched"),
+                         "nothing was written down")
 
 
 class TheQuietLineSaysItOnce(unittest.TestCase):

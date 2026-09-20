@@ -12,28 +12,43 @@ what went: "Conflux appeared, and a Gift of the World, an Attuned Mist Band
 from these?"  His yes is the recipe; his no is recorded as a no, and that event
 is never asked about again.
 
-And from block 4, section 1.3, a fourth thing keeps it quiet, the biggest of
-them: when a recipe already on record explains exactly what happened - his own,
-the addon's, the API's or the wiki's - there is nothing to ask.  The forge is
-written down as ``seen on your account, matched the known recipe``, the step a
-project was waiting on reads done, and the Command Center says it once on its
-quiet line.  A question is asked only when nothing on record matches what
-arrived, or when what left does not match the recipe - and then it names the
-difference: "the recipe says 250 Mystic Runestones; 248 left".
+**The question is asked only when nothing on record makes the thing** (block 10,
+section 1).  On his first night of using Compass it asked him seven questions in
+one evening and every one of them was a question it should never have asked: a
+runestone Historian Meliza sells, a legendary relic that never left his account
+at all, a Quip he had bought on the trading post, and three gifts whose recipes
+the data already knew.  He answered No to all seven in sixteen seconds.
 
-Three things keep it quiet:
+So before anything is asked, every way on record is consulted - his own
+recipes, the addon's, ArenaNet's, a vendor who is not historical, and his own
+trades.  Where one of them makes the thing he is never asked:
 
-* only a legendary, or something a project is working towards, is ever asked
-  about - nobody wants to be asked about mithril ore;
-* something that arrived with nothing leaving was not forged, and nothing is
-  asked;
-* and if the recorder's own trades cycle shows it was bought on the trading post
-  in that window, there is nothing to ask either.
+* a recipe on record with at least one of its ingredients seen leaving in the
+  number it asks for is **written down** as ``seen on your account, matched the
+  known recipe`` (block 4, section 1.3), and the Command Center says it once;
+* a recipe whose ingredients were not seen leaving, a vendor who sells it, or
+  his own trades: nothing is written and nothing is asked, and the log says
+  what was seen and why nobody was asked.
 
-What it reads is what the recorder already fetches: the holdings rows, the
-equipped rows that come with them, and the Legendary Armory from the newest
-account snapshot that asked about it.  What it writes is two small files of its
-own, beside the recipes: the last counts it saw, and the questions waiting.
+Two snapshots ten minutes apart cannot tell "did not leave" from "left and was
+replaced inside the window" - his Ley-Infused Sand rose by 1,150 in the ten
+minutes 100 of them were spent - so a rule that wants every ingredient seen
+leaving asks nonsense, and "the recipe says 250; 248 left" is not a difference
+anybody can trust either.
+
+And two more things keep it quiet, as they always did: only a legendary, or
+something a project is working towards, is ever asked about; and something that
+arrived with nothing leaving was not forged.
+
+**What counts as held.**  The bags, the bank, material storage and the shared
+slots - and nothing else.  What a character *wears* is no part of this watch:
+a legendary worn out of the Legendary Armory is in two places at once, which
+counted it twice and read as an arrival and a departure when he changed gear.
+The Legendary Armory can only make something arrive; nothing in it ever leaves,
+whoever wears it and however many characters wear it at the same time.
+
+What it writes is two small files of its own, beside the recipes: the last
+counts it saw, and the questions waiting.
 """
 
 from __future__ import annotations
@@ -62,7 +77,10 @@ SUB = ("Yes opens the recipe with these items filled in, for you to confirm or c
        "is saved. No records nothing and does not ask again.")
 YES = "Yes, I forged it"
 NO = "No"
-#: What the band adds when a recipe on record nearly explains it.
+#: What the band used to add when a recipe on record nearly explained it.
+#: Nothing writes this any more (block 10, section 1: two snapshots ten minutes
+#: apart cannot tell "248 left" from "250 left and 2 came back"), and a question
+#: that carries one was written down before the rule changed.
 DIFFERS = "the recipe says {wanted:,} {name}; {left:,} left"
 
 #: How many of the things that left are named before the rest are folded away.
@@ -80,7 +98,12 @@ def write_down(state_dir: str | Path, seen: "Matched", *,
     """
     from .recipes import MATCHED_THE_RECIPE, MYSTIC_FORGE, Input, RecipeBook
 
+    # The recipe's own ingredients, named: from the ingredient itself, from what
+    # was seen leaving, or from the item data the watcher had open.  Not every
+    # ingredient is seen leaving any more - one made and used inside the same ten
+    # minutes never shows - so the names cannot come from what left alone.
     names = {int(l.item_id): l.name for l in seen.left}
+    names.update({int(k): v for k, v in (seen.names or {}).items() if v})
     inputs = [Input(int(i.item_id), str(getattr(i, "name", "") or names.get(int(i.item_id), "")),
                     int(i.quantity)) for i in _inputs_of(seen.recipe)]
     if not inputs:
@@ -126,6 +149,68 @@ def name_list(left: Sequence["Left"], fold_at: int = FOLD_AT) -> str:
 
 
 @dataclass(frozen=True)
+class OnRecordIngredient:
+    """One thing a recipe on record asks for, in the shape this module reads."""
+
+    item_id: int
+    quantity: int
+    name: str = ""
+
+
+@dataclass(frozen=True)
+class OnRecordRecipe:
+    """A recipe that is not his and not the addon's: ArenaNet's own.
+
+    The game's crafting recipes make thousands of things the Mystic Forge does
+    not, and a thing the game itself knows how to craft is not a thing to ask
+    him about (block 10, section 1).  Only the two fields this module reads.
+    """
+
+    output_item_id: int
+    ingredients: tuple[OnRecordIngredient, ...]
+    id: int = 0
+    name: str = ""
+
+
+def api_recipes_by_output(reference_dir: str | Path) -> dict[int, tuple[OnRecordRecipe, ...]]:
+    """ArenaNet's crafting recipes, by what they make.
+
+    Eight megabytes on disk, read in one pass and only when something has
+    actually appeared: the recorder has no business reading it on a quiet cycle.
+    Currency and guild-upgrade ingredients are left out - what this is asked is
+    which ITEMS were seen leaving.
+    """
+    from .sources.arenanet import read_rows
+
+    path = Path(reference_dir) / "api-recipes" / "recipes.jsonl"
+    found: dict[int, list[OnRecordRecipe]] = {}
+    if not path.is_file():
+        return {}
+    for row in read_rows(path):
+        try:
+            output = int(row["output_item_id"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        inputs: list[OnRecordIngredient] = []
+        for raw in row.get("ingredients") or ():
+            if not isinstance(raw, Mapping):
+                continue
+            kind = str(raw.get("type") or ("Item" if "item_id" in raw else ""))
+            ident = raw.get("id", raw.get("item_id"))
+            if kind != "Item" or ident is None:
+                continue
+            try:
+                inputs.append(OnRecordIngredient(int(ident), int(raw.get("count") or 0)))
+            except (TypeError, ValueError):
+                continue
+        if inputs:
+            found.setdefault(output, []).append(
+                OnRecordRecipe(output_item_id=output, ingredients=tuple(inputs),
+                               id=int(row.get("id") or 0)))
+    return {output: tuple(rows) for output, rows in found.items()}
+
+
+@dataclass(frozen=True)
 class Left:
     """One thing that went out of the account in the same ten minutes."""
 
@@ -148,6 +233,12 @@ class Question:
     left: list[Left] = field(default_factory=list)
     answered: str = ""            # "" | "yes" | "no"
     answered_at: str = ""
+    #: Set when the rule changed under a question that was still waiting and the
+    #: rule as it is now would not have asked it: a way on record makes the thing
+    #: (block 10, section 1).  It is not an answer of his, so it is not a yes or
+    #: a no; it is a question that should never have been asked, and it is never
+    #: shown again.
+    not_asked_any_more: str = ""
     #: Set when a recipe for this output was already on record, so only its own
     #: inputs were named rather than everything that left.
     from_recipe: bool = False
@@ -179,7 +270,7 @@ class Question:
         return {"id": self.id, "item_id": self.item_id, "item": self.item, "seen_at": self.seen_at,
                 "left": [l.to_dict() for l in self.left], "answered": self.answered,
                 "answered_at": self.answered_at, "from_recipe": self.from_recipe,
-                "difference": self.difference}
+                "difference": self.difference, "not_asked_any_more": self.not_asked_any_more}
 
     def for_screen(self) -> dict[str, Any]:
         """What the band draws: its words, and the two answers."""
@@ -197,9 +288,30 @@ class Question:
                              for l in row.get("left") or () if isinstance(l, Mapping)],
                        answered=str(row.get("answered") or ""), answered_at=str(row.get("answered_at") or ""),
                        from_recipe=bool(row.get("from_recipe")),
-                       difference=str(row.get("difference") or ""))
+                       difference=str(row.get("difference") or ""),
+                       not_asked_any_more=str(row.get("not_asked_any_more") or ""))
         except (KeyError, TypeError, ValueError):
             return None
+
+
+def _added(*pools: Mapping[int, int]) -> dict[int, int]:
+    """Two counts of one account, added: what he holds and what the armory holds."""
+    total: dict[int, int] = {}
+    for pool in pools:
+        for item_id, count in (pool or {}).items():
+            total[int(item_id)] = total.get(int(item_id), 0) + int(count)
+    return total
+
+
+def _numbers(raw: Any) -> dict[int, int]:
+    """``{"19721": 250}`` read back as ``{19721: 250}``, and nothing that will not read."""
+    found: dict[int, int] = {}
+    for key, value in (raw or {}).items() if isinstance(raw, Mapping) else ():
+        try:
+            found[int(key)] = int(value)
+        except (TypeError, ValueError):
+            continue
+    return found
 
 
 def _parse(stamp: Any) -> _dt.datetime | None:
@@ -230,6 +342,9 @@ class Matched:
     recipe: Any = None
     #: Where it came from, for the log: "your own recipe" or "the addon's recipe".
     whose: str = ""
+    #: Names for the recipe's ingredients, so the line it writes can name one
+    #: that was never seen leaving (block 10, section 1).
+    names: dict[int, str] = field(default_factory=dict)
 
     @property
     def words(self) -> str:
@@ -237,6 +352,29 @@ class Matched:
         at = _parse(self.seen_at)
         return f"{self.item} forged at {at.astimezone().strftime('%H:%M') if at else '?'}, " \
                f"matched the known recipe"
+
+
+@dataclass
+class Quiet:
+    """Something arrived, a way on record makes it, and nobody was asked.
+
+    Block 10, section 1.  Nothing is written in his recipes - a vendor offer and
+    a trade are not recipes, and a recipe whose ingredients were not seen leaving
+    is not a forge anybody watched - so this is one line in the log and nothing
+    else: "Seer Runestone arrived; Historian Meliza sells it; not asked".
+    """
+
+    item_id: int
+    item: str
+    seen_at: str
+    #: Why nobody was asked, in the words the log line uses.
+    because: str = ""
+    #: What left in that interval, for the log's own count.
+    left: list["Left"] = field(default_factory=list)
+
+    @property
+    def words(self) -> str:
+        return f"{self.item} arrived; {self.because}; not asked"
 
 
 class Questions:
@@ -282,7 +420,7 @@ class Questions:
 
     @property
     def waiting(self) -> list[Question]:
-        return [q for q in self.questions if not q.answered]
+        return [q for q in self.questions if not q.answered and not q.not_asked_any_more]
 
     def first(self) -> Question | None:
         """The band on every screen is the oldest unanswered one, and only it."""
@@ -308,16 +446,25 @@ class Questions:
 
 # ------------------------------------------------------------ what is held --
 
-def counts_from(rows: Iterable[Mapping[str, Any]]) -> dict[int, int]:
-    """How many of each item these rows say the account holds.
+#: Row kinds this watch never counts.  ``area`` rows say what was observed and
+#: carry no item; ``equipped`` rows are what a character is wearing, and what he
+#: wears is no part of this watch at all - never an arrival, never a departure
+#: (block 10, section 1).  A legendary worn out of the armory sits in both the
+#: armory's rows and the equipped ones, and counting both read as an arrival on
+#: every gear change: "did you forge a Relic of the Deadeye out of your rifle?"
+NOT_HELD = ("area", "equipped")
 
-    Holdings rows and equipped rows have the same two fields that matter, so one
-    pass counts both; the area rows that say what was observed carry no item and
-    are skipped.
+
+def counts_from(rows: Iterable[Mapping[str, Any]]) -> dict[int, int]:
+    """How many of each item these rows say he holds: bags, bank, materials, shared.
+
+    The holdings rows and nothing else.  What a character wears comes down the
+    same cycle as an ``equipped`` row and is skipped here, as are the area rows
+    that say what was observed.
     """
     counts: dict[int, int] = {}
     for row in rows:
-        if row.get("kind") == "area":
+        if row.get("kind") in NOT_HELD:
             continue
         try:
             item_id, count = int(row["item_id"]), int(row.get("count") or 0)
@@ -363,37 +510,76 @@ def armory_counts(archive_root: str | Path) -> dict[int, int]:
     return {}
 
 
-def bought_on_the_trading_post(archive_root: str | Path, item_id: int, since: _dt.datetime) -> bool:
-    """Whether his own trades show this item bought through the post since then.
+#: How far back his own trades are looked at.  A purchase that filled overnight
+#: and was collected the next evening is still where the thing came from, and the
+#: ten minutes between two reads say nothing about when it was bought (block 10,
+#: section 1: the Quip he bought at 21:00 and collected at 23:10).
+TRADES_DAYS = 14
 
-    Asked of the newest transaction snapshots only: the recorder writes one every
-    few minutes, so the window this is about is always in the last of them.
+
+def bought_on_the_trading_post(archive_root: str | Path, item_id: int,
+                               since: _dt.datetime | None = None, *,
+                               now: _dt.datetime | None = None,
+                               days: int = TRADES_DAYS) -> str:
+    """Why his own trades explain this arrival, or "" when they do not.
+
+    Two things count, and both are his own record of his own trading:
+
+    * a completed purchase of this item in the last fourteen days;
+    * the item sitting in the delivery box in a recorded snapshot - what was
+      bought earlier and collected now, which is exactly the case the ten-minute
+      window cannot see.
+
+    The transactions the recorder writes are laid out a day to a folder, so only
+    the folders inside the window are opened.
     """
     root = Path(archive_root) / "market" / "transactions"
     if not root.is_dir():
-        return False
-    files = sorted((p for p in root.rglob("*.jsonl*") if p.is_file() and not p.name.endswith(".part")),
-                   reverse=True)
-    for path in files[:6]:
+        return ""
+    now = now or (since or _dt.datetime.now(tz=_dt.timezone.utc))
+    cutoff = now - _dt.timedelta(days=max(1, int(days)))
+    for path in _snapshots_since(root, cutoff):
         try:
-            header, rows, _ = iter_snapshot(path)
+            _, rows, _ = iter_snapshot(path)
         except (OSError, ValueError):
             continue
         for row in rows:
-            if str(row.get("kind")) != "history_buy":
+            kind = str(row.get("kind") or "")
+            if kind not in ("history_buy", "delivery"):
                 continue
             try:
                 if int(row["item_id"]) != int(item_id):
                     continue
             except (KeyError, TypeError, ValueError):
                 continue
+            if kind == "delivery":
+                return "it was in your delivery box"
             at = _parse(row.get("purchased") or row.get("created"))
-            if at is not None and at >= since:
-                return True
-        started = _parse(header.get("started_at"))
-        if started is not None and started < since:
-            break                       # older than the window: nothing before it can matter
-    return False
+            if at is not None and at >= cutoff:
+                return f"you bought it on the trading post on {day_and_month(at)}"
+    return ""
+
+
+def _snapshots_since(root: Path, cutoff: _dt.datetime) -> list[Path]:
+    """The recorder's snapshots written since ``cutoff``, newest first.
+
+    A day to a folder, named for the day, so the folders older than the window
+    are never opened at all: fourteen days of transactions is about five hundred
+    small files and every one of the others would be a read for nothing.
+    """
+    oldest = f"{cutoff.astimezone(_dt.timezone.utc):%Y-%m-%d}"
+    found: list[Path] = []
+    for day in sorted((d for d in root.iterdir() if d.is_dir()), reverse=True):
+        if day.name < oldest:
+            break
+        found += sorted((f for f in day.iterdir()
+                         if f.is_file() and ".jsonl" in f.name and not f.name.endswith(".part")),
+                        reverse=True)
+    # A snapshot written straight into the root rather than a day folder.
+    found += sorted((f for f in root.iterdir()
+                     if f.is_file() and ".jsonl" in f.name and not f.name.endswith(".part")),
+                    reverse=True)
+    return found
 
 
 # ------------------------------------------------------------- the watcher --
@@ -404,7 +590,8 @@ class ForgeWatch:
     def __init__(self, state_dir: str | Path, *, archive_root: str | Path | None = None,
                  reference_dir: str | Path | None = None,
                  names: Mapping[int, tuple[str, str]] | None = None,
-                 goals: Iterable[int] = (), recipes_for: Any = None) -> None:
+                 goals: Iterable[int] = (), recipes_for: Any = None,
+                 sold_for: Any = None) -> None:
         self.state_dir = Path(state_dir)
         self.archive_root = Path(archive_root) if archive_root else None
         #: Where the item data lives, for the names and rarities.  Read once, and
@@ -418,6 +605,11 @@ class ForgeWatch:
         #: A callable answering "what recipes are on record for this output",
         #: so a question can name the recipe's own inputs rather than everything.
         self.recipes_for = recipes_for
+        #: A callable answering "who sells this", from the offers that are live:
+        #: the addon's vendors and gw2.app's, historical ones left out.  A thing
+        #: a vendor sells was never forged, and he is not asked about it (block
+        #: 10, section 1).
+        self.sold_for = sold_for
 
     # -- the files ----------------------------------------------------------
 
@@ -425,28 +617,25 @@ class ForgeWatch:
     def last_seen_path(self) -> Path:
         return self.state_dir / DIRNAME / LAST_SEEN
 
-    def last_seen(self) -> tuple[dict[int, int], str]:
+    def last_seen(self) -> tuple[dict[int, int], dict[int, int], str]:
+        """What he held, what the armory held, and when - the last time it looked."""
         path = self.last_seen_path
         if not path.is_file():
-            return {}, ""
+            return {}, {}, ""
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            return {}, ""
-        counts: dict[int, int] = {}
-        for key, value in (raw.get("counts") or {}).items():
-            try:
-                counts[int(key)] = int(value)
-            except (TypeError, ValueError):
-                continue
-        return counts, str(raw.get("at") or "")
+            return {}, {}, ""
+        return _numbers(raw.get("counts")), _numbers(raw.get("armory")), str(raw.get("at") or "")
 
-    def remember(self, counts: Mapping[int, int], at: str) -> Path:
+    def remember(self, counts: Mapping[int, int], at: str,
+                 armory: Mapping[int, int] | None = None) -> Path:
         path = self.last_seen_path
         path.parent.mkdir(parents=True, exist_ok=True)
         payload = {"what": "What your account held when the recorder last looked. Compared with the next "
                            "look to notice a legendary arriving while its inputs leave.",
-                   "at": at, "counts": {str(k): v for k, v in sorted(counts.items())}}
+                   "at": at, "counts": {str(k): v for k, v in sorted(counts.items())},
+                   "armory": {str(k): v for k, v in sorted((armory or {}).items())}}
         tmp = path.with_suffix(path.suffix + ".tmp")
         tmp.write_text(json.dumps(payload) + "\n", encoding="utf-8")
         replace_patiently(tmp, path)
@@ -454,108 +643,157 @@ class ForgeWatch:
 
     # -- one look -----------------------------------------------------------
 
-    def look(self, counts: Mapping[int, int], *, now: _dt.datetime | None = None,
-             questions: Questions | None = None) -> "Question | Matched | None":
-        """Compare this read with the last, and ask if something was forged.
+    def look(self, counts: Mapping[int, int], *, armory: Mapping[int, int] | None = None,
+             now: _dt.datetime | None = None,
+             questions: Questions | None = None) -> "Question | Matched | Quiet | None":
+        """Compare this read with the last, and ask only when nothing on record makes it.
 
-        The new counts are remembered whatever the answer, so a question is only
-        ever asked about one interval - the one it was seen in.
+        ``counts`` is what he holds: the bags, the bank, material storage and the
+        shared slots.  ``armory`` is the Legendary Armory, counted apart because
+        it plays by its own rules - it can make something arrive and nothing in
+        it ever leaves (block 10, section 1).
 
-        Where a recipe on record explains what happened, nothing is asked: a
-        ``Matched`` comes back instead of a ``Question``, and the recorder writes
-        it down (block 4, section 1.3).
+        Both are remembered whatever the answer, so a question is only ever asked
+        about one interval - the one it was seen in.
+
+        Four answers come back.  ``None``: nothing happened worth a word.  A
+        ``Matched``: a recipe on record makes it and an ingredient was seen
+        leaving, so the recorder writes it down (block 4, section 1.3).  A
+        ``Quiet``: a way on record makes it, so nobody is asked and nothing is
+        written.  A ``Question``: nothing on record makes it, and it names
+        everything that left.
         """
         now = now or _dt.datetime.now(tz=_dt.timezone.utc)
-        before, before_at = self.last_seen()
-        self.remember(counts, now.isoformat())
+        before, armory_before, before_at = self.last_seen()
+        # An armory nobody read this cycle is not an empty armory: the account
+        # cycle asks about it every half hour, and reading {} as nought would
+        # make every legendary in it arrive and leave by turns.
+        armory_now = dict(armory or {}) or dict(armory_before)
+        self.remember(counts, now.isoformat(), armory_now)
         if not before:
             return None                      # the first look has nothing to compare with
-        appeared = [i for i, n in counts.items() if n > 0 and before.get(i, 0) == 0]
+        total_before = _added(before, armory_before)
+        total_now = _added(counts, armory_now)
+        appeared = [i for i, n in total_now.items() if n > 0 and total_before.get(i, 0) == 0]
         if not appeared:
             return None
         worth_asking = [i for i in appeared if self._worth_asking(i)]
         if not worth_asking:
             return None
-        gone = [Left(i, self._name(i), before[i] - counts.get(i, 0))
-                for i in before if before[i] > counts.get(i, 0)]
+        gone = self._what_left(before, counts, total_before, total_now)
         if not gone:
             return None                      # it arrived with nothing leaving: not a forge
-        since = _parse(before_at) or (now - _dt.timedelta(minutes=10))
-        made = worth_asking[0]
-        if self.archive_root is not None and bought_on_the_trading_post(self.archive_root, made, since):
-            return None                      # his own trades already say where it came from
-        named, recipe, difference = self._explained_by_a_recipe(made, gone)
-        if recipe is not None and not difference:
-            # The data already knows how this is made and every ingredient left in
-            # the right number.  Nothing to ask him about.
+        return self._say_what_happened(worth_asking[0], gone, now=now, questions=questions)
+
+    def _what_left(self, before: Mapping[int, int], counts: Mapping[int, int],
+                   total_before: Mapping[int, int], total_now: Mapping[int, int]) -> list[Left]:
+        """What went out of the bags, the bank, materials and the shared slots.
+
+        Out of the account, not out of one pocket: a legendary deposited into the
+        armory leaves his bags and has not left him, and the armory's own count
+        says so.  Nothing in the armory ever leaves.
+        """
+        gone: list[Left] = []
+        for item_id, held in before.items():
+            went = min(held - counts.get(item_id, 0),
+                       total_before.get(item_id, 0) - total_now.get(item_id, 0))
+            if went > 0:
+                gone.append(Left(item_id, self._name(item_id), went))
+        return gone
+
+    def _say_what_happened(self, made: int, gone: list[Left], *, now: _dt.datetime,
+                           questions: Questions | None = None) -> "Question | Matched | Quiet":
+        """The one rule: he is asked only when nothing on record makes this.
+
+        In this order, because each one explains more than the next.  A recipe
+        with an ingredient seen leaving is a forge that happened and is written
+        down; his own trades and a vendor say where it came from instead; and a
+        recipe nobody was seen using says the data knows the thing without
+        saying that this was it.
+        """
+        matched = self._matched_recipe(made, gone)
+        if matched is not None:
+            named, recipe = matched
             return Matched(item_id=made, item=self._name(made), seen_at=now.isoformat(),
-                           left=named, recipe=recipe, whose=_whose(recipe))
+                           left=named, recipe=recipe, whose=_whose(recipe),
+                           names={int(i.item_id): str(getattr(i, "name", "") or self._name(i.item_id))
+                                  for i in _inputs_of(recipe) if int(getattr(i, "item_id", 0) or 0)})
+        because = self._a_way_on_record(made, now=now)
+        if because:
+            return Quiet(item_id=made, item=self._name(made), seen_at=now.isoformat(),
+                         because=because, left=list(gone))
         question = Question(id=now.isoformat(), item_id=made, item=self._name(made),
-                            seen_at=now.isoformat(), left=named, from_recipe=recipe is not None,
-                            difference=difference)
+                            seen_at=now.isoformat(),
+                            left=sorted(gone, key=lambda l: (-l.quantity, l.name)))
         (questions or Questions.load(self.state_dir)).add(question)
         return question
 
-    def _name_what_left(self, made: int, gone: list[Left]) -> tuple[list[Left], bool]:
-        """What the question names, and whether a recipe on record named it."""
-        named, recipe, _ = self._explained_by_a_recipe(made, gone)
-        return named, recipe is not None
+    def _matched_recipe(self, made: int, gone: list[Left]) -> tuple[list[Left], Any] | None:
+        """A recipe on record with at least one ingredient seen leaving in full.
 
-    def _explained_by_a_recipe(self, made: int, gone: list[Left]) -> tuple[list[Left], Any, str]:
-        """The recipe on record that explains this arrival, and what does not fit.
-
-        What the question names: the recipe's own inputs where one is on
-        record, and everything that left where none is.
-
-        "On record" is his own recorded recipes *and* the ones the data already
-        knows - the Mystic Crafting addon's forge recipes.  It used to be his
-        alone, which is why a Gift of Janthir Wanderlust made from four gifts
-        was announced as eighteen kinds of thing: he had crafted other gifts and
-        opened bags in the same ten minutes, and the addon's recipe for it was
-        never consulted.
-
-        A recipe only explains the arrival if **all** of its inputs left: three
-        of four is a different thing happening.  And it only explains it *fully*
-        when at least as many of each left as the recipe asks for; where one is
-        short, that is the difference the question names rather than a match
-        (block 4, section 1.3).
+        Not every ingredient: two snapshots ten minutes apart cannot see one that
+        was made and used up between them (his Mystic Motes went 0 to 0 while
+        seventy-five of them were forged and spent), and they cannot see one that
+        arrived again in the same ten minutes either (his Ley-Infused Sand rose
+        by 1,150 while 100 were spent).  One ingredient leaving in the number the
+        recipe asks for is what a forge looks like from outside; nothing leaving
+        at all is not (block 10, section 1).
         """
         by_id = {l.item_id: l for l in gone}
-        near: tuple[list[Left], Any, str] | None = None
         for recipe in (self.recipes_for(made) if self.recipes_for is not None else ()):
-            inputs = list(_inputs_of(recipe))
+            inputs = [i for i in _inputs_of(recipe) if int(getattr(i, "item_id", 0) or 0)]
             if not inputs:
                 continue
-            if not all(int(i.item_id) in by_id for i in inputs):
-                continue
-            # In the recipe's own order, because that is the order he knows it in.
-            named = [by_id[int(i.item_id)] for i in inputs]
-            short = [DIFFERS.format(wanted=int(i.quantity), name=by_id[int(i.item_id)].name,
-                                    left=by_id[int(i.item_id)].quantity)
-                     for i in inputs if by_id[int(i.item_id)].quantity < int(i.quantity)]
-            if not short:
-                return named, recipe, ""
-            if near is None:
-                near = (named, recipe, " · ".join(short[:3]))
-        if near is not None:
-            return near
-        return sorted(gone, key=lambda l: (-l.quantity, l.name)), None, ""
+            seen = [by_id[int(i.item_id)] for i in inputs
+                    if int(i.item_id) in by_id and by_id[int(i.item_id)].quantity >= int(i.quantity)]
+            if seen:
+                return seen, recipe
+        return None
 
-    def name_again(self, question: "Question") -> bool:
-        """Re-read a question that is still waiting, with the rule as it is now.
+    def _a_way_on_record(self, made: int, *, now: _dt.datetime) -> str:
+        """Why nobody is asked about this, or "" when nothing on record makes it.
 
-        A question asked before the addon's recipes counted named everything
-        that left; the rule changed under it, and it should not have to be
-        answered on the old one.  True when the naming changed.
+        His own trades first, because they are his own record of this very thing
+        arriving; then a vendor who is not historical; then a recipe the data
+        knows but nobody was seen using.
         """
-        if question.answered or question.from_recipe:
-            return False
-        named, from_recipe = self._name_what_left(question.item_id, list(question.left))
-        if not from_recipe or [l.item_id for l in named] == [l.item_id for l in question.left]:
-            return False
-        question.left = named
-        question.from_recipe = True
-        return True
+        if self.archive_root is not None:
+            bought = bought_on_the_trading_post(self.archive_root, made, now=now)
+            if bought:
+                return bought
+        sellers = self._sold_by(made)
+        if sellers:
+            said = (sellers[0] if len(sellers) == 1
+                    else f"{sellers[0]} and {len(sellers) - 1:,} other(s)")
+            return f"{said} sells it"
+        if self.recipes_for is not None and any(_inputs_of(r) for r in self.recipes_for(made)):
+            return "a recipe the data already knows makes it, and none of it was seen leaving"
+        return ""
+
+    def _sold_by(self, made: int) -> tuple[str, ...]:
+        """Who sells this, by the sources that carry live offers only."""
+        if self.sold_for is None:
+            return ()
+        try:
+            return tuple(str(name) for name in self.sold_for(int(made)) if str(name).strip())
+        except Exception:                            # noqa: BLE001 - no offer is an answer
+            return ()
+
+    def not_asked_any_more(self, question: "Question") -> str:
+        """Why this waiting question would not be asked today, or "".
+
+        The rule changed under the questions that were already waiting (block 10,
+        section 1), and a question the rule would not ask now must not be put in
+        front of him to answer on the old one.  It is closed with the reason,
+        and never shown again.  Nothing is written down either way: a question
+        is not evidence of a forge.
+        """
+        if question.answered or question.not_asked_any_more:
+            return ""
+        if self._matched_recipe(question.item_id, list(question.left)) is not None:
+            return "a recipe on record makes it"
+        return self._a_way_on_record(question.item_id, now=_parse(question.seen_at)
+                                     or _dt.datetime.now(tz=_dt.timezone.utc))
 
     def _worth_asking(self, item_id: int) -> bool:
         """Only a legendary, or something a project is working towards."""
@@ -584,7 +822,8 @@ class ForgeWatch:
 
 
 __all__ = [
-    "_inputs_of","ForgeWatch", "Question", "Questions", "Matched", "write_down", "Left",
-    "counts_from", "armory_counts",
-           "bought_on_the_trading_post", "name_list", "LEAD", "ASKS", "SUB", "YES", "NO",
-           "LAST_SEEN", "QUESTIONS", "FOLD_AT"]
+    "_inputs_of", "ForgeWatch", "Question", "Questions", "Matched", "Quiet", "write_down", "Left",
+    "counts_from", "armory_counts", "bought_on_the_trading_post", "name_list",
+    "api_recipes_by_output", "OnRecordRecipe", "OnRecordIngredient",
+    "LEAD", "ASKS", "SUB", "YES", "NO", "NOT_HELD",
+    "LAST_SEEN", "QUESTIONS", "FOLD_AT", "TRADES_DAYS"]

@@ -14,8 +14,8 @@ import json
 import unittest
 from pathlib import Path
 
-from compass.forgewatch import (ASKS, LEAD, NO, SUB, YES, ForgeWatch, Questions, Left, counts_from,
-                                name_list)
+from compass.forgewatch import (ASKS, LEAD, NO, SUB, YES, ForgeWatch, Matched, Questions, Left,
+                                Quiet, counts_from, name_list)
 from compass.recipes import RecipeBook, SEEN_AND_CONFIRMED
 
 from tests.compass_support import make_settings, temp_root
@@ -63,12 +63,12 @@ class TwoLooksAtTheAccountTests(unittest.TestCase):
         self.assertEqual(YES, question.for_screen()["yes"])
         self.assertEqual(NO, question.for_screen()["no"])
 
-    def test_with_a_recipe_on_record_the_band_reads_as_the_board_has_it(self) -> None:
-        # The owner's own example, word for word: his recipe's order is the order
-        # he knows it in, so that is the order the question names them in.  His
-        # recipe asks for two tributes and one left, so there is still a question
-        # here: a recipe that fits exactly is answered rather than asked (block 4,
-        # section 1.3, and tests/test_a_forge_the_data_explains.py).
+    def test_a_recipe_on_record_is_never_a_question(self) -> None:
+        # His own recipe asks for two tributes and one left.  Until block 10 that
+        # was a question naming the difference; two snapshots ten minutes apart
+        # cannot tell "one left" from "two left and one came back", so it is not
+        # a difference anybody can trust.  A recipe on record with an ingredient
+        # seen leaving is a forge, written down, and he is not asked.
         from compass.recipes import Input
 
         book = RecipeBook.load(self.root / "state")
@@ -77,12 +77,10 @@ class TwoLooksAtTheAccountTests(unittest.TestCase):
                          Input(TRIBUTE, "Mystic Tribute", 2), Input(CONQUERING, "Gift of Conquering", 1)])
         watch = a_watch(self.root, recipes_for=book.for_output)
         watch.look(self.before(), now=FIRST)
-        question = watch.look({CONFLUX: 1, 9: 250}, now=LATER)
-        self.assertTrue(question.words.startswith(
-            "Conflux appeared, and a Gift of the World, an Attuned Mist Band (Infused), "
-            "a Mystic Tribute and a Gift of Conquering left. Did you forge Conflux from these?"),
-            question.words)
-        self.assertIn("the recipe says 2 Mystic Tribute; 1 left", question.words)
+        seen = watch.look({CONFLUX: 1, 9: 250}, now=LATER)
+        self.assertIsInstance(seen, Matched)
+        self.assertEqual("Conflux", seen.item)
+        self.assertEqual([], Questions.load(self.root / "state").questions)
 
     def test_it_names_what_left_in_that_interval_and_nothing_else(self) -> None:
         self.watch.look(self.before(), now=FIRST)
@@ -109,12 +107,25 @@ class TwoLooksAtTheAccountTests(unittest.TestCase):
     def test_a_legendary_bought_on_the_trading_post_is_not_asked_about(self) -> None:
         self.write_purchase(CONFLUX, LATER - _dt.timedelta(minutes=2))
         self.watch.look(self.before(), now=FIRST)
-        self.assertIsNone(self.watch.look({CONFLUX: 1, 9: 250}, now=LATER))
+        seen = self.watch.look({CONFLUX: 1, 9: 250}, now=LATER)
+        self.assertIsInstance(seen, Quiet)
+        self.assertIn("you bought it on the trading post", seen.because)
+        self.assertEqual([], Questions.load(self.root / "state").questions)
 
-    def test_a_purchase_from_before_the_window_does_not_silence_it(self) -> None:
+    def test_a_purchase_two_days_old_still_silences_it(self) -> None:
+        # The purchase and the collecting are two different days often enough:
+        # he bought a Quip at 21:00 and took it out of the delivery box at 23:10,
+        # and the ten minutes between two reads say nothing about either.
         self.write_purchase(CONFLUX, FIRST - _dt.timedelta(days=2))
         self.watch.look(self.before(), now=FIRST)
-        self.assertIsNotNone(self.watch.look({CONFLUX: 1, 9: 250}, now=LATER))
+        self.assertIsInstance(self.watch.look({CONFLUX: 1, 9: 250}, now=LATER), Quiet)
+
+    def test_a_purchase_older_than_a_fortnight_does_not_silence_it(self) -> None:
+        self.write_purchase(CONFLUX, FIRST - _dt.timedelta(days=20))
+        self.watch.look(self.before(), now=FIRST)
+        question = self.watch.look({CONFLUX: 1, 9: 250}, now=LATER)
+        self.assertIsNotNone(question)
+        self.assertIn("Did you forge Conflux from these?", question.words)
 
     def test_the_last_look_is_remembered_so_one_event_is_asked_about_once(self) -> None:
         self.watch.look(self.before(), now=FIRST)
@@ -123,7 +134,7 @@ class TwoLooksAtTheAccountTests(unittest.TestCase):
         self.assertIsNone(again, "nothing changed between the second and third look")
         self.assertEqual(1, len(Questions.load(self.root / "state").questions))
 
-    def test_only_the_recipes_own_inputs_are_named_when_one_is_on_record(self) -> None:
+    def test_the_recipes_own_inputs_are_what_is_written_down(self) -> None:
         book = RecipeBook.load(self.root / "state")
         from compass.recipes import Input
 
@@ -131,9 +142,11 @@ class TwoLooksAtTheAccountTests(unittest.TestCase):
                  inputs=[Input(WORLD, "Gift of the World", 1), Input(TRIBUTE, "Mystic Tribute", 2)])
         watch = a_watch(self.root, recipes_for=book.for_output)
         watch.look(self.before(), now=FIRST)
-        question = watch.look({CONFLUX: 1, 9: 250}, now=LATER)
-        self.assertEqual({WORLD, TRIBUTE}, {l.item_id for l in question.left})
-        self.assertTrue(question.from_recipe)
+        seen = watch.look({CONFLUX: 1, 9: 250}, now=LATER)
+        self.assertIsInstance(seen, Matched)
+        # Only the one seen leaving in the number the recipe asks for: one tribute
+        # left where the recipe wants two, so it is not evidence of anything.
+        self.assertEqual({WORLD}, {l.item_id for l in seen.left})
 
     def write_purchase(self, item_id: int, at: _dt.datetime) -> None:
         from compass.archive import SnapshotWriter
@@ -251,12 +264,16 @@ class HisAnswerTests(unittest.TestCase):
 
 
 class WhatTheRecorderReadsTests(unittest.TestCase):
-    def test_holdings_and_equipped_rows_count_the_same_way(self) -> None:
+    def test_what_he_holds_is_the_bags_and_what_he_wears_is_not(self) -> None:
+        # Block 10, section 1: what a character WEARS is no part of this watch.
+        # A legendary worn out of the armory is in the armory's rows and in the
+        # equipped ones at the same time, and counting both read as a forge on
+        # every gear change.
         counts = counts_from([{"item_id": 1, "count": 2, "location": "bank"},
                               {"kind": "area", "area": "bank", "observed": True},
                               {"item_id": 1, "count": 1, "location": "materials"},
                               {"kind": "equipped", "item_id": 7, "count": 1, "character": "Babyrasta"}])
-        self.assertEqual({1: 3, 7: 1}, counts)
+        self.assertEqual({1: 3}, counts)
 
     def test_the_armory_is_read_from_the_newest_snapshot_that_asked(self) -> None:
         from compass.archive import SnapshotWriter
