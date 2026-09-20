@@ -192,6 +192,16 @@ class Step:
     #: Value that comes back along the way (a forge's failure outputs), netted
     #: off the true cost.  Always shown as its own number.
     recovered: int | None = None
+    #: What ONE run of this step takes, in the recipe's own order, and how many
+    #: runs the plan wants: ("Armored Scale", 100), ("Large Scale", 250) ... and
+    #: 2.  The children hold the totals, which is what a plan's other rows are
+    #: about; these are what the row says he puts in each time (block 11,
+    #: section 7).  A currency ingredient is in here like any other.
+    each_run: tuple[tuple[str, int], ...] = ()
+    runs: int = 0
+    #: What a random result gives, when it is random: the floor, the ceiling and
+    #: the average that the number of runs was worked out from.
+    gives: tuple[int, int, float] | None = None
     #: Set when this step rests on something the owner told Compass himself:
     #: "you told me - 13 September", or "forged on 13 September at 14:20, you
     #: confirmed".  Every screen shows it beside the line, because a recipe of

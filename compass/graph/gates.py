@@ -124,7 +124,10 @@ def _expansion(name: str, account: Any) -> Gate | None:
     if account is None or owned is None or not account.area_observed("account"):
         return Gate("expansion", f"requires {name}", None)
     if owned(flag) or any(owned(other) for other, grants in IMPLIES.items() if flag in grants):
-        return Gate("expansion", f"you own {name}", True)
+        # Nothing: an expansion he owns is not news (block 11, section 7, his
+        # item 26).  The gate is still met - what it feeds decides what to do
+        # with that - and it simply has no words.
+        return Gate("expansion", "", True)
     return Gate("expansion", f"needs {name}, which this account does not own", False)
 
 

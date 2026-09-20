@@ -280,10 +280,17 @@ class ADoesNotKnowRowIsCheckedAgainstEverySource(unittest.TestCase):
         walker = AWalkerOfItsOwn(self.reference)
         caught: list[str] = []
         rows = 0
+        # What unlocks a collection is a different question, and no source the
+        # walker reads can answer it: it is the wiki load of block 11, section
+        # 4b, and a row saying it is honest about a way it names in full.
+        from compass.everywhere import NOT_KNOWN_UNLOCK
+
+        about_the_way = tuple(one for one in SENTENCES if one != NOT_KNOWN_UNLOCK)
         for name, plan in sorted(self.plans.items()):
             for line in plan.lines:
                 said = " ".join((line.how or "", line.unblock or "", line.get or ""))
-                if not any(sentence in said for sentence in SENTENCES) and line.state != "NOT KNOWN":
+                said = said.replace(NOT_KNOWN_UNLOCK, "")
+                if not any(sentence in said for sentence in about_the_way) and line.state != "NOT KNOWN":
                     continue
                 rows += 1
                 knows = walker.who_knows(line.item_id, line.step)

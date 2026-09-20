@@ -1595,7 +1595,9 @@ class Graph:
         best.quantity = need
         best.have = have
         if have:
-            best.note = f"{owned_note}; {phrase}; obtaining the other {shortfall:,}: {best.note}"
+            best.note = (f"{owned_note}; {phrase}; obtaining the other {shortfall:,}: {best.note}"
+                         if (best.note or "").strip()
+                         else f"{owned_note}; {phrase}; obtaining the other {shortfall:,}")
             best.owned_opportunity = opportunity
         if opportunity_unknown:
             best.confidence = "unknown"
@@ -1707,6 +1709,7 @@ class Graph:
             else:
                 extra.append("recipe must be learned (it is)")
 
+        each_run: list[tuple[str, int]] = []
         for ingredient in recipe.ingredients:
             needed = ingredient.count * runs
             if ingredient.kind == "Item":
@@ -1719,6 +1722,8 @@ class Graph:
                     first = sub.steps[0] if sub.steps else None
                     child = Step(sub.method, child_item.id, child_item.name, needed, sub.total, sub.confidence,
                                  first.note if first else "", children=list(first.children) if first else [],
+                                 each_run=first.each_run if first else (), runs=first.runs if first else 0,
+                                 gives=first.gives if first else None,
                                  have=sub.have, blocked=first.blocked if first else None,
                                  crafter=first.crafter if first else None, where=first.where if first else None,
                                  # to the parent, both are materials its route uses up
@@ -1732,6 +1737,8 @@ class Graph:
                 child = Step("unknown", ingredient.id, f"{ingredient.kind} {ingredient.id}", needed, None, "unknown",
                              "guild upgrades are not modelled")
             children.append(child)
+            # What he puts in each time (block 11, section 7).
+            each_run.append((child.name, int(ingredient.count)))
             if child.total is None:
                 confidence = "unknown"
             else:
@@ -1743,7 +1750,13 @@ class Graph:
                 blocked.append(f"{child.name}: {child.blocked}")
 
         produced = runs * recipe.output_count
-        note = f"craft {runs:,}x ({recipe.type}, {requirement})" + (f", makes {produced:,}" if produced != quantity else "")
+        # What a person needs: which discipline and what level.  How many times
+        # to press the button, and what goes in each time, is the row's own
+        # sentence now (block 11, section 7).
+        # And where somebody on his account can already do it, the requirement
+        # says nothing he does not know (his item 26): the row names the
+        # character and the discipline it found.
+        note = ("" if crafter else requirement) + (f", makes {produced:,}" if produced != quantity else "")
         if crafter:
             note += f"; {crafter} can do it"
         for line in extra:
@@ -1760,7 +1773,8 @@ class Graph:
                 note += f" ({self.account.not_recorded('dailycrafting', 'today''s dailies')}, cannot say if done)"
         step = Step("craft", item.id, item.name, quantity, None if confidence == "unknown" else total, confidence,
                     note, children=children, blocked="; ".join(blocked) or None, crafter=crafter,
-                    opportunity=opportunity, recovered=recovered or None)
+                    opportunity=opportunity, recovered=recovered or None,
+                    each_run=tuple(each_run), runs=runs)
         if step.total is not None and quantity:
             step.unit_price = step.total / quantity
         return step, time_ms
@@ -1817,6 +1831,8 @@ class Graph:
         first = sub.steps[0] if sub.steps else None
         child = Step(sub.method, source.id, source.name, salvages, sub.total, sub.confidence,
                      first.note if first else "", children=list(first.children) if first else [],
+                     each_run=first.each_run if first else (), runs=first.runs if first else 0,
+                     gives=first.gives if first else None,
                      have=sub.have, blocked=first.blocked if first else None,
                      crafter=first.crafter if first else None, where=first.where if first else None,
                      opportunity=(sub.opportunity or 0) + (sub.owned_opportunity or 0), recovered=sub.recovered)
@@ -1908,6 +1924,8 @@ class Graph:
             first = sub.steps[0] if sub.steps else None
             child = Step(sub.method, needed_item.id, needed_item.name, needed, sub.total, sub.confidence,
                          first.note if first else "", children=list(first.children) if first else [],
+                         each_run=first.each_run if first else (), runs=first.runs if first else 0,
+                         gives=first.gives if first else None,
                          have=sub.have, blocked=first.blocked if first else None,
                          crafter=first.crafter if first else None, where=first.where if first else None,
                          opportunity=(sub.opportunity or 0) + (sub.owned_opportunity or 0), recovered=sub.recovered)
@@ -1965,6 +1983,9 @@ class Graph:
         runs = math.ceil(quantity / forge.output_count)
         attempts = runs
         chance_note = ""
+        #: What a random one gives: floor, ceiling and the average the number of
+        #: throws was worked out from (block 11, section 7).
+        gives: tuple[int, int, float] | None = None
         distribution = None
         # A promotion gives a range, and every other source carries only its
         # floor: the addon database says 5 Ancient Bones a throw and marks the
@@ -1975,8 +1996,9 @@ class Graph:
         if promotion and promotion.get("random") and promotion.get("expected"):
             average = float(promotion["expected"])
             runs = attempts = math.ceil(quantity / average)
-            chance_note = (f"; random result, {promotion['floor']}-{promotion['ceiling']} per throw "
-                           f"(the wiki's recipe box), about {average:g} on average")
+            # The row says "gives 5 to 12 (about 8.5)" in its own words, and no
+            # row says where a number came from (his item 30).
+            gives = (int(promotion["floor"]), int(promotion["ceiling"]), average)
         if forge.random:
             distribution = self.research.get(item.id, forge.output_count) if self.research is not None else None
             if distribution is not None and distribution.success_probability > 0:
@@ -1987,6 +2009,7 @@ class Graph:
             else:
                 chance_note = "; random result with no research on record - cannot price it"
         children: list[Step] = []
+        each_run: list[tuple[str, int]] = []
         total = 0
         opportunity = 0
         recovered = 0
@@ -2007,12 +2030,15 @@ class Graph:
                     first = sub.steps[0] if sub.steps else None
                     child = Step(sub.method, child_item.id, child_item.name, needed, sub.total, sub.confidence,
                                  first.note if first else "", children=list(first.children) if first else [],
+                                 each_run=first.each_run if first else (), runs=first.runs if first else 0,
+                                 gives=first.gives if first else None,
                                  have=sub.have, blocked=first.blocked if first else None,
                                  crafter=first.crafter if first else None, where=first.where if first else None,
                                  opportunity=(sub.opportunity or 0) + (sub.owned_opportunity or 0),
                                  recovered=sub.recovered)
                     child.unit_price = sub.per_unit
             children.append(child)
+            each_run.append((child.name, int(ingredient.quantity)))
             if child.total is None:
                 confidence = "unknown"
             else:
@@ -2037,8 +2063,10 @@ class Graph:
         # Mist Core Fragments", not that sentence followed by "1x" (block 11,
         # section 1).  How many turns it takes is the row's own arithmetic.
         plainly = bool(forge.step_kind) and forge.step_kind not in ("forge", "craft")
-        note = (where_words if plainly else f"{where_words} {runs:,}x") + (
-            f", makes {produced:,}" if produced != quantity and not plainly else "") + chance_note
+        # How many turns and what goes into each is the row's own sentence now,
+        # written from each_run and runs; what is left here is where it happens
+        # (block 11, section 7).
+        note = where_words + chance_note
         if forge.random:
             if distribution is not None and distribution.success_probability > 0:
                 confidence = worst(confidence, "estimated")
@@ -2072,6 +2100,7 @@ class Graph:
                     None if confidence == "unknown" else total, confidence,
                     note, children=children, blocked="; ".join(blocked) or None, opportunity=opportunity,
                     recovered=recovered or None, told_by=forge.told_by or None,
+                    each_run=tuple(each_run), runs=attempts, gives=gives,
                     where=("any Mystic Forge (Lion's Arch, Mystic Plaza)" if not forge.where_words
                            or forge.where_words == "Mystic Forge" else forge.where_words))
         if step.total is not None and quantity:
@@ -2134,6 +2163,8 @@ class Graph:
                     first = sub.steps[0] if sub.steps else None
                     child = Step(sub.method, cost_item.id, cost_item.name, amount, sub.total, sub.confidence,
                                  first.note if first else "", children=list(first.children) if first else [],
+                                 each_run=first.each_run if first else (), runs=first.runs if first else 0,
+                                 gives=first.gives if first else None,
                                  have=sub.have, blocked=first.blocked if first else None,
                                  crafter=first.crafter if first else None, where=first.where if first else None,
                                  opportunity=(sub.opportunity or 0) + (sub.owned_opportunity or 0),
@@ -2179,11 +2210,10 @@ class Graph:
             if gate is not None:
                 if gate.met is False and gate.kind == "expansion":
                     blocked.append(gate.says)
-                elif gate.met is False:
+                elif gate.says:
                     # A rank is not shut: it is something he can go and do, and
-                    # the line says how far off he is.
-                    notes.append(gate.says)
-                else:
+                    # the line says how far off he is.  A gate he has met says
+                    # nothing at all (block 11, section 7).
                     notes.append(gate.says)
             elif shut_now(offer.requirement):
                 blocked.append(shut_now(offer.requirement))

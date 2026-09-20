@@ -147,10 +147,16 @@ class TheWaysOfGettingTheRestTests(unittest.TestCase):
         self.assertEqual("Lion's Arch Aerodrome", manfred.place)
         self.assertIn("Lion's Arch Aerodrome", manfred.words)
 
-    def test_a_way_that_costs_a_currency_says_so_rather_than_nothing(self) -> None:
+    def test_a_way_that_costs_a_currency_says_what_it_costs(self) -> None:
+        # "0 in coin" was a number about the wrong thing: what it costs is the
+        # currency, and what he holds of it stands beside it (block 11,
+        # section 7, his item 11).
         vault = next(w for w in self.ways() if "Wizard's Vault" in w.words)
         self.assertIsNone(vault.copper)
-        self.assertEqual("0 in coin", vault.to_dict()["coin"])
+        said = vault.to_dict()
+        self.assertEqual("", said["coin"])
+        self.assertEqual("2,853 Astral Acclaim", said["cost"])
+        self.assertEqual("405", said["you_have"])
 
     def test_an_unread_wallet_never_says_he_is_short(self) -> None:
         found = ways.ways_for(a_line(), data=self.data, account=UnreadWallet(),

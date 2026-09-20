@@ -492,19 +492,38 @@ class Everywhere:
 
     # -- one source at a time ------------------------------------------------
 
+    def named(self, ingredients: "tuple[Ingredient, ...]") -> "tuple[Ingredient, ...]":
+        """The same ingredients, with the item data's own names on them.
+
+        ArenaNet's recipes carry ids and no names, and a row that reads "1 of
+        item 46746" names nothing (block 11, section 7).
+        """
+        out: list[Ingredient] = []
+        for one in ingredients:
+            if one.name or not one.item_id:
+                out.append(one)
+                continue
+            item = self.item(int(one.item_id))
+            said = str(getattr(item, "name", "") or "")
+            out.append(Ingredient(item_id=one.item_id, quantity=one.quantity, name=said,
+                                  currency_id=one.currency_id) if said else one)
+        return tuple(out)
+
     def _recipes_for(self, item_id: int) -> list[Way]:
         """What makes it: his own recipes, ArenaNet's, and the addon's."""
         found: list[Way] = []
         book = self._recipes
         if book is not None:
             for recipe in book.for_output(item_id):
+                inputs = self.named(_ingredients_of(recipe))
                 found.append(Way(kind=FORGE if _is_forge(recipe) else CRAFT,
-                                 words=_recipe_words(recipe), source="your own recipes",
-                                 ingredients=_ingredients_of(recipe), item_id=item_id,
+                                 words=_words_for(inputs), source="your own recipes",
+                                 ingredients=inputs, item_id=item_id,
                                  gives=int(getattr(recipe, "output_count", 1) or 1)))
         for recipe in self.api_recipes(item_id):
-            found.append(Way(kind=CRAFT, words=_recipe_words(recipe), source="api-recipes",
-                             ingredients=_ingredients_of(recipe), item_id=item_id,
+            inputs = self.named(_ingredients_of(recipe))
+            found.append(Way(kind=CRAFT, words=_words_for(inputs), source="api-recipes",
+                             ingredients=inputs, item_id=item_id,
                              gives=int(getattr(recipe, "output_count", 1) or 1)))
         addon = self.curated
         if addon is not None:
@@ -768,8 +787,17 @@ def _page_ingredients(body: Mapping[str, Any]) -> tuple[Ingredient, ...]:
 
 def _recipe_words(recipe: Any) -> str:
     """"250 Fine Rift Essence + 100 Masterwork Rift Essence + ..."."""
+    return _words_for(_ingredients_of(recipe))
+
+
+def _words_for(ingredients: "Sequence[Ingredient]") -> str:
+    """What a recipe asks for, in words.
+
+    An ingredient nobody has a name for is said as the id it is, and the row
+    that carries it says so plainly rather than pretending to name it.
+    """
     return _and_then(f"{i.quantity:,} {i.name}" if i.name else f"{i.quantity:,} of item {i.item_id}"
-                     for i in _ingredients_of(recipe))
+                     for i in ingredients)
 
 
 def _without_doubles(found: Sequence[Way]) -> list[Way]:

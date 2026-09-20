@@ -20,10 +20,13 @@ def an_account(**record) -> AccountState:
 
 
 class ExpansionTests(unittest.TestCase):
-    def test_an_expansion_he_owns_is_said_so_and_never_blocks(self) -> None:
+    def test_an_expansion_he_owns_says_nothing_and_never_blocks(self) -> None:
+        # It used to read "you own Janthir Wilds" on the row, in the Command
+        # Center's "why now" and on Get more.  He has known that since he
+        # bought it (block 11, section 7, his item 26).
         gate = read("[[Guild Wars 2: Janthir Wilds]]", an_account(access=["JanthirWilds"]))
         self.assertEqual(("expansion", True), (gate.kind, gate.met))
-        self.assertEqual("you own Janthir Wilds", gate.says)
+        self.assertEqual("", gate.says)
 
     def test_the_plain_spelling_is_the_one_that_actually_arrives(self) -> None:
         # The addon database holds the wiki-link form and the loader strips the
@@ -36,7 +39,10 @@ class ExpansionTests(unittest.TestCase):
                      "[[Guild Wars 2: Heart of Thorns|Heart of Thorns]]"):
             gate = read(said, account)
             self.assertIsNotNone(gate, said)
-            self.assertEqual("you own Heart of Thorns", gate.says, said)
+            # And it says nothing: an expansion he owns is not news (block 11,
+            # section 7, his item 26).  What matters is that the gate is met.
+            self.assertTrue(gate.met, said)
+            self.assertEqual("", gate.says, said)
 
     def test_an_expansion_nobody_has_heard_of_is_not_read_as_one(self) -> None:
         # The pattern names the six expansions rather than taking whatever
@@ -52,7 +58,7 @@ class ExpansionTests(unittest.TestCase):
         account = an_account(access=["GuildWars2", "PathOfFire", "EndOfDragons"])
         gate = read("[[Guild Wars 2: Heart of Thorns]]", account)
         self.assertTrue(gate.met, gate.says)
-        self.assertEqual("you own Heart of Thorns", gate.says)
+        self.assertEqual("", gate.says, "an expansion he owns says nothing")
         self.assertEqual(("HeartOfThorns",), IMPLIES["PathOfFire"])
 
     def test_an_expansion_he_does_not_own_is_shut(self) -> None:

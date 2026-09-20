@@ -300,7 +300,9 @@
     var box = el("div", "waysfold");
     box.appendChild(el("div", "wayssub", line.ways_sub));
     var head = el("div", "wayrow head");
-    ["", "", "coin", "time", ""].forEach(function (label, i) {
+    // "cost", in whatever it is paid in, and what he holds of it beside it
+    // (block 11, section 7).
+    ["", "", "cost", "you have", "time", ""].forEach(function (label, i) {
       head.appendChild(el("span", "w" + i + (label ? "" : " blank"), label));
     });
     box.appendChild(head);
@@ -312,6 +314,10 @@
       if (way.waypoint) {
         what.appendChild(clicky("wp", way.waypoint, function (e) { copyCode(way.waypoint, e.target); },
                                 "copy this waypoint, then paste it into chat"));
+      } else if (way.no_code) {
+        // Why there is no chip here, in the place the chip would have been
+        // (block 11, section 7, his item 27).
+        what.appendChild(el("span", "wp plain", way.no_code));
       }
       // What the vendor allows and charges follows the chip, so the code sits
       // beside the place it belongs to rather than at the end of the row:
@@ -320,9 +326,10 @@
       if (way.short) what.appendChild(el("span", "muted", " \u00b7 " + way.short));
       if (way.too_long) what.appendChild(el("span", "muted", " \u00b7 " + way.too_long));
       r.appendChild(what);
-      r.appendChild(el("span", "w2", way.coin));
-      r.appendChild(el("span", "w3", way.time));
-      var pick = el("span", "w4");
+      r.appendChild(el("span", "w2", way.cost));
+      r.appendChild(el("span", "w3", way.you_have || ""));
+      r.appendChild(el("span", "w4", way.time));
+      var pick = el("span", "w5");
       if (way.in_use) {
         pick.appendChild(el("span", "muted", way.state + " \u00b7 "));
         pick.appendChild(clicky("linkish", way.action, function () {
@@ -338,6 +345,27 @@
       box.appendChild(r);
     });
     row.parentNode.insertBefore(box, row.nextSibling);
+  }
+
+  // Where a hover box goes: under its icon, or above it when there is no room
+  // below, and always inside the window.  It is fixed to the window, so
+  // opening one changes no size, no scroll bar and no row's position (block
+  // 11, section 7).
+  function placeTheBox(icon, box) {
+    var was = box.style.display;
+    box.style.display = "block";
+    box.style.visibility = "hidden";
+    var at = icon.getBoundingClientRect();
+    var size = box.getBoundingClientRect();
+    var gap = 6;
+    var below = window.innerHeight - at.bottom;
+    var top = below >= size.height + gap ? at.bottom + gap : Math.max(gap, at.top - size.height - gap);
+    var left = Math.min(Math.max(gap, at.left - size.width + at.width),
+                        window.innerWidth - size.width - gap);
+    box.style.top = Math.round(top) + "px";
+    box.style.left = Math.round(Math.max(gap, left)) + "px";
+    box.style.visibility = "";
+    box.style.display = was;
   }
 
   function planRow(d, line) {
@@ -430,9 +458,13 @@
         if (line.explain) {
           var wrap = el("span", "whywrap");
           var box = el("span", "whybox", line.explain);
-          wrap.appendChild(clicky("why", "i", function () {
+          var icon = clicky("why", "i", function () {
             box.classList.toggle("open");
-          }, "the full explanation"));
+            if (box.classList.contains("open")) placeTheBox(icon, box);
+          }, "the full explanation");
+          // Hovering opens it too, and it is placed the same way.
+          icon.addEventListener("mouseenter", function () { placeTheBox(icon, box); });
+          wrap.appendChild(icon);
           wrap.appendChild(box);
           cell.appendChild(wrap);
         }

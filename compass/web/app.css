@@ -214,7 +214,10 @@ dialog .err{color:var(--down);font-size:12px}
      border:1px solid var(--line);background:var(--surface-2);color:var(--muted);
      font-size:11px;font-style:italic;cursor:pointer}
 .why:hover{border-color:var(--accent);color:var(--accent)}
-.whybox{display:none;position:absolute;z-index:6;right:0;top:22px;width:min(460px,70vw);
+/* Fixed to the window, not to the row: a box inside the table could widen it,
+   or be clipped by the panel that scrolls.  Where it goes is worked out when
+   it opens (block 11, section 7). */
+.whybox{display:none;position:fixed;z-index:60;width:min(460px,70vw);
         background:var(--surface-2);border:1px solid var(--line);border-radius:6px;
         padding:9px 11px;color:var(--text);font-size:12px;line-height:1.6;text-align:left;
         white-space:normal;box-shadow:0 6px 18px rgba(0,0,0,.45)}

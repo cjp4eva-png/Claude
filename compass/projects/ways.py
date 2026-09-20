@@ -41,7 +41,15 @@ CHEAPEST, FASTEST = "cheapest", "fastest"
 IN_USE = "in use"
 LET_COMPASS_CHOOSE = "let Compass choose"
 USE_THIS = "use this"
-NO_COIN = "0 in coin"
+#: What the cost column says when a way costs no coin at all.  "0 in coin" was
+#: a number about the wrong thing: what it costs is the currency beside it
+#: (block 11, section 7, his item 11).
+NO_COIN = ""
+#: Why a seller has no chat code, in the two cases the data actually has (his
+#: item 27; measured in block 10: 392 of 2,056 current sellers have no
+#: coordinates, 19 of them in World versus World).
+NO_WAYPOINT_WVW = "no waypoint: you enter WvW from its own panel"
+NO_WAYPOINT = "no waypoint on record"
 NOW = "now"
 NOT_MEASURED = ""
 #: What the grey line says when a way costs a currency he is short of.
@@ -88,12 +96,40 @@ class Way:
     #: means he has enough, or that nobody has read the wallet.
     short_by: int = 0
     short_currency: str = ""
+    #: How much of what it is paid in he actually holds, beside the cost
+    #: (block 11, section 7).  -1 where nobody has read the wallet.
+    holds: int = -1
+    #: Why this seller has no chat code, where he has none (his item 27).
+    no_code: str = ""
     #: How many ways there were before this list was cut to three, so the fold
     #: can say where the rest of them are (block 11, section 6).
     of_many: int = 0
 
+    @property
+    def cost_words(self) -> str:
+        """What this way costs, in whatever it is paid in.
+
+        Coin where there is a coin price; otherwise the currency and how much
+        of it; and nothing at all where it is neither, because a way that is
+        earned says so in its own words.
+        """
+        if self.copper is not None:
+            return format_gold(self.copper)
+        if self.wants and self.currency:
+            return f"{self.wants:,} {self.currency}"
+        return ""
+
+    @property
+    def you_have_words(self) -> str:
+        """What he holds of what it is paid in, beside the cost."""
+        if not self.currency or self.holds < 0:
+            return ""
+        return f"{self.holds:,}"
+
     def to_dict(self) -> dict[str, Any]:
         return {"key": self.key, "words": self.words, "copper": self.copper,
+                "cost": self.cost_words, "you_have": self.you_have_words,
+                "no_code": self.no_code,
                 # Written here, not in the browser: the plan's own columns are
                 # written here too, and one gold is spelled one way.
                 "coin": format_gold(self.copper) if self.copper is not None else NO_COIN,
@@ -285,12 +321,15 @@ def vendor_ways(step: str, short: int, *, data: Any, account: Any = None,
         paid_in = ""
         missing = 0
         missing_currency = ""
+        holds = -1
         for currency, each in costs:
             asks.append(f"for {currency}")
             needed = each * short
             if not first:
                 first, paid_in = needed, currency
             held = _wallet(account, currencies or {}, currency)
+            if held is not None and currency == paid_in and holds < 0:
+                holds = int(held)
             if held is not None and held < needed:
                 said.append(SHORT.format(need=needed, currency=currency, have=held))
                 if not missing:
@@ -318,9 +357,25 @@ def vendor_ways(step: str, short: int, *, data: Any, account: Any = None,
                                                        and _is_the_vault(offer)) else "",
                                         *asks[:1]) if p),
             time=when, days=waiting,
-            short="; ".join(said), wants=first, currency=paid_in,
+            short="; ".join(said),
+            no_code="; ".join(_no_code(where, (waypoints or {}).get(where, "")
+                                       or _offer_waypoint(graph, item_id, offer))),
+            wants=first, currency=paid_in, holds=holds,
             short_by=missing, short_currency=missing_currency))
     return found
+
+
+def _no_code(where: str, waypoint: str) -> list[str]:
+    """Why a seller has no chat code, where he has none (his item 27).
+
+    Two cases and no third: a place he enters from its own panel, and a place
+    nobody has written coordinates down for.
+    """
+    if waypoint:
+        return []
+    if "world vs" in str(where or "").lower() or "world versus" in str(where or "").lower():
+        return [NO_WAYPOINT_WVW]
+    return [NO_WAYPOINT]
 
 
 def _earning_time(missing: int, currency: str,

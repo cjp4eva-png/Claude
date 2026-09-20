@@ -625,6 +625,14 @@ def _plural_units(name: str, many: int) -> str:
     return str(name or "")
 
 
+def _plural_name(name: str, many: int) -> str:
+    """"4 Mist Core Fragments", "1 Vicious Fang" - the game's own plural."""
+    said = str(name or "")
+    if many <= 1 or not said or said.endswith(("s", "x", "z")):
+        return said
+    return said + "s"
+
+
 def _who_of(words: str) -> str:
     """The seller at the front of a way's words."""
     return str(words or "").split(",")[0].strip()
@@ -1195,6 +1203,11 @@ class PlanBuilder:
         self._regroup(plan)
         self._chips(plan)
         self._plain_words(plan)
+        # What a row that MAKES something is made from (block 11, section 7).
+        # Last of the word passes: the one that strips the engine's own counts
+        # reads "needs 181 ...; you have 99" as one clause and took the recipe
+        # out with it when this was written earlier.
+        self._recipes_on_the_rows(plan)
         # After the words are final, because a way quotes the line's own route,
         # and before the boxes, because planning for speed can change what a
         # line costs and the boxes must add up what the lines now say.
@@ -1726,7 +1739,7 @@ class PlanBuilder:
         if prose:
             # Prose is not a measurement, so it says so on the line rather than
             # being presented as a road with a price and a place.
-            said(_join(f"the wiki says: {_shorten(prose, PROSE_ON_A_LINE)}", CHECK_IN_GAME))
+            said(_join(self._in_a_few_words(line, prose), CHECK_IN_GAME))
             line.unconfirmed = True
             return
         if a_part:
@@ -1968,7 +1981,7 @@ class PlanBuilder:
     ROAD_ORDER: Mapping[str, int] = {"Rewards item": 0, "Gathered item": 1, "Drops item": 2,
                                      "Contains item": 3, "Sells item": 4}
 
-    def _open_road(self, name: str) -> tuple[str, str] | None:
+    def _open_road(self, name: str, line: Line | None = None) -> tuple[str, str] | None:
         """The best road the wiki records that is not the blocked one.
 
         The cost model picks the cheapest road it can price, and sometimes that
@@ -2030,7 +2043,7 @@ class PlanBuilder:
         # begin, quoting the prose as well makes the line longer and says less.
         prose = self.acquisition_text.get(name, "")
         if prose and not starts:
-            said += f"; the wiki says: {_shorten(prose, PROSE_ON_A_LINE)}"
+            said += f"; {self._in_a_few_words(line, prose)}" if line is not None else ""
         return best[1], said
 
     def _how_the_event_starts(self, page: str) -> str:
@@ -2515,19 +2528,30 @@ class PlanBuilder:
             line.kind = EARN
             line.get, line.get_copper = f"{need - held:,} {step.name}", None
             line.how = ""
-            road = self._open_road(step.name)
+            # The game's own description of the currency leads: "Earned when
+            # crossing division thresholds during PvP league seasons" is what
+            # he is being asked to go and do, and a container that happens to
+            # hold some is one more way, never the headline (block 11, section
+            # 7, his item 36).
+            said_by_the_game = self._what_the_game_says(step.name)
+            road = self._open_road(step.name, line)
             prose = self.acquisition_text.get(step.name)
             # What he actually goes and does, when somebody has said.  A road is
             # one way out of thirty and reads as though it were the way; the
             # table is where the general answer is written down.
             named = self.earned.find(step.name, step.item_id) if hasattr(self.earned, "find") else None
-            if named is not None and named.activity:
+            if said_by_the_game:
+                line.how = said_by_the_game
+                if named is not None and named.activity:
+                    line.how = _join(line.how, named.activity)
+                elif road is not None:
+                    line.how = _join(line.how, road[1])
+            elif named is not None and named.activity:
                 line.how = named.activity
             elif road is not None:
                 line.how = road[1]
             elif prose:
-                line.how = _join(f"the wiki says: {_shorten(prose, PROSE_ON_A_LINE)}",
-                                 CHECK_IN_GAME)
+                line.how = _join(self._in_a_few_words(line, prose), CHECK_IN_GAME)
                 line.unconfirmed = True
             else:
                 line.how = CHECK_IN_GAME
@@ -2610,7 +2634,8 @@ class PlanBuilder:
             # the plan - Conflux is blocked behind seventy-seven Pristine
             # Fractal Relics, and saying "buy it from Hobbs" instead answers a
             # question nobody asked.
-            open_road = None if step.name == self.goal_name else self._open_road(step.name)
+            open_road = (None if step.name == self.goal_name
+                         else self._open_road(step.name, line))
             if open_road is not None:
                 # A different vendor's road, so the inputs the cost model found
                 # for its own route are not this one's price: the line is one
@@ -2653,7 +2678,7 @@ class PlanBuilder:
             # steps BLOCKED - "the only road on record: sold by Gharr
             # Leadclaw/Bulk Exchanges (historical)" - while the row's own list
             # showed two live ways underneath it.
-            open_road = self._open_road(step.name)
+            open_road = self._open_road(step.name, line)
             if open_road is not None:
                 line.source = "open-road"
                 line.kind, line.how = open_road[0], open_road[1]
@@ -2718,7 +2743,7 @@ class PlanBuilder:
         # line rather than a bare "check in game".
         said = self.acquisition_text.get(row.item) or self.acquisition_text.get(line.step)
         if not row.activity and said:
-            line.how = f"the wiki says: {_shorten(said, PROSE_ON_A_LINE)}"
+            line.how = self._in_a_few_words(line, said)
         else:
             line.how = row.describe()
         if line.source == "unknown":
@@ -2825,7 +2850,12 @@ class PlanBuilder:
             # nothing else: the road count and the first road's own sentence say
             # neither what to do nor how long, and the other roads are one click
             # away under "other ways".
-            line.how = _join(_the_activity(line.how), f"the wiki says: {_shorten(said, PROSE_ON_A_LINE)}")
+            # The row keeps what he goes and does; the wiki's paragraph is
+            # behind the icon, where a long sentence is not read as a cut-off
+            # line (block 11, section 7).
+            plainly = _the_activity(line.how)
+            behind = self._in_a_few_words(line, said)
+            line.how = plainly or behind
             line.other_ways = True
             return
         rate = self.pace.get(step.name)
@@ -3429,6 +3459,115 @@ class PlanBuilder:
             line.state, line.unblock = READY, ""
         return True
 
+    #: What a run of each kind of making is called, in his words.
+    A_RUN = {CRAFT: ("craft", "crafts"), FORGE: ("throw", "throws"),
+             COMBINE: ("time", "times"), VISIT: ("visit", "visits")}
+
+    def _recipes_on_the_rows(self, plan: Plan) -> None:
+        """Every row that makes something, told what it is made from."""
+        for line in plan.lines:
+            if line.kind not in (CRAFT, FORGE, COMBINE) or line.state == DONE:
+                continue
+            step = self.speaks_for.get((line.item_id, line.step))
+            if step is not None:
+                self._what_it_is_made_from(line, step)
+
+    def _what_it_is_made_from(self, line: Line, step: Step) -> None:
+        """The recipe this row rests on, on the row; what he holds, behind it.
+
+        Nine rows of his Obsidian Light Pants plan made something and not one
+        named an ingredient.  The cost model walks the recipe to price it and
+        now hands the per-run list out with the step, so the row can say it.
+        """
+        each = tuple(getattr(step, "each_run", ()) or ())
+        runs = int(getattr(step, "runs", 0) or 0)
+        if not each or runs <= 0:
+            return
+        if line.kind not in (CRAFT, FORGE, COMBINE):
+            # A thing he already holds is not a thing he is making: the row
+            # says he has them, and a recipe behind it would be an instruction
+            # for work that is done.
+            return
+        one, many = self.A_RUN.get(line.kind, ("run", "runs"))
+        # The game's own names, not pluralised: "1 Legendary Spike + 4 Gift of
+        # Battle + 250 Memory of Battle + 2 Vision Crystal" (the picture).
+        what = " + ".join(f"{count:,} {name}" for name, count in each)
+        said = f"{runs:,} {one if runs == 1 else many}: each {what}" if runs > 1 else what
+        gives = getattr(step, "gives", None)
+        if gives:
+            floor, ceiling, average = gives
+            said += f", gives {floor:,} to {ceiling:,} (about {average:g})"
+        # One sentence: "at a Mystic Forge: 1 Legendary Spike + ...", and with
+        # the count in front where it takes more than one turn: "Babyrasta,
+        # Weaponsmith 500, any crafting station, 2 crafts: each 100 Armored
+        # Scale + ..." (the picture's own words).
+        # Beside the place, where he reads it first - not at the end of
+        # whatever else the row has to say about reservations and chances.
+        clauses = [one for one in re.split(r";\s*", (line.how or "").strip()) if one]
+        if not clauses:
+            line.how = said
+            return
+        clauses[0] = f"{clauses[0]}, {said}" if runs > 1 else f"{clauses[0]}: {said}"
+        line.how = "; ".join(clauses)
+        # And how many of each he already holds, behind the row's own icon.
+        account = self.graph.account
+        holds = []
+        for name, _count in each:
+            found = self._how_many_he_holds(name)
+            holds.append(f"{name} (you have {found:,})" if found is not None
+                         else f"{name} (not counted)")
+        if holds:
+            line.explain = _join(line.explain, "; ".join(holds) + ".")
+
+    def _how_many_he_holds(self, name: str) -> int | None:
+        """How many of a thing he has, by name - the wallet counts too."""
+        in_hand = self._in_the_wallet(name)
+        if in_hand is not None:
+            return int(in_hand)
+        account = self.graph.account
+        reference = getattr(self.graph, "reference", None)
+        if account is None or reference is None:
+            return None
+        found = getattr(reference, "_by_name", {}).get(str(name).lower()) or ()
+        if not found:
+            return None
+        return int(account.owned_anywhere(int(found[0])) or 0)
+
+    #: How much of a sentence stays on the row itself.  One sentence, near
+    #: enough: the rest is behind the icon (block 11, section 7).
+    ON_THE_LINE = 120
+
+    def _in_a_few_words(self, line: Line | None, prose: str) -> str:
+        """The short line, with the whole of it put behind the row's icon.
+
+        The wiki writes a paragraph and a row has one line.  Nothing here says
+        where the words came from: what he needs to know is what to do, and
+        "the wiki says:" told him about Compass instead (his item 30).
+        """
+        said = re.sub(r"\s+", " ", str(prose or "")).strip()
+        if not said:
+            return ""
+        if line is not None:
+            line.explain = _join(line.explain, said)
+        first = re.split(r"(?<=[.!?])\s+", said)[0].strip()
+        if len(first) > self.ON_THE_LINE:
+            first = _shorten(first, self.ON_THE_LINE)
+        return first
+
+    def _what_the_game_says(self, name: str) -> str:
+        """The game's own description of a currency, or "".
+
+        It is on his disk twice over - the wallet's own dataset and the item
+        pages' ingredient lists - and no row had ever said it (block 11,
+        section 7).
+        """
+        try:
+            found = self.everywhere.currency_named(name) or {}
+        except Exception:                                # noqa: BLE001 - no wallet data is an answer
+            return ""
+        said = re.sub(r"\s+", " ", str(found.get("description") or "")).strip()
+        return said.rstrip(".") if said else ""
+
     def _worth_of(self, step: Step, amount: int) -> str:
         """What this much of a currency is worth in gold, if anything says."""
         found = self._in_the_wallet(step.name)
@@ -3453,7 +3592,7 @@ class PlanBuilder:
         if hint:
             said = hint
         elif prose:
-            said = _join(f"the wiki says: {_shorten(prose, PROSE_ON_A_LINE)}", CHECK_IN_GAME)
+            said = _join(self._in_a_few_words(line, prose), CHECK_IN_GAME)
             line.unconfirmed = True
         else:
             said = _join("nothing on record says the ordinary way to get this", CHECK_IN_GAME)
@@ -3488,7 +3627,7 @@ class PlanBuilder:
         Every source on disk is asked before this says nothing is known (block
         11, section 1): the way it finds is the line's own way, not a note.
         """
-        road = self._open_road(line.step)
+        road = self._open_road(line.step, line)
         if road is not None:
             return road[1]
         way = self._known_way(line.step, line.item_id)

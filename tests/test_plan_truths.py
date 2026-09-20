@@ -152,6 +152,25 @@ class EveryPlanTellsTheTruthTests(unittest.TestCase):
                 self.assertIn("reserved", line.how or "",
                               f"{name}/{line.step}: {taken:,} reserved elsewhere and the line does not say so")
 
+    def test_every_making_row_names_what_it_is_made_from(self) -> None:
+        """His words, 20 September: "all the things you are telling me to craft
+        are missing their actual crafting recipe.....................how do we
+        not catch this for fucks sake?"
+
+        Nine rows of his Obsidian Light Pants plan made something and not one
+        named an ingredient: "craft - Amalgamated Rift Essence - 12 -
+        Babyrasta, Armorsmith 500, any crafting station" (block 11, section 7).
+        """
+        import re as _re
+
+        pair = _re.compile(r"\b\d[\d,]* [A-Z][\w'-]+")
+        for name, _, line in self.lines():
+            if line.kind not in ("craft", "forge", "combine") or line.state == "DONE":
+                continue
+            self.assertTrue(pair.search(line.how or ""),
+                            f"{name}/{line.step} makes something and never says what of: "
+                            f"{(line.how or '')[:110]}")
+
     # -- what a line says in words -----------------------------------------
 
     def test_no_line_carries_developer_text(self) -> None:
@@ -322,8 +341,11 @@ class EveryPlanTellsTheTruthTests(unittest.TestCase):
         for name, plan in self.plans.items():
             seen_waiting = None
             for line in plan.lines:
-                if line.start_now_days:
-                    continue                  # the start-now line sits above all of it
+                if line.start_now_days or line.start_now_at:
+                    # Either kind of start-now line sits above all of it: the
+                    # longest job, and the one whose clock is about to come
+                    # round (block 11, section 6).
+                    continue
                 if line.state == "WAITING":
                     seen_waiting = seen_waiting or line.step
                 elif line.state == "READY" and seen_waiting:
@@ -433,9 +455,13 @@ class EveryPlanTellsTheTruthTests(unittest.TestCase):
             row = table.find(line.step, line.item_id) if hasattr(table, "find") else None
             if row is None or not row.activity or line.kind != "earn":
                 continue
-            self.assertTrue((line.how or "").startswith(row.activity),
-                            f"{name}/{line.step} should open with \"{row.activity}\" and says "
-                            f"\"{(line.how or '')[:60]}\"")
+            # It NAMES it: since block 11, section 7 a wallet currency's row
+            # opens with the game's own description ("Earned when crossing
+            # division thresholds during PvP league seasons") and what he goes
+            # and does follows it.
+            self.assertIn(row.activity, line.how or "",
+                          f"{name}/{line.step} should name \"{row.activity}\" and says "
+                          f"\"{(line.how or '')[:60]}\"")
 
     def test_a_replacement_offer_is_never_the_road(self) -> None:
         # A vendor offer that asks for the item's own collection, or that the
