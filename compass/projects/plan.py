@@ -2808,7 +2808,10 @@ class PlanBuilder:
             line.play_seconds = int(row.hours * 3600 * rounds)
             line.time = f"about {_hours(line.play_seconds)}"
             if rounds > 1:
-                line.how = _join(line.how, f"{rounds:,} times over")
+                # Plain words, not arithmetic: "run the track 3 more times,
+                # about 8 h each", never "3 times over" (his list, item 8;
+                # block 11.1, section 4).
+                line.how = _join(line.how, _how_many_runs(line.how, rounds, row.hours))
         elif self.pace.get(row.item) or self.pace.get(line.step):
             line.time = ""                    # his own measured pace, worked out below
         else:
@@ -3925,6 +3928,19 @@ class PlanBuilder:
                 f"{'is' if summary.play_unmeasured == 1 else 'are'} open-ended earning and your own pace has "
                 f"not been measured yet, so no time is shown for "
                 f"{'it' if summary.play_unmeasured == 1 else 'them'}")
+
+
+def _how_many_runs(how: str, rounds: int, hours: float) -> str:
+    """"run the track 3 more times, about 8 h each".
+
+    Whatever he has to do over and over - a reward track, a run of a place -
+    said the way he would say it, with how long one of them takes.  "3 times
+    over" was arithmetic on a row that is meant to be an instruction (his list,
+    item 8).
+    """
+    what = "the track" if "reward track" in (how or "").lower() else "it"
+    each = _hours(int(max(0.0, float(hours or 0)) * 3600))
+    return f"run {what} {rounds:,} more times, about {each} each"
 
 
 def _join(existing: str, extra: str) -> str:
