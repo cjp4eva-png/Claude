@@ -195,7 +195,12 @@ dialog .err{color:var(--down);font-size:12px}
 .btnish.warn{border-color:var(--down);color:var(--down)}
 .asks{display:flex;align-items:center;gap:8px;font-size:13px}
 
-.boxrow{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:16px}
+/* Five boxes, one row: Progress, Left to spend, Time left, Blocked and Not
+   known.  Four columns left "Not known" alone on a second row (block 11.1,
+   section 3).  Narrower than 1200 they go three and two, so no box is ever
+   alone on a row. */
+.boxrow{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin-bottom:16px}
+@media (max-width:1199px){.boxrow{grid-template-columns:repeat(3,1fr)}}
 .box4{border:1px solid var(--line);border-radius:8px;padding:14px 16px;display:flex;flex-direction:column;gap:8px;min-height:104px}
 .box4 h3{color:inherit}
 .box4 .val{font-size:19px;line-height:1.25;color:var(--text)}
