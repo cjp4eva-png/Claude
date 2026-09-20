@@ -411,7 +411,11 @@ dialog .err{color:var(--down);font-size:12px}
 .ccrow .c-n{flex:0 0 44px;color:var(--muted);font-variant-numeric:tabular-nums;
             display:inline-flex;align-items:center;gap:9px;white-space:nowrap}
 .jumparrow{color:var(--t5-label);flex:0 0 auto}
-.ccrow .c-proj{flex:0 0 150px}
+/* The rows call this cell "c-proj" and the panel's own header builds its class
+   from the column key, "c-project": without both names the header's own
+   project cell collapsed to 40px and every heading after it sat 110px left of
+   the column it names (block 11.1, section 5 - seen in the still). */
+.ccrow .c-proj,.ccrow .c-project{flex:0 0 150px}
 .ccrow .c-what{flex:1 1 320px;min-width:0}
 .ccrow .c-time{flex:0 0 110px}
 .ccrow .c-marked{flex:0 0 158px;color:var(--muted)}
