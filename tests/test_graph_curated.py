@@ -224,7 +224,11 @@ class CuratedTests(unittest.TestCase):
         self.assertEqual("forge", result.method)
         self.assertEqual("curated", result.confidence)
         self.assertEqual(4 * (2 * 2 + 400), result.total, "per bar: 2 dust at 2c + 1 quartz at 4s")
-        self.assertIn("Mystic Forge 4x", result.steps[0].note)
+        # How many throws is the row's own sentence now, written from runs and
+        # what goes in each time; the note is where it happens (block 11,
+        # section 7).
+        self.assertEqual("Mystic Forge", result.steps[0].note)
+        self.assertEqual(4, result.steps[0].runs)
         self.assertIn("Mystic Forge", result.steps[0].where)
 
     def test_a_random_forge_recipe_carries_its_full_outcome_distribution(self) -> None:

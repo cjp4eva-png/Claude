@@ -174,7 +174,15 @@ class WhatTheBandSaysTests(unittest.TestCase):
         self.assertEqual("Yes opens the recipe with these items filled in, for you to confirm or "
                          "correct before it is saved. No records nothing and does not ask again.", SUB)
         self.assertEqual("Yes, I forged it", YES)
-        self.assertEqual("No", NO)
+        # Three buttons since 20 September, and a No is about the ITEM: "No, I
+        # got it another way" means never ask about this one again (block 11,
+        # section 10).
+        from compass.forgewatch import LATER, WHAT_THEY_DO
+
+        self.assertEqual("No, I got it another way", NO)
+        self.assertEqual("Later", LATER)
+        self.assertIn("never asks about this item again", WHAT_THEY_DO)
+        self.assertIn("until the next time Compass opens", WHAT_THEY_DO)
 
 
 class HisAnswerTests(unittest.TestCase):

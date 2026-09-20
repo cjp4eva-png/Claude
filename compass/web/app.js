@@ -945,6 +945,33 @@ window.compassMarks = (function () {
     });
   }
 
+  // What can go INTO a recipe: the items, and the wallet's currencies beside
+  // them, because 35,000 Karma is an ingredient like any other (block 11,
+  // section 10).  The currencies come first: there are only ever one or two,
+  // and the list is cut at twelve.
+  function ingredientOptions(typed) {
+    return api("/api/search?q=" + encodeURIComponent(typed)).then(function (r) {
+      var out = (r.currencies || []).map(function (c) {
+        var note = "wallet currency";
+        if (c.held) note += " \u00b7 you have " + c.held.toLocaleString();
+        return { label: c.name, note: note, value: { currency_id: c.id, name: c.name } };
+      });
+      (r.matches || []).forEach(function (m) {
+        out.push({ label: m.name, note: [m.rarity, m.type].filter(Boolean).join(" "),
+                   value: { id: m.id, name: m.name } });
+      });
+      return out;
+    });
+  }
+
+  // One input row's answer, in the shape /api/recipes takes: an item or a
+  // currency, never both.
+  function anIngredient(picked, howMany) {
+    var many = Math.max(1, parseInt(howMany || "1", 10));
+    return picked.currency_id ? { currency_id: picked.currency_id, quantity: many }
+                              : { item_id: picked.id, quantity: many };
+  }
+
   function whereOptions(typed) {
     return api("/api/recipes/where?q=" + encodeURIComponent(typed)).then(function (r) {
       var out = (r.places || []).map(function (p) {
@@ -967,7 +994,8 @@ window.compassMarks = (function () {
     qty.setAttribute("aria-label", "how many");
     row.appendChild(qty);
     $("rf-inputs").appendChild(row);
-    recipeForm.inputs.push({ pick: picker(mount, { placeholder: "search", search: itemOptions }),
+    recipeForm.inputs.push({ pick: picker(mount, { placeholder: "search an item or a currency",
+                                                  search: ingredientOptions }),
                              qty: qty });
   }
 
@@ -1010,7 +1038,7 @@ window.compassMarks = (function () {
     var inputs = [];
     recipeForm.inputs.forEach(function (row) {
       var picked = row.pick.value();
-      if (picked) inputs.push({ item_id: picked.id, quantity: Math.max(1, parseInt(row.qty.value || "1", 10)) });
+      if (picked) inputs.push(anIngredient(picked, row.qty.value));
     });
     if (!made) { $("rf-err").textContent = "pick what it makes from the list"; return; }
     if (!inputs.length) { $("rf-err").textContent = "pick at least one input from the list"; return; }
@@ -1107,9 +1135,10 @@ window.compassMarks = (function () {
     var text = node("div", "text", q.words);
     text.appendChild(node("div", "sub", q.sub));
     band.appendChild(text);
-    function say(yes, recipe) {
+    function say(yes, recipe, answer) {
       fetch("/api/forge-seen", { method: "POST", headers: { "Content-Type": "application/json" },
-                                 body: JSON.stringify({ id: q.id, yes: yes, recipe: recipe || null }) })
+                                 body: JSON.stringify({ id: q.id, yes: yes, answer: answer || (yes ? "yes" : "no"),
+                                                        recipe: recipe || null }) })
         .then(function (r) { return r.json(); })
         .then(function (j) {
           if (j.error) { text.appendChild(node("div", "sub", j.error)); return; }
@@ -1130,9 +1159,18 @@ window.compassMarks = (function () {
     yes.addEventListener("click", function () { openSeenForm(band, q, say); });
     var no = node("button", "btn quiet", q.no);
     no.type = "button";
-    no.addEventListener("click", function () { say(false); });
+    // A No is about the ITEM: Compass never asks about this one again (block
+    // 11, section 10).
+    no.addEventListener("click", function () { say(false, null, "another-way"); });
+    var later = node("button", "btn quiet", q.later || "Later");
+    later.type = "button";
+    // And Later is not an answer: it hides the band while he plays, and the
+    // question comes back the next time Compass opens.
+    later.addEventListener("click", function () { say(false, null, "later"); });
     band.appendChild(yes);
     band.appendChild(no);
+    band.appendChild(later);
+    if (q.what_they_do) band.appendChild(node("div", "sub", q.what_they_do));
   }
 
   // The recipe form, under the band, filled in with the forge Compass saw.
@@ -1172,7 +1210,8 @@ window.compassMarks = (function () {
       qty.value = String((prefill && prefill.quantity) || 1);
       qty.setAttribute("aria-label", "how many");
       line.appendChild(qty);
-      var pick = picker(mount, { placeholder: "search", search: itemOptions });
+      var pick = picker(mount, { placeholder: "search an item or a currency",
+                                 search: ingredientOptions });
       if (prefill) pick.set({ id: prefill.item_id, name: prefill.name }, prefill.name);
       var entry = { pick: pick, qty: qty, line: line };
       line.appendChild(clickable("linkish", "remove", function () {
@@ -1206,7 +1245,7 @@ window.compassMarks = (function () {
       var said = [];
       inputs.forEach(function (entry) {
         var picked = entry.pick.value();
-        if (picked) said.push({ item_id: picked.id, quantity: Math.max(1, parseInt(entry.qty.value || "1", 10)) });
+        if (picked) said.push(anIngredient(picked, entry.qty.value));
       });
       if (!out) { err.textContent = "pick what it makes from the list"; return; }
       if (!said.length) { err.textContent = "pick at least one input from the list"; return; }

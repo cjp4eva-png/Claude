@@ -97,14 +97,26 @@ def _parse(stamp: Any) -> _dt.datetime | None:
 
 @dataclass(frozen=True)
 class Input:
-    """One thing a recipe eats."""
+    """One thing a recipe eats: an item, or a currency out of his wallet."""
 
     item_id: int
     name: str
     quantity: int
+    #: Set instead of ``item_id`` when the thing that goes in is a wallet
+    #: currency - 35,000 Karma, 250 Spirit Shards.  ArenaNet's own recipes have
+    #: taken currencies all along; his can too (block 11, section 10).  It is a
+    #: field of a line in a file Compass already keeps: no new record kind.
+    currency_id: int = 0
+
+    @property
+    def is_currency(self) -> bool:
+        return bool(self.currency_id)
 
     def to_dict(self) -> dict[str, Any]:
-        return {"item_id": self.item_id, "name": self.name, "quantity": self.quantity}
+        row: dict[str, Any] = {"item_id": self.item_id, "name": self.name, "quantity": self.quantity}
+        if self.currency_id:
+            row["currency_id"] = int(self.currency_id)
+        return row
 
 
 @dataclass(frozen=True)
@@ -184,7 +196,8 @@ class YourRecipe:
         return ForgeRecipe(
             id=0, name=f"{self.output} ({self.source})", output_item_id=self.output_item_id,
             output_count=max(1, int(self.output_count)), random=False,
-            ingredients=tuple(ForgeIngredient(i.item_id, i.quantity, i.name) for i in self.inputs),
+            ingredients=tuple(ForgeIngredient(i.item_id, i.quantity, i.name, i.currency_id)
+                              for i in self.inputs),
             told_by=self.told_words, where_words=self.where, step_kind=self.step_kind,
         )
 
@@ -322,10 +335,11 @@ class RecipeBook:
     def _same_already(self, output_item_id: int, inputs: Sequence[Input], where: str,
                       source: str) -> YourRecipe | None:
         """The same recipe, said the same way, already in the book."""
-        wanted = sorted((int(i.item_id), int(i.quantity)) for i in inputs)
+        wanted = sorted((int(i.item_id), int(i.currency_id), int(i.quantity)) for i in inputs)
         for recipe in self.for_output(output_item_id):
             if (recipe.where.strip().lower() == str(where).strip().lower() and recipe.source == source
-                    and sorted((i.item_id, i.quantity) for i in recipe.inputs) == wanted):
+                    and sorted((i.item_id, i.currency_id, i.quantity)
+                               for i in recipe.inputs) == wanted):
                 return recipe
         return None
 
@@ -536,7 +550,8 @@ def compare_with_others(book: RecipeBook, *, curated: Any = None, requirements: 
 
 def _recipe_from(row: Mapping[str, Any]) -> YourRecipe | None:
     try:
-        inputs = tuple(Input(int(i["item_id"]), str(i.get("name") or ""), int(i["quantity"]))
+        inputs = tuple(Input(int(i.get("item_id") or 0), str(i.get("name") or ""), int(i["quantity"]),
+                             int(i.get("currency_id") or 0))
                        for i in row.get("inputs") or () if isinstance(i, Mapping))
         if not inputs:
             return None

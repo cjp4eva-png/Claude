@@ -44,6 +44,9 @@ class ForgeIngredient:
     item_id: int          # 0 when the database could not resolve it (a "Symbol", a token)
     quantity: int
     name: str
+    #: A wallet currency instead of an item, the way ArenaNet's own recipes take
+    #: karma.  Only his own recipes set it today (block 11, section 10).
+    currency_id: int = 0
 
 
 @dataclass(frozen=True)

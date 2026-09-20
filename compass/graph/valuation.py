@@ -1723,6 +1723,9 @@ class Graph:
                     child = Step(sub.method, child_item.id, child_item.name, needed, sub.total, sub.confidence,
                                  first.note if first else "", children=list(first.children) if first else [],
                                  each_run=first.each_run if first else (), runs=first.runs if first else 0,
+                                 # Whose recipe it is travels with the row: a recipe of his is
+                                 # never shown as the wiki's, at any depth (block 11, section 10).
+                                 told_by=first.told_by if first else None,
                                  gives=first.gives if first else None,
                                  have=sub.have, blocked=first.blocked if first else None,
                                  crafter=first.crafter if first else None, where=first.where if first else None,
@@ -1832,6 +1835,9 @@ class Graph:
         child = Step(sub.method, source.id, source.name, salvages, sub.total, sub.confidence,
                      first.note if first else "", children=list(first.children) if first else [],
                      each_run=first.each_run if first else (), runs=first.runs if first else 0,
+                     # Whose recipe it is travels with the row: a recipe of his is
+                     # never shown as the wiki's, at any depth (block 11, section 10).
+                     told_by=first.told_by if first else None,
                      gives=first.gives if first else None,
                      have=sub.have, blocked=first.blocked if first else None,
                      crafter=first.crafter if first else None, where=first.where if first else None,
@@ -1925,6 +1931,9 @@ class Graph:
             child = Step(sub.method, needed_item.id, needed_item.name, needed, sub.total, sub.confidence,
                          first.note if first else "", children=list(first.children) if first else [],
                          each_run=first.each_run if first else (), runs=first.runs if first else 0,
+                         # Whose recipe it is travels with the row: a recipe of his is
+                         # never shown as the wiki's, at any depth (block 11, section 10).
+                         told_by=first.told_by if first else None,
                          gives=first.gives if first else None,
                          have=sub.have, blocked=first.blocked if first else None,
                          crafter=first.crafter if first else None, where=first.where if first else None,
@@ -2017,7 +2026,12 @@ class Graph:
         blocked: list[str] = []
         for ingredient in forge.ingredients:
             needed = ingredient.quantity * attempts
-            if not ingredient.item_id:
+            if ingredient.currency_id:
+                # The same road ArenaNet's own recipes take: the wallet pays
+                # first, and what is left is valued at the currency's rate
+                # (block 11, section 10).
+                child = self._currency_step(ingredient.currency_id, needed)
+            elif not ingredient.item_id:
                 child = Step("unknown", None, ingredient.name or "unnamed ingredient", needed, None, "unknown",
                              "the vendor database could not resolve this ingredient to an item")
             else:
@@ -2031,6 +2045,9 @@ class Graph:
                     child = Step(sub.method, child_item.id, child_item.name, needed, sub.total, sub.confidence,
                                  first.note if first else "", children=list(first.children) if first else [],
                                  each_run=first.each_run if first else (), runs=first.runs if first else 0,
+                                 # Whose recipe it is travels with the row: a recipe of his is
+                                 # never shown as the wiki's, at any depth (block 11, section 10).
+                                 told_by=first.told_by if first else None,
                                  gives=first.gives if first else None,
                                  have=sub.have, blocked=first.blocked if first else None,
                                  crafter=first.crafter if first else None, where=first.where if first else None,
@@ -2164,6 +2181,9 @@ class Graph:
                     child = Step(sub.method, cost_item.id, cost_item.name, amount, sub.total, sub.confidence,
                                  first.note if first else "", children=list(first.children) if first else [],
                                  each_run=first.each_run if first else (), runs=first.runs if first else 0,
+                                 # Whose recipe it is travels with the row: a recipe of his is
+                                 # never shown as the wiki's, at any depth (block 11, section 10).
+                                 told_by=first.told_by if first else None,
                                  gives=first.gives if first else None,
                                  have=sub.have, blocked=first.blocked if first else None,
                                  crafter=first.crafter if first else None, where=first.where if first else None,

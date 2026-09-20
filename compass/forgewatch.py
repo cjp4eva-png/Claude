@@ -76,7 +76,14 @@ ASKS = "{made} appeared, and {left} left. Did you forge {made} from these?"
 SUB = ("Yes opens the recipe with these items filled in, for you to confirm or correct before it "
        "is saved. No records nothing and does not ask again.")
 YES = "Yes, I forged it"
-NO = "No"
+#: His three buttons (20 September): a No is about the ITEM and is for good, and
+#: Later is not an answer at all.
+NO = "No, I got it another way"
+LATER = "Later"
+#: And the small line under the question, which says what each one does.
+WHAT_THEY_DO = ("Yes writes the recipe down and every plan uses it. "
+                "No records nothing and never asks about this item again. "
+                "Later hides this until the next time Compass opens.")
 #: What the band used to add when a recipe on record nearly explained it.
 #: Nothing writes this any more (block 10, section 1: two snapshots ten minutes
 #: apart cannot tell "248 left" from "250 left and 2 came back"), and a question
@@ -275,7 +282,8 @@ class Question:
     def for_screen(self) -> dict[str, Any]:
         """What the band draws: its words, and the two answers."""
         return {"id": self.id, "item_id": self.item_id, "item": self.item, "lead": self.lead,
-                "words": self.words, "sub": self.sub, "yes": YES, "no": NO,
+                "words": self.words, "sub": self.sub, "yes": YES, "no": NO, "later": LATER,
+                "what_they_do": WHAT_THEY_DO,
                 "difference": self.difference,
                 "left": [l.to_dict() for l in self.left]}
 
@@ -377,12 +385,21 @@ class Quiet:
         return f"{self.item} arrived; {self.because}; not asked"
 
 
+#: Why a question is closed when he says he got the thing another way.
+ANOTHER_WAY = "you said you get this another way"
+
+
 class Questions:
     """The queue: in the order they were seen, one band at a time."""
 
-    def __init__(self, questions: Iterable[Question] = (), path: Path | None = None) -> None:
+    def __init__(self, questions: Iterable[Question] = (), path: Path | None = None,
+                 never_ask: Iterable[int] = ()) -> None:
         self.questions: list[Question] = list(questions)
         self.path = path
+        #: The items he has said he got another way.  Not a new record kind: it
+        #: is a field of the questions file, which Compass already keeps (block
+        #: 11, section 10).
+        self.never_ask: set[int] = {int(one) for one in never_ask or ()}
 
     @classmethod
     def file(cls, state_dir: str | Path) -> Path:
@@ -401,7 +418,13 @@ class Questions:
 
         seen = records.note_loaded(path, raw, "questions")
         found = [Question.from_dict(r) for r in raw.get("questions") or () if isinstance(r, Mapping)]
-        queue = cls([q for q in found if q is not None], path=path)
+        never = []
+        for one in raw.get("never_ask") or ():
+            try:
+                never.append(int(one))
+            except (TypeError, ValueError):
+                continue
+        queue = cls([q for q in found if q is not None], path=path, never_ask=never)
         queue.records_seen = seen
         return queue
 
@@ -412,7 +435,11 @@ class Questions:
         payload = {"what": "Things Compass saw arrive on your account while other things left. Each one "
                            "waits for your yes or no; nothing is recorded until you answer.",
                    "written_at": _dt.datetime.now(tz=_dt.timezone.utc).isoformat(),
-                   "questions": [q.to_dict() for q in self.questions]}
+                   "questions": [q.to_dict() for q in self.questions],
+                   # The things he has said he gets another way: never asked
+                   # about again, whatever they do on his account (block 11,
+                   # section 10).
+                   "never_ask": sorted(self.never_ask)}
         from . import records
 
         records.save_merged(self.path, payload, kind="questions", before=getattr(self, "records_seen", None))
@@ -420,7 +447,28 @@ class Questions:
 
     @property
     def waiting(self) -> list[Question]:
-        return [q for q in self.questions if not q.answered and not q.not_asked_any_more]
+        return [q for q in self.questions
+                if not q.answered and not q.not_asked_any_more
+                and int(q.item_id) not in self.never_ask]
+
+    def got_it_another_way(self, item_id: int, question_id: str = "",
+                           *, now: _dt.datetime | None = None) -> None:
+        """He said he gets this one another way: never ask about it again.
+
+        About the ITEM, not about the ten minutes it was seen in: the same
+        legendary arriving next month is the same answer (his ruling, 20
+        September).  Nothing is written down about how it was made, because he
+        has just said Compass does not know.
+        """
+        self.never_ask.add(int(item_id))
+        said = self.get(str(question_id)) if question_id else None
+        for question in self.questions:
+            if int(question.item_id) != int(item_id) or question.answered:
+                continue
+            question.not_asked_any_more = ANOTHER_WAY
+        if said is not None and not said.answered:
+            said.answered_at = (now or _dt.datetime.now(tz=_dt.timezone.utc)).isoformat()
+        self.save()
 
     def first(self) -> Question | None:
         """The band on every screen is the oldest unanswered one, and only it."""
@@ -823,6 +871,7 @@ class ForgeWatch:
 
 __all__ = [
     "_inputs_of", "ForgeWatch", "Question", "Questions", "Matched", "Quiet", "write_down", "Left",
+    "ANOTHER_WAY", "YES", "NO", "LATER", "WHAT_THEY_DO",
     "counts_from", "armory_counts", "bought_on_the_trading_post", "name_list",
     "api_recipes_by_output", "OnRecordRecipe", "OnRecordIngredient",
     "LEAD", "ASKS", "SUB", "YES", "NO", "NOT_HELD",

@@ -2625,8 +2625,16 @@ class AppState:
         """The oldest thing Compass saw and has not been told about."""
         from .forgewatch import Questions
 
-        question = Questions.load(self.settings.storage.state_directory).first()
+        queue = Questions.load(self.settings.storage.state_directory)
+        # The oldest one he has not answered and has not put off until the next
+        # time Compass opens (block 11, section 10).
+        question = next((one for one in queue.waiting if one.id not in self._later), None)
         return question.for_screen() if question is not None else None
+
+    #: Questions he has put off until the next time Compass opens.  In memory
+    #: on purpose: "Later" is not an answer and nothing about it is written
+    #: down (block 11, section 10).
+    _later: set = set()
 
     def answer_forge_question(self, body: Mapping[str, Any]) -> dict[str, Any]:
         """His yes or his no.
@@ -2639,8 +2647,20 @@ class AppState:
         from .recipes import SEEN_AND_CONFIRMED, Input as RecipeInput, MYSTIC_FORGE, RecipeBook
 
         said_yes = bool(body.get("yes"))
+        answer = str(body.get("answer") or ("yes" if said_yes else "no")).lower()
         queue = Questions.load(self.settings.storage.state_directory)
         question = queue.get(str(body.get("id") or ""))
+        if question is not None and answer == "later":
+            # Hidden while he plays, and asked again the next time Compass
+            # opens: nothing is written down, so a restart forgets it (block
+            # 11, section 10).
+            self._later.add(question.id)
+            return {"ok": True, "later": True, "question": self.forge_question()}
+        if question is not None and answer == "another-way":
+            # He gets this one another way: never asked about again, and
+            # nothing recorded about how it is made.
+            queue.got_it_another_way(question.item_id, question.id)
+            return {"ok": True, "another_way": True, "question": self.forge_question()}
         if question is None:
             raise ValueError("that question is not waiting for an answer any more")
         if question.answered:
@@ -2707,8 +2727,29 @@ class AppState:
         rows = [r for r in (body.get("inputs") or ()) if isinstance(r, Mapping)]
         if not rows:
             raise ValueError("say what goes into it: a recipe with no inputs is not a recipe")
+        currencies = graph.reference.currencies
+
+        def a_currency(raw: Any) -> tuple[int, str]:
+            try:
+                which = int(raw)
+            except (TypeError, ValueError):
+                which = 0
+            name = currencies.get(which) if which else None
+            if not name:
+                raise ValueError("one of the inputs is not a currency on the list; pick it from the "
+                                 "list as you type")
+            return which, str(name)
+
         inputs = []
         for row in rows:
+            if row.get("currency_id"):
+                # A wallet currency goes in exactly as an item does: the form
+                # offers it, this checks it is one the game has (block 11,
+                # section 10).
+                which, name = a_currency(row.get("currency_id"))
+                inputs.append(RecipeInput(0, name, a_quantity(row.get("quantity"), f"how much {name}"),
+                                          which))
+                continue
             item = an_item(row.get("item_id"), "one of the inputs")
             inputs.append(RecipeInput(item.id, item.name, a_quantity(row.get("quantity"), f"how many {item.name}")))
         return output, inputs, self.check_where(str(body.get("where") or ""))
@@ -3302,6 +3343,24 @@ def search(graph: Graph, text: str, limit: int = 30) -> list[dict[str, Any]]:
                     "held": graph.account.owned(it.id) if graph.account is not None else None,
                     "exact": it.name.lower() == wanted})
     return out
+
+
+def wallet_search(graph: Graph, text: str, limit: int = 8) -> list[dict[str, Any]]:
+    """Wallet currencies whose name carries the text, and how much of each he has.
+
+    The recipe form's ingredient list offers these beside the items, because a
+    recipe can cost karma (block 11, section 10).  Only the search says
+    "currency": nothing else on the Item screen reads this list.
+    """
+    wanted = text.strip().lower()
+    if not wanted:
+        return []
+    found = [(int(cid), str(name)) for cid, name in graph.reference.currencies.items()
+             if wanted in str(name).lower()]
+    found.sort(key=lambda pair: (pair[1].lower() != wanted, not pair[1].lower().startswith(wanted),
+                                 len(pair[1]), pair[1]))
+    held = graph.account.wallet if graph.account is not None else {}
+    return [{"id": cid, "name": name, "held": int(held.get(cid, 0) or 0)} for cid, name in found[:limit]]
 
 
 def _rows_of(path: Path) -> list[dict[str, Any]]:
@@ -4357,7 +4416,9 @@ class CompassHandler(BaseHTTPRequestHandler):
                 self._json(state.where_options((query.get("q") or [""])[0]))
             elif path == "/api/search":
                 graph, _ = state.snapshot()
-                self._json({"matches": search(graph, (query.get("q") or [""])[0])})
+                wanted = (query.get("q") or [""])[0]
+                self._json({"matches": search(graph, wanted),
+                            "currencies": wallet_search(graph, wanted)})
             elif path.startswith("/api/item/"):
                 graph, ledger = state.snapshot()
                 parts = path[len("/api/item/"):].split("/")

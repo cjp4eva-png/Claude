@@ -167,7 +167,11 @@ class ItPlansLikeAnyRecipeTests(unittest.TestCase):
         step = self.graph(book).cost(self.ref.items[CLOVER], 1).steps[0]
         self.assertEqual("craft", step.kind)
         self.assertEqual("Jeweler", step.where)
-        self.assertIn("Jeweler 1x", step.note)
+        # How many times to press the button is the row's own sentence now, and
+        # the note is where it happens and nothing else (block 11, section 7).
+        self.assertEqual("Jeweler", step.note)
+        self.assertEqual(1, step.runs)
+        self.assertEqual((("Beryl Orb", 2), ("Beryl Crystal", 3)), step.each_run)
 
     def test_the_plan_line_carries_the_chip(self) -> None:
         plan = PlanBuilder(graph=self.graph(tell_it(self.root))).build(
