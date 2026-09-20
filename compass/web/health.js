@@ -23,7 +23,7 @@
     var box = el("div", "hrow" + (r.problem ? " bad" : ""));
     var top = el("div", "hrowtop");
     top.appendChild(el("div", "hname", r.name));
-    top.appendChild(el("div", "chip chip-" + r.tone, r.chip));
+    top.appendChild(el("div", "hchip hchip-" + r.tone, r.chip));
     box.appendChild(top);
     if (r.saying) box.appendChild(el("div", "hsaying" + (r.problem ? " bad" : ""), r.saying));
     (r.notes || []).forEach(function (note) {

@@ -213,10 +213,13 @@ dialog .err{color:var(--down);font-size:12px}
 /* The rest of a row's explanation, behind its own icon (block 11, section 3).
    Hover opens it; a click keeps it open where there is no mouse. */
 .whywrap{position:relative;display:inline-block;vertical-align:middle;margin-left:6px}
-.why{width:17px;height:17px;padding:0;line-height:15px;text-align:center;border-radius:50%;
+/* Its own name, not ".why": the Command Center's second line has been ".why"
+   since long before this button existed, and one name doing two jobs squeezed
+   that line into a 17-pixel column (block 11.1, section 1). */
+.whyicon{width:17px;height:17px;padding:0;line-height:15px;text-align:center;border-radius:50%;
      border:1px solid var(--line);background:var(--surface-2);color:var(--muted);
      font-size:11px;font-style:italic;cursor:pointer}
-.why:hover{border-color:var(--accent);color:var(--accent)}
+.whyicon:hover{border-color:var(--accent);color:var(--accent)}
 /* Fixed to the window, not to the row: a box inside the table could widen it,
    or be clipped by the panel that scrolls.  Where it goes is worked out when
    it opens (block 11, section 7). */
@@ -299,12 +302,15 @@ dialog .err{color:var(--down);font-size:12px}
 .hrow.bad{border-color:var(--down)}
 .hrowtop{display:flex;align-items:center;gap:10px;margin-bottom:4px}
 .hname{font-size:13px;font-weight:600}
-.chip{margin-left:auto;font-size:10px;letter-spacing:.08em;text-transform:uppercase;
+/* The health window's own status chip.  It is not the plan's chip, and
+   app.css is loaded by both pages, so it has its own name (block 11.1,
+   section 1). */
+.hchip{margin-left:auto;font-size:10px;letter-spacing:.08em;text-transform:uppercase;
   border:1px solid var(--line);border-radius:4px;padding:2px 7px;color:var(--muted)}
-.chip-ok{color:var(--up);border-color:var(--up)}
-.chip-busy{color:var(--accent);border-color:var(--accent)}
-.chip-warn{color:var(--warn);border-color:var(--warn)}
-.chip-bad{color:var(--down);border-color:var(--down)}
+.hchip-ok{color:var(--up);border-color:var(--up)}
+.hchip-busy{color:var(--accent);border-color:var(--accent)}
+.hchip-warn{color:var(--warn);border-color:var(--warn)}
+.hchip-bad{color:var(--down);border-color:var(--down)}
 .hsaying{font-size:13px;line-height:1.45}
 .hsaying.bad{color:var(--down)}
 .hnote{font-size:12px;color:var(--muted);line-height:1.45;margin-top:2px}
@@ -462,7 +468,10 @@ dialog .err{color:var(--down);font-size:12px}
 /* The Drops tab: the feed, newest first.  Same row grammar as every other list
    on the app, with the item's icon bordered in its rarity colour and a
    currency drawn plain, as the owner's board draws them. */
-.filters{display:flex;align-items:center;gap:8px;padding:6px 8px 10px;flex-wrap:wrap}
+/* The Drops tab's own filter row: its own name, because the trades filter row
+   has been ".filters" since block 5 and the two were overwriting each other
+   (block 11.1, section 1). */
+.dfilters{display:flex;align-items:center;gap:8px;padding:6px 8px 10px;flex-wrap:wrap}
 .drow{display:flex;align-items:center;gap:12px;padding:5px 8px;border-top:1px solid var(--line);
       font-size:13px;line-height:1.7}
 .drow.head{color:var(--muted);font-size:12px;border-top:0}

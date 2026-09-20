@@ -461,7 +461,7 @@
         if (line.explain) {
           var wrap = el("span", "whywrap");
           var box = el("span", "whybox", line.explain);
-          var icon = clicky("why", "i", function () {
+          var icon = clicky("whyicon", "i", function () {
             box.classList.toggle("open");
             if (box.classList.contains("open")) placeTheBox(icon, box);
           }, "the full explanation");
