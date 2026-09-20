@@ -9,15 +9,18 @@ Janthir Syntri, Gift of Mistburned Barrens and Gift of Bava Nisos - and the
 Mystic Crafting addon has carried that recipe all along (Recipe 10469901).
 
 "Recipes on record" was his own recorded recipes alone, so the addon's were
-never asked.  Now both are, a recipe only explains the arrival when **all** of
-its inputs left, and a question already waiting is read again with the new rule
-rather than left to be answered on the old one.
+never asked.  Now both are - and from block 10, ArenaNet's own recipes and
+anybody who sells the thing as well.
+
+Two of the rules here changed with block 10, section 1, and this file follows
+them: a recipe explains an arrival when **one** of its ingredients is seen
+leaving in the number it asks for (two snapshots ten minutes apart cannot see an
+ingredient made and used up between them), and a question already waiting that
+the rule would not ask today is closed rather than re-named.
 
 And from block 4, section 1.3, a recipe that explains the arrival answers the
 question instead of narrowing it: this forge is written down as "seen on your
-account, matched the known recipe" and he is never asked about it.  The naming
-rule is still what a question uses when one is asked - a near miss, or nothing on
-record - so it is still tested here.
+account, matched the known recipe" and he is never asked about it.
 """
 
 from __future__ import annotations
@@ -149,16 +152,29 @@ class TheAddonsRecipeIsOnRecordTests(unittest.TestCase):
         self.assertEqual([GEAR, BOX, COMMON, BRONZE],
                          [l.item_id for l in question.left][:4], "biggest first")
 
-    def test_a_recipe_whose_inputs_did_not_all_leave_does_not_explain_it(self) -> None:
-        """Three of four is a different thing happening, and naming three of them
-        would be a guess dressed as a fact."""
+    def test_a_recipe_is_explained_by_the_ingredients_that_did_leave(self) -> None:
+        """Block 10, section 1: he never held the fourth gift in this read, but
+        three of the four left in full and that is what a forge looks like from
+        outside.  Until then this was a question about eighteen kinds of thing."""
         watch = self.a_watch(self.addon.forge_recipes)
         short = dict(HELD_BEFORE)
-        short.pop(BAVA)                           # he never held the fourth gift
+        short.pop(BAVA)                           # the fourth gift is not in this read
         watch.look(short, now=BEFORE)
-        question = watch.look(HELD_AFTER, now=AFTER)
-        self.assertFalse(question.from_recipe)
-        self.assertIn(GEAR, {l.item_id for l in question.left})
+        seen = watch.look(HELD_AFTER, now=AFTER)
+        self.assertIsInstance(seen, Matched)
+        self.assertEqual([SHORE, SYNTRI, BARRENS], [l.item_id for l in seen.left])
+
+    def test_a_recipe_none_of_whose_ingredients_left_explains_nothing(self) -> None:
+        """And then nobody is asked either: the data knows how the thing is made
+        and this was not it."""
+        from compass.forgewatch import Quiet
+
+        watch = self.a_watch(self.addon.forge_recipes)
+        watch.look({GEAR: 12, BOX: 8}, now=BEFORE)
+        seen = watch.look({WANDERLUST: 1}, now=AFTER)
+        self.assertIsInstance(seen, Quiet)
+        self.assertIn("a recipe the data already knows makes it", seen.because)
+        self.assertEqual([], Questions.load(self.root / "state").questions)
 
     def test_his_own_recipes_still_come_first(self) -> None:
         from compass.recipes import Input, RecipeBook
@@ -178,6 +194,7 @@ class TheAddonsRecipeIsOnRecordTests(unittest.TestCase):
         seen = watch.look(HELD_AFTER, now=AFTER)
         self.assertEqual([BAVA, SHORE, BARRENS, SYNTRI], [l.item_id for l in seen.left],
                          "the order he wrote down, not the addon's")
+        self.assertEqual("your own recipe", seen.whose)
 
     def test_both_kinds_of_recipe_have_their_inputs_read(self) -> None:
         """His are ``inputs``; the addon's are ``ingredients``.  One reader."""
@@ -193,9 +210,11 @@ class TheAddonsRecipeIsOnRecordTests(unittest.TestCase):
         self.assertEqual((), _inputs_of(object()), "something with neither is no recipe at all")
 
 
-class TheQuestionAlreadyWaitingIsReadAgainTests(unittest.TestCase):
+class TheQuestionAlreadyWaitingIsClosedTests(unittest.TestCase):
     """His question was asked at 04:07 under the old rule.  The rule changed
-    under it; he should not have to answer it on the old one."""
+    under it, and a question the rule would not ask today is not one he should
+    have to answer: it is closed with the reason and never shown again (block
+    10, section 1)."""
 
     def setUp(self) -> None:
         self.root = temp_root()
@@ -221,23 +240,23 @@ class TheQuestionAlreadyWaitingIsReadAgainTests(unittest.TestCase):
         row.update(over)
         return Question(**row)                    # type: ignore[arg-type]
 
-    def test_it_is_named_again_and_the_band_shows_the_four_gifts(self) -> None:
+    def test_a_recipe_on_record_closes_it(self) -> None:
         question = self.his_question()
-        self.assertTrue(self.watch.name_again(question))
-        self.assertTrue(question.from_recipe)
-        self.assertEqual([SHORE, SYNTRI, BARRENS, BAVA], [l.item_id for l in question.left])
-        self.assertIn("a Gift of Lowland Shore, a Gift of Janthir Syntri, a Gift of Mistburned "
-                      "Barrens and a Gift of Bava Nisos left", question.words)
+        self.assertEqual("a recipe on record makes it",
+                         self.watch.not_asked_any_more(question))
 
-    def test_one_already_named_by_a_recipe_is_left_alone(self) -> None:
-        self.assertFalse(self.watch.name_again(self.his_question(from_recipe=True)))
+    def test_a_seller_closes_it_too(self) -> None:
+        watch = ForgeWatch(self.root / "state", names=NAMES, archive_root=self.root / "archive",
+                           sold_for=lambda item_id: ("Historian Meliza",))
+        self.assertEqual("Historian Meliza sells it",
+                         watch.not_asked_any_more(self.his_question()))
 
     def test_one_he_has_answered_is_left_alone(self) -> None:
-        self.assertFalse(self.watch.name_again(self.his_question(answered="no")))
+        self.assertEqual("", self.watch.not_asked_any_more(self.his_question(answered="no")))
 
-    def test_one_with_no_recipe_on_record_is_left_as_it_was(self) -> None:
+    def test_one_the_rule_would_still_ask_is_left_as_it_was(self) -> None:
         question = self.his_question(item_id=104698, item="Gift of Nowhere At All")
-        self.assertFalse(self.watch.name_again(question))
+        self.assertEqual("", self.watch.not_asked_any_more(question))
         self.assertEqual(8, len(question.left), "nothing was taken away from it")
 
     def test_the_holdings_cycle_does_it_and_writes_the_file(self) -> None:
@@ -250,11 +269,12 @@ class TheQuestionAlreadyWaitingIsReadAgainTests(unittest.TestCase):
 
         job = MarketRecorder.__new__(MarketRecorder)
         job.log = _Quiet()
-        job._name_waiting_again(self.watch, self.root / "state")
+        job._close_the_ones_nobody_asks(self.watch, self.root / "state")
 
-        again = Questions.load(self.root / "state").first()
-        self.assertTrue(again.from_recipe)
-        self.assertEqual([SHORE, SYNTRI, BARRENS, BAVA], [l.item_id for l in again.left])
+        again = Questions.load(self.root / "state")
+        self.assertEqual([], again.waiting, "nothing is waiting on him any more")
+        self.assertIsNone(again.first(), "and the band has nothing to show")
+        self.assertEqual("a recipe on record makes it", again.questions[0].not_asked_any_more)
 
 
 class RecipesOnRecordTests(unittest.TestCase):
@@ -270,13 +290,18 @@ class RecipesOnRecordTests(unittest.TestCase):
         self.job.settings = make_settings(self.root)
         self.job.log = _Quiet()
 
+    def test_it_hands_over_who_sells_it_as_well(self) -> None:
+        """Block 10, section 1: the second callable, from the same look."""
+        with self.job._ways_on_record(self.root / "state") as (_on_record, sold_by):
+            self.assertEqual((), sold_by(WANDERLUST), "nobody sells a gift he forged")
+
     def test_it_hands_over_his_recipes_and_the_addons(self) -> None:
         from compass.recipes import Input, RecipeBook
 
         book = RecipeBook.load(self.root / "state")
         book.add(output_item_id=WANDERLUST, output="Gift of Janthir Wanderlust",
                  where="Mystic Forge", inputs=[Input(SHORE, "Gift of Lowland Shore", 1)])
-        with self.job._recipes_on_record(self.root / "state") as on_record:
+        with self.job._ways_on_record(self.root / "state") as (on_record, _sold_by):
             found = on_record(WANDERLUST)
         self.assertEqual([SHORE], [int(i.item_id) for i in _inputs_of(found[0])],
                          "his own recipe first")
@@ -299,7 +324,7 @@ class RecipesOnRecordTests(unittest.TestCase):
 
         curated.MysticCraftingData.load = staticmethod(watched)
         try:
-            with self.job._recipes_on_record(self.root / "state") as on_record:
+            with self.job._ways_on_record(self.root / "state") as (on_record, _sold_by):
                 on_record(WANDERLUST)
                 self.assertEqual(1, len(opened), "one connection, not one per lookup")
                 self.assertTrue(opened[0]._conn.execute("SELECT 1").fetchone())
@@ -317,7 +342,7 @@ class RecipesOnRecordTests(unittest.TestCase):
         book = RecipeBook.load(self.root / "state")
         book.add(output_item_id=WANDERLUST, output="Gift of Janthir Wanderlust",
                  where="Mystic Forge", inputs=[Input(SHORE, "Gift of Lowland Shore", 1)])
-        with self.job._recipes_on_record(self.root / "state") as on_record:
+        with self.job._ways_on_record(self.root / "state") as (on_record, _sold_by):
             self.assertEqual(1, len(on_record(WANDERLUST)))
             self.assertEqual((), on_record(19721), "and nothing is invented for the rest")
 
@@ -331,7 +356,7 @@ class RecipesOnRecordTests(unittest.TestCase):
         real = curated.MysticCraftingData.load
         curated.MysticCraftingData.load = staticmethod(broken)
         try:
-            with self.job._recipes_on_record(self.root / "state") as on_record:
+            with self.job._ways_on_record(self.root / "state") as (on_record, _sold_by):
                 self.assertEqual((), on_record(WANDERLUST))
         finally:
             curated.MysticCraftingData.load = real

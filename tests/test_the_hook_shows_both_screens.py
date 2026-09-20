@@ -18,8 +18,20 @@ class TheHookRunsBothTests(unittest.TestCase):
     def setUp(self) -> None:
         self.said = HOOK.read_text(encoding="utf-8")
 
-    def test_it_still_runs_the_three_plans(self) -> None:
-        self.assertIn("for GOAL in Aurora Conflux Coalescence", self.said)
+    def test_it_runs_the_projects_he_actually_has(self) -> None:
+        # It ran three names typed into it - Aurora, Conflux, Coalescence - and
+        # Aurora has not been on his list since 15 September, so the hook
+        # refused every commit with "There is no project called Aurora".  A
+        # guard that stops working when he changes his mind about a project is
+        # not a guard (block 10).
+        self.assertNotIn("for GOAL in Aurora Conflux Coalescence", self.said)
+        self.assertIn("projects/projects.json", self.said)
+        self.assertIn("while IFS= read -r GOAL", self.said)
+        self.assertIn('projects plan "$GOAL"', self.said)
+
+    def test_it_still_refuses_when_a_plan_will_not_print(self) -> None:
+        self.assertIn("REFUSED - 'projects plan $GOAL' failed", self.said)
+        self.assertIn("ran but printed no plan", self.said)
 
     def test_and_now_the_do_next_panel_as_well(self) -> None:
         self.assertIn("projects do-next", self.said)
