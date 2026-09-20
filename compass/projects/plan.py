@@ -287,6 +287,10 @@ class Line:
     #: "you told me · 13 September", or "forged on 13 September at 14:20, you
     #: confirmed".  A recipe of his is never shown as the wiki's.
     told_by: str = ""
+    #: The rest of the explanation, behind the row's hover icon: the sentences
+    #: that would not fit on the line and that he does not need every time he
+    #: reads it (block 11, section 3).
+    explain: str = ""
     #: Set when the wiki or the addon now list a different recipe for the same
     #: thing: the sentence that says so.  His recipe is still the one planned
     #: with; this only asks him to decide.
@@ -573,6 +577,11 @@ _A_SHORTFALL = re.compile(r"\bshort of\b|\bcannot be bought with gold\b", re.I)
 def _is_a_shortfall(reason: str) -> bool:
     """Whether this reason is "he has not got enough yet" rather than "it is shut"."""
     return bool(_A_SHORTFALL.search(reason or ""))
+
+
+def _seller_of(where: str) -> str:
+    """The name at the front of a vendor's where-words."""
+    return re.split(r"[/,;(]", str(where or ""), 1)[0].strip()
 
 
 def _first_cause(blocked: str) -> str:
@@ -982,6 +991,11 @@ class PlanBuilder:
         #: The way he picked for a step on the Item screen, by step name.  His
         #: choice wins over the cheapest route: he said how he wants to do it.
         self.chosen = {k: dict(v) for k, v in (chosen or {}).items()}
+        #: Things whose own requirement hands them over: a collection that pays
+        #: a chest the thing is inside.  Keyed by (item id, name); the cost
+        #: model's children are taken off those nodes, because he does not buy
+        #: what finishing the collection gives him (block 11, section 3).
+        self.paid_by_collection: dict[tuple[int | None, str], dict[str, Any]] = {}
         #: Units of an item already reserved to a project ahead of this one, and
         #: therefore not available here however many the account holds.
         self.reserved = dict(reserved or {})
@@ -1088,6 +1102,10 @@ class PlanBuilder:
             result = self.graph.cost(item, max(1, project.quantity))
             self.gates = self.graph.gates()
             roots, bought = self._making_route(result, plan)
+            # Before anything is counted: a requirement that already hands him
+            # the thing is the way to it, and what the offer would have cost is
+            # not owed (block 11, section 3).
+            self._collections_that_pay(roots)
             self._walk(roots, plan, seen, depth=0)
             if not plan.lines:
                 plan.lines.append(self._goal_line(item, project, result))
@@ -1384,6 +1402,11 @@ class PlanBuilder:
             record = self.achievements.get(int(heading.achievement_id)) or {}
             if not record.get("bits"):
                 continue
+            if self._one_action_over_and_over(heading, record):
+                # Fifty-five lanterns at fifty-five points of interest is one
+                # thing to do with a count, not fifty-five rows (block 11,
+                # section 3, rule b).
+                continue
             goal = Goal(kind="achievement", name=heading.step, item_id=None,
                         achievement_id=int(heading.achievement_id))
             try:
@@ -1457,6 +1480,46 @@ class PlanBuilder:
             plan.lines.extend(parts)
             added.extend(parts)
         return added
+
+    def _one_action_over_and_over(self, heading: Line, record: Mapping[str, Any]) -> bool:
+        """A collection whose parts are all places on one map: one row, counted.
+
+        Every part of Illuminating Amnytas is a waypoint or a point of interest
+        of Amnytas, so the row says how many are still dark.  A collection whose
+        parts are different things to get is opened up as before.
+        """
+        from .by_hand import words_for
+
+        try:
+            found = self.everywhere.parts_are_places(record)
+        except Exception:                            # noqa: BLE001 - no map data is an answer
+            found = None
+        if found is None:
+            return False
+        where, total = found
+        account = self.graph.account
+        progress = (account.achievement(int(record["id"]))
+                    if account is not None and record.get("id") else None)
+        done_parts = int(getattr(progress, "current", 0) or 0)
+        left = max(0, total - done_parts)
+        said = words_for(record)
+        about = {"left": f"{left:,}", "done": f"{done_parts:,}", "total": f"{total:,}",
+                 "map": where, "chest": "", "item": heading.step, "collection": heading.step,
+                 "seller": "", "cost": ""}
+        if said:
+            heading.get = (f"{said['left_to_do'].format_map(about)} \u00b7 "
+                           f"{said['so_far'].format_map(about)}")
+            heading.explain = " ".join(one.format_map(about)
+                                       for one in said.get("explain") or ()
+                                       if "{chest}" not in one and "{item}" not in one)
+        else:
+            heading.get = f"{left:,} of {total:,} still to do"
+        heading.get_copper = None
+        heading.how = _join(heading.how.split("; next: ")[0],
+                            str(record.get("requirement") or ""))
+        heading.marked = SEEN_BY_THE_API
+        heading.can_tick = False
+        return True
 
     def _part_lines(self, step: Any, plan: Plan,
                     seen: set[tuple[int | None, str]]) -> list[Line]:
@@ -2326,7 +2389,10 @@ class PlanBuilder:
         # Answered from the account, and before any branch can return: an offer
         # that wants a collection he has not finished is not a purchase he can
         # make today, and the collection belongs on the plan with its parts.
-        self._check_the_requirement(line)
+        if self._check_the_requirement(line):
+            # The requirement hands him the thing itself: the row is that way,
+            # and nothing below may price it as a purchase (block 11, section 3).
+            return line
 
         # -- earned, not bought ------------------------------------------------
         # Before anything else can settle this line: a currency is earned, never
@@ -2790,8 +2856,11 @@ class PlanBuilder:
             return "the wiki calls it a repurchase"
         return ""
 
-    def _check_the_requirement(self, line: Line) -> None:
+    def _check_the_requirement(self, line: Line) -> bool:
         """What the vendor asks of him, answered from the account.
+
+        True when the answer settles the whole row: the requirement is itself
+        the way to the thing.
 
         "Requires Coalescence III: Culmination (not checked)" on a one-gold
         purchase is the plan declining to look something up that is sitting in
@@ -2799,9 +2868,12 @@ class PlanBuilder:
         of Crystal Oasis - the line says check in game, which is the screen's own
         word for it, and not a note about not having checked.
         """
+        paid = self.paid_by_collection.get((line.item_id, line.step))
+        if paid is not None and self._the_collection_is_the_way(line, paid):
+            return True
         found = self._ASKS_FOR.search(line.how or "")
         if found is None:
-            return
+            return False
         asked = found.group(1).strip()
         why = self._is_a_replacement(line, asked)
         if why:
@@ -2816,7 +2888,7 @@ class PlanBuilder:
             line.get, line.get_copper = not_priced(EARNED_NOT_BOUGHT), None
             line.state = WAITING if line.state == READY else line.state
             line.needs = [n for n in line.needs if n.strip() != asked]
-            return
+            return False
         record = self.by_achievement_name.get(asked)
         if record is None:
             mine = self._a_step_of_this_plan(asked)
@@ -2829,22 +2901,29 @@ class PlanBuilder:
                 if held or self.said_done.get(asked):
                     line.how = line.how.replace(f"requires {asked}",
                                                 f"requires {asked} (you have it)")
-                    return
+                    return False
                 line.how = line.how.replace(f"requires {asked}",
                                             f"after {asked} (in this plan)")
                 line.state = WAITING if line.state == READY else line.state
                 line.needs = sorted(set(line.needs) | {asked})
-                return
+                return False
             line.how = line.how.replace(f"requires {asked}",
                                         f"requires {asked} - {CHECK_IN_GAME}")
             line.unconfirmed = True
-            return
+            return False
         account = self.graph.account
         progress = (account.achievement(int(record["id"]))
                     if account is not None and record.get("id") else None)
-        if progress is not None and getattr(progress, "done", False):
-            line.how = line.how.replace(f"requires {asked}", f"requires {asked} (you have it)")
-            return
+        # Done, or done once before: a repeatable collection he has finished
+        # already has opened whatever it opens, and the game does not shut it
+        # again while he is part way round for the second time (block 11,
+        # section 3, rule d: Illuminating Inner Nayos, 12 of 43, repeated 1).
+        again = int(getattr(progress, "repeated", 0) or 0)
+        if progress is not None and (getattr(progress, "done", False) or again):
+            since = " (you have it)" if not again or getattr(progress, "done", False) else \
+                    " (you have finished it once, so it is open to you)"
+            line.how = line.how.replace(f"requires {asked}", f"requires {asked}{since}")
+            return False
         current = int(getattr(progress, "current", 0) or 0)
         total = int(getattr(progress, "maximum", 0) or len(record.get("bits") or ()) or 0)
         line.state = WAITING if line.state == READY else line.state
@@ -2853,6 +2932,16 @@ class PlanBuilder:
         line.needs = sorted(set(line.needs) | {asked})
         if record.get("id") is not None:
             self.asked_for.add(int(record["id"]))
+        if paid is not None:
+            # The collection itself is the plan's work, and finishing it hands
+            # him this: he waits for it, he does not buy it (block 11, section
+            # 3, rule c, where the parts are things to go and get).
+            line.kind = EARN
+            line.get, line.get_copper = not_priced(EARNED_NOT_BOUGHT), None
+            line.how = _join(line.how,
+                             f"finishing it pays the {paid['chest']}, and {line.step} is inside")
+            line.other_ways = True
+        return False
 
     def _a_step_of_this_plan(self, name: str) -> tuple[int | None, int] | None:
         """The row of this plan that name belongs to, and how many he holds.
@@ -2868,6 +2957,128 @@ class PlanBuilder:
                 held = int(account.owned_anywhere(item_id) or 0)
             return item_id, held
         return None
+
+    def _collections_that_pay(self, steps: Iterable[Step]) -> None:
+        """A requirement whose own reward hands him the thing is the WAY to it.
+
+        The plan made him finish the lanterns of Amnytas *and* buy the Gift of
+        Amnytas for thirteen Pouches of Stardust from the seller those lanterns
+        open.  But the lanterns pay a Chest of the Obscure and the gift is
+        inside it, guaranteed - so finishing them, which he must do before the
+        seller will talk to him at all, already hands him the gift.  Eighteen
+        Pouches of Stardust become five (block 11, section 3, rule c).
+        """
+        def every(nodes: Iterable[Step]) -> Iterable[Step]:
+            for node in nodes:
+                yield node
+                yield from every(node.children or ())
+
+        for step in every(steps):
+            if step.item_id is None or not step.children:
+                continue
+            asked = self._ASKS_FOR.search(step.note or "")
+            if asked is None:
+                continue
+            record = self.by_achievement_name.get(asked.group(1).strip())
+            if record is None:
+                continue
+            try:
+                chest = self.everywhere.collection_pays(record, int(step.item_id))
+            except Exception:                        # noqa: BLE001 - a source that will not answer
+                chest = ""
+            if not chest:
+                continue
+            self.paid_by_collection[(step.item_id, step.name)] = {
+                "record": record, "chest": chest,
+                "seller": _seller_of(step.where or ""),
+                "cost": " + ".join(f"{child.quantity:,} {child.name}"
+                                   for child in step.children if child.name),
+            }
+            # He does not buy what the collection gives him.
+            step.children = []
+
+    def _the_collection_is_the_way(self, line: Line, paid: Mapping[str, Any]) -> bool:
+        """The row becomes the collection, in the words of what he does.
+
+        The step is still the thing he ends up holding - the gift, never the
+        lanterns - and what he does for it is the how (rule a).
+
+        True when that settles the row.  It only does where the collection is
+        one action repeated on a map (rule b): a collection whose parts are
+        things to go and get is the plan's work and stays on it, opened into
+        those parts, and this row only stops being a purchase.
+        """
+        from .by_hand import words_for
+
+        record = paid["record"]
+        name = str(record.get("name") or "")
+        chest = str(paid.get("chest") or "")
+        account = self.graph.account
+        progress = (account.achievement(int(record["id"]))
+                    if account is not None and record.get("id") else None)
+        done_parts = int(getattr(progress, "current", 0) or 0)
+        total = int(getattr(progress, "maximum", 0) or len(record.get("bits") or ()) or 0)
+        left = max(0, total - done_parts)
+        where = ""
+        try:
+            found = self.everywhere.parts_are_places(record)
+        except Exception:                            # noqa: BLE001 - no map data is an answer
+            found = None
+        if found is None:
+            return False
+        # The map is what the places say; how many there are is what the account
+        # says it is counting, which is the number the row counts down.
+        where = found[0]
+        total = total or found[1]
+        left = max(0, total - done_parts)
+        said = words_for(record)
+        about = {"left": f"{left:,}", "done": f"{done_parts:,}", "total": f"{total:,}",
+                 "map": where or "the map", "chest": chest, "item": line.step,
+                 "collection": name, "seller": str(paid.get("seller") or "the seller"),
+                 "cost": str(paid.get("cost") or "")}
+        if said:
+            line.get = (f"{said['left_to_do'].format_map(about)} \u00b7 "
+                        f"{said['so_far'].format_map(about)}")
+            line.how = said["how"].format_map(about)
+            rest = [one.format_map(about) for one in said.get("explain") or ()]
+        else:
+            line.get = f"{left:,} of {total:,} still to do"
+            line.how = _join(f"finishing {name} pays the {chest}, and {line.step} is inside",
+                             str(record.get("requirement") or ""))
+            rest = [f"Finishing {name} pays the {chest}, and {line.step} is inside it, "
+                    f"guaranteed.", str(record.get("requirement") or "")]
+        # The other way - buying it from the seller the collection opens - is
+        # still true, and whether it is open to him today is a fact of his
+        # account, not a guess (rule d).
+        again = int(getattr(progress, "repeated", 0) or 0)
+        if paid.get("cost"):
+            key = "the_other_way_again" if again else "the_other_way_first_time"
+            if said.get(key):
+                rest.append(said[key].format_map(about))
+            elif again:
+                rest.append(f"You have finished {name} once before, so the other way is open "
+                            f"to you today: {about['seller']} sells it for {about['cost']}.")
+            else:
+                rest.append(f"The other way, buying it for {about['cost']}, opens only after "
+                            f"you have finished {name} once.")
+        line.explain = " ".join(one for one in rest if one).strip()
+        line.kind = EARN
+        line.get_copper = None
+        line.time = NOT_MEASURED
+        line.marked = SEEN_BY_THE_API
+        line.can_tick = False
+        line.other_ways = True
+        line.needs = [one for one in line.needs if one != name]
+        locked = self._not_unlocked(record)
+        if locked:
+            line.state = BLOCKED
+            line.unblock = f"not unlocked yet: {locked}"
+            line.how = _join(line.how, line.unblock)
+        else:
+            # Nothing is under it any more - the purchase it used to wait for is
+            # behind "other ways" - so it is something he can go and do today.
+            line.state, line.unblock = READY, ""
+        return True
 
     def _worth_of(self, step: Step, amount: int) -> str:
         """What this much of a currency is worth in gold, if anything says."""

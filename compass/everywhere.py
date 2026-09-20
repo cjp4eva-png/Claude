@@ -239,6 +239,97 @@ class Everywhere:
                             (int(record.get("id") or 0), name))
         return self._rewarded_by.get(int(item_id), [])
 
+    def achievement(self, achievement_id: int) -> Mapping[str, Any] | None:
+        """ArenaNet's own record of one achievement, or None."""
+        return (self._achievements or {}).get(int(achievement_id))
+
+    # -- what comes out of what ----------------------------------------------
+
+    def contained_in(self, item_id: int) -> list[tuple[int, str]]:
+        """The containers this comes out of, guaranteed: ``(item id, name)``.
+
+        gw2.app's page for the thing says so, on the item's own side; the wiki
+        says the same in prose ("Contained in: Chest of the Obscure
+        (guaranteed)").  A chance of it is not a way of getting it and is not
+        listed here.
+        """
+        try:
+            page = self.gw2app.page(int(item_id))
+        except Exception:                                # noqa: BLE001 - no page is an answer
+            return []
+        found: list[tuple[int, str]] = []
+        for entry in ((page or {}).get("data") or {}).get("acquisitionMethods") or ():
+            if not isinstance(entry, Mapping):
+                continue
+            body = entry.get("containeritem")
+            if not isinstance(body, Mapping):
+                continue
+            if str(body.get("chance_kind") or "").lower() != "guaranteed":
+                continue
+            holder = body.get("container") or {}
+            where = holder.get("item_id") or holder.get("id")
+            name = str(holder.get("name") or "")
+            if where and name:
+                found.append((int(where), name))
+        return found
+
+    # -- what a collection hands him -----------------------------------------
+
+    def collection_pays(self, record: Mapping[str, Any], item_id: int) -> str:
+        """What finishing this collection hands him that holds the thing, or "".
+
+        Three answers, in order: the collection's own reward IS the thing; the
+        reward is a container the thing comes out of, guaranteed; the reward has
+        the NAME of such a container.  The third is not pedantry - ArenaNet gives
+        each lantern map its own Chest of the Obscure (100159, 100962, 101477)
+        and gw2.app records the contents of one of the three, under the name they
+        share.
+        """
+        holds = self.contained_in(int(item_id))
+        by_id = {found: name for found, name in holds}
+        by_name = {_key(name): name for _found, name in holds}
+        for reward in record.get("rewards") or ():
+            if str(reward.get("type")) != "Item" or not reward.get("id"):
+                continue
+            paid = int(reward["id"])
+            if paid == int(item_id):
+                item = self.item(paid)
+                return str(getattr(item, "name", "") or "")
+            if paid in by_id:
+                return by_id[paid]
+            item = self.item(paid)
+            name = str(getattr(item, "name", "") or "")
+            if name and _key(name) in by_name:
+                return by_name[_key(name)]
+        return ""
+
+    def parts_are_places(self, record: Mapping[str, Any]) -> tuple[str, int] | None:
+        """``(the map, how many parts)`` when every part is a place on the map.
+
+        Ninety-three rows of his plan were the parts of two such collections, and
+        every one of them was a waypoint or a point of interest on ArenaNet's own
+        map data.  A collection like that is one thing done over and over, so it
+        is one row with a count; a collection whose parts are different things to
+        get still opens into rows of its own.
+
+        The map is the one most of the parts stand on: five of Illuminating
+        Amnytas's fifty-five are inside The World Spire, one of Illuminating
+        Skywatch Archipelago's fifty-seven shares its name with a place in Lion's
+        Arch, and neither makes the collection something other than that map's.
+        """
+        bits = record.get("bits") or ()
+        if not bits:
+            return None
+        maps: dict[str, int] = {}
+        for bit in bits:
+            name = str((bit or {}).get("text") or "").strip() if isinstance(bit, Mapping) else ""
+            found = self.place(name) if name else None
+            if found is None:
+                return None
+            maps[found[0]] = maps.get(found[0], 0) + 1
+        where = max(maps, key=lambda one: (maps[one], one))
+        return where, len(bits)
+
     # -- ArenaNet's recipes --------------------------------------------------
 
     def api_recipes(self, item_id: int) -> list[Any]:

@@ -424,6 +424,18 @@
                                   "see both recipes side by side and say which is right"));
         }
         if (line.unconfirmed) cell.appendChild(el("span", "unconf", " · unconfirmed"));
+        // The rest of the explanation, for the row that has more to say than
+        // fits on the line (block 11, section 3).  Hover opens it; a click
+        // keeps it open, for a screen with no mouse.
+        if (line.explain) {
+          var wrap = el("span", "whywrap");
+          var box = el("span", "whybox", line.explain);
+          wrap.appendChild(clicky("why", "i", function () {
+            box.classList.toggle("open");
+          }, "the full explanation"));
+          wrap.appendChild(box);
+          cell.appendChild(wrap);
+        }
         if (line.pinned) {
           cell.appendChild(clicky("wp", "🔒 pinned " + line.pinned.toLocaleString(), function () {
             post("/api/projects/pin", { name: d.header.name, step: line.step, units: 0 }).then(reload);

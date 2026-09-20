@@ -51,14 +51,28 @@ class ReferenceData:
         ("Fishing Mastery track") means any level, and a trailing roman numeral
         ("Inner Nayos Mastery III") picks that level of the track.
         """
-        text = (requirement or "").lower()
+        text = (requirement or "").lower().strip()
         if not text:
             return None
+        # A name inside a longer sentence is only a mastery when the sentence
+        # says so.  "Illuminating Inner Nayos" is a COLLECTION, and the plan
+        # called it "the Inner Nayos mastery track (you have it)" because the
+        # track's name sits inside the collection's; the conclusion was right by
+        # luck and the words were wrong (block 11, section 3, rule d).  Measured
+        # on his own data: 46 of the addon's 1,200 distinct vendor requirements
+        # match a mastery name, and six of them like that - two achievements of
+        # Heitor's Territory, a fishing heart, a relic vendor's sentence, an
+        # account swim-speed boost, and this collection.
+        says_mastery = ("mastery" in text or "track" in text
+                        or re.search(r"\b(I{1,3}|IV|V|VI{0,3}|IX|X)\b", requirement or "") is not None)
         best: tuple[int, int, str] | None = None
         best_len = 0
         for name, mastery_id, index, label in self.mastery_names:
-            if name in text and len(name) > best_len:
-                best, best_len = (mastery_id, index, label), len(name)
+            if name not in text or len(name) <= best_len:
+                continue
+            if name != text and not says_mastery:
+                continue
+            best, best_len = (mastery_id, index, label), len(name)
         if best is None:
             return None
         mastery_id, index, label = best

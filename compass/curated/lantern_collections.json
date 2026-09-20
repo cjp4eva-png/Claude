@@ -1,0 +1,16 @@
+{
+  "_note": "What the game actually makes you do for a lantern collection, in words. Compass holds almost none of this: ArenaNet's own achievement requirement on disk says 'Transfer power to lanterns at points of interest in <map>. These lanterns will only appear after 100% map exploration.' and that is all; the lantern's name, that it works while mounted, and that you must leave the map and come back in after finishing it are the wiki's (the Starlight Lantern page, read by the design session on 20 September 2026). They are not fetched or refreshed - this is a file by hand, like black_lion_chest.json, and he can edit it. It is used only for a collection whose own ArenaNet requirement still contains the word under 'applies_when': if that word goes, the table is refused and the row falls back to ArenaNet's own sentence.",
+  "source": "https://wiki.guildwars2.com/wiki/Starlight_Lantern",
+  "applies_when": "lantern",
+  "left_to_do": "{left} lanterns to light",
+  "so_far": "{done} of {total} are lit",
+  "how": "Light the {left} Starlight Lanterns still dark in {map}: finishing them pays the {chest}, and {item} is inside. Ride up to each waypoint and point of interest and interact with its lantern; it works while mounted. They only appear after 100 % map exploration there: check in game.",
+  "explain": [
+    "Why lanterns: finishing the lantern collection of {map} ({collection}) pays the {chest}, and {item} is inside it, guaranteed.",
+    "What you do: at every waypoint and point of interest of {map} stands a Starlight Lantern; you light one by interacting with it, and it works while mounted and while moving.",
+    "The lanterns appear only after 100 % map exploration of {map}, and after finishing the map you must leave it and come back in to see them. Compass cannot see map exploration: check in game.",
+    "A lantern you have lit stays lit until the collection is done, and the API tells Compass how many are lit, so this row counts down by itself."
+  ],
+  "the_other_way_first_time": "The other way, buying it for {cost}, opens only after you have finished these lanterns once, so it cannot be your first.",
+  "the_other_way_again": "You finished them once before, so the other way is open to you today: {seller} sells it for {cost}."
+}

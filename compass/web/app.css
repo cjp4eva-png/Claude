@@ -207,6 +207,19 @@ dialog .err{color:var(--down);font-size:12px}
 /* The "Not known" box: no tint, a dashed edge (block 11, section 2). */
 .tint-t6{background:var(--t6);border:1px dashed var(--t6-line)} .tint-t6 h3{color:var(--t6-label)}
 
+/* The rest of a row's explanation, behind its own icon (block 11, section 3).
+   Hover opens it; a click keeps it open where there is no mouse. */
+.whywrap{position:relative;display:inline-block;vertical-align:middle;margin-left:6px}
+.why{width:17px;height:17px;padding:0;line-height:15px;text-align:center;border-radius:50%;
+     border:1px solid var(--line);background:var(--surface-2);color:var(--muted);
+     font-size:11px;font-style:italic;cursor:pointer}
+.why:hover{border-color:var(--accent);color:var(--accent)}
+.whybox{display:none;position:absolute;z-index:6;right:0;top:22px;width:min(460px,70vw);
+        background:var(--surface-2);border:1px solid var(--line);border-radius:6px;
+        padding:9px 11px;color:var(--text);font-size:12px;line-height:1.6;text-align:left;
+        white-space:normal;box-shadow:0 6px 18px rgba(0,0,0,.45)}
+.whywrap:hover .whybox,.whybox.open{display:block}
+
 /* the plan */
 .planrow{display:flex;align-items:baseline;gap:12px;padding:8px 10px;border-top:1px solid var(--line);font-size:13px;line-height:1.7}
 .planrow.head{border-top:0;color:var(--muted)}
