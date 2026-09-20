@@ -256,18 +256,69 @@ window.compassMarks = (function () {
 
   window.compassScreens = { show: showScreen, showing: whichScreen };
 
+  // ------------------------------------------------- came from a plan ----
+  // The plan hands the Item screen a reason for being there, and that reason
+  // belongs to ONE item: the one he opened from the plan.  It used to live in
+  // sessionStorage for the whole visit, so the purple band and the "use for"
+  // buttons followed him onto every item he opened afterwards - an Ancient Bone
+  // opened from the Market screen still said "you came here from the plan" for
+  // a project that had been removed (block 10, section 4).
+  var PLAN_CONTEXT = "compass.fromPlan";
+
+  function planContext(itemId) {
+    var saved = null;
+    try { saved = JSON.parse(sessionStorage.getItem(PLAN_CONTEXT) || "null"); } catch (e) { saved = null; }
+    if (saved && saved.project) {
+      if (!saved.item_id || String(saved.item_id) === String(itemId)) return saved;
+      return null;
+    }
+    // No stored context: a hand-typed address with ?for= is still a plan
+    // context, and the item it is about is the one in the address.
+    var params = new URLSearchParams(location.search);
+    if (!params.get("for")) return null;
+    var found = /^\/item\/(\d+)/.exec(location.pathname);
+    if (found && String(found[1]) !== String(itemId)) return null;
+    return { project: params.get("for"), step: params.get("step") || "",
+             need: params.get("need") || "", item_id: String(itemId) };
+  }
+
+  function forgetPlanContext() {
+    try { sessionStorage.removeItem(PLAN_CONTEXT); } catch (e) { /* a private window keeps nothing */ }
+  }
+
+  window.compassPlanContext = planContext;
+  // The one door onto an item, for the screens that send him to one and for a
+  // test that drives the window: the search box, the Market screen and the
+  // Drops tab all mean the same thing by "open this item".
+  window.compassItem = { open: open };
+
   // --------------------------------------------------------------- open --
   function open(id, push) {
     results.hidden = true; searchBox.value = "";
     showScreen("item");
+    var keeps = !!planContext(id);
+    if (!keeps) forgetPlanContext();
     state.id = id; state.qty = null; state.getQty = null;
+    state.chosenKey = null;
+    // The watch form belongs to the item it was opened for: opening another one
+    // closes it and gives the button back (block 10, section 5).  It stayed on
+    // the page filled in for a Glob of Ectoplasm while an Ancient Bone was on
+    // screen, and "Watch this item" did nothing because it was still disabled.
+    closeTheWatchForm();
     working("Working out the routes. This walks every way the game offers, so it can take a few seconds.");
-    // Keep the plan context in the address.  Without it the "use for <project>"
-    // buttons vanish the moment the address is rewritten, which is the moment
-    // the item loads.
-    var keep = /[?&]for=/.test(location.search) ? location.search : "";
+    // Keep the plan context in the address only while it is this item's.
+    var keep = keeps && /[?&]for=/.test(location.search) ? location.search : "";
     if (push !== false) history.pushState({ id: id }, "", "/item/" + id + keep);
+    if (window.compassProjects) window.compassProjects.banner(id, null);
     loadItem();
+  }
+
+  function closeTheWatchForm() {
+    if (window.compassMarket && window.compassMarket.closeForm) window.compassMarket.closeForm();
+    var host = $("watch-form");
+    if (host) { host.innerHTML = ""; host.hidden = true; }
+    var button = $("watch-this");
+    if (button) button.disabled = false;
   }
   window.addEventListener("popstate", function (e) { if (e.state && e.state.id) { state.id = e.state.id; state.qty = null; loadItem(); } });
 
@@ -293,6 +344,7 @@ window.compassMarks = (function () {
     // The same rule: an item that loads after he has left renders, and does
     // not rename the window.
     if (whichScreen() === "item") document.title = it.name + " — GW2 Compass";
+    if (window.compassProjects) window.compassProjects.banner(state.id, d.projects || null);
     $("icon").src = it.icon || ""; $("name").textContent = it.name; $("name").className = "rarity-" + it.rarity.toLowerCase();
     $("rarity").textContent = it.rarity; $("type").textContent = it.type; $("chat").textContent = it.chat_link || "no chat code";
     $("prices-age").textContent = "prices " + d.freshness.prices_text;
@@ -936,20 +988,12 @@ window.compassMarks = (function () {
   function esc(t) { return String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;"); }
   function routeKey(r) { return (r.label || "") + "|" + (r.describe || r.name || ""); }
   function fromPlan() {
-    var params = new URLSearchParams(location.search);
-    var project = params.get("for");
-    var step = params.get("step") || "";
-    var need = params.get("need") || "";
-    if (!project) {
-      // The plan also leaves its context behind when it sends him here, so a
-      // rewritten address is not the only thing holding it.
-      try {
-        var saved = JSON.parse(sessionStorage.getItem("compass.fromPlan") || "null");
-        if (saved && saved.project) { project = saved.project; step = saved.step || ""; need = saved.need || ""; }
-      } catch (e) { /* a private window keeps nothing */ }
-    }
-    if (!project) return null;
-    return { project: project, step: step, need: need, chosenKey: state.chosenKey };
+    // Only the item it is about: the same rule the band follows.
+    var mine = planContext(state.id);
+    if (!mine) return null;
+    if (state.data && state.data.projects && state.data.projects.indexOf(mine.project) < 0) return null;
+    return { project: mine.project, step: mine.step || "", need: mine.need || "",
+             chosenKey: state.chosenKey };
   }
   document.addEventListener("click", function (e) {
     var b = e.target.closest ? e.target.closest("button.use-for") : null;
@@ -1148,7 +1192,12 @@ window.compassMarks = (function () {
       // page starts on "Loading your data" with no screen marked as shown, and a
       // late render only takes over the item or loading screen, so it stayed on
       // "starting" for good.  Say which item is opening, and the render takes it.
-      if (m) { state.id = parseInt(m[1], 10); history.replaceState({ id: state.id }, "", location.pathname);
+      // The address keeps its plan context when the context is this item's: the
+      // plan sends him to /item/<id>?for=<project>, and dropping the query on
+      // the way in threw that away (block 10, section 4).
+      if (m) { state.id = parseInt(m[1], 10);
+               history.replaceState({ id: state.id }, "",
+                                    location.pathname + (planContext(state.id) ? location.search : ""));
                showLoading("opening item " + state.id); loadItem(); }
       else if (location.pathname.indexOf("/projects") === 0) { /* Projects opens itself */ }
       // The app opens on the Command Center: it is the screen that answers the

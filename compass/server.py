@@ -4181,7 +4181,7 @@ class CompassHandler(BaseHTTPRequestHandler):
                 sub = parts[1] if len(parts) > 1 else ""
                 if sub == "":
                     qty = query.get("qty", [None])[0]
-                    self._json(item_payload(graph, ledger, state.series, item, quantity=int(qty) if qty else None, now=now,
+                    payload = item_payload(graph, ledger, state.series, item, quantity=int(qty) if qty else None, now=now,
                                             checked=state.checked(item.id),
                                             # What this screen's own figure was built from,
                                             # not whether a *fresh* plan is ready: the two
@@ -4194,7 +4194,14 @@ class CompassHandler(BaseHTTPRequestHandler):
                                             material_ids=state.material_ids,
                                             reservations=state.reservations_or_the_last()[0],
                                             reserved_older=state.reservations_or_the_last()[1],
-                                            archive=state.reader().archive))
+                                            archive=state.reader().archive)
+                    # The projects there are, by name, read off the store as it is
+                    # now - it is one small file.  The purple "you came here from
+                    # the plan" band names a project, and a band naming one that
+                    # is not a project any more is a band about nothing (block 10,
+                    # section 4).
+                    payload["projects"] = [p.name for p in state.project_store().projects]
+                    self._json(payload)
                 elif sub == "walk":
                     qty = int((query.get("qty") or ["0"])[0])
                     ok, _ = graph.tradable(item)

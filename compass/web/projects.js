@@ -542,6 +542,12 @@
   function otherWays(d, line) {
     if (!line.item_id) return;
     var context = { project: d.header.name, step: line.step, need: line.short || line.need,
+                    // Which item it is about: the band belongs to that one item and
+                    // to no other (block 10, section 4).  Without it the context sat
+                    // in sessionStorage for the whole visit and the purple band came
+                    // up on an Ancient Bone opened from the Market screen, for a
+                    // project that had been removed.
+                    item_id: String(line.item_id),
                     open: state.open, showAll: state.showAll,
                     scroll: window.scrollY || document.documentElement.scrollTop || 0,
                     title: document.title };
@@ -785,12 +791,19 @@
   });
 
   // The banner on the Item screen, when the owner came here from a plan.
-  function banner() {
-    var params = new URLSearchParams(location.search);
-    var forName = params.get("for");
+  //
+  // It is drawn for ONE item: the one he opened from that plan.  ``itemId`` is
+  // the item on screen and ``projects`` the projects there are now, both handed
+  // in by the Item screen every time it renders; the band goes when another item
+  // is opened, and when the project it names is not a project any more (block
+  // 10, section 4).
+  function banner(itemId, projects) {
+    var mine = window.compassPlanContext ? window.compassPlanContext(itemId) : null;
+    var forName = mine ? mine.project : "";
+    if (forName && projects && projects.indexOf(forName) < 0) forName = "";
     if (!forName) { $("fromplan").hidden = true; return; }
-    var need = params.get("need") || "";
-    var step = params.get("step") || "";
+    var need = mine.need || "";
+    var step = mine.step || "";
     $("fromplan").hidden = false;
     // He came to pick a way of getting the thing, so open on the tab that lists
     // them rather than on the price history.
@@ -800,7 +813,7 @@
     $("fromplan-note").textContent = "You came here from the plan.  Pick a way to get the " +
       (need ? Number(need).toLocaleString() + " " : "") + step + " " + forName + " still needs, " +
       "and it goes back with you.";
-    $("back-to-plan").addEventListener("click", function () {
+    $("back-to-plan").onclick = function () {
       var saved = null;
       try { saved = JSON.parse(sessionStorage.getItem("compass.fromPlan") || "null"); } catch (e) { /* ignore */ }
       if (saved) {
@@ -811,8 +824,12 @@
         state.open = forName;
       }
       history.pushState({ projects: true }, "", "/projects");
+      // Show the screen as well as reload it.  Without this the plan was built
+      // into a screen nobody could see and the button looked dead on every item
+      // (block 10, section 4); the Projects tab above does all three.
+      window.compassScreens.show("projects");
       reload();
-    });
+    };
   }
 
   if (location.pathname.indexOf("/projects") === 0) {
@@ -824,6 +841,11 @@
       }).catch(function () { if (tries++ < 600) setTimeout(wait, 1000); });
     })();
   }
-  banner();
-  window.compassProjects = { reload: reload, open: openProject };
+  banner(itemOnScreen());
+  window.compassProjects = { reload: reload, open: openProject, banner: banner };
+
+  function itemOnScreen() {
+    var found = /^\/item\/(\d+)/.exec(location.pathname);
+    return found ? found[1] : "";
+  }
 })();

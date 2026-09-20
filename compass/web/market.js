@@ -406,9 +406,18 @@
              price_from: cost.break_even ? "your break-even" : "" };
   }
 
-  // The first door: the button beside the Item screen's price tiles.
+  // The first door: the button beside the Item screen's price tiles.  It opens
+  // for the item on screen, whichever screen asked.
   function openFormForItem(payload, host, done) {
+    closeForm();
     return watchForm(payload.item, defaultsFrom(payload), host, done);
+  }
+
+  // ...and closing it is the Item screen's business too: opening another item
+  // takes the form off the page and gives the button back (block 10, section 5).
+  function closeForm() {
+    if (state.form && state.form.parentNode) state.form.parentNode.removeChild(state.form);
+    state.form = null;
   }
 
   // ``lights`` is a box key: the Command Center's quiet line opens this screen
@@ -434,5 +443,5 @@
 
   $("nav-market").addEventListener("click", function () { open(); });
   window.compassMarket = { open: open, shown: shown, reload: load,
-                           openFormForItem: openFormForItem };
+                           openFormForItem: openFormForItem, closeForm: closeForm };
 })();
