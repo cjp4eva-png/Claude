@@ -2234,6 +2234,46 @@ def _window_path(settings: Settings, text: str | None) -> str:
     return f"/item/{item_id}"
 
 
+#: The title on the little box that says a window could not open.
+WINDOW_TROUBLE = "GW2 Compass"
+
+
+def no_console() -> bool:
+    """Whether there is nowhere to print to.
+
+    The desktop shortcut and the Startup one both run ``pythonw``, which has no
+    console at all: ``print`` goes nowhere and a window that cannot open said
+    nothing whatever - he double-clicked and the screen stayed empty (block 10,
+    section 10).
+    """
+    said = getattr(sys, "stdout", None)
+    if said is None:
+        return True
+    try:
+        said.write("")
+        said.flush()
+    except Exception:                            # noqa: BLE001 - a handle that is not there
+        return True
+    return False
+
+
+def say_it_on_screen(message: str, *, title: str = WINDOW_TROUBLE) -> bool:
+    """One plain Windows message box, in the error's own words.
+
+    Only when there is no console to print to, and only on Windows: everywhere
+    else a printed line is the whole answer.
+    """
+    if not no_console() or os.name != "nt":
+        return False
+    try:
+        import ctypes
+
+        ctypes.windll.user32.MessageBoxW(None, str(message), str(title), 0x10)
+    except Exception:                            # noqa: BLE001 - a box nobody can draw is not a failure
+        return False
+    return True
+
+
 def cmd_window(args: argparse.Namespace) -> int:
     settings = load_settings(args.config)
     configure_logging(replace(settings.logging, console=False),
@@ -2244,6 +2284,11 @@ def cmd_window(args: argparse.Namespace) -> int:
     error = run_window(settings, path=path)
     if error:
         print(f"{BAD} {error}")
+        # Started from the shortcut there is no console: the same sentence goes
+        # into the log and onto the screen, so a window that will not open is
+        # never silence.
+        get_logger("window").error("the window could not open: %s", error)
+        say_it_on_screen(f"The Compass window could not open.\n\n{error}")
         return 1
     print(f"{OK} Window closed.")
     return 0

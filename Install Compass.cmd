@@ -7,7 +7,7 @@ rem  "ok" or the reason it stopped.  Run it again whenever there is a newer
 rem  version on the NAS: it does the same thing with the newest one.
 rem
 rem      Install Compass.cmd            the window, the desktop shortcut and the
-rem                                     logon task that opens it
+rem                                     Startup shortcut that opens it at logon
 rem      Install Compass.cmd health     ...and the health window's logon task
 rem      Install Compass.cmd --dry-run  says every step and changes nothing
 rem
@@ -19,6 +19,7 @@ set "APP=C:\Projects\Compass"
 set "MINE=%UserProfile%\GW2Compass"
 set "SHARE=N:\GW2 Compass\compass"
 set "SHORTCUT=%UserProfile%\Desktop\GW2 Compass.lnk"
+set "STARTUP=%AppData%\Microsoft\Windows\Start Menu\Programs\Startup\GW2 Compass.lnk"
 set "TASK=GW2 Compass Window"
 rem  Where things are.  The four COMPASS_* names below are only ever set by the
 rem  test that runs the dry run in a scratch folder; nothing else sets them, and
@@ -27,6 +28,7 @@ if defined COMPASS_APP set "APP=%COMPASS_APP%"
 if defined COMPASS_HOME set "MINE=%COMPASS_HOME%"
 if defined COMPASS_SHARE set "SHARE=%COMPASS_SHARE%"
 if defined COMPASS_DESKTOP set "SHORTCUT=%COMPASS_DESKTOP%\GW2 Compass.lnk"
+if defined COMPASS_STARTUP set "STARTUP=%COMPASS_STARTUP%\GW2 Compass.lnk"
 set "CONFIG=%MINE%\config\config.local.json"
 
 set "HEALTH_TASK=GW2 Compass Health"
@@ -118,14 +120,22 @@ if defined DRY (
 )
 echo.
 
-rem ------------------------------------------------------------- 7. the task
-echo 7. Asking Windows to open the window when you log on (this user only).
+rem ---------------------------------------------------------- 7. at logon
+rem  A second shortcut, in your own Startup folder.  It used to be a scheduled
+rem  task, which Windows refuses to register from a double-clicked file without
+rem  an administrator ("Access is denied") - and the task it would have made ran
+rem  pythonw with no start-in folder, from where compass cannot be imported, so
+rem  it could never have opened the window anyway (block 10, section 10).
+echo 7. Putting "GW2 Compass" in your Startup folder, so it opens when you log on.
 if defined DRY (
-    echo    would register the logon task "%TASK%" running "%PYW%" -m compass window
+    echo    would make "%STARTUP%" opening "%PYW%" -m compass window in "%APP%"
 ) else (
-    schtasks /Create /TN "%TASK%" /TR "\"%PYW%\" -m compass window" /SC ONLOGON /RL LIMITED /F >nul
-    if errorlevel 1 goto :task_failed
-    echo    ok - "%TASK%"
+    if not exist "%AppData%\Microsoft\Windows\Start Menu\Programs\Startup\" (
+        if not defined COMPASS_STARTUP goto :startup_failed
+    )
+    powershell -NoProfile -ExecutionPolicy Bypass -Command "$s=(New-Object -ComObject WScript.Shell).CreateShortcut('%STARTUP%'); $s.TargetPath='%PYW%'; $s.Arguments='-m compass window'; $s.WorkingDirectory='%APP%'; $s.IconLocation='%PYW%,0'; $s.Description='GW2 Compass'; $s.Save()"
+    if errorlevel 1 goto :startup_failed
+    echo    ok - %STARTUP%
 )
 echo.
 
@@ -158,9 +168,15 @@ rem ------------------------------------------------------------ what stopped it
 :no_python
 echo    STOPPED - Python 3.12 or newer is not on this PC (found "%PYVER%").
 echo.
-echo    The download page is opening now.  On the first screen of the installer,
-echo    tick "Add python.exe to PATH" before you press Install.  Then run this
-echo    file again.
+echo    Python 3.12.10 is the version both PCs run, and the last 3.12 with a
+echo    Windows installer of its own - the newer 3.12 releases have none:
+echo.
+echo        https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe
+echo.
+echo    It is opening now, with the downloads page behind it.  On the first
+echo    screen of the installer, tick "Add python.exe to PATH" before you press
+echo    Install.  Then run this file again.
+if not defined DRY start "" "https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe"
 if not defined DRY start "" "https://www.python.org/downloads/windows/"
 echo.
 pause
@@ -199,6 +215,14 @@ exit /b 1
 
 :shortcut_failed
 echo    STOPPED - the desktop shortcut could not be made.
+echo.
+pause
+exit /b 1
+
+:startup_failed
+echo    STOPPED - the Startup shortcut could not be made in
+echo    %STARTUP%
+echo    Everything else is installed: the desktop shortcut opens Compass.
 echo.
 pause
 exit /b 1

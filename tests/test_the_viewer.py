@@ -47,8 +47,10 @@ def viewer_settings(mirror: Path, root: Path, *, local_copy: str = "", **storage
         "reference": {"directory": str(mirror / "reference"), "local_files_directory": str(root / "nas"),
                       "tiles_directory": str(root / "tiles"),
                       "check_contracts": False, "urls": {"estreya": "", "wardrobe": ""}},
-        # Never his own NAS copy of Black Box's archive: this PC's test folder.
+        # Never his own NAS copy of Black Box's archive, and never the live one
+        # on the PC he plays on (block 10, section 9): this test's own folder.
         "drops": {"archive_path": str(root / "blackbox" / "archive.db"),
+                  "live_archive_path": str(root / "blackbox" / "live.db"),
                   "backups_directory": str(root / "blackbox" / "archives")},
     }
     return settings_from_values(_validate(raw, "(test)"), env={}, source="(test)")
@@ -132,6 +134,7 @@ class WhoIsAViewerTests(AMirror):
                           "tiles_directory": str(self.viewer_root / "tiles"),
                           "local_files_directory": str(self.viewer_root / "nas")},
             "drops": {"archive_path": str(self.viewer_root / "blackbox" / "archive.db"),
+                      "live_archive_path": str(self.viewer_root / "blackbox" / "live.db"),
                       "backups_directory": str(self.viewer_root / "blackbox" / "archives")},
             "market": {"watchlist_file": str(self.viewer_root / "config" / "watchlist.json")},
             "viewer": {"local_copy_directory": ""}}), encoding="utf-8")

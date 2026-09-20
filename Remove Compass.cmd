@@ -2,7 +2,8 @@
 rem  Take GW2 Compass off this PC.  Double-click it; nothing here needs an
 rem  administrator, and nothing runs hidden.
 rem
-rem  It removes the two logon tasks, the desktop shortcut and C:\Projects\Compass.
+rem  It removes the Startup shortcut, the two old logon tasks, the desktop
+rem  shortcut and C:\Projects\Compass.
 rem  It never touches %UserProfile%\GW2Compass: your settings, your copy of the
 rem  data, your state and your logs stay exactly where they are, so installing
 rem  again picks up where you left off.
@@ -17,6 +18,7 @@ title GW2 Compass - remove
 set "APP=C:\Projects\Compass"
 set "MINE=%UserProfile%\GW2Compass"
 set "SHORTCUT=%UserProfile%\Desktop\GW2 Compass.lnk"
+set "STARTUP=%AppData%\Microsoft\Windows\Start Menu\Programs\Startup\GW2 Compass.lnk"
 set "TASK=GW2 Compass Window"
 rem  Where things are.  The four COMPASS_* names below are only ever set by the
 rem  test that runs the dry run in a scratch folder; nothing else sets them, and
@@ -25,6 +27,7 @@ if defined COMPASS_APP set "APP=%COMPASS_APP%"
 if defined COMPASS_HOME set "MINE=%COMPASS_HOME%"
 if defined COMPASS_SHARE set "SHARE=%COMPASS_SHARE%"
 if defined COMPASS_DESKTOP set "SHORTCUT=%COMPASS_DESKTOP%\GW2 Compass.lnk"
+if defined COMPASS_STARTUP set "STARTUP=%COMPASS_STARTUP%\GW2 Compass.lnk"
 
 set "HEALTH_TASK=GW2 Compass Health"
 set "DRY="
@@ -43,7 +46,20 @@ echo Your settings, your copy of the data, your state and your logs are in
 echo %MINE% and nothing below touches them.
 echo.
 
-echo 1. Removing the logon task that opens the window.
+echo 1. Removing "GW2 Compass" from your Startup folder.
+if defined DRY (
+    echo    would remove "%STARTUP%"
+) else (
+    if exist "%STARTUP%" (
+        del /F /Q "%STARTUP%" >nul 2>&1
+        echo    ok - removed
+    ) else (
+        echo    ok - there was no Startup shortcut
+    )
+)
+echo.
+
+echo 2. Removing the logon task that opens the window, if one was ever registered.
 if defined DRY (
     echo    would remove the task "%TASK%"
 ) else (
@@ -56,7 +72,7 @@ if defined DRY (
 )
 echo.
 
-echo 2. Removing the logon task that opens the health window.
+echo 3. Removing the logon task that opens the health window.
 if defined DRY (
     echo    would remove the task "%HEALTH_TASK%"
 ) else (
@@ -69,7 +85,7 @@ if defined DRY (
 )
 echo.
 
-echo 3. Removing "GW2 Compass" from your desktop.
+echo 4. Removing "GW2 Compass" from your desktop.
 if defined DRY (
     echo    would remove "%SHORTCUT%"
 ) else (
@@ -82,7 +98,7 @@ if defined DRY (
 )
 echo.
 
-echo 4. Removing the program folder %APP%.
+echo 5. Removing the program folder %APP%.
 if defined DRY (
     echo    would remove "%APP%"
 ) else (

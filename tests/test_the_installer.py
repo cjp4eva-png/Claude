@@ -31,8 +31,12 @@ def a_world(root: Path) -> dict[str, str]:
     (share / "gw2api").mkdir(parents=True)
     (share / "config.viewer.json").write_text('{"api_key": null}\n', encoding="utf-8")
     (root / "desktop").mkdir(parents=True, exist_ok=True)
+    (root / "startup").mkdir(parents=True, exist_ok=True)
     return {"COMPASS_APP": str(root / "app"), "COMPASS_HOME": str(root / "home"),
-            "COMPASS_SHARE": str(root / "share"), "COMPASS_DESKTOP": str(root / "desktop")}
+            "COMPASS_SHARE": str(root / "share"), "COMPASS_DESKTOP": str(root / "desktop"),
+            # Never his own Startup folder, not even in a line that says
+            # "would make" (block 10, section 10).
+            "COMPASS_STARTUP": str(root / "startup")}
 
 
 def run(script: Path, *args: str, where: dict[str, str]) -> str:
@@ -63,7 +67,7 @@ class TheInstallerSaysEveryStepTests(unittest.TestCase):
             "4. Copying it to ",
             "5. Writing your settings file, if you have not got one already.",
             '6. Putting "GW2 Compass" on your desktop.',
-            "7. Asking Windows to open the window when you log on (this user only).",
+            '7. Putting "GW2 Compass" in your Startup folder, so it opens when you log on.',
         ]
         at = -1
         for step in wanted:
@@ -79,8 +83,27 @@ class TheInstallerSaysEveryStepTests(unittest.TestCase):
         self.assertIn(str(Path(self.where["COMPASS_HOME"]) / "config" / "config.local.json"), self.said)
         self.assertIn("would make", self.said)
         self.assertIn("GW2 Compass.lnk", self.said)
-        self.assertIn('would register the logon task "GW2 Compass Window"', self.said)
+        self.assertIn(str(Path(self.where["COMPASS_STARTUP"]) / "GW2 Compass.lnk"), self.said)
         self.assertIn("-m compass window", self.said)
+
+    def test_it_makes_a_startup_shortcut_and_registers_no_task_for_the_window(self) -> None:
+        # Windows refuses schtasks from a double-clicked file without an
+        # administrator, and the task it would have made ran pythonw with no
+        # start-in folder, from where compass cannot be imported at all.
+        self.assertNotIn('would register the logon task "GW2 Compass Window"', self.said)
+        said = INSTALL.read_text(encoding="utf-8")
+        window = said[said.index("rem ---------------------------------------------------------- 7."):
+                      said.index("if defined WITH_HEALTH")]
+        self.assertNotIn("schtasks", window)
+        self.assertIn("Startup", window)
+        self.assertIn("$s.WorkingDirectory=", window, "a shortcut with nowhere to start is no use")
+
+    def test_the_startup_shortcut_starts_in_the_program_folder(self) -> None:
+        line = [one for one in self.said.splitlines()
+                if "would make" in one and "Startup" in one or
+                ("would make" in one and self.where["COMPASS_STARTUP"] in one)]
+        self.assertTrue(line, self.said)
+        self.assertIn(self.where["COMPASS_APP"], line[0])
 
     def test_it_takes_the_newest_version_on_the_share(self) -> None:
         self.assertRegex(self.said, r"3\. Finding the newest version of Compass on N:\.\s*\n\s*ok - abc1234")
@@ -106,6 +129,13 @@ class TheInstallerSaysEveryStepTests(unittest.TestCase):
                           "COMPASS_SHARE": str(empty / "share"), "COMPASS_DESKTOP": str(empty / "desktop")})
         self.assertIn("STOPPED - there is no version of Compass in", said)
 
+    def test_the_python_stop_names_the_one_installer_that_exists(self) -> None:
+        # 3.12.11 and 3.12.12 have no Windows installer at all; 3.12.10 is the
+        # last that has one, and is what both PCs run.
+        said = INSTALL.read_text(encoding="utf-8")
+        self.assertIn("https://www.python.org/ftp/python/3.12.10/python-3.12.10-amd64.exe", said)
+        self.assertIn('tick "Add python.exe to PATH"', said)
+
     def test_with_no_n_drive_it_says_the_one_line_that_maps_it(self) -> None:
         nowhere = temp_root()
         said = run(INSTALL, "--dry-run",
@@ -124,8 +154,18 @@ class TheRemoverSaysEveryStepTests(unittest.TestCase):
         self.said = run(REMOVE, "--dry-run", where=self.where)
 
     def test_it_says_what_it_would_take_off(self) -> None:
+        self.assertIn('would remove "', self.said)
+        self.assertIn(str(Path(self.where["COMPASS_STARTUP"]) / "GW2 Compass.lnk"), self.said)
         self.assertIn('would remove the task "GW2 Compass Window"', self.said)
         self.assertIn('would remove the task "GW2 Compass Health"', self.said)
+
+    def test_it_takes_off_both_the_shortcut_and_any_old_task(self) -> None:
+        # The task was never registered on his PCs - Windows refused it - but a
+        # PC where it was must not be left with it.
+        at = self.said.index("GW2 Compass - remove")
+        said = self.said[at:]
+        self.assertLess(said.index("Startup folder"), said.index('the task "GW2 Compass Window"'),
+                        "the shortcut first, then the task nobody may have")
         self.assertIn("GW2 Compass.lnk", self.said)
         self.assertIn(self.where["COMPASS_APP"], self.said)
         self.assertIn("Dry run finished: nothing on this PC was changed.", self.said)
@@ -171,6 +211,54 @@ class NeitherFileHidesAnythingTests(unittest.TestCase):
                 with self.subTest(line=line.strip()):
                     self.assertNotIn("%MINE%", line)
                     self.assertNotIn("GW2Compass", line)
+
+
+class AWindowThatCannotOpenSaysSoTests(unittest.TestCase):
+    """The desktop shortcut and the Startup one both run pythonw, which has no
+    console: a window that would not open printed its reason into nothing at
+    all, and he double-clicked and got an empty screen (block 10, section 10)."""
+
+    def a_window(self, error: str):  # type: ignore[no-untyped-def]
+        import argparse
+        from unittest import mock
+
+        from compass import cli
+
+        from tests.compass_support import make_settings, temp_root
+
+        settings = make_settings(temp_root())
+        with mock.patch.object(cli, "load_settings", return_value=settings), \
+                mock.patch.object(cli, "configure_logging"), \
+                mock.patch.object(cli, "run_window", return_value=error), \
+                mock.patch.object(cli, "say_it_on_screen") as box:
+            with self.assertLogs("gw2api.window", level="ERROR") as logged:
+                code = cli.cmd_window(argparse.Namespace(config=None, item=None))
+        return code, box, logged
+
+    def test_it_shows_a_box_with_the_errors_own_words_and_logs_the_same_line(self) -> None:
+        said = "the web engine (WebView2) is not installed on this PC"
+        code, box, logged = self.a_window(said)
+        self.assertEqual(1, code)
+        box.assert_called_once()
+        self.assertIn(said, box.call_args[0][0])
+        self.assertIn("The Compass window could not open.", box.call_args[0][0])
+        self.assertTrue(any(said in line for line in logged.output), logged.output)
+
+    def test_with_a_console_nothing_is_drawn_on_the_screen(self) -> None:
+        from unittest import mock
+
+        from compass import cli
+
+        with mock.patch.object(cli, "no_console", return_value=False):
+            self.assertFalse(cli.say_it_on_screen("anything at all"))
+
+    def test_a_stdout_that_is_not_there_is_no_console(self) -> None:
+        from unittest import mock
+
+        from compass import cli
+
+        with mock.patch.object(cli.sys, "stdout", None):
+            self.assertTrue(cli.no_console())
 
 
 if __name__ == "__main__":  # pragma: no cover
