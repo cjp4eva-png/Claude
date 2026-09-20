@@ -204,6 +204,8 @@ dialog .err{color:var(--down);font-size:12px}
 .tint-t3{background:var(--t3);border-color:var(--t3-line)} .tint-t3 h3{color:var(--t3-label)}
 .tint-t4{background:var(--t4);border-color:var(--t4-line)} .tint-t4 h3{color:var(--t4-label)}
 .tint-t5{background:var(--t5);border-color:var(--t5-line)} .tint-t5 h3{color:var(--t5-label)}
+/* The "Not known" box: no tint, a dashed edge (block 11, section 2). */
+.tint-t6{background:var(--t6);border:1px dashed var(--t6-line)} .tint-t6 h3{color:var(--t6-label)}
 
 /* the plan */
 .planrow{display:flex;align-items:baseline;gap:12px;padding:8px 10px;border-top:1px solid var(--line);font-size:13px;line-height:1.7}
@@ -217,6 +219,9 @@ dialog .err{color:var(--down);font-size:12px}
 .chip.WAITING{background:var(--t3);border-color:var(--t3-line);color:var(--t3-label)}
 .chip.BLOCKED{background:var(--t5);border-color:var(--t5-line);color:var(--t5-label)}
 .chip.DONE{background:var(--t1);border-color:var(--t1-line);color:var(--t1-label)}
+/* NOT KNOWN, on one line whatever the column does with the rest (block 11,
+   section 2).  The state has a space in it, so the class is NOT-KNOWN. */
+.chip.NOT-KNOWN{background:var(--t6);border:1px dashed var(--t6-line);color:var(--t6-label);white-space:nowrap}
 .chip.startnow{background:var(--t5-line);color:var(--t5-label);margin-left:8px}
 /* The code chip, on every screen that shows a waypoint code (block 4, 3.4 and
    3.6): the same shape, the same tints, and every colour a token.  The white

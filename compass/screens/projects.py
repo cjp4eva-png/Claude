@@ -146,7 +146,11 @@ def _summary_boxes(plan: Plan, prices_from: str = "", now: Any = None,
                      f"{'is' if summary.play_unmeasured == 1 else 'are'} open-ended and your pace "
                      f"has not been measured yet")
 
-    blocked_sub = summary.blocked_first or "nothing is blocked"
+    # "nothing is blocked" was true of a plan holding a row nobody knew how to
+    # get, which is what the fifth box is for (block 11, section 2).
+    blocked_sub = summary.blocked_first or "the game stops nothing today"
+    not_known_sub = (f"Compass has no way on record for {summary.not_known_first}"
+                     if summary.not_known_first else "Compass knows a way for every step")
     return [
         {"key": "progress", "tint": "t3", "title": "Progress",
          "value": summary.progress_text(), "bar": round(summary.fraction, 4), "sub": UNDER_PROGRESS},
@@ -156,6 +160,8 @@ def _summary_boxes(plan: Plan, prices_from: str = "", now: Any = None,
          "value": summary.time_text(), "sub": time_sub},
         {"key": "blocked", "tint": "t5", "title": "Blocked",
          "value": summary.blocked_text(), "sub": blocked_sub},
+        {"key": "not-known", "tint": "t6", "title": "Not known",
+         "value": summary.not_known_text(), "sub": not_known_sub},
     ]
 
 
@@ -309,6 +315,8 @@ def print_plan(plan: Plan, *, width: int = 118) -> str:
                  + (f"   ({time_box['sub']})" if time_box else ""))
     lines.append(f"  Blocked         {summary.blocked_text()}"
                  + (f"   ({summary.blocked_first})" if summary.blocked_first else ""))
+    lines.append(f"  Not known       {summary.not_known_text()}"
+                 + (f"   ({summary.not_known_first})" if summary.not_known_first else ""))
     lines.append("")
 
     #: How wide each column may grow in the printed form.  The how-where-who

@@ -72,3 +72,12 @@
   --t4: #1d3028; --t4-line: #345844; --t4-label: #9fdcb2;
   --t5: #33223a; --t5-line: #653f6e; --t5-label: #f2a6d0;
 }
+
+/* The sixth pair, for NOT KNOWN alone (block 11, section 2).  The five above
+   are taken and they are decoration; this one carries a meaning, so it is
+   deliberately no colour at all: the ground every other chip sits on, a grey
+   dashed line, and the screen's own text.  Dashed says "unfinished" without a
+   sixth hue competing with the five. */
+:root {
+  --t6: var(--surface-2); --t6-line: var(--muted); --t6-label: var(--text);
+}

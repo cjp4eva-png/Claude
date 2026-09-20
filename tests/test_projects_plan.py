@@ -347,13 +347,14 @@ class ThePlanTests(unittest.TestCase):
         for line in plan.lines:
             self.assertNotEqual("Coin", line.step, "gold is not a step in a plan")
 
-    def test_blocked_comes_first_then_ready_then_waiting_then_done(self) -> None:
-        # The owner's order, decided 2026-09-12: what is shut is the bad news
-        # and is short; then what he can do today, which is what the ten visible
-        # lines should be; then what is waiting on the rest of the plan; then
-        # what is finished, which he wants to see least.
-        from compass.projects.plan import STATE_ORDER
-        self.assertEqual([BLOCKED, READY, WAITING, DONE],
+    def test_blocked_comes_first_then_not_known_then_ready_then_waiting_then_done(self) -> None:
+        # The owner's order, decided 2026-09-12 and widened on 2026-09-20: what
+        # is shut is the bad news and is short; then what nobody knows a way to,
+        # which is the other bad news; then what he can do today, which is what
+        # the ten visible lines should be; then what is waiting on the rest of
+        # the plan; then what is finished, which he wants to see least.
+        from compass.projects.plan import NOT_KNOWN, STATE_ORDER
+        self.assertEqual([BLOCKED, NOT_KNOWN, READY, WAITING, DONE],
                          sorted(STATE_ORDER, key=lambda state: STATE_ORDER[state]))
 
     def test_the_start_now_line_is_the_one_exception_and_sits_above_everything(self) -> None:

@@ -80,11 +80,13 @@ class TheViewTests(unittest.TestCase):
         self.assertEqual("High", header["priority"])
         self.assertEqual("Remove Aurora?", header["remove_asks"])
 
-    def test_four_boxes_in_the_design_s_order_each_saying_where_its_number_comes_from(self) -> None:
+    def test_five_boxes_in_the_design_s_order_each_saying_where_its_number_comes_from(self) -> None:
+        # Five since 2026-09-20: "Not known" stands beside "Blocked" so that
+        # "Blocked 0" can never sit above a row nobody knows how to get.
         boxes = self.view().summary
-        self.assertEqual(["Progress", "Left to spend", "Time left", "Blocked"],
+        self.assertEqual(["Progress", "Left to spend", "Time left", "Blocked", "Not known"],
                          [b["title"] for b in boxes])
-        self.assertEqual(["t3", "t1", "t4", "t5"], [b["tint"] for b in boxes])
+        self.assertEqual(["t3", "t1", "t4", "t5", "t6"], [b["tint"] for b in boxes])
         for box in boxes:
             self.assertTrue(box["sub"], f"the {box['title']} box does not say where its number comes from")
 
@@ -102,11 +104,22 @@ class TheViewTests(unittest.TestCase):
         box = next(b for b in self.view().summary if b["key"] == "blocked")
         self.assertTrue(box["sub"])
 
+    def test_the_not_known_box_names_the_first_of_them_or_says_there_are_none(self) -> None:
+        box = next(b for b in self.view().summary if b["key"] == "not-known")
+        plan = self.plans["Aurora"]
+        unknown = [l for l in plan.lines if l.state == "NOT KNOWN"]
+        self.assertEqual(f"{len(unknown):,} step" + ("" if len(unknown) == 1 else "s"), box["value"])
+        if unknown:
+            self.assertIn(unknown[0].step, box["sub"])
+        else:
+            self.assertEqual("Compass knows a way for every step", box["sub"])
+
     def test_the_columns_are_the_shared_list_with_their_widths(self) -> None:
         view = self.view()
         self.assertEqual([c.key for c in COLUMNS], [c["key"] for c in view.columns])
         self.assertEqual([c.label for c in COLUMNS], [c["label"] for c in view.columns])
-        self.assertEqual(["84px", "70px", "1 1 300px", "60px", "60px", "120px", "100px",
+        # 104px for the state: NOT KNOWN reads on one line (2026-09-20).
+        self.assertEqual(["104px", "70px", "1 1 300px", "60px", "60px", "120px", "100px",
                           "1.5 1 260px", "190px"], [c["width"] for c in view.columns])
 
     def test_every_line_is_sent_and_the_screen_is_told_how_many_to_show(self) -> None:

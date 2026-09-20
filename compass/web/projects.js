@@ -353,7 +353,9 @@
       var cell = el("div", "cell");
       cellStyle(cell, c);
       if (c.key === "state") {
-        cell.appendChild(el("span", "chip " + line.state, line.state));
+        // NOT KNOWN is two words; a class cannot hold the space (block 11,
+        // section 2).
+        cell.appendChild(el("span", "chip " + line.state.replace(/\s+/g, "-"), line.state));
       } else if (c.key === "kind") {
         cell.classList.add("kind");
         cell.textContent = line.kind;

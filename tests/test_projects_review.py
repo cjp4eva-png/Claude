@@ -232,11 +232,16 @@ class WhatTheWikiSaysTests(unittest.TestCase):
         step = Step("unknown", 99, "Something Obscure", 1, None, "unknown",
                     "nothing in the data says where this comes from")
         line = builder._line(step, Plan(project=Project(name="x")))
-        # Waiting, not blocked: that the cost model cannot price it says nothing
-        # about whether he can go and get it, and BLOCKED is for a road shut
-        # today - a festival that is off, a discontinued thing, a gate unmet.
-        self.assertEqual(WAITING, line.state)
-        self.assertIn("nothing in the data", line.unblock)
+        # NOT KNOWN since 2026-09-20, and nothing else: BLOCKED is for a road
+        # the game shuts today - a festival that is off, a discontinued thing,
+        # a gate unmet - and WAITING was Compass's own ignorance wearing the
+        # word for something waiting on the rest of the plan.  The row says so
+        # in its own words and nothing sits in unblock.
+        from compass.everywhere import NOT_KNOWN_ROW
+        from compass.projects.plan import NOT_KNOWN
+        self.assertEqual(NOT_KNOWN, line.state)
+        self.assertEqual("", line.unblock)
+        self.assertEqual(NOT_KNOWN_ROW, line.how)
 
 
 class WhoIsHoldingItTests(unittest.TestCase):

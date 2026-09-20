@@ -166,7 +166,9 @@ class Column:
 #: The screen, the printed plan and the tests all take their headers from here
 #: and nowhere else.
 COLUMNS: tuple[Column, ...] = (
-    Column("state", "", "84px"),          # the chip carries the word; the header is blank
+    # 104px, not 84: NOT KNOWN is the longest of the five and it reads on one
+    # line (block 11, section 2, and the picture's own page 1).
+    Column("state", "", "104px"),         # the chip carries the word; the header is blank
     Column("kind", "kind", "70px"),
     Column("step", "step", "1 1 300px"),
     Column("need", "need", "60px", numeric=True),
@@ -242,6 +244,12 @@ class Line:
     other_ways: bool = False
     #: How many of this the owner has pinned to this project.
     pinned: int = 0
+    #: What this line says about his pile: who has these units reserved, and how
+    #: many are left over.  Kept apart from ``how`` because several branches
+    #: below rewrite ``how`` whole - the earned-by-playing table did, and the
+    #: reservation went with it (block 11, section 2) - and this sentence is
+    #: about the pile, not about the road.
+    reserved_note: str = ""
     #: Who says it is done: the API, or the owner, or nobody yet.
     marked: str = ""
     #: True when the owner may tick this himself, because the API cannot see it.
@@ -1097,6 +1105,9 @@ class PlanBuilder:
             return
 
         self._pass_on_waiting(plan)
+        # What waits on a row nobody knows a way to WAITS: the game is not
+        # stopping him (block 11, section 2).
+        self._not_known_never_blocks(plan)
         self._roll_up(plan)
         self._chain(plan)
         # Before the order, because a meta starting within the hour is a line to
@@ -1608,7 +1619,10 @@ class PlanBuilder:
                 if line.state == BLOCKED:
                     line.state, line.unblock = READY, ""
                 return
+            # Not blocked: the game is not stopping him, Compass simply has no
+            # way on record (block 11, section 2).
             said(NOT_KNOWN_ROW)
+            line.state, line.unblock = NOT_KNOWN, ""
             line.unconfirmed = True
 
     def _not_unlocked(self, record: Mapping[str, Any]) -> str:
@@ -2070,6 +2084,18 @@ class PlanBuilder:
                     if c.kind != "recovered" and _act_on(c) and (c.item_id, c.name) != key})
             plan.lines.append(line)
 
+    def _not_known_never_blocks(self, plan: Plan) -> None:
+        """What waits on a row nobody knows a way to WAITS; it is not blocked.
+
+        Block 11, section 2: BLOCKED is kept for a road the game shuts today.
+        """
+        unknown = {l.step for l in plan.lines if l.state == NOT_KNOWN}
+        for line in plan.lines:
+            if line.state != BLOCKED or not unknown:
+                continue
+            if set(line.needs) & unknown and not line.unblock:
+                line.state = WAITING
+
     def _pass_on_waiting(self, plan: Plan) -> None:
         """A step is only ready when everything under it can be done now.
 
@@ -2090,6 +2116,12 @@ class PlanBuilder:
                 # is for something shut from outside, and is never inherited.
                 line.state = WAITING
                 below_it = stopped or waiting
+                # Not the ones the row already names: a line that reads "after
+                # Champion's Wings of Glory (in this plan)" does not also read
+                # "needs Champion's Wings of Glory first" (block 11, section 2).
+                below_it = [b for b in below_it if b.step not in (line.how or "")]
+                if not below_it:
+                    continue
                 said = (f"needs {_names(below_it)} first"
                         + (", and that is blocked" if stopped else ""))
                 if "needs " not in (line.how or ""):
@@ -2279,12 +2311,15 @@ class PlanBuilder:
             if held:
                 words.append(f"{held:,} of the rest used here")
             words.append(f"{spare:,} free" if spare else "none of it left over")
-            line.how = _join(line.how, "; ".join(words))
+            line.reserved_note = "; ".join(words)
+            line.how = _join(line.how, line.reserved_note)
 
         if pinned:
             # The padlock, from this side of it.  The other project's line names
             # who has them; this one says they are his, whether they cover the
             # whole step or only part of it.
+            line.reserved_note = _join(line.reserved_note,
+                                       f"reserved to this project ({pinned:,} pinned)")
             line.how = _join(line.how, f"reserved to this project ({pinned:,} pinned)")
 
         # -- what the vendor asks of him before he may buy ---------------------
@@ -2474,8 +2509,9 @@ class PlanBuilder:
                             line.unblock = ""
                             line.unconfirmed = True
                         else:
-                            line.unblock = step.note or NOT_KNOWN_ROW
-                            line.how = line.unblock
+                            line.how = NOT_KNOWN_ROW
+                            line.unblock = ""
+                            line.state = NOT_KNOWN
 
         # -- the earned-by-playing table, where no database can answer --------
         row = self.earned.find(step.name, step.item_id) if hasattr(self.earned, "find") else None
@@ -2783,6 +2819,22 @@ class PlanBuilder:
             return
         record = self.by_achievement_name.get(asked)
         if record is None:
+            mine = self._a_step_of_this_plan(asked)
+            if mine is not None:
+                # It is not a collection with parts: it is a step of this very
+                # plan, and "check in game" about a row Compass is holding in
+                # its own hand is the plan declining to read itself (block 11,
+                # section 2; the rule is section 5's).
+                item_id, held = mine
+                if held or self.said_done.get(asked):
+                    line.how = line.how.replace(f"requires {asked}",
+                                                f"requires {asked} (you have it)")
+                    return
+                line.how = line.how.replace(f"requires {asked}",
+                                            f"after {asked} (in this plan)")
+                line.state = WAITING if line.state == READY else line.state
+                line.needs = sorted(set(line.needs) | {asked})
+                return
             line.how = line.how.replace(f"requires {asked}",
                                         f"requires {asked} - {CHECK_IN_GAME}")
             line.unconfirmed = True
@@ -2801,6 +2853,21 @@ class PlanBuilder:
         line.needs = sorted(set(line.needs) | {asked})
         if record.get("id") is not None:
             self.asked_for.add(int(record["id"]))
+
+    def _a_step_of_this_plan(self, name: str) -> tuple[int | None, int] | None:
+        """The row of this plan that name belongs to, and how many he holds.
+
+        ``None`` when nothing of this plan is called that.
+        """
+        for (item_id, step_name) in self.demand:
+            if step_name != name:
+                continue
+            held = 0
+            account = self.graph.account
+            if item_id is not None and account is not None:
+                held = int(account.owned_anywhere(item_id) or 0)
+            return item_id, held
+        return None
 
     def _worth_of(self, step: Step, amount: int) -> str:
         """What this much of a currency is worth in gold, if anything says."""
@@ -2873,6 +2940,8 @@ class PlanBuilder:
         prose = self.acquisition_text.get(line.step)
         if prose:
             return _shorten(prose, PROSE_ON_A_LINE)
+        if line.state != DONE:
+            line.state, line.unblock = NOT_KNOWN, ""
         return NOT_KNOWN_ROW
 
     def _chips(self, plan: Plan) -> None:
@@ -3055,6 +3124,16 @@ class PlanBuilder:
     def _summarise(self, plan: Plan, result: CostResult | None) -> None:
         summary = plan.summary
         summary.steps_total = len(plan.lines)
+        for line in plan.lines:
+            # Whatever road it came down, a thing he holds reads "have" (block
+            # 11, section 2: "Astronomic Nexus Ring is done but does not read
+            # 'have'" failed the suite at 7b71480 and at 36d5d7b alike).
+            if line.state == DONE:
+                line.kind = HAVE
+            # What his pile is doing, put back on a line whose words were
+            # rewritten after it was worked out (block 11, section 2).
+            if line.reserved_note and "reserved" not in (line.how or ""):
+                line.how = _join(line.how, line.reserved_note)
         summary.steps_done = sum(1 for l in plan.lines if l.state == DONE)
         # Only what he actually pays for.  A craft's price already contains its
         # ingredients, and those ingredients are lines of their own, so adding
@@ -3087,6 +3166,12 @@ class PlanBuilder:
             # whole chain stays on the line itself.
             cause = _first_cause(blocked[0].unblock) or "nothing says how to unblock it"
             summary.blocked_first = f"{blocked[0].step}: {cause}"
+        unknown = [l for l in plan.lines if l.state == NOT_KNOWN]
+        summary.not_known = len(unknown)
+        if unknown:
+            summary.not_known_first = unknown[0].step
+            if len(unknown) > 1:
+                summary.not_known_first += f" and {len(unknown) - 1:,} more"
 
         if summary.left_to_spend_unknown:
             plan.notes.append(
@@ -3114,7 +3199,7 @@ def build_plan(project: Project, *, graph: Graph, **kwargs: Any) -> Plan:
 
 
 __all__ = ["Column", "Line", "Plan", "PlanBuilder", "Summary", "build_plan", "COLUMNS", "SHOWN",
-           "READY", "WAITING", "BLOCKED", "DONE", "BUY", "CRAFT", "EARN", "FORGE",
+           "READY", "WAITING", "BLOCKED", "DONE", "NOT_KNOWN", "BUY", "CRAFT", "EARN", "FORGE",
            "SEEN_BY_THE_API", "NOT_MEASURED", "CHECK_IN_GAME",
            "earn_words", "is_a_reason", "not_priced", "why_not_priced",
            "NOT_PRICED", "EARNED_NOT_BOUGHT", "NO_LISTING", "OUT_OF_THE_GAME",
