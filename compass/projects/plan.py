@@ -2356,21 +2356,39 @@ class PlanBuilder:
             # road shut today - a festival that is off, a discontinued thing, a
             # gate he has not met - and "I cannot price it" is not one of those.
             line.state = WAITING
-            shut = self._closed_road(step.name)
-            if shut:
-                line.state = BLOCKED               # every road on record has closed
-            line.unblock = (f"the only road on record: {shut}" if shut else
-                            step.note or "nothing in the data says where this comes from")
-            line.how = line.unblock
-            # The structured data has no road.  The wiki often says in prose what
-            # no property records, and its sentence beats "nothing in the data
-            # says where this comes from", which is only true of the structured
-            # part.  Prose is not a measurement, so it is marked check in game.
-            said = self.acquisition_text.get(step.name)
-            if said:
-                line.unblock = f"the wiki says: {_shorten(said, PROSE_ON_A_LINE)}"
-                line.how = _join(line.unblock, CHECK_IN_GAME)
-                line.unconfirmed = True
+            # And before any road is called the only one: is one of them open?
+            # A closed road is never the line's way while a live one exists
+            # (block 10, section 2).  Obsidian Light Pants read 96 of its 147
+            # steps BLOCKED - "the only road on record: sold by Gharr
+            # Leadclaw/Bulk Exchanges (historical)" - while the row's own list
+            # showed two live ways underneath it.
+            open_road = self._open_road(step.name)
+            if open_road is not None:
+                line.source = "open-road"
+                line.kind, line.how = open_road[0], open_road[1]
+                if open_road[0] == EARN:
+                    line.get, line.get_copper = not_priced(EARNED_NOT_BOUGHT), None
+                line.state = READY
+                line.unblock = ""
+                self._time(line, step)
+                if line.time == NOT_MEASURED:
+                    line.state = WAITING
+            else:
+                shut = self._closed_road(step.name)
+                if shut:
+                    line.state = BLOCKED           # every road on record has closed
+                line.unblock = (f"the only road on record: {shut}" if shut else
+                                step.note or "nothing in the data says where this comes from")
+                line.how = line.unblock
+                # The structured data has no road.  The wiki often says in prose what
+                # no property records, and its sentence beats "nothing in the data
+                # says where this comes from", which is only true of the structured
+                # part.  Prose is not a measurement, so it is marked check in game.
+                said = self.acquisition_text.get(step.name)
+                if said:
+                    line.unblock = f"the wiki says: {_shorten(said, PROSE_ON_A_LINE)}"
+                    line.how = _join(line.unblock, CHECK_IN_GAME)
+                    line.unconfirmed = True
 
         # -- the earned-by-playing table, where no database can answer --------
         row = self.earned.find(step.name, step.item_id) if hasattr(self.earned, "find") else None
