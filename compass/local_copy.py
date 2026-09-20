@@ -55,8 +55,10 @@ from .publish import ONLY_UNDER_ENV, PUBLISHED_FILENAME, publishable, published_
 
 RECORD_FILENAME = "local-copy.json"
 LOCK_FILENAME = "local-copy.lock"
-#: What a file is called in the copy until it has landed whole.
-COPYING = ".copying"
+#: What a file is called in the copy until it has landed whole.  The name
+#: itself lives in shared.py, because every loader has to leave it out and two
+#: copies of the same string is how 03:50 on 20 September happened.
+COPYING = shared.COPYING
 #: How often published.json is read from the NAS.
 REFRESH_SECONDS = 60.0
 #: How long one folder's listing may take on the NAS.
@@ -267,6 +269,9 @@ def band_words(settings: Any, *, opened_at: _dt.datetime | None = None) -> str:
     fill = record.get("fill") or {}
     if record.get("filled_at") is None and fill.get("total"):
         return f"copying from the NAS: {int(fill.get('done') or 0):,} of {int(fill['total']):,} files"
+    caught = record.get("catching_up") or {}
+    if caught.get("total"):
+        return catching_up_words(record)
     if not ready:
         return "copying from the NAS"
     if down:
@@ -275,6 +280,30 @@ def band_words(settings: Any, *, opened_at: _dt.datetime | None = None) -> str:
     if opened_at is not None and (refreshed is None or refreshed < opened_at):
         return f"showing the copy from {_hm(copy_time(record))}; refreshing from the NAS"
     return waiting_words(settings)
+
+
+def catching_up_words(record: dict[str, Any]) -> str:
+    """"fetching 165 files from the NAS", while a refresh is still landing.
+
+    Not a failure and not a wait he has to understand: it is what the window is
+    doing, said in files (block 11, section 13).
+    """
+    caught = record.get("catching_up") or {}
+    total = int(caught.get("total") or 0)
+    if not total:
+        return ""
+    done = int(caught.get("done") or 0)
+    left = max(0, total - done)
+    if done:
+        return f"fetching {left:,} more file(s) from the NAS ({done:,} of {total:,} done)"
+    return f"fetching {total:,} file(s) from the NAS"
+
+
+def is_catching_up(settings: Any) -> bool:
+    """Whether the copy is in the middle of fetching files right now."""
+    if not reads_copy(settings):
+        return False
+    return bool((read_record(settings).get("catching_up") or {}).get("total"))
 
 
 def no_copy_words(record: dict[str, Any]) -> str:
@@ -494,13 +523,20 @@ class LocalCopy:
             listings: dict[str, dict[str, tuple[int, int]]] = {}
             for part in due:
                 listings[part.name] = self._listing(part, listings)
+            wanted_now = sum(len(self._to_copy(part, listings[part.name])) for part in due)
             if filling:
-                total = sum(len(self._to_copy(part, listings[part.name])) for part in due)
                 self.record["fill"] = {"started_at": (self.record.get("fill") or {}).get("started_at")
-                                       or self.now().isoformat(), "done": 0, "total": total}
-                if total:
-                    self.log.info("local copy filling %s", fields(files=total, to=str(self.root),
+                                       or self.now().isoformat(), "done": 0, "total": wanted_now}
+                if wanted_now:
+                    self.log.info("local copy filling %s", fields(files=wanted_now, to=str(self.root),
                                                                   note="the first copy from the NAS"))
+                self._save_quietly()
+            elif wanted_now:
+                # A pass that is not the first fill, with files to fetch: the
+                # window says what it is doing rather than reading a folder the
+                # copy is halfway through (block 11, section 13).
+                self.record["catching_up"] = {"started_at": self.now().isoformat(),
+                                              "done": 0, "total": wanted_now}
                 self._save_quietly()
             for part in due:
                 copied, removed, size = self._copy_part(part, listings[part.name],
@@ -509,6 +545,7 @@ class LocalCopy:
                 said["removed"] += removed
                 said["bytes"] += size
                 said["parts"].append(part.name)
+            self.record.pop("catching_up", None)
             said["removed"] += self._remove_pending()
             owner = (parts.get(OWNER_PART) or {}).get("published_at")
             if owner and (first_pass or (mine.get(OWNER_PART) or {}).get("published_at") != owner):
@@ -625,6 +662,9 @@ class LocalCopy:
             if filling:
                 fill = self.record.setdefault("fill", {})
                 fill["done"] = int(fill.get("done") or 0) + 1
+            elif self.record.get("catching_up"):
+                caught = self.record["catching_up"]
+                caught["done"] = int(caught.get("done") or 0) + 1
             if handled % SAVE_EVERY_FILES == 0 or time.monotonic() - self._saved_at >= SAVE_EVERY_SECONDS:
                 self._save_quietly()
         pending = set(self.record.get("to_remove") or [])

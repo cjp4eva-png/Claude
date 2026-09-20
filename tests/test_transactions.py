@@ -142,11 +142,18 @@ class RecorderJobTests(TransactionsBase):
         logger = logging.getLogger("gw2api.market")
         handler = Catch()
         logger.addHandler(handler)
+        # The line this test is about is an INFO one, and a logger nobody has
+        # configured sits at WARNING: without this the test caught nothing at
+        # all and then asserted that nothing contained an id, which it always
+        # did (found while running the suite for block 11).
+        was = logger.level
+        logger.setLevel(logging.INFO)
         try:
             recorder = self.recorder()
             recorder.run_job(recorder.jobs["transactions"])
         finally:
             logger.removeHandler(handler)
+            logger.setLevel(was)
         text = "\n".join(records)
         self.assertIn("transactions", text)
         for forbidden in ("id=1", "id=2", "id=3", "id=9", "id=50", "id=60"):

@@ -20,7 +20,7 @@ import urllib.request
 from pathlib import Path
 from unittest import mock
 
-from compass import local_copy, nas
+from compass import local_copy, nas, shared
 from compass.local_copy import CopyKeeper, CopyRefused, LocalCopy, band_words, copy_ready, health_words, read_record
 
 from tests.compass_support import outside_the_test_folder, temp_root
@@ -422,6 +422,66 @@ class TheWindowOnACopyTests(AMirror):
         finally:
             server.shutdown()
             server.server_close()
+
+
+class BOpensWhileTheCopyIsStillFetchingTests(TheWindowOnACopyTests):
+    """B, opened after A wrote while B was shut (block 11, section 13).
+
+    The real morning: CHINO-DESKTOP had been shut three and a half hours, A had
+    written 165 files, and B's first open said "could not load the data" over a
+    name ending in ".copying" - a file the copy was renaming into place while
+    the screen was being built.
+    """
+
+    def a_half_landed_file(self) -> Path:
+        """What the copy leaves in the folder while a file is landing."""
+        day = self.copy / "archive" / "market" / "account" / "2026-09-20"
+        day.mkdir(parents=True, exist_ok=True)
+        landing = day / f"050558-77ea0413.jsonl.gz.a22f094b{local_copy.COPYING}"
+        landing.write_bytes(b"half of a file")
+        return landing
+
+    def test_b_loads_with_a_file_still_landing_and_says_what_it_is_fetching(self) -> None:
+        from compass.server import AppState
+
+        LocalCopy(self.settings, log=Heard()).refresh()
+        landing = self.a_half_landed_file()
+        # And the copy says it is in the middle of a pass, as it does while it
+        # fetches what A wrote while B was shut.
+        record = dict(local_copy.read_record(self.settings))
+        record["catching_up"] = {"total": 165, "done": 0, "started_at": "2026-09-20T03:50:04+00:00"}
+        local_copy._READ.clear()
+        from gw2api.storage import write_json_atomically
+
+        write_json_atomically(local_copy.record_path(self.settings), record)
+
+        state = AppState(self.settings)
+        state.load()                                   # the load that failed on 20 September
+        self.assertEqual("", state.error or "")
+        graph, _ = state.snapshot()
+        self.assertTrue(graph.reference.items, "the screen has its data")
+        self.assertTrue(landing.is_file(), "the half-landed file is still there; it was skipped")
+        self.assertEqual("fetching 165 file(s) from the NAS", state.copy_is_catching_up())
+
+    def test_a_file_that_goes_between_the_listing_and_the_open_is_skipped(self) -> None:
+        from compass.server import AppState
+
+        LocalCopy(self.settings, log=Heard()).refresh()
+        day = self.copy / "archive" / "market" / "account"
+        gone = sorted(day.rglob("*.jsonl*"))
+        state = AppState(self.settings)
+        real = shared.whole_files
+
+        def list_then_take_one_away(folder, pattern="*.jsonl*", *, recurse=True):
+            found = real(folder, pattern, recurse=recurse)
+            for path in found:
+                if path in gone and path.is_file():
+                    path.unlink()                      # the copy renamed it away
+            return found
+
+        with mock.patch.object(shared, "whole_files", side_effect=list_then_take_one_away):
+            state.load()                               # no fault
+        self.assertEqual("", state.error or "")
 
 
 class TheHealthWindowOnACopyTests(ACopyFixture):

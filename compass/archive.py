@@ -121,10 +121,21 @@ def iter_snapshot(path: Path) -> tuple[dict[str, Any], Iterator[dict[str, Any]],
 
     A ``.part`` file (sweep still running or interrupted) has no trailer;
     ``trailer['complete']`` is False for it.
+
+    A file that has gone between the listing and the open is an empty snapshot
+    with ``trailer['gone']`` set, not a fault.  Every caller here reads a path
+    it has just listed, and on a PC that reads the local copy that listing races
+    the copy: the copy renames a file into place while the screen is being
+    built, and the window used to fail its whole load over it (block 11,
+    section 13).
     """
     header: dict[str, Any] = {}
     trailer: dict[str, Any] = {"complete": False}
-    handle = open_text(path)
+    try:
+        handle = open_text(path)
+    except FileNotFoundError:
+        trailer["gone"] = True
+        return header, iter(()), trailer
     first = handle.readline()
     if first.strip():
         row = json.loads(first)
@@ -207,8 +218,9 @@ def newest_whole(kind_dir: Path, *, look_back: int = 12) -> tuple[Path | None, l
     """The newest finished snapshot of one kind that is whole, and the newer ones that were not."""
     if not kind_dir.is_dir():
         return None, []
-    candidates = sorted(p for p in kind_dir.rglob("*.jsonl*") if p.is_file()
-                        and not p.name.endswith(PART_SUFFIX) and not p.name.endswith(".tmp"))
+    from .shared import whole_files
+
+    candidates = whole_files(kind_dir)
     skipped: list[Path] = []
     for path in reversed(candidates[-look_back:]):
         if is_whole(path):

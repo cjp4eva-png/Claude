@@ -534,7 +534,8 @@ def armory_counts(archive_root: str | Path) -> dict[int, int]:
     root = Path(archive_root) / "market" / "account"
     if not root.is_dir():
         return {}
-    files = sorted((p for p in root.rglob("*.jsonl*") if p.is_file() and not p.name.endswith(".part")),
+    from .shared import whole_files
+    files = sorted(whole_files(root),
                    reverse=True)
     for path in files[:8]:
         try:

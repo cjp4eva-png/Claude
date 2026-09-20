@@ -1404,10 +1404,11 @@ def read_failed_because(problem: Any) -> str:
 
 
 def _complete_files(kind_dir: Path) -> list[Path]:
-    if not kind_dir.is_dir():
-        return []
-    return sorted(p for p in kind_dir.rglob("*.jsonl*") if p.is_file() and not p.name.endswith(".part")
-                  and not p.name.endswith(".tmp"))
+    """Every snapshot of this kind that is finished - and not one the copy from
+    the NAS is still landing (block 11, section 13)."""
+    from .shared import whole_files
+
+    return whole_files(kind_dir)
 
 
 def _when(stamp: str | None) -> str:

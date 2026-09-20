@@ -288,7 +288,9 @@ class Ledger:
         means the lot is read again, so what left really has left.
         """
         root = Path(archive_dir) / "market" / "transactions"
-        files = sorted(p for p in root.rglob("*.jsonl*") if p.is_file() and not p.name.endswith(".part")) if root.is_dir() else []
+        from .shared import whole_files
+
+        files = whole_files(root)
         now = {str(path): _stamp_of(path) for path in files}
         ledger, todo = None, files
         if again is not None and again.read_files and again.manual_path == (Path(manual_path) if manual_path else None) \

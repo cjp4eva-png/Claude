@@ -13,6 +13,37 @@ sharing is an improvement on a read, never a condition of it.
 
 from __future__ import annotations
 
+#: What a file is called in the local copy until it has landed whole, and the
+#: recorder's own two endings for a file it is still writing.  They live here,
+#: in the module with no imports of its own, because every loader has to leave
+#: them out and there must be exactly one of each name (block 11, section 13).
+COPYING = ".copying"
+PART = ".part"
+TMP = ".tmp"
+#: All three: what an unfinished data file is called, whoever is writing it.
+UNFINISHED: tuple[str, ...] = (PART, TMP, COPYING)
+
+
+def whole(path) -> bool:
+    """Whether this name is a finished file rather than one being written."""
+    return not str(getattr(path, "name", path)).endswith(UNFINISHED)
+
+
+def whole_files(folder, pattern: str = "*.jsonl*", *, recurse: bool = True) -> list:
+    """Every finished data file under a folder, in name order.
+
+    A folder that is not there is no files.  A name still carrying one of the
+    unfinished endings is not a file anybody may read: the recorder is still
+    writing it, or the copy from the NAS has not finished landing it.
+    """
+    from pathlib import Path as _Path
+
+    root = _Path(folder)
+    if not root.is_dir():
+        return []
+    found = root.rglob(pattern) if recurse else root.glob(pattern)
+    return sorted(p for p in found if p.is_file() and whole(p))
+
 import os
 from pathlib import Path
 from typing import Any, BinaryIO

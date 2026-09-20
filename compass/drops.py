@@ -39,6 +39,7 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
 from .archive import iter_snapshot
+from .shared import whole_files
 from .blackbox import (COIN_ID, KIND_COIN, KIND_CURRENCY, KIND_DROP, KIND_MOVE, KIND_PURCHASE,
                        KIND_SALE, KIND_SPENT, KIND_USED, Event)
 from .manifest import parse_time
@@ -141,10 +142,10 @@ class Holdings:
         files: list[Path] = []
         if earlier:
             # Only the last read of the previous day, not the whole of it.
-            before = sorted(earlier[-1].glob("*.jsonl*"))
+            before = whole_files(earlier[-1], recurse=False)
             files += before[-1:]
         for folder in keep:
-            files += sorted(folder.glob("*.jsonl*"))
+            files += whole_files(folder, recurse=False)
         only = {int(i) for i in wanted} if wanted is not None else None
         times, totals = _read(files, only, gear=False)
         gear_files = cls._files_under(Path(archive_dir) / "market" / "account", asked)
@@ -160,10 +161,10 @@ class Holdings:
         files: list[Path] = []
         earlier = [f for f in folders if asked and f.name < asked[0]]
         if earlier:
-            files += sorted(earlier[-1].glob("*.jsonl*"))[-1:]
+            files += whole_files(earlier[-1], recurse=False)[-1:]
         for folder in folders:
             if folder.name in asked:
-                files += sorted(folder.glob("*.jsonl*"))
+                files += whole_files(folder, recurse=False)
         return files
 
     def _gear_at(self, item_id: int, at: _dt.datetime) -> int:

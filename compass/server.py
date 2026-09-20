@@ -3123,6 +3123,17 @@ class AppState:
 
         return band_words(self.settings, opened_at=self.opened_at)
 
+    def copy_is_catching_up(self) -> str:
+        """What the copy is fetching right now, or "" when it is not fetching."""
+        if not self.reads_copy:
+            return ""
+        try:
+            from .local_copy import catching_up_words, read_record
+
+            return catching_up_words(read_record(self.settings))
+        except Exception:  # noqa: BLE001 - a word on a screen is never a crash
+            return ""
+
     def wait_for_the_copy(self) -> bool:
         """Until what the window loads from has landed in the copy; the stage says how far.
         False when the window closed first."""
@@ -3169,9 +3180,19 @@ class AppState:
             try:
                 self.load()
             except Exception as exc:  # noqa: BLE001 - the window must still open and say what failed
-                self.error = f"could not load the data: {exc}"
-                self.stage = "failed"
-                self.log.warning("window data failed to load: %s", exc)
+                # A load that failed while the copy was still fetching files is
+                # the race, not a fault of the data: the window says what it is
+                # doing and loads again on the next pass, which is what it did
+                # anyway thirty seconds later on 20 September - after showing
+                # him "could not load the data" (block 11, section 13).
+                catching = self.copy_is_catching_up()
+                if catching:
+                    self.stage = catching
+                    self.log.info("window data will load again once the copy has caught up: %s", exc)
+                else:
+                    self.error = f"could not load the data: {exc}"
+                    self.stage = "failed"
+                    self.log.warning("window data failed to load: %s", exc)
             try:
                 self.check_the_game_build()
             except Exception as exc:  # noqa: BLE001 - the window opens whatever the API says

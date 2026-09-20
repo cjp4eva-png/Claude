@@ -107,9 +107,10 @@ class SeriesStore:
         would leave its points out of the series for good.
         """
         done = self.folded()
-        return sorted(p.name for p in Path(folder).rglob("*.jsonl*")
-                      if p.is_file() and not p.name.endswith((".part", ".tmp"))
-                      and p.name not in done and p.name not in self._incomplete)
+        from .shared import whole_files
+
+        return sorted(p.name for p in whole_files(folder)
+                      if p.name not in done and p.name not in self._incomplete)
 
     def _folded_from_the_series(self) -> set[str]:
         """Every snapshot no newer than the newest point the series holds."""
@@ -124,7 +125,9 @@ class SeriesStore:
             return set()
         from .archive import snapshot_time
 
-        return {p.name for p in self._prices_dir.rglob("*.jsonl*")
+        from .shared import whole_files
+
+        return {p.name for p in whole_files(self._prices_dir)
                 if (snapshot_time(p) or newest) <= newest.replace(microsecond=0)}
 
     def _save_folded(self) -> None:
@@ -146,8 +149,9 @@ class SeriesStore:
             return []
         self._prices_dir = prices_dir
         done = self.folded()
-        candidates = sorted(p for p in prices_dir.rglob("*.jsonl*") if p.is_file() and not p.name.endswith(".part")
-                            and not p.name.endswith(".tmp") and p.name not in done)
+        from .shared import whole_files
+
+        candidates = [p for p in whole_files(prices_dir) if p.name not in done]
         folded: list[Path] = []
         changed_list = False
         for path in candidates[: limit] if limit else candidates:
@@ -289,14 +293,15 @@ class SeriesStore:
 
         day = self._prices_dir / _day(at)
         where = "the archive"
-        snapshot = near(sorted(day.glob("*.jsonl*")) if day.is_dir() else [])
+        from .shared import whole_files
+
+        snapshot = near(whole_files(day, recurse=False))
         if snapshot is None and self.nas_prices_dir is not None:
             # A day more than seven days old has moved to the NAS: it is read there.
             moved = self.nas_prices_dir / _day(at)
             where = "the archive or on the NAS"
             try:
-                snapshot = near(nas.look(moved, lambda p: sorted(Path(p).glob("*.jsonl*")) if Path(p).is_dir() else [],
-                                         seconds=30))
+                snapshot = near(nas.look(moved, lambda p: whole_files(p, recurse=False), seconds=30))
             except nas.NasNotAnswering as exc:
                 self._say("price series: the snapshot of %s is not on this PC and %s; those points stay lost",
                           at.isoformat(), exc)
@@ -452,10 +457,14 @@ class SeriesStore:
     def usage(self) -> dict[str, Any]:
         total = 0
         files = 0
-        for path in self.root.rglob("*.jsonl*") if self.root.is_dir() else ():
-            if path.is_file():
+        from .shared import whole_files
+
+        for path in whole_files(self.root):
+            try:
                 total += path.stat().st_size
-                files += 1
+            except OSError:
+                continue                  # it went while we were counting
+            files += 1
         return {"bytes": total, "files": files, "days": len(self.days())}
 
 
