@@ -750,16 +750,33 @@ def _recipe_words(recipe: Any) -> str:
 
 
 def _without_doubles(found: Sequence[Way]) -> list[Way]:
-    """One way per (kind, words): two sources saying the same thing are one way."""
+    """One way per kind and per seller: two sources saying the same thing are one.
+
+    The wiki says "sold by Astral Ward Protector (Wizard's Ascent)" and gw2.app
+    says "Astral Ward Protector (Wizard's Ascent), Wizard's Ascent - 250 Static
+    Charge".  That is one seller, and the one that says what it costs is the
+    one to keep; the sources are asked in that order, so keeping the first is
+    keeping the fuller (his rule of block 10: each seller once).
+    """
     out: list[Way] = []
     seen: set[tuple[str, str]] = set()
     for way in found:
-        key = (way.kind, _key(way.words))
+        key = (way.kind, _key(_who(way.words)))
         if key in seen or not way.words:
             continue
         seen.add(key)
         out.append(way)
     return out
+
+
+def _who(words: str) -> str:
+    """The name at the front of a way's words, without the source's phrasing."""
+    said = str(words or "").strip()
+    for lead in ("sold by ", "it comes out of ", "open "):
+        if said.lower().startswith(lead):
+            said = said[len(lead):]
+            break
+    return said.split(",")[0].strip()
 
 
 __all__ = ["Everywhere", "Way", "Ingredient", "SENTENCES", "NOT_KNOWN_ROW", "NOT_KNOWN_COST",

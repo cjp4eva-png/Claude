@@ -598,6 +598,24 @@ def _how_many(record: Mapping[str, Any], progress: Any) -> int:
     return max(counts) if counts else 0
 
 
+def _trimmed(words: str, place: str) -> str:
+    """"Astral Ward Protector (Wizard's Ascent), Wizard's Ascent" said once."""
+    said = str(words or "")
+    if place and f"({place})" in said:
+        said = said.replace(f"({place})", "").replace("  ", " ")
+    return said.replace(" ,", ",").strip()
+
+
+def _plural_units(name: str, many: int) -> str:
+    """"250 Static Charge", "1,630 Static Charge" - a currency keeps its name."""
+    return str(name or "")
+
+
+def _who_of(words: str) -> str:
+    """The seller at the front of a way's words."""
+    return str(words or "").split(",")[0].strip()
+
+
 def _seller_of(where: str) -> str:
     """The name at the front of a vendor's where-words."""
     return re.split(r"[/,;(]", str(where or ""), 1)[0].strip()
@@ -1147,6 +1165,11 @@ class PlanBuilder:
         self._not_known_never_blocks(plan)
         self._roll_up(plan)
         self._chain(plan)
+        # What he already holds is spent first, and the row says so (block 11,
+        # section 5).  After the roll-up, because a row's words must be about
+        # the number the row ends up showing - written before it, "buy 1 now,
+        # the other 5 the other way" sat on a row that needed 5.
+        self._spend_what_he_holds(plan)
         # Before the order, because a meta starting within the hour is a line to
         # start now and the order is where that is decided.
         self._timed(plan)
@@ -2131,7 +2154,13 @@ class PlanBuilder:
                     # Vicious Claw per throw, and those twenty-eight are part of
                     # the two hundred, not twenty-eight more wanted.
                     continue
-                if _act_on(node):
+                # A wallet currency is counted whole, even where the wallet
+                # already covers that purchase: the row says what the PLAN
+                # wants of it, and "need 70, have 60" was the plan counting
+                # only what his own sixty had not already paid for (block 11,
+                # section 5).  It still earns no row of its own where nothing
+                # is left to earn - that is _act_on's business, and _walk's.
+                if _act_on(node) or (node.kind == "currency" and node.name != "Coin"):
                     if within is not None:
                         # Which parent wanted how much of it, so a cost shared by
                         # several is split between them rather than given whole
@@ -2925,6 +2954,94 @@ class PlanBuilder:
     #: Where WvW rank comes from, in his own words: the same World versus World
     #: this plan already sends him to for tickets.
     HOW_RANK_COMES = "rank comes from playing World versus World"
+
+    def _spend_what_he_holds(self, plan: Plan) -> None:
+        """His wallet, shared out over the rows it can buy - once.
+
+        Cheapest step first: sixty PvP League Tickets buy the Certificate of
+        Support (25), the Recruit's Wings (10) and the Veteran's (20), and that
+        is three steps done rather than one.  What is left over is what the
+        next row is told it has.
+        """
+        wanted: list[tuple[int, int, Line, Any, Any]] = []   # (each, order, line, cost, way)
+        for at, line in enumerate(plan.lines):
+            if line.state in (DONE, BLOCKED) or line.said_done_at or line.short <= 0:
+                continue
+            if line.kind in (CRAFT, FORGE, COMBINE) or line.needs:
+                # A row that is MADE has its ingredients on the plan beneath it.
+                # Swapping its route for a purchase would leave those rows there
+                # and count the thing twice - the plan truths caught it on
+                # Ad Infinitum's Mystic Clover.
+                continue
+            if "replacement" in (line.how or "").lower():
+                # An offer the wiki calls a repurchase is not the road, whatever
+                # his wallet could pay for it with.
+                continue
+            found = self._the_wallets_way(line)
+            if found is not None:
+                wanted.append((found[0], at, line, found[1], found[2]))
+        left: dict[str, int] = {}
+        for each, _at, line, cost, way in sorted(wanted, key=lambda one: (one[0], one[1])):
+            purse = left.get(cost.name)
+            if purse is None:
+                purse = int(self._in_the_wallet(cost.name) or 0)
+            can = min(line.short, purse // each) if each else 0
+            if can <= 0:
+                left[cost.name] = purse
+                continue
+            self._say_the_wallet_buys(line, can, each, cost, way, purse)
+            left[cost.name] = purse - can * each
+
+    def _the_wallets_way(self, line: Line) -> tuple[int, Any, Any] | None:
+        """The cheapest way his wallet could pay for: ``(each, cost, way)``."""
+        if line.item_id is None:
+            return None
+        try:
+            ways = self.everywhere.ways(item_id=int(line.item_id), name=line.step)
+        except Exception:                                # noqa: BLE001 - a source that will not answer
+            return None
+        best: tuple[int, Any, Any] | None = None
+        for way in ways:
+            if way.kind != BUY:
+                continue
+            costs = [one for one in (way.ingredients or ()) if one.is_currency]
+            if len(costs) != 1 or costs[0].quantity <= 0 or not costs[0].name:
+                continue
+            if not self._in_the_wallet(costs[0].name):
+                continue
+            each = int(costs[0].quantity)
+            if best is None or each < best[0]:
+                best = (each, costs[0], way)
+        return best
+
+    def _say_the_wallet_buys(self, line: Line, can: int, each: int, cost: Any, way: Any,
+                             purse: int) -> None:
+        """What his wallet buys on this row, in the row's own words."""
+        spend = can * each
+        where = _trimmed(way.words or way.place, way.place)
+        line.get = f"{can:,} now: {spend:,} {cost.name}"
+        line.get_copper = None
+        # Never "the other 4": on this plan "the other N" means the whole of
+        # what is short, and a pass below rewrites it to that number.  What is
+        # left after the wallet has done its share is said by the way that is
+        # still on the line behind this one.
+        if can >= line.short:
+            said = (f"buy it now from {where}" if can == 1
+                    else f"buy all {can:,} now from {where}")
+        else:
+            said = f"buy {can:,} now from {where}"
+        said += f", with {spend:,} of your {purse:,} {cost.name}"
+        line.how = _join(said, line.how) if can < line.short else said
+        if way.waypoint and way.waypoint not in line.waypoints:
+            line.waypoints.append(way.waypoint)
+        line.kind = BUY
+        # A purchase is instant; "pace not measured yet" was the row still
+        # wearing the time of the earning it no longer asks him to do.
+        line.time = "instant"
+        if can >= line.short and line.state == WAITING and not line.needs:
+            # Nothing is under it and his own wallet pays for it: that is
+            # something he can go and do now.
+            line.state = READY
 
     def _rank_gate(self, line: Line) -> None:
         """A rank the game wants, checked against his account.

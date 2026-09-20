@@ -205,6 +205,11 @@ class EveryPlanTellsTheTruthTests(unittest.TestCase):
                     or "discontinued" in said or "festival" in said
                     or "not trained" in said or "and that is blocked" in said
                     or "not unlocked yet" in said
+                    # A rank the game will not sell to him below (block 11,
+                    # section 4c), and a recipe he has not learned: both are the
+                    # game stopping him today, and both say how to open it.
+                    or "reach wvw rank" in said
+                    or "must be learned" in said or "not unlocked on this account" in said
                     or "the only road on record" in said)
             self.assertTrue(shut, f"{name}/{line.step} is blocked but nothing is shut: {said[:110]}")
 

@@ -65,11 +65,17 @@ UNLOCKING = ("to unlock", "is unlocked", "unlocked by", "unlocked after", "unloc
              "unlocked when", "can be unlocked", "unlock the collection", "before unlocking",
              "unlock this collection")
 
+#: How the wiki starts a sentence that corrects the game's own instruction text.
+CORRECTS = ("actually,", "in fact,")
+
 #: What the row says when the page does not say.  Never a guess: the honest
 #: answer is that nobody has written it down (block 11, section 4b).
 NOT_ON_THE_PAGE = "nothing on record says what unlocks it"
 
-_SENTENCE = re.compile(r"(?<=[.!?])\s+")
+#: A sentence ends at a full stop - or at the quotation mark after one, which
+#: is how the wiki ends its quotation of the game's instruction text before it
+#: corrects it ("... in the Fractals of the Mists." Actually, ...).
+_SENTENCE = re.compile(r"(?<=[.!?\u201d\u2019\"'])\s+")
 _NOTES = re.compile(r"==\s*Notes\s*==(.*?)(?=\n==[^=]|\Z)", re.S | re.I)
 _LEAD = re.compile(r"\A(.*?)(?=\n==[^=]|\Z)", re.S)
 #: The wiki's own words are often a quotation of the game's instruction text,
@@ -113,9 +119,16 @@ class Unlock:
         said = ""
         for text in (notes, lead):
             found = [s.strip() for s in _SENTENCE.split(text) if _about_unlocking(s)]
-            if found:
-                said = " ".join(found)[:_HOW_LONG].strip()
-                break
+            if not found:
+                continue
+            # Where the wiki quotes the game's own instruction text and then
+            # corrects it - "Actually, you need to craft Unbound ... and then
+            # talk to Kelvei" - the correction is the sentence a row wants: it
+            # is what he does, and it does not drag a quotation full of colons
+            # onto the line (block 11, section 5).
+            better = [one for one in found if one.lower().startswith(CORRECTS)]
+            said = " ".join(better or found)[:_HOW_LONG].strip()
+            break
         got = row.get("achievement_id")
         return cls(page=str(row.get("page") or ""),
                    achievement_id=int(got) if got not in (None, "") else None,
