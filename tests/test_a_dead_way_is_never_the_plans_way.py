@@ -76,10 +76,19 @@ class AClosedRoadBlocksNothingWhileOneIsOpenTests(unittest.TestCase):
         self.assertIn("historical, no longer available", line.how)
 
     def test_with_nothing_on_record_at_all_it_is_not_blocked(self) -> None:
-        # Not knowing where a thing comes from is not a road shut today.
+        # Not knowing where a thing comes from is not a road shut today.  Since
+        # block 11's section 2 it is not "waiting" either: NOT KNOWN is its own
+        # state, because waiting says something will come and this says nobody
+        # knows how.
+        from compass.projects import NOT_KNOWN
+
         line = a_line()
-        self.assertEqual(WAITING, line.state)
-        self.assertIn("nothing says where this comes from", line.how)
+        self.assertEqual(NOT_KNOWN, line.state)
+        self.assertNotEqual(BLOCKED, line.state, "the game is not stopping him")
+        # And the words are the one sentence only this lookup may say (block
+        # 11, section 1), with what to do about it.
+        self.assertIn("Compass does not know how this is got", line.how)
+        self.assertIn("record how it is made", line.how)
 
 
 class OneRowPerSellerTests(unittest.TestCase):

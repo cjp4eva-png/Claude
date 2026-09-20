@@ -159,7 +159,11 @@ class TheWikiFillsTheBlanksTests(unittest.TestCase):
                               acquisition_text={"Mordrem Bloom": "Rewards for successful event completion"})
         step = Step("unknown", 99, "Mordrem Bloom", 1, None, "unknown", "nothing says where this comes from")
         line = builder._line(step, Plan(project=Project(name="x")))
-        self.assertIn("the wiki says:", line.how)
+        # "the wiki says:" was taken off the rows in block 11's section 7: a
+        # row says what to do, not which source said it.
+        self.assertNotIn("the wiki says:", line.how)
+        self.assertNotIn("check in game", line.how.split(";")[0],
+                         "the sentence stands in front of the fallback")
         self.assertIn("successful event completion", line.how)
 
     def test_a_row_the_owner_filled_in_keeps_his_words(self) -> None:

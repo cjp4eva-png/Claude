@@ -27,6 +27,7 @@ from .plan import (
     EARN,
     FORGE,
     Line,
+    NOT_KNOWN,
     Plan,
     PlanBuilder,
     READY,
@@ -59,7 +60,7 @@ __all__ = [
     "Earned", "EarnedTable", "EARNED_SEED",
     "Project", "ProjectStore", "PRIORITIES", "DEFAULT_PRIORITY", "KINDS", "matches",
     "Line", "Plan", "PlanBuilder", "Summary", "build_plan", "COLUMNS", "Column", "SHOWN",
-    "READY", "WAITING", "BLOCKED", "DONE", "BUY", "CRAFT", "EARN", "FORGE",
+    "READY", "WAITING", "BLOCKED", "NOT_KNOWN", "DONE", "BUY", "CRAFT", "EARN", "FORGE",
     "Claim", "Overlap", "Reservations", "RULE", "overlaps", "pin", "plan_all",
     "what_he_holds",
 ]

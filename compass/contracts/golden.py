@@ -1198,6 +1198,83 @@ def _mistlock_is_drawn(ctx: Mapping[str, Any]) -> tuple[bool, str]:
                   f"with the wiki's picture carried")
 
 
+def _rows_of_a_wiki_load(ctx: Mapping[str, Any], folder: str, name: str) -> tuple[list, str]:
+    """Every row of one of block 11's wiki loads, or why it could not be read.
+
+    A load the refresh job has not fetched on this PC is not a wrong answer: it
+    is a question that cannot be asked yet, and it says so (block 11, section 4).
+    """
+    path = _reference(ctx, folder, name)
+    if path is None:
+        return [], f"{folder} has not been pulled on this PC yet"
+    rows = []
+    try:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if not line:
+                continue
+            row = json.loads(line)
+            if isinstance(row, Mapping) and "_compass" in row:
+                continue
+            rows.append(row)
+    except (OSError, ValueError) as exc:
+        return [], f"{folder} could not be read: {exc}"
+    return rows, ""
+
+
+def _auric_basin_chest_meta(ctx: Mapping[str, Any]) -> tuple[bool, str, str]:
+    rows, why = _rows_of_a_wiki_load(ctx, "wiki-metas", "metas.jsonl")
+    if why:
+        return True, "", why
+    found = [r for r in rows if str(r.get("chest", "")).startswith("Auric Basin")]
+    if not found:
+        return False, f"no Auric Basin chest among {len(rows)} chest(s)", ""
+    row = found[0]
+    if str(row.get("meta")) != "Battle in Tarir" or str(row.get("map")) != "Auric Basin":
+        return False, f"{row.get('meta')!r} on {row.get('map')!r}", ""
+    return True, f"{row['meta']}, in {row['map']}, over {len(rows)} chest(s)", ""
+
+
+def _collections_that_say_what_unlocks_them(ctx: Mapping[str, Any]) -> tuple[bool, str, str]:
+    rows, why = _rows_of_a_wiki_load(ctx, "wiki-unlocks", "unlocks.jsonl")
+    if why:
+        return True, "", why
+    pages = {str(r.get("page")) for r in rows}
+    if len(rows) < 300:
+        return False, f"only {len(rows)} collection(s) say what unlocks them", ""
+    if not any(p.startswith("Coalescence I") for p in pages):
+        return False, f"{len(rows)} collection(s), and Coalescence I is not among them", ""
+    return True, f"{len(rows)} collections, Coalescence I: Unbridled among them", ""
+
+
+def _wings_of_war_rank(ctx: Mapping[str, Any]) -> tuple[bool, str, str]:
+    rows, why = _rows_of_a_wiki_load(ctx, "wiki-ranks", "ranks.jsonl")
+    if why:
+        return True, "", why
+    wings = {str(r.get("page")): r for r in rows if "Wings of War" in str(r.get("page"))}
+    if len(wings) < 4:
+        return False, f"{len(wings)} Wings of War among {len(rows)} item(s)", ""
+    said = wings.get("Commander's Wings of War") or {}
+    text = " ".join(str(said.get(key) or "") for key in ("lead", "acquisition", "notes"))
+    if "350" not in text:
+        return False, "the Commander's wings page names no rank 350", ""
+    return True, (f"rank 350 on the Commander's Wings of War page, one of {len(wings)} "
+                  f"Wings of War over {len(rows)} item(s) a WvW seller offers"), ""
+
+
+def _heart_of_thorns_act_one(ctx: Mapping[str, Any]) -> tuple[bool, str, str]:
+    rows, why = _rows_of_a_wiki_load(ctx, "wiki-achievement-parts", "achievement-parts.jsonl")
+    if why:
+        return True, "", why
+    found = [r for r in rows if int(r.get("achievement_id") or 0) == 2314]
+    if not found:
+        return False, f"achievement 2314 is not among {len(rows)} row(s)", ""
+    parts = found[0].get("parts") or []
+    if len(parts) < 10 or str((parts[0] or {}).get("name")) != "Rally to Maguuma":
+        return False, f"{len(parts)} step(s), the first {((parts[0] or {}).get('name') if parts else None)!r}", ""
+    return True, f"{len(parts)} steps, the first of them {parts[0]['name']}", ""
+
+
 ASKERS: dict[str, Callable[[Mapping[str, Any]], tuple[bool, str]]] = {
     "waypoint-icon-is-the-games-own": _waypoint_icon,
     "mistlock-sanctuary-is-drawn-by-the-service": _mistlock_is_drawn,
@@ -1240,6 +1317,11 @@ ASKERS: dict[str, Callable[[Mapping[str, Any]], tuple[bool, str]]] = {
     "hero-points-unknown": _hero_points_unknown,
     "gift-of-battle-reward-track": _gift_of_battle_track,
     "mystic-clover-magnetite-vendor": _mystic_clover_vendor,
+    # Block 11, section 4's four loads: each contract is asked something real.
+    "auric-basin-chest-meta": _auric_basin_chest_meta,
+    "collections-that-say-what-unlocks-them": _collections_that_say_what_unlocks_them,
+    "warbringer-wings-want-a-rank": _wings_of_war_rank,
+    "heart-of-thorns-act-one-parts": _heart_of_thorns_act_one,
 }
 
 

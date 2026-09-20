@@ -1,462 +1,502 @@
 {
-  "what": "Facts the data must be able to answer, after every load and every code change. These test the purpose rather than the plumbing: a count can stay the same while the answer it is supposed to support quietly changes. Every answer below was measured against the adopted data on 2026-09-11. The owner adds more from what he knows.",
-  "measured_at": "2026-09-11",
-  "questions": [
-    {
-      "id": "gift-of-battle-reward-track",
-      "asks": "Where does Gift of Battle come from?",
-      "answer": "reward 40 of 40 of the Gift of Battle Item Reward Track, in WvW",
-      "source": "wiki",
-      "needs": [
-        "wiki-requirements"
-      ],
-      "after_adoption": true,
-      "note": "Only reachable through the reward-track sub-object; the Rewards item query never sees it. Verified against the wiki directly on 2026-09-11; it cannot pass until the pull carrying that query is adopted."
-    },
-    {
-      "id": "gift-of-exploration-gives-two",
-      "asks": "How many Gifts of Exploration does one Central Tyria world completion give?",
-      "answer": "two, which is what a first-generation legendary needs",
-      "source": "curated",
-      "needs": [
-        "earned-by-playing"
-      ],
-      "after_adoption": false
-    },
-    {
-      "id": "mystic-clover-magnetite-vendor",
-      "asks": "Is there a vendor who sells Mystic Clover for Magnetite Shards?",
-      "answer": "yes, at least one",
-      "source": "wiki",
-      "needs": [
-        "wiki-requirements"
-      ],
-      "after_adoption": true,
-      "note": "Needs acquisition filed under the item. The old pull filed it under the vendor and could not answer this at all."
-    },
-    {
-      "id": "advanced-logistics-tier",
-      "asks": "Which tier of Pact Commander is Advanced Logistics, in which region, and does the account have it?",
-      "answer": "the fifth tier of Pact Commander, region Tyria; the API's level 4 means the fifth tier is trained, so the account has it",
-      "source": "api",
-      "needs": [
-        "api-masteries"
-      ],
-      "after_adoption": false,
-      "note": "The API's level is the zero-based index of the highest trained tier. On screen the tier is always the 1-based number."
-    },
-    {
-      "id": "aurora-recipe-ingredients",
-      "asks": "What does Aurora's recipe need?",
-      "answer": "Spark of Sentience, Mystic Tribute, Gift of Sentience and Gift of Draconic Mastery, in the Mystic Forge",
-      "source": "curated",
-      "needs": [
-        "mysticcrafting"
-      ],
-      "after_adoption": false,
-      "disagrees_with_the_brief": "The brief said Aurora's recipe needs a Gift of Aurora. No item of that name exists in the game data, and Aurora has no crafting recipe at all: it is made in the Mystic Forge from the four above. Recorded as measured, and raised at checkpoint A for the owner to settle."
-    },
-    {
-      "id": "all-characters-readable",
-      "asks": "Can every character be read by name?",
-      "answer": "all 27, accents included",
-      "source": "api",
-      "needs": [],
-      "after_adoption": false,
-      "note": "Twenty of the 27 failed before path segments were percent-encoded."
-    },
-    {
-      "id": "hero-points-unknown",
-      "asks": "How many hero points has each character taken?",
-      "answer": "unknown; the API answers with an empty list for every character, and that is never reported as zero",
-      "source": "api",
-      "needs": [],
-      "after_adoption": false,
-      "note": "A known ArenaNet defect since End of Dragons. The training endpoint is empty too."
-    },
-    {
-      "id": "battle-master-offer-is-historical",
-      "asks": "Is Gift of Battle sold by the Battle Master?",
-      "answer": "no, that offer is historical: the wiki marks it Has availability Historical and Is historical true, and it was removed in 2016",
-      "source": "measured against the wiki on 2026-09-11: [[Sells item::Gift of Battle]] returns Battle Master#vendor1 with Has availability = Historical",
-      "after_adoption": true,
-      "note": "About 4,500 of the 75,514 vendor offers are marked historical. Without the availability fields a vendor removed ten years ago reads exactly like one standing in Lion's Arch today."
-    },
-    {
-      "id": "conflux-is-made-in-the-forge",
-      "asks": "How is Conflux made?",
-      "answer": "in the Mystic Forge, from a Gift of the World, a Mist Band, a Mystic Tribute and a Gift of Conquering; and nothing discontinued anywhere in the plan",
-      "source": "wiki",
-      "needs": [
-        "wiki-requirements"
-      ],
-      "after_adoption": true,
-      "note": "Grandmaster Craftsman Hobbs used to exchange a Slumbering Conflux for it. That road closed with the Legendary Armory in 2021, and the wiki marks the Slumbering Conflux itself Discontinued - no vendor offer involved, so offer-level availability never sees it. A plan that still offers the exchange sends him to make something that cannot be made. Two of the three forge recipes differ only in which Mist Band they take, and which of those the plan picks is decided by what the two cost that hour: this asked for the attuned one by name and so answered differently on 15 September against code that had not changed. It asks for a Mist Band now, and says which one the plan is on without resting on it."
-    },
-    {
-      "id": "meditation-logbook-forge-recipe",
-      "asks": "How is the Meditation Logbook made?",
-      "answer": "in the Mystic Forge, from a Transcendental Ink, a Transcendental Binding, a Transcendental Parchment and 100 Pulsing Brandspark",
-      "source": "wiki",
-      "needs": [
-        "wiki-requirements",
-        "mysticcrafting"
-      ],
-      "after_adoption": true,
-      "note": "The game's API publishes crafting recipes and not one Mystic Forge recipe, so until the wiki's own recipe records were pulled the addon database was the only source and nothing checked it. This asks both and expects them to agree."
-    },
-    {
-      "id": "held-inputs-stay-on-the-plan",
-      "asks": "On the Coalescence plan, what does the Meditation Logbook need?",
-      "answer": "four inputs beneath it - Transcendental Ink, Transcendental Binding, Transcendental Parchment and 100 Pulsing Brandspark - with the Brandspark marked done and reserved to the project",
-      "source": "api",
-      "needs": [
-        "wiki-requirements",
-        "mysticcrafting",
-        "api-items"
-      ],
-      "after_adoption": true,
-      "note": "An input he already holds enough of was dropped from the plan entirely. A hundred of his hundred and seventy-five Pulsing Brandspark are spoken for by Coalescence the moment he commits to it, and safe-to-sell on the Item screen moved for a reason nothing on the screen said."
-    },
-    {
-      "id": "elegy-mosaics-coalescence-needs",
-      "asks": "How many Elegy Mosaics does Coalescence need?",
-      "answer": "the plan's own total over every parent that wants them, never one parent's share",
-      "source": "api",
-      "needs": [
-        "wiki-requirements",
-        "mysticcrafting",
-        "api-items"
-      ],
-      "after_adoption": true,
-      "note": "Four mount spirits want seventy-five each and the Funerary Incense route wants more again; the line said 75, which is the first parent's share and nobody's answer."
-    },
-    {
-      "id": "which-mist-band-conflux-uses",
-      "asks": "Which Mist Bands can Conflux be made from, and is the one he already has counted?",
-      "answer": "both: one forge recipe on record takes the plain Mist Band (Infused) and another takes the Attuned Mist Band (Infused); the attuned one he already has is counted whether it is in his bags or on a character's finger, and whichever band the plan is on, that step is met or priced",
-      "source": "api",
-      "needs": [
-        "wiki-requirements",
-        "mysticcrafting",
-        "api-items"
-      ],
-      "after_adoption": true,
-      "note": "Conflux has three forge recipes.  The plan took the one with a plain Mist Band and priced buying one for a hundred fractal relics, while the attuned one the second recipe takes was on a character's finger: holdings leave out equipped gear because it cannot be sold, which is a different question from whether a route can use it.  It used to ask for the attuned route by name, and the two routes are told apart by what they cost that hour, so on 15 September it twice answered \"the plan uses the plain Mist Band\" against identical code and then answered correctly again.  What the defect really was does not move with prices: both bands are ways, and a band he owns is counted wherever it sits."
-    },
-    {
-      "id": "nothing-in-coalescence-is-blocked",
-      "asks": "Is anything in Coalescence blocked for being short of something he can go and earn?",
-      "answer": "no; the only thing shut is the collection the game has not unlocked yet, and its parts",
-      "source": "api",
-      "needs": [
-        "wiki-requirements",
-        "mysticcrafting",
-        "api-items"
-      ],
-      "after_adoption": true,
-      "note": "Being short of tickets, insights or mosaics is waiting, not blocking: he can go and get them. Coalescence I is different - the game has not given him the collection at all."
-    },
-    {
-      "id": "coalescence-collections",
-      "asks": "Which collections does Coalescence need?",
-      "answer": "Coalescence I: Unbridled, II: The Gift and III: Culmination, each with its parts in the plan",
-      "source": "api",
-      "needs": [
-        "api-achievements",
-        "mysticcrafting"
-      ],
-      "after_adoption": true,
-      "note": "Two of the three were missing entirely: their vendor offers said \"requires Coalescence III: Culmination (not checked)\" and were priced at a gold each."
-    },
-    {
-      "id": "coalescence-i-needs-unlocking",
-      "asks": "What does Coalescence I need before its parts count?",
-      "answer": "not unlocked yet; loot a victory chest from any raid encounter",
-      "source": "wiki",
-      "needs": [
-        "api-achievements",
-        "wiki-acquisition"
-      ],
-      "after_adoption": false,
-      "note": "The API flags the collection RequiresUnlock and his achievements do not mention it at all, which is the game saying he has not been given it. What unlocks it is the sentence on the collection's own wiki page, under Notes."
-    },
-    {
-      "id": "no-developer-text-on-any-line",
-      "asks": "Does any line of any plan carry developer text, or say \u201cnot priced\u201d without saying why?",
-      "answer": "none, on either acceptance plan; and every unpriced cell says why",
-      "source": "api",
-      "needs": [
-        "mysticcrafting",
-        "api-items"
-      ],
-      "after_adoption": true,
-      "note": "\"Run 'python -m compass currencies'\", \"graph.currency_values\", \"not extrapolated\", \"not priced: Lodestone, Crystal, Hidden Treasure (item)\" - all notes from the engine to whoever is building it. Changed 2026-09-14: \"not priced: \" came off the developer-text list, because the engine used to follow it with a list of item names and it now says why in plain words - \"it is earned, not bought\", \"no price on record for Essence of Annihilation\". The question asks for that reason instead: unknown has to say why it is unknown."
-    },
-    {
-      "id": "storm-wizard-acquisition-sentence",
-      "asks": "What does the wiki say earns a Storm Wizard Z-1?",
-      "answer": "Reward for completing Super Adventure Box World 2-Zone 1 in Tribulation Mode, with no table of contents in front of it",
-      "source": "wiki",
-      "needs": [
-        "wiki-acquisition"
-      ],
-      "after_adoption": true,
-      "note": "189 of the 3,020 stored sentences began with the page's own table of contents, and the rotation that puts the activity first cut inside it in seventeen."
-    },
-    {
-      "id": "blacklion-chest-guaranteed-slots",
-      "asks": "What does a Black Lion Chest guarantee, and what is the chance of a fifth item?",
-      "answer": "four drops - a Black Lion Statuette, the rotating guaranteed item and two Commons - and a 10% chance of a fifth, which the named pools' own chances add up to",
-      "source": "ArenaNet's Disclosure of Odds support page, read 2026-09-12",
-      "needs": [
-        "blacklion-odds"
-      ],
-      "after_adoption": false,
-      "note": "The percentages on this page do not add up to 100 per section and are not meant to: the Common pool is '100% for two', and the table lists per-item chances across several pools. What is checkable is the guaranteed slots and that the fifth-slot pools (1.2 + 1.9 + 5 + 1.8 + 0.04) come to the stated 10%."
-    },
-    {
-      "id": "gemstore-copper-fed-price",
-      "asks": "What does the gem store charge for a Copper-Fed Salvage-o-Matic?",
-      "answer": "800 gems, and it is available now",
-      "source": "wiki",
-      "needs": [
-        "gemstore"
-      ],
-      "after_adoption": false,
-      "note": "A price and an availability together: a pull that loses the availability flag would still have the price, and every rotating offer would read as buyable."
-    },
-    {
-      "id": "blacklist-arcane-orb",
-      "asks": "Can an Arcane Orb be sold on the trading post?",
-      "answer": "no - it is on gw2efficiency's blacklist, with four hundred and more others",
-      "source": "gw2efficiency",
-      "needs": [
-        "gw2efficiency-blacklist"
-      ],
-      "after_adoption": false,
-      "note": "Item 20839. Losing the list makes every untradable item look buyable, and a plan would offer to buy one."
-    },
-    {
-      "id": "estreya-dragonstorm-waypoint",
-      "asks": "Where does Dragonstorm start, and how often?",
-      "answer": "Eye of the North, waypoint [&BAkMAAA=], every two hours from 01:00",
-      "source": "Estreya event table",
-      "needs": [
-        "estreya"
-      ],
-      "after_adoption": false,
-      "note": "The waypoint is the point of the timer: an event without one tells him when to be somewhere without saying where."
-    },
-    {
-      "id": "drop-rates-bag-of-gear",
-      "asks": "What does a Bag of Gear give?",
-      "answer": "about 1.8 Pieces of Common Unidentified Gear and 1.1 Pieces of Unidentified Gear, from the wiki's own drop-rate research",
-      "source": "wiki",
-      "needs": [
-        "wiki-drop-rates"
-      ],
-      "after_adoption": false,
-      "note": "Item 67516. A container is priced by what it gives; a research pull that parses to nothing makes every container worthless."
-    },
-    {
-      "id": "psna-six-agents-seven-days",
-      "asks": "Which Pact Supply Network Agents are out, and how big is the pool they sell from?",
-      "answer": "six agents, each with a location for every day of a seven-day rotation, and 142 recipe sheets in the pool",
-      "source": "gw2.app",
-      "needs": [
-        "gw2app-psna"
-      ],
-      "after_adoption": false,
-      "note": "Measured 2026-09-12: fine 16, masterwork 15, rare 10, exotic 100, ascended 1."
-    },
-    {
-      "id": "wizards-vault-mystic-clover-cost",
-      "asks": "What does the Wizard's Vault charge for a Mystic Clover, and how many a season?",
-      "answer": "60 Astral Acclaim each, in the Normal rewards table, up to 20 a season",
-      "source": "api",
-      "needs": [
-        "api-wizardsvault-listings"
-      ],
-      "after_adoption": false,
-      "note": "Listing 28, item 19675, on 2026-09-12. The price is on the public listings; the cap is only on the account's own, read with his key - the addon database records no cap for this offer at all. 'purchased' is never read: the wiki's API page documents it as always 0 (gw2-api issue 84). The season ending 2026-09-15 replaces the whole list, so this is also the question that says whether the new season's listings arrived."
-    },
-    {
-      "id": "wizards-vault-season-dates",
-      "asks": "Is a Wizard's Vault season loaded, and is it a season that has not ended?",
-      "answer": "a season is loaded, with a name, an end date later than the game build it came with, its listings and its objectives",
-      "source": "api: /v2/wizardsvault, the season the copy on disk carries",
-      "needs": [
-        "api-wizardsvault"
-      ],
-      "after_adoption": false,
-      "note": "It used to want \"The Only Way Season, ending 2026-09-15\". That season ended with the patch of the 15th and Code of Creation Season began, and the question went on passing because the asker only looked for a loaded season - so its wants and its got named different seasons and nothing said so. The owner's rule: the data says the date, the date is never typed in. The asker now checks the shape and prints the season and the dates the data says, and refuses a copy whose season ended before the copy was taken - which a typed date could never catch."
-    },
-    {
-      "id": "burn-razor-heart-of-thorns",
-      "asks": "What does Burn Razor's Certificate of Heroics say about Heart of Thorns?",
-      "answer": "you own Heart of Thorns",
-      "source": "api",
-      "needs": [
-        "mysticcrafting",
-        "api-items"
-      ],
-      "after_adoption": false,
-      "note": "The offer's requirement arrives as the plain 'Guild Wars 2: Heart of Thorns' - the addon database holds the wiki-link form and the loader strips the markup. The account reports PathOfFire and no HeartOfThorns, and the wiki says the first grants the second, so the answer is that he owns it. This question is what would have caught eight Conflux lines still asking a person about an expansion he has had for years."
-    },
-    {
-      "id": "peu-rich-orichalcum-vein",
-      "asks": "What does Peu Research Center say a Rich Orichalcum Vein is worth per gather?",
-      "answer": "about 23 silver 41 copper, at sell price less the 15% tax",
-      "source": "Peu Research Center, measured by the community",
-      "needs": [
-        "peu-research"
-      ],
-      "after_adoption": false,
-      "note": "2,341 copper on 2026-09-13, against 683 for a plain Orichalcum Ore node. The figure moves with the trading post, so the question allows a wide band: what it guards is that the nodes section still answers with a named node and a value per gather."
-    },
-    {
-      "id": "peu-best-node-farm",
-      "asks": "Which node farm does Peu Research Center rate highest, and at what gold an hour?",
-      "answer": "Mussels (Plants), about 34 gold an hour, with the site's own glyph set",
-      "source": "Peu Research Center, measured by the community",
-      "needs": [
-        "peu-research"
-      ],
-      "after_adoption": false,
-      "note": "341,652 copper an hour on 2026-09-13, out of 50 farms, asked with the ten glyphs the site's own page asks with: Scavenger, Unbound, Volatility, Watchknight, Forester, Herbalist, Leatherworker, Prospector, Tailor, Bounty. Prices move, so the question guards the shape: a named map with a gold-per-hour figure at the top of a list of farms."
-    },
-    {
-      "id": "a-bounty-starts-at-a-bounty-board",
-      "asks": "How does a legendary bounty start, and where does he go for it?",
-      "answer": "the bounty is picked up at a Bounty Board, with the waypoint beside it",
-      "source": "GW2 Wiki",
-      "needs": [
-        "wiki-events"
-      ],
-      "after_adoption": false,
-      "note": "Measured 2026-09-14 on Defeat the Legendary bounty (Legendary Awakened Hoarder): 'The bounty can be picked up at the Bonestrand Bounty Board near Bonestrand Waypoint.', The Bonestrand, [&BNwKAAA=]. The sentence is in the page's opening paragraph and in no structured fact, and the chat code comes from api-continents, so this asks both: a count of pages would stay at three while either stopped working."
-    },
-    {
-      "id": "a-parking-spot-gives-something",
-      "asks": "What does a Rich Orichalcum Vein give, where does he park for it, and what does Fast Farming call it?",
-      "answer": "Orichalcum Ore, in Crystal Oasis with a waypoint beside it, and Fast Farming's name for it is Orichalcum Ore",
-      "source": "GW2 Wiki",
-      "needs": [
-        "wiki-spots"
-      ],
-      "after_adoption": false,
-      "note": "Measured 2026-09-14, after the whole of Fast Farming's page was mapped: 11 things gathered from the vein, Orichalcum Ore among them, at Crystal Oasis, Amnoon Southern Outskirts, Amnoon Waypoint [&BLsKAAA=], and Fast's own name carried beside it. The items are found by the source page on the wiki's facts, the chat code comes from api-continents, and the name comes off the seed list, so this asks all three: a count of spots would stay at 54 while any one of them stopped working. The vein's page never says how often it comes back, so the spot reads \"how often: not on the page\" and the question does not pretend otherwise."
-    },
-    {
-      "id": "a-moved-infusion-is-not-a-drop",
-      "asks": "Is an infusion moved from one character to another a drop?",
-      "answer": "no: Black Box classes it as a move, and a move is never a drop",
-      "source": "GW2 Black Box",
-      "needs": [
-        "blackbox-archive"
-      ],
-      "after_adoption": false,
-      "note": "Measured 2026-09-14: 33 rows classed as moves, 29 of them infusions - Queen Bee, Chak and Festive Confetti - the newest a Jade Bot Core on 14 September, the oldest 2026-09-11. The reason Black Box records is 'it left your bags again N seconds later, in the same play session'. The count is Black Box's to change; what this guards is that the classification reaches Compass at all, because a join that stopped matching would leave every row count exactly where it was and turn every re-socketed infusion back into a drop."
-    },
-    {
-      "id": "item-data-knows-an-ectoplasm",
-      "asks": "What does the item data say a Glob of Ectoplasm is?",
-      "answer": "Glob of Ectoplasm, Exotic, a Trophy",
-      "source": "Guild Wars 2 API",
-      "needs": [
-        "api-datasets"
-      ],
-      "after_adoption": false,
-      "note": "Read 2026-09-14 from reference/api-items/items.jsonl, row id 19721. The group contract counts the API datasets and nothing asked what a row of one of them actually says: a count holds while a name or a rarity changes underneath it."
-    },
-    {
-      "id": "gw2app-knows-where-an-ectoplasm-comes-from",
-      "asks": "What does gw2.app say obtains a Glob of Ectoplasm?",
-      "answer": "the Alpha Crafter achievement, among the ways it lists",
-      "source": "gw2.app",
-      "needs": [
-        "gw2app"
-      ],
-      "after_adoption": false,
-      "note": "Read 2026-09-14 from reference/gw2app/items/19721.json, the first entry of its acquisitionMethods: achievement 1750, Alpha Crafter. A count of cached pages says nothing about whether what is in them still means anything."
-    },
-    {
-      "id": "the-bifrosts-precursor",
-      "asks": "Which precursor does The Bifrost need?",
-      "answer": "The Legend, a generation 1 PvE legendary",
-      "source": "Compass's own legendary list, built from api-legendaryarmory, api-items, the wiki's Legendary weapon/table and the Mystic Crafting addon's forge recipes",
-      "needs": [
-        "legendaries"
-      ],
-      "after_adoption": false,
-      "note": "Read 2026-09-14 from reference/gw2efficiency-legendaries/legendaries.jsonl, the row for The Bifrost (id 30698): precursorName The Legend, precursorId 29180, generation 1, source PvE. It used to read gw2efficiency's published copy. They stopped publishing it on 2026-09-14 - the repository deleted, the npm package unpublished - so the list is Compass's own now. The wants are unchanged on purpose: the same fact, out of four sources on this machine instead of one website."
-    },
-    {
-      "id": "the-newest-legendary-weapons",
-      "asks": "Where do Ancora Bellum and Ancora Pax sit in the legendary list?",
-      "answer": "both are legendary weapons, in the standalone section so with no generation, and with no precursor",
-      "source": "wiki: Legendary weapon/table, Standalone weapons (measured 2026-09-15)",
-      "needs": [
-        "legendaries"
-      ],
-      "after_adoption": true,
-      "note": "The two newest weapons, and the shape a list built from a wiki table has to get right: one table row holds both of them, the standalone section has no generation, and the precursor column holds a dash - beside which the wiki shifts the gifts one column to the left, so a reader counting columns finds 'Gift of the Survivors' where a precursor would be. A precursor is a weapon; that is not one."
-    },
-    {
-      "id": "the-wardrobe-knows-a-skin",
-      "asks": "What does the wardrobe say skin 2055 is?",
-      "answer": "the Anonymity Mask, a Medium Headgear in the Core starter set",
-      "source": "Wardrobe Unlock Analyser",
-      "needs": [
-        "wardrobe"
-      ],
-      "after_adoption": false,
-      "note": "Read 2026-09-14 from reference/wardrobe/wardrobe-unlock-analyser-content.json, in items / armor / Core / Starter. The file is one big nested document, so this also asks that its shape is still the shape the readers walk."
-    },
-    {
-      "id": "ancient-bone-promotion-range",
-      "asks": "How many Ancient Bones does the wiki's promotion recipe give?",
-      "answer": "5 to 12, 8.5 on average, and the wiki marks it random",
-      "source": "GW2 Wiki",
-      "needs": [
-        "wiki-promotions"
-      ],
-      "after_adoption": false,
-      "note": "Read 2026-09-14 from reference/wiki-promotions/promotions.jsonl, the row for Ancient Bone#recipe1. A promotion that gives a range is not a promotion that gives its average, and the cost model needs the range."
-    },
-    {
-      "id": "ascended-weapon-salvage",
-      "asks": "What does an ascended weapon salvage into?",
-      "answer": "a Ball of Dark Energy and a Vision Crystal, one each",
-      "source": "GW2 Wiki",
-      "needs": [
-        "wiki-salvage-rates"
-      ],
-      "after_adoption": false,
-      "note": "Read 2026-09-14 through the loaded salvage research for Zojja's Claymore (item 46762), which resolves to the wiki's Ball of Dark Energy/Salvage Rate page: 147 recorded salvages, a Ball of Dark Energy and a Vision Crystal each time. A count of research pages would hold while the outcomes behind them changed."
-    },
-    {
-      "id": "waypoint-icon-is-the-games-own",
-      "asks": "Is there a picture for a waypoint on the map, and is it really a PNG?",
-      "answer": "yes: 'Waypoint (map icon).png' from the wiki, 5,275 bytes, 64x64",
-      "source": "wiki",
-      "needs": [
-        "map-icons"
-      ],
-      "after_adoption": true,
-      "note": "Measured on 2026-09-17, the day the seventeen icons were loaded. Both maps draw every place with its own icon; a missing picture is a map that has gone back to dots and triangles."
-    },
-    {
-      "id": "mistlock-sanctuary-is-drawn-by-the-service",
-      "asks": "Does the tile service draw Mistlock Sanctuary, and what is on the no-tiles list?",
-      "answer": "yes: the service answers for tiles of its rectangle, so it is not on the no-tiles list; the maps on that list answer for no tile of theirs, and the ones with a wiki picture carry it",
-      "source": "curated",
-      "needs": [
-        "maps-without-tiles"
-      ],
-      "after_adoption": true,
-      "note": "Measured on 18 September 2026 against every one of the 1,086 maps the API knows, asking about the middle of each rectangle rather than its corner: 40 have no tile anywhere, 9 of them have a wiki picture. Mistlock Sanctuary's corner tile /1/-31/7/181/130.jpg answers 404 while 49 of the 81 tiles around its rectangle answer 200, and the corner question put it on the list."
-    }
-  ]
+ "what": "Facts the data must be able to answer, after every load and every code change. These test the purpose rather than the plumbing: a count can stay the same while the answer it is supposed to support quietly changes. Every answer below was measured against the adopted data on 2026-09-11. The owner adds more from what he knows.",
+ "measured_at": "2026-09-11",
+ "questions": [
+  {
+   "id": "gift-of-battle-reward-track",
+   "asks": "Where does Gift of Battle come from?",
+   "answer": "reward 40 of 40 of the Gift of Battle Item Reward Track, in WvW",
+   "source": "wiki",
+   "needs": [
+    "wiki-requirements"
+   ],
+   "after_adoption": true,
+   "note": "Only reachable through the reward-track sub-object; the Rewards item query never sees it. Verified against the wiki directly on 2026-09-11; it cannot pass until the pull carrying that query is adopted."
+  },
+  {
+   "id": "gift-of-exploration-gives-two",
+   "asks": "How many Gifts of Exploration does one Central Tyria world completion give?",
+   "answer": "two, which is what a first-generation legendary needs",
+   "source": "curated",
+   "needs": [
+    "earned-by-playing"
+   ],
+   "after_adoption": false
+  },
+  {
+   "id": "mystic-clover-magnetite-vendor",
+   "asks": "Is there a vendor who sells Mystic Clover for Magnetite Shards?",
+   "answer": "yes, at least one",
+   "source": "wiki",
+   "needs": [
+    "wiki-requirements"
+   ],
+   "after_adoption": true,
+   "note": "Needs acquisition filed under the item. The old pull filed it under the vendor and could not answer this at all."
+  },
+  {
+   "id": "advanced-logistics-tier",
+   "asks": "Which tier of Pact Commander is Advanced Logistics, in which region, and does the account have it?",
+   "answer": "the fifth tier of Pact Commander, region Tyria; the API's level 4 means the fifth tier is trained, so the account has it",
+   "source": "api",
+   "needs": [
+    "api-masteries"
+   ],
+   "after_adoption": false,
+   "note": "The API's level is the zero-based index of the highest trained tier. On screen the tier is always the 1-based number."
+  },
+  {
+   "id": "aurora-recipe-ingredients",
+   "asks": "What does Aurora's recipe need?",
+   "answer": "Spark of Sentience, Mystic Tribute, Gift of Sentience and Gift of Draconic Mastery, in the Mystic Forge",
+   "source": "curated",
+   "needs": [
+    "mysticcrafting"
+   ],
+   "after_adoption": false,
+   "disagrees_with_the_brief": "The brief said Aurora's recipe needs a Gift of Aurora. No item of that name exists in the game data, and Aurora has no crafting recipe at all: it is made in the Mystic Forge from the four above. Recorded as measured, and raised at checkpoint A for the owner to settle."
+  },
+  {
+   "id": "all-characters-readable",
+   "asks": "Can every character be read by name?",
+   "answer": "all 27, accents included",
+   "source": "api",
+   "needs": [],
+   "after_adoption": false,
+   "note": "Twenty of the 27 failed before path segments were percent-encoded."
+  },
+  {
+   "id": "hero-points-unknown",
+   "asks": "How many hero points has each character taken?",
+   "answer": "unknown; the API answers with an empty list for every character, and that is never reported as zero",
+   "source": "api",
+   "needs": [],
+   "after_adoption": false,
+   "note": "A known ArenaNet defect since End of Dragons. The training endpoint is empty too."
+  },
+  {
+   "id": "battle-master-offer-is-historical",
+   "asks": "Is Gift of Battle sold by the Battle Master?",
+   "answer": "no, that offer is historical: the wiki marks it Has availability Historical and Is historical true, and it was removed in 2016",
+   "source": "measured against the wiki on 2026-09-11: [[Sells item::Gift of Battle]] returns Battle Master#vendor1 with Has availability = Historical",
+   "after_adoption": true,
+   "note": "About 4,500 of the 75,514 vendor offers are marked historical. Without the availability fields a vendor removed ten years ago reads exactly like one standing in Lion's Arch today."
+  },
+  {
+   "id": "conflux-is-made-in-the-forge",
+   "asks": "How is Conflux made?",
+   "answer": "in the Mystic Forge, from a Gift of the World, a Mist Band, a Mystic Tribute and a Gift of Conquering; and nothing discontinued anywhere in the plan",
+   "source": "wiki",
+   "needs": [
+    "wiki-requirements"
+   ],
+   "after_adoption": true,
+   "note": "Grandmaster Craftsman Hobbs used to exchange a Slumbering Conflux for it. That road closed with the Legendary Armory in 2021, and the wiki marks the Slumbering Conflux itself Discontinued - no vendor offer involved, so offer-level availability never sees it. A plan that still offers the exchange sends him to make something that cannot be made. Two of the three forge recipes differ only in which Mist Band they take, and which of those the plan picks is decided by what the two cost that hour: this asked for the attuned one by name and so answered differently on 15 September against code that had not changed. It asks for a Mist Band now, and says which one the plan is on without resting on it."
+  },
+  {
+   "id": "meditation-logbook-forge-recipe",
+   "asks": "How is the Meditation Logbook made?",
+   "answer": "in the Mystic Forge, from a Transcendental Ink, a Transcendental Binding, a Transcendental Parchment and 100 Pulsing Brandspark",
+   "source": "wiki",
+   "needs": [
+    "wiki-requirements",
+    "mysticcrafting"
+   ],
+   "after_adoption": true,
+   "note": "The game's API publishes crafting recipes and not one Mystic Forge recipe, so until the wiki's own recipe records were pulled the addon database was the only source and nothing checked it. This asks both and expects them to agree."
+  },
+  {
+   "id": "held-inputs-stay-on-the-plan",
+   "asks": "On the Coalescence plan, what does the Meditation Logbook need?",
+   "answer": "four inputs beneath it - Transcendental Ink, Transcendental Binding, Transcendental Parchment and 100 Pulsing Brandspark - with the Brandspark marked done and reserved to the project",
+   "source": "api",
+   "needs": [
+    "wiki-requirements",
+    "mysticcrafting",
+    "api-items"
+   ],
+   "after_adoption": true,
+   "note": "An input he already holds enough of was dropped from the plan entirely. A hundred of his hundred and seventy-five Pulsing Brandspark are spoken for by Coalescence the moment he commits to it, and safe-to-sell on the Item screen moved for a reason nothing on the screen said."
+  },
+  {
+   "id": "elegy-mosaics-coalescence-needs",
+   "asks": "How many Elegy Mosaics does Coalescence need?",
+   "answer": "the plan's own total over every parent that wants them, never one parent's share",
+   "source": "api",
+   "needs": [
+    "wiki-requirements",
+    "mysticcrafting",
+    "api-items"
+   ],
+   "after_adoption": true,
+   "note": "Four mount spirits want seventy-five each and the Funerary Incense route wants more again; the line said 75, which is the first parent's share and nobody's answer."
+  },
+  {
+   "id": "which-mist-band-conflux-uses",
+   "asks": "Which Mist Bands can Conflux be made from, and is the one he already has counted?",
+   "answer": "both: one forge recipe on record takes the plain Mist Band (Infused) and another takes the Attuned Mist Band (Infused); the attuned one he already has is counted whether it is in his bags or on a character's finger, and whichever band the plan is on, that step is met or priced",
+   "source": "api",
+   "needs": [
+    "wiki-requirements",
+    "mysticcrafting",
+    "api-items"
+   ],
+   "after_adoption": true,
+   "note": "Conflux has three forge recipes.  The plan took the one with a plain Mist Band and priced buying one for a hundred fractal relics, while the attuned one the second recipe takes was on a character's finger: holdings leave out equipped gear because it cannot be sold, which is a different question from whether a route can use it.  It used to ask for the attuned route by name, and the two routes are told apart by what they cost that hour, so on 15 September it twice answered \"the plan uses the plain Mist Band\" against identical code and then answered correctly again.  What the defect really was does not move with prices: both bands are ways, and a band he owns is counted wherever it sits."
+  },
+  {
+   "id": "nothing-in-coalescence-is-blocked",
+   "asks": "Is anything in Coalescence blocked for being short of something he can go and earn?",
+   "answer": "no; the only thing shut is the collection the game has not unlocked yet, and its parts",
+   "source": "api",
+   "needs": [
+    "wiki-requirements",
+    "mysticcrafting",
+    "api-items"
+   ],
+   "after_adoption": true,
+   "note": "Being short of tickets, insights or mosaics is waiting, not blocking: he can go and get them. Coalescence I is different - the game has not given him the collection at all."
+  },
+  {
+   "id": "coalescence-collections",
+   "asks": "Which collections does Coalescence need?",
+   "answer": "Coalescence I: Unbridled, II: The Gift and III: Culmination, each with its parts in the plan",
+   "source": "api",
+   "needs": [
+    "api-achievements",
+    "mysticcrafting"
+   ],
+   "after_adoption": true,
+   "note": "Two of the three were missing entirely: their vendor offers said \"requires Coalescence III: Culmination (not checked)\" and were priced at a gold each."
+  },
+  {
+   "id": "coalescence-i-needs-unlocking",
+   "asks": "What does Coalescence I need before its parts count?",
+   "answer": "not unlocked yet; loot a victory chest from any raid encounter",
+   "source": "wiki",
+   "needs": [
+    "api-achievements",
+    "wiki-acquisition"
+   ],
+   "after_adoption": false,
+   "note": "The API flags the collection RequiresUnlock and his achievements do not mention it at all, which is the game saying he has not been given it. What unlocks it is the sentence on the collection's own wiki page, under Notes."
+  },
+  {
+   "id": "no-developer-text-on-any-line",
+   "asks": "Does any line of any plan carry developer text, or say “not priced” without saying why?",
+   "answer": "none, on either acceptance plan; and every unpriced cell says why",
+   "source": "api",
+   "needs": [
+    "mysticcrafting",
+    "api-items"
+   ],
+   "after_adoption": true,
+   "note": "\"Run 'python -m compass currencies'\", \"graph.currency_values\", \"not extrapolated\", \"not priced: Lodestone, Crystal, Hidden Treasure (item)\" - all notes from the engine to whoever is building it. Changed 2026-09-14: \"not priced: \" came off the developer-text list, because the engine used to follow it with a list of item names and it now says why in plain words - \"it is earned, not bought\", \"no price on record for Essence of Annihilation\". The question asks for that reason instead: unknown has to say why it is unknown."
+  },
+  {
+   "id": "storm-wizard-acquisition-sentence",
+   "asks": "What does the wiki say earns a Storm Wizard Z-1?",
+   "answer": "Reward for completing Super Adventure Box World 2-Zone 1 in Tribulation Mode, with no table of contents in front of it",
+   "source": "wiki",
+   "needs": [
+    "wiki-acquisition"
+   ],
+   "after_adoption": true,
+   "note": "189 of the 3,020 stored sentences began with the page's own table of contents, and the rotation that puts the activity first cut inside it in seventeen."
+  },
+  {
+   "id": "blacklion-chest-guaranteed-slots",
+   "asks": "What does a Black Lion Chest guarantee, and what is the chance of a fifth item?",
+   "answer": "four drops - a Black Lion Statuette, the rotating guaranteed item and two Commons - and a 10% chance of a fifth, which the named pools' own chances add up to",
+   "source": "ArenaNet's Disclosure of Odds support page, read 2026-09-12",
+   "needs": [
+    "blacklion-odds"
+   ],
+   "after_adoption": false,
+   "note": "The percentages on this page do not add up to 100 per section and are not meant to: the Common pool is '100% for two', and the table lists per-item chances across several pools. What is checkable is the guaranteed slots and that the fifth-slot pools (1.2 + 1.9 + 5 + 1.8 + 0.04) come to the stated 10%."
+  },
+  {
+   "id": "gemstore-copper-fed-price",
+   "asks": "What does the gem store charge for a Copper-Fed Salvage-o-Matic?",
+   "answer": "800 gems, and it is available now",
+   "source": "wiki",
+   "needs": [
+    "gemstore"
+   ],
+   "after_adoption": false,
+   "note": "A price and an availability together: a pull that loses the availability flag would still have the price, and every rotating offer would read as buyable."
+  },
+  {
+   "id": "blacklist-arcane-orb",
+   "asks": "Can an Arcane Orb be sold on the trading post?",
+   "answer": "no - it is on gw2efficiency's blacklist, with four hundred and more others",
+   "source": "gw2efficiency",
+   "needs": [
+    "gw2efficiency-blacklist"
+   ],
+   "after_adoption": false,
+   "note": "Item 20839. Losing the list makes every untradable item look buyable, and a plan would offer to buy one."
+  },
+  {
+   "id": "estreya-dragonstorm-waypoint",
+   "asks": "Where does Dragonstorm start, and how often?",
+   "answer": "Eye of the North, waypoint [&BAkMAAA=], every two hours from 01:00",
+   "source": "Estreya event table",
+   "needs": [
+    "estreya"
+   ],
+   "after_adoption": false,
+   "note": "The waypoint is the point of the timer: an event without one tells him when to be somewhere without saying where."
+  },
+  {
+   "id": "drop-rates-bag-of-gear",
+   "asks": "What does a Bag of Gear give?",
+   "answer": "about 1.8 Pieces of Common Unidentified Gear and 1.1 Pieces of Unidentified Gear, from the wiki's own drop-rate research",
+   "source": "wiki",
+   "needs": [
+    "wiki-drop-rates"
+   ],
+   "after_adoption": false,
+   "note": "Item 67516. A container is priced by what it gives; a research pull that parses to nothing makes every container worthless."
+  },
+  {
+   "id": "psna-six-agents-seven-days",
+   "asks": "Which Pact Supply Network Agents are out, and how big is the pool they sell from?",
+   "answer": "six agents, each with a location for every day of a seven-day rotation, and 142 recipe sheets in the pool",
+   "source": "gw2.app",
+   "needs": [
+    "gw2app-psna"
+   ],
+   "after_adoption": false,
+   "note": "Measured 2026-09-12: fine 16, masterwork 15, rare 10, exotic 100, ascended 1."
+  },
+  {
+   "id": "wizards-vault-mystic-clover-cost",
+   "asks": "What does the Wizard's Vault charge for a Mystic Clover, and how many a season?",
+   "answer": "60 Astral Acclaim each, in the Normal rewards table, up to 20 a season",
+   "source": "api",
+   "needs": [
+    "api-wizardsvault-listings"
+   ],
+   "after_adoption": false,
+   "note": "Listing 28, item 19675, on 2026-09-12. The price is on the public listings; the cap is only on the account's own, read with his key - the addon database records no cap for this offer at all. 'purchased' is never read: the wiki's API page documents it as always 0 (gw2-api issue 84). The season ending 2026-09-15 replaces the whole list, so this is also the question that says whether the new season's listings arrived."
+  },
+  {
+   "id": "wizards-vault-season-dates",
+   "asks": "Is a Wizard's Vault season loaded, and is it a season that has not ended?",
+   "answer": "a season is loaded, with a name, an end date later than the game build it came with, its listings and its objectives",
+   "source": "api: /v2/wizardsvault, the season the copy on disk carries",
+   "needs": [
+    "api-wizardsvault"
+   ],
+   "after_adoption": false,
+   "note": "It used to want \"The Only Way Season, ending 2026-09-15\". That season ended with the patch of the 15th and Code of Creation Season began, and the question went on passing because the asker only looked for a loaded season - so its wants and its got named different seasons and nothing said so. The owner's rule: the data says the date, the date is never typed in. The asker now checks the shape and prints the season and the dates the data says, and refuses a copy whose season ended before the copy was taken - which a typed date could never catch."
+  },
+  {
+   "id": "burn-razor-heart-of-thorns",
+   "asks": "What does Burn Razor's Certificate of Heroics say about Heart of Thorns?",
+   "answer": "you own Heart of Thorns",
+   "source": "api",
+   "needs": [
+    "mysticcrafting",
+    "api-items"
+   ],
+   "after_adoption": false,
+   "note": "The offer's requirement arrives as the plain 'Guild Wars 2: Heart of Thorns' - the addon database holds the wiki-link form and the loader strips the markup. The account reports PathOfFire and no HeartOfThorns, and the wiki says the first grants the second, so the answer is that he owns it. This question is what would have caught eight Conflux lines still asking a person about an expansion he has had for years."
+  },
+  {
+   "id": "peu-rich-orichalcum-vein",
+   "asks": "What does Peu Research Center say a Rich Orichalcum Vein is worth per gather?",
+   "answer": "about 23 silver 41 copper, at sell price less the 15% tax",
+   "source": "Peu Research Center, measured by the community",
+   "needs": [
+    "peu-research"
+   ],
+   "after_adoption": false,
+   "note": "2,341 copper on 2026-09-13, against 683 for a plain Orichalcum Ore node. The figure moves with the trading post, so the question allows a wide band: what it guards is that the nodes section still answers with a named node and a value per gather."
+  },
+  {
+   "id": "peu-best-node-farm",
+   "asks": "Which node farm does Peu Research Center rate highest, and at what gold an hour?",
+   "answer": "Mussels (Plants), about 34 gold an hour, with the site's own glyph set",
+   "source": "Peu Research Center, measured by the community",
+   "needs": [
+    "peu-research"
+   ],
+   "after_adoption": false,
+   "note": "341,652 copper an hour on 2026-09-13, out of 50 farms, asked with the ten glyphs the site's own page asks with: Scavenger, Unbound, Volatility, Watchknight, Forester, Herbalist, Leatherworker, Prospector, Tailor, Bounty. Prices move, so the question guards the shape: a named map with a gold-per-hour figure at the top of a list of farms."
+  },
+  {
+   "id": "a-bounty-starts-at-a-bounty-board",
+   "asks": "How does a legendary bounty start, and where does he go for it?",
+   "answer": "the bounty is picked up at a Bounty Board, with the waypoint beside it",
+   "source": "GW2 Wiki",
+   "needs": [
+    "wiki-events"
+   ],
+   "after_adoption": false,
+   "note": "Measured 2026-09-14 on Defeat the Legendary bounty (Legendary Awakened Hoarder): 'The bounty can be picked up at the Bonestrand Bounty Board near Bonestrand Waypoint.', The Bonestrand, [&BNwKAAA=]. The sentence is in the page's opening paragraph and in no structured fact, and the chat code comes from api-continents, so this asks both: a count of pages would stay at three while either stopped working."
+  },
+  {
+   "id": "a-parking-spot-gives-something",
+   "asks": "What does a Rich Orichalcum Vein give, where does he park for it, and what does Fast Farming call it?",
+   "answer": "Orichalcum Ore, in Crystal Oasis with a waypoint beside it, and Fast Farming's name for it is Orichalcum Ore",
+   "source": "GW2 Wiki",
+   "needs": [
+    "wiki-spots"
+   ],
+   "after_adoption": false,
+   "note": "Measured 2026-09-14, after the whole of Fast Farming's page was mapped: 11 things gathered from the vein, Orichalcum Ore among them, at Crystal Oasis, Amnoon Southern Outskirts, Amnoon Waypoint [&BLsKAAA=], and Fast's own name carried beside it. The items are found by the source page on the wiki's facts, the chat code comes from api-continents, and the name comes off the seed list, so this asks all three: a count of spots would stay at 54 while any one of them stopped working. The vein's page never says how often it comes back, so the spot reads \"how often: not on the page\" and the question does not pretend otherwise."
+  },
+  {
+   "id": "a-moved-infusion-is-not-a-drop",
+   "asks": "Is an infusion moved from one character to another a drop?",
+   "answer": "no: Black Box classes it as a move, and a move is never a drop",
+   "source": "GW2 Black Box",
+   "needs": [
+    "blackbox-archive"
+   ],
+   "after_adoption": false,
+   "note": "Measured 2026-09-14: 33 rows classed as moves, 29 of them infusions - Queen Bee, Chak and Festive Confetti - the newest a Jade Bot Core on 14 September, the oldest 2026-09-11. The reason Black Box records is 'it left your bags again N seconds later, in the same play session'. The count is Black Box's to change; what this guards is that the classification reaches Compass at all, because a join that stopped matching would leave every row count exactly where it was and turn every re-socketed infusion back into a drop."
+  },
+  {
+   "id": "item-data-knows-an-ectoplasm",
+   "asks": "What does the item data say a Glob of Ectoplasm is?",
+   "answer": "Glob of Ectoplasm, Exotic, a Trophy",
+   "source": "Guild Wars 2 API",
+   "needs": [
+    "api-datasets"
+   ],
+   "after_adoption": false,
+   "note": "Read 2026-09-14 from reference/api-items/items.jsonl, row id 19721. The group contract counts the API datasets and nothing asked what a row of one of them actually says: a count holds while a name or a rarity changes underneath it."
+  },
+  {
+   "id": "gw2app-knows-where-an-ectoplasm-comes-from",
+   "asks": "What does gw2.app say obtains a Glob of Ectoplasm?",
+   "answer": "the Alpha Crafter achievement, among the ways it lists",
+   "source": "gw2.app",
+   "needs": [
+    "gw2app"
+   ],
+   "after_adoption": false,
+   "note": "Read 2026-09-14 from reference/gw2app/items/19721.json, the first entry of its acquisitionMethods: achievement 1750, Alpha Crafter. A count of cached pages says nothing about whether what is in them still means anything."
+  },
+  {
+   "id": "the-bifrosts-precursor",
+   "asks": "Which precursor does The Bifrost need?",
+   "answer": "The Legend, a generation 1 PvE legendary",
+   "source": "Compass's own legendary list, built from api-legendaryarmory, api-items, the wiki's Legendary weapon/table and the Mystic Crafting addon's forge recipes",
+   "needs": [
+    "legendaries"
+   ],
+   "after_adoption": false,
+   "note": "Read 2026-09-14 from reference/gw2efficiency-legendaries/legendaries.jsonl, the row for The Bifrost (id 30698): precursorName The Legend, precursorId 29180, generation 1, source PvE. It used to read gw2efficiency's published copy. They stopped publishing it on 2026-09-14 - the repository deleted, the npm package unpublished - so the list is Compass's own now. The wants are unchanged on purpose: the same fact, out of four sources on this machine instead of one website."
+  },
+  {
+   "id": "the-newest-legendary-weapons",
+   "asks": "Where do Ancora Bellum and Ancora Pax sit in the legendary list?",
+   "answer": "both are legendary weapons, in the standalone section so with no generation, and with no precursor",
+   "source": "wiki: Legendary weapon/table, Standalone weapons (measured 2026-09-15)",
+   "needs": [
+    "legendaries"
+   ],
+   "after_adoption": true,
+   "note": "The two newest weapons, and the shape a list built from a wiki table has to get right: one table row holds both of them, the standalone section has no generation, and the precursor column holds a dash - beside which the wiki shifts the gifts one column to the left, so a reader counting columns finds 'Gift of the Survivors' where a precursor would be. A precursor is a weapon; that is not one."
+  },
+  {
+   "id": "the-wardrobe-knows-a-skin",
+   "asks": "What does the wardrobe say skin 2055 is?",
+   "answer": "the Anonymity Mask, a Medium Headgear in the Core starter set",
+   "source": "Wardrobe Unlock Analyser",
+   "needs": [
+    "wardrobe"
+   ],
+   "after_adoption": false,
+   "note": "Read 2026-09-14 from reference/wardrobe/wardrobe-unlock-analyser-content.json, in items / armor / Core / Starter. The file is one big nested document, so this also asks that its shape is still the shape the readers walk."
+  },
+  {
+   "id": "ancient-bone-promotion-range",
+   "asks": "How many Ancient Bones does the wiki's promotion recipe give?",
+   "answer": "5 to 12, 8.5 on average, and the wiki marks it random",
+   "source": "GW2 Wiki",
+   "needs": [
+    "wiki-promotions"
+   ],
+   "after_adoption": false,
+   "note": "Read 2026-09-14 from reference/wiki-promotions/promotions.jsonl, the row for Ancient Bone#recipe1. A promotion that gives a range is not a promotion that gives its average, and the cost model needs the range."
+  },
+  {
+   "id": "ascended-weapon-salvage",
+   "asks": "What does an ascended weapon salvage into?",
+   "answer": "a Ball of Dark Energy and a Vision Crystal, one each",
+   "source": "GW2 Wiki",
+   "needs": [
+    "wiki-salvage-rates"
+   ],
+   "after_adoption": false,
+   "note": "Read 2026-09-14 through the loaded salvage research for Zojja's Claymore (item 46762), which resolves to the wiki's Ball of Dark Energy/Salvage Rate page: 147 recorded salvages, a Ball of Dark Energy and a Vision Crystal each time. A count of research pages would hold while the outcomes behind them changed."
+  },
+  {
+   "id": "waypoint-icon-is-the-games-own",
+   "asks": "Is there a picture for a waypoint on the map, and is it really a PNG?",
+   "answer": "yes: 'Waypoint (map icon).png' from the wiki, 5,275 bytes, 64x64",
+   "source": "wiki",
+   "needs": [
+    "map-icons"
+   ],
+   "after_adoption": true,
+   "note": "Measured on 2026-09-17, the day the seventeen icons were loaded. Both maps draw every place with its own icon; a missing picture is a map that has gone back to dots and triangles."
+  },
+  {
+   "id": "mistlock-sanctuary-is-drawn-by-the-service",
+   "asks": "Does the tile service draw Mistlock Sanctuary, and what is on the no-tiles list?",
+   "answer": "yes: the service answers for tiles of its rectangle, so it is not on the no-tiles list; the maps on that list answer for no tile of theirs, and the ones with a wiki picture carry it",
+   "source": "curated",
+   "needs": [
+    "maps-without-tiles"
+   ],
+   "after_adoption": true,
+   "note": "Measured on 18 September 2026 against every one of the 1,086 maps the API knows, asking about the middle of each rectangle rather than its corner: 40 have no tile anywhere, 9 of them have a wiki picture. Mistlock Sanctuary's corner tile /1/-31/7/181/130.jpg answers 404 while 49 of the 81 tiles around its rectangle answer 200, and the corner question put it on the list."
+  },
+  {
+   "id": "auric-basin-chest-meta",
+   "asks": "Which meta fills the Auric Basin Hero's Choice Chest, and on which map?",
+   "answer": "Battle in Tarir, in Auric Basin",
+   "source": "wiki",
+   "needs": [
+    "wiki-metas"
+   ],
+   "note": "The chest is one a day and the meta is what earns it (block 11, section 6). Measured 2026-09-20 over 19 chests; Auric Basin is the one whose meta name differs from its map's, which is exactly what the load exists to carry."
+  },
+  {
+   "id": "collections-that-say-what-unlocks-them",
+   "asks": "How many collections does the wiki say what unlocks, and is Coalescence I among them?",
+   "answer": "365 collections, and Coalescence I: Unbridled is one of them",
+   "source": "wiki",
+   "needs": [
+    "wiki-unlocks"
+   ],
+   "note": "Measured 2026-09-20: 365 pages carry a RequiresUnlock fact. The plan says 'not unlocked yet' off these (block 11, section 4)."
+  },
+  {
+   "id": "warbringer-wings-want-a-rank",
+   "asks": "What rank does the game want before a seller hands over Commander's Wings of War?",
+   "answer": "WvW rank 350; the four Wings of War want 50, 100, 200 and 350",
+   "source": "wiki",
+   "needs": [
+    "wiki-ranks"
+   ],
+   "note": "Measured 2026-09-20 over 845 items a World-versus-World seller offers: four of them name a rank, and they are the four wings (block 11, section 4)."
+  },
+  {
+   "id": "heart-of-thorns-act-one-parts",
+   "asks": "How many steps does the wiki list for Heart of Thorns: Act 1, and what is the first?",
+   "answer": "18 steps, the first of them Rally to Maguuma",
+   "source": "wiki",
+   "needs": [
+    "wiki-achievement-parts"
+   ],
+   "note": "The parts of an achievement the API gives no bits for (block 11, section 4). Measured 2026-09-20."
+  }
+ ]
 }

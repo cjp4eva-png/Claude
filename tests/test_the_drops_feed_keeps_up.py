@@ -434,7 +434,7 @@ def a_page(folder: Path) -> None:
     from tests.test_the_map_engine_redraws import WEB
 
     for name in ("app.js", "market.js", "drops.js", "alerts.js", "projects.js", "map.js",
-                 "command.js", "chip.js", "countdown.js", "trails.js", "app.css", "tokens.css"):
+                 "command.js", "chip.js", "icon.js", "countdown.js", "trails.js", "app.css", "tokens.css"):
         shutil.copyfile(WEB / name, folder / name)
     html = (WEB / "index.html").read_text(encoding="utf-8")
     html = html.replace('src="/static/', 'src="/').replace('href="/static/', 'href="/')

@@ -86,9 +86,14 @@ class ThePlanCommandTests(unittest.TestCase):
             self.assertIn(column.label or "state", said, f"the {column.key} column is missing")
 
     def test_every_line_says_what_state_it_is_in(self) -> None:
-        from compass.projects import BLOCKED, DONE, READY, WAITING
+        from compass.projects import BLOCKED, DONE, NOT_KNOWN, READY, WAITING
         _, said = run("--config", str(self.config), "projects", "plan", "Aurora")
-        body = said.split("-------", 1)[-1]
+        # Everything under the rule line.  The state column has no heading of
+        # its own since block 11's section 2, so the rule line is found by the
+        # widest run of dashes in it rather than by a fixed one.
+        rule = next(line for line in said.splitlines() if set(line.strip()) == {"-", " "}
+                    and line.count("-") > 20)
+        body = said.split(rule, 1)[-1]
         rows = [line for line in body.splitlines() if line.strip() and not line.startswith(("*", " "))]
         self.assertTrue(rows, "the plan printed no rows at all")
         # The footers under the table are sentences, not rows.
@@ -96,7 +101,7 @@ class ThePlanCommandTests(unittest.TestCase):
         for row in rows:
             if row.startswith(footers):
                 continue
-            self.assertTrue(row.startswith((READY, WAITING, BLOCKED, DONE)),
+            self.assertTrue(row.startswith((READY, WAITING, BLOCKED, DONE, NOT_KNOWN)),
                             f"a row with no state: {row[:60]}")
 
     def test_it_writes_the_plan_to_a_file_when_asked(self) -> None:

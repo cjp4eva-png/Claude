@@ -1527,7 +1527,11 @@ class AppState:
     REFERENCE_CACHES: tuple[str, ...] = ("_achievements", "_requirements", "_masteries",
                                          "_acquisition_text", "_project_index", "_without_tiles",
                                          "_icons", "_events", "_skin_names", "_spots",
-                                         "_event_facts")
+                                         "_event_facts",
+                                         # The one lookup over every source on disk (block 11,
+                                         # section 1): it reads the reference store, so it goes
+                                         # when the store is read again.
+                                         "_everywhere")
 
     def forget_what_the_reference_data_fed(self) -> None:
         """Drop every answer that was read off the reference store, so the next
@@ -3578,7 +3582,9 @@ def look_of(graph: Graph, item_id: Any = None, name: str = "") -> dict[str, Any]
     border.  A thing the game gives no picture for gives nothing at all, and the
     screen draws no square rather than an empty one (block 11, section 11).
     """
-    item = graph.reference.items.get(int(item_id)) if item_id else None
+    reference = getattr(graph, "reference", None)
+    items = getattr(reference, "items", None) or {}
+    item = items.get(int(item_id)) if item_id else None
     if item is not None:
         return {"icon": getattr(item, "icon", "") or "", "rarity": getattr(item, "rarity", "") or "",
                 "currency": False}
@@ -3586,15 +3592,15 @@ def look_of(graph: Graph, item_id: Any = None, name: str = "") -> dict[str, Any]
     if said:
         by_name = getattr(graph, "_currency_pictures", None)
         if by_name is None:
-            pictures = getattr(graph.reference, "currency_icons", {}) or {}
+            pictures = getattr(reference, "currency_icons", None) or {}
             by_name = {str(called): pictures.get(int(cid), "")
-                       for cid, called in (graph.reference.currencies or {}).items()}
+                       for cid, called in (getattr(reference, "currencies", None) or {}).items()}
             try:
                 graph._currency_pictures = by_name      # worked out once per world
             except AttributeError:
                 pass
         if by_name.get(said):
-            which = next((int(cid) for cid, called in (graph.reference.currencies or {}).items()
+            which = next((int(cid) for cid, called in (getattr(reference, "currencies", None) or {}).items()
                           if str(called) == said), 0)
             return {"icon": by_name[said], "rarity": "", "currency": True, "currency_id": which}
     return {"icon": "", "rarity": "", "currency": False}

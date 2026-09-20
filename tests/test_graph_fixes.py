@@ -82,7 +82,11 @@ class FixTests(unittest.TestCase):
         crafts = [s for s in [result.steps[0], *result.alternatives] if s.kind == "craft"]
         dust_routes = [s for s in crafts if s.children and s.children[0].name == "Pile of Dust"]
         self.assertEqual(1, len(dust_routes), "one route, not two")
-        self.assertIn("Armorsmith/Weaponsmith/Huntsman 100", dust_routes[0].note)
+        # Since block 11's section 7 a route somebody on his account can do
+        # names that character instead of the discipline and level, which he
+        # already knows: "Babyrasta (Huntsman 500) can do it".
+        self.assertIn("can do it", dust_routes[0].note)
+        self.assertIn("Huntsman", dust_routes[0].note, "and which discipline they did it with")
         self.assertEqual("Babyrasta (Huntsman 500)", dust_routes[0].crafter, "any of the merged disciplines qualifies")
 
 
