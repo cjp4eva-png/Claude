@@ -1,4 +1,4 @@
-"""(Block 10, section 2) A discontinued way is never the plan's way.
+"""(Block 10, sections 2 and 3) A discontinued way is never chosen, and a seller is listed once.
 
 With Obsidian Light Pants as his project, three of its materials read BLOCKED -
 "the only road on record: sold by Gharr Leadclaw/Bulk Exchanges (historical),
@@ -17,6 +17,7 @@ from compass.graph.model import Step
 from compass.projects import Plan, PlanBuilder, Project
 from compass.projects.plan import BLOCKED, NOT_MEASURED, READY, WAITING
 from compass.projects.requirements import Fact, RequirementData
+from compass.projects.ways import Way, one_row_per_seller, seller_of
 
 from tests.test_projects_review import a_graph
 
@@ -79,6 +80,60 @@ class AClosedRoadBlocksNothingWhileOneIsOpenTests(unittest.TestCase):
         line = a_line()
         self.assertEqual(WAITING, line.state)
         self.assertIn("nothing says where this comes from", line.how)
+
+
+class OneRowPerSellerTests(unittest.TestCase):
+    """Section 3: the plan's own route and the wiki's vendor are one row."""
+
+    def the_plans_route(self) -> Way:
+        return Way(key="plan", words="Legendary Retired Commander Burn Razor, Armistice Bastion",
+                   copper=0, time="now", in_use=True)
+
+    def the_wikis_vendor(self) -> Way:
+        return Way(key="vendor:Legendary Retired Commander Burn Razor",
+                   words="Legendary Retired Commander Burn Razor, Armistice Bastion",
+                   place="Armistice Bastion", waypoint="[&BMULAAA=]",
+                   after="for Testimony of Castoran Heroics", wants=500,
+                   currency="Testimony of Castoran Heroics", time="now", days=0)
+
+    def test_two_sources_naming_one_seller_are_one_row(self) -> None:
+        found = one_row_per_seller([self.the_plans_route(), self.the_wikis_vendor()])
+        self.assertEqual(1, len(found))
+        self.assertEqual("plan", found[0].key, "the row that was in use keeps its place")
+        self.assertTrue(found[0].in_use)
+
+    def test_the_folded_row_keeps_what_the_other_one_knew(self) -> None:
+        found = one_row_per_seller([self.the_plans_route(), self.the_wikis_vendor()])
+        kept = found[0]
+        self.assertEqual("Armistice Bastion", kept.place)
+        self.assertEqual("[&BMULAAA=]", kept.waypoint)
+        self.assertEqual(500, kept.wants)
+        self.assertEqual("Testimony of Castoran Heroics", kept.currency)
+        self.assertEqual("for Testimony of Castoran Heroics", kept.after)
+
+    def test_two_vendors_of_one_name_are_one_row(self) -> None:
+        twice = [self.the_wikis_vendor(), self.the_wikis_vendor()]
+        self.assertEqual(1, len(one_row_per_seller(twice)))
+
+    def test_other_sellers_are_all_still_listed(self) -> None:
+        other = Way(key="vendor:Legendary Commander War Razor", words="Legendary Commander War Razor")
+        found = one_row_per_seller([self.the_plans_route(), self.the_wikis_vendor(), other])
+        self.assertEqual(["plan", "vendor:Legendary Commander War Razor"], [w.key for w in found])
+
+    def test_a_row_about_nobody_is_never_folded_into_anything(self) -> None:
+        craft = Way(key="plan", words="craft it with Babyrasta, Weaponsmith 500")
+        post = Way(key="way:2", words="buy it on the trading post")
+        found = one_row_per_seller([craft, post])
+        self.assertEqual(2, len(found))
+        self.assertEqual("", seller_of(craft))
+        self.assertEqual("", seller_of(post))
+
+    def test_a_seller_the_plan_is_not_using_keeps_its_own_row(self) -> None:
+        mine = Way(key="plan", words="craft it with Babyrasta, Weaponsmith 500", in_use=True)
+        found = one_row_per_seller([mine, self.the_wikis_vendor()])
+        self.assertEqual(2, len(found))
+        self.assertTrue(found[0].in_use)
+        self.assertFalse(found[1].in_use)
 
 
 if __name__ == "__main__":  # pragma: no cover

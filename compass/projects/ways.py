@@ -339,6 +339,70 @@ def _earning_time(missing: int, currency: str,
     return SHORT_BY.format(many=missing, currency=currency), None
 
 
+def seller_of(way: Way) -> str:
+    """Which NPC a row is about, or "" when it is about nobody.
+
+    A vendor row says so in its key.  The plan's own row says it in its words -
+    the route it took reads "bought from <name>, <where>" - so it is read back
+    out of them when a vendor of that name is on the list.
+    """
+    return _same_vendor(way.key[len("vendor:"):]) if way.key.startswith("vendor:") else ""
+
+
+def one_row_per_seller(found: Sequence[Way]) -> list[Way]:
+    """Two rows naming one NPC folded into one, keeping the first's place.
+
+    The plan's own route and the wiki's vendor are often the same offer read off
+    two sources, and they came out as two rows: Legendary Retired Commander Burn
+    Razor stood at number 1 ("in use") and again at number 3 ("for Testimony of
+    Castoran Heroics") under each of Warbringer's three essences.  His ruling
+    (list item 11): "we should show the multiple NPCs that sell them, but the
+    same NPC should not show up twice, thats an error."
+
+    The first row keeps its place and its "in use" mark and takes from the
+    second whatever it has not got of its own - the price in its own currency,
+    the place, the waypoint, the cap - so nothing is lost and nobody is listed
+    twice.  A row about no NPC at all (a craft, the trading post, an earn) is
+    never folded into anything: there is nobody for it to be the same as.
+    """
+    out: list[Way] = []
+    sellers: dict[str, Way] = {}
+    for way in found:
+        name = seller_of(way)
+        if not name:
+            out.append(way)
+            continue
+        already = sellers.get(name) or _the_row_whose_route_is_this_vendor(out, name)
+        if already is None:
+            sellers[name] = way
+            out.append(way)
+        else:
+            sellers.setdefault(name, already)
+            _take_what_is_missing(already, way)
+    return out
+
+
+def _the_row_whose_route_is_this_vendor(out: Sequence[Way], name: str) -> Way | None:
+    """The plan's own row, when the route it is walking is this vendor's offer."""
+    for way in out:
+        if way.key == "plan" and name and name in _same_vendor(way.words):
+            return way
+    return None
+
+
+def _take_what_is_missing(kept: Way, other: Way) -> None:
+    """Fill the kept row's empty columns from the row being folded into it."""
+    for named in ("place", "waypoint", "after", "currency", "short", "short_currency"):
+        if not getattr(kept, named, "") and getattr(other, named, ""):
+            setattr(kept, named, getattr(other, named))
+    if not kept.wants and other.wants:
+        kept.wants = other.wants
+    if not kept.short_by and other.short_by:
+        kept.short_by = other.short_by
+    if kept.days is None and other.days is not None:
+        kept.days, kept.time = other.days, kept.time or other.time
+
+
 #: How a plan line introduces the route for the part he has not got.
 _THE_REST = re.compile(r"obtaining the other [\d,]+:\s*(.+)$", re.I)
 
@@ -416,6 +480,9 @@ def ways_for(line: Any, *, data: Any = None, account: Any = None,
                              account=account, currencies=currencies, waypoints=waypoints,
                              graph=graph, item_id=getattr(line, "item_id", None),
                              earn_pace=earn_pace))
+    # One row per seller, before anything is sorted or cut to three: the plan's
+    # own route and the wiki's vendor are one offer read off two sources.
+    found = one_row_per_seller(found)
     # Cheapest by coin: the ways that have a coin price, cheapest first; then
     # the ways that cost a currency instead, by how much of it they want.  "0 in
     # coin" is not cheaper than 643 gold - it is a different question, and a
@@ -446,6 +513,7 @@ def fold_words(short: int) -> str:
 
 
 __all__ = ["Way", "ways_for", "vendor_ways", "plan_way", "fold_words", "fastest_of",
+           "one_row_per_seller", "seller_of",
            "cap_words", "time_words", "offers_for", "SHOWN", "CHEAPEST", "FASTEST",
            "IN_USE", "USE_THIS", "LET_COMPASS_CHOOSE", "NO_COIN", "SHORT", "TOO_LONG",
            "NOW", "SHORT_BY", "MORE_THAN_ONE_SEASON"]
