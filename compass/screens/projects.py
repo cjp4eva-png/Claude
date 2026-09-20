@@ -181,7 +181,9 @@ def _line_row(line: Line, ways_open: Sequence[dict[str, Any]] = ()) -> dict[str,
     return {
         "ways": list(ways_open),
         "ways_label": (f"{len(ways_open)} ways" if ways_open else ""),
-        "ways_sub": ways.fold_words(max(0, line.need - line.have)) if ways_open else "",
+        "ways_sub": (ways.fold_words(max(0, line.need - line.have),
+                                     int((ways_open[0] or {}).get("of_many") or 0))
+                     if ways_open else ""),
         "state": line.state, "kind": line.kind, "step": line.step, "item_id": line.item_id,
         "need": line.need, "have": line.have, "short": line.short,
         "get": line.get, "time": line.time, "how": line.how,
@@ -196,6 +198,8 @@ def _line_row(line: Line, ways_open: Sequence[dict[str, Any]] = ()) -> dict[str,
         "unconfirmed": line.unconfirmed,
         "told_by": line.told_by, "disagrees": line.disagrees, "no_recipe": line.no_recipe,
         "explain": line.explain,
+        "meta": line.meta, "meta_at": line.meta_at, "meta_waypoint": line.meta_waypoint,
+        "chest_taken": line.chest_taken,
         "seen_in_game": line.seen_in_game,
     }
 

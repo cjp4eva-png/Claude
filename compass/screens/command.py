@@ -628,6 +628,18 @@ NO_PINS = "Pinned by you: none yet."
 PIN_BOX = "pin something you always run: search"
 
 
+def _when_the_meta_runs(line: Any, now: _dt.datetime) -> str:
+    """"on now" or "next at 22:30", from the time the row carries."""
+    said = str(getattr(line, "meta_at", "") or "")
+    if not said:
+        return NO_TIME
+    try:
+        start = _dt.datetime.fromisoformat(said)
+    except ValueError:
+        return NO_TIME
+    return "on now" if start <= now else f"next at {start.astimezone():%H:%M}"
+
+
 def appointments(store: ProjectStore, plans: Mapping[str, Plan], mine: Any,
                  events: Mapping[str, Mapping[str, Any]] | None = None,
                  now: _dt.datetime | None = None, reading: bool = False) -> dict[str, Any]:
@@ -647,6 +659,22 @@ def appointments(store: ProjectStore, plans: Mapping[str, Plan], mine: Any,
                                    "where": where, "waypoint": code,
                                    "why": f"{project.name} needs {line.step}"})
                     break
+    # The metas his plans actually need, from the rows themselves: a material
+    # that comes out of a map's daily chest carries which meta pays it and when
+    # it next runs (block 11, section 6).  A chest he has already taken today
+    # drops off the list until the reset - it is not an appointment any more.
+    already = {one["what"] for one in needed}
+    for project, plan in _served(store, plans):
+        for line in plan.lines:
+            if not getattr(line, "meta", "") or line.state == "DONE" or line.chest_taken:
+                continue
+            if line.meta in already:
+                continue
+            already.add(line.meta)
+            needed.append({"what": line.meta, "project": project.name,
+                           "when": _when_the_meta_runs(line, now),
+                           "where": "", "waypoint": line.meta_waypoint or "",
+                           "why": f"{project.name} needs {line.step}"})
     pinned = []
     for pin in getattr(mine, "pins", ()):
         event = events.get(pin.what, {})

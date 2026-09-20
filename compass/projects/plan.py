@@ -75,7 +75,7 @@ COMBINE, VISIT = "combine", "visit"
 
 #: The one sentence that says Compass does not know, from the one place that may
 #: say it (block 11, section 1).
-from ..everywhere import NOT_KNOWN_ROW, NOT_KNOWN_UNLOCK  # noqa: E402 - the words, not a cycle
+from ..everywhere import NOT_KNOWN_ROW, NOT_KNOWN_UNLOCK, OPEN  # noqa: E402 - the words, not a cycle
 
 #: The kinds of doing.  A project is a statement of intent to *make* the thing,
 #: so its own line is always one of the making kinds; buying belongs to the
@@ -287,6 +287,14 @@ class Line:
     #: "you told me · 13 September", or "forged on 13 September at 14:20, you
     #: confirmed".  A recipe of his is never shown as the wiki's.
     told_by: str = ""
+    #: The meta whose daily chest this row's thing comes out of, when it next
+    #: runs (an ISO time, his own screens turn it into his clock), where to go,
+    #: and whether today's chest is already taken.  The Command Center's
+    #: Appointments read these rather than matching words (block 11, section 6).
+    meta: str = ""
+    meta_at: str = ""
+    meta_waypoint: str = ""
+    chest_taken: bool = False
     #: The rest of the explanation, behind the row's hover icon: the sentences
     #: that would not fit on the line and that he does not need every time he
     #: reads it (block 11, section 3).
@@ -604,6 +612,12 @@ def _trimmed(words: str, place: str) -> str:
     if place and f"({place})" in said:
         said = said.replace(f"({place})", "").replace("  ", " ")
     return said.replace(" ,", ",").strip()
+
+
+#: "one of 2 containers: it comes out of X (choice); or 13 other ways", which
+#: the chest sentence of block 11, section 6 replaces.
+_CONTAINER_CLAUSE = re.compile(r"(?:;\s*)?one of \d+ containers?:[^;]*(?:;\s*or \d+ other ways?)?",
+                               re.I)
 
 
 def _plural_units(name: str, many: int) -> str:
@@ -1170,6 +1184,10 @@ class PlanBuilder:
         # the number the row ends up showing - written before it, "buy 1 now,
         # the other 5 the other way" sat on a row that needed 5.
         self._spend_what_he_holds(plan)
+        # And the other way: one chest a day from a map's meta, which meta,
+        # when it next starts, and whether today's chest is taken (block 11,
+        # section 6).
+        self._the_chest_and_its_meta(plan)
         # Before the order, because a meta starting within the hour is a line to
         # start now and the order is where that is decided.
         self._timed(plan)
@@ -2991,6 +3009,113 @@ class PlanBuilder:
                 continue
             self._say_the_wallet_buys(line, can, each, cost, way, purse)
             left[cost.name] = purse - can * each
+
+    #: What a row says about a daily chest he has already taken today.
+    CHEST_TAKEN = "today's chest: taken"
+    CHEST_WAITING = "today's chest: not taken yet"
+
+    def _the_chest_and_its_meta(self, plan: Plan) -> None:
+        """A material that comes out of a map's daily chest says the whole chain.
+
+        Which chest, which meta pays it, when that meta next runs, where to go,
+        and whether today's chest is already taken.  Every piece of it was on
+        his disk (the chest in the item's own page, the meta in the wiki load of
+        section 4, the times in the timers feed, the chest he took in the
+        account record) and nothing put them together.
+        """
+        account = self.graph.account
+        taken = set(getattr(account, "mapchests", ()) or ()) if account is not None else set()
+        for line in plan.lines:
+            if line.item_id is None or line.state in (DONE, BLOCKED) or line.short <= 0:
+                continue
+            found = self._daily_chest_for(line)
+            if found is None:
+                continue
+            slug, chest, facts = found
+            said = [f"the other way: 1 a day from the {facts.map or chest} meta chest"]
+            window = None
+            if facts.meta:
+                window = self.everywhere.meta_window(facts.meta, self.now)
+            line.meta = facts.meta or ""
+            line.chest_taken = slug in taken
+            if window is not None:
+                line.meta_at = window.starts.isoformat()
+                line.meta_waypoint = window.waypoint or ""
+            if window is not None:
+                said.append(f"{facts.meta}, {window.when(self.now)}"
+                            + (f" ({window.how_long_until(self.now)})"
+                               if window.how_long_until(self.now) else ""))
+                if window.waypoint and window.waypoint not in line.waypoints:
+                    line.waypoints.append(window.waypoint)
+                if not line.start_now_at and window.starts - self.now <= self.WITHIN:
+                    line.start_now_at = f"{window.starts.astimezone():%H:%M}"
+                    line.start_now_because = (
+                        f"{facts.meta} {'is on now' if window.on_now(self.now) else 'starts at'} "
+                        f"{line.start_now_at}; it is on a clock, so it is this window or the next")
+            elif facts.meta and not facts.on_a_timer:
+                # The wiki's own words about a meta nobody can put a clock on.
+                said.append(f"{facts.meta} has no timer" + (f": {_shorten(facts.starts, 160)}"
+                                                            if facts.starts else ""))
+            elif facts.meta:
+                said.append(f"{facts.meta}, no time on record")
+            else:
+                said.append("nothing on record says which meta pays it")
+            said.append(self.CHEST_TAKEN if slug in taken else self.CHEST_WAITING)
+            # The clause this replaces: "one of 2 containers: it comes out of
+            # Amnytas: Hero's Choice Chest (choice); or 13 other ways" says the
+            # same thing worse, and says it about Compass's own data.
+            line.how = _join(_CONTAINER_CLAUSE.sub("", line.how or "").strip(" ;"),
+                             " \u00b7 ".join(said))
+            rest = [one for one in (facts.starts, facts.advance) if one]
+            if rest:
+                line.explain = _join(line.explain, " ".join(rest))
+
+    def _where_it_is_earned(self, line: Line) -> str:
+        """The map the game says this thing's own currency is earned on.
+
+        "Earned in Skywatch Archipelago" is the game's own description of Static
+        Charge, and a Case of Captured Lightning bought with it comes out of
+        that map's chest rather than another map's (block 11, section 6).
+        """
+        found = self._the_wallets_way(line)
+        if found is None:
+            return ""
+        try:
+            currency = self.everywhere.currency_named(found[1].name) or {}
+        except Exception:                                # noqa: BLE001 - no wallet data is an answer
+            return ""
+        return str(currency.get("description") or "")
+
+    def _daily_chest_for(self, line: Line) -> tuple[str, str, Any] | None:
+        """The daily map chest this thing comes out of, and what is known of it.
+
+        Where it comes out of several - a Case of Captured Lightning is in the
+        Skywatch Archipelago chest and the Citadel of Zakiros one - the map he
+        is already being sent to wins, and the rest are behind the row's icon.
+        """
+        try:
+            ways = self.everywhere.ways(item_id=int(line.item_id), name=line.step)
+        except Exception:                                # noqa: BLE001 - a source that will not answer
+            return None
+        said_about = self._where_it_is_earned(line)
+        best: tuple[int, str, str, Any] | None = None
+        for way in ways:
+            if way.kind != OPEN:
+                continue
+            chest = (way.place or "").strip()
+            slug = self.everywhere.chest_named(chest) if chest else ""
+            if not slug:
+                continue
+            facts = self.everywhere.meta_of(slug)
+            if facts is None:
+                continue
+            here = bool(facts.map) and (facts.map.lower()
+                                        in f"{said_about} {line.how or ''}".lower())
+            timed = facts.meta and self.everywhere.meta_window(facts.meta, self.now) is not None
+            rank = (2 if here else 0) + (1 if timed else 0)
+            if best is None or rank > best[0]:
+                best = (rank, slug, chest, facts)
+        return (best[1], best[2], best[3]) if best is not None else None
 
     def _the_wallets_way(self, line: Line) -> tuple[int, Any, Any] | None:
         """The cheapest way his wallet could pay for: ``(each, cost, way)``."""

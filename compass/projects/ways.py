@@ -88,6 +88,9 @@ class Way:
     #: means he has enough, or that nobody has read the wallet.
     short_by: int = 0
     short_currency: str = ""
+    #: How many ways there were before this list was cut to three, so the fold
+    #: can say where the rest of them are (block 11, section 6).
+    of_many: int = 0
 
     def to_dict(self) -> dict[str, Any]:
         return {"key": self.key, "words": self.words, "copper": self.copper,
@@ -99,7 +102,7 @@ class Way:
                 "wants": self.wants, "currency": self.currency,
                 "short_by": self.short_by, "short_currency": self.short_currency,
                 "days": self.days, "too_long": self.too_long,
-                "in_use": self.in_use,
+                "in_use": self.in_use, "of_many": self.of_many,
                 "action": LET_COMPASS_CHOOSE if self.in_use else USE_THIS,
                 "state": IN_USE if self.in_use else ""}
 
@@ -492,7 +495,10 @@ def ways_for(line: Any, *, data: Any = None, account: Any = None,
     for way in found:
         if way.days is not None and days is not None and way.days > days:
             way.too_long = TOO_LONG.format(project=project, days=days)
+    altogether = len(found)
     found = found[:SHOWN] if len(found) > SHOWN else found
+    for way in found:
+        way.of_many = altogether
     chosen = str((picked or {}).get("key") or "")
     if chosen:
         for way in found:
@@ -507,9 +513,17 @@ def ways_for(line: Any, *, data: Any = None, account: Any = None,
     return found
 
 
-def fold_words(short: int) -> str:
-    """The line above the ways: what they are ways of getting."""
-    return f"the three cheapest ways for the other {short:,}, by coin"
+def fold_words(short: int, of_many: int = 0) -> str:
+    """The line above the ways: what they are ways of getting.
+
+    And where the rest of them are, when the list was cut: thirteen sellers
+    take a Case of Captured Lightning off him and three of them fit on a row
+    (block 11, section 6).
+    """
+    said = f"the three cheapest ways for the other {short:,}, by coin"
+    if of_many and of_many > SHOWN:
+        said += f" \u00b7 all {of_many:,} are on the Get more tab"
+    return said
 
 
 __all__ = ["Way", "ways_for", "vendor_ways", "plan_way", "fold_words", "fastest_of",

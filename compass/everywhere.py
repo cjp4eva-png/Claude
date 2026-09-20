@@ -388,6 +388,26 @@ class Everywhere:
         found = self._counted.get(int(achievement_id))
         return found.parts if found is not None else ()
 
+    def chest_named(self, name: str) -> str:
+        """ArenaNet's own slug for a daily map chest, by the chest's name."""
+        from .gamelists import MAP_CHESTS
+
+        wanted = _key(name)
+        for slug, said in MAP_CHESTS.items():
+            if _key(said) == wanted:
+                return slug
+        return ""
+
+    def meta_window(self, meta: str, now: Any) -> Any:
+        """When that meta next runs, out of the timers feed (block 11, section 6)."""
+        from .metatimes import for_meta
+
+        try:
+            feed = self.gw2app.feed("timers")
+        except Exception:                                # noqa: BLE001 - no feed is an answer
+            return None
+        return for_meta(feed, meta, now)
+
     def meta_of(self, chest_slug: str) -> Any:
         """The meta that pays a map's daily chest, and how it starts."""
         if self._metas is None:
@@ -552,6 +572,9 @@ class Everywhere:
                 return None
             chance = str(body.get("chance_kind") or "")
             return Way(kind=OPEN, words=f"open {said}", source="gw2.app's page",
+                       # The container's own name, where a reader wants the
+                       # thing rather than the sentence (block 11, section 6).
+                       place=said,
                        item_id=item_id, chance="" if chance in ("", "Guaranteed") else chance.lower(),
                        gives=max(1, int(body.get("output_item_count") or 1)))
         if kind in ("recipe", "mysticforgerecipe"):

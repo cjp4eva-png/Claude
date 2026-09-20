@@ -221,10 +221,14 @@ def plan_all(store: ProjectStore, *, graph: Any, earned: EarnedTable | None = No
     first = {p.name: make(p, {}) for p in everything}
     # A project is done when its goal is in the account as the API sees it, and
     # the armory counts.  Recorded here, saved by whoever owns the store.
-    now = _dt.datetime.now(tz=_dt.timezone.utc).isoformat()
+    # Its own name: "now" is the clock every plan below is built against, and
+    # this used to overwrite it with a piece of text.  The second pass then
+    # built every plan with a string for a clock, which anything time-based
+    # would have raised on - the meta times of block 11, section 6, did.
+    stamped = _dt.datetime.now(tz=_dt.timezone.utc).isoformat()
     finished = [p for p in everything if first[p.name].goal_owned and not p.done_at]
     for project in finished:
-        project.done_at = now
+        project.done_at = stamped
     if finished:
         # They keep their plans - the screen still opens a finished project from
         # the "+N more" menu, and it should show why it is finished - but they
