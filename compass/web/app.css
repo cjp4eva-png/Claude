@@ -480,15 +480,21 @@ dialog .err{color:var(--down);font-size:12px}
 /* One item icon, everywhere Compass names an item (block 11, section 11): the
    game's own picture in a small square bordered in the rarity's colour.  It was
    the Drops tab's; it is shared now, and the Drops tab uses this one. */
-.gicon{display:inline-block;vertical-align:-4px;flex:0 0 20px;width:20px;height:20px;border-radius:4px;
+/* 26 x 26, the size the Drops tab has always drawn: "the size of the icons in
+   the projects tab are freaking tiny" (20 September, 18:36).  One size on every
+   screen; only the search list and the Item screen's title differ, and they say
+   so below (block 11.1, section 2). */
+.gicon{display:inline-block;vertical-align:middle;flex:0 0 26px;width:26px;height:26px;border-radius:4px;
        background:var(--surface-2) center/cover no-repeat;border:2px solid transparent;margin-right:6px}
+/* A row the game gives no picture for keeps the icon's place empty, so the
+   names in a column all start at the same x. */
+.nopic{display:inline-block;vertical-align:middle;flex:0 0 26px;width:26px;height:26px;margin-right:6px}
 /* A wallet currency has no rarity, so no border - as the Drops tab draws it. */
 .gicon.cur{border-color:transparent}
 /* The feed's rows have always carried a bigger one, in their own column. */
-.drow .gicon{flex:0 0 26px;width:26px;height:26px;margin-right:0}
-/* The feed's rows are a grid: a row the game gives no picture for keeps its
-   column open and draws nothing in it (block 11, section 11). */
-.drow .nopic{flex:0 0 26px;height:26px}
+/* The feed's rows are a grid and the icon is a column of its own, so it needs
+   no margin of its own. */
+.drow .gicon,.drow .nopic{margin-right:0}
 .drow .d-what{flex:1 1 280px;min-width:0}
 .drow .d-qty{flex:0 0 74px;text-align:right;font-variant-numeric:tabular-nums}
 .drow .d-worth{flex:0 0 110px;text-align:right;font-variant-numeric:tabular-nums}
@@ -585,7 +591,7 @@ dialog .err{color:var(--down);font-size:12px}
 .mrow .m-cell{flex:1 1 auto;min-width:0}
 .mrow .m-item{flex:1 1 240px;display:flex;align-items:center;gap:6px}
 /* The boards use the shared icon now; the row's own gap does the spacing. */
-.mrow .m-item .gicon{margin-right:0}
+.mrow .m-item .gicon,.mrow .m-item .nopic{margin-right:0}
 .mrow .m-condition{flex:1 1 260px}
 .mrow .m-now{flex:0 0 90px}
 .mrow .m-decides{flex:1 1 320px;color:var(--muted)}

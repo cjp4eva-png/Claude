@@ -79,7 +79,19 @@
       else cell.dataset.item = String(look.id);
     }
     var icon = make(thing);
-    if (icon && cell) cell.appendChild(icon);
+    if (cell) {
+      // A row with no picture keeps the picture's place, so the names in a
+      // column all start at the same x (block 11.1, section 2).  The spacer
+      // draws nothing at all - it is not an empty square.
+      if (icon) {
+        cell.appendChild(icon);
+      } else {
+        var gap = document.createElement("span");
+        gap.className = "nopic";
+        gap.setAttribute("aria-hidden", "true");
+        cell.appendChild(gap);
+      }
+    }
     return icon;
   }
 
