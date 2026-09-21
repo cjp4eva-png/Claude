@@ -77,7 +77,12 @@ COMBINE, VISIT = "combine", "visit"
 #: say it (block 11, section 1).
 from ..everywhere import (HERO_POINTS_UNCHECKABLE, NOT_KNOWN_HOW, NOT_KNOWN_META,  # noqa: E402 - the words
                           NOT_KNOWN_NEEDS, NOT_KNOWN_ORDINARY, NOT_KNOWN_REGION, NOT_KNOWN_ROW,
-                          NOT_KNOWN_TRACK, NOT_KNOWN_UNLOCK, NOT_PRICED, ONLY_BUYING, OPEN, NO_TIME)
+                          NOT_KNOWN_TRACK, NOT_KNOWN_UNLOCK, ONLY_BUYING, OPEN, NO_TIME)
+# Its own name here: this module's NOT_PRICED is the "not priced: {why}" pattern,
+# and the same name twice made a collection row with no price say "not priced:
+# not priced: {why}" - 36 rows of block 14's eight-plan sweep, none of his two
+# plans; found by the full suite at the end of block 14.
+from ..everywhere import NOT_PRICED as NOTHING_PRICES_IT  # noqa: E402
 
 #: The kinds of doing.  A project is a statement of intent to *make* the thing,
 #: so its own line is always one of the making kinds; buying belongs to the
@@ -307,7 +312,7 @@ class Line:
     #: wallet's own.
     currency_id: int = 0
     #: What the rest costs, in the currency it is paid in.  Never converted.
-    get: str = f"not priced: {NOT_PRICED}"
+    get: str = f"not priced: {NOTHING_PRICES_IT}"
     get_copper: int | None = None
     #: The part of ``get_copper`` a vendor takes in coin (block 14, section 4c):
     #: Icy Runestone's 96g, bought from Grandmaster Craftsman Hobbs.
@@ -598,7 +603,7 @@ NOT_PRICED = "not priced: {why}"
 EARNED_NOT_BOUGHT = "it is earned, not bought"
 NO_LISTING = "no price on record for {what}"
 OUT_OF_THE_GAME = "it is no longer in the game"
-NOT_PRICED_AT_ALL = NOT_PRICED     # the words live in the one lookup (block 14, 4d)
+NOT_PRICED_AT_ALL = NOTHING_PRICES_IT     # the words live in the one lookup (block 14, 4d)
 
 
 def not_priced(why: str) -> str:

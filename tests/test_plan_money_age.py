@@ -154,6 +154,15 @@ class WhyItIsNotPricedTests(unittest.TestCase):
     def test_with_no_name_at_all_it_still_says_something(self) -> None:
         self.assertEqual("nothing on record prices it", self.why())
 
+    def test_a_collection_row_with_no_price_says_it_once_and_whole(self) -> None:
+        """Block 14: the plan's own "not priced: {why}" pattern and the lookup's
+        sentence shared one name, and 36 rows of the sweep said "not priced: not
+        priced: {why}"."""
+        from compass.projects.plan import NOT_PRICED_AT_ALL, Line, not_priced
+
+        self.assertEqual("not priced: nothing on record prices it", not_priced(NOT_PRICED_AT_ALL))
+        self.assertEqual("not priced: nothing on record prices it", Line(state="READY", kind="earn", step="x", need=1, have=0).get)
+
     def test_the_reason_survives_the_engine_word_stripper(self) -> None:
         """It used to be stripped with the jargon, leaving the cell blank."""
         from compass.projects.plan import _no_engine_talk
