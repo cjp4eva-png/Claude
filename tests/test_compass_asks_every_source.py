@@ -283,17 +283,24 @@ class ADoesNotKnowRowIsCheckedAgainstEverySource(unittest.TestCase):
     def test_no_row_says_compass_does_not_know_while_a_source_knows(self) -> None:
         walker = AWalkerOfItsOwn(self.reference)
         caught: list[str] = []
-        rows = 0
-        # What unlocks a collection is a different question, and no source the
-        # walker reads can answer it: it is the wiki load of block 11, section
-        # 4b, and a row saying it is honest about a way it names in full.
+        rows = unlocks = 0
+        # What unlocks a collection is asked too (block 14, section 4a; list
+        # item 57): a row that says nothing on record says it, while one of the
+        # collection's own parts is sold behind a requirement of its own, must
+        # name that part.
         from compass.everywhere import NOT_KNOWN_UNLOCK
 
         about_the_way = tuple(one for one in SENTENCES if one != NOT_KNOWN_UNLOCK)
         for name, plan in sorted(self.plans.items()):
             for line in plan.lines:
                 said = " ".join((line.how or "", line.unblock or "", line.get or ""))
-                said = said.replace(NOT_KNOWN_UNLOCK, "")
+                if NOT_KNOWN_UNLOCK in said:
+                    unlocks += 1
+                    for part in walker.parts_that_open(line.step):
+                        if f"its part {part}" not in said:
+                            caught.append(f"{name}/{line.step}: says {NOT_KNOWN_UNLOCK!r} but its part {part} "
+                                          f"is sold behind a requirement of its own, and the row does not name it")
+                    said = said.replace(NOT_KNOWN_UNLOCK, "")
                 if not any(sentence in said for sentence in about_the_way) and line.state != "NOT KNOWN":
                     continue
                 rows += 1
@@ -301,8 +308,9 @@ class ADoesNotKnowRowIsCheckedAgainstEverySource(unittest.TestCase):
                 if knows:
                     caught.append(f"{name}/{line.step}: says {said.strip()[:70]!r} "
                                   f"but {knows} knows it")
-        print(f"\n[asks every source] {rows:,} row(s) say Compass does not know, "
-              f"over {len(self.plans)} plan(s); {len(caught)} of them a source can answer")
+        print(f"\n[asks every source] {rows:,} row(s) say Compass does not know how a thing is got, and "
+              f"{unlocks:,} that nothing on record says what unlocks a collection, over {len(self.plans)} "
+              f"plan(s); {len(caught)} of them a source can answer")
         for one in caught:
             print("   " + one)
         self.assertEqual([], caught, "a source on his disk knows what a row says nobody knows")
@@ -485,6 +493,67 @@ class AWalkerOfItsOwn:
         if made:
             return "the addon database's recipes"
         return "the addon database's vendors" if sold else ""
+
+    def parts_that_open(self, collection: str) -> list[str]:
+        """The collection's own parts sold behind a requirement that is not the
+        collection itself, read from ArenaNet's achievements and items and the
+        addon database - nothing of Compass's."""
+        record = self.achievement_named(collection)
+        if not record:
+            return []
+        ids = [int(bit["id"]) for bit in record.get("bits") or ()
+               if isinstance(bit, dict) and bit.get("type") == "Item" and bit.get("id")]
+        path = self.reference / "mysticcrafting" / "mysticcrafting-data.db"
+        if not ids or not path.is_file():
+            return []
+        conn = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True)
+        try:
+            opens = sorted({int(row[0]) for row in conn.execute(
+                "SELECT vsi.ItemId, vsi.Requirement FROM VendorSellsItem vsi JOIN Vendor v ON v.Id = vsi.VendorId "
+                f"WHERE vsi.ItemId IN ({','.join('?' * len(ids))}) AND vsi.IsHistorical = 0 AND v.IsHistorical = 0 "
+                "AND COALESCE(vsi.Requirement, '') != ''", ids)
+                if _flat(row[1]) != _flat(collection)})
+        finally:
+            conn.close()
+        return [self.item_name(one) for one in opens if self.item_name(one)]
+
+    def achievement_named(self, name: str) -> dict:
+        path = self.reference / "api-achievements" / "achievements.jsonl"
+        if not path.is_file():
+            return {}
+        with path.open(encoding="utf-8") as handle:
+            for line in handle:
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                row = row.get("data", row)
+                if _flat(row.get("name")) == _flat(name):
+                    return row
+        return {}
+
+    def item_name(self, item_id: int) -> str:
+        if getattr(self, "_item_names", None) is None:
+            self._item_names = {}
+        if int(item_id) not in self._item_names:
+            path = self.reference / "api-items" / "items.jsonl"
+            wanted = str(int(item_id))
+            found = ""
+            if path.is_file():
+                with path.open(encoding="utf-8") as handle:
+                    for line in handle:
+                        if f'"id": {wanted},' not in line and f'"id": {wanted}}}' not in line:
+                            continue
+                        try:
+                            row = json.loads(line)
+                        except ValueError:
+                            continue
+                        row = row.get("data", row)
+                        if int(row.get("id") or 0) == int(item_id):
+                            found = str(row.get("name") or "")
+                            break
+            self._item_names[int(item_id)] = found
+        return self._item_names[int(item_id)]
 
     # -- the question ------------------------------------------------------
 

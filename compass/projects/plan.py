@@ -1965,7 +1965,17 @@ class PlanBuilder:
         if said is None:
             return ""
         if not said:
-            return NOT_KNOWN_UNLOCK
+            # No source has a sentence for it: the collection's own parts are
+            # asked, and one sold behind a requirement of its own is named with
+            # what its page says (block 14, section 4a; list item 57).
+            try:
+                parts = self.everywhere.parts_that_open(record) if self.everywhere is not None else []
+            except Exception:                            # noqa: BLE001 - no answer is "nothing on record"
+                parts = []
+            if parts and line is not None:
+                for part in parts:
+                    line.explain = _join(line.explain, _no_markup(part.whole))
+            return " · ".join([NOT_KNOWN_UNLOCK] + [part.words for part in parts])
         whole = _no_markup(said)
         if line is not None:
             line.explain = _join(line.explain, whole)

@@ -157,6 +157,23 @@ class Way:
                 "gives": self.gives}
 
 
+@dataclass(frozen=True)
+class PartThatOpens:
+    """A collection's part that is sold behind a requirement of its own (block 14, 4a)."""
+
+    name: str
+    item_id: int
+    #: What the row carries: "its part Astralaria Vol. 4: purchasable after ... (Hobbs, Lion's Arch)".
+    words: str
+    #: What goes behind the row's "i": the part's own page, whole.
+    whole: str
+
+
+def _names_the_collection(requirement: str, collection: str) -> bool:
+    """Whether an offer's requirement is the collection itself ("Astralaria IV: The Cosmos")."""
+    return _key(requirement) == _key(collection)
+
+
 def _plural_name(name: str, many: int) -> str:
     """"4 Mist Core Fragments" - only where a count makes it plural."""
     said = str(name or "")
@@ -206,6 +223,8 @@ class Everywhere:
         self._schedule: Mapping[str, Mapping[str, Any]] | None = None
         self._map_names: Mapping[int, str] | None = None
         self._asked: dict[tuple[int, str], tuple[Way, ...]] = {}
+        self._parts_of: dict[str, list[str]] | None = None
+        self._acquisition: dict[str, str] | None = None
 
     # -- the sources, each read once -----------------------------------------
 
@@ -391,6 +410,123 @@ class Everywhere:
                 self._unlocks = {}
         found = self._unlocks.get(str(name or ""))
         return found.says if found is not None else ""
+
+    def parts_that_open(self, record: Mapping[str, Any]) -> list["PartThatOpens"]:
+        """Where no source has a sentence for what unlocks a collection, its own
+        parts are asked (block 14, section 4a; list item 57).
+
+        Astralaria IV: The Cosmos and Nevermore IV: The Raven Spirit have no
+        sentence anywhere, and 123 rows of the sweep said "nothing on record says
+        what unlocks it" - while the disk says it: "Astralaria Vol. 4" is one of
+        the collection's own parts, and its own page reads "Purchasable after
+        crafting The Mechanism and training the Scholar of Secrets mastery".
+
+        Nearly every part of those two has a page and a seller of its own - 45
+        of Astralaria's 54 - and most of them are what the collection asks him to
+        go and get once it is open.  The part that says what opens it is the one
+        sold behind a requirement of its own that is not the collection itself:
+        the add-on database's offer ("requires Scholar of Secrets") or the wiki's
+        ("Has requirement" on the seller's offer).  No source says in so many
+        words that buying it unlocks the collection, so nothing here says that
+        either: the row names the part and what its own page says.
+        """
+        collection = str(record.get("name") or "")
+        if not collection:
+            return []
+        ids: list[int] = []
+        for bit in record.get("bits") or ():
+            if isinstance(bit, Mapping) and str(bit.get("type") or "") == "Item" and bit.get("id"):
+                ids.append(int(bit["id"]))
+        for name in self._parts_named_by_the_wiki(collection):
+            item = self._named(name)
+            found = getattr(item, "id", None)
+            if found is not None and int(found) not in ids:
+                ids.append(int(found))
+        opens: list[PartThatOpens] = []
+        for item_id in ids:
+            part = self._part_that_opens(collection, item_id)
+            if part is not None:
+                opens.append(part)
+        return opens
+
+    def _parts_named_by_the_wiki(self, collection: str) -> list[str]:
+        """The pages the wiki's facts file under "Is part of collection" for it."""
+        if self._parts_of is None:
+            self._parts_of = {}
+            data = self.data
+            for page, facts in (getattr(data, "by_page", None) or {}).items():
+                for fact in facts:
+                    if fact.property == "Is part of collection" and fact.value:
+                        self._parts_of.setdefault(str(fact.value), []).append(str(page))
+        return list(self._parts_of.get(collection, ()))
+
+    def _part_that_opens(self, collection: str, item_id: int) -> "PartThatOpens | None":
+        item = self.item(item_id)
+        name = str(getattr(item, "name", "") or "")
+        if not name:
+            return None
+        asks: list[str] = []
+        seller, zone = "", ""
+        addon = self.curated
+        if addon is not None:
+            try:
+                offers = addon.vendor_offers(item_id)
+            except Exception:                            # noqa: BLE001 - a database that will not answer
+                offers = []
+            for offer in offers:
+                wants = str(getattr(offer, "requirement", "") or "").strip()
+                if wants and not _names_the_collection(wants, collection):
+                    asks.append(wants)
+                    seller = seller or str(offer.vendor_name or "")
+                    zone = zone or self._zone_of(offer)
+        data = self.data
+        if data is not None:
+            try:
+                sold = [f for f in data.for_page(name, group="acquisition") if f.property == "Sells item"]
+            except Exception:                            # noqa: BLE001
+                sold = []
+            for fact in sold:
+                wanted = [str(f.value) for f in data.by_page.get(fact.source_page, ())
+                          if f.property == "Has requirement" and f.value]
+                if wanted and not any(_names_the_collection(w, collection) for w in wanted):
+                    asks.extend(w for w in wanted if w not in asks)
+                    seller = seller or str(((fact.extra or {}).get("Has vendor") or [""])[0])
+        if not asks:
+            return None
+        text = self.acquisition_text(name)
+        where = ", ".join(p for p in (seller, zone) if p)
+        if text:
+            first = text.split(";")[0].strip(" .")
+            said = first[:1].lower() + first[1:]
+        else:
+            said = (f"sold by {seller}, " if seller else "") + "requires " + " and ".join(asks)
+            where = zone
+        words = f"its part {name}: {said}" + (f" ({where})" if where else "")
+        return PartThatOpens(name=name, item_id=item_id, words=words,
+                             whole=f"{name}: {text}" if text else words)
+
+    def _zone_of(self, offer: Any) -> str:
+        """The map a seller stands on, from ArenaNet's map data (Trader's Forum is in Lion's Arch)."""
+        places = getattr(self.graph, "places", None)
+        if places is None:
+            return ""
+        try:
+            found = places.resolve_map(tuple(offer.locations or ()), getattr(offer, "x", None),
+                                       getattr(offer, "y", None))
+        except Exception:                                # noqa: BLE001 - no map data is an answer
+            return ""
+        return str(getattr(found, "name", "") or "")
+
+    def acquisition_text(self, name: str) -> str:
+        """The wiki's own acquisition sentence for a page, or ""."""
+        if self._acquisition is None:
+            from .sources.wiki_acquisition import load_acquisition_text
+
+            try:
+                self._acquisition = load_acquisition_text(self.reference_dir)
+            except Exception:                            # noqa: BLE001 - no load is an answer
+                self._acquisition = {}
+        return str(self._acquisition.get(str(name or ""), "") or "")
 
     def rank_for(self, item_id: int | None) -> Any:
         """The rank rule an offer names, or None.

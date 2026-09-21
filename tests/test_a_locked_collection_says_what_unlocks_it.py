@@ -111,6 +111,85 @@ class TheRowTests(unittest.TestCase):
         self.assertEqual(NOT_KNOWN_UNLOCK, builder._not_unlocked({"id": 2268, "name": "Astralaria IV: The Cosmos",
                                                                   "flags": ["RequiresUnlock"]}))
 
+    def test_with_no_sentence_the_part_that_opens_it_is_named(self) -> None:
+        """Block 14, section 4a: the collection's own parts are asked."""
+        from compass.everywhere import NOT_KNOWN_UNLOCK, PartThatOpens
+
+        builder = self._builder("")
+        part = PartThatOpens(name="Astralaria Vol. 4", item_id=72051,
+                             words="its part Astralaria Vol. 4: purchasable after crafting The Mechanism and "
+                                   "training the Scholar of Secrets mastery (Grandmaster Craftsman Hobbs, "
+                                   "Lion's Arch)",
+                             whole="Astralaria Vol. 4: Purchasable after crafting The Mechanism and training the "
+                                   "Scholar of Secrets mastery; Vendor Area Zone Cost Notes.")
+        builder._everywhere = SimpleNamespace(what_unlocks=lambda name: "", parts_that_open=lambda record: [part])
+        line = Line(state="READY", kind="collect", step="Astralaria IV: The Cosmos", need=54, have=0)
+        said = builder._not_unlocked({"id": 2268, "name": "Astralaria IV: The Cosmos",
+                                      "flags": ["RequiresUnlock"]}, line)
+        self.assertEqual(f"{NOT_KNOWN_UNLOCK} · its part Astralaria Vol. 4: purchasable after crafting The "
+                         "Mechanism and training the Scholar of Secrets mastery (Grandmaster Craftsman Hobbs, "
+                         "Lion's Arch)", said)
+        self.assertIn("Astralaria Vol. 4: Purchasable after crafting The Mechanism", line.explain,
+                      "the whole text goes behind the i")
+
+
+class ThePartsAreAskedTests(unittest.TestCase):
+    """everywhere.parts_that_open, on a world of its own."""
+
+    COLLECTION = "Astralaria IV: The Cosmos"
+
+    def _look(self, *, vol4_requires: str = "Scholar of Secrets", text: str | None = None):  # noqa: ANN202
+        from compass.everywhere import Everywhere
+        from compass.projects.requirements import Fact, RequirementData
+
+        names = {76841: "Incomplete Star Charts", 72051: "Astralaria Vol. 4", 70965: "Weighted Golem Cube"}
+        items = {i: SimpleNamespace(id=i, name=n) for i, n in names.items()}
+        by_name = {n: items[i] for i, n in names.items()}
+
+        def offer(requirement: str):  # noqa: ANN202
+            return SimpleNamespace(vendor_name="Grandmaster Craftsman Hobbs", requirement=requirement,
+                                   locations=("Trader's Forum",), x=48845.0, y=30966.5)
+
+        offers = {72051: [offer(vol4_requires)], 76841: [offer("")], 70965: [offer(self.COLLECTION)]}
+        graph = SimpleNamespace(reference=SimpleNamespace(items=items, by_name=lambda n: by_name.get(n)),
+                                curated=SimpleNamespace(vendor_offers=lambda i: offers.get(int(i), [])),
+                                places=SimpleNamespace(resolve_map=lambda locations, x, y:
+                                                       SimpleNamespace(name="Lion's Arch")))
+        facts = [Fact(page="Weighted Golem Cube", property="Is part of collection", value=self.COLLECTION,
+                      group="collection", pulled_at="")]
+        look = Everywhere(reference_dir=Path("nowhere"), graph=graph, data=RequirementData(facts))
+        look._acquisition = {"Astralaria Vol. 4": text if text is not None else (
+            "Purchasable after crafting The Mechanism and training the Scholar of Secrets mastery; Vendor Area "
+            "Zone Cost Notes. Grandmaster Craftsman Hobbs Trader's Forum Lion's Arch 80 Requires the mastery "
+            "Scholar of Secrets and the skin The Mechanism"),
+            "Incomplete Star Charts": "Found in the chest inside the treasure room of the Collapsed Observatory"}
+        record = {"id": 2268, "name": self.COLLECTION,
+                  "bits": [{"type": "Item", "id": 76841}, {"type": "Item", "id": 72051}]}
+        return look.parts_that_open(record)
+
+    def test_the_part_sold_behind_a_requirement_of_its_own_is_the_one_named(self) -> None:
+        found = self._look()
+        self.assertEqual(["Astralaria Vol. 4"], [p.name for p in found])
+        self.assertEqual("its part Astralaria Vol. 4: purchasable after crafting The Mechanism and training the "
+                         "Scholar of Secrets mastery (Grandmaster Craftsman Hobbs, Lion's Arch)", found[0].words)
+        self.assertTrue(found[0].whole.startswith("Astralaria Vol. 4: Purchasable after crafting"))
+
+    def test_a_part_the_collection_itself_is_asked_for_is_not_what_opens_it(self) -> None:
+        """Weighted Golem Cube, a part by the wiki's facts, is sold only with the collection open."""
+        self.assertNotIn("Weighted Golem Cube", [p.name for p in self._look()])
+
+    def test_a_part_with_a_page_but_no_requirement_is_not_named(self) -> None:
+        """Incomplete Star Charts has a page and a seller of its own: what he gets once it is open."""
+        self.assertNotIn("Incomplete Star Charts", [p.name for p in self._look()])
+
+    def test_with_no_page_of_its_own_the_offer_says_it(self) -> None:
+        found = self._look(text="")
+        self.assertEqual("its part Astralaria Vol. 4: sold by Grandmaster Craftsman Hobbs, requires Scholar of "
+                         "Secrets (Lion's Arch)", found[0].words)
+
+    def test_nothing_sold_behind_a_requirement_names_nothing(self) -> None:
+        self.assertEqual([], self._look(vol4_requires=""))
+
 
 if __name__ == "__main__":
     unittest.main()

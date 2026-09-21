@@ -131,8 +131,22 @@ class Places:
             if inside:
                 infos = inside
         # Several instanced copies of an area share its name; the open-world map is the large one.
-        infos.sort(key=lambda m: -m.area)
+        # And where copies are exactly as large - Lion's Arch and nine of its story
+        # instances ("Reconnaissance", "Meeting my Mentor") share one rectangle - it is
+        # the one with waypoints on it, then the lowest id: the set's own order named
+        # Grandmaster Craftsman Hobbs's map "Reconnaissance" (block 14, section 4a).
+        infos.sort(key=lambda m: (-m.area, -self._waypoints_on(m), m.map_id))
         return infos[0]
+
+    def _waypoints_on(self, info: MapInfo) -> int:
+        if not hasattr(self, "_waypoint_count"):
+            counted: dict[tuple[int, int], int] = {}
+            for place in self.places:
+                if place.type == "waypoint":
+                    key = (place.continent_id, place.map_id)
+                    counted[key] = counted.get(key, 0) + 1
+            self._waypoint_count = counted
+        return self._waypoint_count.get((info.continent_id, info.map_id), 0)
 
     def nearest(self, x: float, y: float, *, kind: str, map_info: MapInfo) -> tuple[Place, float] | None:
         best: tuple[Place, float] | None = None
