@@ -546,12 +546,18 @@ window.compassMarks = (function () {
       box.hidden = !h.nothing;
     }
   }
+  //: What the last drawing of the chart used, so the reading finds the point
+  //  under the pointer with the very same scales (block 12, section 4).
+  var chartDrawn = null;
+
   function drawChart(canvas, h) {
     var dpr = window.devicePixelRatio || 1, W = canvas.clientWidth, H = canvas.clientHeight;
     canvas.width = W * dpr; canvas.height = H * dpr;
     var ctx = canvas.getContext("2d"); ctx.scale(dpr, dpr); ctx.clearRect(0, 0, W, H);
     var series = [{ pts: h.recorder, dash: [] }, { pts: h.daily, dash: [4, 4] }];
     var all = h.recorder.concat(h.daily);
+    chartDrawn = null;
+    hideReading();
     ctx.font = "11px Segoe UI, system-ui, sans-serif"; ctx.fillStyle = token("--muted");
     if (!all.length) { ctx.fillText("no price history recorded for this range yet", 12, 24); return; }
     var L = 70, R = 12, T = 12, B = 24, bandH = 60;
@@ -564,6 +570,12 @@ window.compassMarks = (function () {
     var x = function (t) { return L + (t - t0) / Math.max(1, t1 - t0) * (W - L - R); };
     var y = function (v) { return T + (hi - v) / (hi - lo) * (H - T - B - bandH); };
     var yq = function (q) { return H - B - (q / qmax) * bandH; };
+    // Every recorded moment of both series, in time order, with where it came
+    // from: the reading snaps to the nearest one.
+    var points = h.recorder.map(function (p) { return { t: Date.parse(p.t), p: p, from: READING.recorder }; })
+      .concat(h.daily.map(function (p) { return { t: Date.parse(p.t), p: p, from: READING.daily }; }))
+      .sort(function (a, b) { return a.t - b.t; });
+    chartDrawn = { L: L, R: R, T: T, B: B, W: W, H: H, t0: t0, t1: t1, x: x, y: y, points: points };
     // grid and price labels
     ctx.strokeStyle = token("--line"); ctx.lineWidth = 1;
     for (var i = 0; i <= 4; i++) {
@@ -597,6 +609,98 @@ window.compassMarks = (function () {
     });
   }
   window.addEventListener("resize", function () { if (state.data) loadHistory(); });
+
+  /* The reading that follows the pointer (block 12, section 4; the picture's
+     page 6, approved).  Anywhere inside the plot a thin line snaps to the nearest
+     recorded moment, a dot sits on each price line there, and beside the line the
+     date and time, both prices, both quantities and where that point came from.
+     It flips to the other side near the right edge and never leaves the chart;
+     outside the plot, or off the chart, all of it hides.  A finger works the
+     same way as a mouse. */
+  var READING = { recorder: "from your recorder", daily: "from gw2.app's daily figure",
+                  sell: "lowest sell listing", buy: "highest buy order", listed: "quantity listed",
+                  wanted: "wanted", none: "none", unknown: "not recorded" };
+
+  function bit(tag, cls, text) {
+    var made = document.createElement(tag);
+    if (cls) made.className = cls;
+    if (text !== undefined && text !== null) made.textContent = text;
+    return made;
+  }
+
+  function hideReading() {
+    ["chart-hair", "chart-dot-sell", "chart-dot-buy", "chart-reading"].forEach(function (id) {
+      var part = $(id);
+      if (part) part.hidden = true;
+    });
+  }
+
+  function nearestMoment(t) {
+    var points = chartDrawn.points, lo = 0, hi = points.length - 1;
+    while (hi - lo > 1) {
+      var mid = (lo + hi) >> 1;
+      if (points[mid].t < t) lo = mid; else hi = mid;
+    }
+    return Math.abs(points[lo].t - t) <= Math.abs(points[hi].t - t) ? points[lo] : points[hi];
+  }
+
+  function readingAt(clientX, clientY) {
+    var canvas = $("chart"), wrap = $("chart-wrap");
+    if (!chartDrawn || !canvas || !wrap || !chartDrawn.points.length) { hideReading(); return null; }
+    var c = chartDrawn, box = canvas.getBoundingClientRect(), outer = wrap.getBoundingClientRect();
+    var px = clientX - box.left, py = clientY - box.top;
+    if (px < c.L || px > c.W - c.R || py < c.T || py > c.H - c.B) { hideReading(); return null; }
+    var t = c.t0 + (px - c.L) / Math.max(1, c.W - c.L - c.R) * (c.t1 - c.t0);
+    var hit = nearestMoment(t), p = hit.p;
+    var left = box.left - outer.left, top = box.top - outer.top, hx = c.x(hit.t);
+    var hair = $("chart-hair"), sell = $("chart-dot-sell"), buy = $("chart-dot-buy"), said = $("chart-reading");
+    hair.hidden = false;
+    hair.style.left = (left + hx) + "px";
+    hair.style.top = (top + c.T) + "px";
+    hair.style.height = (c.H - c.T - c.B) + "px";
+    [[sell, p.sell], [buy, p.buy]].forEach(function (pair) {
+      pair[0].hidden = !pair[1];
+      if (pair[1]) { pair[0].style.left = (left + hx) + "px"; pair[0].style.top = (top + c.y(pair[1])) + "px"; }
+    });
+    var d = new Date(hit.t), two = function (n) { return String(n).padStart(2, "0"); };
+    var when = d.getFullYear() + "-" + two(d.getMonth() + 1) + "-" + two(d.getDate()) + " " +
+               two(d.getHours()) + ":" + two(d.getMinutes());
+    var quantity = function (n) { return n === null || n === undefined ? READING.unknown : Number(n).toLocaleString(); };
+    said.textContent = "";
+    said.appendChild(bit("div", "when", when));
+    [["sell", p.sell], ["buy", p.buy]].forEach(function (pair) {
+      var line = bit("div", "line");
+      line.appendChild(bit("span", "sw " + pair[0]));
+      line.appendChild(bit("span", "k", READING[pair[0]] + " "));
+      line.appendChild(bit("span", "v", pair[1] ? moneyText(pair[1]) : READING.none));
+      said.appendChild(line);
+    });
+    var counts = bit("div", "line");
+    counts.appendChild(bit("span", "k", READING.listed + " "));
+    counts.appendChild(bit("span", "v", quantity(p.listed)));
+    counts.appendChild(bit("span", "k", " · " + READING.wanted + " "));
+    counts.appendChild(bit("span", "v", quantity(p.wanted)));
+    said.appendChild(counts);
+    said.appendChild(bit("div", "from", hit.from));
+    said.hidden = false;
+    // Beside the line, and to its other side near the right edge: never off the chart.
+    var width = said.offsetWidth, x0 = left + hx + 14;
+    if (x0 + width > left + c.W - 4) x0 = left + hx - 14 - width;
+    said.style.left = Math.max(left + 4, x0) + "px";
+    said.style.top = (top + c.T + 6) + "px";
+    return { t: hit.t, sell: p.sell, buy: p.buy, listed: p.listed, wanted: p.wanted, from: hit.from };
+  }
+
+  (function () {
+    var wrap = $("chart-wrap");
+    if (!wrap) return;
+    var follow = function (event) { readingAt(event.clientX, event.clientY); };
+    wrap.addEventListener("pointermove", follow);
+    wrap.addEventListener("pointerdown", follow);
+    wrap.addEventListener("pointerleave", hideReading);
+    window.compassChart = { readingAt: readingAt, hide: hideReading,
+                            drawn: function () { return chartDrawn; } };
+  })();
 
   // ------------------------------------------------------------- trades --
   rangeBar($("range-trades"), "all", function (r) { state.tradesSpan = r.span; state.tradesFrom = r.from; state.tradesTo = r.to; loadTrades(); });

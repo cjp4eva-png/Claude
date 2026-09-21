@@ -75,8 +75,25 @@ a{color:var(--accent)}
 .range label{color:var(--muted);font-size:12px;display:flex;align-items:center;gap:4px}
 .range input[type=date]{background:var(--surface-2);border:1px solid var(--line);border-radius:3px;padding:2px 6px;color:var(--text);color-scheme:dark;width:140px}
 
-.chart-wrap{position:relative}
+.chart-wrap{position:relative;touch-action:pan-y}
 canvas.chart{width:100%;height:280px;display:block}
+/* The reading that follows the pointer (block 12, section 4): a thin line at the
+   nearest recorded moment, a dot on each price line, and the figures beside it.
+   None of it takes a click: the pointer stays the chart's. */
+.charthair{position:absolute;width:0;border-left:1px solid var(--muted);pointer-events:none}
+.chartdot{position:absolute;box-sizing:content-box;width:8px;height:8px;margin:-6px 0 0 -6px;
+          border-radius:50%;border:2px solid var(--surface);pointer-events:none}
+.chartdot.sell{background:var(--sell)}
+.chartdot.buy{background:var(--buy)}
+.chartreading{position:absolute;background:var(--surface-2);border:1px solid var(--line);border-radius:6px;
+              padding:6px 10px;font-size:12px;line-height:1.55;white-space:nowrap;pointer-events:none;
+              box-shadow:0 2px 10px var(--shadow)}
+.chartreading .when{font-weight:600}
+.chartreading .k{color:var(--muted)}
+.chartreading .sw{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:6px}
+.chartreading .sw.sell{background:var(--sell)}
+.chartreading .sw.buy{background:var(--buy)}
+.chartreading .from{color:var(--muted);font-size:11px}
 .legend{display:flex;gap:16px;font-size:12px;color:var(--muted);margin-top:6px;flex-wrap:wrap}
 .legend i{display:inline-block;width:16px;height:0;border-top:2px solid;vertical-align:middle;margin-right:5px}
 .legend i.dash{border-top-style:dashed}
