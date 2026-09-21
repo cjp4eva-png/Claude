@@ -149,6 +149,9 @@ class Way:
     chance: str = ""
     #: How many one turn of this way gives, where the source says.
     gives: int = 1
+    #: For a way that opens something: that thing's item id, where the source
+    #: says - so a thing is never its own source (block 14, section 4b-iii).
+    source_id: int | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {"kind": self.kind, "words": self.words, "source": self.source,
@@ -254,14 +257,22 @@ class Everywhere:
         return items.get(int(item_id)) if items else None
 
     def _named(self, name: str) -> Any:
+        """The one item of this exact name, or None - never a guess between two.
+
+        "Dragon's Stand: Commander's Choice Chest" is two items (a Container and
+        the Gizmo that comes out of it), and a name two items share names neither.
+        This asked the reference for a ``by_name`` it does not have, so it always
+        answered None; it reads the reference's own name index now.
+        """
         reference = getattr(self.graph, "reference", None)
         if reference is None or not name:
             return None
-        found = getattr(reference, "by_name", None)
-        try:
-            return found(name) if callable(found) else None
-        except Exception:                                # noqa: BLE001 - a name nobody knows
-            return None
+        ids = (getattr(reference, "_by_name", None) or {}).get(str(name).strip().lower(), [])
+        return self.item(ids[0]) if len(ids) == 1 else None
+
+    def item_named(self, name: str) -> Any:
+        """The one item of this exact name, or None (see ``_named``)."""
+        return self._named(name)
 
     # -- the map data --------------------------------------------------------
 
@@ -704,6 +715,13 @@ class Everywhere:
             found += self._wiki_ways(name)
             found += self._place_ways(name)
             found += self._currency_ways(name)
+        # A way whose source is the thing itself is no way (block 14, section
+        # 4b-iii; list item 60).  By the item's id, as the cost model leaves a
+        # thing out of its own sources - never by its name: "Dragon's Stand:
+        # Commander's Choice Chest" is two items, the Gizmo 104906 that comes out
+        # of the Container 104894 of the same name, and that way is true.
+        if item_id:
+            found = [way for way in found if not (way.kind == OPEN and way.source_id == int(item_id))]
         said = tuple(_without_doubles(found))
         self._asked[key] = said
         return said
@@ -808,12 +826,14 @@ class Everywhere:
             if not said:
                 return None
             chance = str(body.get("chance_kind") or "")
+            opened = container.get("item_id") or body.get("container_item_id")
             return Way(kind=OPEN, words=f"open {said}", source="gw2.app's page",
                        # The container's own name, where a reader wants the
                        # thing rather than the sentence (block 11, section 6).
                        place=said,
                        item_id=item_id, chance="" if chance in ("", "Guaranteed") else chance.lower(),
-                       gives=max(1, int(body.get("output_item_count") or 1)))
+                       gives=max(1, int(body.get("output_item_count") or 1)),
+                       source_id=int(opened) if str(opened or "").isdigit() else None)
         if kind in ("recipe", "mysticforgerecipe"):
             inputs = _page_ingredients(body)
             if not inputs:
@@ -821,10 +841,9 @@ class Everywhere:
             made = COMBINE if kind == "recipe" and not body.get("disciplines") else (
                 FORGE if kind == "mysticforgerecipe" else CRAFT)
             where = "Mystic Forge: " if kind == "mysticforgerecipe" else ""
-            return Way(kind=made, words=where + _and_then(
-                f"{i.quantity:,} {i.name}" if i.name else f"{i.quantity:,} of item {i.item_id}"
-                for i in inputs), source="gw2.app's page", ingredients=inputs, item_id=item_id,
-                gives=max(1, int(body.get("output_item_count") or 1)))
+            return Way(kind=made, words=where + _words_for(inputs), source="gw2.app's page",
+                       ingredients=inputs, item_id=item_id,
+                       gives=max(1, int(body.get("output_item_count") or 1)))
         if kind == "achievement":
             said = str((body.get("achievement") or {}).get("name") or body.get("name") or "")
             return Way(kind=EARN, words=f"a reward of {said}" if said else "",
@@ -914,8 +933,23 @@ class Everywhere:
             if not where:
                 continue
             found.append(Way(kind=kind, words=f"{verb} {where}", source="the wiki's facts",
-                             place=where))
+                             place=where, source_id=self.game_id(where) if kind == OPEN else None))
         return found
+
+    def game_id(self, page: str) -> int | None:
+        """The item id the wiki's own "Has game id" gives a page, or None."""
+        data = self.data
+        for fact in (getattr(data, "by_page", None) or {}).get(str(page or ""), ()):
+            if fact.property == "Has game id" and str(fact.value or "").isdigit():
+                return int(fact.value)
+        return None
+
+    def comes_out_of_itself(self, source_page: str, item_id: int | None) -> bool:
+        """Whether a road "it comes out of <page>" opens the very item it gives -
+        by the page's game id, never by its name (block 14, section 4b-iii)."""
+        if not item_id:
+            return False
+        return self.game_id(source_page) == int(item_id)
 
     def _place_ways(self, name: str) -> list[Way]:
         """A name that is somewhere on the map is somewhere he can go."""
@@ -1014,8 +1048,11 @@ def _words_for(ingredients: "Sequence[Ingredient]") -> str:
     An ingredient nobody has a name for is said as the id it is, and the row
     that carries it says so plainly rather than pretending to name it.
     """
-    return _and_then(f"{i.quantity:,} {i.name}" if i.name else f"{i.quantity:,} of item {i.item_id}"
-                     for i in ingredients)
+    from .graph.model import ingredients_words
+
+    # The one writer of a recipe's ingredients: the same thing in several slots
+    # is summed and says so (block 14, section 4b-iv).
+    return ingredients_words((i.name if i.name else f"of item {i.item_id}", i.quantity) for i in ingredients)
 
 
 def _without_doubles(found: Sequence[Way]) -> list[Way]:
@@ -1049,6 +1086,7 @@ def _who(words: str) -> str:
 
 
 __all__ = ["Everywhere", "Way", "Ingredient", "SENTENCES", "NOT_KNOWN_ROW", "NOT_KNOWN_COST",
+           "PartThatOpens",
            "NOT_KNOWN_UNLOCK", "CANNOT_TELL", "NO_STORE_PRICE", "NO_STORE_DATES", "STORE_PRICE_SOURCES",
            "STORE_DATE_SOURCES", "store_price_unknown", "store_dates_unknown",
            "CRAFT", "FORGE", "COMBINE", "BUY", "OPEN", "EARN", "VISIT", "SALVAGE", "GET"]

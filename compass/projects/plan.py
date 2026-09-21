@@ -39,7 +39,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Mapping, Sequence
 
-from ..graph.model import Item, Step, format_gold
+from ..graph.model import Item, Step, format_gold, ingredients_words
 from ..graph.valuation import CostResult, Graph
 from ..sources.estreya import next_window, where_words
 from ..sources.wiki_acquisition import cap_from as _cap_from, shorten as _shorten
@@ -753,6 +753,72 @@ def _first_cause(blocked: str) -> str:
         if part.lower().startswith(("short of", "needs ", "no known", "cannot")):
             return ": ".join(parts[index:])
     return ": ".join(parts[-2:]) if len(parts) > 1 else parts[-1]
+
+
+#: What a shut road actually says, as against where the seller happens to
+#: stand: the clause naming one of these is the reason, wherever it sits in the
+#: sentence (block 11, section 9).
+SHUT_BECAUSE = ("not unlocked yet", "reach wvw rank", "needs wvw rank", "not trained",
+                "no longer in the game", "discontinued", "must be learned",
+                "not unlocked on this account", "festival", "the only road on record")
+
+
+def root_cause(line: Any) -> str:
+    """The one reason a row is shut, without the chain behind it."""
+    said = str(getattr(line, "unblock", "") or getattr(line, "how", "") or "").strip()
+    clauses = [one.strip(" .;") for one in said.replace(" \u00b7 ", "; ").split("; ") if one.strip()]
+    for clause in clauses:
+        if any(mark in clause.lower() for mark in SHUT_BECAUSE):
+            return clause
+    return clauses[0] if clauses else ""
+
+
+@dataclass(frozen=True)
+class Shut:
+    """One reason the game shuts rows of a plan, and the rows it shuts."""
+
+    cause: str
+    #: The row the reason is named on: the one whose own words carry it, where
+    #: the others wait behind it; else the first in the plan's order.
+    line: "Line"
+    rows: int
+    #: True when every other row with this cause waits behind ``line``.
+    chain: bool
+
+    @property
+    def what(self) -> str:
+        return self.line.step
+
+    def words(self) -> str:
+        """"65 behind Nevermore IV: The Raven Spirit (not unlocked yet: ...)"."""
+        if self.rows == 1:
+            return f"{self.what} ({self.cause})"
+        if self.chain:
+            return f"{self.rows - 1:,} behind {self.what} ({self.cause})"
+        return f"{self.rows:,} steps ({self.cause}): {self.what} and {self.rows - 1:,} more"
+
+
+def what_shuts(lines: Sequence["Line"]) -> list[Shut]:
+    """Every reason the game shuts rows of this plan, the one shutting the most first.
+
+    ONE count for the plan's Blocked box and the Command Center's "What the game
+    is stopping" strip, so the two name the same cause (block 14, section 4b-ii;
+    list item 60).  The box named the FIRST blocked row's cause - "Experimental
+    Staff Head: the recipe is not unlocked", true of 10 rows - while 66 waited
+    behind the locked collection.
+    """
+    groups: dict[str, list[Line]] = {}
+    for line in lines:
+        if line.state == BLOCKED:
+            groups.setdefault(root_cause(line) or "nothing says what opens it", []).append(line)
+    out = []
+    for cause, rows in groups.items():
+        own = [l for l in rows if l.unblock and cause in l.unblock.replace(" \u00b7 ", "; ")]
+        chain = len(own) == 1 and len(rows) > 1
+        out.append(Shut(cause=cause, line=own[0] if chain else rows[0], rows=len(rows), chain=chain))
+    order = {id(l): n for n, l in enumerate(lines)}
+    out.sort(key=lambda one: (-one.rows, order.get(id(one.line), 0)))
+    return out
 
 
 def _names(lines: Sequence["Line"], limit: int = 2) -> str:
@@ -2068,13 +2134,18 @@ class PlanBuilder:
         """The next part of a collection he has not got, and where to get it."""
         bits = list(record.get("bits") or ())
         done = set(getattr(progress, "bits", ()) or ())
+        from .walk import _bit_step
+
         for position, bit in enumerate(bits):
             if position in done or not isinstance(bit, Mapping):
                 continue
-            name = str(bit.get("text") or "")
-            if not name and bit.get("id") is not None:
-                found = self.graph.reference.items.get(int(bit["id"]))
-                name = found.name if found else f"item {bit['id']}"
+            # ONE namer, the walk's, which names a part by its own type (block 14,
+            # section 4b-i; list item 60).  This looked ANY part's id up among the
+            # items, so a skin or a miniature was named after whatever item has the
+            # same number: "Emergency Jade Shield (backfired)" on the step "Feed a
+            # passion fruit to your raven chick".
+            name = _bit_step(self.graph, bit, "collection", self.index,
+                             collection=str(record.get("name") or "")).what
             hint = self.index.collection_hint(name) if (self.index is not None and name) else None
             where = _waypoint(hint or "")
             return f"{name}{f' - {hint}' if hint else ''}{f' {where}' if where else ''}"
@@ -2194,6 +2265,17 @@ class PlanBuilder:
     ROAD_ORDER: Mapping[str, int] = {"Rewards item": 0, "Gathered item": 1, "Drops item": 2,
                                      "Contains item": 3, "Sells item": 4}
 
+    def _opens_itself(self, source_page: str, name: str, line: Line | None) -> bool:
+        """Whether "it comes out of <page>" names the very item the row is about,
+        by the item's id - the one rule, in the lookup (block 14, section 4b-iii)."""
+        try:
+            item_id = getattr(line, "item_id", None)
+            if item_id is None:
+                item_id = getattr(self.everywhere.item_named(name), "id", None)
+            return bool(self.everywhere.comes_out_of_itself(source_page, item_id))
+        except Exception:                                # noqa: BLE001 - a lookup that will not answer
+            return False
+
     def _open_road(self, name: str, line: Line | None = None) -> tuple[str, str] | None:
         """The best road the wiki records that is not the blocked one.
 
@@ -2218,6 +2300,8 @@ class PlanBuilder:
             where = ((fact.extra or {}).get(field) or [""])[0]
             if not where:
                 continue
+            if kind == EARN and fact.property == "Contains item" and self._opens_itself(where, name, line):
+                continue          # a thing does not come out of itself (block 14, 4b-iii)
             if self._gone(where):
                 continue          # that container or vendor's thing has gone
             roads += 1
@@ -3800,7 +3884,7 @@ class PlanBuilder:
         one, many = self.A_RUN.get(line.kind, ("run", "runs"))
         # The game's own names, not pluralised: "1 Legendary Spike + 4 Gift of
         # Battle + 250 Memory of Battle + 2 Vision Crystal" (the picture).
-        what = " + ".join(f"{count:,} {name}" for name, count in each)
+        what = ingredients_words(each)
         said = f"{runs:,} {one if runs == 1 else many}: each {what}" if runs > 1 else what
         gives = getattr(step, "gives", None)
         if gives:
@@ -3816,12 +3900,17 @@ class PlanBuilder:
         if not clauses:
             line.how = said
             return
-        clauses[0] = f"{clauses[0]}, {said}" if runs > 1 else f"{clauses[0]}: {said}"
+        if runs <= 1 and what in clauses[0]:
+            # The way's own words are the recipe already ("double-click 1 Energy
+            # of the Mists + ..."): said twice, it read as a list of eight.
+            pass
+        else:
+            clauses[0] = f"{clauses[0]}, {said}" if runs > 1 else f"{clauses[0]}: {said}"
         line.how = "; ".join(clauses)
         # And how many of each he already holds, behind the row's own icon.
         account = self.graph.account
         holds = []
-        for name, _count in each:
+        for name in dict.fromkeys(name for name, _count in each):
             found = self._how_many_he_holds(name)
             holds.append(f"{name} (you have {found:,})" if found is not None
                          else f"{name} (not counted)")
@@ -4271,11 +4360,14 @@ class PlanBuilder:
         blocked = [l for l in plan.lines if l.state == BLOCKED]
         summary.blocked = len(blocked)
         if blocked:
-            # The box has room for one sentence, so it gets the step and the last
-            # link of the chain, which is where the trouble actually is.  The
-            # whole chain stays on the line itself.
-            cause = _first_cause(blocked[0].unblock) or "nothing says how to unblock it"
-            summary.blocked_first = f"{blocked[0].step}: {cause}"
+            # The box has room for one sentence: the cause that shuts the most
+            # rows, with its count, and how many other causes there are - the
+            # same count the Command Center's strip makes (block 14, 4b-ii).
+            shuts = what_shuts(plan.lines)
+            first = shuts[0]
+            more = len(shuts) - 1
+            summary.blocked_first = first.words() + (
+                f" \u00b7 {more:,} more cause" + ("" if more == 1 else "s") if more else "")
         unknown = [l for l in plan.lines if l.state == NOT_KNOWN]
         summary.not_known = len(unknown)
         if unknown:

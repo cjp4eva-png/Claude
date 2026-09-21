@@ -66,7 +66,7 @@ from .graph.factory import (build_graph, currencies_a_plan_pays_in, ensure_rates
                             price_what_the_plans_spend, prices_behind_the_rates,
                             stale_currencies, state_path)
 from .graph.loaders import Price, _latest_complete
-from .graph.model import Book, Item, Step, Tier, format_gold
+from .graph.model import Book, Item, Step, Tier, format_gold, ingredients_words
 from .graph.valuation import Graph, listing_fee, net_after_fees, net_of_a_sale
 from .holdings import fetch_holdings
 from .manifest import MANIFEST_FILENAME, parse_time
@@ -3877,7 +3877,7 @@ def _recipe_words(step: Step) -> str:
         return ""
     word = {"craft": ("craft", "crafts"), "forge": ("throw", "throws"),
             "combine": ("time", "times")}.get(step.kind, ("run", "runs"))
-    what = " + ".join(f"{count:,} {name}" for name, count in each)
+    what = ingredients_words(each)
     said = f"{runs:,} {word[0] if runs == 1 else word[1]}: each {what}" if runs > 1 else what
     gives = getattr(step, "gives", None)
     if gives:

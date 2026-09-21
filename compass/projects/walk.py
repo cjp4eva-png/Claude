@@ -72,7 +72,13 @@ class Index:
         self.wiki_ids: dict[str, int] = dict(wiki_ids or {})
         #: The same map the other way round, built once: asking "which page is
         #: item 105601" by scanning every page would cost a full pass each time.
-        self.page_for_id: dict[int, str] = {v: k for k, v in self.wiki_ids.items()}
+        #: Every page that carries a game id.  The wiki's ids are not unique across
+        #: id spaces - 76784 is both the item "Feed Passion to Your Raven Chick" and
+        #: the skill "Emergency Jade Shield (backfired)" - so a part is named from the
+        #: page that says it is part of its collection (block 14, section 4b-i).
+        self.pages_for_id: dict[int, list[str]] = {}
+        for page, found in self.wiki_ids.items():
+            self.pages_for_id.setdefault(int(found), []).append(page)
         self.skin_to_items: dict[int, list[int]] = {}
         for item in graph.reference.items.values():
             skin = getattr(item, "default_skin", None)
@@ -83,6 +89,24 @@ class Index:
             if row.get("id") is not None and row.get("item_id") is not None:
                 self.mini_to_item[int(row["id"])] = int(row["item_id"])
         self.requirements = requirements
+
+    def page_for(self, item_id: int, collection: str = "") -> str:
+        """The wiki page of an item the API does not know, or "".
+
+        One page with that id is that page.  Several - the ids of items, skills
+        and effects overlap - and it is the one that says it is part of this
+        collection; where none does, no name is guessed.
+        """
+        pages = self.pages_for_id.get(int(item_id), [])
+        if len(pages) == 1:
+            return pages[0]
+        if not pages or not collection or self.requirements is None:
+            return ""
+        for page in sorted(pages):
+            for fact in self.requirements.for_page(page):
+                if fact.property == "Is part of collection" and str(fact.value or "") == collection:
+                    return page
+        return ""
 
     def source_of_skin(self, skin_id: int) -> str | None:
         """Where the wardrobe data says a skin comes from, if it says."""
@@ -421,7 +445,7 @@ def _item_step(graph: Graph, item_id: int, index: "Index | None", source: str) -
 
 
 def _bit_step(graph: Graph, bit: Mapping[str, Any], source: str, index: "Index | None" = None,
-              fallback_text: str = "") -> Step:
+              fallback_text: str = "", collection: str = "") -> Step:
     """One part of a collection, as far as the data takes it.
 
     A part that has no road on record is not a dead end when the game itself says
@@ -447,8 +471,9 @@ def _bit_step(graph: Graph, bit: Mapping[str, Any], source: str, index: "Index |
         name = item.name if item else f"item {bit_id}"
         if item is None and index is not None:
             # The item endpoint refuses some ids the collections use; the wiki
-            # knows them by name, so ask it who this is.
-            name = index.page_for_id.get(int(bit_id), name)
+            # knows them by name, so ask it who this is - the page that is part
+            # of this collection, where several pages carry the id.
+            name = index.page_for(int(bit_id), collection) or name
         ok, why = obtainable(graph, int(bit_id), index)
         if not ok and not text and index is not None:
             hint = index.collection_hint(name)
@@ -530,7 +555,8 @@ def walk_goal(goal: Goal, *, graph: Graph, data: RequirementData,
                 # *description* is flavour, identical for every part, and saying
                 # it once per part says nothing six times.
                 walk.steps.append(_bit_step(graph, bit, f"a part of {goal.name}", index,
-                                            fallback_text=str(record.get("requirement") or "")))
+                                            fallback_text=str(record.get("requirement") or ""),
+                                            collection=str(record.get("name") or goal.name)))
         for prereq in record.get("prerequisites") or ():
             other = achievements.get(int(prereq))
             walk.steps.append(Step(

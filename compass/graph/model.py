@@ -8,7 +8,7 @@ the arithmetic.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Mapping, Sequence
+from typing import Any, Mapping, Sequence, Iterable
 
 GOLD = 10_000
 SILVER = 100
@@ -223,7 +223,36 @@ class Step:
         }
 
 
+def ingredients_words(each: "Iterable[tuple[str, int]]") -> str:
+    """One run of a recipe in words: "1 Pile of Crystalline Dust + 9 Gold Doubloon
+    (3 in each of 3 slots)".
+
+    ONE writer for the plan's rows and the Item screen's Get more (block 14,
+    section 4b-iv; list item 60).  The add-on database's forge recipe really
+    has three slots of 3 Gold Doubloon, and both wrote "3 Gold Doubloon + 3 Gold
+    Doubloon + 3 Gold Doubloon".  At the forge he fills those slots, so the same
+    thing in several slots is summed and says so; the order is the recipe's own.
+    """
+    order: list[str] = []
+    slots: dict[str, list[int]] = {}
+    for name, count in each:
+        if name not in slots:
+            order.append(name)
+            slots[name] = []
+        slots[name].append(int(count))
+    said = []
+    for name in order:
+        counts = slots[name]
+        if len(counts) == 1:
+            said.append(f"{counts[0]:,} {name}")
+        elif len(set(counts)) == 1:
+            said.append(f"{sum(counts):,} {name} ({counts[0]:,} in each of {len(counts)} slots)")
+        else:
+            said.append(f"{sum(counts):,} {name} ({' + '.join(f'{c:,}' for c in counts)} in {len(counts)} slots)")
+    return " + ".join(said)
+
+
 __all__ = [
-    "GOLD", "SILVER", "CONFIDENCE_ORDER", "BOUND_FLAGS", "worst", "format_gold",
+    "GOLD", "SILVER", "CONFIDENCE_ORDER", "BOUND_FLAGS", "worst", "format_gold", "ingredients_words",
     "Item", "Ingredient", "Recipe", "Tier", "Book", "Step",
 ]

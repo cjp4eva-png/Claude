@@ -36,7 +36,7 @@ from .ages import when as price_age
 from ..forge import (FORGE_WHERE, MISTLOCK_PASSKEYS, MISTLOCK_WAYPOINT,
                      TRADERS_FORUM_WAYPOINT, forge_waypoint)
 from ..projects.plan import earn_words  # noqa: F401 - the one place these words are built
-from ..projects.plan import Line, Plan
+from ..projects.plan import Line, Plan, what_shuts
 from ..sources.estreya import NO_TIME, next_window, when_words, where_words
 
 #: How many actions the panel shows before the rest fold behind one control.
@@ -756,24 +756,9 @@ NOTHING_SHUT = "Nothing on your projects is shut today."
 NOT_KNOWN_LINE = "Compass does not know how to get {many:,} thing{s}: {named}"
 
 
-#: What a shut road actually says, as against where the seller happens to
-#: stand: the clause naming one of these is the reason, wherever it sits in the
-#: sentence (block 11, section 9).
-SHUT_BECAUSE = ("not unlocked yet", "reach wvw rank", "needs wvw rank", "not trained",
-                "no longer in the game", "discontinued", "must be learned",
-                "not unlocked on this account", "festival", "the only road on record")
-
-
-def _root_cause(line: Any) -> str:
-    """The one reason a row is shut, without the chain behind it."""
-    said = str(getattr(line, "unblock", "") or getattr(line, "how", "") or "").strip()
-    clauses = [one.strip(" .;") for one in said.replace(" \u00b7 ", "; ").split("; ") if one.strip()]
-    for clause in clauses:
-        if any(mark in clause.lower() for mark in SHUT_BECAUSE):
-            return clause
-    return clauses[0] if clauses else ""
-
-
+#: The cause a row is shut by, and the count of them, are the plan's own
+#: (compass.projects.plan.what_shuts): ONE count for this strip and the plan's
+#: Blocked box, so the two name the same cause (block 14, section 4b-ii).
 def what_is_shut(store: ProjectStore, plans: Mapping[str, Plan]) -> dict[str, Any]:
     """Per project: what the game stops, said once, and what waits behind it.
 
@@ -790,23 +775,21 @@ def what_is_shut(store: ProjectStore, plans: Mapping[str, Plan]) -> dict[str, An
         unknown.extend(f"{l.step} ({project.name})" for l in nobody_knows)
         if not shut:
             continue
-        causes: dict[str, list[Any]] = {}
-        for line in shut:
-            causes.setdefault(_root_cause(line) or "nothing says what opens it", []).append(line)
-        first = max(causes.items(), key=lambda one: len(one[1]))
+        shuts = what_shuts(plan.lines)
+        first = shuts[0]
         rows.append({
             "project": project.name,
             "steps": len(shut),
-            "cause": first[0],
-            "what": first[1][0].step,
+            "cause": first.cause,
+            "what": first.what,
             # The strip names one step per project: it gets its picture, drawn
             # by the one shared control (block 11, section 11).
-            "item_id": first[1][0].item_id,
-            "icon": getattr(first[1][0], "icon", "") or "",
-            "rarity": getattr(first[1][0], "rarity", "") or "",
-            "currency_id": getattr(first[1][0], "currency_id", 0) or 0,
-            "behind": len(first[1]) - 1,
-            "others": sorted({cause for cause in causes if cause != first[0]})[:2],
+            "item_id": first.line.item_id,
+            "icon": getattr(first.line, "icon", "") or "",
+            "rarity": getattr(first.line, "rarity", "") or "",
+            "currency_id": getattr(first.line, "currency_id", 0) or 0,
+            "behind": first.rows - 1,
+            "others": [one.cause for one in shuts[1:3]],
         })
     said = ""
     if unknown:
