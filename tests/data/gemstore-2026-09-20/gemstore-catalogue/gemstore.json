@@ -2266,6 +2266,203 @@
 "flags": [
 "random"
 ]
+},
+"34EDFE96-6274-4AD3-B704-40B9E2F5232C": {
+"name": "Volatile Magic Mining Tool",
+"i18n": {
+"de": "\"Flüchtige Magie\"-Bergbauwerkzeug",
+"fr": "Outil de minage de magie volatile",
+"es": "Herramienta de minería de magia volátil"
+},
+"id": 101989,
+"image": "6806e780",
+"flags": [
+"giftable",
+"hidden"
+]
+},
+"1138C48F-E61D-43F3-8303-5621B52C9EA2": {
+"name": "Piñata Logging Tool",
+"i18n": {
+"de": "Piñata-Holzfällerwerkzeug",
+"fr": "Outil de bûcheron à piñatas",
+"es": "Herramienta de talar de piñata"
+},
+"id": 109878,
+"image": "f855237d",
+"flags": [
+"giftable",
+"hidden"
+]
+},
+"573EE320-D3DE-4EAB-83AD-1FF9B781709C": {
+"name": "Volatile Magic Harvesting Tool",
+"i18n": {
+"de": "\"Flüchtige Magie\"-Erntewerkzeug",
+"fr": "Outil de moissonnage de magie volatile",
+"es": "Herramienta de cosecha de magia volátil"
+},
+"id": 102006,
+"image": "36023470",
+"flags": [
+"giftable",
+"hidden"
+]
+},
+"1967AC7C-29D1-4DCF-B0FB-341EF02B61D8": {
+"name": "Infinite Volatile Magic Gathering Tools",
+"i18n": {
+"de": "Unendliche \"Flüchtige Magie\"-Sammelwerkzeuge",
+"fr": "Outils de récolte de magie volatile infinis",
+"es": "Herramientas de recolección de magia volátil infinitas"
+},
+"id": 0,
+"image": "45b95501",
+"flags": [
+"giftable",
+"hidden"
+],
+"contents": {
+"783111A2-FBA2-4B05-87C8-7EB307F77791": 1,
+"51506A97-E4A1-459F-A24A-0F3F5098F114": 1,
+"7B354340-268C-4260-B4D5-75106FEEEAF4": 1
+}
+},
+"7B354340-268C-4260-B4D5-75106FEEEAF4": {
+"name": "Volatile Magic Harvesting Tool",
+"i18n": {
+"de": "\"Flüchtige Magie\"-Erntewerkzeug",
+"fr": "Outil de moissonnage de magie volatile",
+"es": "Herramienta de cosecha de magia volátil"
+},
+"id": 87701,
+"image": "36023470",
+"flags": [
+"giftable",
+"hidden"
+]
+},
+"56AC3236-F3C0-4526-AB40-DA781B7478B4": {
+"name": "Infinite Volatile Magic Gathering Tools",
+"i18n": {
+"de": "Unendliche \"Flüchtige Magie\"-Sammelwerkzeuge",
+"fr": "Outils de récolte de magie volatile infinis",
+"es": "Herramientas de recolección de magia volátil infinitas"
+},
+"id": 0,
+"image": "45b95501",
+"flags": [
+"giftable"
+],
+"contents": {
+"34EDFE96-6274-4AD3-B704-40B9E2F5232C": 1,
+"6C24FC2F-5B28-4486-BEE9-5BEDC5B7309F": 1,
+"573EE320-D3DE-4EAB-83AD-1FF9B781709C": 1,
+"14505736-AE28-4A7C-8914-B6322EDACB5E": 3
+}
+},
+"6C24FC2F-5B28-4486-BEE9-5BEDC5B7309F": {
+"name": "Volatile Magic Logging Tool",
+"i18n": {
+"de": "\"Flüchtige Magie\"-Holzfällerwerkzeug",
+"fr": "Outil de bûcheron de magie volatile",
+"es": "Herramienta de talar de magia volátil"
+},
+"id": 101992,
+"image": "a61f47cc",
+"flags": [
+"giftable",
+"hidden"
+]
+},
+"14505736-AE28-4A7C-8914-B6322EDACB5E": {
+"name": "Black Lion Glyph Selection Container",
+"i18n": {
+"de": "Schwarzlöwen-Glyphen-Auswahlbehälter",
+"fr": "Boîte d'assortiment de glyphes du Lion noir",
+"es": "Contenedor de selección de glifos del León Negro"
+},
+"id": 100129,
+"image": "1b9e8781",
+"flags": [
+"giftable",
+"hidden"
+]
+},
+"783111A2-FBA2-4B05-87C8-7EB307F77791": {
+"name": "Volatile Magic Mining Tool",
+"i18n": {
+"de": "\"Flüchtige Magie\"-Bergbauwerkzeug",
+"fr": "Outil de minage de magie volatile",
+"es": "Herramienta de minería de magia volátil"
+},
+"id": 87841,
+"image": "6806e780",
+"flags": [
+"giftable",
+"hidden"
+]
+},
+"51506A97-E4A1-459F-A24A-0F3F5098F114": {
+"name": "Volatile Magic Logging Tool",
+"i18n": {
+"de": "\"Flüchtige Magie\"-Holzfällerwerkzeug",
+"fr": "Outil de bûcheron de magie volatile",
+"es": "Herramienta de talar de magia volátil"
+},
+"id": 87954,
+"image": "a61f47cc",
+"flags": [
+"giftable",
+"hidden"
+]
+},
+"7579E5DA-20CE-47FC-9D6D-49E44E24E95A": {
+"name": "Piñata Mining Tool",
+"i18n": {
+"de": "Piñata-Bergbauwerkzeug",
+"fr": "Outil de minage à piñatas",
+"es": "Herramienta de minería de piñata"
+},
+"id": 109911,
+"image": "551707c2",
+"flags": [
+"giftable",
+"hidden"
+]
+},
+"7520A241-F1EC-43A8-9774-2A1993965BF1": {
+"name": "Piñata Harvesting Tool",
+"i18n": {
+"de": "Piñata-Erntewerkzeug",
+"fr": "Outil de moissonnage à piñatas",
+"es": "Herramienta de cosecha de piñata"
+},
+"id": 109914,
+"image": "9a7e7e82",
+"flags": [
+"giftable",
+"hidden"
+]
+},
+"181EE658-C8AE-4B46-9DA7-2D280B603704": {
+"name": "Piñata Gathering Tools",
+"i18n": {
+"de": "Piñata-Sammelwerkzeuge",
+"fr": "Outils de récolte à piñatas",
+"es": "Herramientas de recolección de piñata"
+},
+"id": 0,
+"image": "e9f9894e",
+"flags": [
+"giftable"
+],
+"contents": {
+"7579E5DA-20CE-47FC-9D6D-49E44E24E95A": 1,
+"1138C48F-E61D-43F3-8303-5621B52C9EA2": 1,
+"7520A241-F1EC-43A8-9774-2A1993965BF1": 1,
+"14505736-AE28-4A7C-8914-B6322EDACB5E": 3
+}
 }
 },
 "schedule": [
@@ -2628,6 +2825,18 @@
 "category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
 "start": "2050-01-01T16:00:00Z",
 "end": "2050-01-01T16:00:00Z"
+},
+{
+"item": "181EE658-C8AE-4B46-9DA7-2D280B603704",
+"category": "B0637A2D-9924-4317-8004-6361B0EFFA9B",
+"start": "2026-08-25T16:00:00Z",
+"end": "2026-10-06T16:00:00Z"
+},
+{
+"item": "56AC3236-F3C0-4526-AB40-DA781B7478B4",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2026-10-09T16:00:00Z",
+"end": "2026-10-23T16:00:00Z"
 }
 ]
 }

@@ -581,6 +581,22 @@
 "discounted": "y",
 "section": "Toys",
 "subsection": "Toy combos"
+},
+{
+"item": "Infinite Volatile Magic Gathering Tools",
+"availability": "available",
+"cost": "2700",
+"discounted": null,
+"section": "Utility",
+"subsection": "[[Gathering tool]]s"
+},
+{
+"item": "Piñata Gathering Tools",
+"availability": "available",
+"cost": "2700",
+"discounted": null,
+"section": "Utility",
+"subsection": "[[Gathering tool]]s"
 }
 ]
 }

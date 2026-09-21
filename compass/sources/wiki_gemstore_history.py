@@ -52,7 +52,8 @@ DIRNAME = "wiki-gemstore-history"
 FILENAME = "history.jsonl"
 #: The shape of a stored row.  Raise it when the rows change, and the next run
 #: reads everything again rather than topping up rows of the old shape.
-RECORD_VERSION = "1"
+#: 2: a bundle's store text is kept whole, its list of parts as lines (block 14, 5f).
+RECORD_VERSION = "2"
 #: Titles in one request: the most the wiki answers with page contents.
 BATCH = 50
 #: And no longer an address than this.  Measured on 21 September: the wiki
@@ -113,7 +114,17 @@ def bundle_description(wikitext: str) -> str:
     found = _DESCRIPTION.search(wikitext)
     if not found:
         return ""
-    return plain(found.group(1).replace("*", "·"))[:600]
+    # The page's text whole: its prose, then its list of parts as lines, the way
+    # the page has them.  It was cut at 600 and its list run into " · X · Y" -
+    # which the hover then said a second time under "what is in it" (block 14, 5f).
+    prose, parts = [], []
+    for line in found.group(1).splitlines():
+        text = line.strip()
+        if text.startswith("*"):
+            parts.append("* " + plain(text.lstrip("*").strip()))
+        elif text:
+            prose.append(plain(text))
+    return "\n".join([" ".join(prose)] + parts).strip()
 
 
 def batches(titles: Sequence[str], *, most: int = BATCH, chars: int = MAX_TITLES_CHARS) -> list[list[str]]:

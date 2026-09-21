@@ -102,6 +102,15 @@ OFF = "{off}% off"
 HABIT = "its habit"
 HABIT_WORDS = ("It has most often come back in {month} ({count} of its {times} times). "
                "That is its past, not a promise.")
+#: A thing always in the store never came and went: its other periods are its
+#: sales and promotions (block 14, section 5e; list item 81).
+SALES = "its sales and promotions · {times:,} time{s}{since}"
+NO_DISCOUNT = "discount not on record"
+SALES_HABIT_WORDS = ("It has most often been on sale in {month} ({count} of its {times} times). "
+                     "That is its past, not a promise.")
+#: A bundle's store text stops where its own list begins, and "what is in it" says
+#: the list; a lead-in left with nothing after it goes (block 14, section 5f).
+LEAD_IN = re.compile(r"(?:^|(?<=[.!?]))\s*[^.!?]*\b(?:the following|following items?)\s*:?\s*$", re.I)
 NEVER = "Never on record: it may be new."
 EARLIER_NONE = "earlier in the store"
 #: "3 × " in front of a part that comes more than once in a bundle.
@@ -158,6 +167,11 @@ def row(state: G.State, *, yours: Any = None, gold: int | None = None, now: _dt.
         "back": _iso(state.back_from) if state.fold == G.FOLD_COMING else "",
         "back_day": G.day_words(state.back_from, now) if (state.fold == G.FOLD_COMING and state.back_from) else "",
         "back_in": in_days(state.back_from, now) if (state.fold == G.FOLD_COMING and state.back_from) else "",
+        # Always in the store and on the rotation again on a day to come: "coming
+        # within 4 weeks" counts it - "That date is often the cheapest moment to
+        # buy" (block 14, section 5b).  A rotation's end is not a leaving.
+        "rotation": (_iso(state.rotation_from)
+                     if (state.rotation_from is not None and not state.rotation_running) else ""),
         "last": _date(state.last_seen),
     }
     if state.price_now is None:
@@ -238,14 +252,39 @@ def _period_dates(one: Mapping[str, Any]) -> str:
     return f"{said(one.get('from'))} – {said(one.get('to'))}".strip(" –")
 
 
+def up_to_the_list(text: str) -> str:
+    """A bundle's store text up to its own list of parts, without a lead-in left
+    dangling: "This package contains a Flower Corsage Shoulder Skin and Flower
+    Eyepatch Skin." rather than that sentence, "This pack contains the following
+    items:" and the two names again (block 14, section 5f).
+
+    The load keeps the page's list as lines ("* Flower Eyepatch Skin"); a copy
+    written by the earlier load has it as " · Flower Eyepatch Skin".
+    """
+    said = str(text or "")
+    cuts = [at for at in (said.find("\n*"), said.find("\n\u00b7"), said.find(" \u00b7 ")) if at >= 0]
+    if not cuts:
+        return said
+    said = said[:min(cuts)].rstrip()
+    return LEAD_IN.sub("", said).strip()
+
+
 def hover(state: G.State, sources: Any, *, now: _dt.datetime, ways: Sequence[str] = ()) -> dict[str, Any]:
     """Everything the hover on a name says, asked for when it first opens."""
     contents = [{"name": part.get("name"), "count": int(part.get("count") or 1),
                  "times": TIMES.format(count=int(part.get("count") or 1)) if int(part.get("count") or 1) > 1 else "",
                  "icon": part.get("icon") or "", "rarity": part.get("rarity") or "", "item_id": part.get("item_id"),
                  "code": part.get("chat_link") or ""} for part in state.contents]
-    description = _readable(state.description)
-    earlier = list(reversed(state.earlier))
+    description = _readable(up_to_the_list(state.description) if contents else state.description)
+    # Always in the store: the live period is the stay, and every other one is a
+    # sale or a promotion - never "earlier in the store" (block 14, section 5e).
+    always = (state.in_store and state.until is None
+              and any(str(one.get("to") or "").strip().lower() == "live" for one in state.earlier))
+    periods = ([one for one in state.earlier if str(one.get("to") or "").strip().lower() != "live"]
+               if always else list(state.earlier))
+    times = len(periods) if always else state.times
+    since = str(periods[0].get("from") or "")[:4] if (always and periods) else state.since
+    earlier = list(reversed(periods))
     shown = earlier[:EARLIER_SHOWN]
     out: dict[str, Any] = {
         "key": state.key, "name": state.name, "rarity": state.rarity, "picture": state.picture,
@@ -258,16 +297,22 @@ def hover(state: G.State, sources: Any, *, now: _dt.datetime, ways: Sequence[str
         "ways_title": WAYS if ways else "", "ways": list(ways),
     }
     if shown:
-        out["earlier_title"] = EARLIER.format(times=state.times, s="" if state.times == 1 else "s",
-                                              since=f" since {state.since}" if state.since else "")
+        out["earlier_title"] = (SALES if always else EARLIER).format(
+            times=times, s="" if times == 1 else "s", since=f" since {since}" if since else "")
         out["earlier"] = [{"dates": _period_dates(one),
                            "gems": f"{one['gems']:,} gems" if one.get("gems") else "",
-                           "off": OFF.format(off=one["off"]) if one.get("off") else FULL_PRICE,
+                           "off": OFF.format(off=one["off"]) if one.get("off") else (NO_DISCOUNT if always else FULL_PRICE),
                            "note": G.plain(str(one.get("note") or ""))} for one in shown]
-        left = state.times - len(shown)
+        left = times - len(shown)
         out["earlier_more"] = EARLIER_MORE.format(count=left) if left > 0 else ""
         out["earlier_note"] = EARLIER_NOTE if any(one.get("gems") for one in shown) else ""
-        if state.habit:
+        if always:
+            habit = _sales_habit(periods)
+            if habit:
+                out["habit_title"] = HABIT
+                out["habit"] = SALES_HABIT_WORDS.format(month=G.MONTH_NAMES[habit[0] - 1], count=habit[1],
+                                                        times=len(periods))
+        elif state.habit:
             month, count, times = state.habit
             out["habit_title"] = HABIT
             out["habit"] = HABIT_WORDS.format(month=G.MONTH_NAMES[month - 1], count=count, times=times)
@@ -276,6 +321,24 @@ def hover(state: G.State, sources: Any, *, now: _dt.datetime, ways: Sequence[str
         out["earlier_title"] = EARLIER_NONE
         out["never"] = NEVER
     return out
+
+
+def _sales_habit(periods: Sequence[Mapping[str, Any]]) -> tuple[int, int] | None:
+    """(month, how many) of the month most of a thing's sales began in, by the
+    same rule the store's habits use (G.HABIT_PERIODS, G.HABIT_SAME_MONTH)."""
+    from collections import Counter
+
+    months = Counter()
+    for one in periods:
+        try:
+            months[int(str(one.get("from") or "")[5:7].strip("-") or 0)] += 1
+        except ValueError:
+            continue
+    months.pop(0, None)
+    if len(periods) < G.HABIT_PERIODS or not months:
+        return None
+    month, count = months.most_common(1)[0]
+    return (month, count) if count >= G.HABIT_SAME_MONTH else None
 
 
 __all__ = ["TITLE", "SUBLINE", "SEARCH", "EVERY_KIND", "FILTERS", "HINT", "FOOT", "FOLDS", "COLUMNS", "WORDS",

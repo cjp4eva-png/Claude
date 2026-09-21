@@ -713,8 +713,8 @@ dialog .err{color:var(--down);font-size:12px}
 .foldbox.nested>summary{padding:7px 10px 7px 28px;font-size:13.5px}
 .foldbox.nested>summary .fc{font-size:12px}
 .gsscroll{overflow-x:auto}
-.gstable{min-width:1120px}
-.gsrow{display:grid;grid-template-columns:26px minmax(330px,1fr) 270px 110px 84px 138px 130px;column-gap:12px;
+.gstable{min-width:1240px}
+.gsrow{display:grid;grid-template-columns:26px minmax(330px,1fr) 390px 110px 84px 138px 130px;column-gap:12px;
   align-items:start;padding:7px 8px;border-bottom:1px solid var(--line);font-size:13.5px}
 .gshead{font-size:11px;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);padding-top:4px;padding-bottom:6px}
 .gscell{min-width:0}

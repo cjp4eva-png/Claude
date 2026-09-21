@@ -9,3 +9,5 @@ Made by scratchpad b13\build_kept20.py --fixture from the kept files of that day
 - api-items/items.jsonl, gw2app/items/*.json, addon-gem-store-sellers.json: his reference, trimmed.
 
 The things: the ten the block's truths name and their parts, everything on sale at 20 Sep 2026 12:00 UTC, and fifty others: 120 catalogue things.
+
+Block 14, section 5 added, from the same kept files of 20 September (scratchpad b14\add_to_fixture.py): Infinite Volatile Magic Gathering Tools and Piñata Gathering Tools, with their parts - 13 catalogue things.

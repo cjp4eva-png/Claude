@@ -77,6 +77,10 @@ DIRNAME = "market"
 FILENAME = "gemstore-changes.jsonl"
 #: The states the refresh job saw at its last pass, to compare the next with.
 STATES_FILENAME = "gemstore-states.json"
+#: The version of the rules that made a pass's states (block 14, section 5d).  A
+#: change of rules is not a change in the store: when the saved states were made
+#: by other rules, the pass saves the new ones and writes no line.
+RULES_VERSION = "2"
 HISTORY = "history"
 
 # ------------------------------------------------------------ the rules' numbers --
@@ -742,6 +746,12 @@ class State:
     hidden: bool = False
     #: An earlier price in "Gem Store/data (historical)": in the store before, undated.
     returning_by_price: bool = False
+    #: A thing always in the store that is also on the game's rotation (block 14,
+    #: section 5a): the rotation's two dates, and whether it is running now.  The
+    #: rotation's end is not the day it leaves - it does not leave.
+    rotation_from: _dt.datetime | None = None
+    rotation_to: _dt.datetime | None = None
+    rotation_running: bool = False
 
     @property
     def ends(self) -> _dt.datetime | None:
@@ -769,11 +779,29 @@ def state_of(thing: Thing, sources: Sources, now: _dt.datetime,
     return said
 
 
+def _live_before(thing: Thing, start: _dt.datetime) -> bool:
+    """Whether the thing's own page has a live period that began BEFORE this
+    rotation row began (block 14, section 5a).
+
+    Then it is always in the store, and the row is its rotation, not its stay.
+    A live period that began ON or after the row's start is an editor who does
+    not know the end yet - a thing new with its first rotation - and there the
+    schedule's end stands.  By the day: a page dates a period by its day.
+    """
+    return any(p.live and p.begins.date() < start.date() for p in thing.periods)
+
+
 def _where_it_is(said: State, thing: Thing, sources: Sources, now: _dt.datetime) -> None:
     # b(1): the game's own schedule.
     running = [row for row in thing.schedule
                if not row["no_start"] and row["start"] <= now and (row["end"] is None or now < row["end"])]
-    if running:
+    if running and all(_live_before(thing, row["start"]) for row in running):
+        # Always in the store, and on the rotation now: the rotation's end is
+        # not the day it leaves (block 14, section 5a).
+        said.in_store, said.said_by, said.until = True, PAGE, None
+        row = max(running, key=lambda r: r["end"] or _dt.datetime.max.replace(tzinfo=_dt.timezone.utc))
+        said.rotation_from, said.rotation_to, said.rotation_running = row["start"], row["end"], True
+    elif running:
         said.in_store, said.said_by = True, SCHEDULE
         ends = [row["end"] for row in running]
         said.until = None if any(end is None for end in ends) else max(ends)
@@ -786,6 +814,12 @@ def _where_it_is(said: State, thing: Thing, sources: Sources, now: _dt.datetime)
         elif _the_list_holds(thing, sources):
             said.in_store, said.said_by = True, LIST
             said.until = None
+    # 5a: always in the store, and on the rotation again on a day to come.
+    if said.in_store and said.until is None and not said.rotation_running:
+        again = [row for row in thing.schedule
+                 if not row["no_start"] and row["start"] > now and _live_before(thing, row["start"])]
+        if again:
+            said.rotation_from, said.rotation_to = again[0]["start"], again[0]["end"]
     # c: coming back.
     if not said.in_store:
         coming = [row for row in thing.schedule if not row["no_start"] and row["start"] > now]
@@ -1066,14 +1100,27 @@ def habit_words(state: State) -> str:
     return f"usually back in {MONTH_NAMES[state.habit[0] - 1]}" if state.habit else ""
 
 
+def rotation_words(state: State, now: _dt.datetime) -> str:
+    """"on the rotation until Tue 6 Oct" / "on the rotation again Fri 9 Oct", or ""."""
+    if state.rotation_running and state.rotation_to is not None:
+        return f"on the rotation until {day_words(state.rotation_to, now)}"
+    if state.rotation_running:
+        return "on the rotation now"
+    if state.rotation_from is not None:
+        return f"on the rotation again {day_words(state.rotation_from, now)}"
+    return ""
+
+
 def state_words(state: State, now: _dt.datetime) -> str:
     """The "in the store" cell, in the picture's words."""
     if state.fold == FOLD_NOW and state.until is not None:
         return f"until {day_words(state.until, now)} · {_in_days(state.until, now)} left"
+    rotation = rotation_words(state, now)
     if state.fold == FOLD_NOW:
-        return "in the store"
+        return "in the store" + (f" · {rotation}" if rotation else "")
     if state.fold == FOLD_ALWAYS:
-        return "always in the store"
+        # Block 14, section 5a: "always in the store · on the rotation again Fri 9 Oct".
+        return "always in the store" + (f" · {rotation}" if rotation else "")
     if state.fold == FOLD_COMING and state.back_from is not None:
         said = ("back " if state.returning else "arrives ") + day_words(state.back_from, now)
         said += f" · in {_in_days(state.back_from, now)}"
@@ -1104,6 +1151,14 @@ def in_the_store_words(state: State, sources: Sources, now: _dt.datetime) -> str
     if state.in_store and state.until is not None:
         return (f"Now, until {day_words(state.until, now)} ({_in_days(state.until, now)} left; "
                 f"{_bracket(state.said_by, sources)}).")
+    if state.in_store and state.until is None and (state.rotation_from is not None or state.rotation_running):
+        # "Always: it has no end date. On the rotation again Fri 9 Oct, until Fri 23
+        # Oct (the game's own schedule)." (block 14, section 5c).
+        when = ("On the rotation now" if state.rotation_running
+                else f"On the rotation again {day_words(state.rotation_from, now)}")
+        if state.rotation_to is not None:
+            when += f", until {day_words(state.rotation_to, now)}"
+        return f"Always: it has no end date. {when} ({SCHEDULE})."
     if state.in_store and state.fold == FOLD_ALWAYS:
         return f"Always: it has no end date ({_bracket(state.said_by, sources)})."
     if state.in_store:
@@ -1158,6 +1213,27 @@ def reminder(state: State, now: _dt.datetime) -> dict[str, Any] | None:
     from a month before it arrives, and for as long as it is in the store with an
     end date or a sale end."""
     gems = state.price_now
+    if state.in_store and state.until is None and state.rotation_running and state.rotation_to is not None:
+        # On the rotation now: reminded like a thing in the store with an end,
+        # but it does not leave (block 14, section 5c).
+        cost = f" · {gems:,} gems" if gems else ""
+        if state.on_sale and state.off:
+            cost += f", {state.off}% off"
+        left = days_until(state.rotation_to, now)
+        rest = f"is on the rotation in the gem store{cost} · {left:,} day{'' if left == 1 else 's'} left"
+        return {"key": state.key, "when": f"until {day_words(state.rotation_to, now)}", "rest": rest,
+                "says": f"{state.name} {rest}", "at": state.rotation_to.isoformat()}
+    if state.in_store and state.until is None and state.rotation_from is not None and not state.rotation_running:
+        # On the rotation again on a day to come: reminded like an arrival.
+        if state.rotation_from - now >= _dt.timedelta(days=REMIND_DAYS):
+            return None
+        rest = "is on the rotation again in the gem store"
+        if gems:
+            rest += f" · {gems:,} gems"
+        if state.rotation_to is not None:
+            rest += f" · until {day_words(state.rotation_to, now)}"
+        return {"key": state.key, "when": day_words(state.rotation_from, now), "rest": rest,
+                "says": f"{state.name} {rest}", "at": state.rotation_from.isoformat()}
     if state.fold == FOLD_COMING and state.back_from is not None:
         if state.back_from - now >= _dt.timedelta(days=REMIND_DAYS):
             return None
@@ -1355,20 +1431,24 @@ def note_what_changed(state_dir: str | Path, reference_dir: str | Path, now: _dt
     after = {state.key: snapshot(state) for state in everything(sources, now)}
     path = states_path(state_dir)
     before: dict[str, Any] | None = None
+    rules = ""
     if path.is_file():
         try:
-            before = json.loads(path.read_text(encoding="utf-8")).get("things")
-        except (OSError, ValueError):
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            before, rules = saved.get("things"), str(saved.get("rules") or "")
+        except (OSError, ValueError, AttributeError):
             before = None
     changes: list[Change] = []
-    if isinstance(before, Mapping):
+    # Other rules made the saved states: what differs is the rules, not the store
+    # (block 14, section 5d), so nothing is written down this pass.
+    if isinstance(before, Mapping) and rules == RULES_VERSION:
         changes = changes_between_states(before, after, at=now.isoformat())
         if changes:
             write_changes(state_dir, changes)
     path.parent.mkdir(parents=True, exist_ok=True)
     write_json_atomically(path, {"what": "Every gem store thing's state at the refresh job's last pass, to "
                                          "compare the next pass with (block 13, section 3i).",
-                                 "at": now.isoformat(), "things": after})
+                                 "rules": RULES_VERSION, "at": now.isoformat(), "things": after})
     return changes
 
 
@@ -1426,6 +1506,7 @@ def read_changes_at(path: Path, *, since: str = "") -> list[Change]:
 
 __all__ = ["Sources", "Thing", "State", "Period", "Change", "load", "things", "everything", "state_of",
            "kind_of", "state_words", "sale_words", "in_the_store_words", "habit_words", "day_words",
+           "rotation_words", "RULES_VERSION",
            "date_words", "days_until", "snapshot", "changes_between_states", "note_what_changed",
            "changes_for", "read_changes", "read_changes_at", "changes_path", "states_path", "write_changes",
            "FOLDS", "FOLD_NOW", "FOLD_ALWAYS", "FOLD_COMING", "FOLD_OUT", "SCHEDULE", "PAGE", "LIST",

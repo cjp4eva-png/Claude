@@ -90,7 +90,11 @@
     if (state.kind && r.kind !== state.kind) return false;
     if (state.on.sale && !r.on_sale) return false;
     if (state.on.ending && !(r.ends && Date.parse(r.ends) - now < bar.ending_days * DAY)) return false;
-    if (state.on.soon && !(r.fold === "coming" && r.back && Date.parse(r.back) - now < bar.soon_days * DAY)) return false;
+    // "coming within 4 weeks" counts a thing always in the store whose rotation
+    // begins within them too (block 14, section 5b); "leaving" never counts a
+    // rotation's end - the thing does not leave.
+    if (state.on.soon && !((r.fold === "coming" && r.back && Date.parse(r.back) - now < bar.soon_days * DAY) ||
+                           (r.rotation && Date.parse(r.rotation) - now < bar.soon_days * DAY))) return false;
     if (state.on.notyours && !(r.yours && !r.owned)) return false;
     if (state.on.watched && !state.starred[r.key]) return false;
     return true;
