@@ -22,7 +22,7 @@ import re
 from typing import Any, Iterable, Mapping, Sequence
 
 from .. import gemstore as G
-from ..everywhere import NO_STORE_PRICE
+from ..everywhere import NO_DISCOUNT, NO_STORE_PRICE
 from .ages import clock
 
 TITLE = "Gem store"
@@ -105,7 +105,6 @@ HABIT_WORDS = ("It has most often come back in {month} ({count} of its {times} t
 #: A thing always in the store never came and went: its other periods are its
 #: sales and promotions (block 14, section 5e; list item 81).
 SALES = "its sales and promotions · {times:,} time{s}{since}"
-NO_DISCOUNT = "discount not on record"
 SALES_HABIT_WORDS = ("It has most often been on sale in {month} ({count} of its {times} times). "
                      "That is its past, not a promise.")
 #: A bundle's store text stops where its own list begins, and "what is in it" says

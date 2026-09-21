@@ -69,6 +69,9 @@ CANNOT_TELL = "cannot tell"
 NO_STORE_PRICE = "no price on record yet"
 #: A gem store thing with no dated period anywhere (block 13, 3b and 6d).
 NO_STORE_DATES = "no store dates on record"
+#: An earlier period of a gem store thing whose discount the wiki's history does
+#: not carry (block 14, section 5e).
+NO_DISCOUNT = "discount not on record"
 #: Where a gem store price is kept, every one asked before NO_STORE_PRICE is said.
 STORE_PRICE_SOURCES: tuple[str, ...] = (
     "the wiki's store list", "the wiki's historical store facts", "gw2.app's Gem Store seller",
@@ -1148,6 +1151,6 @@ def _who(words: str) -> str:
 
 __all__ = ["Everywhere", "Way", "Ingredient", "SENTENCES", "NOT_KNOWN_ROW", "NOT_KNOWN_COST",
            "PartThatOpens",
-           "NOT_KNOWN_UNLOCK", "CANNOT_TELL", "NO_STORE_PRICE", "NO_STORE_DATES", "STORE_PRICE_SOURCES",
+           "NOT_KNOWN_UNLOCK", "CANNOT_TELL", "NO_STORE_PRICE", "NO_STORE_DATES", "NO_DISCOUNT", "STORE_PRICE_SOURCES",
            "STORE_DATE_SOURCES", "store_price_unknown", "store_dates_unknown",
            "CRAFT", "FORGE", "COMBINE", "BUY", "OPEN", "EARN", "VISIT", "SALVAGE", "GET"]
