@@ -122,7 +122,11 @@ DRIVE = """
       { clientX: clientX, clientY: clientY, bubbles: true }));
     var said = document.getElementById("chart-reading"), hair = document.getElementById("chart-hair");
     var moment = c.t0 + (x - c.L) / (c.W - c.L - c.R) * (c.t1 - c.t0), want = nearest(moment);
-    var values = Array.prototype.map.call(said.querySelectorAll(".v"), function (v) { return v.textContent; });
+    // An amount is drawn as coins (block 14, section 3); its letters are what a
+    // screen reader hears.
+    var values = Array.prototype.map.call(said.querySelectorAll(".v"), function (v) {
+      var coins = v.querySelector(".money");
+      return coins ? coins.getAttribute("aria-label") : v.textContent; });
     return { where: where, hidden: said.hidden, hair_hidden: hair.hidden,
              when: (said.querySelector(".when") || {}).textContent || "",
              values: values, from: (said.querySelector(".from") || {}).textContent || "",
@@ -149,9 +153,11 @@ DRIVE = """
 
 
 def money(copper: int) -> str:
-    """The page's own way of writing money in words (app.js moneyText)."""
-    gold, silver, c = copper // 10000, (copper % 10000) // 100, copper % 100
-    return (f"{gold:,}g " if gold else "") + (f"{silver}s " if (gold or silver) else "") + f"{c}c"
+    """An amount's letters, as the page's coins say them (money.js words, which
+    is Compass's own format_gold)."""
+    from compass.graph.model import format_gold
+
+    return format_gold(copper)
 
 
 @unittest.skipUnless(sys.platform == "win32", "the window runs on Edge's engine, on Windows")

@@ -38,16 +38,9 @@
     b.addEventListener("click", onClick);
     return b;
   }
-  // Gold the way every other screen writes it: the same three coins, or nothing
-  // at all when nobody priced the thing.  Never a nought for unknown.
-  function money(copper) {
-    if (copper === null || copper === undefined) return "";
-    var neg = copper < 0, n = Math.abs(copper);
-    var g = Math.floor(n / 10000), s = Math.floor((n % 10000) / 100), c = n % 100;
-    var out = g ? g.toLocaleString() + "g " + String(s).padStart(2, "0") + "s " + String(c).padStart(2, "0") + "c"
-      : s ? s + "s " + String(c).padStart(2, "0") + "c" : c + "c";
-    return (neg ? "-" : "") + out;
-  }
+  // Every amount is the one shared display, compass/web/money.js: coins, and
+  // where nothing priced the thing the server's own words, muted - never a
+  // nought for unknown (block 14, section 3).
 
   function load() {
     var q = [];
@@ -192,6 +185,7 @@
         body.appendChild(fold);
       }
     });
+    window.compassMoney.coinsIn($("drops"));
   }
 
   function renderControls(d) {
@@ -271,8 +265,9 @@
     if (r.record) what.appendChild(el("span", "ours", " · " + r.record));
     row.appendChild(what);
     row.appendChild(el("span", "d-qty", (r.quantity > 0 ? "+" : "") + r.quantity.toLocaleString()));
-    row.appendChild(el("span", "d-worth" + (r.worth === null ? " muted" : ""),
-                       r.worth === null ? r.worth_text : money(r.worth)));
+    var worth = el("span", "d-worth" + (r.worth === null ? " muted" : ""));
+    worth.appendChild(window.compassMoney.coins(r.worth, { none: r.worth_text }));
+    row.appendChild(worth);
     row.appendChild(el("span", "d-from muted", r["from"]));
     row.appendChild(el("span", "d-who muted", r.who));
     return row;

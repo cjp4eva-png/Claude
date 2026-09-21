@@ -287,6 +287,7 @@
                                  + (hidden === 1 ? "" : "s") + " folded.");
       rows.appendChild(note);
     }
+    window.compassMoney.coinsIn($("projects"));
   }
 
   // The ways fold, under the row it belongs to and across the whole width: the
@@ -348,6 +349,7 @@
       box.appendChild(r);
     });
     row.parentNode.insertBefore(box, row.nextSibling);
+    window.compassMoney.coinsIn(box);
   }
 
   // Where a hover box goes: under its icon, or above it when there is no room
@@ -579,6 +581,7 @@
       box.appendChild(theirs);
       box.appendChild(btns);
       row.parentNode.insertBefore(box, row.nextSibling);
+      window.compassMoney.coinsIn(box);
     });
   }
 
@@ -745,6 +748,9 @@
     renderPlan(d);
     renderShared(d);
     fromCommand(d);
+    // Every amount the plan's sentences write - the rows, the ways, the boxes,
+    // the banner - drawn as coins by the one pass (block 14, section 3b).
+    window.compassMoney.coinsIn($("projects"));
     // The tab in the browser says what is on the screen.  Coming back from an
     // item should not leave it saying "Ancient Bone".
     // Only while this is the screen being shown: a plan that arrives after he

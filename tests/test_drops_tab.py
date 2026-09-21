@@ -368,7 +368,12 @@ class WhatItNeverDoesTests(unittest.TestCase):
         said = screen.build(one_day(), since=DAY, until=DAY)
         karma = next(r for r in said["rows"] if r["name"] == "Karma")
         self.assertIsNone(karma["worth"])
-        self.assertEqual("not priced", karma["worth_text"])
+        # A wallet currency has no price by nature, which is not "not priced"
+        # (block 14, section 3e); "not priced" stays for an item nothing prices.
+        self.assertEqual("a wallet currency", karma["worth_text"])
+        for row in said["rows"]:
+            if row["worth"] is None and not row["currency"]:
+                self.assertEqual("not priced", row["worth_text"], row["name"])
         for row in said["rows"]:
             if row["worth"] is not None:
                 self.assertNotEqual(0, row["worth"], "nought is a price, not an absence")

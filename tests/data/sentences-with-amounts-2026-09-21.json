@@ -1,0 +1,285 @@
+{
+ "what": "40 real sentences from his two plans' payloads on 21 September 2026 (the scratch store of block 14), each with the amounts it writes, found by splitting on spaces - a method apart from the page's pattern (compass/web/money.js).  Block 14, section 3b.",
+ "sentences": [
+  {
+   "plan": "Obsidian Light Pants",
+   "sentence": "you already hold them, reserved to this project; costs nothing in gold, worth about 17g 28s 00c if sold; reserved: 220 to Conflux; 220 of the rest used here; none of it left over",
+   "amounts": [
+    172800
+   ]
+  },
+  {
+   "plan": "Obsidian Light Pants",
+   "sentence": "you already hold them, reserved to this project; costs nothing in gold, worth about 20s 00c if redeemed at a vendor",
+   "amounts": [
+    2000
+   ]
+  },
+  {
+   "plan": "Obsidian Light Pants",
+   "sentence": "you already hold them, reserved to this project; costs nothing in gold, worth about 5g 27s 54c if forged into something that sells",
+   "amounts": [
+    52754
+   ]
+  },
+  {
+   "plan": "Obsidian Light Pants",
+   "sentence": "you already hold them, reserved to this project; costs nothing in gold, worth about 5g 45s 79c if redeemed at a vendor",
+   "amounts": [
+    54579
+   ]
+  },
+  {
+   "plan": "Obsidian Light Pants",
+   "sentence": "you already hold them, reserved to this project; costs nothing in gold, worth about 1g 65s 00c if sold; reserved: 50 to Conflux; 3,515 of the rest used here; none of it left over",
+   "amounts": [
+    16500
+   ]
+  },
+  {
+   "plan": "Obsidian Light Pants",
+   "sentence": "you already hold them, reserved to this project; costs nothing in gold, worth about 66c if vendored; reserved: 2 to Conflux; 1 of the rest used here; none of it left over",
+   "amounts": [
+    66
+   ]
+  },
+  {
+   "plan": "Obsidian Light Pants",
+   "sentence": "you already hold them, reserved to this project; costs nothing in gold, worth about 96g 06s 08c if sold",
+   "amounts": [
+    960608
+   ]
+  },
+  {
+   "plan": "Obsidian Light Pants",
+   "sentence": "you already hold them, reserved to this project; costs nothing in gold, worth about 2g 25s 72c if sold; reserved: 250 to Conflux; 1,643 of the rest used here; none of it left over",
+   "amounts": [
+    22572
+   ]
+  },
+  {
+   "plan": "Obsidian Light Pants",
+   "sentence": "you already hold them, reserved to this project; costs nothing in gold, worth about 1g 02s 50c if sold; reserved: 550 to Conflux; 266 of the rest used here; none of it left over",
+   "amounts": [
+    10250
+   ]
+  },
+  {
+   "plan": "Obsidian Light Pants",
+   "sentence": "you already hold them, reserved to this project; costs nothing in gold, worth about 1g 11s 08c if opened; reserved: 77 to Conflux; 22 of the rest used here; none of it left over",
+   "amounts": [
+    11108
+   ]
+  },
+  {
+   "plan": "Obsidian Light Pants",
+   "sentence": "you already hold them, reserved to this project; costs nothing in gold, worth about 5g 35s 98c if sold",
+   "amounts": [
+    53598
+   ]
+  },
+  {
+   "plan": "Obsidian Light Pants",
+   "sentence": "you already hold them, reserved to this project; costs nothing in gold, worth about 1g 28s 15c if sold; reserved: 100 to Conflux; 3,113 of the rest used here; none of it left over",
+   "amounts": [
+    12815
+   ]
+  },
+  {
+   "plan": "Obsidian Light Pants",
+   "sentence": "you already hold them, reserved to this project; costs nothing in gold, worth about 1g 32s 32c if sold; reserved: 50 to Conflux; 2,149 of the rest used here; none of it left over",
+   "amounts": [
+    13232
+   ]
+  },
+  {
+   "plan": "Obsidian Light Pants",
+   "sentence": "you already hold them, reserved to this project; costs nothing in gold, worth about 98s 44c if sold; reserved: 100 to Conflux; 1,923 of the rest used here; none of it left over",
+   "amounts": [
+    9844
+   ]
+  },
+  {
+   "plan": "Obsidian Light Pants",
+   "sentence": "you already hold them, reserved to this project; costs nothing in gold, worth about 16g 79s 25c if sold",
+   "amounts": [
+    167925
+   ]
+  },
+  {
+   "plan": "Obsidian Light Pants",
+   "sentence": "you already hold them, reserved to this project; costs nothing in gold, worth about 3g 12s 50c if sold",
+   "amounts": [
+    31250
+   ]
+  },
+  {
+   "plan": "Conflux",
+   "sentence": "Making it: about 217g 17s 83c and 29 day(s).  It cannot be bought outright.",
+   "amounts": [
+    2171783
+   ]
+  },
+  {
+   "plan": "Conflux",
+   "sentence": "217g 17s 83c",
+   "amounts": [
+    2171783
+   ]
+  },
+  {
+   "plan": "Conflux",
+   "sentence": "18g 88s 99c",
+   "amounts": [
+    188899
+   ]
+  },
+  {
+   "plan": "Conflux",
+   "sentence": "0c",
+   "amounts": [
+    0
+   ]
+  },
+  {
+   "plan": "Conflux",
+   "sentence": "57s 30c",
+   "amounts": [
+    5730
+   ]
+  },
+  {
+   "plan": "Conflux",
+   "sentence": "9g 44s 50c",
+   "amounts": [
+    94450
+   ]
+  },
+  {
+   "plan": "Conflux",
+   "sentence": "56g 66s 97c",
+   "amounts": [
+    566697
+   ]
+  },
+  {
+   "plan": "Conflux",
+   "sentence": "uses up 318 you hold; obtaining the other 1,182: bought up the sell listings, lowest 4s 56c each",
+   "amounts": [
+    456
+   ]
+  },
+  {
+   "plan": "Conflux",
+   "sentence": "bought up the sell listings, lowest 1g 97s 45c each",
+   "amounts": [
+    19745
+   ]
+  },
+  {
+   "plan": "Conflux",
+   "sentence": "159g 93s 56c",
+   "amounts": [
+    1599356
+   ]
+  },
+  {
+   "plan": "Conflux",
+   "sentence": "uses up 169 you hold; obtaining the other 81: bought up the sell listings, lowest 1g 97s 45c each",
+   "amounts": [
+    19745
+   ]
+  },
+  {
+   "plan": "Conflux",
+   "sentence": "160g 50s 86c",
+   "amounts": [
+    1605086
+   ]
+  },
+  {
+   "plan": "Conflux",
+   "sentence": "uses up 97 you hold; obtaining the other 3: bought up the sell listings, lowest 19s 10c each",
+   "amounts": [
+    1910
+   ]
+  },
+  {
+   "plan": "Conflux",
+   "sentence": "47g 22s 49c",
+   "amounts": [
+    472249
+   ]
+  },
+  {
+   "plan": "Conflux",
+   "sentence": "37g 77s 99c",
+   "amounts": [
+    377799
+   ]
+  },
+  {
+   "plan": "Conflux",
+   "sentence": "217g 17s 85c",
+   "amounts": [
+    2171785
+   ]
+  },
+  {
+   "plan": "Conflux",
+   "sentence": "you already hold them, reserved to this project; costs nothing in gold, worth about 3g 37s 40c if sold",
+   "amounts": [
+    33740
+   ]
+  },
+  {
+   "plan": "Conflux",
+   "sentence": "you already hold them, reserved to this project; costs nothing in gold, worth about 3g 45s 60c if sold",
+   "amounts": [
+    34560
+   ]
+  },
+  {
+   "plan": "Conflux",
+   "sentence": "you already hold them, reserved to this project; costs nothing in gold, worth about 93s 31c if salvaged",
+   "amounts": [
+    9331
+   ]
+  },
+  {
+   "plan": "Conflux",
+   "sentence": "you already hold them, reserved to this project; costs nothing in gold, worth about 19s 08c if redeemed at a vendor",
+   "amounts": [
+    1908
+   ]
+  },
+  {
+   "plan": "Conflux",
+   "sentence": "you already hold them, reserved to this project; costs nothing in gold, worth about 34g 79s 76c if sold",
+   "amounts": [
+    347976
+   ]
+  },
+  {
+   "plan": "Conflux",
+   "sentence": "you already hold them, reserved to this project; costs nothing in gold, worth about 2g 25s 00c if sold",
+   "amounts": [
+    22500
+   ]
+  },
+  {
+   "plan": "Conflux",
+   "sentence": "you already hold them, reserved to this project; costs nothing in gold, worth about 1g 65s 00c if sold",
+   "amounts": [
+    16500
+   ]
+  },
+  {
+   "plan": "Conflux",
+   "sentence": "you already hold them, reserved to this project; costs nothing in gold, worth about 1g 13s 00c if sold",
+   "amounts": [
+    11300
+   ]
+  }
+ ]
+}

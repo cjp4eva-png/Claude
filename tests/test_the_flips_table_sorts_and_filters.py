@@ -178,7 +178,13 @@ def market_page(rows: list, kept: dict | None = None) -> str:
     var fold = document.querySelector("#market-flips .fold");
     if (fold && /more/.test(fold.textContent)) fold.click();
   }
-  function line() { return document.querySelector("#market-flips .flipsline").textContent; }
+  // The line's amount is drawn as coins (block 14, section 3): read back with
+  // each amount's letters, the words the payload wrote.
+  function line() {
+    var copy = document.querySelector("#market-flips .flipsline").cloneNode(true);
+    copy.querySelectorAll(".money").forEach(function (m) { m.replaceWith(m.getAttribute("aria-label")); });
+    return copy.textContent;
+  }
   var said = {};
   window.compassMarket.shown("market");
   window.compassMarket.open();

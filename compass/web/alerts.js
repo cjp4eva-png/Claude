@@ -28,11 +28,12 @@
     b.addEventListener("click", onClick);
     return b;
   }
-  function money(copper) {
-    if (copper === null || copper === undefined) return "not priced";
-    var n = Math.abs(copper), g = Math.floor(n / 10000), s = Math.floor((n % 10000) / 100), c = n % 100;
-    return g ? g.toLocaleString() + "g " + String(s).padStart(2, "0") + "s " + String(c).padStart(2, "0") + "c"
-      : s ? s + "s " + String(c).padStart(2, "0") + "c" : c + "c";
+  // Every amount is the one shared display, compass/web/money.js: coins, or
+  // "not priced" where nothing priced the thing (block 14, section 3).
+  function worth(copper, cls) {
+    var held = el("span", cls);
+    held.appendChild(window.compassMoney.coins(copper, { none: "not priced" }));
+    return held;
   }
   // --------------------------------------------------------------- the band --
   function renderBand(b) {
@@ -48,7 +49,7 @@
     // The one shared control, in front of the name (block 11, section 11).
     window.compassIcon.beside(name, b);
     if (b.quantity > 1) box.appendChild(el("span", "muted", "x" + b.quantity.toLocaleString()));
-    box.appendChild(el("span", "coin", money(b.worth)));
+    box.appendChild(worth(b.worth, "coin"));
     box.appendChild(el("span", "muted", b.who + " · " + b.when));
     if (b.more) {
       var fold = clicky("linkish", b.more + " ▾", function () { showMore(box, b, fold); },
@@ -79,11 +80,12 @@
       var named = el("span", "r-" + (o.rarity || "Basic").toLowerCase() + "-text", o.name);
       line.appendChild(named);
       window.compassIcon.beside(named, o);
-      line.appendChild(el("span", "coin", money(o.worth)));
+      line.appendChild(worth(o.worth, "coin"));
       line.appendChild(el("span", "muted", o.who));
       more.appendChild(line);
     });
     box.appendChild(more);
+    window.compassMoney.coinsIn(more);
   }
 
   function checkBand() {
@@ -147,9 +149,12 @@
       var line = el("div", "check");
       line.appendChild(el("span", "name", r.name));
       line.appendChild(el("span", "state " + (r.sounded ? "ok" : "notyet"), r.at));
-      line.appendChild(el("span", "detail", money(r.worth) + " · " + r.said));
+      var detail = worth(r.worth, "detail");
+      detail.appendChild(window.compassMoney.sentence(" · " + r.said));
+      line.appendChild(detail);
       log.appendChild(line);
     });
+    window.compassMoney.coinsIn($("settings"));
   }
 
   function load() {

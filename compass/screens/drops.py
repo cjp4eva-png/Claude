@@ -94,6 +94,10 @@ COLUMNS: tuple[tuple[str, str], ...] = (
     ("worth", "worth"), ("from", "from"), ("who", "who, where"))
 
 NOT_PRICED = "not priced"
+#: A wallet currency other than coin - karma, Volatile Magic - has no price by
+#: nature, which is not the same as nothing having priced it (block 14, section
+#: 3e; list item 80).  "not priced" stays for an ITEM nothing prices.
+A_WALLET_CURRENCY = "a wallet currency"
 #: What the count beside the filters says: how many rows are on the screen for
 #: the range, and how many OF THOSE are drops.
 #:
@@ -227,8 +231,11 @@ def row_of(event: Event, verdict: Verdict) -> dict[str, Any]:
         "currency_id": event.entity_id if event.entity_kind == "currency" else 0,
         "quantity": event.quantity,
         # Never nought for unknown: a thing nobody priced is not worth nothing.
-        "worth": event.worth,
-        "worth_text": NOT_PRICED if event.worth is None else "",
+        # A Coin row is worth its own amount - "+52 Coin" is 52 copper, "-487
+        # Coin" minus 4 silver 87 - and another wallet currency says what it is
+        # (block 14, section 3e).
+        "worth": _worth(event),
+        "worth_text": _worth_text(event),
         "from": verdict.says or "",
         "who": " · ".join(p for p in (event.character, event.map_name) if p),
         "kind": verdict.kind,
@@ -241,6 +248,22 @@ def row_of(event: Event, verdict: Verdict) -> dict[str, Any]:
         # live file and once in the copy the NAS keeps - is one row.
         "key": event.dedup_key,
     }
+
+
+def _worth(event: Any) -> int | None:
+    if event.is_coin:
+        return int(event.quantity)
+    if event.entity_kind == "currency":
+        return None
+    return event.worth
+
+
+def _worth_text(event: Any) -> str:
+    if event.is_coin:
+        return ""
+    if event.entity_kind == "currency":
+        return A_WALLET_CURRENCY
+    return NOT_PRICED if event.worth is None else ""
 
 
 def sale_words(quantity: int, unit_price: int) -> str:

@@ -25,16 +25,8 @@
     return fetch(path, { method: "POST", headers: { "Content-Type": "application/json" },
                          body: JSON.stringify(body || {}) }).then(function (r) { return r.json(); });
   }
-  // Gold the way the game writes it, for Fast Farming's own figure on a spot.
-  // His page carries a loss on two rows, so a minus is spelled rather than lost.
-  function money(copper) {
-    if (copper === null || copper === undefined) return "";
-    var neg = copper < 0, n = Math.abs(copper);
-    var g = Math.floor(n / 10000), s = Math.floor((n % 10000) / 100), c = n % 100;
-    var out = g ? g.toLocaleString() + "g " + String(s).padStart(2, "0") + "s " + String(c).padStart(2, "0") + "c"
-      : s ? s + "s " + String(c).padStart(2, "0") + "c" : c + "c";
-    return (neg ? "-" : "") + out;
-  }
+  // Every amount is the one shared display, compass/web/money.js: coins, and
+  // the sentences drawn here put through its one pass (block 14, section 3).
 
   function el(tag, cls, text) {
     var e = document.createElement(tag);
@@ -151,6 +143,7 @@
         renderDoNext(d);
       }, "the rest of what you could do now, in the same order"));
     }
+    window.compassMoney.coinsIn($("command"));
   }
 
   function actionRow(d, a) {
@@ -228,6 +221,7 @@
       box.appendChild(line);
     });
     wrap.appendChild(box);
+    window.compassMoney.coinsIn(box);
   }
 
   function copyCode(text, button, cameFrom) {
@@ -464,8 +458,7 @@
       cell("often").textContent = row.often || "";
       // Fast Farming's own figure, with his name on the column heading.  Never
       // a nought where he has no figure: that would be a claim he never made.
-      cell("worth").textContent = row.worth === null || row.worth === undefined
-        ? "not on his page" : money(row.worth);
+      cell("worth").appendChild(window.compassMoney.coins(row.worth, { none: "not on his page" }));
       cell("feeds").textContent = row.feeds;
       var park = cell("park");
       if (row.action) {
@@ -476,6 +469,7 @@
       table.appendChild(r);
     });
     box.appendChild(table);
+    window.compassMoney.coinsIn(box);
   }
 
   function renderChecklist(d) {
@@ -615,6 +609,7 @@
       renderShut(d);
       renderAppointments(d);
       renderChecklist(d);
+      window.compassMoney.coinsIn($("command"));
       if (state.restoreScroll) {
         var back = state.restoreScroll;
         state.restoreScroll = 0;

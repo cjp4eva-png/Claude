@@ -9,6 +9,9 @@ html,body{height:100%}
 body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 "Segoe UI",system-ui,sans-serif}
 button,input,select,textarea{font:inherit;color:inherit}
 .num,.money,td.n,.mono{font-variant-numeric:tabular-nums}
+/* An amount is one piece: in a running sentence its number never wraps away
+   from its coin, and no line grows taller for it (block 14, section 3). */
+.money{white-space:nowrap}
 .money .g::after,.money .s::after,.money .c::after{content:"";display:inline-block;width:.5em;height:.5em;border-radius:50%;margin:0 .3em 0 .12em;vertical-align:baseline}
 .money .g::after{background:var(--gold)} .money .s::after{background:var(--silver)} .money .c::after{background:var(--copper)}
 .money .g:last-child::after,.money .s:last-child::after,.money .c:last-child::after{margin-right:0}

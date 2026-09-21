@@ -45,15 +45,8 @@
 
   function num(n) { return Number(n || 0).toLocaleString("en-US"); }
 
-  // Money the way every other screen writes it: each part carries its mark.
-  function money(copper) {
-    var v = Math.round(Math.abs(copper)), g = Math.floor(v / 10000), s = Math.floor((v % 10000) / 100), k = v % 100;
-    var out = "";
-    if (g) out += '<span class="g">' + g.toLocaleString("en-US") + "</span>";
-    if (g || s) out += '<span class="s">' + (g ? String(s).padStart(2, "0") : s) + "</span>";
-    out += '<span class="c">' + ((g || s) ? String(k).padStart(2, "0") : k) + "</span>";
-    return '<span class="money">' + out + "</span>";
-  }
+  // Every amount is the one shared display, compass/web/money.js - the coins
+  // this tab drew first, now every screen's (block 14, section 3).
 
   function rarityText(rarity) { return rarity ? "r-" + rarity + "-text" : ""; }
 
@@ -144,7 +137,7 @@
       '<div class="gscell gs-state">' + said + "</div>" +
       '<div class="gscell gs-kind muted">' + esc(r.kind) + "</div>" +
       '<div class="gscell gs-gems gsn">' + gems + "</div>" +
-      '<div class="gscell gs-gold gsn">' + (r.gold === null || r.gold === undefined ? "" : money(r.gold)) + "</div>" +
+      '<div class="gscell gs-gold gsn">' + (r.gold === null || r.gold === undefined ? "" : window.compassMoney.html(r.gold)) + "</div>" +
       '<div class="gscell gs-yours">' + yours + "</div></div>";
   }
 
@@ -181,6 +174,7 @@
     $("gs-count").textContent = f ? fill(words.match, { shown: num(total), total: num(rows) })
                                   : fill(words.all, { total: num(rows) });
     $("gs-hint").hidden = !state.on.notyours;
+    window.compassMoney.coinsIn($("gemstore"));
   }
 
   function foldBody(d, key, list, f) {
@@ -326,7 +320,7 @@
   function fillHover(key, box) {
     return fetch("/api/gemstore/thing?key=" + encodeURIComponent(key))
       .then(function (r) { return r.json(); })
-      .then(function (h) { box.innerHTML = hoverHtml(h); })
+      .then(function (h) { box.innerHTML = hoverHtml(h); window.compassMoney.coinsIn(box); })
       .catch(function () { box.dataset.filled = ""; });
   }
 

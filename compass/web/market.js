@@ -33,32 +33,9 @@
     return node;
   }
 
-  // Money the way every other screen writes it: the gold, silver and copper
-  // each carry their own mark, so a column of them reads down.
-  function money(copper) {
-    var wrap = document.createDocumentFragment();
-    var left = Math.abs(Math.round(copper || 0));
-    var gold = Math.floor(left / 10000), silver = Math.floor((left % 10000) / 100), c = left % 100;
-    function part(value, mark, pad) {
-      wrap.appendChild(document.createTextNode(pad && value < 10 ? "0" + value : String(value)));
-      wrap.appendChild(el("span", mark, mark));
-    }
-    if (copper < 0) wrap.appendChild(document.createTextNode("-"));
-    if (gold) part(gold, "g", false);
-    if (gold || silver) part(silver, "s", !!gold);
-    part(c, "c", !!(gold || silver));
-    return wrap;
-  }
-
-  function moneyText(copper) {
-    var left = Math.abs(Math.round(copper || 0));
-    var gold = Math.floor(left / 10000), silver = Math.floor((left % 10000) / 100), c = left % 100;
-    var out = [];
-    if (gold) out.push(gold + "g");
-    if (gold || silver) out.push((gold && silver < 10 ? "0" : "") + silver + "s");
-    out.push(((gold || silver) && c < 10 ? "0" : "") + c + "c");
-    return out.join(" ");
-  }
+  // Every amount is the one shared display, compass/web/money.js: coins in a
+  // cell, and the sentences drawn here put through its one pass (block 14,
+  // section 3).  The Market wrote "4g52s07c", letters in coloured spans.
 
   // ------------------------------------------------- the one menu control --
   // The current value on the face, one small menu, applies on click.  Opening
@@ -183,11 +160,12 @@
         priceBox = priceBoxes("above", defaults.price_from || "");
       } else if (chosen.kind === "over_my_cost") {
         marginBox = box("per cent above your average cost", chosen.margin,
-                        defaults.average ? "you paid " + moneyText(defaults.average) : "");
+                        defaults.average ? "you paid " + window.compassMoney.words(defaults.average) : "");
       } else {
         priceBox = priceBoxes(chosen.kind === "buy_orders_at_least" ? "buy orders at or above"
                                                                    : "listings at or below", "");
       }
+      window.compassMoney.coinsIn(fields);
     }
     draw();
 
@@ -254,7 +232,7 @@
       return holder;
     }
     if (column.money && value !== null && value !== undefined && value !== "") {
-      holder.appendChild(money(value));
+      holder.appendChild(window.compassMoney.coins(value));
       if (row[column.key + "_note"]) {
         holder.appendChild(document.createTextNode(" "));
         holder.appendChild(el("span", "muted", row[column.key + "_note"]));
@@ -412,7 +390,7 @@
     var said = (words.passed || "{count} pass today").replace("{count}", (box.rows || []).length.toLocaleString());
     if (f.roi !== null || f.each !== null) {
       said += " · " + (words.clear || "{count} clear your boxes").replace("{count}", passing.length.toLocaleString());
-      if (f.each !== null) said += " " + (words.clear_each || "").replace("{money}", moneyText(f.each));
+      if (f.each !== null) said += " " + (words.clear_each || "").replace("{money}", window.compassMoney.words(f.each));
     }
     if (f.sort) {
       var what = f.sort === "roi" ? (words.percent_words || "% return")
@@ -484,6 +462,7 @@
       host.appendChild(fold);
     }
     host.appendChild(el("div", "flipsline muted", flipsLine(box, passing)));
+    window.compassMoney.coinsIn(host);
   }
 
   function boxNode(box) {
@@ -538,6 +517,7 @@
     var boxes = $("market-boxes");
     boxes.innerHTML = "";
     (data.boxes || []).forEach(function (box) { boxes.appendChild(boxNode(box)); });
+    window.compassMoney.coinsIn($("market"));
   }
 
   // While a box is still being worked out the screen comes back at once with

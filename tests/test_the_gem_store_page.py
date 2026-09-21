@@ -98,7 +98,11 @@ JOURNEY = """
     said.screen = window.compassScreens.showing();
     said.path = location.pathname;
     said.title = document.getElementById("gs-title").textContent;
-    said.sub = document.getElementById("gs-sub").textContent;
+    // Its amount is drawn as coins (block 14, section 3): read back as letters.
+    var sub = document.getElementById("gs-sub").cloneNode(true);
+    sub.querySelectorAll(".money").forEach(function (m) { m.replaceWith(m.getAttribute("aria-label")); });
+    said.sub = sub.textContent;
+    said.sub_coins = document.getElementById("gs-sub").querySelectorAll(".money").length;
     said.count = document.getElementById("gs-count").textContent;
     said.folds = folds();
     said.weeks = [].map.call(document.querySelectorAll("#gs-folds .foldbox.nested"), function (w) {

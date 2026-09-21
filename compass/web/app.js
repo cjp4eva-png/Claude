@@ -86,21 +86,11 @@ window.compassMarks = (function () {
                 tradesSpan: "all", tradesFrom: "", tradesTo: "", filter: "all", loadedAt: null, getQty: null };
 
   // ---------------------------------------------------------------- money --
-  function money(c, opts) {
-    opts = opts || {};
-    if (c === null || c === undefined || isNaN(c)) return '<span class="muted">' + (opts.none || "none") + "</span>";
-    var v = Math.round(Math.abs(c)), sign = c < 0 ? "−" : (opts.plus && c > 0 ? "+" : "");
-    var g = Math.floor(v / 10000), s = Math.floor((v % 10000) / 100), k = v % 100, out = "";
-    if (g) out += '<span class="g">' + g.toLocaleString() + "</span>";
-    if (g || s) out += '<span class="s">' + (g ? String(s).padStart(2, "0") : s) + "</span>";
-    out += '<span class="c">' + ((g || s) ? String(k).padStart(2, "0") : k) + "</span>";
-    return '<span class="money">' + sign + out + "</span>";
-  }
-  function moneyText(c) { // plain text for tooltips and inputs
-    if (c === null || c === undefined) return "none";
-    var v = Math.round(Math.abs(c)), g = Math.floor(v / 10000), s = Math.floor((v % 10000) / 100), k = v % 100;
-    return (c < 0 ? "-" : "") + (g ? g.toLocaleString() + "g " : "") + ((g || s) ? s + "s " : "") + k + "c";
-  }
+  // Every amount is the one shared display, compass/web/money.js (block 14,
+  // section 3): coins in a cell, and the sentences drawn here are put through
+  // its one pass (coinsIn) once they are on the page.  Letters only where a coin
+  // cannot be drawn: the chart's own axis, and the words a chosen way is saved
+  // with.
   function n(x) { return x === null || x === undefined ? '<span class="muted">none</span>' : Number(x).toLocaleString(); }
   function pct(x) { return x === null || x === undefined ? "" : (x * 100).toFixed(1) + "%"; }
   function when(iso) {
@@ -174,12 +164,14 @@ window.compassMarks = (function () {
   // with a "show" control that expands them in place.  Built once, used for the
   // buy orders, the sell listings, the trades and the characters.
   function fold(tbody, rows, cap, summary, columns) {
-    if (rows.length <= cap) { tbody.innerHTML = rows.join(""); return; }
+    if (rows.length <= cap) { tbody.innerHTML = rows.join(""); window.compassMoney.coinsIn(tbody); return; }
     var shown = rows.slice(0, cap), rest = rows.slice(cap);
     var line = '<tr class="fold"><td colspan="' + columns + '">' + summary(rest.length) + ' <button type="button">show</button></td></tr>';
     tbody.innerHTML = shown.join("") + line;
+    window.compassMoney.coinsIn(tbody);
     tbody.querySelector("tr.fold button").addEventListener("click", function () {
       tbody.innerHTML = shown.join("") + rest.join("") + '<tr class="fold"><td colspan="' + columns + '">showing all ' + rows.length.toLocaleString() + ' <button type="button">fold</button></td></tr>';
+      window.compassMoney.coinsIn(tbody);
       tbody.querySelector("tr.fold button").addEventListener("click", function () { fold(tbody, rows, cap, summary, columns); });
     });
   }
@@ -420,7 +412,7 @@ window.compassMarks = (function () {
     if (!it.tradable) {
       $("t-price").innerHTML = '<span class="muted small">not tradable</span>'; $("t-price-sub").textContent = it.tradable_reason;
     } else if (t.price) {
-      $("t-price").innerHTML = money(t.price.buy) + ' <span class="muted">/</span> ' + money(t.price.sell);
+      $("t-price").innerHTML = window.compassMoney.html(t.price.buy) + ' <span class="muted">/</span> ' + window.compassMoney.html(t.price.sell);
       $("t-price-sub").textContent = n(t.price.wanted).replace(/<[^>]+>/g, "") + " wanted, " + n(t.price.listed).replace(/<[^>]+>/g, "") + " listed";
     } else { $("t-price").innerHTML = '<span class="muted">not recorded</span>'; $("t-price-sub").textContent = "no price snapshot holds this item"; }
     var held = t.hold;
@@ -428,15 +420,15 @@ window.compassMarks = (function () {
     else if (held === 0) { $("t-hold").innerHTML = '<span class="muted">none</span>'; $("t-hold-sub").textContent = "account-wide"; }
     else { $("t-hold").innerHTML = '<span class="num">' + held.toLocaleString() + "</span>"; $("t-hold-sub").textContent = t.hold_note; }
     var none = !held;
-    $("t-avg").innerHTML = none ? '<span class="muted">none</span>' : money(t.average_cost, { none: "none recorded" });
+    $("t-avg").innerHTML = none ? '<span class="muted">none</span>' : window.compassMoney.html(t.average_cost, { none: "none recorded" });
     $("t-avg-sub").textContent = none ? "" : t.average_note;
-    $("t-worth").innerHTML = none ? '<span class="muted">none</span>' : money(t.worth, { none: "no buy orders recorded" });
+    $("t-worth").innerHTML = none ? '<span class="muted">none</span>' : window.compassMoney.html(t.worth, { none: "no buy orders recorded" });
     $("t-worth-sub").textContent = none ? "" : t.worth_note;
     if (none || t.up_or_down === null || t.up_or_down === undefined) {
       $("t-updown").innerHTML = '<span class="muted">none</span>'; $("t-updown-sub").textContent = none ? "" : t.up_or_down_note;
     } else {
       var cls = t.up_or_down > 0 ? "up" : (t.up_or_down < 0 ? "down" : "");
-      $("t-updown").innerHTML = '<span class="' + cls + '">' + money(t.up_or_down, { plus: true }) + (t.up_or_down_pct !== null ? ' <span class="num">(' + (t.up_or_down_pct > 0 ? "+" : "") + pct(t.up_or_down_pct) + ")</span>" : "") + "</span>";
+      $("t-updown").innerHTML = '<span class="' + cls + '">' + window.compassMoney.html(t.up_or_down, { plus: true }) + (t.up_or_down_pct !== null ? ' <span class="num">(' + (t.up_or_down_pct > 0 ? "+" : "") + pct(t.up_or_down_pct) + ")</span>" : "") + "</span>";
       $("t-updown-sub").textContent = t.up_or_down_note;
     }
 
@@ -457,6 +449,7 @@ window.compassMarks = (function () {
     $("trades-head").textContent = "Every trade · " + d.trades.count.toLocaleString() + (d.trades.count === 1 ? " on record" : " on record");
     renderPosition(d.position_tab);
     renderWhereYouGotIt(d.where_you_got_it);
+    window.compassMoney.coinsIn($("item"));
   }
 
   // Where he got it: the only record of a thing arriving.  The API says what
@@ -485,7 +478,7 @@ window.compassMarks = (function () {
         walk = state.qty !== null ? state.qty : ((state.data.walk && state.data.walk.quantity) || 0);
     var html = rows.map(function (r) {
       var w = Math.min(100, Math.round(r.running / total * 100)), reached = walk && r.running - r.units < walk;
-      return '<tr class="depth' + (reached ? "" : " muted") + '" style="--w:' + w + '%"><td>' + money(r.price) + '</td><td class="n">' + r.units.toLocaleString() +
+      return '<tr class="depth' + (reached ? "" : " muted") + '" style="--w:' + w + '%"><td>' + window.compassMoney.html(r.price) + '</td><td class="n">' + r.units.toLocaleString() +
         '</td><td class="n">' + r.running.toLocaleString() + "</td></tr>";
     });
     var last = rows[rows.length - 1], shownUnits = rows.length > BOOK_CAP ? rows[BOOK_CAP - 1].running : last.running;
@@ -502,9 +495,9 @@ window.compassMarks = (function () {
       $("p-tracked").innerHTML = '<span class="num">' + c.tracked.toLocaleString() + " of " + held.toLocaleString() + "</span>";
       $("p-tracked-sub").textContent = held === 0 ? "none held" : (c.unpriced ? c.unpriced.toLocaleString() + " have no recorded cost" : "every unit held has a recorded cost");
     }
-    $("p-avg").innerHTML = money(c.average, { none: "none recorded" });
-    $("p-paid").innerHTML = money(c.total_paid, { none: "none recorded" });
-    $("p-even").innerHTML = money(c.break_even, { none: "none recorded" });
+    $("p-avg").innerHTML = window.compassMoney.html(c.average, { none: "none recorded" });
+    $("p-paid").innerHTML = window.compassMoney.html(c.total_paid, { none: "none recorded" });
+    $("p-even").innerHTML = window.compassMoney.html(c.break_even, { none: "none recorded" });
     $("p-cost-note").textContent = (c.recorded_since ? "Recorded since " + c.recorded_since + ". " : "Trading post history not recorded yet. ") +
       "Units that left the account for the forge, vendors or player trades are counted as used, never as sold, and never as a loss.";
     $("p-where-sub").textContent = "as of the last account snapshot, " + p.holdings_age;
@@ -563,14 +556,15 @@ window.compassMarks = (function () {
       return;
     }
     var s = w.sell_now;
-    $("a-sell").innerHTML = money(s.net);
-    $("a-sell-sub").textContent = "runs through " + s.tiers + (s.tiers === 1 ? " tier, " : " tiers, ") + moneyText(s.each_net) + " each after fees" +
+    $("a-sell").innerHTML = window.compassMoney.html(s.net);
+    $("a-sell-sub").textContent = "runs through " + s.tiers + (s.tiers === 1 ? " tier, " : " tiers, ") + window.compassMoney.words(s.each_net) + " each after fees" +
       (s.unfilled ? "; " + s.unfilled.toLocaleString() + " find no buy order at all" : "");
     if (w.list_at) {
-      $("a-list-head").textContent = "List at " + moneyText(w.list_at.price) + ", if it all sells";
-      $("a-list").innerHTML = money(w.list_at.net);
+      $("a-list-head").textContent = "List at " + window.compassMoney.words(w.list_at.price) + ", if it all sells";
+      $("a-list").innerHTML = window.compassMoney.html(w.list_at.net);
       $("a-list-sub").textContent = "not guaranteed, " + w.list_at.ahead.toLocaleString() + " ahead of you at that price · " + w.list_at.note;
     } else { $("a-list").innerHTML = '<span class="muted">nothing listed to price against</span>'; $("a-list-sub").textContent = ""; }
+    window.compassMoney.coinsIn($("item"));
   }
   $("qty").addEventListener("change", function () {
     state.qty = Math.max(0, parseInt($("qty").value || "0", 10));
@@ -639,7 +633,7 @@ window.compassMarks = (function () {
     for (var i = 0; i <= 4; i++) {
       var v = lo + (hi - lo) * i / 4, yy = y(v);
       ctx.beginPath(); ctx.moveTo(L, yy); ctx.lineTo(W - R, yy); ctx.stroke();
-      ctx.fillStyle = token("--muted"); ctx.textAlign = "right"; ctx.fillText(moneyText(Math.round(v)), L - 6, yy + 4);
+      ctx.fillStyle = token("--muted"); ctx.textAlign = "right"; ctx.fillText(window.compassMoney.words(Math.round(v)), L - 6, yy + 4);
     }
     // time labels
     ctx.textAlign = "center";
@@ -730,7 +724,9 @@ window.compassMarks = (function () {
       var line = bit("div", "line");
       line.appendChild(bit("span", "sw " + pair[0]));
       line.appendChild(bit("span", "k", READING[pair[0]] + " "));
-      line.appendChild(bit("span", "v", pair[1] ? moneyText(pair[1]) : READING.none));
+      var value = bit("span", "v");
+      value.appendChild(pair[1] ? window.compassMoney.coins(pair[1]) : document.createTextNode(READING.none));
+      line.appendChild(value);
       said.appendChild(line);
     });
     var counts = bit("div", "line");
@@ -770,24 +766,25 @@ window.compassMarks = (function () {
   var lastRows = [];
   function renderTrades(s, rows, count) {
     lastRows = rows || [];
-    $("b-bought").innerHTML = s.bought.units ? '<span class="num">' + s.bought.units.toLocaleString() + "</span> for " + money(s.bought.gold) : '<span class="muted">none</span>';
-    $("b-bought-sub").textContent = s.bought.units ? s.bought.count + (s.bought.count === 1 ? " purchase, " : " purchases, ") + moneyText(s.bought.average) + " each" : "no purchase in this range";
-    $("b-sold").innerHTML = s.sold.units ? '<span class="num">' + s.sold.units.toLocaleString() + "</span> for " + money(s.sold.gold) : '<span class="muted">none</span>';
-    $("b-sold-sub").textContent = s.sold.units ? s.sold.count + (s.sold.count === 1 ? " sale, " : " sales, ") + moneyText(s.sold.average) + " each after fees" : "no sale in this range";
+    $("b-bought").innerHTML = s.bought.units ? '<span class="num">' + s.bought.units.toLocaleString() + "</span> for " + window.compassMoney.html(s.bought.gold) : '<span class="muted">none</span>';
+    $("b-bought-sub").textContent = s.bought.units ? s.bought.count + (s.bought.count === 1 ? " purchase, " : " purchases, ") + window.compassMoney.words(s.bought.average) + " each" : "no purchase in this range";
+    $("b-sold").innerHTML = s.sold.units ? '<span class="num">' + s.sold.units.toLocaleString() + "</span> for " + window.compassMoney.html(s.sold.gold) : '<span class="muted">none</span>';
+    $("b-sold-sub").textContent = s.sold.units ? s.sold.count + (s.sold.count === 1 ? " sale, " : " sales, ") + window.compassMoney.words(s.sold.average) + " each after fees" : "no sale in this range";
     var made = s.made.gold;
-    $("b-made").innerHTML = made === null ? '<span class="muted">none</span>' : '<span class="' + (made > 0 ? "up" : made < 0 ? "down" : "") + '">' + money(made, { plus: true }) + "</span>";
+    $("b-made").innerHTML = made === null ? '<span class="muted">none</span>' : '<span class="' + (made > 0 ? "up" : made < 0 ? "down" : "") + '">' + window.compassMoney.html(made, { plus: true }) + "</span>";
     $("b-made-sub").textContent = s.made.note;
-    $("b-fees").innerHTML = s.fees.gold ? money(s.fees.gold) : '<span class="muted">none</span>';
-    $("b-fees-sub").textContent = s.fees.on_waiting ? "includes " + moneyText(s.fees.on_waiting) + " on listings still waiting" : (s.fees.gold ? "the 15% on completed sales" : "");
+    $("b-fees").innerHTML = s.fees.gold ? window.compassMoney.html(s.fees.gold) : '<span class="muted">none</span>';
+    $("b-fees-sub").textContent = s.fees.on_waiting ? "includes " + window.compassMoney.words(s.fees.on_waiting) + " on listings still waiting" : (s.fees.gold ? "the 15% on completed sales" : "");
     var hd = s.holding;
     if (!hd.units) { $("b-hold").innerHTML = '<span class="muted">none</span>'; $("b-hold-sub").textContent = ""; }
     else {
-      $("b-hold").innerHTML = '<span class="num">' + hd.units.toLocaleString() + "</span>" + (hd.worth !== null ? " worth " + money(hd.worth) : "");
+      $("b-hold").innerHTML = '<span class="num">' + hd.units.toLocaleString() + "</span>" + (hd.worth !== null ? " worth " + window.compassMoney.html(hd.worth) : "");
       var ud = hd.up_or_down;
-      $("b-hold-sub").innerHTML = (hd.cost !== null ? "cost " + money(hd.cost) + (hd.priced_units < hd.units ? " for " + hd.priced_units.toLocaleString() + " of them" : "") : "no recorded cost") +
-        (ud !== null ? ' · <span class="' + (ud > 0 ? "up" : ud < 0 ? "down" : "") + '">' + money(ud, { plus: true }) + "</span>" : "");
+      $("b-hold-sub").innerHTML = (hd.cost !== null ? "cost " + window.compassMoney.html(hd.cost) + (hd.priced_units < hd.units ? " for " + hd.priced_units.toLocaleString() + " of them" : "") : "no recorded cost") +
+        (ud !== null ? ' · <span class="' + (ud > 0 ? "up" : ud < 0 ? "down" : "") + '">' + window.compassMoney.html(ud, { plus: true }) + "</span>" : "");
     }
     renderRows();
+    window.compassMoney.coinsIn($("item"));
   }
   function renderRows() {
     var f = state.filter, rows = lastRows.filter(function (r) {
@@ -800,8 +797,8 @@ window.compassMarks = (function () {
     });
     if (!rows.length) { $("trades").innerHTML = '<tr><td colspan="6" class="empty">nothing on record for this filter</td></tr>'; return; }
     fold($("trades"), rows.map(function (r) {
-      return "<tr><td>" + when(r.when) + "</td><td>" + r.what + '</td><td class="n">' + r.units.toLocaleString() + '</td><td class="n">' + money(r.each, { none: "—" }) +
-        '</td><td class="n">' + money(r.total, { none: "—" }) + '</td><td class="muted">' + r.status + "</td></tr>";
+      return "<tr><td>" + when(r.when) + "</td><td>" + r.what + '</td><td class="n">' + r.units.toLocaleString() + '</td><td class="n">' + window.compassMoney.html(r.each, { none: "—" }) +
+        '</td><td class="n">' + window.compassMoney.html(r.total, { none: "—" }) + '</td><td class="muted">' + r.status + "</td></tr>";
     }), TRADES_CAP, function (n) { return n.toLocaleString() + " more trades"; }, 6);
   }
   $("filters").addEventListener("click", function (e) {
@@ -888,14 +885,14 @@ window.compassMarks = (function () {
   var ROUTES_CAP = 5;
   function stepTree(nodes) {
     return "<ul>" + nodes.map(function (nd) {
-      var amount = nd.total === null || nd.total === undefined ? '<span class="muted">cost not known</span>' : money(nd.total);
+      var amount = nd.total === null || nd.total === undefined ? '<span class="muted">cost not known</span>' : window.compassMoney.html(nd.total);
       var have = nd.have ? ' <span class="muted">(have ' + nd.have.toLocaleString() + ")</span>" : "";
       var detail = [];
       if (nd.note) detail.push(nd.note);
       if (nd.crafter) detail.push("who can do it: " + nd.crafter);
       if (nd.where) detail.push("where: " + nd.where);
-      if (nd.opportunity) detail.push("uses up things of yours worth about " + moneyText(nd.opportunity));
-      if (nd.recovered) detail.push("gets back about " + moneyText(nd.recovered));
+      if (nd.opportunity) detail.push("uses up things of yours worth about " + window.compassMoney.words(nd.opportunity));
+      if (nd.recovered) detail.push("gets back about " + window.compassMoney.words(nd.recovered));
       var wp = nd.waypoint ? " " + window.compassChip.html(nd.waypoint) : "";
       var legs = nd.children && nd.children.length ? stepTree(nd.children) : "";
       // Every leg names a thing, so every leg carries its picture (block 11,
@@ -922,7 +919,10 @@ window.compassMarks = (function () {
     button.hidden = !nodes || !nodes.length;
     holder.hidden = true; button.textContent = "show the steps";
     button.onclick = function () {
-      if (holder.hidden) { holder.innerHTML = stepTree(nodes); holder.hidden = false; button.textContent = "hide the steps"; }
+      if (holder.hidden) {
+        holder.innerHTML = stepTree(nodes); window.compassMoney.coinsIn(holder);
+        holder.hidden = false; button.textContent = "hide the steps";
+      }
       else { holder.hidden = true; button.textContent = "show the steps"; }
     };
   }
@@ -970,7 +970,7 @@ window.compassMarks = (function () {
     var nothingPriced = (c.true_cost === null || c.true_cost === undefined);
     $("g-cheap").innerHTML = nothingPriced
       ? '<span class="muted">' + ((c.known_ways && c.known_ways.length) ? "no price on record" : "no way on record") + "</span>"
-      : (c.pays_for_itself ? '<span class="up">' + money(c.true_cost) + "</span>" : money(c.true_cost));
+      : (c.pays_for_itself ? '<span class="up">' + window.compassMoney.html(c.true_cost) + "</span>" : window.compassMoney.html(c.true_cost));
     var said = c.recipe || plainly(c.describe);
     var sub = c.label + (said ? " \u2014 " + said : "");
     // What he asked for: the box is the cheapest he can finish TODAY, and it
@@ -978,15 +978,15 @@ window.compassMarks = (function () {
     // 20 September).
     if (c.instead_of) {
       sub += " \u00b7 the cheapest you can finish today; " + (c.instead_of.label || "another way")
-           + " comes to " + moneyText(c.instead_of.cost) + " but the game rations it into "
+           + " comes to " + window.compassMoney.words(c.instead_of.cost) + " but the game rations it into "
            + c.instead_of.days.toLocaleString() + " days - it is in the table below";
     }
     if (nothingPriced && c.known_ways && c.known_ways.length) {
       sub = "ways on record: " + c.known_ways.join("; ");
     }
-    if (c.gold !== null && c.gold !== undefined && c.gold !== c.true_cost) sub += " \u00b7 " + moneyText(c.gold) + " in gold";
-    if (c.opportunity) sub += ", " + moneyText(c.opportunity) + " of yours used up";
-    if (c.recovered) sub += ", " + moneyText(c.recovered) + " back";
+    if (c.gold !== null && c.gold !== undefined && c.gold !== c.true_cost) sub += " \u00b7 " + window.compassMoney.words(c.gold) + " in gold";
+    if (c.opportunity) sub += ", " + window.compassMoney.words(c.opportunity) + " of yours used up";
+    if (c.recovered) sub += ", " + window.compassMoney.words(c.recovered) + " back";
     if (c.craft_minutes) sub += " \u00b7 about " + c.craft_minutes + " minutes of crafting";
     if (c.gated_days) sub += " \u00b7 daily limits make it at least " + c.gated_days + " day(s), set by " + c.gated_by;
     sub += " \u00b7 " + c.source;
@@ -1000,7 +1000,7 @@ window.compassMarks = (function () {
       $("g-fast-sub").textContent = "nothing known beats the cheapest on time";
       $("g-fast-steps").hidden = true; $("g-fast-tree").hidden = true;
     } else {
-      var extra = !f.extra ? "no extra cost" : (f.extra > 0 ? moneyText(f.extra) + " more" : moneyText(-f.extra) + " less");
+      var extra = !f.extra ? "no extra cost" : (f.extra > 0 ? window.compassMoney.words(f.extra) + " more" : window.compassMoney.words(-f.extra) + " less");
       $("g-fast").innerHTML = f.label + ' <span class="muted">\u00b7</span> ' + f.time;
       $("g-fast-sub").textContent = extra + (f.describe ? " \u2014 " + f.describe : "");
       toggleSteps($("g-fast-steps"), $("g-fast-tree"), f.steps);
@@ -1018,7 +1018,7 @@ window.compassMarks = (function () {
     // sends that way back to the plan as his choice.
     var plan = fromPlan();
     var rows = g.others.map(function (r, i) {
-      var cost = (r.true_cost === null || r.true_cost === undefined) ? '<span class="muted">cost not known</span>' : money(r.true_cost);
+      var cost = (r.true_cost === null || r.true_cost === undefined) ? '<span class="muted">cost not known</span>' : window.compassMoney.html(r.true_cost);
       var wp = r.waypoint ? " " + window.compassChip.html(r.waypoint) : "";
       var use = plan ? "<td class='n'><button type='button' class='btnish use-for' data-way='" + i + "'>" +
         (plan.chosenKey === routeKey(r) ? "✓ used for " + esc(plan.project) : "use for " + esc(plan.project)) + "</button></td>" : "";
@@ -1032,7 +1032,7 @@ window.compassMarks = (function () {
       }
       if (r.true_cost !== null && r.true_cost !== undefined && r.true_cost < 0) {
         note = "pays for itself: what comes back is worth more than it costs, about "
-             + moneyText(-r.true_cost) + " ahead" + (note ? " \u00b7 " + note : "");
+             + window.compassMoney.words(-r.true_cost) + " ahead" + (note ? " \u00b7 " + note : "");
       }
       // The picture of what this way names, by the one shared icon; none keeps
       // the place, so the lines stay in a column (block 12, section 5a).
@@ -1042,6 +1042,7 @@ window.compassMarks = (function () {
     });
     state.ways = g.others;
     renderWays(g);
+    window.compassMoney.coinsIn($("item"));
     if (!rows.length) { $("g-others").innerHTML = "<tr><td class='empty'>no other way is known</td></tr>"; return; }
     fold($("g-others"), rows, ROUTES_CAP, function (n) { return n.toLocaleString() + " more ways"; }, 3);
   }
@@ -1259,7 +1260,7 @@ window.compassMarks = (function () {
     fetch("/api/projects/chose", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ name: plan.project, step: plan.step || (state.data && state.data.item.name),
         route: { key: routeKey(way), kind: (way.label || "").toLowerCase(), text: way.describe || way.name,
-                 cost: way.true_cost === null || way.true_cost === undefined ? "not priced" : moneyText(way.true_cost),
+                 cost: way.true_cost === null || way.true_cost === undefined ? "not priced" : window.compassMoney.words(way.true_cost),
                  copper: way.true_cost, time: way.time || "", note: way.note || "" } })
     }).then(function () {
       state.chosenKey = routeKey(way);
