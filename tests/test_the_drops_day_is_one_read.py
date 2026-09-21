@@ -20,7 +20,13 @@ from compass.server import AppState
 from tests.compass_support import make_settings, temp_root
 from tests.test_graph import NOW, build_world
 
-TODAY = _dt.datetime.now().astimezone().strftime("%Y-%m-%d")
+#: The day these tests read, and the moment its events stand on - never the real
+#: clock (block 14, section 1b; list item 78).  The events used to be pinned to
+#: the top of the current UTC hour and read back as the local day, which is
+#: another day in a half-hour time zone and in the hour after local midnight.
+#: Local noon of a day that has passed is that day in any zone.
+TODAY = "2026-09-20"
+MOMENT = _dt.datetime(2026, 9, 20, 12, 0).astimezone().astimezone(_dt.timezone.utc)
 
 
 def an_archive(path: Path) -> None:
@@ -39,9 +45,9 @@ def an_archive(path: Path) -> None:
 
 
 def add_events(path: Path, how_many: int, *, first: int = 1) -> None:
-    """``how_many`` things that dropped today, one a second, this hour."""
+    """``how_many`` things that dropped on TODAY, one a second from its noon."""
     conn = sqlite3.connect(path)
-    when = _dt.datetime.now(tz=_dt.timezone.utc).replace(minute=0, second=0, microsecond=0)
+    when = MOMENT
     for n in range(first, first + how_many):
         conn.execute("INSERT OR IGNORE INTO items VALUES (?,?,'Exotic','CraftingMaterial',"
                      "'x.png',0,1,'',NULL,NULL,0,NULL,NULL,80,NULL,0)", (100 + n, f"Thing {n}"))

@@ -40,12 +40,13 @@ from tests.test_blackbox_reader import SCHEMA
 #: What the writer process does: insert one event, commit, and leave the file
 #: as Black Box leaves it - WAL on, nothing locked.
 WRITER = '''
-import sqlite3, sys, time
+import datetime, sqlite3, sys, time
 path, first, many = sys.argv[1], int(sys.argv[2]), int(sys.argv[3])
+base = datetime.datetime.fromisoformat(sys.argv[4])
 conn = sqlite3.connect(path)
 conn.execute("PRAGMA journal_mode=WAL")
 for n in range(many):
-    at = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime()) + "+00:00"
+    at = (base + datetime.timedelta(seconds=n)).isoformat()
     conn.execute("INSERT INTO events VALUES (" + ",".join("?" * 20) + ")",
                  (first + n, "live-%d" % (first + n), 1, "CHINO-DESKTOP", at, "", "Babyrasta", 0,
                   "item", 24295, 1, 1330, "drf-live", 4000, "live", None, 8932, 0.0, 0.0, 0.0))
@@ -55,6 +56,15 @@ for n in range(many):
         time.sleep(1.2)
 conn.close()
 '''
+
+
+#: The moment these tests stand on, never the real clock (block 14, section 1b;
+#: list item 78).  They took the real "now", wrote events "two minutes ago" and
+#: asked for TODAY - and in the first minutes after local midnight "two minutes
+#: ago" was yesterday, so nine of them failed every night.  Local noon of a day
+#: that has passed is the same day in any time zone, with hours on either side.
+DAY = "2026-09-20"
+MOMENT = _dt.datetime(2026, 9, 20, 12, 0).astimezone().astimezone(_dt.timezone.utc)
 
 
 def an_empty_archive(path: Path, *, wal: bool = False) -> Path:
@@ -92,8 +102,8 @@ class TheTwoCopiesAreOneFeedTests(unittest.TestCase):
         self.root = temp_root()
         self.live = an_empty_archive(self.root / "blackbox" / "live.db", wal=True)
         self.nas = an_empty_archive(self.root / "blackbox" / "archive.db")
-        self.day = _dt.datetime.now().astimezone().strftime("%Y-%m-%d")
-        self.at = _dt.datetime.now(tz=_dt.timezone.utc).replace(microsecond=0)
+        self.day = DAY
+        self.at = MOMENT
 
     def stamp(self, minutes: int = 0) -> str:
         return (self.at - _dt.timedelta(minutes=minutes)).isoformat()
@@ -170,8 +180,8 @@ class ARealWriterWhileTheWindowReadsTests(unittest.TestCase):
         reader = blackbox.Reader(self.settings.drops.archive_path,
                                  live_path=self.settings.drops.live_archive_path)
         self.assertTrue(reader.live_here)
-        day = _dt.datetime.now().astimezone().strftime("%Y-%m-%d")
-        writer = subprocess.Popen([sys.executable, str(script), str(self.live), "1", "3"],
+        day = DAY
+        writer = subprocess.Popen([sys.executable, str(script), str(self.live), "1", "3", MOMENT.isoformat()],
                                   stdout=subprocess.PIPE, text=True)
         seen: list[tuple[str, float]] = []
         try:
@@ -245,8 +255,8 @@ class WhatTheServerAnswersThePollTests(unittest.TestCase):
         self.port = self.server.server_address[1]
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
-        self.day = _dt.datetime.now().astimezone().strftime("%Y-%m-%d")
-        self.at = _dt.datetime.now(tz=_dt.timezone.utc).replace(microsecond=0)
+        self.day = DAY
+        self.at = MOMENT
 
     def tearDown(self) -> None:
         self.server.shutdown()
@@ -267,20 +277,20 @@ class WhatTheServerAnswersThePollTests(unittest.TestCase):
 
     def test_the_tab_says_it_is_live(self) -> None:
         self.write(1, seconds=120)
-        said = self.get("/api/drops")
+        said = self.get(f"/api/drops?from={self.day}&to={self.day}")
         self.assertTrue(said["live"])
         self.assertIn("live as they land", said["subline"])
         self.assertEqual(blackbox.LIVE_EVERY_SECONDS, said["every_seconds"])
 
     def test_a_poll_with_nothing_new_answers_no_rows(self) -> None:
         after = self.write(1, seconds=120)
-        self.get("/api/drops")
+        self.get(f"/api/drops?from={self.day}&to={self.day}")
         said = self.get(f"/api/drops/since?day={self.day}&after={after}")
         self.assertEqual([], [r for r in said["rows"] if r["key"] != "live-1"])
 
     def test_a_row_that_lands_comes_back_with_its_key_and_its_time(self) -> None:
         first = self.write(1, seconds=120)
-        self.get("/api/drops")
+        self.get(f"/api/drops?from={self.day}&to={self.day}")
         self.write(2, seconds=1)
         said = self.get(f"/api/drops/since?day={self.day}&after={first}")
         keys = [r["key"] for r in said["rows"]]
@@ -292,7 +302,7 @@ class WhatTheServerAnswersThePollTests(unittest.TestCase):
 
     def test_the_filters_the_page_has_set_are_applied_to_what_lands(self) -> None:
         first = self.write(1, seconds=120)
-        self.get("/api/drops")
+        self.get(f"/api/drops?from={self.day}&to={self.day}")
         self.write(2, seconds=1)
         said = self.get(f"/api/drops/since?day={self.day}&after={first}"
                         f"&which=coins%20and%20currencies")
@@ -300,7 +310,7 @@ class WhatTheServerAnswersThePollTests(unittest.TestCase):
 
     def test_the_days_count_comes_back_with_the_rows(self) -> None:
         first = self.write(1, seconds=120)
-        self.get("/api/drops")
+        self.get(f"/api/drops?from={self.day}&to={self.day}")
         self.write(2, seconds=1)
         said = self.get(f"/api/drops/since?day={self.day}&after={first}")
         self.assertEqual(2, said["counted"])
