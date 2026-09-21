@@ -12,6 +12,8 @@ offer at all.
 
 from __future__ import annotations
 
+from ..everywhere import NO_SEASON_END  # the words live in the one lookup (block 14, 4d)
+
 import datetime as _dt
 import json
 from dataclasses import dataclass
@@ -50,7 +52,7 @@ class VaultSeason:
         """
         when = self.ends_on()
         if when is None:
-            return "this season's end is not on record"
+            return NO_SEASON_END
         return f"{'this one' if this_one else 'this season'} ends {when.day} {when:%B}"
 
     @classmethod

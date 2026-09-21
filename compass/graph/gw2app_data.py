@@ -373,7 +373,9 @@ def compare_timers(gw2app: Gw2AppData, estreya: Mapping[str, Any] | None) -> dic
     ours = estreya_names(estreya)
     theirs = gw2app.timer_names()
     if not ours or not theirs:
-        return {"only_gw2app": [], "only_estreya": [], "note": ["one of the two schedules is not on record yet"]}
+        from ..everywhere import NO_SCHEDULE
+
+        return {"only_gw2app": [], "only_estreya": [], "note": [NO_SCHEDULE]}
     return {"only_gw2app": sorted(theirs - ours), "only_estreya": sorted(ours - theirs)}
 
 

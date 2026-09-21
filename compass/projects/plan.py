@@ -75,7 +75,9 @@ COMBINE, VISIT = "combine", "visit"
 
 #: The one sentence that says Compass does not know, from the one place that may
 #: say it (block 11, section 1).
-from ..everywhere import NOT_KNOWN_ROW, NOT_KNOWN_UNLOCK, OPEN  # noqa: E402 - the words, not a cycle
+from ..everywhere import (HERO_POINTS_UNCHECKABLE, NOT_KNOWN_HOW, NOT_KNOWN_META,  # noqa: E402 - the words
+                          NOT_KNOWN_NEEDS, NOT_KNOWN_ORDINARY, NOT_KNOWN_REGION, NOT_KNOWN_ROW,
+                          NOT_KNOWN_TRACK, NOT_KNOWN_UNLOCK, NOT_PRICED, ONLY_BUYING, OPEN)
 
 #: The kinds of doing.  A project is a statement of intent to *make* the thing,
 #: so its own line is always one of the making kinds; buying belongs to the
@@ -305,7 +307,7 @@ class Line:
     #: wallet's own.
     currency_id: int = 0
     #: What the rest costs, in the currency it is paid in.  Never converted.
-    get: str = "not priced: nothing on record prices it"
+    get: str = f"not priced: {NOT_PRICED}"
     get_copper: int | None = None
     #: The part of ``get_copper`` a vendor takes in coin (block 14, section 4c):
     #: Icy Runestone's 96g, bought from Grandmaster Craftsman Hobbs.
@@ -511,8 +513,8 @@ class Comparison:
             # "Making it: about not priced" is worse than saying nothing.
             return ""
         if self.only_buying:
-            return ("Nothing on record makes this, so the plan is to buy it: "
-                    + (format_gold(self.buying_gold) if self.buying_gold is not None else "not priced"))
+            return ONLY_BUYING.format(
+                price=format_gold(self.buying_gold) if self.buying_gold is not None else "not priced")
         if self.making_gold == 0 and (self.making_unpriced or self.making_days):
             # "Making it: about 0c." stood beside a Left to spend box that said
             # "nothing": he holds everything that costs gold, and what is left is
@@ -596,7 +598,7 @@ NOT_PRICED = "not priced: {why}"
 EARNED_NOT_BOUGHT = "it is earned, not bought"
 NO_LISTING = "no price on record for {what}"
 OUT_OF_THE_GAME = "it is no longer in the game"
-NOT_PRICED_AT_ALL = "nothing on record prices it"
+NOT_PRICED_AT_ALL = NOT_PRICED     # the words live in the one lookup (block 14, 4d)
 
 
 def not_priced(why: str) -> str:
@@ -1432,7 +1434,7 @@ class PlanBuilder:
         self._from_the_walk(project, item, plan, seen)
         if not plan.lines:
             plan.notes.append(
-                f"nothing on record says what {project.name} needs, so there is no plan to show yet")
+                NOT_KNOWN_NEEDS.format(name=project.name))
             return
 
         self._pass_on_waiting(plan)
@@ -1939,7 +1941,7 @@ class PlanBuilder:
             line.state, line.marked, line.get, line.time = DONE, "done", "nothing", "done"
             return line
         if not step.resolved:
-            line.unblock = step.why or "nothing on record says how to do this"
+            line.unblock = step.why or NOT_KNOWN_HOW
         self._remedy(line, step)
         self._part_road(line, step)
         if not line.time:
@@ -2410,8 +2412,7 @@ class PlanBuilder:
                                            f"unknown, check in game")
             line.unblock = line.unblock and line.how
         elif step.kind == "hero_point":
-            line.how = _join(line.how, "the API answers with no hero points for any character, so this "
-                                       "cannot be checked - unknown, check in game")
+            line.how = _join(line.how, HERO_POINTS_UNCHECKABLE)
             line.unblock = line.how
         elif step.kind == "achievement":
             record = self.achievements.get(step.achievement_id) if step.achievement_id else None
@@ -2434,7 +2435,7 @@ class PlanBuilder:
                 track = (mastery_id, index, label)
                 break
         if track is None:
-            return f"train {wanted} - which track it belongs to is not on record; unknown, check in game"
+            return f"train {wanted} - {NOT_KNOWN_TRACK}"
         mastery_id, index, label = track
         # The API's level is the zero-based index of the highest trained tier, so
         # the number a person sees in the game is always one more.  The screen
@@ -2457,7 +2458,7 @@ class PlanBuilder:
         elif region:
             points = f"; your free {region} mastery points have not been recorded - unknown, check in game"
         else:
-            points = "; which region pays for it is not on record - unknown, check in game"
+            points = f"; {NOT_KNOWN_REGION}"
         where = (f"; earn them from {region} mastery insights and story" if region
                  else "; earn them from that region's mastery insights and story")
         return f"train tier {tier} of {track_name}, {label}{cost}{points}{where}"
@@ -3443,7 +3444,7 @@ class PlanBuilder:
             elif facts.meta:
                 said.append(f"{called}, no time on record")
             else:
-                said.append("nothing on record says which meta pays it")
+                said.append(NOT_KNOWN_META)
             said.append(self.CHEST_TAKEN if slug in taken else self.CHEST_WAITING)
             bought = self._bought_now.get(id(line))
             if bought is not None and line.state == WAITING:
@@ -4007,7 +4008,7 @@ class PlanBuilder:
             said = _join(self._in_a_few_words(line, prose), CHECK_IN_GAME)
             line.unconfirmed = True
         else:
-            said = _join("nothing on record says the ordinary way to get this", CHECK_IN_GAME)
+            said = _join(NOT_KNOWN_ORDINARY, CHECK_IN_GAME)
             line.unconfirmed = True
         return _join(said, "replacement if you lose it: see other ways")
 

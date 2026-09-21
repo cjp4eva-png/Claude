@@ -26,6 +26,8 @@ Nothing here is fetched or refreshed on a timer.  It is a file, edited by hand.
 
 from __future__ import annotations
 
+from ..everywhere import NOT_KNOWN_WHERE  # the words live in the one lookup (block 14, 4d)
+
 import datetime as _dt
 import json
 from dataclasses import asdict, dataclass, field
@@ -165,7 +167,7 @@ class EarnedTable:
         for name in sorted({n for n in still_missing}):
             if self.by_item(name) is None:
                 self.rows.append(Earned(item=name, from_walk=True,
-                                        note="nothing on record says where this comes from"))
+                                        note=NOT_KNOWN_WHERE))
                 added += 1
         return added, dropped
 

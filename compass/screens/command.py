@@ -37,6 +37,7 @@ from ..forge import (FORGE_WHERE, MISTLOCK_PASSKEYS, MISTLOCK_WAYPOINT,
                      TRADERS_FORUM_WAYPOINT, forge_waypoint)
 from ..projects.plan import earn_words  # noqa: F401 - the one place these words are built
 from ..projects.plan import Line, Plan, what_shuts
+from ..everywhere import NOT_KNOWN_THINGS
 from ..sources.estreya import NO_TIME, next_window, when_words, where_words
 
 #: How many actions the panel shows before the rest fold behind one control.
@@ -753,7 +754,7 @@ BLOCKED_SUBLINE = ("per project: what is shut today, the one thing that opens it
                    "not here")
 NOTHING_SHUT = "Nothing on your projects is shut today."
 #: And the line under it, when a plan holds a row nobody knows a way to.
-NOT_KNOWN_LINE = "Compass does not know how to get {many:,} thing{s}: {named}"
+NOT_KNOWN_LINE = NOT_KNOWN_THINGS     # the words live in the one lookup (block 14, 4d)
 
 
 #: The cause a row is shut by, and the count of them, are the plan's own

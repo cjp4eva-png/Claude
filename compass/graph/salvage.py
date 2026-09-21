@@ -27,6 +27,8 @@ not know keeps its distribution but with an unpriced cost.
 
 from __future__ import annotations
 
+from ..everywhere import NOT_WHICH_KIND  # the words live in the one lookup (block 14, 4d)
+
 import json
 import re
 from dataclasses import dataclass, field
@@ -357,7 +359,7 @@ def _outcome(index: NameIndex, name: str, expected: float) -> SalvageOutcome:
     generic = re.match(r"^(Charm|Symbol)\s*\(ingredient\)$", clean, re.I)
     if generic:
         return SalvageOutcome("unknown", None, f"a random {generic.group(1).lower()}", expected,
-                              "one of three kinds, which is not recorded - not priced")
+                              NOT_WHICH_KIND)
     if clean.lower() in ("exotic equipment", "exotic gear"):
         return SalvageOutcome("gear", None, "an exotic piece of gear, not salvaged", expected, GEAR_NOTE)
     resolved = index.resolve(clean)

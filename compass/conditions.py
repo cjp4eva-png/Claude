@@ -19,6 +19,8 @@ on the Command Center's one quiet line.  It never interrupts him.
 
 from __future__ import annotations
 
+from .everywhere import NOT_PRICED
+
 import datetime as _dt
 import json
 import uuid
@@ -56,7 +58,7 @@ NOT_YET = "NOT YET"
 
 #: Why a condition cannot be decided rather than being decided against: an
 #: absence is not a "no".
-NO_PRICE = "nothing on record prices it"
+NO_PRICE = NOT_PRICED     # the words live in the one lookup (block 14, 4d)
 NO_BOOK = "the depth sweep has not read this item's book yet"
 NO_COST = "you have not bought any, so there is no average cost to add a margin to"
 

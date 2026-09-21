@@ -21,6 +21,8 @@ under the band.
 
 from __future__ import annotations
 
+from .everywhere import NOT_PRICED
+
 import datetime as _dt
 import json
 import uuid
@@ -52,7 +54,7 @@ BURST = _dt.timedelta(seconds=60)
 #: he stops trusting.
 OFF = "the alert is switched off"
 UNDER = "under every threshold that is on"
-NO_PRICE = "nothing on record prices it"
+NO_PRICE = NOT_PRICED     # the words live in the one lookup (block 14, 4d)
 NOT_TRADABLE = "it cannot be sold, so there is no price to clear a threshold"
 LOUDER = "a louder one was already sounding for this burst"
 NO_SOUND = "the sound file for this alert is missing"

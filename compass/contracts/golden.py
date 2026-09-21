@@ -13,6 +13,8 @@ says so, and is reported rather than silently skipped.
 
 from __future__ import annotations
 
+from ..everywhere import NOT_PRICED  # the words live in the one lookup (block 14, 4d)
+
 import datetime as _dt
 import json
 import re
@@ -932,7 +934,7 @@ _DEVELOPER_TEXT = ("python -m", "graph.", "extrapolated", "currency_values",
 #: exactly that on 2026-09-14 - so the rule is what follows it, not the words
 #: themselves: a reason a person can read, and nothing else.
 _WHY_NOT_PRICED = ("it is earned, not bought", "no price on record for",
-                   "it is no longer in the game", "nothing on record prices it",
+                   "it is no longer in the game", NOT_PRICED,
                    "nothing on this plan has a gold figure")
 
 

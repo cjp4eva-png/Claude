@@ -50,6 +50,7 @@ from .gates import read as read_gate, shut_now
 from .pact import PactSupply
 from .gw2app_data import Gw2AppData
 from .loaders import MarketData, ReferenceData
+from ..everywhere import NOT_KNOWN_COST  # the words live in the one lookup (block 14, 4d)
 from .model import Book, Item, Recipe, Step, worst
 from .places import Places
 from .research import ForgeResearch
@@ -1526,7 +1527,7 @@ class Graph:
             else:
                 hint = ("" if self.curated is not None
                         else " (vendor purchases and Mystic Forge recipes are not loaded - run 'python -m compass refresh mysticcrafting')")
-                why = f"no known way to obtain this{hint}"
+                why = f"{NOT_KNOWN_COST}{hint}"
             step = Step("unknown", item.id, item.name, need, None, "unknown", why, have=have, opportunity=opportunity)
             return CostResult(item, need, None, "unknown", "unknown", [step], have=have,
                               opportunity=opportunity, opportunity_unknown=opportunity_unknown, notes=notes)

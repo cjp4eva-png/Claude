@@ -22,6 +22,8 @@ the market to answer one item):
 
 from __future__ import annotations
 
+from ..everywhere import NOTHING_BEYOND_THE_TP
+
 import datetime as _dt
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -396,7 +398,7 @@ def render(view: ItemView) -> list[str]:
         lines.append("")
 
     lines.append("HOW TO GET IT")
-    for text in view.obtained_from or ["nothing on record beyond the trading post"]:
+    for text in view.obtained_from or [NOTHING_BEYOND_THE_TP]:
         lines.append(f"  {text}")
     lines.append("WHERE IT IS USED")
     for text in (view.used_in[:8] or ["no recipe or forge use on record"]):

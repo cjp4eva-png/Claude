@@ -17,6 +17,8 @@ usable spot -> the map name; otherwise "map not on record".
 
 from __future__ import annotations
 
+from ..everywhere import NO_MAP, NO_MAP_DATA, NO_SPOT, NO_WAYPOINT_ON_MAP  # the words live in the one lookup (block 14, 4d)
+
 import math
 from dataclasses import dataclass
 from pathlib import Path
@@ -169,12 +171,12 @@ class Places:
     def describe(self, locations: Sequence[str], x: float | None, y: float | None) -> str:
         """``nearest waypoint Trader's Forum Waypoint [&BB8OAAA=] (Lion's Arch); closer point of interest ...``"""
         if not self.loaded:
-            return "map data not loaded"
+            return NO_MAP_DATA
         map_info = self.resolve_map(locations, x, y)
         if map_info is None:
-            return "map not on record"
+            return NO_MAP
         if x is None or y is None:
-            return f"in {map_info.name} (exact spot not on record)"
+            return NO_SPOT.format(map=map_info.name)
         parts = []
         waypoint = self.nearest(x, y, kind="waypoint", map_info=map_info)
         if waypoint:
@@ -182,7 +184,7 @@ class Places:
         landmark = self.nearest(x, y, kind="landmark", map_info=map_info)
         if landmark and (not waypoint or landmark[1] < waypoint[1]):
             parts.append(f"closer point of interest {landmark[0].name} {landmark[0].chat_link}")
-        return "; ".join(parts) if parts else f"in {map_info.name} (no waypoint on record for that map)"
+        return "; ".join(parts) if parts else NO_WAYPOINT_ON_MAP.format(map=map_info.name)
 
 
 __all__ = ["Places", "Place", "MapInfo"]

@@ -13,6 +13,8 @@ the reason is recorded in the owner's words.
 
 from __future__ import annotations
 
+from ..everywhere import HERO_POINTS_UNCHECKABLE, NO_GUILD_UPGRADES  # the words live in the one lookup (block 14, 4d)
+
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
@@ -626,11 +628,10 @@ def _condition_step(condition: str, value: str, graph: Graph, source: str) -> St
         return Step(what=value, kind="collection", resolved=True, source=source)
     if condition == "hero_points":
         return Step(what=f"{value} hero points", kind="hero_point", resolved=False,
-                    why="the API answers with no hero points for any character, so this cannot be checked; "
-                        "unknown, check in game", source=source)
+                    why=HERO_POINTS_UNCHECKABLE, source=source)
     if condition == "guild":
         return Step(what=value, kind="guild", resolved=False,
-                    why="guild upgrades are not loaded; unknown, check in game", source=source)
+                    why=NO_GUILD_UPGRADES, source=source)
     return Step(what=value, kind="text", resolved=False,
                 why="a condition Compass cannot check yet", source=source)
 

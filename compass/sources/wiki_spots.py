@@ -29,6 +29,8 @@ mouth.
 
 from __future__ import annotations
 
+from ..everywhere import NO_SPOT_PAGE  # the words live in the one lookup (block 14, 4d)
+
 import json
 import re
 from dataclasses import dataclass, field
@@ -60,7 +62,7 @@ NO_ONE_PLACE = "wherever one spawns: the page names no single place"
 ONCE_A_DAY = "once a day per character"
 
 #: A spot whose page nobody has read yet.
-NOT_ON_RECORD = "not on record yet"
+NOT_ON_RECORD = NO_SPOT_PAGE     # the words live in the one lookup (block 14, 4d)
 
 
 #: Fast Farming's own profit figure for every row of his page, in copper,

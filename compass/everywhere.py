@@ -77,13 +77,74 @@ STORE_PRICE_SOURCES: tuple[str, ...] = (
 STORE_DATE_SOURCES: tuple[str, ...] = (
     "the game's own schedule", "its own wiki page", "the wiki's historical store facts")
 
+# -- what the GAME's data does not say, said once (block 14, section 4d) -----
+#
+# List item 61: these were written in a dozen places - "nothing on record prices
+# it" three times over (the plan, the alerts, the conditions).  A sentence about
+# what the game's data says lives here, once, and every screen imports it; a
+# sentence about what HIS RECORDER has or has not read stays with the recorder's
+# words (tests/test_compass_asks_every_source.py names every one allowed outside
+# this file, and why).
+
+#: A thing nothing on record puts a price on.  Was the plan's NOT_PRICED_AT_ALL,
+#: the alerts' NO_PRICE and the conditions' NO_PRICE.
+NOT_PRICED = "nothing on record prices it"
+#: An earned-by-playing row nothing on disk explains.
+NOT_KNOWN_WHERE = "nothing on record says where this comes from"
+#: A requirement of a collection, a story or a mastery nothing on disk explains.
+NOT_KNOWN_HOW = "nothing on record says how to do this"
+#: A thing the cost model can only buy, when the plan asks for its usual way.
+NOT_KNOWN_ORDINARY = "nothing on record says the ordinary way to get this"
+#: A daily chest whose meta nothing on disk names.
+NOT_KNOWN_META = "nothing on record says which meta pays it"
+#: A project nothing on disk gives a single requirement for.
+NOT_KNOWN_NEEDS = "nothing on record says what {name} needs, so there is no plan to show yet"
+#: A mastery tier whose track nothing on disk names.
+NOT_KNOWN_TRACK = "which track it belongs to is not on record; unknown, check in game"
+#: A mastery track whose region nothing on disk names.
+NOT_KNOWN_REGION = "which region pays for it is not on record - unknown, check in game"
+#: The API's hero points: it answers [] for every character (a bug since End of
+#: Dragons' "What Lies Beneath"), so no hero point can be checked.
+HERO_POINTS_UNCHECKABLE = ("the API answers with no hero points for any character, so this cannot be "
+                           "checked - unknown, check in game")
+#: A guild upgrade: the reference holds no guild upgrade list.
+NO_GUILD_UPGRADES = "guild upgrades are not loaded; unknown, check in game"
+#: The Command Center's line under what the game is stopping.
+NOT_KNOWN_THINGS = "Compass does not know how to get {many:,} thing{s}: {named}"
+#: What the typed Item command says under HOW TO GET IT when only the trading
+#: post is on record.
+NOTHING_BEYOND_THE_TP = "nothing on record beyond the trading post"
+#: A plan whose thing nothing on record makes.
+ONLY_BUYING = "Nothing on record makes this, so the plan is to buy it: {price}"
+#: Get more's label for a road whose kind nothing on record names.
+NO_KNOWN_WAY_LABEL = "No known way"
+#: A seller the add-on database lists with a placeholder for a name.
+NO_VENDOR_NAME = "a vendor (name not on record)"
+#: The Wizard's Vault season whose end no source gives.
+NO_SEASON_END = "this season's end is not on record"
+#: ArenaNet's map data, where a seller's place is.
+NO_MAP_DATA = "map data not loaded"
+NO_MAP = "map not on record"
+NO_SPOT = "in {map} (exact spot not on record)"
+NO_WAYPOINT_ON_MAP = "in {map} (no waypoint on record for that map)"
+#: A container's contents whose amounts the wiki's drop research leaves out.
+NO_AMOUNTS = "amounts not recorded"
+#: A salvage that gives one of three kinds of charm or symbol, which the wiki
+#: does not say.
+NOT_WHICH_KIND = "one of three kinds, which is not recorded - not priced"
+#: A parking spot whose page nobody has read yet.
+NO_SPOT_PAGE = "not on record yet"
+#: A drop whose map Black Box's archive does not name.
+NO_MAP_NAME = "not on record"
+#: The difference log of the two meta schedules, when one of them is not loaded.
+NO_SCHEDULE = "one of the two schedules is not on record yet"
+
 #: Every one of them, for the test that walks the screens.
 SENTENCES: tuple[str, ...] = (NOT_KNOWN_ROW, NOT_KNOWN_COST, NOT_KNOWN_UNLOCK, CANNOT_TELL,
                               NO_STORE_PRICE, NO_STORE_DATES,
-                              "nothing on record says where this comes from",
+                              NOT_KNOWN_WHERE,
                               "nothing in the data says where this comes from",
-                              "nothing on record says how to do this",
-                              "nothing on record says the ordinary way to get this")
+                              NOT_KNOWN_HOW, NOT_KNOWN_ORDINARY)
 
 def store_price_unknown(asked: Iterable[str]) -> str:
     """"no price on record yet" - said only once every place a price is kept was asked.

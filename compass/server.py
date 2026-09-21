@@ -27,6 +27,8 @@ Routes (JSON unless said otherwise):
 
 from __future__ import annotations
 
+from .everywhere import NO_KNOWN_WAY_LABEL  # the words live in the one lookup (block 14, 4d)
+
 import datetime as _dt
 import gzip
 import hashlib
@@ -132,7 +134,7 @@ PLAN_MARKS: tuple[str, ...] = ("reference", "prices", "holdings", "account",
 #: The route kinds, in the game's own words.
 ROUTE_LABELS = {"tp_buy": "Buy", "craft": "Craft", "forge": "Mystic Forge", "vendor_buy": "Vendor",
                 "open": "Open", "salvage": "Salvage", "currency": "Redeem", "owned": "Already have it",
-                "recovered": "Comes back", "unknown": "No known way"}
+                "recovered": "Comes back", "unknown": NO_KNOWN_WAY_LABEL}
 CONFIDENCE_SOURCE = {"confirmed": "confirmed, from ArenaNet's own data",
                      "curated": "curated, from the wiki vendor and forge database",
                      "estimated": "estimated, from community research",

@@ -30,6 +30,8 @@ game does, so it rides the game build like the rest of the wiki data.
 
 from __future__ import annotations
 
+from ..everywhere import NOT_KNOWN_UNLOCK  # the words live in the one lookup (block 14, 4d)
+
 import json
 import re
 from dataclasses import dataclass
@@ -70,7 +72,7 @@ CORRECTS = ("actually,", "in fact,")
 
 #: What the row says when the page does not say.  Never a guess: the honest
 #: answer is that nobody has written it down (block 11, section 4b).
-NOT_ON_THE_PAGE = "nothing on record says what unlocks it"
+NOT_ON_THE_PAGE = NOT_KNOWN_UNLOCK     # one copy, the lookup's own (block 14, 4d)
 
 #: A sentence ends at a full stop - or at the quotation mark after one, which
 #: is how the wiki ends its quotation of the game's instruction text before it

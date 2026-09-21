@@ -33,6 +33,8 @@ Where the rows do not say, nothing here decides.
 
 from __future__ import annotations
 
+from .everywhere import NO_MAP_NAME  # the words live in the one lookup (block 14, 4d)
+
 import datetime as _dt
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -512,7 +514,7 @@ def where_you_got_it(archive: Any, item_id: int, *, limit: int = 50) -> dict[str
                                      if e.source_entity_id}) if found else {}
     rows = [{"when": f"{e.at().astimezone():%Y-%m-%d %H:%M}" if e.at() else e.occurred_at[:16],
              "day": e.local_day(), "time": e.local_time(),
-             "character": e.character, "map": e.map_name or "not on record",
+             "character": e.character, "map": e.map_name or NO_MAP_NAME,
              "from": _how_it_arrived(e, types), "quantity": e.quantity,
              "worth": e.worth}
             for e in found]

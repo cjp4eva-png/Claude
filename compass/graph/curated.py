@@ -11,6 +11,8 @@ wiki research page (see ``research.py``).
 
 from __future__ import annotations
 
+from ..everywhere import NO_VENDOR_NAME  # the words live in the one lookup (block 14, 4d)
+
 import json
 import math
 import re
@@ -31,7 +33,7 @@ _PLACEHOLDER_NAME = re.compile(r"^(BUY|SELL|VENDOR)-\d+$", re.IGNORECASE)
 
 def vendor_display_name(name: str) -> str:
     """The database names some vendors by a placeholder; say so instead of showing it."""
-    return "a vendor (name not on record)" if _PLACEHOLDER_NAME.match(name or "") else (name or "a vendor (name not on record)")
+    return NO_VENDOR_NAME if _PLACEHOLDER_NAME.match(name or "") else (name or NO_VENDOR_NAME)
 
 
 def strip_wiki(text: str) -> str:

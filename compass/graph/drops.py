@@ -36,6 +36,8 @@ name the page used, with a reason.
 
 from __future__ import annotations
 
+from ..everywhere import NO_AMOUNTS  # the words live in the one lookup (block 14, 4d)
+
 import json
 import re
 from dataclasses import dataclass, field
@@ -502,7 +504,7 @@ def _merge_contents(group: list[ContentsTable], rows: int, index: NameIndex) -> 
     for rarity, pieces in gear.items():
         contents.append(Content("gear", None, f"a random {rarity} piece of gear", pieces / rows, GEAR_NOTE))
     if unknown_amounts:
-        contents.append(Content("unknown", None, "amounts not recorded", 0.0,
+        contents.append(Content("unknown", None, NO_AMOUNTS, 0.0,
                                 f"{unknown_amounts} entries gave no amount and were counted as 1 each"))
     return contents
 

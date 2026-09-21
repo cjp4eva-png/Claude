@@ -206,7 +206,8 @@ class TheSentencesLiveInOnePlaceTests(unittest.TestCase):
     def test_the_plan_takes_its_words_from_the_lookup(self) -> None:
         said = (Path(__file__).resolve().parents[1] / "compass" / "projects" / "plan.py").read_text(
             encoding="utf-8")
-        self.assertIn("from ..everywhere import NOT_KNOWN_ROW", said)
+        self.assertIn("from ..everywhere import", said)
+        self.assertIn("NOT_KNOWN_ROW", said)
         for gone in ('"nothing on record says where this comes from"',
                      '"nothing in the data says where this comes from"'):
             self.assertNotIn(gone, said, f"{gone} is written in the plan again")
@@ -215,6 +216,81 @@ class TheSentencesLiveInOnePlaceTests(unittest.TestCase):
         self.assertIn("no known way to obtain this", SENTENCES)
         self.assertIn("cannot tell", SENTENCES)
         self.assertTrue(all(isinstance(one, str) and one for one in SENTENCES))
+
+    #: The words that say Compass does not know something (block 14, section 4d).
+    TELLTALE = ("nothing on record", "not on record", "no known way", "cannot tell", "does not know",
+                "unknown, check in game")
+    #: Every string outside everywhere.py allowed to carry them, and why.  A
+    #: sentence about what the GAME's data says belongs in everywhere.py; these
+    #: are about what HIS RECORDER has or has not read, about Compass's own code
+    #: or its own timing, or never reach a screen.
+    ALLOWED = {
+        ("compass/projects/plan.py", "collection is cannot be said - unknown, check in game"):
+            "his recorder: his achievement progress has not been read",
+        ("compass/projects/plan.py", "unknown, check in game"):
+            "his recorder: no character's story progress is recorded",
+        ("compass/projects/plan.py", "mastery points have not been recorded - unknown, check in game"):
+            "his recorder: his free mastery points have not been read",
+        ("compass/screens/ages.py", "prices: nothing on record says when these were taken"):
+            "his recorder: no prices snapshot says when it was taken",
+        ("compass/screens/command.py", "how long is not on record yet"):
+            "Compass's own timing: the Command Center has not measured itself yet",
+        ("compass/screens/command.py", "this is the first time, so how long is not on record yet"):
+            "Compass's own timing, the same",
+        ("compass/cli.py", "daily craft ids the fixed table does not know"):
+            "Compass's own code: a table in the code lacks an id, and the typed command says to fix it",
+        ("compass/records.py", "is a record file this version of Compass does not know"):
+            "Compass's own version: the merge meets a file a newer Compass wrote, said in its log",
+        ("compass/market.py", "nothing on record makes it"):
+            "a line in the recorder's log, never on a screen",
+        ("compass/sources/arenanet.py", "cannot tell whether the game has updated"):
+            "the refresh job's own reason in its log: the game's build could not be asked",
+        ("compass/contracts/golden.py", "the Battle Master's offer is not on record at all"):
+            "check's own report of what a golden question found",
+        ("compass/contracts/golden.py", "nothing on record says what an ascended weapon salvages into"):
+            "check's own report of what a golden question found",
+    }
+
+    def test_no_screen_says_compass_does_not_know_except_through_the_lookup(self) -> None:
+        """Every string in compass/ that a screen can show, scanned: one carrying
+        the telltale words outside everywhere.py is allowed only by name."""
+        import io
+        import tokenize
+
+        root = Path(__file__).resolve().parents[1]
+        found: list[tuple[str, int, str]] = []
+        for path in sorted((root / "compass").rglob("*.py")):
+            rel = path.relative_to(root).as_posix()
+            if rel == "compass/everywhere.py":
+                continue
+            tokens = list(tokenize.generate_tokens(io.StringIO(path.read_text(encoding="utf-8")).readline))
+            quiet = (tokenize.NL, tokenize.NEWLINE, tokenize.INDENT, tokenize.DEDENT, tokenize.COMMENT)
+            for n, tok in enumerate(tokens):
+                if tok.type == tokenize.STRING:
+                    before = next((t for t in reversed(tokens[:n]) if t.type not in quiet), None)
+                    after = next((t for t in tokens[n + 1:] if t.type not in (tokenize.NL, tokenize.COMMENT)), None)
+                    if (before is None or before.string == ":" or before.type == tokenize.NEWLINE) and \
+                            after is not None and after.type in (tokenize.NEWLINE, tokenize.ENDMARKER):
+                        continue                         # a docstring: read by people, never shown
+                    text = tok.string
+                elif tok.type == getattr(tokenize, "FSTRING_MIDDLE", -1):
+                    text = tok.string
+                else:
+                    continue
+                if any(word in text.lower() for word in self.TELLTALE):
+                    found.append((rel, tok.start[0], text))
+        used: set[tuple[str, str]] = set()
+        loose = []
+        for rel, line, text in found:
+            fits = [(path, bit) for path, bit in self.ALLOWED
+                    if path == rel and bit in text and (bit != "unknown, check in game" or text.strip(" \"'") == bit)]
+            key = max(fits, key=lambda one: len(one[1])) if fits else None
+            if key is None:
+                loose.append(f"{rel}:{line}: {text.strip()[:120]}")
+            else:
+                used.add(key)
+        self.assertEqual([], loose, "a sentence that says Compass does not know, written outside the one lookup")
+        self.assertEqual(set(self.ALLOWED), used, "an allowed sentence is gone: take it off the list")
 
 
 # ------------------------------------------------- the truth that keeps it --
