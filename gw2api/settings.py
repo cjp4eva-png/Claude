@@ -87,7 +87,8 @@ KNOWN_REFERENCE_SOURCES: tuple[str, ...] = (
     "mysticcrafting", "estreya", "wardrobe", "wiki-drop-rates", "wiki-salvage-rates",
     "wiki-requirements", "wiki-acquisition", "wiki-promotions", "wiki-events", "wiki-spots",
     "wiki-metas", "wiki-unlocks", "wiki-ranks", "wiki-achievement-parts",
-    "legendaries", "blacklion-odds", "gemstore", "gw2efficiency-blacklist", "gw2app-psna", "peu-research",
+    "legendaries", "blacklion-odds", "gemstore", "gemstore-catalogue", "wiki-gemstore-history",
+    "gw2efficiency-blacklist", "gw2app-psna", "peu-research",
     "map-icons", "maps-without-tiles",
 )
 #: The sources above that are downloaded from websites; ``reference.web_sources``
@@ -97,7 +98,7 @@ WEB_REFERENCE_SOURCES: tuple[str, ...] = (
     "estreya", "wardrobe", "wiki-drop-rates", "wiki-salvage-rates", "wiki-requirements", "wiki-acquisition",
     "wiki-promotions", "wiki-events", "wiki-spots", "wiki-metas", "wiki-unlocks",
     "wiki-ranks", "wiki-achievement-parts",
-    "legendaries", "blacklion-odds", "gemstore",
+    "legendaries", "blacklion-odds", "gemstore", "gemstore-catalogue", "wiki-gemstore-history",
     "gw2efficiency-blacklist", "gw2app-psna", "peu-research", "map-icons", "maps-without-tiles",
 )
 #: Black Box's combined drop archive, as it is published to the NAS.  Compass
@@ -487,7 +488,8 @@ OPTIONS: tuple[Option, ...] = (
             "wardrobe": "https://immortius.xyz/wardrobe-unlock-analyser/data/content.json",
             "blacklion-odds": "https://help.guildwars2.com/hc/en-us/articles/26106005230611-Disclosure-of-Odds",
             "gw2efficiency-blacklist": "https://registry.npmjs.org/@gw2efficiency/game-data/latest",
-            "gw2app-psna": "https://gw2.app/api/v1/daily-psna?lang=en"},
+            "gw2app-psna": "https://gw2.app/api/v1/daily-psna?lang=en",
+            "gemstore-catalogue": "https://www.thatshaman.com/tools/gemstore/gemstore.json"},
            "Where each downloaded dataset comes from. Change one only if the site moves. "
            "Set one to an empty string to stop downloading it; a copy in the hand-obtained "
            "files folder is then used instead, if there is one."),

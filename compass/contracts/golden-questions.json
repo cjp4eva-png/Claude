@@ -497,6 +497,26 @@
     "wiki-achievement-parts"
    ],
    "note": "The parts of an achievement the API gives no bits for (block 11, section 4). Measured 2026-09-20."
+  },
+  {
+   "id": "gemstore-catalogue-bag-slot-expansion",
+   "asks": "Does the game's own store catalogue hold the Bag Slot Expansion with its official picture, and does every schedule row name a thing the catalogue holds?",
+   "answer": "yes: the Bag Slot Expansion, with its picture; every schedule row names a thing in the catalogue",
+   "source": "thatshaman",
+   "needs": [
+    "gemstore-catalogue"
+   ],
+   "note": "The catalogue is the store as the game knows it (block 13, section 2a). The Bag Slot Expansion is always in it; a pull that lost the pictures or the join between the schedule and the things would still count two thousand rows. Measured on the kept copy of 2026-09-20: picture 442e8e22, 501 of 501 schedule rows name a thing in the catalogue."
+  },
+  {
+   "id": "gemstore-history-bag-slot-expansion",
+   "asks": "Since when has the Bag Slot Expansion been in the gem store, by its own wiki page, and is it still there?",
+   "answer": "since 25 August 2012, and it is still there (live, with no end date)",
+   "source": "wiki",
+   "needs": [
+    "wiki-gemstore-history"
+   ],
+   "note": "Every thing's own page carries its dated history (block 13, section 2b). The Bag Slot Expansion's first row, 2012-08-25 to live, is what says it is always in the store even when the schedule has no row for it. 48 periods on 2026-09-20."
   }
  ]
 }

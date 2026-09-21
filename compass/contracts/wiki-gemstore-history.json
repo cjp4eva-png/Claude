@@ -1,0 +1,18 @@
+{
+  "dataset": "wiki-gemstore-history",
+  "what": "Every gem store thing's own wiki page: each period it was in the store (from, to, the discount and the sale's name), the page a name was renamed to, a bundle's store text and, for a thing with no API item of its own name, its icon file. Decides, with the game's schedule, whether a thing is in the store today, on sale, how much off and until when; on 20 September the list page alone missed ten minis on sale and the Bag Slot Expansion.",
+  "unit": "name",
+  "measured_at": "2026-09-20",
+  "requires": [
+    {
+      "name": "names",
+      "minimum": 1900,
+      "note": "Every name of the game's catalogue and of the wiki's list: 1,956 asked by the design session on 2026-09-20."
+    },
+    {
+      "name": "with_a_table",
+      "minimum": 1100,
+      "note": "1,255 names had a dated history table on 2026-09-20. Every kept period starts on a date; the load refuses a copy where one does not."
+    }
+  ]
+}

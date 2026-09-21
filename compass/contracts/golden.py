@@ -1275,6 +1275,50 @@ def _heart_of_thorns_act_one(ctx: Mapping[str, Any]) -> tuple[bool, str, str]:
     return True, f"{len(parts)} steps, the first of them {parts[0]['name']}", ""
 
 
+def _catalogue_bag_slot_expansion(ctx: Mapping[str, Any]) -> tuple[bool, str, str]:
+    """The game's own store catalogue: one thing always in it, and the schedule's join."""
+    from ..sources.gemstore_catalogue import DIRNAME, FILENAME, measured
+
+    path = _reference(ctx, DIRNAME, FILENAME)
+    if path is None:
+        return True, "", f"{DIRNAME} has not been pulled on this PC yet"
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return False, f"the catalogue does not read: {exc}", ""
+    found = [thing for thing in (document.get("items") or {}).values()
+             if isinstance(thing, Mapping) and thing.get("name") == "Bag Slot Expansion"]
+    if not found:
+        return False, f"no Bag Slot Expansion among {len(document.get('items') or {}):,} thing(s)", ""
+    if not found[0].get("image"):
+        return False, "the Bag Slot Expansion has no official picture", ""
+    counts, _ = measured(document)
+    if counts.get("schedule_items_in_items") != counts.get("schedule"):
+        return False, (f"{counts.get('schedule', 0) - counts.get('schedule_items_in_items', 0):,} schedule "
+                       f"row(s) name a thing that is not in the catalogue"), ""
+    return True, (f"the Bag Slot Expansion, picture {found[0]['image']}; {counts['schedule']:,} of "
+                  f"{counts['schedule']:,} schedule rows name a thing in the catalogue of {counts['items']:,}"), ""
+
+
+def _history_bag_slot_expansion(ctx: Mapping[str, Any]) -> tuple[bool, str, str]:
+    """Every thing's own page: the Bag Slot Expansion's first period, which never ended."""
+    from ..sources.wiki_gemstore_history import DIRNAME, FILENAME
+
+    rows, why = _rows_of_a_wiki_load(ctx, DIRNAME, FILENAME)
+    if why:
+        return True, "", why
+    found = next((r for r in rows if r.get("name") == "Bag Slot Expansion"), None)
+    if found is None:
+        return False, f"no Bag Slot Expansion among {len(rows):,} name(s)", ""
+    periods = list(found.get("rows") or ())
+    if not periods:
+        return False, "its page has no dated history", ""
+    first = periods[0]
+    if first.get("from") != "2012-08-25" or first.get("to") != "live":
+        return False, f"its first period reads {first.get('from')} to {first.get('to')}", ""
+    return True, f"since {first['from']}, still {first['to']}; {len(periods)} period(s) on its page", ""
+
+
 ASKERS: dict[str, Callable[[Mapping[str, Any]], tuple[bool, str]]] = {
     "waypoint-icon-is-the-games-own": _waypoint_icon,
     "mistlock-sanctuary-is-drawn-by-the-service": _mistlock_is_drawn,
@@ -1322,6 +1366,9 @@ ASKERS: dict[str, Callable[[Mapping[str, Any]], tuple[bool, str]]] = {
     "collections-that-say-what-unlocks-them": _collections_that_say_what_unlocks_them,
     "warbringer-wings-want-a-rank": _wings_of_war_rank,
     "heart-of-thorns-act-one-parts": _heart_of_thorns_act_one,
+    # Block 13, section 2's two loads: each contract is asked something real.
+    "gemstore-catalogue-bag-slot-expansion": _catalogue_bag_slot_expansion,
+    "gemstore-history-bag-slot-expansion": _history_bag_slot_expansion,
 }
 
 

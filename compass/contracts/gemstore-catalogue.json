@@ -1,0 +1,38 @@
+{
+  "dataset": "gemstore-catalogue",
+  "what": "The gem store as the game itself knows it, read from the game's data files by thatshaman: every thing it sells (known by the game's own GUID, with its name, its item id, its official store picture and, for a bundle, what is in it) and the rotation schedule with its start and end days. The wiki's list page was days behind the store on 20 September, and he found it wrong twice in ten minutes; the schedule is the source that says what is in the store until when, and the only place a past rotation date survives.",
+  "unit": "field",
+  "measured_at": "2026-09-20",
+  "requires": [
+    {
+      "name": "top_keys",
+      "minimum": 4,
+      "note": "build, categories, items, schedule: every one of them."
+    },
+    {
+      "name": "items",
+      "minimum": 1900,
+      "note": "2,036 things on 2026-09-20 (build 207032)."
+    },
+    {
+      "name": "schedule",
+      "minimum": 300,
+      "note": "501 schedule rows on 2026-09-20: 463 with real dates from 25 Aug 2026 to 5 Mar 2027, 38 with the file's '2050' for no date."
+    },
+    {
+      "name": "schedule_items_in_items",
+      "minimum": 300,
+      "note": "Every schedule row names a thing that is in items; the load itself refuses a copy where one does not (501 of 501 on 2026-09-20)."
+    },
+    {
+      "name": "schedule_times_that_parse",
+      "minimum": 300,
+      "note": "Every start and end parses as a UTC time; the load refuses a copy where one does not (501 of 501, every one at 16:00 UTC)."
+    },
+    {
+      "name": "named_with_a_picture",
+      "minimum": 1805,
+      "note": "At least 95 % of the things carry a name and an official picture; the load refuses a copy below that share. 2,036 of 2,036 on 2026-09-20."
+    }
+  ]
+}

@@ -29,6 +29,8 @@ from .gw2efficiency import CommerceBlacklistSource
 from .mysticcrafting import MysticCraftingSource
 from .wardrobe import WardrobeAnalyserSource
 from .wiki import DropRatesSource, GemStoreSource, SalvageRatesSource
+from .gemstore_catalogue import GemStoreCatalogueSource
+from .wiki_gemstore_history import WikiGemStoreHistorySource
 from .legendaries import LegendariesSource
 from .map_icons import MapIconsSource
 from .maps_without_tiles import MapsWithoutTilesSource
@@ -47,7 +49,11 @@ WEB_SOURCE_CLASSES = (
     WikiRequirementsSource, WikiAcquisitionSource, WikiPromotionsSource, WikiEventsSource, WikiSpotsSource,
     WikiMetasSource, WikiUnlocksSource, WikiRanksSource, WikiAchievementPartsSource,
     LegendariesSource,
-    DisclosureOfOddsSource, GemStoreSource, CommerceBlacklistSource, Gw2AppPsnaSource,
+    DisclosureOfOddsSource, GemStoreSource,
+    # The game's own catalogue first, then every thing's own page: the history
+    # load asks for the names the catalogue and the wiki's list hold (block 13).
+    GemStoreCatalogueSource, WikiGemStoreHistorySource,
+    CommerceBlacklistSource, Gw2AppPsnaSource,
     PeuResearchSource, MapIconsSource, MapsWithoutTilesSource,
 )
 
@@ -100,5 +106,6 @@ __all__ = [
     "MysticCraftingSource", "EstreyaEventsSource", "WardrobeAnalyserSource", "ArenaNetSource",
     "DropRatesSource", "SalvageRatesSource", "WikiRequirementsSource", "WikiAcquisitionSource", "WikiPromotionsSource", "WikiEventsSource", "WikiMetasSource", "WikiUnlocksSource", "WikiRanksSource",
            "WikiAchievementPartsSource", "WikiSpotsSource", "LegendariesSource", "GemStoreSource", "DisclosureOfOddsSource",
+    "GemStoreCatalogueSource", "WikiGemStoreHistorySource",
     "CommerceBlacklistSource", "MapIconsSource", "MapsWithoutTilesSource",
 ]
