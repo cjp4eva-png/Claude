@@ -78,16 +78,18 @@ class TheTableItselfTests(unittest.TestCase):
             self.assertTrue(address.words, address.endpoint)
 
     def test_no_record_kind_of_his_was_added(self) -> None:
-        # His own records (compass/records.py KINDS) are the seven files the two
-        # PCs merge.  This section writes only into the account snapshot, which
-        # is not one of them (new-record-kind-needs-restarts.md).
+        # His own records (compass/records.py KINDS) are the files the two PCs
+        # merge.  This section writes only into the account snapshot, which is not
+        # one of them (new-record-kind-needs-restarts.md).  The one kind added
+        # since is block 13's "stars" (section 5, his gem store watch list), whose
+        # restart order - the recorder first - its report gives.
         from compass import records
 
         self.assertEqual(
             ("projects", "earned", "mine", "watch", "holdbacks", "alerts", "questions",
-             "recipes", "trails"),
+             "recipes", "trails", "stars"),
             tuple(records.KINDS),
-            "a new record kind of his would need both PCs restarting; this section adds none")
+            "a new record kind of his needs both PCs restarting, the recorder first; say so in the report")
 
 
 class EveryNewAddressIsReadTests(unittest.TestCase):

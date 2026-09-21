@@ -1582,7 +1582,9 @@ class AppState:
                                          # The one lookup over every source on disk (block 11,
                                          # section 1): it reads the reference store, so it goes
                                          # when the store is read again.
-                                         "_everywhere")
+                                         "_everywhere",
+                                         # The gem store's states and the tab's payload (block 13).
+                                         "_store_view", "_store_payload")
 
     def forget_what_the_reference_data_fed(self) -> None:
         """Drop every answer that was read off the reference store, so the next

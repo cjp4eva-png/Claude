@@ -40,6 +40,16 @@ def _builder(bought: dict[int, int]) -> PlanBuilder:
     return builder
 
 
+class OneDayIsOneDayTests(unittest.TestCase):
+    def test_the_box_says_1_day_and_4_days(self) -> None:
+        """Block 13's end-of-block sweep found Ad Infinitum's box saying "1 days"."""
+        from compass.projects.plan import Summary
+
+        self.assertEqual("1 day", Summary(days_left=1).time_text())
+        self.assertEqual("4 days", Summary(days_left=4).time_text())
+        self.assertEqual("1 day, about 2 h of play", Summary(days_left=1, play_seconds=7200).time_text())
+
+
 class TheBoxReadsTheRowsDaysTests(unittest.TestCase):
     def _plan(self, *more: Line) -> tuple[Plan, Line]:
         pouch = Line(state="WAITING", kind="buy", step="Pouch of Stardust", need=5, have=0, item_id=2,

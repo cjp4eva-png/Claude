@@ -463,7 +463,8 @@ class Summary:
     def time_text(self) -> str:
         parts = []
         if self.days_left:
-            parts.append(f"{self.days_left:,} days")
+            # "1 day", never "1 days" (seen on Ad Infinitum in block 13's sweep).
+            parts.append(f"{self.days_left:,} day" + ("" if self.days_left == 1 else "s"))
         if self.play_seconds:
             parts.append(f"about {_hours(self.play_seconds)} of play")
         if not parts:
