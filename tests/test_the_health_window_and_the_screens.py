@@ -161,13 +161,23 @@ class TheProjectsTabNeverWaitsBehindTheRatesWalkTests(unittest.TestCase):
 
         state = AppState(make_settings(temp_root()))
         walking = threading.Event()
+        planned = threading.Event()
         finished = threading.Event()
+        after = []
 
         def rates_walk() -> None:
             with state._engine_lock:
                 walking.set()
-                for _ in range(200):                     # 200 currencies, 50 ms each: ten seconds
+                # 200 currencies, 50 ms each: a ten-second walk, far longer than a
+                # plan build may wait.  It stops five steps after the plan has had
+                # the engine, which is all the proof needs: the test used to sit
+                # out the whole ten seconds (block 12, section 1).
+                for _ in range(200):
                     state._step_aside_for_a_plan()
+                    if planned.is_set():
+                        after.append(1)
+                        if len(after) >= 5:
+                            break
                     time.sleep(0.05)
             finished.set()
 
@@ -176,10 +186,12 @@ class TheProjectsTabNeverWaitsBehindTheRatesWalkTests(unittest.TestCase):
         started = time.monotonic()
         with state._engine_for_a_plan():
             waited = time.monotonic() - started
+        planned.set()
         self.assertLess(waited, 1.0, f"the plan build waited {waited:.1f} s for the engine")
         self.assertFalse(finished.is_set(), "and the walk carried on after it")
         finished.wait(30)
         self.assertTrue(finished.is_set())
+        self.assertEqual(5, len(after), "the walk took its next steps after the plan had its turn")
 
 
 class TheRouteSearchStepsAsideTooTests(unittest.TestCase):

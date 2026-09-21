@@ -241,7 +241,7 @@ class ADoesNotKnowRowIsCheckedAgainstEverySource(unittest.TestCase):
         import shutil
         import tempfile
 
-        from tests.compass_support import outside_the_test_folder
+        from tests.compass_support import keep_the_routes, outside_the_test_folder, seed_the_routes
 
         try:
             from tools.plan_check_settings import write_scratch_settings
@@ -255,6 +255,9 @@ class ADoesNotKnowRowIsCheckedAgainstEverySource(unittest.TestCase):
                                          "writes goes to a temporary folder"):
                 config = write_scratch_settings(root)
                 _add_the_scratch_projects(config)
+                # The currency routes another test of this run already found,
+                # where there are some (block 12, section 1).
+                seed_the_routes(root / "state")
                 from compass.cli import _project_world
 
                 world = _project_world(argparse.Namespace(config=str(config)))
@@ -262,6 +265,7 @@ class ADoesNotKnowRowIsCheckedAgainstEverySource(unittest.TestCase):
                     raise unittest.SkipTest("his reference data and account are not on this machine")
                 cls.reference = Path(world.settings.reference.directory)
                 cls.plans, _ = world.plans()
+                keep_the_routes(world.settings.storage.state_directory)
         except unittest.SkipTest:
             raise
         except Exception as exc:                         # pragma: no cover - no data is a skip

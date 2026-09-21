@@ -168,6 +168,54 @@ def outside_the_test_folder(why: str):  # noqa: ANN201
 
 
 # --------------------------------------------------------------------------- #
+# The currency routes, found once per run                                     #
+# --------------------------------------------------------------------------- #
+
+#: Where a test that built his real plans leaves the currency routes it found,
+#: inside this run's own temporary folder, for the next one.
+ROUTES_OF_THIS_RUN = "currency-routes-found-in-this-run.json"
+
+
+def keep_the_routes(state_directory: str | Path) -> None:
+    """Keep the currency routes his real plans were just built with, for this run.
+
+    Two modules build his real plans on a throwaway copy of his store - the plan
+    truths and the every-source truth - and each copy carried the routes file of
+    his store, found at game build 207032 while his reference is at 207318.  So
+    each of them walked the whole graph again to find them: 139 s, twice a run
+    (block 12, section 1).  Within one run the code and the reference are the same
+    for both, so the second is handed what the first found.  The file carries the
+    fingerprint of the reference it was found from, and the graph checks it as it
+    always does: a file that does not match is searched again, not trusted.
+    """
+    found = Path(state_directory) / "graph" / "currency-routes.json"
+    if found.is_file():
+        try:
+            _copy_file(found, Path(tempfile.gettempdir()) / ROUTES_OF_THIS_RUN)
+        except OSError:                                  # a courtesy between two tests
+            pass
+
+
+def seed_the_routes(state_directory: str | Path) -> bool:
+    """Put the routes this run already found into a fresh scratch store; True if it did."""
+    kept = Path(tempfile.gettempdir()) / ROUTES_OF_THIS_RUN
+    if not kept.is_file():
+        return False
+    try:
+        _copy_file(kept, Path(state_directory) / "graph" / "currency-routes.json")
+    except OSError:
+        return False
+    return True
+
+
+def _copy_file(source: Path, target: Path) -> None:
+    import shutil
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source, target)
+
+
+# --------------------------------------------------------------------------- #
 # Tiny datasets that satisfy the parsers                                      #
 # --------------------------------------------------------------------------- #
 

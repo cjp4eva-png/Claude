@@ -13,6 +13,7 @@ import json
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 from compass import local_copy, records
@@ -52,6 +53,14 @@ class AFileInUse(ACopyFixture):
 
     def setUp(self) -> None:
         super().setUp()
+        # A held file is tried again after a pause.  The pause is the product's
+        # and its length proves nothing here, and waiting it out cost 9 s of every
+        # run (block 12, section 1): the tries all still happen, every one of
+        # them, and are counted.
+        self.pauses: list = []
+        pausing = mock.patch("gw2api.storage.time", SimpleNamespace(sleep=self.pauses.append))
+        pausing.start()
+        self.addCleanup(pausing.stop)
         self.refresh()
         time.sleep(0.02)
         put(self.mirror, "reference/mysticcrafting/data.db", "a newer database")
@@ -84,6 +93,7 @@ class AFileInUse(ACopyFixture):
         self.refresh()
         self.assertEqual("a newer one still", held.read_text(encoding="utf-8"), "and it lands once it is free")
         self.assertEqual({}, local_copy.read_record(self.settings)["in_use"])
+        self.assertTrue(self.pauses, "the held file was tried again, with the product's pause between")
 
     def test_the_manifest_waits_for_the_datasets_beside_it(self) -> None:
         held = self.copy / "reference" / "api-items" / "items.jsonl"
@@ -299,19 +309,42 @@ class TheWindowReportsItself(ACopyFixture):
         health._PEER_WRITTEN.clear()
         self.refresh()
         path = self.mirror / "peers" / records.machine_now() / "health.json"
-        from compass import shared
-
-        said = shared.read_json(path)
+        # The copy writes the peer file beside the page, on a thread of its own,
+        # so it is waited for.  This test used to read it at once and pass only
+        # because each refresh spent seconds in false "in use" retries (block 12,
+        # section 1): the thread had always finished by then.
+        said = written(path)
         self.assertTrue(said["window_open"], said)
         self.assertEqual(records.machine_now(), said["machine"])
         self.assertIn("its window: open", said["window_words"])
-        # ...and once a minute, not on every pass.
+        # ...and once a minute, not on every pass: a write wrongly started would
+        # land inside the half second it is given.
         first = said["written_at"]
         self.refresh()
+        time.sleep(0.5)
+        from compass import shared
+
         self.assertEqual(first, shared.read_json(path)["written_at"])
         health._PEER_WRITTEN.clear()
         self.refresh()
-        self.assertNotEqual(first, shared.read_json(path)["written_at"])
+        self.assertNotEqual(first, written(path, not_at=first)["written_at"])
+
+
+def written(path: Path, *, not_at: str = "", seconds: float = 10.0) -> dict:
+    """The peer file once it has been written (again, when ``not_at`` names the last time)."""
+    from compass import shared
+
+    until = time.monotonic() + seconds
+    said: dict = {}
+    while time.monotonic() < until:
+        try:
+            said = shared.read_json(path)
+        except (OSError, ValueError):
+            said = {}
+        if said and said.get("written_at") != not_at:
+            return said
+        time.sleep(0.05)
+    return said
 
 
 if __name__ == "__main__":  # pragma: no cover

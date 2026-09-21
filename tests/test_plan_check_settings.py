@@ -132,19 +132,32 @@ class TheHookAsksForThemTests(unittest.TestCase):
         said = self.hook()
         self.assertIn("tools/plan_check_settings.py", said)
         at = said.index("plan_check_settings.py")
-        self.assertLess(at, said.index("projects plan"), "before the first plan is run")
+        self.assertLess(at, said.index('python tools/plan_check.py "$CONFIG"'),
+                        "before the plans are built")
 
     def test_every_run_names_that_file(self) -> None:
+        # Since block 12 one process builds every plan, prints Do next and runs
+        # the truths, and it is handed the scratch settings; nothing else in
+        # the hook builds a plan at all.
         said = self.hook()
-        for command in ("projects plan", "projects do-next"):
-            at = said.index(command)
-            line = said[said.rindex("\n", 0, at):said.index("\n", at)]
-            self.assertIn("--config", line, command)
+        at = said.index("python tools/plan_check.py")
+        line = said[said.rindex("\n", 0, at):said.index("\n", at)]
+        self.assertIn('"$CONFIG"', line)
+        self.assertNotIn("python -m compass", said, "no second way into his plans")
 
     def test_the_truths_are_run_against_it_too(self) -> None:
-        said = self.hook()
-        self.assertIn('GW2_CONFIG="$CONFIG"', said,
-                      "tests.test_plan_truths takes no --config; it is told through the environment")
+        # The truths are handed the plans that were built from those settings,
+        # rather than building a world of their own from the environment.
+        tool = (HOOK.parent.parent / "tools" / "plan_check.py").read_text(encoding="utf-8")
+        self.assertIn("truths.ALREADY_BUILT = (plans, reservations, world)", tool)
+        import tests.test_plan_truths as truths
+
+        handed = ({"Conflux": object()}, object(), object())
+        truths.ALREADY_BUILT = handed
+        try:
+            self.assertIs(handed, truths.the_real_plans())
+        finally:
+            truths.ALREADY_BUILT = None
 
     def test_the_throwaway_folder_is_removed_when_it_is_done(self) -> None:
         said = self.hook()

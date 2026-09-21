@@ -14,6 +14,15 @@ your data", never a "working out ... plan"), and written as a PNG.
     python tools/take_the_stills.py http://127.0.0.1:8791 "C:/.../stills"
 
 Always a scratch settings file, never his own store.
+
+It closes what it started (block 12, section 1).  Seventeen minutes after a run
+had printed its last line, three msedge.exe processes with its profile were
+still alive on port 9223, and the next run would have handed its pages to that
+old browser: a second Edge on the same profile passes its work to the first and
+leaves.  So the browser is asked to close, its processes are waited for until
+none is left, anything still there is ended, and the last line says how many
+are left.  And a run that finds the port already taken says whose process holds
+it and stops, instead of talking to a stranger.
 """
 import base64
 import json
@@ -29,6 +38,10 @@ from pathlib import Path
 
 EDGE = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
 WIDTH, HEIGHT = 2000, 1090
+#: The browser's own port for being driven, and the name of its profile folder:
+#: what its processes are found by afterwards.
+PORT = 9223
+PROFILE = "compass-stills-profile"
 
 
 class Devtools:
@@ -103,92 +116,195 @@ class Devtools:
         return (said.get("result") or {}).get("value")
 
 
+# -- what is running, and closing it --------------------------------------------
+
+def _powershell(script: str) -> str:
+    """One question to Windows about its processes, answered as text."""
+    try:
+        done = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+                              capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return done.stdout or ""
+
+
+def ours_left() -> list:
+    """Every msedge process whose command line names this tool's profile, as (pid, command)."""
+    said = _powershell(
+        "Get-CimInstance Win32_Process -Filter \"Name='msedge.exe'\" | "
+        f"Where-Object {{ $_.CommandLine -like '*{PROFILE}*' }} | "
+        "ForEach-Object { \"$($_.ProcessId)`t$($_.CommandLine)\" }")
+    found = []
+    for line in said.splitlines():
+        pid, _, command = line.partition("\t")
+        if pid.strip().isdigit():
+            found.append((int(pid), command.strip()))
+    return found
+
+
+def who_holds(port: int) -> str:
+    """Whose process is listening on the port, in words; "" when nobody is."""
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=1):
+            pass
+    except OSError:
+        return ""
+    said = _powershell(
+        f"$c = Get-NetTCPConnection -LocalPort {port} -State Listen -ErrorAction SilentlyContinue | "
+        "Select-Object -First 1; if ($c) { $p = Get-CimInstance Win32_Process -Filter "
+        "\"ProcessId=$($c.OwningProcess)\"; \"$($c.OwningProcess)`t$($p.Name)`t$($p.CommandLine)\" }")
+    pid, _, rest = said.strip().partition("\t")
+    name, _, command = rest.partition("\t")
+    if not pid:
+        return f"something this tool cannot name is listening on port {port}"
+    return f"{name or 'a process'} (pid {pid}) is listening on port {port}: {command.strip()[:160]}"
+
+
+def close_what_we_started(edge: subprocess.Popen, wait: float = 30.0) -> int:
+    """Close the browser this run started, and wait until none of it is left.
+
+    Answers how many of its processes are still there at the end: 0, unless
+    Windows refused to end one.
+    """
+    try:
+        version = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{PORT}/json/version",
+                                                    timeout=5).read())
+        browser = Devtools(version["webSocketDebuggerUrl"])
+        try:
+            browser._send(json.dumps({"id": 1, "method": "Browser.close", "params": {}}))
+        finally:
+            browser.sock.close()
+    except Exception:                                   # noqa: BLE001 - it is ended below instead
+        pass
+    try:
+        edge.wait(timeout=wait / 2)
+    except subprocess.TimeoutExpired:
+        pass
+    until = time.monotonic() + wait
+    left = ours_left()
+    while left and time.monotonic() < until:
+        time.sleep(1)
+        left = ours_left()
+    for pid, _ in left:
+        subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True)
+    if left:
+        time.sleep(2)
+        left = ours_left()
+    return len(left)
+
+
+# -- the stills ------------------------------------------------------------------
+
+#: (file name, url, what to do once it is open, what says it is ready)
+SHOTS = [
+    ("1-command-center.png", "/", """
+        window.compassScreens.show("command");
+        if (window.compassCommand && window.compassCommand.open) window.compassCommand.open();
+     """, "document.querySelectorAll('#command .ccrow').length > 3"
+          " && !/working out|Loading your data/.test(document.body.innerText)"),
+    ("2-projects-conflux.png", "/projects", """
+        window.compassScreens.show("projects");
+        if (window.compassProjects && window.compassProjects.open) window.compassProjects.open();
+     """,
+     "document.querySelectorAll('#projects .planrow').length > 3"
+     " && !/Loading your data/.test(document.body.innerText)"),
+    ("3-projects-obsidian-light-pants.png", "/projects", """
+        const t = Array.from(document.querySelectorAll('#projects button'))
+            .filter(b => /Obsidian/i.test(b.textContent || ''));
+        if (t.length) t[0].click();
+     """, "(document.querySelector('#plan-title')||{}).textContent === 'The plan for Obsidian Light Pants'"
+          " && document.querySelectorAll('#projects .planrow').length > 3"),
+    ("4-item-get-more-ancient-bone.png", "/item/24358", """
+        const g = Array.from(document.querySelectorAll('#tabbar button'))
+            .find(b => /get more/i.test(b.textContent));
+        if (g) g.click();
+     """, "!document.getElementById('g-answers').hidden"
+          " && !/Loading your data/.test(document.body.innerText)"),
+    ("5-market.png", "/", """
+        window.compassScreens.show("market");
+        if (window.compassMarket && window.compassMarket.open) window.compassMarket.open();
+     """, "document.querySelectorAll('#market .mrow').length > 3"
+          " && !/Loading your data/.test(document.body.innerText)"),
+    ("6-drops.png", "/", """
+        window.compassScreens.show("drops");
+        if (window.compassDrops && window.compassDrops.open) window.compassDrops.open();
+     """, "document.querySelectorAll('#drops .drow').length > 3"
+          " && !/Loading your data/.test(document.body.innerText)"),
+]
+
+
+def take(base: str, into: Path, shots: list) -> int:
+    """Every still, one page at a time, in the browser this run started."""
+    for _ in range(60):
+        try:
+            urllib.request.urlopen(f"http://127.0.0.1:{PORT}/json/version", timeout=2).read()
+            break
+        except Exception:
+            time.sleep(0.5)
+    else:
+        print("the browser never answered")
+        return 1
+    for name, path, doing, ready in shots:
+        ask = urllib.request.Request(f"http://127.0.0.1:{PORT}/json/new?{base}{path}", method="PUT")
+        target = json.loads(urllib.request.urlopen(ask, timeout=30).read())
+        page = Devtools(target["webSocketDebuggerUrl"])
+        try:
+            page.ask("Page.enable")
+            page.ask("Runtime.enable")
+            page.ask("Emulation.setDeviceMetricsOverride", width=WIDTH, height=HEIGHT,
+                     deviceScaleFactor=1, mobile=False)
+            time.sleep(3)
+            if doing.strip():
+                page.js(doing + " return true;")
+            waited = 0.0
+            while waited < 420:
+                if page.js(f"return !!({ready});"):
+                    break
+                time.sleep(2)
+                waited += 2
+                if doing.strip() and int(waited) % 20 == 0:
+                    page.js(doing + " return true;")
+            time.sleep(2.5)
+            shot = page.ask("Page.captureScreenshot", format="png", captureBeyondViewport=False)
+            (into / name).write_bytes(base64.b64decode(shot["data"]))
+            print(f"{name}: {(into / name).stat().st_size:,} bytes"
+                  f"{'' if waited < 420 else '  (IT NEVER SAID IT WAS READY)'}")
+        finally:
+            page.sock.close()
+            urllib.request.urlopen(f"http://127.0.0.1:{PORT}/json/close/{target['id']}", timeout=10).read()
+    return 0
+
+
 def main() -> int:
     base = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8791"
     into = Path(sys.argv[2] if len(sys.argv) > 2 else ".")
     into.mkdir(parents=True, exist_ok=True)
+    # Somebody already on the port, or an Edge still alive on this tool's own
+    # profile, would take this run's pages: a second Edge on the same profile
+    # hands its work to the first and leaves.  Say who, and stop.
+    holder = who_holds(PORT)
+    if holder:
+        print(f"stopped before starting: {holder}.  Close it first; no still was taken.")
+        return 1
+    stale = ours_left()
+    if stale:
+        print(f"stopped before starting: {len(stale)} msedge process(es) of an earlier run are still "
+              f"alive on the {PROFILE} profile (pid {', '.join(str(p) for p, _ in stale)}).  "
+              "Close them first; no still was taken.")
+        return 1
     # The browser's own profile goes to the machine's temp folder, never beside
     # the code and never into his store.
-    profile = Path(tempfile.gettempdir()) / "compass-stills-profile"
+    profile = Path(tempfile.gettempdir()) / PROFILE
     edge = subprocess.Popen([EDGE, "--headless=new", "--disable-gpu", "--hide-scrollbars",
-                             "--remote-debugging-port=9223", f"--user-data-dir={profile}",
+                             f"--remote-debugging-port={PORT}", f"--user-data-dir={profile}",
                              f"--window-size={WIDTH},{HEIGHT}", "about:blank"],
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
-        for _ in range(60):
-            try:
-                urllib.request.urlopen("http://127.0.0.1:9223/json/version", timeout=2).read()
-                break
-            except Exception:
-                time.sleep(0.5)
-        else:
-            print("the browser never answered")
-            return 1
-
-        #: (file name, url, what to do once it is open, what says it is ready)
-        shots = [
-            ("1-command-center.png", "/", """
-                window.compassScreens.show("command");
-                if (window.compassCommand && window.compassCommand.open) window.compassCommand.open();
-             """, "document.querySelectorAll('#command .ccrow').length > 3"
-                  " && !/working out|Loading your data/.test(document.body.innerText)"),
-            ("2-projects-conflux.png", "/projects", """
-                window.compassScreens.show("projects");
-                if (window.compassProjects && window.compassProjects.open) window.compassProjects.open();
-             """,
-             "document.querySelectorAll('#projects .planrow').length > 3"
-             " && !/Loading your data/.test(document.body.innerText)"),
-            ("3-projects-obsidian-light-pants.png", "/projects", """
-                const t = Array.from(document.querySelectorAll('#projects button'))
-                    .filter(b => /Obsidian/i.test(b.textContent || ''));
-                if (t.length) t[0].click();
-             """, "(document.querySelector('#plan-title')||{}).textContent === 'The plan for Obsidian Light Pants'" " && document.querySelectorAll('#projects .planrow').length > 3"),
-            ("4-item-get-more-ancient-bone.png", "/item/24358", """
-                const g = Array.from(document.querySelectorAll('#tabbar button'))
-                    .find(b => /get more/i.test(b.textContent));
-                if (g) g.click();
-             """, "!document.getElementById('g-answers').hidden" " && !/Loading your data/.test(document.body.innerText)"),
-            ("5-market.png", "/", """
-                window.compassScreens.show("market");
-                if (window.compassMarket && window.compassMarket.open) window.compassMarket.open();
-             """, "document.querySelectorAll('#market .mrow').length > 3" " && !/Loading your data/.test(document.body.innerText)"),
-            ("6-drops.png", "/", """
-                window.compassScreens.show("drops");
-                if (window.compassDrops && window.compassDrops.open) window.compassDrops.open();
-             """, "document.querySelectorAll('#drops .drow').length > 3" " && !/Loading your data/.test(document.body.innerText)"),
-        ]
-        for name, path, doing, ready in shots:
-            ask = urllib.request.Request(f"http://127.0.0.1:9223/json/new?{base}{path}",
-                                         method="PUT")
-            target = json.loads(urllib.request.urlopen(ask, timeout=30).read())
-            page = Devtools(target["webSocketDebuggerUrl"])
-            try:
-                page.ask("Page.enable")
-                page.ask("Runtime.enable")
-                page.ask("Emulation.setDeviceMetricsOverride", width=WIDTH, height=HEIGHT,
-                         deviceScaleFactor=1, mobile=False)
-                time.sleep(3)
-                if doing.strip():
-                    page.js(doing + " return true;")
-                waited = 0.0
-                while waited < 420:
-                    if page.js(f"return !!({ready});"):
-                        break
-                    time.sleep(2)
-                    waited += 2
-                    if doing.strip() and int(waited) % 20 == 0:
-                        page.js(doing + " return true;")
-                time.sleep(2.5)
-                shot = page.ask("Page.captureScreenshot", format="png", captureBeyondViewport=False)
-                (into / name).write_bytes(base64.b64decode(shot["data"]))
-                print(f"{name}: {(into / name).stat().st_size:,} bytes"
-                      f"{'' if waited < 420 else '  (IT NEVER SAID IT WAS READY)'}")
-            finally:
-                page.sock.close()
-                urllib.request.urlopen(f"http://127.0.0.1:9223/json/close/{target['id']}", timeout=10).read()
-        return 0
+        return take(base, into, SHOTS)
     finally:
-        edge.terminate()
+        left = close_what_we_started(edge)
+        print(f"the browser this run started is closed: {left} msedge process(es) left with the "
+              f"{PROFILE} profile" + ("" if not left else "  (WINDOWS WOULD NOT END THEM)"))
 
 
 if __name__ == "__main__":

@@ -56,6 +56,34 @@ _FLAG_BACKUP_SEMANTICS = 0x02000000
 _INVALID = -1
 
 
+_CREATE: Any = None
+
+
+def _create_file() -> Any:
+    """CreateFileW, bound so that its own error code is kept for us.
+
+    ``ctypes.get_last_error()`` is only the error of the last call made through a
+    binding that asked for it (``use_last_error=True``); through ``ctypes.windll``
+    it is whatever such a call left behind, long ago.  So a missing file, opened
+    after any real "in use" refusal anywhere in the program, read back the stale
+    32 - "being used by another process" - and was taken for a file in use and
+    tried again, four times, with a pause between: 52 s of the suite's waiting,
+    and a local copy that could call a file missing from the NAS "in use"
+    (block 12, section 1).  Bound this way, the error is this call's own.
+    """
+    global _CREATE
+    if _CREATE is None:
+        import ctypes
+        from ctypes import wintypes
+
+        create = ctypes.WinDLL("kernel32", use_last_error=True).CreateFileW
+        create.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
+                           wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+        create.restype = wintypes.HANDLE
+        _CREATE = create
+    return _CREATE
+
+
 def open_shared(path: str | os.PathLike[str]) -> BinaryIO:
     """The file open for reading, with a delete or a rename over it still allowed."""
     if os.name != "nt":
@@ -63,15 +91,11 @@ def open_shared(path: str | os.PathLike[str]) -> BinaryIO:
     try:
         import ctypes
         import msvcrt
-        from ctypes import wintypes
 
-        create = ctypes.windll.kernel32.CreateFileW
-        create.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID,
-                           wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
-        create.restype = wintypes.HANDLE
+        create = _create_file()
         handle = create(str(path), _GENERIC_READ, _SHARE_ALL, None, _OPEN_EXISTING, _FLAG_BACKUP_SEMANTICS, None)
         if handle in (_INVALID, ctypes.c_void_p(-1).value, None):
-            raise ctypes.WinError(ctypes.get_last_error() or ctypes.windll.kernel32.GetLastError())
+            raise ctypes.WinError(ctypes.get_last_error())
         fd = msvcrt.open_osfhandle(handle, os.O_RDONLY | getattr(os, "O_BINARY", 0))
         return os.fdopen(fd, "rb")
     except OSError:

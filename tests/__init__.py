@@ -41,6 +41,43 @@ os.environ["COMPASS_PATHS_ONLY_UNDER"] = _RUN_FOLDER
 
 
 # ---------------------------------------------------------------------------
+# No test reaches ArenaNet's tile service.  A map payload asks the service which
+# zoom a floor is drawn at, and every test that drew a map through the server
+# asked it over the internet: ten requests with the tile cache's own polite pause
+# between them, 2.8 to 4.8 s a test, about 95 s of every run, and a green run
+# that needed the internet to be up (block 12, section 1).  A cache made without
+# an http of its own is handed one that answers "not there" for every tile - the
+# answer the service gives for a zoom it does not draw - so it falls back to the
+# API's own zoom exactly as it does when the service has nothing.  A test about
+# fetching tiles passes its own http, as those tests always have, and gets it.
+
+class _NoTileService:
+    """The tile service as far as a test is concerned: nothing, at once."""
+
+    asked = 0
+
+    def get(self, url, *args, **kwargs):             # noqa: ANN001, ANN002, ANN003
+        from compass.http import HttpError
+
+        _NoTileService.asked += 1
+        raise HttpError("no tile service while the tests run", url=url, status=404)
+
+
+def _no_tile_service() -> None:
+    from compass.maps import tiles
+
+    def http(self):                                    # noqa: ANN001, ANN202 - TileCache.http
+        if self._http is None:
+            self._http = _NoTileService()
+        return self._http
+
+    tiles.TileCache.http = http
+
+
+_no_tile_service()
+
+
+# ---------------------------------------------------------------------------
 # A skipped test is a test that did not run, and a green suite that quietly
 # leaves seven of them out is a green suite about a smaller thing than it looks.
 # Every skip is named at the end of the run, with the reason the test itself

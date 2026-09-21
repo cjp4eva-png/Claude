@@ -25,7 +25,7 @@ import unittest
 from contextlib import contextmanager
 from pathlib import Path
 
-from tests.compass_support import outside_the_test_folder
+from tests.compass_support import keep_the_routes, outside_the_test_folder, seed_the_routes
 from tools.plan_check_settings import write_scratch_settings
 
 #: What the engine says to whoever is building it, which no line says to him.
@@ -42,6 +42,17 @@ COUNTS = ((re.compile(r"\bthe other ([\d,]+)\b"), "short"),
 
 A_CHAT_CODE = re.compile(r"\[&[A-Za-z0-9+/=]+\]")
 
+#: The plans the pre-commit check has already built, with their reservations and
+#: the world they came from: ``tools/plan_check.py`` hands them in, so the truths
+#: are checked against the very plans it printed instead of a second world built
+#: for them (block 12, section 1).  None whenever the suite runs by itself.
+ALREADY_BUILT = None
+
+#: What the first call below built in this run.  Both classes in this file read
+#: his world, and the second used to load all of it again - requirement facts,
+#: item pages, the graph - to read one table out of it.
+_BUILT_IN_THIS_RUN = None
+
 
 def the_real_plans():
     """The three acceptance plans and the world they were built from.
@@ -54,6 +65,16 @@ def the_real_plans():
     Sacs where the plan had been built on 286.  One world, one account, one set
     of numbers.
     """
+    global _BUILT_IN_THIS_RUN
+
+    if ALREADY_BUILT is not None:
+        return ALREADY_BUILT
+    if _BUILT_IN_THIS_RUN is None:
+        _BUILT_IN_THIS_RUN = _build_the_real_plans()
+    return _BUILT_IN_THIS_RUN
+
+
+def _build_the_real_plans():
     from compass.cli import _project_world
 
     try:
@@ -64,6 +85,9 @@ def the_real_plans():
             if world.graph.account is None or not world.graph.reference.items:
                 return None, None, None
             plans, reservations = world.plans()
+            # ...and what the plans' currency routes turned out to be, for the
+            # next test in this run that builds his plans (block 12, section 1).
+            keep_the_routes(world.settings.storage.state_directory)
     except Exception:                            # noqa: BLE001 - no data is a skip
         return None, None, None
     if not plans:
@@ -93,7 +117,11 @@ def a_store_of_our_own():
         return
     root = Path(tempfile.mkdtemp(prefix="compass-plan-truths-"))
     try:
-        yield str(write_scratch_settings(root))
+        written = write_scratch_settings(root)
+        # The currency routes another test of this run already found, where
+        # there are some: the same code, the same reference, the same answer.
+        seed_the_routes(root / "state")
+        yield str(written)
     finally:
         shutil.rmtree(root, ignore_errors=True)
 
@@ -488,6 +516,14 @@ class TheEarnedTableTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         from compass.cli import _project_world
 
+        _, _, world = the_real_plans()
+        if world is not None:
+            # The world the plans were built from - the pre-commit check's own,
+            # or the one the class above built - read, not loaded a second time.
+            cls.world = world
+            if not cls.world.earned.rows:
+                raise unittest.SkipTest("no earned-by-playing table on this machine")
+            return
         try:
             # The same store of our own: this reads his data and must not write
             # to it either, however little it means to.

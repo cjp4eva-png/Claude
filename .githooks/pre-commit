@@ -5,13 +5,8 @@
 # A plan that crashes says nothing at all, and that has happened while every
 # test passed, because the tests build a PlanBuilder directly and never touch
 # the wiring.  So: when the staged change touches the plan, this checks out the
-# index into a throwaway worktree and runs the three acceptance plans there
-# against the real account.  If any of them cannot print, the commit does not
-# happen.
-#
-# All three, not only Aurora: Aurora is owned, so its plan is one line and
-# exercises almost nothing.  Conflux and Coalescence are the ones with the
-# collections, the forge routes and the shared materials in them.
+# index into a throwaway worktree and runs his projects' plans there against the
+# real account.  If any of them cannot print, the commit does not happen.
 #
 # It runs on a scratch settings file, never his own.  With no settings file it
 # found %UserProfile%/GW2Compass/config/config.local.json and ran against his
@@ -21,6 +16,13 @@
 # writes his settings with the key taken out, his reference data and archive
 # still his to read, and a throwaway state directory holding a copy of the
 # folders a plan reads.  The lines printed are the same real lines.
+#
+# One process (block 12, section 1).  It used to start a fresh Python four
+# times - each plan, Do next, the truths - and each one loaded the whole world
+# and worked every plan out again: 392 s on 3a1050f for his two projects, and a
+# slow guard gets bypassed.  tools/plan_check.py loads the world once, builds
+# every plan once, prints each of his plans and Do next from that one build, and
+# runs the truths of tests/test_plan_truths.py against those same plans.
 #
 # Install once:   git config core.hooksPath .githooks
 # Skip on purpose (say why in the commit message):   SKIP_PLAN_CHECK=1 git commit
@@ -68,78 +70,15 @@ CONFIG=$(cd "$WORKTREE" && python tools/plan_check_settings.py "$SCRATCH") || {
 }
 echo "pre-commit: running on a scratch store, not yours."
 
-# The projects he actually has, not three names typed in here.  Aurora,
-# Conflux and Coalescence were his on 15 September; by 20 September the list
-# was Obsidian Light Pants and Conflux, and the hook refused every commit
-# with "There is no project called Aurora".  A guard that stops working when
-# he changes his mind about a project is not a guard.
-GOALS=$(cd "$WORKTREE" && python -c "import json,sys
-raw = json.load(open(sys.argv[1], encoding='utf-8'))
-where = raw['storage']['state_directory'] + '/projects/projects.json'
-try:
-    mine = json.load(open(where, encoding='utf-8'))
-except OSError:
-    mine = {}
-for one in mine.get('projects') or ():
-    if not one.get('done_at'):
-        print(one.get('name') or '')" "$CONFIG" | tr -d '\r')
-
-if [ -z "$GOALS" ]; then
-    echo "pre-commit: no projects on the list, so no plan to run.  Carrying on."
-fi
-
-printf '%s\n' "$GOALS" | while IFS= read -r GOAL; do
-    [ -z "$GOAL" ] && continue
-    OUT="$WORKTREE/.plan-check.txt"
-    if ! (cd "$WORKTREE" && python -m compass --config "$CONFIG" projects plan "$GOAL" > "$OUT" 2>&1); then
-        echo
-        echo "pre-commit: REFUSED - 'projects plan $GOAL' failed on what you are committing."
-        tail -n 25 "$OUT"
-        exit 1
-    fi
-    if ! grep -q "The plan for $GOAL" "$OUT"; then
-        echo
-        echo "pre-commit: REFUSED - '$GOAL' ran but printed no plan."
-        tail -n 25 "$OUT"
-        exit 1
-    fi
-    echo "pre-commit: $GOAL still prints."
-done || exit 1
-
-# And the Command Center's own panel, from the same checkout.  The two screens
-# share the plan's words, and the one time only one of them was re-read after
-# those words changed, "Earn 3 Gift of Battle" became "Earn not priced: it is
-# earned, not bought" and every test still passed.  Printing it here means a
-# commit that moves one screen shows the other before it can land.
-DONEXT="$WORKTREE/.do-next.txt"
-if ! (cd "$WORKTREE" && python -m compass --config "$CONFIG" projects do-next > "$DONEXT" 2>&1); then
-    echo
-    echo "pre-commit: REFUSED - the Command Center's Do next panel failed on what you are committing."
-    tail -n 25 "$DONEXT"
+# Everything else, in one process, from the same checkout: each of his projects'
+# plans printed (and refused if one cannot print), the Command Center's Do next
+# printed from those same plans (the two screens share the plan's words, and the
+# one time only one of them was re-read after those words changed, "Earn 3 Gift
+# of Battle" became "Earn not priced: it is earned, not bought" and every test
+# still passed), and the truths every line has to satisfy, against those very
+# plans.  The tool says REFUSED itself, with the lines that show why.
+if ! (cd "$WORKTREE" && python tools/plan_check.py "$CONFIG" "$SCRATCH/checked"); then
     exit 1
 fi
-if ! grep -q "^Do next: " "$DONEXT"; then
-    echo
-    echo "pre-commit: REFUSED - Do next ran but printed no panel."
-    tail -n 25 "$DONEXT"
-    exit 1
-fi
-echo "pre-commit: the Command Center's Do next, from the same checkout:"
-sed "s/^/pre-commit:   /" "$DONEXT"
-
-# And then the truths, against those same real plans.  Printing is the floor;
-# this is the list of things every line has to be true about, and it is the only
-# check that would have caught most of what three rounds of review found - every
-# one of those was true of the real plans and of no fixture.
-TRUTHS="$WORKTREE/.plan-truths.txt"
-# The truths take no --config: they build the world the typed command builds,
-# so they are told which settings through the environment.
-if ! (cd "$WORKTREE" && GW2_CONFIG="$CONFIG" python -m unittest tests.test_plan_truths -q > "$TRUTHS" 2>&1); then
-    echo
-    echo "pre-commit: REFUSED - a plan broke one of the truths it has to satisfy."
-    tail -n 30 "$TRUTHS"
-    exit 1
-fi
-echo "pre-commit: the plans satisfy every truth."
 
 exit 0
