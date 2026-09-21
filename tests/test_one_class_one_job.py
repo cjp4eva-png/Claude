@@ -34,9 +34,42 @@ BOX = ("width", "height", "display", "padding", "position", "margin", "flex",
 ALLOWED: dict[str, str] = {}
 
 
+def without_the_media_queries(text: str) -> str:
+    """The stylesheet with every ``@media`` block taken out, spaces in its place.
+
+    A rule inside a media query is the same job at another width - ".boxrow" is
+    five columns at his and three below 1200 - and that is not two rules
+    fighting over one element.  The line numbers have to survive, so what comes
+    out is replaced by blanks and newlines rather than removed.
+    """
+    out = list(text)
+    at = 0
+    while True:
+        start = text.find("@media", at)
+        if start < 0:
+            return "".join(out)
+        brace = text.find("{", start)
+        if brace < 0:
+            return "".join(out)
+        depth, i = 0, brace
+        while i < len(text):
+            if text[i] == "{":
+                depth += 1
+            elif text[i] == "}":
+                depth -= 1
+                if depth == 0:
+                    break
+            i += 1
+        for n in range(start, min(i + 1, len(text))):
+            if out[n] != "\n":
+                out[n] = " "
+        at = i + 1
+
+
 def rules_of(path: Path) -> list[tuple[int, str, str]]:
     """(line, selector, body) for every rule in a stylesheet, comments stripped."""
     text = re.sub(r"/\*.*?\*/", "", path.read_text(encoding="utf-8"), flags=re.S)
+    text = without_the_media_queries(text)
     found = []
     for match in re.finditer(r"([^{}]+)\{([^{}]*)\}", text):
         selector = " ".join(match.group(1).split())
@@ -91,6 +124,22 @@ class OneNameOneJobTests(unittest.TestCase):
         self.assertIn(".dfilters{display:flex", css)
         self.assertIn('class="dfilters" id="drops-filters"',
                       (WEB / "index.html").read_text(encoding="utf-8"))
+
+    def test_the_same_name_at_another_width_is_allowed(self) -> None:
+        # ".boxrow" is five columns at his width and three below 1200.  That is
+        # the one legitimate way to write a name twice, and the reader knows it.
+        was = """.boxrow{display:grid;grid-template-columns:repeat(5,1fr);gap:12px}
+@media (max-width:1199px){.boxrow{grid-template-columns:repeat(3,1fr);padding:0}}
+.after{display:block}
+"""
+        scratch = Path(__file__).resolve().parent / "_media_is_not_a_collision.css"
+        scratch.write_text(was, encoding="utf-8")
+        try:
+            found = box_rules_by_class(scratch)
+            self.assertEqual(1, len(found["boxrow"]), "the one inside the media query is not counted")
+            self.assertIn("after", found, "and the rules after it are still read")
+        finally:
+            scratch.unlink()
 
     def test_the_rule_would_have_caught_what_happened(self) -> None:
         # The same reader over the stylesheet as it was, to prove the rule is
