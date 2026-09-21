@@ -151,8 +151,9 @@ def when_words(event: Mapping[str, Any], now: _dt.datetime) -> str:
 
 
 #: An event the schedule carries with no repeat or no length: it says so rather
-#: than showing a time nobody worked out.
-NO_TIME = "no time on record"
+#: than showing a time nobody worked out.  The words live in the one lookup
+#: (block 14, section 6b).
+from ..everywhere import NO_TIME  # noqa: E402
 
 
 def where_words(event: Mapping[str, Any]) -> tuple[str, str]:

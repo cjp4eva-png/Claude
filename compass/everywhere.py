@@ -141,6 +141,23 @@ NO_SPOT_PAGE = "not on record yet"
 NO_MAP_NAME = "not on record"
 #: The difference log of the two meta schedules, when one of them is not loaded.
 NO_SCHEDULE = "one of the two schedules is not on record yet"
+#: A timed thing no schedule on disk gives a time to (block 14, section 6b).
+NO_TIME = "no time on record"
+#: ...and a meta the wiki says has no timer at all: players start it.  Never "no
+#: time on record" there, which says a schedule forgot something (block 12, 6d).
+NO_TIMER = "no timer: players start it"
+
+
+def no_time(meta: str = "", on_a_timer: bool = True) -> str:
+    """What a daily chest no schedule on disk has says in place of a time.
+
+    The meta the wiki says pays it, named, and then either "no time on record"
+    or - where the wiki says the meta is not on a timer - "no timer: players
+    start it" (block 14, section 6b; list item 79): "Into the Spider's Lair ·
+    no timer: players start it".  Never a guessed time.
+    """
+    said = NO_TIME if on_a_timer else NO_TIMER
+    return f"{meta} \u00b7 {said}" if meta else said
 
 #: Every one of them, for the test that walks the screens.
 SENTENCES: tuple[str, ...] = (NOT_KNOWN_ROW, NOT_KNOWN_COST, NOT_KNOWN_UNLOCK, CANNOT_TELL,
@@ -1151,6 +1168,7 @@ def _who(words: str) -> str:
 
 __all__ = ["Everywhere", "Way", "Ingredient", "SENTENCES", "NOT_KNOWN_ROW", "NOT_KNOWN_COST",
            "PartThatOpens",
-           "NOT_KNOWN_UNLOCK", "CANNOT_TELL", "NO_STORE_PRICE", "NO_STORE_DATES", "NO_DISCOUNT", "STORE_PRICE_SOURCES",
+           "NOT_KNOWN_UNLOCK", "CANNOT_TELL", "NO_TIME", "NO_TIMER", "no_time", "NO_STORE_PRICE",
+           "NO_STORE_DATES", "NO_DISCOUNT", "STORE_PRICE_SOURCES",
            "STORE_DATE_SOURCES", "store_price_unknown", "store_dates_unknown",
            "CRAFT", "FORGE", "COMBINE", "BUY", "OPEN", "EARN", "VISIT", "SALVAGE", "GET"]

@@ -151,7 +151,8 @@ def for_api(events: Mapping[str, Mapping[str, Any]], *, kind: str, key: str, nam
     world boss by its name or its id ("drakkar", the schedule's own key); a map
     chest by the meta the wiki says pays it, and then by that meta's map.  A
     chest the wiki names no meta for (Janthir Syntri on 21 September) is paired
-    with nothing: the only entry on its map would be a guess.
+    by its own map - the rule block 12's 6d gave plan rows - where the map has
+    exactly one entry (block 14, section 6b; list item 79); two or none is none.
     """
     meta = (metas or {}).get(key) if kind == "map chest" else None
     coded = _by_code(events, "worldboss" if kind == "world boss" else "mapchest", key,
@@ -161,12 +162,22 @@ def for_api(events: Mapping[str, Mapping[str, Any]], *, kind: str, key: str, nam
     if kind == "world boss":
         return _by_name(events, name, key.replace("_", " "))
     if kind == "map chest":
-        if meta is None or not str(getattr(meta, "meta", "") or "").strip():
+        called = str(getattr(meta, "meta", "") or "").strip()
+        where = str(getattr(meta, "map", "") or "").strip() or chest_map(name)
+        if not called:
+            if where and names_by_id:
+                return _by_map(events, map_ids_named(names_by_id, where))
             return None
-        return for_meta(events, getattr(meta, "meta", "") or "", map_name=getattr(meta, "map", "") or "",
-                        names_by_id=names_by_id)
+        return for_meta(events, called, map_name=where, names_by_id=names_by_id)
     return None
 
 
+def chest_map(name: str) -> str:
+    """The map a daily chest is named for: "Janthir Syntri" of "Janthir Syntri:
+    Hero's Choice Chest"."""
+    said = str(name or "")
+    return said.split(":", 1)[0].strip() if ":" in said else ""
+
+
 __all__ = ["norm", "wiki_title", "answers_to", "for_meta", "for_api", "map_ids_named", "named_in",
-           "is_a_cycle"]
+           "is_a_cycle", "chest_map"]

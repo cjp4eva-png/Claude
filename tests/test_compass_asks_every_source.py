@@ -219,7 +219,7 @@ class TheSentencesLiveInOnePlaceTests(unittest.TestCase):
 
     #: The words that say Compass does not know something (block 14, section 4d).
     TELLTALE = ("nothing on record", "not on record", "no known way", "cannot tell", "does not know",
-                "unknown, check in game")
+                "unknown, check in game", "no time on record")
     #: Every string outside everywhere.py allowed to carry them, and why.  A
     #: sentence about what the GAME's data says belongs in everywhere.py; these
     #: are about what HIS RECORDER has or has not read, about Compass's own code

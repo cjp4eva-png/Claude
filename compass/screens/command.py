@@ -37,8 +37,8 @@ from ..forge import (FORGE_WHERE, MISTLOCK_PASSKEYS, MISTLOCK_WAYPOINT,
                      TRADERS_FORUM_WAYPOINT, forge_waypoint)
 from ..projects.plan import earn_words  # noqa: F401 - the one place these words are built
 from ..projects.plan import Line, Plan, what_shuts
-from ..everywhere import NOT_KNOWN_THINGS
-from ..sources.estreya import NO_TIME, next_window, when_words, where_words
+from ..everywhere import NO_TIME, NO_TIMER, NOT_KNOWN_THINGS, no_time
+from ..sources.estreya import next_window, when_words, where_words
 
 #: How many actions the panel shows before the rest fold behind one control.
 SHOWN = 6
@@ -645,10 +645,21 @@ NO_TIMED_META = "None of your plans needs a timed meta today."
 #: plans needs one" is a claim about plans nobody has read yet.
 NO_TIMED_META_UNREAD = "Plans being read; what they need at a set time is filled in after that."
 NO_PINS = "Pinned by you: none yet."
-#: A meta nobody can put a clock on: players start it.  Never "no time on
-#: record", which says the schedule forgot something (block 12, section 6d).
-NO_TIMER = "no timer: players start it"
+#: A meta nobody can put a clock on: players start it (NO_TIMER, from the one
+#: lookup since block 14, section 6b).
 PIN_BOX = "pin something you always run: search"
+
+
+def _no_time_for(pin: Any, lists: Any) -> str:
+    """A pinned daily chest no schedule on disk has: the meta the wiki says pays
+    it, and "no time on record" or "no timer: players start it" (block 14, 6b)."""
+    if getattr(pin, "kind", "") != "map chest":
+        return NO_TIME
+    slug = str(getattr(pin, "key", "") or "").partition(":")[2]
+    facts = ((lists or {}).get("metas") or {}).get(slug)
+    if facts is None:
+        return NO_TIME
+    return no_time(str(getattr(facts, "meta", "") or ""), bool(getattr(facts, "on_a_timer", True)))
 
 
 def _when_the_meta_runs(line: Any, now: _dt.datetime) -> str:
@@ -724,13 +735,14 @@ def appointments(store: ProjectStore, plans: Mapping[str, Plan], mine: Any,
             # same thing...
             from ..schedule import for_api
 
-            pair = for_api(events, kind=pin.kind, key=str(pin.key or "").partition(":")[2] or pin.key,
+            slug = str(pin.key or "").partition(":")[2] or pin.key
+            pair = for_api(events, kind=pin.kind, key=slug,
                            name=pin.what, metas=(lists or {}).get("metas"),
                            names_by_id=(lists or {}).get("map_names"))
             event = dict(pair[1]) if pair else {}
         where, code = where_words(event)
         row = {"id": pin.id, "what": pin.what, "kind": pin.kind,
-               "when": when_words(event, now) if event else NO_TIME,
+               "when": when_words(event, now) if event else _no_time_for(pin, lists),
                "where": where, "waypoint": code}
         # ...and the game's own tick for it, read the way the checklist reads it.
         if pin.kind in ("world boss", "map chest") and ":" in str(pin.key or ""):

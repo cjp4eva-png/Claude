@@ -77,7 +77,7 @@ COMBINE, VISIT = "combine", "visit"
 #: say it (block 11, section 1).
 from ..everywhere import (HERO_POINTS_UNCHECKABLE, NOT_KNOWN_HOW, NOT_KNOWN_META,  # noqa: E402 - the words
                           NOT_KNOWN_NEEDS, NOT_KNOWN_ORDINARY, NOT_KNOWN_REGION, NOT_KNOWN_ROW,
-                          NOT_KNOWN_TRACK, NOT_KNOWN_UNLOCK, NOT_PRICED, ONLY_BUYING, OPEN)
+                          NOT_KNOWN_TRACK, NOT_KNOWN_UNLOCK, NOT_PRICED, ONLY_BUYING, OPEN, NO_TIME)
 
 #: The kinds of doing.  A project is a statement of intent to *make* the thing,
 #: so its own line is always one of the making kinds; buying belongs to the
@@ -3442,7 +3442,7 @@ class PlanBuilder:
                 said.append(f"{called} has {NO_TIMER_WORDS}")
                 line.meta_no_timer = True
             elif facts.meta:
-                said.append(f"{called}, no time on record")
+                said.append(f"{called}, {NO_TIME}")
             else:
                 said.append(NOT_KNOWN_META)
             said.append(self.CHEST_TAKEN if slug in taken else self.CHEST_WAITING)

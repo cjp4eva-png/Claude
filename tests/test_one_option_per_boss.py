@@ -47,7 +47,8 @@ EVENTS = {
                           wiki="https://wiki.guildwars2.com/wiki/Chak_Gerent"),
     "Gang War": _event("Gang War", category="The Echovald Wilds", mapIds=[1452]),
     "Aspenwood": _event("Aspenwood", category="The Echovald Wilds", mapIds=[1452]),
-    "Of Mists and Monsters": _event("Of Mists and Monsters", category="Janthir Syntri", mapIds=[1554]),
+    "Of Mists and Monsters": _event("Of Mists and Monsters", category="Janthir Syntri", mapIds=[1554],
+                                    location="Janthir Syntri"),
     "Chak Gerent's Cousin": _event("Chak Gerent's Cousin", category="Somewhere", mapIds=[9]),
 }
 MAP_NAMES = {1052: "Verdant Brink", 1045: "Tangled Depths", 1452: "The Echovald Wilds",
@@ -62,9 +63,22 @@ METAS = {
     # Two entries on the map: which one pays the chest is not the lists' to say.
     "echovald_wilds_heros_choice_chest": MetaFacts(chest="Echovald Wilds: Hero's Choice Chest",
                                                    meta="Something Else", map="Echovald Wilds"),
-    # The wiki names no meta: the only entry on the map would be a guess.
+    # The wiki names no meta: paired by the chest's own map, where the map has
+    # exactly one entry (block 14, section 6b).
     "wild_island_heros_choice_chest": MetaFacts(chest="Janthir Syntri: Hero's Choice Chest",
                                                 meta="", map="Janthir Syntri"),
+    # ...and never by a map with two.
+    "echovald_nameless_chest": MetaFacts(chest="The Echovald Wilds: Nameless Chest", meta="",
+                                         map="The Echovald Wilds"),
+    # No schedule on disk has these maps (21 September): the meta is named and
+    # no time is guessed; the wiki says two of them have no timer at all.
+    "citadel_of_zakiros_heros_choice_chest": MetaFacts(chest="Citadel of Zakiros: Hero's Choice Chest",
+                                                       meta="Into the Spider's Lair", map="Citadel of Zakiros",
+                                                       on_a_timer=False),
+    "gyala_delve_heros_choice_chest": MetaFacts(chest="Gyala Delve: Hero's Choice Chest",
+                                                meta="Destroy the ravenous wanderer", map="Gyala Delve"),
+    "inner_nayos_heros_choice_chest": MetaFacts(chest="Inner Nayos: Hero's Choice Chest",
+                                                meta="The Road to Heitor", map="Inner Nayos", on_a_timer=False),
 }
 
 
@@ -110,11 +124,23 @@ class AMapChestIsPairedTests(unittest.TestCase):
     def test_never_by_a_map_with_two_entries(self) -> None:
         self.assertIsNone(self.pair("echovald_wilds_heros_choice_chest"))
 
-    def test_never_where_the_wiki_names_no_meta(self) -> None:
-        self.assertIsNone(self.pair("wild_island_heros_choice_chest"))
+    def test_where_the_wiki_names_no_meta_by_the_chests_own_map(self) -> None:
+        self.assertEqual("Of Mists and Monsters", self.pair("wild_island_heros_choice_chest")[0])
+
+    def test_never_by_its_own_map_when_the_map_has_two_entries(self) -> None:
+        self.assertIsNone(self.pair("echovald_nameless_chest"))
+
+    def test_never_a_chest_no_schedule_has_the_map_of(self) -> None:
+        for slug in ("citadel_of_zakiros_heros_choice_chest", "gyala_delve_heros_choice_chest",
+                     "inner_nayos_heros_choice_chest"):
+            self.assertIsNone(self.pair(slug), slug)
 
     def test_never_a_chest_the_wiki_has_nothing_on(self) -> None:
-        self.assertIsNone(self.pair("citadel_of_zakiros_heros_choice_chest"))
+        self.assertIsNone(self.pair("nowhere_heros_choice_chest"))
+
+    def test_the_map_a_chest_is_named_for(self) -> None:
+        self.assertEqual("Janthir Syntri", schedule.chest_map("Janthir Syntri: Hero's Choice Chest"))
+        self.assertEqual("", schedule.chest_map("Karka Queen"))
 
 
 def _reference(root: Path) -> Path:
@@ -123,13 +149,16 @@ def _reference(root: Path) -> Path:
                                    ["inquest_golem_mark_ii", "triple_trouble_wurm", "drakkar",
                                     "karka_queen"]),
                                   ("api-mapchests", "mapchests.jsonl",
-                                   ["verdant_brink_heros_choice_chest", "wild_island_heros_choice_chest"])):
+                                   ["verdant_brink_heros_choice_chest", "wild_island_heros_choice_chest",
+                                    "citadel_of_zakiros_heros_choice_chest", "gyala_delve_heros_choice_chest",
+                                    "inner_nayos_heros_choice_chest"])):
         (root / folder).mkdir(parents=True)
         lines = [json.dumps({"_compass": {"endpoint": folder}})] + [json.dumps({"id": i}) for i in ids]
         (root / folder / filename).write_text("\n".join(lines) + "\n", encoding="utf-8")
     (root / "wiki-metas").mkdir()
     rows = [json.dumps({"_compass": {"endpoint": "wiki"}})]
-    rows += [json.dumps({"slug": slug, "chest": facts.chest, "meta": facts.meta, "map": facts.map})
+    rows += [json.dumps({"slug": slug, "chest": facts.chest, "meta": facts.meta, "map": facts.map,
+                         "schedule": "" if facts.on_a_timer else "This meta event is not on a timer."})
              for slug, facts in METAS.items()]
     (root / "wiki-metas" / "metas.jsonl").write_text("\n".join(rows) + "\n", encoding="utf-8")
     return root
@@ -233,7 +262,9 @@ class TheSearchOffersOneOptionTests(unittest.TestCase):
         self.app = SimpleNamespace(
             snapshot=lambda: (None, None), events=lambda: EVENTS,
             settings=SimpleNamespace(reference=SimpleNamespace(directory=str(reference))),
-            _schedule_pairing=AppState._schedule_pairing)
+            # The wiki's metas as the reference holds them, and the maps' names
+            # the real reference carries (no map files here).
+            _schedule_pairing=lambda where: {**AppState._schedule_pairing(where), "map_names": MAP_NAMES})
 
     def search(self, typed: str) -> list[dict]:
         return AppState.command_search(self.app, typed)["matches"]
@@ -261,6 +292,27 @@ class TheSearchOffersOneOptionTests(unittest.TestCase):
         found = self.search("karka queen")
         self.assertEqual(["Karka Queen"], [m["what"] for m in found])
         self.assertEqual("world boss", found[0]["note"])
+
+    def test_janthir_syntris_chest_has_the_time_of_the_entry_on_its_map(self) -> None:
+        found = self.search("janthir syntri")
+        chest = [m for m in found if m["kind"] == "map chest"]
+        self.assertEqual(["Janthir Syntri: Hero's Choice Chest"], [m["what"] for m in chest])
+        self.assertTrue(chest[0]["note"].startswith("map chest · next at "), chest[0]["note"])
+        self.assertEqual("Of Mists and Monsters", chest[0]["event"])
+
+    def test_the_three_no_schedule_has_name_their_meta_and_guess_no_time(self) -> None:
+        said = {typed: [(m["what"], m["note"]) for m in self.search(typed)]
+                for typed in ("zakiros", "gyala", "inner nayos")}
+        self.assertEqual([("Citadel of Zakiros: Hero's Choice Chest",
+                           "map chest · Into the Spider's Lair · no timer: players start it")], said["zakiros"])
+        self.assertEqual([("Gyala Delve: Hero's Choice Chest",
+                           "map chest · Destroy the ravenous wanderer · no time on record")], said["gyala"])
+        self.assertEqual([("Inner Nayos: Hero's Choice Chest",
+                           "map chest · The Road to Heitor · no timer: players start it")], said["inner nayos"])
+
+    def test_a_meta_the_wiki_names_finds_its_chest(self) -> None:
+        self.assertEqual(["Citadel of Zakiros: Hero's Choice Chest"],
+                         [m["what"] for m in self.search("spider's lair")])
 
     def test_an_entry_of_the_schedule_nobody_pairs_is_offered_as_it_was(self) -> None:
         found = self.search("gang war")
@@ -292,11 +344,27 @@ class APinCarriesBothHalvesTests(unittest.TestCase):
         self.assertTrue(row["when"].startswith("next at "), row)
         self.assertEqual("not done today", row["tick"])
 
-    def test_a_pinned_chest_with_no_schedule_entry_says_so_and_still_ticks(self) -> None:
+    def test_a_pinned_chest_paired_by_its_map(self) -> None:
         row, = self.pinned(SimpleNamespace(id="c", what="Janthir Syntri: Hero's Choice Chest", kind="map chest",
                                            key="mapchest:wild_island_heros_choice_chest"))
-        self.assertEqual("no time on record", row["when"])
+        self.assertTrue(row["when"].startswith("next at "), row)
+        self.assertEqual("Janthir Syntri", row["where"])
         self.assertEqual("not done today", row["tick"])
+
+    def test_a_pinned_chest_with_no_schedule_entry_names_its_meta_and_still_ticks(self) -> None:
+        zakiros, gyala = self.pinned(
+            SimpleNamespace(id="z", what="Citadel of Zakiros: Hero's Choice Chest", kind="map chest",
+                            key="mapchest:citadel_of_zakiros_heros_choice_chest"),
+            SimpleNamespace(id="g", what="Gyala Delve: Hero's Choice Chest", kind="map chest",
+                            key="mapchest:gyala_delve_heros_choice_chest"))
+        self.assertEqual("Into the Spider's Lair · no timer: players start it", zakiros["when"])
+        self.assertEqual("Destroy the ravenous wanderer · no time on record", gyala["when"])
+        self.assertEqual("not done today", gyala["tick"])
+
+    def test_a_pinned_boss_no_schedule_has_says_no_time_on_record(self) -> None:
+        row, = self.pinned(SimpleNamespace(id="k", what="Karka Queen", kind="world boss",
+                                           key="worldboss:karka_queen"))
+        self.assertEqual("no time on record", row["when"])
 
     def test_a_pinned_event_is_as_it_was(self) -> None:
         row, = self.pinned(SimpleNamespace(id="d", what="Gang War", kind="event", key="Gang War"))

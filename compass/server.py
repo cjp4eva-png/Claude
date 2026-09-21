@@ -2741,13 +2741,23 @@ class AppState:
             add(_matched(wanted, name),
                 {"what": name, "kind": "event", "key": name,
                  "note": str(event.get("category") or "")})
+        from .everywhere import no_time
+
         for kind, prefix, key, said, pair in theirs:
             texts = [said, key.replace("_", " ")] + ([pair[0]] if pair else [])
+            when = when_words(pair[1], now) if pair else ""
+            if not pair and kind == "map chest" and key in metas:
+                # No schedule on disk has its map: the meta the wiki names, and
+                # "no time on record" or "no timer: players start it" - never a
+                # guessed time (block 14, section 6b; list item 79).
+                facts = metas[key]
+                when = no_time(str(facts.meta or ""), bool(facts.on_a_timer))
+                texts.append(str(facts.meta or ""))
             add(_matched(wanted, *texts),
                 {"what": said, "kind": kind,
                  # The key the game's own tick is read with (api_progress).
                  "key": f"{prefix}:{key}",
-                 "note": " · ".join(p for p in (kind, when_words(pair[1], now) if pair else "") if p),
+                 "note": " · ".join(p for p in (kind, when) if p),
                  "event": pair[0] if pair else ""})
         # A raid is eight wings and thirty encounters, and he runs encounters:
         # "cairn" has to find Cairn the Indomitable, not only the wing he is in.
