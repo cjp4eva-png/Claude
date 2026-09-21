@@ -268,7 +268,7 @@ def render(view: ItemView) -> list[str]:
     if position is not None:
         where = ", ".join(f"{loc} {n:,}" for loc, n in sorted(position.by_location.items(), key=lambda kv: -kv[1]))
         lines.append(f"  owned            {position.owned:>14,}   {where or position.holdings_note}")
-        if where and "not recorded" in position.holdings_note:
+        if where and ";" in position.holdings_note:        # "not recorded since", or "as of" a failed read
             lines.append(f"  {'':16} {'':>14}   {position.holdings_note.split(';', 1)[-1].strip()}")
         lines.append(f"  listed to sell   {position.listed:>14,}   buy orders open {position.on_order:,}   delivery box {position.in_delivery:,}")
         lines.append(f"  reserved         {position.reserved:>14,}   {position.reserved_note}")

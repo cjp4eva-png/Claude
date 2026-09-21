@@ -4120,6 +4120,10 @@ def position_payload(graph: Graph, ledger: Ledger, item: Item, basis: CostBasis,
     folded: dict[str, Any] | None = None
     if account is not None and account.loaded:
         def area_line(area: str, name: str, count: int | None) -> dict[str, Any]:
+            if area in account.carried:
+                # The newest read failed; the count is the last read's, and says
+                # so - never nought for a failed read (block 14, section 2).
+                return {"place": name, "count": count or 0, "note": account.as_of(area)}
             status = account.areas.get(area)
             if status is None or not status.observed:
                 since = status.last_observed if status else None
@@ -4133,8 +4137,11 @@ def position_payload(graph: Graph, ledger: Ledger, item: Item, basis: CostBasis,
         character_lines = []
         for character, count in holders:
             status = account.areas.get(f"character:{character.name}")
+            carried = account.as_of(f"character:{character.name}") or account.as_of("characters")
             character_lines.append({"place": character.name, "count": count, "kind": "character",
-                                    "note": f"{character.profession} {character.level}" + ("" if status is None or status.observed else ", bags not re-read")})
+                                    "note": f"{character.profession} {character.level}"
+                                    + (f", bags {carried}" if carried
+                                       else "" if status is None or status.observed else ", bags not re-read")})
         checked = [c for c in characters if by_location.get(c.name, 0) == 0
                    and (account.areas.get(f"character:{c.name}") is None or account.areas[f"character:{c.name}"].observed)]
         unread = [c for c in characters if by_location.get(c.name, 0) == 0
@@ -4142,13 +4149,16 @@ def position_payload(graph: Graph, ledger: Ledger, item: Item, basis: CostBasis,
         places.extend(character_lines)
         places.append(area_line("bank", "bank", by_location.get("bank")))
         places.append(area_line("shared", "shared inventory slots", by_location.get("shared")))
-        if not account.area_observed("characters"):
+        if not account.area_observed("characters") and "characters" not in account.carried:
             places.append(area_line("characters", "character bags", None))
         else:
             places.append({"place": f"{len(checked)} other character{'s' if len(checked) != 1 else ''} checked, none holding any",
-                           "count": 0, "note": ""})
+                           "count": 0, "note": account.as_of("characters")})
             for c in unread:
                 status = account.areas[f"character:{c.name}"]
+                if account.as_of(f"character:{c.name}"):
+                    places.append({"place": c.name, "count": 0, "note": account.as_of(f"character:{c.name}")})
+                    continue
                 places.append({"place": c.name, "count": None,
                                "note": f"not recorded since {_since(status.last_observed)}" if status.last_observed else "never recorded"})
         folded = {"characters_shown": 5, "characters_total": len(character_lines)}

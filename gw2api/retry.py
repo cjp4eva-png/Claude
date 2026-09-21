@@ -4,7 +4,8 @@ Two ideas do most of the work here:
 
 * **Transient is a property of the failure, not of the endpoint.**  429/500/502/
   504, network resets, and - importantly - a 403 whose body says *invalid key*
-  are worth retrying.  400, 404 and 503 never are, for three different reasons.
+  and a 400 whose body says *ErrTimeout* (the API's own time-out) are worth
+  retrying.  Any other 400, 404 and 503 never are, for three different reasons.
 * **Keys have health, not a death switch.**  The wiki documents that valid keys
   intermittently report invalid.  A single 403 makes a key *suspect*; only
   repeated failures spread over a long window, confirmed against
@@ -37,6 +38,13 @@ _INVALID_KEY_PATTERNS = (
     "endpoint requires authentication",
 )
 _ALL_IDS_INVALID_PATTERNS = ("all ids provided are invalid",)
+#: A 400 that is the server's fault, not the caller's.  The API answers its own
+#: time-out as HTTP 400 with the text "ErrTimeout", after about 25 seconds: every
+#: 400 in his recorder's logs from 15 to 21 September said exactly that, and the
+#: next read ten minutes later came back.  On 21 September at 02:02 one such
+#: answer cost ten minutes of material storage.  It is retried like a 5xx; a 400
+#: without this text is still the caller's fault (block 14, section 2b).
+_SERVER_TIMEOUT_PATTERNS = ("errtimeout",)
 _SCOPE_RE = re.compile(r"requires (?:the )?scope[s]?\s+([a-z_,\s]+)", re.IGNORECASE)
 
 
@@ -82,6 +90,12 @@ def looks_like_invalid_key(body: Any) -> bool:
     """The documented flaky-403: a valid key intermittently reported invalid."""
     text = _body_text(body).lower()
     return any(pattern in text for pattern in _INVALID_KEY_PATTERNS)
+
+
+def looks_like_a_server_timeout(body: Any) -> bool:
+    """The API's own time-out, which it answers as a 400."""
+    text = _body_text(body).lower()
+    return any(pattern in text for pattern in _SERVER_TIMEOUT_PATTERNS)
 
 
 def looks_like_all_ids_invalid(body: Any) -> bool:
@@ -143,6 +157,14 @@ def classify(
             "partial content: some requested ids did not come back",
             status=status,
             gap_reason=GapReason.PARTIAL_206,
+        )
+    if status == 400 and looks_like_a_server_timeout(body):
+        return Decision(
+            Outcome.RETRY,
+            f"the API timed out on its own side ({_body_text(body)}, sent as a 400) - "
+            f"its fault, not the caller's, so it is tried again",
+            status=status,
+            gap_reason=GapReason.TIMEOUT,
         )
     if status == 400:
         return Decision(

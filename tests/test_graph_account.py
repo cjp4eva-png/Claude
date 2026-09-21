@@ -127,9 +127,12 @@ class AccountStateTests(unittest.TestCase):
         self.assertEqual(earlier.isoformat(), state.areas["wallet"].last_observed)
         self.assertIn("wallet not recorded since", state.not_recorded("wallet"))
         self.assertEqual({}, state.wallet, "no wallet row in the latest snapshot - and nothing pretends there is")
-        # Holdings: the observed areas still answer, the missing one is named.
+        # Holdings: the observed areas still answer; the failed one is the last
+        # read's, and named as such (block 14, section 2 - a failed read is not
+        # an empty shelf; before, it said "not recorded since" and counted none).
         note = state.holdings_note(1)
-        self.assertTrue(note.startswith("you have 96 (materials 90, bank 6); character bags not recorded since"), note)
+        self.assertTrue(note.startswith("you have 96 (materials 90, bank 6); character bags as of "), note)
+        self.assertTrue(note.endswith(" failed)"), note)
         self.assertNotIn("bank not recorded", note)
 
     def test_an_area_never_looked_says_never(self) -> None:
@@ -233,15 +236,16 @@ class PersonalCostTests(unittest.TestCase):
 
     # -- missing areas -----------------------------------------------------------
 
-    def test_a_missing_holdings_area_keeps_the_partial_answer_and_names_the_gap(self) -> None:   # change 1
+    def test_a_failed_holdings_area_counts_its_last_read_and_names_it(self) -> None:   # change 1, block 14 s2
         earlier = NOW - _dt.timedelta(hours=1)
         write_account(self.root, holdings={1: {"materials": 90, "bank": 6, "Babyrasta": 50}},
                       characters=[character("Babyrasta")], when=earlier, run="a")
         graph = self.graph(holdings={1: {"materials": 90, "bank": 6}}, characters=[character("Babyrasta")],
                            missing=["characters"], run="b")
         result = graph.cost(self.ref.find("Quartz Crystal"), 100)
-        self.assertEqual(96, result.have, "only what was observed is set against the need")
-        self.assertIn("you have 96 (materials 90, bank 6); character bags not recorded since", result.steps[0].note)
+        self.assertEqual(100, result.have, "a failed read lowered the count below the need: the bags are the last read's")
+        self.assertIn("you have 146 (materials 90, Babyrasta 50, bank 6); character bags as of ", result.steps[0].note)
+        self.assertIn(" failed)", result.steps[0].note)
 
     def test_a_missing_wallet_cannot_say_rather_than_you_have_zero(self) -> None:           # change 1
         graph = self.graph(characters=[character("Babyrasta", Armorsmith=500)], missing=["wallet"])

@@ -844,6 +844,12 @@ class AccountState:
     #: no area at all; ``account_at`` is then the last read that did.
     account_failed: str = ""
     problems: list[str] = field(default_factory=list)
+    #: Holdings areas whose newest read FAILED, with their rows carried from the
+    #: last read that got them: area -> (that read's time, the failed read's
+    #: time).  A failed read is not an empty shelf (block 14, section 2): at
+    #: 02:02 on 21 September one "ErrTimeout" put his material storage at nought
+    #: on every plan row for ten minutes.
+    carried: dict[str, tuple[str, str]] = field(default_factory=dict)
 
     @property
     def loaded(self) -> bool:
@@ -860,12 +866,25 @@ class AccountState:
         return status.last_observed if status else None
 
     def not_recorded(self, area: str, label: str | None = None) -> str:
-        """``"wallet not recorded since 09:51"`` / ``"wallet never recorded"``."""
+        """``"wallet not recorded since 09:51"`` / ``"wallet never recorded"`` -
+        or, for a holdings area whose newest read failed and whose rows were
+        carried from the last read that got them, ``"material storage as of 01:52
+        (the read at 02:02 failed)"``."""
         label = label or area
+        if area in self.carried:
+            return f"{label} {self.as_of(area)}"
         status = self.areas.get(area)
         if status is None or (not status.observed and not status.last_observed):
             return f"{label} never recorded"
         return f"{label} not recorded since {_when(status.last_observed)}"
+
+    def as_of(self, area: str) -> str:
+        """``"as of 01:52 (the read at 02:02 failed)"`` for a carried area, else ""."""
+        found = self.carried.get(area)
+        if not found:
+            return ""
+        read_at, failed_at = found
+        return f"as of {_when(read_at)} (the read at {_when(failed_at)} failed)"
 
     # -- what /v2/account answers --------------------------------------------
 
@@ -893,12 +912,13 @@ class AccountState:
         return int(value) if value is not None else None
 
     def missing_holdings_areas(self) -> list[str]:
-        """Human phrases for every holdings area the latest snapshot did not read."""
+        """Human phrases for every holdings area the latest snapshot did not read -
+        and for every one whose rows were carried from an earlier read."""
         out = []
-        characters_missing = "characters" in self.areas and not self.areas["characters"].observed
-        for area, status in sorted(self.areas.items()):
-            if status.observed:
-                continue
+        characters_missing = ("characters" in self.carried
+                              or ("characters" in self.areas and not self.areas["characters"].observed))
+        unread = {area for area, status in self.areas.items() if not status.observed} | set(self.carried)
+        for area in sorted(unread):
             if area in ("materials", "bank", "shared"):
                 out.append(self.not_recorded(area, {"materials": "material storage", "bank": "bank",
                                                     "shared": "shared slots"}[area]))
@@ -1103,7 +1123,61 @@ class AccountState:
         self.holdings_at = header.get("started_at")
         self.problems.extend(str(p) for p in trailer.get("problems", []) or [])
         self._carry_characters_forward(files[:-1], self._did_not_come_back(), bags=True)
+        self._carry_failed_reads_forward(files[:-1])
         self._fill_last_observed(files[:-1])
+
+    def _carry_failed_reads_forward(self, older: list[Path]) -> None:
+        """A holdings area whose newest read FAILED keeps its rows from the newest
+        snapshot in which it was read (block 14, section 2; list item 77).
+
+        ``_load_holdings`` folds only the newest snapshot.  When its material
+        storage read had failed - "ErrTimeout" at 02:02 on 21 September - there
+        were no material rows in it, ``owned()`` answered nought, and every plan
+        row that counts material storage lost it for ten minutes, while the words
+        beside it said "not recorded since 01:52".  A count is never lowered by a
+        failed read: material storage, the bank and the shared slots are each
+        taken from their last read, and when the whole characters read failed,
+        every character's bags are (a character the read refused on its own is
+        carried by ``_carry_characters_forward``).  An area never read in the
+        look-back stays as it is today: nothing is invented.
+        """
+        failed_at = str(self.holdings_at or "")
+        wanted = {area for area in ("materials", "bank", "shared")
+                  if area in self.areas and not self.areas[area].observed}
+        characters = "characters" in self.areas and not self.areas["characters"].observed
+        for path in reversed(older[-LOOKBACK_SNAPSHOTS:]):
+            if not wanted and not characters:
+                return
+            try:
+                header, rows, _ = iter_snapshot(path)
+                rows = list(rows)
+            except (OSError, ValueError):
+                continue
+            at = str(header.get("started_at") or "")
+            read = {str(r["area"]) for r in rows if r.get("kind") == "area" and r.get("observed")}
+            for area in sorted(wanted & read):
+                for row in rows:
+                    if row.get("kind") == "area" or str(row.get("location") or "") != area:
+                        continue
+                    try:
+                        item_id, count = int(row["item_id"]), int(row.get("count") or 0)
+                    except (KeyError, TypeError, ValueError):
+                        continue
+                    holding = self.holdings.setdefault(item_id, Holding())
+                    holding.total += count
+                    holding.by_location[area] = holding.by_location.get(area, 0) + count
+                self.areas[area].last_observed = at
+                self.carried[area] = (at, failed_at)
+                wanted.discard(area)
+            if characters and "characters" in read:
+                names = {a.split(":", 1)[1] for a in read if a.startswith("character:")}
+                names |= {str(r.get("character")) for r in rows
+                          if r.get("character") and r.get("kind") != "area"}
+                for name in sorted(names):
+                    self._fold_one_character(rows, name, bags=True)
+                self.areas["characters"].last_observed = at
+                self.carried["characters"] = (at, failed_at)
+                characters = False
 
     def _load_account(self, kind_dir: Path) -> None:
         files = _complete_files(kind_dir)
@@ -1274,6 +1348,10 @@ class AccountState:
                 self._fold_one_character(rows, name, bags=bags)
                 if not self.not_reread.get(name):
                     self.not_reread[name] = str(header.get("started_at") or "")
+                if bags:
+                    # Its bags are the last read's, and the words say so.
+                    self.carried[f"character:{name}"] = (str(header.get("started_at") or ""),
+                                                         str(self.holdings_at or ""))
                 missing.discard(name)
 
     def _fold_one_character(self, rows: list[Mapping[str, Any]], name: str, *, bags: bool) -> None:
