@@ -83,7 +83,7 @@ PAGE = """<!doctype html><html><head><meta charset="utf-8">
   out.donext = [{ what: "Earn 1,486 WvW Skirmish Claim Ticket", start_now: 29 },
                 { what: "Buy Certificate of Honor" }].map(function (a) {
     var row = el("div", "ccrow"); row.appendChild(el("span", "c-n", "1"));
-    var proj = el("span", "c-proj"); proj.appendChild(el("span", null, "Conflux")); row.appendChild(proj);
+    var proj = el("span", "c-project"); proj.appendChild(el("span", null, "Conflux")); row.appendChild(proj);
     var what = el("span", "c-what"); window.compassIcon.before(what, thing);
     var name = el("span", null, a.what); what.appendChild(name);
     if (a.start_now) what.appendChild(window.compassMarks.startNow(a));

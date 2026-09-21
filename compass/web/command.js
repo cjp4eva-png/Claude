@@ -156,16 +156,21 @@
   function actionRow(d, a) {
     var wrap = el("div", "ccaction" + (a.working_out ? " working" : ""));
     var row = el("div", "ccrow");
-    var number = el("span", "c-n", String(a.number));
+    // One list of columns names the heading's cells and every row's: the
+    // heading used to take "c-project" from the payload while the rows wrote
+    // "c-proj" themselves (block 12, section 6g).
+    var cells = {};
+    d.do_next.columns.forEach(function (c) { cells[c.key] = row.appendChild(el("span", "c-" + c.key)); });
+    function cell(key) { return cells[key] || el("span"); }
+    var number = cell("n");
+    number.textContent = String(a.number);
     // Only a line that jumped the wall carries the arrow; the column is the same
     // width either way, so the project chips stay in one column.
     if (a.clock_mark) number.appendChild(jumpArrow());
-    row.appendChild(number);
-    var proj = el("span", "c-proj");
+    var proj = cell("project");
     proj.appendChild(el("span", "prio " + a.priority.toLowerCase(), a.priority));
     proj.appendChild(el("span", null, a.project));
-    row.appendChild(proj);
-    var what = el("span", "c-what");
+    var what = cell("what");
     // One line, one thing: its picture stands in front of it.  A folded trip
     // names a place rather than a thing and carries none (block 11, section 11).
     window.compassIcon.before(what, a);
@@ -179,9 +184,8 @@
     // inside the START NOW chip, on its own line under the name, as on the plan
     // (block 12, section 5c).
     if (a.start_now || a.start_now_at) what.appendChild(window.compassMarks.startNow(a));
-    row.appendChild(what);
-    row.appendChild(el("span", "c-time", a.time));
-    var marked = el("span", "c-marked");
+    cell("time").textContent = a.time;
+    var marked = cell("marked");
     if (a.can_tick) {
       marked.appendChild(clicky("wp" + (a.said_done_at ? " done" : ""),
         a.said_done_at ? "☑ done today, you said" : d.do_next.tick,
@@ -191,7 +195,6 @@
     } else {
       marked.appendChild(el("span", "muted", a.marked));
     }
-    row.appendChild(marked);
     wrap.appendChild(row);
 
     var why = el("div", "why");
@@ -324,7 +327,7 @@
     } else {
       rows.forEach(function (r) {
         var row = el("div", "ccrow");
-        row.appendChild(el("span", "c-proj", r.project));
+        row.appendChild(el("span", "c-project", r.project));
         var what = el("span", "c-what");
         window.compassIcon.before(what, r);
         what.appendChild(el("span", null, r.what + ": " + r.cause
@@ -426,30 +429,34 @@
     table.appendChild(header);
     (p.rows || []).forEach(function (row) {
       var r = el("div", "srow" + (row.muted ? " muted" : ""));
-      r.appendChild(el("span", "s-name", row.name));
-      var where = el("span", "s-where", row.where + (row.waypoint ? " " : ""));
+      // The heading's list of columns names every row's cells too (block 12,
+      // section 6g): one list, so a heading and its cells cannot drift apart.
+      var cells = {};
+      (p.columns || []).forEach(function (c) { cells[c.key] = r.appendChild(el("span", "s-" + c.key)); });
+      function cell(key) { return cells[key] || el("span"); }
+      cell("name").textContent = row.name;
+      var where = cell("where");
+      where.textContent = row.where + (row.waypoint ? " " : "");
       if (row.waypoint) {
         where.appendChild(clicky("wp", row.waypoint,
                                  function (e) { copyCode(row.waypoint, e.target, row.name); },
                                  "copy this waypoint, then paste it into chat"));
       }
-      r.appendChild(where);
-      var gives = el("span", "s-gives", row.gives);
+      var gives = cell("gives");
+      gives.textContent = row.gives;
       if (row.also_called) gives.title = "Fast Farming calls it: " + row.also_called;
-      r.appendChild(gives);
-      r.appendChild(el("span", "s-often", row.often || ""));
+      cell("often").textContent = row.often || "";
       // Fast Farming's own figure, with his name on the column heading.  Never
       // a nought where he has no figure: that would be a claim he never made.
-      r.appendChild(el("span", "s-worth", row.worth === null || row.worth === undefined
-                       ? "not on his page" : money(row.worth)));
-      r.appendChild(el("span", "s-feeds", row.feeds));
-      var park = el("span", "s-park");
+      cell("worth").textContent = row.worth === null || row.worth === undefined
+        ? "not on his page" : money(row.worth);
+      cell("feeds").textContent = row.feeds;
+      var park = cell("park");
       if (row.action) {
         park.appendChild(clicky("btn small" + (row.parked ? " on" : ""), row.action, function () {
           post("/api/command/park", { what: row.name }).then(reload);
         }, row.parked ? "take this spot off your list" : "put this spot on your list, daily"));
       }
-      r.appendChild(park);
       table.appendChild(r);
     });
     box.appendChild(table);

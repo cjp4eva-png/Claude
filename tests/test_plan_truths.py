@@ -37,8 +37,16 @@ DEVELOPER_TEXT = ("python -m", "graph.", "extrapolated", "currency_values",
                   "short of ")
 
 #: The counts a line's words may state, and what its columns say they must be.
-COUNTS = ((re.compile(r"\bthe other ([\d,]+)\b"), "short"),
+#: "the other 127 need ..." is the wallet's own sentence, checked just below.
+COUNTS = ((re.compile(r"\bthe other ([\d,]+)\b(?! need\b)"), "short"),
           (re.compile(r"\buses up ([\d,]+) you hold\b"), "used"))
+
+#: Where his wallet buys part of a row (block 12, section 6b): what it buys now
+#: and what is still missing add up to the whole of what is short - "buy 313
+#: now ... and the other 127 need 6,321 more Research Note" on a row that is 440
+#: short.  A remainder with no purchase in front of it is not allowed.
+BOUGHT_AND_MISSING = re.compile(r"\bbuy ([\d,]+) now from .*?\band the other ([\d,]+) need\b")
+A_REMAINDER = re.compile(r"\bthe other ([\d,]+) need\b")
 
 A_CHAT_CODE = re.compile(r"\[&[A-Za-z0-9+/=]+\]")
 
@@ -229,6 +237,15 @@ class EveryPlanTellsTheTruthTests(unittest.TestCase):
                     self.assertEqual(wanted[which], int(found.group(1).replace(",", "")),
                                      f"{name}/{line.step}: '{found.group(0)}' against "
                                      f"need {line.need:,} have {line.have:,}")
+            said = line.how or ""
+            pairs = list(BOUGHT_AND_MISSING.finditer(said))
+            self.assertEqual(len(pairs), len(A_REMAINDER.findall(said)),
+                             f"{name}/{line.step}: a remainder with no purchase in front of it: {said[:160]}")
+            for found in pairs:
+                bought, missing = (int(found.group(i).replace(",", "")) for i in (1, 2))
+                self.assertEqual(wanted["short"], bought + missing,
+                                 f"{name}/{line.step}: buys {bought:,} now and misses {missing:,}, "
+                                 f"against need {line.need:,} have {line.have:,}")
 
     def test_every_chat_code_is_a_chip(self) -> None:
         for name, _, line in self.lines():

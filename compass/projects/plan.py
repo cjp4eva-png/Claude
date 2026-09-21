@@ -193,6 +193,13 @@ GUIDE_PATH: Mapping[str, str] = {
 #: How much of the wiki's own words a line shows.  Cut at a sentence end.
 PROSE_ON_A_LINE = 240
 
+#: What a locked collection's row says when the wiki says how it is unlocked:
+#: the sentence itself is behind the row's "i" (block 12, section 6c).
+UNLOCK_BEHIND_THE_I = "how to unlock it is behind the i"
+#: A meta nobody can put a clock on, in Compass's own words; the wiki's
+#: sentence about it is behind the row's "i" (the page he approved; 6c, 6d).
+NO_TIMER_WORDS = "no timer: players start it by doing events there"
+
 SEEN_BY_THE_API = "seen by the API"
 
 
@@ -304,6 +311,8 @@ class Line:
     meta_at: str = ""
     meta_waypoint: str = ""
     chest_taken: bool = False
+    #: The meta has no timer at all: players start it (block 12, section 6d).
+    meta_no_timer: bool = False
     #: The rest of the explanation, behind the row's hover icon: the sentences
     #: that would not fit on the line and that he does not need every time he
     #: reads it (block 11, section 3).
@@ -428,6 +437,16 @@ class Comparison:
         if self.only_buying:
             return ("Nothing on record makes this, so the plan is to buy it: "
                     + (format_gold(self.buying_gold) if self.buying_gold is not None else "not priced"))
+        if self.making_gold == 0 and (self.making_unpriced or self.making_days):
+            # "Making it: about 0c." stood beside a Left to spend box that said
+            # "nothing": he holds everything that costs gold, and what is left is
+            # paid in currencies and time (block 12, section 6g).
+            line = "Making it costs no more gold: what is left is paid in currencies and play."
+            if self.making_days:
+                line += f"  It takes {self.making_days:,} day(s)."
+            if self.only_making or self.buying_gold is None:
+                return line + "  It cannot be bought outright."
+            return line + f"  Buying it outright: {format_gold(self.buying_gold)}, now."
         making = (format_gold(self.making_gold) if self.making_gold is not None else "not priced")
         if self.making_unpriced:
             making = f"about {making}"
@@ -754,7 +773,9 @@ _ITS_OWN_COUNT = re.compile(
 
 #: The engine's counts, which are one parent's share of the need.
 _USES_UP = re.compile(r"\buses up ([\d,]+) you hold\b", re.I)
-_THE_OTHER = re.compile(r"\b(obtaining )?the other ([\d,]+)\b", re.I)
+#: Not "the other 127 need 6,321 more Research Note": that number is what is
+#: left after his wallet's share, and it is the wallet sentence's own.
+_THE_OTHER = re.compile(r"\b(obtaining )?the other ([\d,]+)\b(?! need\b)", re.I)
 _BATCHES = re.compile(r"\bbuy ([\d,]+)x \(makes ([\d,]+)\)", re.I)
 
 
@@ -859,6 +880,97 @@ def _clauses_of(said: str) -> list[str]:
     return [part.strip() for part in str(said or "").split(";") if part.strip()]
 
 
+def _coin(copper: int) -> str:
+    """Coin as money, without the noughts nobody says: "96g", "8,771g 34s 95c"."""
+    said = format_gold(copper)
+    return re.sub(r"(?: 00s)?(?: 00c)$", "", said) if " " in said else said
+
+
+#: Wiki markup, and the game's own: "[[Raven Egg]]", "[[Grenth's Door|Statue of
+#: Grenth]]", '''bold''', {{templates}}, <c=@Flavor>lore</c> (block 12, 6c).
+_FLAVOUR = re.compile(r"<c=@flavou?r>.*?</c>", re.I | re.S)
+_AN_ICON = re.compile(r"\{\{\s*(?:item|currency|skill|trait|effect|achievement|map|waypoint)[\w ]*"
+                      r"\|\s*([^|{}]+?)\s*(?:\|[^{}]*)?\}\}", re.I)
+
+
+def _no_markup(said: str) -> str:
+    """A sentence as a person reads it: [[a|b]] reads b, and no tags, no
+    templates, no quote marks standing in for bold."""
+    text = str(said or "")
+    if not any(mark in text for mark in ("[[", "]]", "{{", "}}", "''", "<")):
+        return text
+    text = _FLAVOUR.sub("", text)
+    text = re.sub(r"<ref[^>]*>.*?</ref>", "", text, flags=re.S)
+    text = _AN_ICON.sub(r"\1", text)
+    for _ in range(3):                                   # templates inside templates
+        text = re.sub(r"\{\{[^{}]*\}\}", "", text)
+    text = re.sub(r"\[\[([^\]|]*)\|([^\]]*)\]\]", r"\2", text)
+    text = re.sub(r"\[\[([^\]]*)\]\]", r"\1", text)
+    text = re.sub(r"'{2,}", "", text)
+    text = re.sub(r"<[^>]*>", "", text)
+    text = re.sub(r"\s+([.,;:])", r"\1", text)
+    return re.sub(r"\s{2,}", " ", text).strip()
+
+
+def _one_clause(clause: str) -> str:
+    """One of the cost model's clauses as a plan line says it, or "".
+
+    The chat codes come off (the screen makes them chips), and so do the
+    provenance, the word "waypoint" and the engine's notes to itself.
+    """
+    clause = str(clause or "").strip().rstrip(";")
+    if not clause:
+        return ""
+    clause = _WAYPOINT.sub("", clause).strip()
+    clause = re.sub(r"^waypoint\s+", "", clause, flags=re.I).strip(" ,;")
+    # Where a figure came from is provenance, not a direction to walk in.
+    clause = re.sub(r"\s*\(per [^)]+\)", "", clause, flags=re.I).strip(" ,;")
+    # "Trader's Forum Waypoint" beside "Trader's Forum" says it twice; the
+    # chip beside the line is what he actually copies.
+    clause = re.sub(r"\s+waypoint$", "", clause, flags=re.I).strip(" ,;")
+    if not clause or any(pattern.match(clause) for pattern in _ENGINE_TALK):
+        return ""
+    return _plainer(clause)
+
+
+#: "obtaining the other 1:" and what follows it - nothing at all, where the
+#: route's own words went to the front of the line, or a bare kind.
+_THE_REST_OF_IT = re.compile(r"^obtaining the other ([\d,]+):\s*(.*)$", re.I)
+_A_BARE_KIND = re.compile(r"^(?:mystic forge|any mystic forge|craft(?:ing)?|forge|vendor|salvage|open)$",
+                          re.I)
+
+
+def _the_rest_in_words(clause: str, step: Any) -> str:
+    """How the rest of the need is got, in whole words (block 12, section 6a).
+
+    "...; uses up 1 you hold; obtaining the other 1:" ended a sentence in a
+    colon with nothing after it: the route's own words had gone to the front of
+    the line and the clause that introduced them stayed behind.  And "obtaining
+    the other 10: Mystic Forge" named a kind, not a way.  The rest is made here
+    from the rows below, or it comes from the Mystic Forge by the recipe the
+    line already gives; never a colon with nothing after it.
+    """
+    found = _THE_REST_OF_IT.match(clause or "")
+    if not found:
+        return clause
+    count, tail = found.group(1), found.group(2).strip(" ;,")
+    if tail and not _A_BARE_KIND.match(tail) and not any(p.match(tail) for p in _ENGINE_TALK):
+        return clause
+    kind = str(getattr(step, "kind", "") or "")
+    if kind == "forge" or tail.lower().endswith("mystic forge"):
+        return f"the other {count} from the Mystic Forge, the recipe above"
+    if kind == "craft":
+        return (f"the other {count} is made here from the rows below" if getattr(step, "children", None)
+                else f"the other {count} is made here, the recipe above")
+    if kind == "vendor_buy":
+        return f"the other {count} from the same vendor"
+    if kind == "salvage":
+        return f"the other {count} by salvaging, as above"
+    if kind == "open":
+        return f"the other {count} by opening, as above"
+    return f"the other {count} the same way"
+
+
 def _where_and_who(step: Step) -> tuple[str, list[str]]:
     """How, where and who, in the game's words, and the waypoints beside it.
 
@@ -872,22 +984,10 @@ def _where_and_who(step: Step) -> tuple[str, list[str]]:
     waypoints: list[str] = []
 
     def add(clause: str) -> None:
-        clause = clause.strip().rstrip(";")
-        if not clause:
-            return
-        for code in _WAYPOINT.findall(clause):
+        for code in _WAYPOINT.findall(clause or ""):
             if code not in waypoints:
                 waypoints.append(code)
-        clause = _WAYPOINT.sub("", clause).strip()
-        clause = re.sub(r"^waypoint\s+", "", clause, flags=re.I).strip(" ,;")
-        # Where a figure came from is provenance, not a direction to walk in.
-        clause = re.sub(r"\s*\(per [^)]+\)", "", clause, flags=re.I).strip(" ,;")
-        # "Trader's Forum Waypoint" beside "Trader's Forum" says it twice; the
-        # chip beside the line is what he actually copies.
-        clause = re.sub(r"\s+waypoint$", "", clause, flags=re.I).strip(" ,;")
-        if not clause or any(pattern.match(clause) for pattern in _ENGINE_TALK):
-            return
-        clause = _plainer(clause)
+        clause = _the_rest_in_words(_one_clause(clause), step)
         # The waypoint clause repeats the map the vendor line already named, so
         # anything already said - in whole or as part of a longer clause - is
         # dropped rather than said twice.
@@ -1029,6 +1129,9 @@ class PlanBuilder:
         self.wants: dict[tuple[int | None, str], dict[tuple[int | None, str], int]] = {}
         #: Currency name -> its id, built on first use.
         self._currency_ids: dict[str, int] = {}
+        #: A line his wallet buys part of -> how many it buys now: what is left
+        #: is what a daily chest still has to give (block 12, section 6e).
+        self._bought_now: dict[int, int] = {}
         #: Achievement name -> its record, for checking what an offer asks for.
         self.by_achievement_name: dict[str, Mapping[str, Any]] = {
             str(record.get("name")): record for record in self.achievements.values()
@@ -1217,6 +1320,11 @@ class PlanBuilder:
         # reads "needs 181 ...; you have 99" as one clause and took the recipe
         # out with it when this was written earlier.
         self._recipes_on_the_rows(plan)
+        # What is behind the "i" is the wiki's own sentence, cleaned of its
+        # markup like the row itself (block 12, section 6c).
+        for line in plan.lines:
+            if line.explain:
+                line.explain = _no_markup(line.explain)
         # The game's own picture for every row, whatever the row's words ended
         # up being (block 11, section 11).
         self._the_pictures(plan)
@@ -1773,21 +1881,36 @@ class PlanBuilder:
             line.state, line.unblock = NOT_KNOWN, ""
             line.unconfirmed = True
 
-    def _not_unlocked(self, record: Mapping[str, Any]) -> str:
+    def _not_unlocked(self, record: Mapping[str, Any], line: Line | None = None) -> str:
         """Why the game has not given him this collection yet, or "".
 
         A collection flagged RequiresUnlock that his achievements do not mention
         at all has not been unlocked: the API lists an achievement once it is
         started, so silence about one that must be unlocked is the answer.  What
         unlocks it is on the collection's own wiki page, under Notes.
+
+        The row carries Compass's own few words; the wiki's sentence - "Actually,
+        you need to craft Unbound ..." - goes behind the row's "i", cleaned of
+        its markup (block 12, section 6c).
         """
-        if "RequiresUnlock" not in (record.get("flags") or ()):
+        said = self._what_the_wiki_says_unlocks(record)
+        if said is None:
             return ""
+        if not said:
+            return NOT_KNOWN_UNLOCK
+        if line is not None:
+            line.explain = _join(line.explain, _no_markup(said))
+        return UNLOCK_BEHIND_THE_I
+
+    def _what_the_wiki_says_unlocks(self, record: Mapping[str, Any]) -> str | None:
+        """None when the collection is open to him; else the wiki's sentence, or ""."""
+        if "RequiresUnlock" not in (record.get("flags") or ()):
+            return None
         account = self.graph.account
         if account is None or not account.area_observed("achievements"):
-            return ""
+            return None
         if int(record.get("id") or 0) in (account.achievements or {}):
-            return ""
+            return None
         name = str(record.get("name") or "")
         # The wiki's own sentence, loaded once per game build (block 11,
         # section 4b).  Before this load, 363 of his 365 locked collections had
@@ -1797,8 +1920,7 @@ class PlanBuilder:
         except Exception:                                # noqa: BLE001 - no load is an answer
             said = ""
         said = said or self.acquisition_text.get(name) or ""
-        said = re.sub(r"^Notes\.?\s*", "", said).strip(" .;")
-        return _shorten(said, PROSE_ON_A_LINE) if said else NOT_KNOWN_UNLOCK
+        return re.sub(r"^Notes\.?\s*", "", said).strip(" .;")
 
     def _waits_for_the_one_before(self, record: Mapping[str, Any]) -> str:
         """The collection the game unlocks this one after, if there is one."""
@@ -1844,7 +1966,7 @@ class PlanBuilder:
             return line
         line.marked = SEEN_BY_THE_API
         line.time = NOT_MEASURED
-        locked = self._not_unlocked(record)
+        locked = self._not_unlocked(record, line)
         if locked:
             # The game has not given him this one yet, so "0 of 10 done" reads
             # as though he had started it.
@@ -1935,7 +2057,7 @@ class PlanBuilder:
             line.can_tick = False
             return
         line.state = BLOCKED if line.state != WAITING else line.state
-        locked = self._not_unlocked(record)
+        locked = self._not_unlocked(record, line)
         if locked:
             # The game has not given him this collection, so a count of its
             # parts reads as though he had started it - here as much as on the
@@ -2350,11 +2472,13 @@ class PlanBuilder:
         """The scheduled event this line is asking him to go to, if it is one."""
         if line.kind != EARN or not self.events:
             return None
-        said = f"{line.step} {line.how}".lower()
-        for name, event in self.events.items():
-            if name and name.lower() in said:
-                return name, event
-        return None
+        # A whole name, never the world's day-night clock, and never a meta
+        # the row names only as its other way: "1 a day from the Verdant Brink
+        # meta chest" matched "Day" and put the day's clock on a row whose
+        # chest comes from a night meta (block 12, sections 6d and 6e).
+        from ..schedule import named_in
+
+        return named_in(f"{line.step}; {line.how}", self.events)
 
     def _timed(self, plan: Plan) -> None:
         """A line that waits for a clock says when the clock next comes round.
@@ -3012,9 +3136,12 @@ class PlanBuilder:
                 if said:
                     # The get cell is written here, in plain words, and says why
                     # when it has no figure; the full rules would strip that
-                    # reason off and leave the cell blank.
+                    # reason off and leave the cell blank.  And no wiki markup
+                    # on any row: "[[Raven Egg]]" reads "Raven Egg" (6c).
                     setattr(line, field_name,
-                            _no_engine_talk(said, only_jargon=field_name == "get"))
+                            _no_markup(_no_engine_talk(said, only_jargon=field_name == "get")))
+            if line.explain:
+                line.explain = _no_markup(line.explain)
             if not (line.how or "").strip() and line.state != DONE:
                 # Taking the engine's notes off a line must never leave it with
                 # nothing at all to say.
@@ -3109,32 +3236,50 @@ class PlanBuilder:
             said = [f"the other way: 1 a day from the {facts.map or chest} meta chest"]
             window = None
             if facts.meta:
-                window = self.everywhere.meta_window(facts.meta, self.now)
-            line.meta = facts.meta or ""
+                # By the meta's name, and where the wiki's name and the
+                # schedule's differ, by its map (block 12, section 6d).
+                window = self.everywhere.meta_window(facts.meta, self.now, map_name=facts.map or "")
+            # The wiki's page title says "(meta event)" to tell its pages apart;
+            # a row says the meta's name: "Dragon's Stand" (block 12, 6d).
+            called = re.sub(r"\s*\(meta event\)\s*$", "", facts.meta or "", flags=re.I)
+            line.meta = called
             line.chest_taken = slug in taken
             if window is not None:
                 line.meta_at = window.starts.isoformat()
                 line.meta_waypoint = window.waypoint or ""
             if window is not None:
-                said.append(f"{facts.meta}, {window.when(self.now)}"
+                said.append(f"{called}, {window.when(self.now)}"
                             + (f" ({window.how_long_until(self.now)})"
                                if window.how_long_until(self.now) else ""))
                 if window.waypoint and window.waypoint not in line.waypoints:
                     line.waypoints.append(window.waypoint)
-                if not line.start_now_at and window.starts - self.now <= self.WITHIN:
+                # The clock, START NOW and "why now" only where the row really
+                # waits for this meta: a row his wallet buys in full this minute
+                # has the chest only as its other way, and the other way keeps
+                # its clock in the ways list (block 12, section 6e).
+                if (not line.start_now_at and line.state == WAITING
+                        and window.starts - self.now <= self.WITHIN):
                     line.start_now_at = f"{window.starts.astimezone():%H:%M}"
                     line.start_now_because = (
-                        f"{facts.meta} {'is on now' if window.on_now(self.now) else 'starts at'} "
+                        f"{called} {'is on now' if window.on_now(self.now) else 'starts at'} "
                         f"{line.start_now_at}; it is on a clock, so it is this window or the next")
             elif facts.meta and not facts.on_a_timer:
-                # The wiki's own words about a meta nobody can put a clock on.
-                said.append(f"{facts.meta} has no timer" + (f": {_shorten(facts.starts, 160)}"
-                                                            if facts.starts else ""))
+                # Compass's own words about a meta nobody can put a clock on;
+                # the wiki's sentence goes behind the row's "i" below (6c).
+                said.append(f"{called} has {NO_TIMER_WORDS}")
+                line.meta_no_timer = True
             elif facts.meta:
-                said.append(f"{facts.meta}, no time on record")
+                said.append(f"{called}, no time on record")
             else:
                 said.append("nothing on record says which meta pays it")
             said.append(self.CHEST_TAKEN if slug in taken else self.CHEST_WAITING)
+            bought = self._bought_now.get(id(line))
+            if bought is not None and line.state == WAITING:
+                # His wallet buys some now and the chest gives one a day: the
+                # rest takes that many days, not "instant" (block 12, 6e).
+                left = max(0, line.short - bought)
+                if left:
+                    line.time = f"{left:,} d"
             # The clause this replaces: "one of 2 containers: it comes out of
             # Amnytas: Hero's Choice Chest (choice); or 13 other ways" says the
             # same thing worse, and says it about Compass's own data.
@@ -3215,22 +3360,41 @@ class PlanBuilder:
 
     def _say_the_wallet_buys(self, line: Line, can: int, each: int, cost: Any, way: Any,
                              purse: int) -> None:
-        """What his wallet buys on this row, in the row's own words."""
+        """What his wallet buys on this row, in the row's own words.
+
+        Coin is money, not a count: "with 960,000 of your 96,078,288 Coin" is
+        "with 96g of your 9,607g 82s 88c" (block 12, section 6f).  And where the
+        wallet buys only part of it, one sentence in which what he holds, what
+        he buys now and what is still missing add up to the need, and the
+        missing part says what it takes (6b): "uses up 60 you hold, buy 313 now
+        from Abram, ..., with 15,650 of your 15,679 Research Note, and the other
+        127 need 6,321 more Research Note".  The route's own place words -
+        "Abram, District Promenade; Ministers" - said the seller a second time.
+        """
         spend = can * each
         where = _trimmed(way.words or way.place, way.place)
-        line.get = f"{can:,} now: {spend:,} {cost.name}"
+        coin = cost.name == "Coin"
+
+        def of_it(amount: int) -> str:
+            return _coin(amount) if coin else f"{amount:,} {cost.name}"
+
+        line.get = f"{can:,} now: {of_it(spend)}"
         line.get_copper = None
-        # Never "the other 4": on this plan "the other N" means the whole of
-        # what is short, and a pass below rewrites it to that number.  What is
-        # left after the wallet has done its share is said by the way that is
-        # still on the line behind this one.
+        paid_with = (f", with {_coin(spend)} of your {_coin(purse)}" if coin
+                     else f", with {spend:,} of your {purse:,} {cost.name}")
         if can >= line.short:
             said = (f"buy it now from {where}" if can == 1
                     else f"buy all {can:,} now from {where}")
+            line.how = said + paid_with
         else:
-            said = f"buy {can:,} now from {where}"
-        said += f", with {spend:,} of your {purse:,} {cost.name}"
-        line.how = _join(said, line.how) if can < line.short else said
+            rest = line.short - can
+            more = rest * each - (purse - spend)
+            held = min(line.need, line.have)
+            said = ((f"uses up {held:,} you hold, " if held else "")
+                    + f"buy {can:,} now from {where}{paid_with}, and the other {rest:,} need "
+                    + (f"{_coin(more)} more" if coin else f"{more:,} more {cost.name}"))
+            line.how = "; ".join([said] + self._not_the_routes_words(line))
+            self._bought_now[id(line)] = can
         if way.waypoint and way.waypoint not in line.waypoints:
             line.waypoints.append(way.waypoint)
         line.kind = BUY
@@ -3241,6 +3405,27 @@ class PlanBuilder:
             # Nothing is under it and his own wallet pays for it: that is
             # something he can go and do now.
             line.state = READY
+
+    #: The engine's own counts and the route for the whole shortfall, which the
+    #: wallet's sentence says instead.
+    _THE_ROUTES_COUNTS = re.compile(r"^(?:uses up [\d,]+ you hold|you have [\d,]+|obtaining the other [\d,]+:.*"
+                                    r"|the other [\d,]+ (?:is made here|from the|by |the same way).*)$", re.I)
+
+    def _not_the_routes_words(self, line: Line) -> list[str]:
+        """The line's clauses that are not the cost model's route for the rest.
+
+        What stays: a reservation, a requirement, anything else the plan said.
+        What goes: the seller's place words, which the wallet's sentence names
+        again, and the engine's counts and route for the whole shortfall.
+        """
+        step = self.speaks_for.get((line.item_id, line.step))
+        places = {_one_clause(one).lower() for one in str(getattr(step, "where", "") or "").split("; ")}
+        crafter = str(getattr(step, "crafter", "") or "")
+        if crafter:
+            places.add(_crafter_words(crafter).lower())
+        places.discard("")
+        return [one for one in _clauses_of(line.how)
+                if one.lower() not in places and not self._THE_ROUTES_COUNTS.match(one)]
 
     def _rank_gate(self, line: Line) -> None:
         """A rank the game wants, checked against his account.
@@ -3492,7 +3677,7 @@ class PlanBuilder:
         line.can_tick = False
         line.other_ways = True
         line.needs = [one for one in line.needs if one != name]
-        locked = self._not_unlocked(record)
+        locked = self._not_unlocked(record, line)
         if locked:
             line.state = BLOCKED
             line.unblock = f"not unlocked yet: {locked}"

@@ -119,13 +119,17 @@ class WhatTheRowSaysTests(unittest.TestCase):
 class TheAppointmentsBoxTests(unittest.TestCase):
     """What his plans need at a set time, and what drops off once it is taken."""
 
-    def a_plan(self, taken: bool = False):
+    def a_plan(self, taken: bool = False, state: str = "WAITING"):
         from compass.projects.model import Project
         from compass.projects.plan import Line, Plan
 
         plan = Plan(project=Project(name="Obsidian Light Pants"))
-        line = Line(state="READY", kind="buy", step="Case of Captured Lightning", need=5,
-                    have=0, item_id=100267, how="buy all 5 now")
+        # A row that waits for the chest: his wallet buys 1 of the 5 now and the
+        # rest come one a day.  A row his wallet buys in full is READY, and the
+        # chest is only its other way (block 12, section 6e).
+        line = Line(state=state, kind="buy", step="Case of Captured Lightning", need=5,
+                    have=0, item_id=100267,
+                    how="buy all 5 now" if state == "READY" else "buy 1 now")
         line.meta = "Unlocking the Wizard's Tower"
         line.meta_at = at(15, 0).isoformat()
         line.meta_waypoint = "[&BL4NAAA=]"
@@ -151,6 +155,16 @@ class TheAppointmentsBoxTests(unittest.TestCase):
         self.assertIn("next at", said["when"])
         self.assertEqual("[&BL4NAAA=]", said["waypoint"])
         self.assertIn("Case of Captured Lightning", said["why"])
+
+    def test_a_row_his_wallet_buys_in_full_is_no_appointment(self) -> None:
+        # Block 12, section 6e: "He buys all five now; the meta is only the other
+        # way."  Today does not ask him to be at the meta for it.
+        from compass.screens.command import NO_TIMED_META, appointments
+
+        box = appointments(self.a_store(), {"Obsidian Light Pants": self.a_plan(state="READY")},
+                           None, {}, at(13, 8))
+        self.assertEqual([], box["needed"])
+        self.assertEqual(NO_TIMED_META, box["none_needed"])
 
     def test_a_chest_he_has_already_taken_today_drops_off(self) -> None:
         from compass.screens.command import NO_TIMED_META, appointments

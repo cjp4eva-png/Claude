@@ -78,7 +78,7 @@ LOOK = """
     var said = [];
     rows.forEach(function (row) {
       said.push({
-        project: (row.querySelector(".c-proj") || {}).textContent || "",
+        project: (row.querySelector(".c-project") || {}).textContent || "",
         what: (row.querySelector(".c-what") || {}).textContent || "",
         working: row.classList.contains("working")
       });

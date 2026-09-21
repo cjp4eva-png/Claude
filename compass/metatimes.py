@@ -60,12 +60,16 @@ class Window:
         return "on now" if self.on_now(now) else f"next at {self.starts.astimezone():%H:%M}"
 
     def how_long_until(self, now: _dt.datetime) -> str:
-        """"in 1 h 12 m", or "" while it is on."""
+        """"in 1 h 12 m", "starting now" inside its last minute, or "" while
+        it is on.  "(in 0 m)" was the old words for a meta starting this minute
+        (block 12, section 6g)."""
         if self.on_now(now):
             return ""
         left = int((self.starts - now).total_seconds() // 60)
         if left < 0:
             return ""
+        if left < 1:
+            return "starting now"
         if left < 60:
             return f"in {left} m"
         return f"in {left // 60} h {left % 60:02d} m"

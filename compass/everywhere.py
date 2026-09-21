@@ -169,6 +169,8 @@ class Everywhere:
         self._rewarded_by: dict[int, list[tuple[int, str]]] | None = None
         self._api_recipes: dict[int, list[Any]] | None = None
         self._currencies: dict[int, Mapping[str, Any]] | None = None
+        self._schedule: Mapping[str, Mapping[str, Any]] | None = None
+        self._map_names: Mapping[int, str] | None = None
         self._asked: dict[tuple[int, str], tuple[Way, ...]] = {}
 
     # -- the sources, each read once -----------------------------------------
@@ -398,15 +400,61 @@ class Everywhere:
                 return slug
         return ""
 
-    def meta_window(self, meta: str, now: Any) -> Any:
-        """When that meta next runs, out of the timers feed (block 11, section 6)."""
-        from .metatimes import for_meta
+    def meta_window(self, meta: str, now: Any, map_name: str = "") -> Any:
+        """When that meta next runs: the timers feed (block 11, section 6), and
+        then the event schedule, by the meta's name or - where the wiki's name
+        and the schedule's differ - by its map (block 12, section 6d).
+
+        "Night and the Enemy" is in the schedule under that very name and the
+        feed does not have it; the wiki's "Dragon's Stand (meta event)" is the
+        schedule's "Advancing on the Blighting Towers", on Dragon's Stand.
+        """
+        from .metatimes import Window, for_meta
 
         try:
             feed = self.gw2app.feed("timers")
         except Exception:                                # noqa: BLE001 - no feed is an answer
+            feed = None
+        found = for_meta(feed, meta, now) if feed is not None else None
+        if found is not None:
+            return found
+        from .schedule import for_meta as in_the_schedule
+        from .sources.estreya import minutes_of, next_window
+
+        paired = in_the_schedule(self.schedule(), meta, map_name=map_name,
+                                 names_by_id=self.map_names() if map_name else None)
+        if paired is None:
             return None
-        return for_meta(feed, meta, now)
+        name, event = paired
+        window = next_window(event, now)
+        if window is None:
+            return None
+        return Window(meta=name, map=str(event.get("location") or map_name or ""), starts=window[0],
+                      minutes=int((window[1] - window[0]).total_seconds() // 60),
+                      every_minutes=minutes_of(event.get("repeat")),
+                      waypoint=str(event.get("waypoint") or ""))
+
+    def schedule(self) -> Mapping[str, Mapping[str, Any]]:
+        """The event schedule (reference/estreya), read once."""
+        if self._schedule is None:
+            from .sources.estreya import load_events
+
+            try:
+                self._schedule = load_events(self.reference_dir)
+            except Exception:                            # noqa: BLE001 - no schedule is an answer
+                self._schedule = {}
+        return self._schedule
+
+    def map_names(self) -> Mapping[int, str]:
+        """Every map's name, by its id, read once."""
+        if self._map_names is None:
+            try:
+                from .maps.places import map_names
+
+                self._map_names = map_names(str(self.reference_dir))
+            except Exception:                            # noqa: BLE001
+                self._map_names = {}
+        return self._map_names
 
     def meta_of(self, chest_slug: str) -> Any:
         """The meta that pays a map's daily chest, and how it starts."""

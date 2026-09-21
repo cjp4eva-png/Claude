@@ -67,7 +67,8 @@ def _by_map(events: Mapping[str, Mapping[str, Any]], map_ids: Iterable[int]) -> 
     if not ids:
         return None
     on_it = [(name, event) for name, event in events.items()
-             if ids & {int(i) for i in (event.get("mapIds") or ()) if str(i).lstrip("-").isdigit()}]
+             if not is_a_cycle(event)
+             and ids & {int(i) for i in (event.get("mapIds") or ()) if str(i).lstrip("-").isdigit()}]
     return on_it[0] if len(on_it) == 1 else None
 
 
@@ -103,6 +104,39 @@ def for_meta(events: Mapping[str, Mapping[str, Any]], meta: str, *, map_name: st
     return None
 
 
+#: The world's own clock - dawn, day, dusk, night, in Tyria and in Cantha - is
+#: not a thing anybody is sent to.  Matched as words, "1 a day from the Verdant
+#: Brink meta chest" named the schedule's "Day" and made it an appointment and a
+#: START NOW on a row that needs the chest of a NIGHT meta (block 12, 6d).
+_A_CYCLE = re.compile(r"day-night cycle", re.I)
+
+#: The clause that names a meta only as another way of getting the thing: the
+#: row does not wait for it (block 12, section 6e).
+_THE_OTHER_WAY = re.compile(r"the other way:[^;]*", re.I)
+
+
+def is_a_cycle(event: Mapping[str, Any]) -> bool:
+    return bool(_A_CYCLE.search(str(event.get("category") or "")))
+
+
+def named_in(text: str, events: Mapping[str, Mapping[str, Any]]) -> tuple[str, Mapping[str, Any]] | None:
+    """The schedule entry a sentence names, as a whole name, or None.
+
+    Never a name inside another word or phrase's letters, never the world's
+    day-night clock, and never a meta named only as "the other way"; where two
+    names are said, the longer one ("Night and the Enemy", not "Night").
+    """
+    said = _THE_OTHER_WAY.sub("", str(text or ""))
+    best: tuple[str, Mapping[str, Any]] | None = None
+    for name, event in events.items():
+        if not name or is_a_cycle(event):
+            continue
+        if re.search(r"(?<![\w'])" + re.escape(name) + r"(?![\w'])", said, re.I):
+            if best is None or len(name) > len(best[0]):
+                best = (name, event)
+    return best
+
+
 def for_api(events: Mapping[str, Mapping[str, Any]], *, kind: str, key: str, name: str,
             metas: Mapping[str, Any] | None = None,
             names_by_id: Mapping[int, str] | None = None) -> tuple[str, Mapping[str, Any]] | None:
@@ -134,4 +168,5 @@ def for_api(events: Mapping[str, Mapping[str, Any]], *, kind: str, key: str, nam
     return None
 
 
-__all__ = ["norm", "wiki_title", "answers_to", "for_meta", "for_api", "map_ids_named"]
+__all__ = ["norm", "wiki_title", "answers_to", "for_meta", "for_api", "map_ids_named", "named_in",
+           "is_a_cycle"]

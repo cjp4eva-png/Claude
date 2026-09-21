@@ -104,10 +104,17 @@ class WhatUnlocksACollectionTests(unittest.TestCase):
         self.builder._everywhere = Everywhere(reference_dir=self.reference, graph=self.graph)
 
     def test_the_row_says_what_the_wiki_says(self) -> None:
+        # Since block 12, section 6c: the row says Compass's own few words and
+        # the wiki's sentence, cleaned of its markup, is behind the row's "i".
+        from compass.projects.plan import UNLOCK_BEHIND_THE_I, Line
+
+        line = Line(state="READY", kind="collect", step="Legendary Backpack: Ad Infinitum", need=1, have=0)
         said = self.builder._not_unlocked({"id": 2963, "name": "Legendary Backpack: Ad Infinitum",
-                                           "flags": ["RequiresUnlock"]})
-        self.assertIn("talk to Kelvei", said)
-        self.assertIn("craft Unbound", said)
+                                           "flags": ["RequiresUnlock"]}, line)
+        self.assertEqual(UNLOCK_BEHIND_THE_I, said)
+        self.assertIn("talk to Kelvei", line.explain)
+        self.assertIn("craft Unbound", line.explain)
+        self.assertNotIn("[[", line.explain)
 
     def test_a_collection_nobody_wrote_about_says_so_and_nothing_else(self) -> None:
         from compass.everywhere import NOT_KNOWN_UNLOCK

@@ -642,6 +642,9 @@ NO_TIMED_META = "None of your plans needs a timed meta today."
 #: plans needs one" is a claim about plans nobody has read yet.
 NO_TIMED_META_UNREAD = "Plans being read; what they need at a set time is filled in after that."
 NO_PINS = "Pinned by you: none yet."
+#: A meta nobody can put a clock on: players start it.  Never "no time on
+#: record", which says the schedule forgot something (block 12, section 6d).
+NO_TIMER = "no timer: players start it"
 PIN_BOX = "pin something you always run: search"
 
 
@@ -669,18 +672,24 @@ def appointments(store: ProjectStore, plans: Mapping[str, Plan], mine: Any,
     now = now or _dt.datetime.now(tz=_dt.timezone.utc)
     events = events or {}
     needed: list[dict[str, Any]] = []
+    from ..schedule import named_in
+
     for project, plan in _served(store, plans):
         for line in _ready(plan):
             if line.kind != "earn":
                 continue
-            for name, event in events.items():
-                if name.lower() in (line.how or "").lower() or name.lower() in line.step.lower():
-                    where, code = where_words(event)
-                    needed.append({"what": name, "project": project.name,
-                                   "when": when_words(event, now),
-                                   "where": where, "waypoint": code,
-                                   "why": f"{project.name} needs {line.step}"})
-                    break
+            # A whole name, never the world's day-night clock, never a meta the
+            # row names only as its other way: "Day · next at 16:30" came from
+            # the words "1 a day from the Verdant Brink meta chest" (6d).
+            found = named_in(f"{line.step}; {line.how}", events)
+            if found is None:
+                continue
+            name, event = found
+            where, code = where_words(event)
+            needed.append({"what": name, "project": project.name,
+                           "when": when_words(event, now),
+                           "where": where, "waypoint": code,
+                           "why": f"{project.name} needs {line.step}"})
     # The metas his plans actually need, from the rows themselves: a material
     # that comes out of a map's daily chest carries which meta pays it and when
     # it next runs (block 11, section 6).  A chest he has already taken today
@@ -690,11 +699,16 @@ def appointments(store: ProjectStore, plans: Mapping[str, Plan], mine: Any,
         for line in plan.lines:
             if not getattr(line, "meta", "") or line.state == "DONE" or line.chest_taken:
                 continue
+            if line.state != "WAITING":
+                # His wallet buys it this minute: the chest is only its other
+                # way, and today does not ask him to be there (block 12, 6e).
+                continue
             if line.meta in already:
                 continue
             already.add(line.meta)
             needed.append({"what": line.meta, "project": project.name,
-                           "when": _when_the_meta_runs(line, now),
+                           "when": (NO_TIMER if getattr(line, "meta_no_timer", False)
+                                    else _when_the_meta_runs(line, now)),
                            "where": "", "waypoint": line.meta_waypoint or "",
                            "why": f"{project.name} needs {line.step}"})
     pinned = []

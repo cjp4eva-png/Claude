@@ -125,6 +125,35 @@ class OneNameOneJobTests(unittest.TestCase):
         self.assertIn('class="dfilters" id="drops-filters"',
                       (WEB / "index.html").read_text(encoding="utf-8"))
 
+    def test_every_column_class_a_heading_gets_has_a_width_rule(self) -> None:
+        # Block 12, section 6g.  A heading takes its class from the payload's
+        # column key ("c-" + key, "s-" + key) and, since 6g, every row takes its
+        # cells from the same list.  A key with no width rule is a heading cell
+        # the width of its own word and a column that is nowhere: that is how
+        # "c-project" beside the rows' "c-proj" put every heading 110px left of
+        # its column in block 11.1.
+        from compass.screens.command import COLUMNS, PARKING_COLUMNS
+
+        widths: dict[str, str] = {}
+        for _, selector, body in rules_of(WEB / "app.css"):
+            sets = {p.split(":")[0].strip() for p in body.split(";") if ":" in p}
+            if sets & {"flex", "width"}:
+                for one in selector.split(","):
+                    for name in re.findall(r"\.([cs]-[a-z_]+)\b", one):
+                        widths[name] = one.strip()
+        missing = [f"{prefix}{key}" for prefix, columns in (("c-", COLUMNS), ("s-", PARKING_COLUMNS))
+                   for key, _label in columns if f"{prefix}{key}" not in widths]
+        self.assertEqual([], missing, "a heading class with no width rule")
+
+    def test_the_rows_take_their_cells_from_the_same_list_as_the_heading(self) -> None:
+        said = (WEB / "command.js").read_text(encoding="utf-8")
+        self.assertIn('d.do_next.columns.forEach(function (c) { cells[c.key] = row.appendChild(el("span", "c-" + c.key)); });',
+                      said)
+        self.assertIn('(p.columns || []).forEach(function (c) { cells[c.key] = r.appendChild(el("span", "s-" + c.key)); });',
+                      said)
+        self.assertNotIn('el("span", "c-proj"', said)
+        self.assertNotIn(".c-proj,", (WEB / "app.css").read_text(encoding="utf-8"))
+
     def test_the_same_name_at_another_width_is_allowed(self) -> None:
         # ".boxrow" is five columns at his width and three below 1200.  That is
         # the one legitimate way to write a name twice, and the reader knows it.

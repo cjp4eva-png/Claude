@@ -1434,7 +1434,11 @@ window.compassMarks = (function () {
       else { showScreen("welcome"); searchBox.focus(); }
     }).catch(function () { showLoading("waiting for the local server"); setTimeout(boot, 1000); });
   }
-  boot();
+  // Only once every script on the page has run: the status can come back
+  // before command.js has, and the page then took the Command Center for
+  // missing and opened on the welcome screen (seen during block 12).
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
+  else boot();
   setInterval(function () {
     api("/api/status").then(function (s) {
       showGameUpdate(s.game_update, s.build_check_failed);
