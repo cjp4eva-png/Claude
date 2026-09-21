@@ -55,8 +55,13 @@
     this.hisView = false;
     this.tiles = {};                      // "x,y" -> the img on the page
     this.gone = {};                       // ...and the ones the service has not got
+    //: How long each pass over the names took, the newest last (block 14, 6a).
+    this.namesMs = [];
+    Engine.all.push(this);
     this.build();
   }
+  //: Every engine on the page: the Command Center's panel and the map window.
+  Engine.all = [];
 
   Engine.prototype.build = function () {
     this.host.classList.add("mapengine");
@@ -495,7 +500,73 @@
       this.marks.appendChild(pin);
       this.pinNode = pin;
     }
+    this.placeNames();
     if (this.options.onDrawn) this.options.onDrawn(this, box);
+  };
+
+  /* Names that sit on top of each other (block 14, section 6a; list item 67).
+     After every draw - a zoom, a drag, a new payload, a resize - one pass places
+     the names in his order of 21 September: "1. Your own mark and your pins,
+     never hidden. 2. Waypoints, because you travel by them and copy their codes.
+     3. Area names. 4. Everything else."  Each is measured in screen pixels; a
+     name whose box would overlap one already placed is hidden - not removed -
+     and shown again as soon as it fits.  Only names are ever hidden: his mark,
+     his pins and every mark's icon stay.  Among waypoints the one nearer his
+     position wins; with no position on this map, the one nearer the middle of
+     the view.  A hidden waypoint keeps its name in its title.  Names keep their
+     screen size however far he zooms, so zooming in makes room. */
+  Engine.prototype.placeNames = function () {
+    if (!this.marks) return;
+    var started = window.performance ? window.performance.now() : Date.now();
+    var placed = [];
+    var host = this.host.getBoundingClientRect();
+    function box(el) { return el.getBoundingClientRect(); }
+    function clear(r) {
+      for (var i = 0; i < placed.length; i++) {
+        var b = placed[i];
+        if (r.left < b.right && b.left < r.right && r.top < b.bottom && b.top < r.bottom) return false;
+      }
+      return true;
+    }
+    function put(el, always) {
+      if (!el || el.hidden) return;
+      var r = box(el);
+      if (!(r.width > 0 && r.height > 0)) return;
+      // A name wholly outside the view takes no room from one inside it.
+      if (r.right <= host.left || r.left >= host.right || r.bottom <= host.top || r.top >= host.bottom) {
+        el.style.visibility = "";
+        return;
+      }
+      var fits = always || clear(r);
+      el.style.visibility = fits ? "" : "hidden";
+      if (fits) placed.push(r);
+    }
+    // 1. His own name, always.
+    if (this.youName && this.youName.parentNode === this.marks) put(this.youName, true);
+    // 2. Waypoint names, nearest him first (or the middle of the view).
+    var here = { x: host.left + host.width / 2, y: host.top + host.height / 2 };
+    if (this.youNode && this.youNode.parentNode === this.marks) {
+      var you = box(this.youNode);
+      if (you.width > 0) here = { x: you.left + you.width / 2, y: you.top + you.height / 2 };
+    }
+    var waypoints = [];
+    var others = [];
+    Array.prototype.forEach.call(this.marks.querySelectorAll(".maplabel"), function (label) {
+      var mark = label.parentNode;
+      var at = mark.getBoundingClientRect();
+      var far = Math.pow(at.left + at.width / 2 - here.x, 2) + Math.pow(at.top + at.height / 2 - here.y, 2);
+      (/\bwaypoint\b/.test(mark.className) ? waypoints : others).push({ el: label, far: far });
+    });
+    waypoints.sort(function (a, b) { return a.far - b.far; });
+    waypoints.forEach(function (one) { put(one.el, false); });
+    // 3. Area names.
+    Array.prototype.forEach.call(this.marks.querySelectorAll(".mapsector"), function (el) { put(el, false); });
+    // 4. Anything else that has a text name.
+    others.sort(function (a, b) { return a.far - b.far; });
+    others.forEach(function (one) { put(one.el, false); });
+    var took = (window.performance ? window.performance.now() : Date.now()) - started;
+    this.namesMs.push(took);
+    if (this.namesMs.length > 200) this.namesMs.shift();
   };
 
   /* His mark (block 12, section 2): the dot with a pointed tip turned the way he
@@ -582,6 +653,8 @@
       parts.forEach(function (el) { el.style.transition = ""; });
     }
     this.youAt = { x: x, y: y };
+    // His name moved: the names around it are placed again, his own first.
+    if (glide) this.placeNames();
   };
 
   Engine.prototype.edge = function (value) {
