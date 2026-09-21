@@ -361,7 +361,7 @@
       <select name="kind"><option value="bought">Bought (outside the trading post)</option><option value="sold">Sold (outside the trading post)</option>
         <option value="left">Used (forge, vendor, gift, guild bank)</option><option value="arrived">Arrived (drop, craft, forge output)</option></select></label>
     <label>How many <input name="quantity" type="number" min="1" step="1" required></label>
-    <label>Price each, if any (e.g. 24s 50c) <input name="price" type="text" placeholder="leave empty for used or arrived"></label>
+    <label>Price each, if any (leave it empty for used or arrived) <span id="record-price"></span></label>
     <label>When <input name="when" type="date"></label>
     <label>Where the units went or came from <input name="note" type="text" placeholder="e.g. Mystic Forge, clovers"></label>
     <div class="err" id="record-err"></div>
@@ -371,6 +371,7 @@
 
 <script src="/static/chip.js"></script>
 <script src="/static/icon.js"></script>
+<script src="/static/money.js"></script>
 <script src="/static/countdown.js"></script>
 <script src="/static/app.js"></script>
 <script src="/static/market.js"></script>

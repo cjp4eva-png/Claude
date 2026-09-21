@@ -165,7 +165,8 @@ HELPERS = """
 def a_page(folder: Path) -> Path:
     """The real window, with a fake server in front of it."""
     for name in ("app.js", "market.js", "drops.js", "alerts.js", "projects.js", "map.js",
-                 "command.js", "chip.js", "icon.js", "countdown.js", "trails.js", "app.css", "tokens.css"):
+                 "command.js", "chip.js", "icon.js", "money.js", "countdown.js", "trails.js", "app.css",
+                 "tokens.css"):
         shutil.copyfile(WEB / name, folder / name)
     html = (WEB / "index.html").read_text(encoding="utf-8")
     # Absolute, because the page is served at /item/<id> as the real window is:

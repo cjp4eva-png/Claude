@@ -34,12 +34,6 @@
     return g ? g.toLocaleString() + "g " + String(s).padStart(2, "0") + "s " + String(c).padStart(2, "0") + "c"
       : s ? s + "s " + String(c).padStart(2, "0") + "c" : c + "c";
   }
-  // Three boxes, the way he types a price everywhere else in the game.
-  function coins(copper) {
-    var n = Math.max(0, copper || 0);
-    return { g: Math.floor(n / 10000), s: Math.floor((n % 10000) / 100), c: n % 100 };
-  }
-
   // --------------------------------------------------------------- the band --
   function renderBand(b) {
     var box = $("alert-band");
@@ -115,21 +109,11 @@
       });
       row.appendChild(onoff);
       row.appendChild(el("span", "muted", d.alerts.threshold_label));
-      var c = coins(rule.threshold);
-      var boxes = {};
-      ["g", "s", "c"].forEach(function (unit) {
-        var box = el("input", "coinbox");
-        box.type = "number";
-        box.min = "0";
-        box.value = c[unit];
-        box.setAttribute("aria-label", rule.label + " " + unit);
-        boxes[unit] = box;
-        row.appendChild(box);
-        row.appendChild(el("span", "muted", unit));
-      });
+      // The one money control every screen uses (block 12, section 3b).
+      var boxes = window.compassMoney.make({ copper: rule.threshold, label: rule.label });
+      row.appendChild(boxes);
       row.appendChild(clicky("btnish", "save", function () {
-        var total = (parseInt(boxes.g.value, 10) || 0) * 10000 +
-                    (parseInt(boxes.s.value, 10) || 0) * 100 + (parseInt(boxes.c.value, 10) || 0);
+        var total = window.compassMoney.read(boxes) || 0;
         post("/api/alerts", { number: rule.number, threshold: total }).then(load);
       }, "keep this threshold"));
       row.appendChild(el("span", "spacer"));

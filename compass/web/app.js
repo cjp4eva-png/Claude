@@ -650,20 +650,18 @@ window.compassMarks = (function () {
 
   // record a trade the API cannot see
   var dialog = $("record"), form = $("record-form");
-  $("record-btn").addEventListener("click", function () { $("record-err").textContent = ""; form.reset(); dialog.showModal(); });
+  // The price each, in the three boxes every screen types money in (block 12,
+  // section 3b).  All three empty is "no price": used, or arrived.
+  var priceEach = window.compassMoney.make({ label: "price each" });
+  $("record-price").appendChild(priceEach);
+  $("record-btn").addEventListener("click", function () {
+    $("record-err").textContent = ""; form.reset(); window.compassMoney.show(priceEach, null); dialog.showModal();
+  });
   $("record-cancel").addEventListener("click", function () { dialog.close(); });
-  function parseMoney(text) {
-    var raw = (text || "").trim().toLowerCase().replace(/,/g, ""); if (!raw) return null;
-    if (/^\d+$/.test(raw)) return parseInt(raw, 10);
-    var total = 0, m, re = /(\d+(?:\.\d+)?)\s*([gsc])/g, matched = false;
-    while ((m = re.exec(raw))) { matched = true; total += parseFloat(m[1]) * { g: 10000, s: 100, c: 1 }[m[2]]; }
-    if (!matched || raw.replace(/(\d+(?:\.\d+)?)\s*([gsc])\s*/g, "")) throw new Error("write the price like 24s 50c, 1g 2s, or a number of copper");
-    return Math.round(total);
-  }
   form.addEventListener("submit", function (e) {
     e.preventDefault();
     var fd = new FormData(form), body;
-    try { body = { item_id: state.id, kind: fd.get("kind"), quantity: parseInt(fd.get("quantity"), 10), unit_price: parseMoney(fd.get("price")), when: fd.get("when") || "", note: fd.get("note") || "" }; }
+    try { body = { item_id: state.id, kind: fd.get("kind"), quantity: parseInt(fd.get("quantity"), 10), unit_price: window.compassMoney.read(priceEach), when: fd.get("when") || "", note: fd.get("note") || "" }; }
     catch (err) { $("record-err").textContent = err.message; return; }
     fetch("/api/ledger", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
       .then(function (r) { return r.json(); })

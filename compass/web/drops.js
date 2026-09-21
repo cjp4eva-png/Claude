@@ -48,11 +48,6 @@
       : s ? s + "s " + String(c).padStart(2, "0") + "c" : c + "c";
     return (neg ? "-" : "") + out;
   }
-  // Three boxes, the way he types a price everywhere else in the game.
-  function coins(copper) {
-    var n = Math.max(0, copper || 0);
-    return { g: Math.floor(n / 10000), s: Math.floor((n % 10000) / 100), c: n % 100 };
-  }
 
   function load() {
     var q = [];
@@ -232,23 +227,12 @@
 
     box.appendChild(el("span", "spacer"));
     box.appendChild(el("span", "muted", d.worth_label));
-    var c = coins(d.at_least);
-    var boxes = {};
-    ["g", "s", "c"].forEach(function (unit) {
-      var one = el("input", "coinbox");
-      one.type = "number";
-      one.min = "0";
-      one.value = c[unit];
-      one.setAttribute("aria-label", d.worth_label + " " + unit);
-      boxes[unit] = one;
-      one.addEventListener("change", function () {
-        state.worth = (parseInt(boxes.g.value, 10) || 0) * 10000 +
-                      (parseInt(boxes.s.value, 10) || 0) * 100 + (parseInt(boxes.c.value, 10) || 0);
-        load();
-      });
-      box.appendChild(one);
-      box.appendChild(el("span", "muted", unit));
-    });
+    // Money is typed in three boxes, by the one control every screen uses
+    // (block 12, section 3b).  Empty is no floor at all.
+    box.appendChild(window.compassMoney.make({
+      copper: d.at_least, label: d.worth_label,
+      onChange: function (copper) { state.worth = copper || 0; load(); }
+    }));
   }
 
   function rowOf(d, r) {

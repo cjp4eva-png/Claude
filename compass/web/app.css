@@ -521,11 +521,17 @@ dialog .err{color:var(--down);font-size:12px}
 .dcontrols{display:flex;align-items:center;gap:8px;padding:8px;font-size:13px;flex-wrap:wrap;
            border-top:1px solid var(--line)}
 .dcontrols .spacer{flex:1}
-.dcontrols .datebox,.dcontrols .searchbox,.dcontrols .coinbox{background:var(--surface-2);
+.dcontrols .datebox,.dcontrols .searchbox{background:var(--surface-2);
            border:1px solid var(--line);border-radius:5px;padding:4px 8px;color:var(--text);
            font:inherit;font-size:13px}
 .dcontrols .searchbox{flex:1 1 260px;min-width:160px;max-width:380px}
-.dcontrols .coinbox{width:74px}
+/* Money typed in three boxes, gold, silver and copper: one control, one look,
+   wherever he types money (compass/web/money.js, block 12, section 3b). */
+.moneyboxes{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+.moneyboxes .coinbox{width:74px;background:var(--surface-2);border:1px solid var(--line);
+                     border-radius:5px;padding:4px 8px;color:var(--text);font:inherit;font-size:13px;
+                     color-scheme:dark}
+.moneyboxes .unit{color:var(--muted);font-size:12px;margin-right:4px}
 /* A row out of Compass's own record rather than Black Box's. */
 .drow .ours{color:var(--muted);font-size:12px}
 /* Rarity, from the one token list.  The border on the icon and the ink on the
@@ -553,8 +559,6 @@ dialog .err{color:var(--down);font-size:12px}
 .alertrow{display:flex;align-items:center;gap:8px;padding:8px;border-top:1px solid var(--line);
           font-size:13px;flex-wrap:wrap}
 .alertrow .lbl{flex:0 0 70px;font-weight:600}
-.alertrow .coinbox{width:74px;background:var(--surface-2);border:1px solid var(--line);
-                   border-radius:5px;padding:4px 8px;color:var(--text);font:inherit;font-size:13px}
 .alertrow .spacer{flex:1}
 .alertrow input[type=file]{font-size:12px;color:var(--muted);max-width:210px}
 
@@ -649,6 +653,18 @@ dialog .err{color:var(--down);font-size:12px}
 .mrow .m-check{flex:0 0 96px;text-align:right}
 .mrow .checkfailed{color:var(--warn);font-size:11px;padding-top:2px}
 .mrow.checked{box-shadow:inset 3px 0 0 var(--accent)}
+/* The flips table sorts and filters (block 12, section 3): every head is a
+   button that sorts, the two boxes above it filter, and the line under it says
+   what is going on.  A head keeps the head row's own small capitals. */
+.flipbar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:2px 8px 10px;font-size:13px}
+.flipbar .gapx{width:14px}
+.flipbar .roibox{width:74px;background:var(--surface-2);border:1px solid var(--line);border-radius:5px;
+                 padding:4px 8px;color:var(--text);font:inherit;font-size:13px;color-scheme:dark}
+.mrow .sorthead{background:none;border:0;padding:0;margin:0;color:inherit;font:inherit;
+                text-transform:inherit;letter-spacing:inherit;cursor:pointer}
+.mrow .sorthead:hover,.mrow .sorthead:focus-visible{color:var(--text);text-decoration:underline}
+.mrow .sorthead.sorted{color:var(--text)}
+.fliptable .flipsline{font-size:12px;padding:8px}
 
 /* The one quiet line on the Command Center: what happened while he was not
    looking.  A line, not a band and not a pop-up; each part opens its own box

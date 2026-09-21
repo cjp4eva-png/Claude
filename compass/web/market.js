@@ -60,18 +60,6 @@
     return out.join(" ");
   }
 
-  function parseMoney(text) {
-    var raw = (text || "").trim().toLowerCase().replace(/,/g, "");
-    if (!raw) return null;
-    if (/^\d+$/.test(raw)) return parseInt(raw, 10);
-    var total = 0, m, re = /(\d+(?:\.\d+)?)\s*([gsc])/g, matched = false;
-    while ((m = re.exec(raw))) { matched = true; total += parseFloat(m[1]) * { g: 10000, s: 100, c: 1 }[m[2]]; }
-    if (!matched || raw.replace(/(\d+(?:\.\d+)?)\s*([gsc])\s*/g, "")) {
-      throw new Error("write the price like 24s 50c, 1g 2s, or a number of copper");
-    }
-    return Math.round(total);
-  }
-
   // ------------------------------------------------- the one menu control --
   // The current value on the face, one small menu, applies on click.  Opening
   // one closes any other; a click anywhere else closes it.
@@ -168,6 +156,21 @@
       return input;
     }
 
+    // A price is typed in the three boxes every screen types money in (block
+    // 12, section 3b), and what he types is kept if he changes the kind.
+    function priceBoxes(label, note) {
+      var holder = el("span", "fieldwrap");
+      holder.appendChild(el("span", "flabel", label));
+      var boxes = window.compassMoney.make({
+        copper: chosen.price, label: label,
+        onChange: function (copper) { chosen.price = copper; }
+      });
+      holder.appendChild(boxes);
+      if (note) holder.appendChild(el("span", "fnote", note));
+      fields.appendChild(holder);
+      return boxes;
+    }
+
     var priceBox = null, unitsBox = null, marginBox = null;
     function draw() {
       var words = KINDS.filter(function (k) { return k.key === chosen.kind; })[0];
@@ -177,15 +180,13 @@
       if (chosen.kind === "enough_buy_orders") {
         unitsBox = box("how many to sell", chosen.units,
                        defaults.count_note || (defaults.units ? COUNT_IS : ""));
-        priceBox = box("above", chosen.price === null ? "" : moneyText(chosen.price),
-                       defaults.price_from || "");
+        priceBox = priceBoxes("above", defaults.price_from || "");
       } else if (chosen.kind === "over_my_cost") {
         marginBox = box("per cent above your average cost", chosen.margin,
                         defaults.average ? "you paid " + moneyText(defaults.average) : "");
       } else {
-        priceBox = box(chosen.kind === "buy_orders_at_least" ? "buy orders at or above"
-                                                            : "listings at or below",
-                       chosen.price === null ? "" : moneyText(chosen.price), "");
+        priceBox = priceBoxes(chosen.kind === "buy_orders_at_least" ? "buy orders at or above"
+                                                                   : "listings at or below", "");
       }
     }
     draw();
@@ -200,7 +201,7 @@
       err.textContent = "";
       var body = { item_id: item.id, kind: chosen.kind, price_from: chosen.price_from };
       try {
-        if (priceBox) body.price = parseMoney(priceBox.value);
+        if (priceBox) body.price = window.compassMoney.read(priceBox);
         if (unitsBox) body.units = parseInt((unitsBox.value || "").replace(/,/g, ""), 10);
         if (marginBox) body.margin = parseFloat(marginBox.value);
       } catch (e) { err.textContent = e.message; return; }
@@ -322,6 +323,169 @@
     return line;
   }
 
+  // --------------------------------------------- the flips table's controls --
+  // Block 12, section 3; the page he tried and approved (the block-11 picture,
+  // page 5).  Any head sorts, a second click turns it round; two boxes filter;
+  // one button puts it back the way it arrives.  Sorting and the boxes work on
+  // every row that passes today, not only the ten on the screen.  His sort and his
+  // boxes outlive a redraw after a sweep and another tab, and are remembered on
+  // this PC when the window is closed and opened again.
+  var FLIPS_KEPT = "compass.flips";
+
+  function flipsAsKept() {
+    var none = { sort: null, down: true, roi: null, each: null };
+    try {
+      var raw = window.localStorage.getItem(FLIPS_KEPT);
+      if (!raw) return none;
+      var said = JSON.parse(raw);
+      return { sort: typeof said.sort === "string" ? said.sort : null, down: said.down !== false,
+               roi: typeof said.roi === "number" ? said.roi : null,
+               each: typeof said.each === "number" ? said.each : null };
+    } catch (e) { return none; }
+  }
+
+  function keepFlips() {
+    try { window.localStorage.setItem(FLIPS_KEPT, JSON.stringify(state.flips)); } catch (e) { /* kept for this visit only */ }
+  }
+
+  state.flips = flipsAsKept();
+
+  //: What each head sorts by: the row's own number where its words are text.
+  var SORT_BY = { item: "item", buy: "buy", sell: "sell", each: "each", roi: "roi",
+                  aday: "aday_n", could: "could_n", tied: "tied" };
+
+  function sortValue(row, key) {
+    var value = row[SORT_BY[key] || key];
+    return value === null || value === undefined ? (key === "item" ? "" : -Infinity) : value;
+  }
+
+  function flipsPassing(box) {
+    var f = state.flips, rows = (box.rows || []).slice();
+    rows = rows.filter(function (row) {
+      if (f.roi !== null && !((row.roi || 0) >= f.roi)) return false;
+      if (f.each !== null && !((row.each || 0) >= f.each)) return false;
+      return true;
+    });
+    if (f.sort && SORT_BY[f.sort]) {
+      rows.sort(function (a, b) {
+        var x = sortValue(a, f.sort), y = sortValue(b, f.sort);
+        var d = typeof x === "string" ? String(x).localeCompare(String(y)) : x - y;
+        if (d === 0) d = (a.item || "").localeCompare(b.item || "");
+        return f.down ? -d : d;
+      });
+    }
+    return rows;
+  }
+
+  function sortBy(key) {
+    if (state.flips.sort === key) state.flips.down = !state.flips.down;
+    else { state.flips.sort = key; state.flips.down = key !== "item"; }
+    keepFlips();
+  }
+
+  function flipsHead(box, redraw) {
+    var words = box.controls || {};
+    var heading = el("div", "mrow head");
+    box.columns.forEach(function (column) {
+      var cellNode = el("span", "m-cell m-" + column.key);
+      if (!column.label) { heading.appendChild(cellNode); return; }
+      function head(key, label) {
+        var button = el("button", "sorthead" + (state.flips.sort === key ? " sorted" : ""), label);
+        button.type = "button";
+        button.dataset.sort = key;
+        if (state.flips.sort === key) button.appendChild(el("span", "sortmark", state.flips.down ? " ▾" : " ▴"));
+        button.addEventListener("click", function () { sortBy(key); redraw(); });
+        return button;
+      }
+      cellNode.appendChild(head(column.key, column.label));
+      if (column.key === "each") {
+        cellNode.appendChild(document.createTextNode(" · "));
+        cellNode.appendChild(head("roi", words.percent || "%"));
+      }
+      heading.appendChild(cellNode);
+    });
+    return heading;
+  }
+
+  function flipsLine(box, passing) {
+    var words = box.controls || {}, f = state.flips;
+    var said = (words.passed || "{count} pass today").replace("{count}", (box.rows || []).length.toLocaleString());
+    if (f.roi !== null || f.each !== null) {
+      said += " · " + (words.clear || "{count} clear your boxes").replace("{count}", passing.length.toLocaleString());
+      if (f.each !== null) said += " " + (words.clear_each || "").replace("{money}", moneyText(f.each));
+    }
+    if (f.sort) {
+      var what = f.sort === "roi" ? (words.percent_words || "% return")
+        : ((box.columns || []).filter(function (c) { return c.key === f.sort; })[0] || {}).label || f.sort;
+      var way = f.sort === "item" ? (f.down ? words.z_to_a : words.a_to_z)
+        : (f.down ? words.highest : words.lowest);
+      said += " · " + (words.sorted || "sorted by {what}, {way}").replace("{what}", what).replace("{way}", way || "");
+    }
+    return said;
+  }
+
+  function flipsControls(box, redraw) {
+    var words = box.controls || {};
+    var bar = el("div", "flipbar");
+    bar.appendChild(el("span", "muted", words.roi_before));
+    var roi = el("input", "roibox");
+    roi.type = "number";
+    roi.min = "0";
+    roi.step = "1";
+    roi.inputMode = "numeric";
+    roi.setAttribute("aria-label", words.roi_before + " " + words.roi_after);
+    roi.value = state.flips.roi === null ? "" : String(state.flips.roi);
+    roi.addEventListener("input", function () {
+      var said = parseFloat(roi.value);
+      state.flips.roi = roi.value.trim() === "" || isNaN(said) ? null : said;
+      keepFlips();
+      redraw();
+    });
+    bar.appendChild(roi);
+    bar.appendChild(el("span", "muted", words.roi_after));
+    bar.appendChild(el("span", "gapx"));
+    bar.appendChild(el("span", "muted", words.each_before));
+    // Money is typed in three boxes, by the one control (block 12, section 3b).
+    bar.appendChild(window.compassMoney.make({
+      copper: state.flips.each, label: words.each_before + " " + words.each_after,
+      onChange: function (copper) { state.flips.each = copper || null; keepFlips(); redraw(); }
+    }));
+    bar.appendChild(el("span", "muted", words.each_after));
+    bar.appendChild(el("span", "gapx"));
+    var reset = el("button", "linkish", words.reset);
+    reset.type = "button";
+    reset.addEventListener("click", function () {
+      state.flips = { sort: null, down: true, roi: null, each: null };
+      state.showAll.flips = false;
+      keepFlips();
+      render(state.data);
+    });
+    bar.appendChild(reset);
+    return bar;
+  }
+
+  function flipsTable(box, host) {
+    var words = box.controls || {};
+    function redraw() { flipsTable(box, host); }
+    host.innerHTML = "";
+    host.appendChild(flipsHead(box, redraw));
+    var passing = flipsPassing(box);
+    var shown = box.shown || 10;
+    var wide = !!state.showAll.flips;
+    (wide ? passing : passing.slice(0, shown)).forEach(function (row) {
+      host.appendChild(rowNode(box, row));
+    });
+    if (!passing.length && (box.rows || []).length) host.appendChild(el("div", "empty", words.none_clear));
+    if (passing.length > shown) {
+      var fold = el("button", "fold", wide ? words.fewer
+        : (words.more || "{count} more").replace("{count}", (passing.length - shown).toLocaleString()));
+      fold.type = "button";
+      fold.addEventListener("click", function () { state.showAll.flips = !wide; redraw(); });
+      host.appendChild(fold);
+    }
+    host.appendChild(el("div", "flipsline muted", flipsLine(box, passing)));
+  }
+
   function boxNode(box) {
     var panel = el("div", "panel");
     panel.id = "market-" + box.key;
@@ -329,6 +493,15 @@
     head.appendChild(el("h2", null, box.title));
     head.appendChild(el("div", "subline", box.subline));
     panel.appendChild(head);
+    if (box.key === "flips" && box.columns && box.columns.length && box.controls) {
+      var host = el("div", "fliptable");
+      panel.appendChild(flipsControls(box, function () { flipsTable(box, host); }));
+      panel.appendChild(host);
+      flipsTable(box, host);
+      if (box.empty) panel.appendChild(el("div", "empty", box.empty));
+      if (box.note) panel.appendChild(el("div", "footnote", box.note));
+      return panel;
+    }
     if (box.key === "watch") panel.appendChild(el("div", "formhost"));
     if (box.columns && box.columns.length) {
       var heading = el("div", "mrow head");

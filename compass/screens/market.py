@@ -101,6 +101,31 @@ FLIPS_WORKING = ("Working out what the market would take today. This reads every
 #: The fold, in the board's words.
 FLIPS_MORE = "{count:,} more that pass the same test · show"
 
+#: The table's own controls, in the words of the page he tried and approved (the
+#: block-11 picture, page 5; block 12, section 3).  The page fills in the counts,
+#: the money and the column; every word comes down from here.
+FLIPS_CONTROLS: dict[str, str] = {
+    "roi_before": "at least",
+    "roi_after": "% return",
+    "each_before": "at least",
+    "each_after": "made each",
+    "reset": "Compass's order, no boxes",
+    # The head of its own beside "you would make, each", and its name in a sentence.
+    "percent": "%",
+    "percent_words": "% return",
+    "passed": "{count} pass today",
+    "clear": "{count} clear your boxes",
+    "clear_each": "(made each: at least {money})",
+    "sorted": "sorted by {what}, {way}",
+    "highest": "highest first",
+    "lowest": "lowest first",
+    "a_to_z": "A to Z",
+    "z_to_a": "Z to A",
+    "none_clear": "No row clears both boxes today. Lower one of them.",
+    "more": "{count} more that pass the same test · show",
+    "fewer": "show the first 10 only",
+}
+
 GEMS_TITLE = "What changed in the gem store"
 GEMS_SUB = ("new · back after a while · price down · sale ends · last 30 days, newest first · "
             "{rate} at today's rate ({clock})")
@@ -281,6 +306,11 @@ def flip_row(flip: Any, now: _dt.datetime | None = None) -> dict[str, Any]:
         "aday": f"about {int(flip.a_day):,}",
         "could": f"{flip.could:,}",
         "tied": flip.tied_up,
+        # The same figures as numbers, for the table to sort and filter on every
+        # row that passes, not only the ten on the screen (block 12, section 3).
+        "roi": round(float(flip.percent) * 100.0, 2),
+        "aday_n": int(flip.a_day),
+        "could_n": int(flip.could),
         "tone": "",
         "read": read_words(flip.book_at, now),
         "book_at": flip.book_at,
@@ -310,6 +340,7 @@ def flips_box(rows: Sequence[dict[str, Any]], looked: Any = None,
                         for k, l in FLIP_COLUMNS],
             "rows": list(rows), "shown": shown, "empty": empty, "note": note, "more": more,
             "more_words": FLIPS_MORE.format(count=more) if more else "", "working": False,
+            "controls": dict(FLIPS_CONTROLS),
             # The window the movement figures were measured over, so anybody
             # checking them by hand can measure the same day.
             "measured_since": str(looked.get("since") or ""),
@@ -374,7 +405,7 @@ def gems_box(rows: Sequence[dict[str, Any]], *, rate_words: str = "", rate_at: A
 __all__ = ["TITLE", "INTRO", "INTRO_NO_READS", "WATCH_TITLE", "WATCH_SUB", "WATCH_EMPTY",
            "WATCH_EMPTY_PLAIN", "WATCH_COLUMNS", "REMOVE", "REMOVE_ASKS", "EXAMPLE",
            "EXAMPLE_ITEM", "CHECK_NOW", "watch_row", "watch_box", "example_watch",
-           "FLIP_COLUMNS", "FLIPS_NOTE", "FLIPS_EMPTY",
+           "FLIP_COLUMNS", "FLIPS_NOTE", "FLIPS_EMPTY", "FLIPS_CONTROLS",
            "FLIPS_NO_READS", "FLIPS_MORE", "FLIPS_WORKING", "flip_row", "flips_box",
            "FLIPS_TITLE", "FLIPS_SUB", "GEMS_TITLE", "GEMS_SUB", "GEMS_SUB_NO_RATE",
            "GEMS_NOTE", "GEM_COLUMNS", "GEMS_EMPTY", "GEMS_NO_HISTORY", "GEM_DAYS",
