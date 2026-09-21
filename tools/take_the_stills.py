@@ -195,41 +195,41 @@ def close_what_we_started(edge: subprocess.Popen, wait: float = 30.0) -> int:
 
 # -- the stills ------------------------------------------------------------------
 
+#: What a settled screen never says.  Either case: the Market's flips box says
+#: "Working out what the market would take today", and a still taken while it did
+#: (block 12, looking at the first run's Market) was a still of a box not yet there.
+SETTLED = "!/working out|loading your data/i.test(document.body.innerText)"
+
 #: (file name, url, what to do once it is open, what says it is ready)
 SHOTS = [
     ("1-command-center.png", "/", """
         window.compassScreens.show("command");
         if (window.compassCommand && window.compassCommand.open) window.compassCommand.open();
-     """, "document.querySelectorAll('#command .ccrow').length > 3"
-          " && !/working out|Loading your data/.test(document.body.innerText)"),
+     """, "document.querySelectorAll('#command .ccrow').length > 3 && " + SETTLED),
     ("2-projects-conflux.png", "/projects", """
         window.compassScreens.show("projects");
         if (window.compassProjects && window.compassProjects.open) window.compassProjects.open();
      """,
-     "document.querySelectorAll('#projects .planrow').length > 3"
-     " && !/Loading your data/.test(document.body.innerText)"),
+     "document.querySelectorAll('#projects .planrow').length > 3 && " + SETTLED),
     ("3-projects-obsidian-light-pants.png", "/projects", """
         const t = Array.from(document.querySelectorAll('#projects button'))
             .filter(b => /Obsidian/i.test(b.textContent || ''));
         if (t.length) t[0].click();
      """, "(document.querySelector('#plan-title')||{}).textContent === 'The plan for Obsidian Light Pants'"
-          " && document.querySelectorAll('#projects .planrow').length > 3"),
+          " && document.querySelectorAll('#projects .planrow').length > 3 && " + SETTLED),
     ("4-item-get-more-ancient-bone.png", "/item/24358", """
         const g = Array.from(document.querySelectorAll('#tabbar button'))
             .find(b => /get more/i.test(b.textContent));
         if (g) g.click();
-     """, "!document.getElementById('g-answers').hidden"
-          " && !/Loading your data/.test(document.body.innerText)"),
+     """, "!document.getElementById('g-answers').hidden && " + SETTLED),
     ("5-market.png", "/", """
         window.compassScreens.show("market");
         if (window.compassMarket && window.compassMarket.open) window.compassMarket.open();
-     """, "document.querySelectorAll('#market .mrow').length > 3"
-          " && !/Loading your data/.test(document.body.innerText)"),
+     """, "document.querySelectorAll('#market-flips .mrow').length > 3 && " + SETTLED),
     ("6-drops.png", "/", """
         window.compassScreens.show("drops");
         if (window.compassDrops && window.compassDrops.open) window.compassDrops.open();
-     """, "document.querySelectorAll('#drops .drow').length > 3"
-          " && !/Loading your data/.test(document.body.innerText)"),
+     """, "document.querySelectorAll('#drops .drow').length > 3 && " + SETTLED),
 ]
 
 
