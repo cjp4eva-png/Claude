@@ -3,7 +3,10 @@
 "Since you last looked, 23:00: 2 watch conditions met · 1 store change", from
 his board of 2026-09-14.  It counts what happened while he was not looking and
 does nothing else: nothing sounds, nothing pops up, and each part opens its own
-box on the Market screen.
+screen.  Since block 13 (section 5e, his "Agreed." of 21 September) the store
+part speaks only of what he watches: "nothing new on what you watch in the gem
+store", "2 things you watch changed in the gem store", and it opens the Gem store
+tab with its "watched" filter on.
 """
 
 from __future__ import annotations
@@ -32,32 +35,32 @@ class TheLineTests(unittest.TestCase):
 
     def test_with_nothing_to_report_it_says_so_in_his_words(self) -> None:
         self.assertEqual(f"Since you last looked, {clock(AT)}: nothing on your watch list · "
-                         "no store changes", self.said(last_looked=AT))
+                         "nothing new on what you watch in the gem store", self.said(last_looked=AT))
 
     def test_with_two_and_one_it_reads_as_the_board_writes_it(self) -> None:
         self.assertEqual(f"Since you last looked, {clock(AT)}: 2 watch conditions met · "
-                         "1 store change", self.said(last_looked=AT, met=2, store=1))
+                         "1 thing you watch changed in the gem store", self.said(last_looked=AT, met=2, store=1))
 
     def test_one_of_each_is_singular(self) -> None:
         self.assertEqual("1 watch condition met", screen.met_words(1))
-        self.assertEqual("1 store change", screen.store_words(1))
+        self.assertEqual("1 thing you watch changed in the gem store", screen.store_words(1))
 
     def test_many_of_each_is_plural_and_grouped(self) -> None:
         self.assertEqual("1,204 watch conditions met", screen.met_words(1204))
-        self.assertEqual("12 store changes", screen.store_words(12))
+        self.assertEqual("12 things you watch changed in the gem store", screen.store_words(12))
 
     def test_a_window_that_has_never_had_it_open_says_that_instead_of_a_time(self) -> None:
-        self.assertEqual("Since Compass started: nothing on your watch list · no store changes",
-                         self.said())
+        self.assertEqual("Since Compass started: nothing on your watch list · "
+                         "nothing new on what you watch in the gem store", self.said())
 
     def test_each_part_opens_its_own_box(self) -> None:
         parts = screen.quiet_line(last_looked=AT, met=1, store=1)["parts"]
-        self.assertEqual(["watch", "gems"], [p["opens"] for p in parts])
+        self.assertEqual(["watch", "gemstore:watched"], [p["opens"] for p in parts],
+                         "the store part opens the Gem store tab with 'watched' on")
 
     def test_the_note_says_it_neither_sounds_nor_pops_up(self) -> None:
         said = screen.quiet_line()["note"]
-        self.assertEqual("each part opens its box on the Market screen · nothing sounds, "
-                         "nothing pops up", said)
+        self.assertEqual("each part opens its own screen · nothing sounds, nothing pops up", said)
 
     def test_the_screen_carries_it_under_the_intro(self) -> None:
         from compass.projects import ProjectStore
@@ -82,12 +85,18 @@ class TheBoardIsWhereTheWordsCameFromTests(unittest.TestCase):
                                                 BOARD.read_text(encoding="utf-8")))
 
     def test_the_empty_words_are_on_the_board(self) -> None:
-        for said in (screen.NOTHING_WATCHED, screen.NO_STORE_CHANGES):
-            self.assertIn(said, self.board, said)
+        # The store part's words are block 13's (5e), not the board's: the board's
+        # "no store changes" counted the old box's changes, which went.
+        self.assertIn(screen.NOTHING_WATCHED, self.board)
+        self.assertIn("no store changes", self.board)
+        self.assertEqual("nothing new on what you watch in the gem store", screen.NO_STORE_CHANGES)
 
     def test_and_so_is_the_note(self) -> None:
+        # "each part opens its box on the Market screen" became "each part opens
+        # its own screen" (block 13, 5e); the rest is the board's.
         self.assertIn("each part opens its box on the Market screen", self.board)
         self.assertIn("nothing sounds, nothing pops up", self.board)
+        self.assertTrue(screen.QUIET_NOTE.endswith("nothing sounds, nothing pops up"))
 
     def test_and_the_shape_of_the_lead(self) -> None:
         self.assertIn("Since you last looked,", self.board)
@@ -147,9 +156,10 @@ class TheWindowDrawsItTests(unittest.TestCase):
         for typed in ("Since you last looked", "watch condition", "store change"):
             self.assertNotIn(typed, body, typed)
 
-    def test_a_part_opens_its_box_on_the_market_screen(self) -> None:
+    def test_a_part_opens_its_own_screen(self) -> None:
         said = (WEB / "command.js").read_text(encoding="utf-8")
-        self.assertIn("window.compassMarket.open(part.opens)", said)
+        self.assertIn("window.compassMarket.open(opens)", said)
+        self.assertIn("window.compassGemStore.open({ filter:", said)
         market = (WEB / "market.js").read_text(encoding="utf-8")
         self.assertIn("function open(lights)", market)
         self.assertIn('classList.add("lit")', market)

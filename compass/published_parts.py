@@ -25,7 +25,7 @@ WHOLE_KINDS = ("transactions",)
 #: currency rates the plans spend, the trades he wrote down by hand, and the
 #: trails he drew or walked (block 8, section 1).
 OWNER_FOLDERS = ("projects", "recipes", "alerts", "command-center", "graph", "ledger", "trails")
-OWNER_FILES = (("market", "watch.json"),)
+OWNER_FILES = (("market", "watch.json"), ("market", "gemstore-stars.json"))
 #: ...and what this PC has merged of the other PCs' journals, published at the root of
 #: owner/ so a viewer can count what is still waiting (block 3, section 4).
 OWNER_ELSEWHERE = ((("peers", "merged.json"), "owner/merged.json"),)

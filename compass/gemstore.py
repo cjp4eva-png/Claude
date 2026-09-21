@@ -1061,6 +1061,106 @@ def _bracket(source: str, sources: Sources) -> str:
     return source or "no source"
 
 
+# ------------------------------------------------- what he watches (section 5) --
+
+#: How long before a watched thing arrives Appointments starts saying so: his
+#: ruling of 20 September 16:09, "make it a month please".
+REMIND_DAYS = 30
+WATCHED_TITLE = "Watched"
+WATCHED_SUB = "the things you starred, soonest first"
+WATCHED_EMPTY = "Nothing watched yet. Press the ☆ on any row and it appears here."
+SAYS_TITLE = "What Appointments will say"
+SAYS_SUB = "on the Command Center, for the things you watch"
+SAYS_NOTHING_WATCHED = "Appointments says nothing about the gem store until you watch something."
+SAYS_NOTHING_DUE = ("Nothing you watch arrives within a month or is in the store now, so Appointments "
+                    "says nothing about the gem store.")
+NO_LONGER = "no longer in the game's store data"
+
+
+def _rank(state: State) -> tuple:
+    """Watched, soonest first: in the store by the day they leave, then coming back by
+    date, then always in the store, then out of rotation."""
+    far = _dt.datetime.max.replace(tzinfo=_dt.timezone.utc)
+    if state.fold == FOLD_NOW:
+        return (0, state.ends or far, state.name)
+    if state.fold == FOLD_COMING:
+        return (1, state.back_from or far, state.name)
+    if state.fold == FOLD_ALWAYS:
+        return (2, far, state.name)
+    return (3, far, state.name)
+
+
+def reminder(state: State, now: _dt.datetime) -> dict[str, Any] | None:
+    """One line of Appointments for one watched thing, or None when it is not due:
+    from a month before it arrives, and for as long as it is in the store with an
+    end date or a sale end."""
+    gems = state.price_now
+    if state.fold == FOLD_COMING and state.back_from is not None:
+        if state.back_from - now >= _dt.timedelta(days=REMIND_DAYS):
+            return None
+        rest = f"{'is back' if state.returning else 'arrives'} in the gem store"
+        if gems:
+            rest += f" · {gems:,} gems"
+        if state.back_to is not None:
+            rest += f" · until {day_words(state.back_to, now)}"
+        return {"key": state.key, "when": day_words(state.back_from, now), "rest": rest,
+                "says": f"{state.name} {rest}", "at": state.back_from.isoformat()}
+    if state.in_store and state.until is not None:
+        cost = f" · {gems:,} gems" if gems else ""
+        if state.on_sale and state.off:
+            cost += f", {state.off}% off"
+        left = days_until(state.until, now)
+        rest = f"is in the gem store{cost} · {left:,} day{'' if left == 1 else 's'} left"
+        return {"key": state.key, "when": f"until {day_words(state.until, now)}", "rest": rest,
+                "says": f"{state.name} {rest}", "at": state.until.isoformat()}
+    if state.in_store and state.on_sale and state.sale_until is not None:
+        # In the store for good, on sale until a day: the day is the sale's.
+        cost = f" · {gems:,} gems" if gems else ""
+        if state.off:
+            cost += f", {state.off}% off"
+        left = days_until(state.sale_until, now)
+        rest = f"is on sale in the gem store{cost} · {left:,} day{'' if left == 1 else 's'} left"
+        return {"key": state.key, "when": f"until {day_words(state.sale_until, now)}", "rest": rest,
+                "says": f"{state.name} {rest}", "at": state.sale_until.isoformat()}
+    return None
+
+
+def watched(states: Mapping[str, State], stars: Iterable[Any], now: _dt.datetime) -> dict[str, Any]:
+    """The ONE function behind the store's Watched box, the box beside it, and the
+    Command Center's "Watched in the gem store:" - so the two can never disagree."""
+    rows: list[tuple[tuple, dict[str, Any]]] = []
+    lines: list[dict[str, Any]] = []
+    stars = [star for star in stars if getattr(star, "on", False)]
+    for star in stars:
+        state = states.get(star.key)
+        if state is None:
+            # Never dropped silently: it stays, under the name it had.
+            rows.append(((4, star.name), {"key": star.key, "name": star.name, "words": NO_LONGER,
+                                          "rarity": "", "icon": "", "item_id": None, "gone": True}))
+            continue
+        words = state_words(state, now)
+        if state.in_store and state.on_sale:
+            words += " · on sale" + (f" {state.off}% off" if state.off else "")
+        if state.price_now:
+            words += f" · {state.price_now:,} gems"
+        rows.append((_rank(state), {"key": state.key, "name": state.name, "words": words,
+                                    "rarity": state.rarity, "icon": state.icon, "item_id": state.item_id,
+                                    "gone": False}))
+        line = reminder(state, now)
+        if line is not None:
+            line.update(name=state.name, rarity=state.rarity, icon=state.icon, item_id=state.item_id)
+            lines.append(line)
+    rows.sort(key=lambda pair: pair[0])
+    # Soonest first; on the same day, what leaves before what arrives.
+    lines.sort(key=lambda line: (line["at"], not str(line["when"]).startswith("until"), line["name"]))
+    return {
+        "watched": {"title": WATCHED_TITLE, "subline": WATCHED_SUB, "rows": [row for _, row in rows],
+                    "empty": WATCHED_EMPTY},
+        "says": {"title": SAYS_TITLE, "subline": SAYS_SUB, "lines": lines,
+                 "empty": SAYS_NOTHING_DUE if stars else SAYS_NOTHING_WATCHED},
+    }
+
+
 # ------------------------------------------------------------ what changed (3i) --
 
 NEW = "new"
@@ -1299,6 +1399,6 @@ __all__ = ["Sources", "Thing", "State", "Period", "Change", "load", "things", "e
            "FOLDS", "FOLD_NOW", "FOLD_ALWAYS", "FOLD_COMING", "FOLD_OUT", "SCHEDULE", "PAGE", "LIST",
            "NEW", "BACK", "BACK_UNKNOWN", "PRICE_DOWN", "SALE", "GONE", "KINDS", "WORDS", "DIRNAME",
            "FILENAME", "STATES_FILENAME", "HISTORY", "STORE_PICTURE", "MONTH_NAMES",
-           "yours_of",
+           "yours_of", "watched", "reminder", "REMIND_DAYS", "NO_LONGER",
            # the old box's, until section 6
            "entries_of", "read_copy", "changes_between"]

@@ -176,6 +176,32 @@ class TwoWritersAtOnce(unittest.TestCase):
         self.assertEqual(200, len(set(names)), "and none doubled")
         self.assertEqual(200, len({row["id"] for row in rows}), "one id each")
 
+    def test_his_stars_from_two_writers_lose_nothing(self) -> None:
+        """Block 13, section 5: the window presses stars while the merge writes the file."""
+        from compass.stars import Stars
+
+        state = temp_root() / "state"
+        errors: list[BaseException] = []
+
+        def press(mark: str) -> None:
+            try:
+                stars = Stars(state)
+                for number in range(100):
+                    stars.set(f"{mark}{number}", f"{mark}{number}", True, now=at(number))
+            except BaseException as exc:  # noqa: BLE001 - reported below
+                errors.append(exc)
+
+        threads = [threading.Thread(target=press, args=(mark,)) for mark in ("window-", "merge-")]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(120)
+        self.assertEqual([], errors)
+        rows = records.read_payload(Stars(state).path, "stars")["stars"]
+        self.assertEqual(200, len({row["key"] for row in rows}), "no star lost")
+        self.assertEqual(200, len(rows), "and none doubled")
+        self.assertEqual(200, len(Stars(state).keys()))
+
 
 class TheOtherFiles(unittest.TestCase):
     """Every file in section 1 goes through the same door."""
@@ -189,6 +215,8 @@ class TheOtherFiles(unittest.TestCase):
             "holdbacks": {"19721": {"units": 25, "note": "for Conflux"}},
             "alerts": {"rules": [{"number": n, "on": n == 1} for n in range(1, 6)]},
             "questions": {"questions": [{"id": "q1", "item_id": 1, "item": "Gift", "answered": "yes"}]},
+            # Block 13, section 5: the gem store's stars.
+            "stars": {"stars": [{"id": "star-1", "key": "GUID-1", "name": "Abaddon's Glider", "on": True}]},
         }
         for kind, payload in payloads.items():
             with self.subTest(kind=kind):

@@ -2502,7 +2502,7 @@ class AppState:
             # The recorder's own word for a skipped read: no key, nothing read.
             graph.account.not_read_for_want_of_a_key = self.account_skipped_for_want_of_a_key()
         return command_screen.build(built["store"], built["plans"], account=graph.account,
-                                    quiet=quiet,
+                                    quiet=quiet, watched=self.watched_in_the_store()["says"]["lines"],
                                     mine=self.mine(), names=graph.reference.items,
                                     events=self.events(), spots=self.spots(), graph=graph,
                                     archive=self.settings.storage.directory,
@@ -2516,6 +2516,74 @@ class AppState:
                                            # Which schedule entry a pinned boss or
                                            # chest is (block 12, section 5b).
                                            **self._schedule_pairing(reference)})
+
+    # ------------------------------------------------ the gem store (block 13) --
+
+    #: The store's states are kept this long: every payload asks, and a thing's
+    #: state moves at 16:00 UTC and when a load lands, never within a minute.
+    STORE_SECONDS = 60.0
+
+    def store_view(self, now: _dt.datetime | None = None) -> dict[str, Any]:
+        """Every thing of the gem store and its state, kept a minute (block 13, 3)."""
+        from . import gemstore
+
+        now = now or _dt.datetime.now(tz=_dt.timezone.utc)
+        with self.lock:
+            kept = getattr(self, "_store_view", None)
+        if kept is not None and abs((now - kept["now"]).total_seconds()) < self.STORE_SECONDS:
+            sources = gemstore.load(self.settings.reference.directory, viewer=self.viewer)
+            if sources is kept["sources"]:
+                return kept
+        sources = gemstore.load(self.settings.reference.directory, viewer=self.viewer)
+        found = gemstore.things(sources)
+        by_guid = {thing.guid: thing for thing in found if thing.guid}
+        states = {thing.key: gemstore.state_of(thing, sources, now, by_guid=by_guid) for thing in found}
+        view = {"now": now, "sources": sources, "things": {thing.key: thing for thing in found},
+                "by_guid": by_guid, "states": states}
+        with self.lock:
+            self._store_view = view
+        return view
+
+    def stars(self) -> Any:
+        from .stars import Stars
+
+        return Stars(self.settings.storage.state_directory)
+
+    def star(self, body: Mapping[str, Any]) -> dict[str, Any]:
+        """A press on a gem store star: on or off (block 13, section 5b)."""
+        key = str(body.get("key") or "").strip()
+        if not key:
+            return {"error": "which thing? the star came without one"}
+        name = str(body.get("name") or "").strip()
+        on = bool(body.get("on"))
+        state = self.store_view()["states"].get(key)
+        stars = self.stars()
+        stars.set(key, name or (state.name if state is not None else key), on)
+        self.log.info("gem store star %s", fields(thing=name or key, on=on))
+        # The two boxes come back with the answer: the page redraws them from
+        # what was kept, never from what it guessed.
+        return {"ok": True, "key": key, "on": on, **self.watched_payload()}
+
+    def watched_payload(self, now: _dt.datetime | None = None) -> dict[str, Any]:
+        """Which things are starred, and the two boxes (block 13, 5b and 5c)."""
+        boxes = self.watched_in_the_store(now)
+        try:
+            starred = sorted(self.stars().keys())
+        except Exception:  # noqa: BLE001 - an unreadable file is said in the log, never fatal
+            starred = []
+        return {"starred": starred, "watched": boxes["watched"], "says": boxes["says"]}
+
+    def watched_in_the_store(self, now: _dt.datetime | None = None) -> dict[str, Any]:
+        """The Watched box, the box beside it and Appointments' lines: one function."""
+        from . import gemstore
+
+        view = self.store_view(now)
+        try:
+            stars = self.stars().watched()
+        except Exception as exc:  # noqa: BLE001 - an unreadable file is said, never fatal
+            self.log.warning("gem store stars not read: %s", exc)
+            stars = []
+        return gemstore.watched(view["states"], stars, view["now"])
 
     @staticmethod
     def _schedule_pairing(reference: Path) -> dict[str, Any]:
@@ -2566,7 +2634,14 @@ class AppState:
 
         since = self.last_looked()
         met = len(read_log(self.settings.storage.state_directory, kind=KIND_WATCH, since=since))
-        store = len(changes_for(self.settings, since=since))
+        # Of what moved in the store since he last looked, only what he watches,
+        # and only arrivals, returns, sales and departures (block 13, 5e).
+        try:
+            starred = self.stars().keys()
+        except Exception:  # noqa: BLE001 - no stars read is no stars
+            starred = set()
+        store = len({change.key for change in changes_for(self.settings, since=since)
+                     if change.key in starred and change.kind in ("new", "back", "sale", "gone")})
         # And the forges nobody had to be asked about, said once (block 4, section 1.3).
         forged = [forged_words(r) for r in
                   matched_forges(self.settings.storage.state_directory, since=since)]
@@ -4603,6 +4678,8 @@ class CompassHandler(BaseHTTPRequestHandler):
                 self._json(state.map_list())
             elif path == "/api/market":
                 self._json(state.market_screen())
+            elif path == "/api/gemstore/watched":
+                self._json(state.watched_payload())
             elif path == "/api/command":
                 self._json(state.command_center())
             elif path == "/api/command/search":
@@ -4837,6 +4914,12 @@ class CompassHandler(BaseHTTPRequestHandler):
                 self._json({"error": str(exc)}, 400)
             except NotReady as exc:
                 self._json({"error": f"the data is still loading ({exc})"}, 503)
+            return
+        if parsed.path == "/api/gemstore/star":
+            try:
+                self._json(self.state.star(body))
+            except (KeyError, ValueError, TypeError, OSError) as exc:
+                self._json({"error": str(exc)}, 400)
             return
         if parsed.path == "/api/watch":
             try:

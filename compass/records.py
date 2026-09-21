@@ -132,6 +132,12 @@ KINDS: dict[str, RecordFile] = {
                          named_by=lambda row: f"trail:{row.get('map_id')}:"
                                               f"{str(row.get('name') or '').lower()}",
                          what="your trails"),
+    # The gem store things he starred (block 13, section 5): one record per
+    # thing, its id made from the thing's key, a star taken off kept as "off"
+    # rather than removed, so the latest press on either PC wins.
+    "stars": RecordFile("stars", ("market", "gemstore-stars.json"), ("stars",),
+                        named_by=lambda row: f"star:{row.get('key')}",
+                        what="the gem store things you watch"),
 }
 
 

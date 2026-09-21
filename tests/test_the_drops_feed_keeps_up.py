@@ -34,6 +34,7 @@ from compass import blackbox
 from compass.server import AppState, make_server
 
 from tests.compass_support import make_settings, temp_root
+from tests.page_files import page_files
 from tests.test_blackbox_reader import SCHEMA
 
 #: What the writer process does: insert one event, commit, and leave the file
@@ -433,9 +434,7 @@ def a_page(folder: Path) -> None:
 
     from tests.test_the_map_engine_redraws import WEB
 
-    for name in ("app.js", "market.js", "drops.js", "alerts.js", "projects.js", "map.js",
-                 "command.js", "chip.js", "icon.js", "money.js", "countdown.js", "trails.js", "app.css",
-                 "tokens.css"):
+    for name in page_files():
         shutil.copyfile(WEB / name, folder / name)
     html = (WEB / "index.html").read_text(encoding="utf-8")
     html = html.replace('src="/static/', 'src="/').replace('href="/static/', 'href="/')

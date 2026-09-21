@@ -72,7 +72,7 @@ class TheRecordTravelsTests(TwoPCs):
             found = gemstore.changes_for(self.settings)
             quiet = command_screen.quiet_line(last_looked="", met=0, store=len(found))
         said = [part for part in quiet["parts"] if part["key"] == "gems"][0]
-        self.assertEqual("2 store changes", said["words"])
+        self.assertEqual("2 things you watch changed in the gem store", said["words"])
         self.assertEqual(2, said["count"])
 
     def test_a_viewer_writes_nothing_of_it(self) -> None:

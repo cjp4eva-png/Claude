@@ -636,7 +636,9 @@ def map_panel() -> dict[str, Any]:
 APPOINTMENTS_TITLE = "Appointments"
 APPOINTMENTS_SUBLINE = ("things done at a set time or once a day: metas, timed bosses, "
                         "convergences, festival events, fractals, dungeons · the ones your plans "
-                        "need, and the ones you pinned")
+                        "need, and the ones you pinned · and what you watch in the gem store")
+#: The third part, shown only when it has lines (block 13, section 5d).
+WATCHED_IN_THE_STORE = "Watched in the gem store:"
 NO_TIMED_META = "None of your plans needs a timed meta today."
 #: ...and what that line says before the plans exist, because "none of your
 #: plans needs one" is a claim about plans nobody has read yet.
@@ -663,7 +665,8 @@ def _when_the_meta_runs(line: Any, now: _dt.datetime) -> str:
 def appointments(store: ProjectStore, plans: Mapping[str, Plan], mine: Any,
                  events: Mapping[str, Mapping[str, Any]] | None = None,
                  now: _dt.datetime | None = None, reading: bool = False,
-                 account: Any = None, lists: Any = None) -> dict[str, Any]:
+                 account: Any = None, lists: Any = None,
+                 watched: Sequence[Mapping[str, Any]] | None = None) -> dict[str, Any]:
     """What today asks of him at a set time: his plans' needs, and his pins.
 
     A pinned world boss or map chest carries both halves: the time from the
@@ -735,7 +738,11 @@ def appointments(store: ProjectStore, plans: Mapping[str, Plan], mine: Any,
     return {"title": APPOINTMENTS_TITLE, "subline": APPOINTMENTS_SUBLINE,
             "needed": needed, "pinned": pinned,
             "none_needed": NO_TIMED_META_UNREAD if reading else NO_TIMED_META,
-            "none_pinned": NO_PINS, "pin_box": PIN_BOX}
+            "none_pinned": NO_PINS, "pin_box": PIN_BOX,
+            # What he watches in the gem store, in the very lines the store's own
+            # "What Appointments will say" shows - one function makes both
+            # (compass.gemstore.watched, block 13, section 5d).
+            "watched_title": WATCHED_IN_THE_STORE, "watched": [dict(one) for one in (watched or ())]}
 
 
 # ------------------------------------------------------ what is shut -----
@@ -1286,12 +1293,15 @@ SINCE = "Since you last looked, {clock}:"
 #: ...and what it says on a window that has never had this screen open.
 SINCE_FIRST = "Since Compass started:"
 NOTHING_WATCHED = "nothing on your watch list"
-NO_STORE_CHANGES = "no store changes"
+#: The store part speaks of what he watches only (block 13, 5e; his "Agreed.").
+NO_STORE_CHANGES = "nothing new on what you watch in the gem store"
 MET = "{count:,} watch condition met"
 MET_MANY = "{count:,} watch conditions met"
-STORE_CHANGE = "{count:,} store change"
-STORE_CHANGES = "{count:,} store changes"
-QUIET_NOTE = "each part opens its box on the Market screen · nothing sounds, nothing pops up"
+STORE_CHANGE = "{count:,} thing you watch changed in the gem store"
+STORE_CHANGES = "{count:,} things you watch changed in the gem store"
+QUIET_NOTE = "each part opens its own screen · nothing sounds, nothing pops up"
+#: What the store part opens: the Gem store tab with the "watched" filter on.
+OPENS_THE_WATCHED = "gemstore:watched"
 #: How many forges are said before the rest are folded into "and N more".
 FORGES_SHOWN = 3
 
@@ -1339,7 +1349,7 @@ def quiet_line(*, last_looked: str = "", met: int = 0, store: int = 0,
     parts = [
         {"key": "watch", "words": met_words(int(met)), "count": int(met), "opens": "watch"},
         {"key": "gems", "words": store_words(int(store)), "count": int(store),
-         "opens": "gems"},
+         "opens": OPENS_THE_WATCHED},
     ]
     if forged:
         parts.append({"key": "forged", "words": forged_words(forged), "count": len(forged),
@@ -1360,6 +1370,7 @@ def build(store: ProjectStore, plans: Mapping[str, Plan], *, account: Any = None
           pricing: bool = False, reading: bool = False, reading_seconds: float | None = None,
           reading_project: str = "", reading_done: int = 0,
           quiet: dict[str, Any] | None = None,
+          watched: Sequence[Mapping[str, Any]] | None = None,
           now: _dt.datetime | None = None) -> dict[str, Any]:
     """Everything the screen shows, in the order it shows it.
 
@@ -1407,7 +1418,7 @@ def build(store: ProjectStore, plans: Mapping[str, Plan], *, account: Any = None
         # section 9).
         "shut": what_is_shut(store, plans),
         "appointments": appointments(store, plans, mine, events, now, reading,
-                                     account=account, lists=lists),
+                                     account=account, lists=lists, watched=watched),
         "checklist": checklist(account, mine, store, plans, names, now, lists, spots, graph,
                                archive, reading),
     }

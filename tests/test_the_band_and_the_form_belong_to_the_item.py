@@ -34,6 +34,7 @@ import threading
 import unittest
 from pathlib import Path
 
+from tests.page_files import page_files
 from tests.test_the_map_engine_redraws import WEB, edge
 
 #: What the fake server answers.  Only what these three journeys touch.
@@ -164,9 +165,7 @@ HELPERS = """
 
 def a_page(folder: Path) -> Path:
     """The real window, with a fake server in front of it."""
-    for name in ("app.js", "market.js", "drops.js", "alerts.js", "projects.js", "map.js",
-                 "command.js", "chip.js", "icon.js", "money.js", "countdown.js", "trails.js", "app.css",
-                 "tokens.css"):
+    for name in page_files():
         shutil.copyfile(WEB / name, folder / name)
     html = (WEB / "index.html").read_text(encoding="utf-8")
     # Absolute, because the page is served at /item/<id> as the real window is:

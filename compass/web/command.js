@@ -392,6 +392,22 @@
       line.appendChild(detail);
       mount.appendChild(line);
     });
+    // What he watches in the gem store: the very lines the store's own "What
+    // Appointments will say" shows, made by one function (block 13, 5d).  The
+    // part is there only when it has lines.
+    if ((a.watched || []).length) {
+      mount.appendChild(el("div", "apptwatched", a.watched_title));
+      a.watched.forEach(function (row) {
+        var line = el("div", "check");
+        var name = el("span", "name");
+        window.compassIcon.before(name, row);
+        name.appendChild(document.createTextNode(row.name));
+        line.appendChild(name);
+        line.appendChild(el("span", "state", row.when));
+        line.appendChild(el("span", "detail", row.rest));
+        mount.appendChild(line);
+      });
+    }
     var pick = picker($("cc-pin"), { placeholder: a.pin_box, search: searchFor,
       onPick: function (o) {
         post("/api/command/pin", { what: o.what, kind: o.kind, key: o.key }).then(function () {
@@ -535,9 +551,9 @@
   // Told by the one function that decides which screen is shown.
   function shown(name) { state.showing = name === "command"; }
 
-  // "Since you last looked, 23:00: 2 watch conditions met · 1 store change".
-  // Each part opens its own box on the Market screen.  Nothing sounds and
-  // nothing pops up: this line is the whole of how he is told.
+  // "Since you last looked, 23:00: 2 watch conditions met · nothing new on what
+  // you watch in the gem store".  Each part opens its own screen.  Nothing
+  // sounds and nothing pops up: this line is the whole of how he is told.
   function renderQuiet(quiet) {
     var line = $("cc-quiet");
     if (!line) return;
@@ -550,7 +566,13 @@
       var link = el("button", "linkish", part.words);
       link.type = "button";
       link.addEventListener("click", function () {
-        if (window.compassMarket) window.compassMarket.open(part.opens);
+        // The store part opens the Gem store tab with "watched" on (block 13, 5e).
+        var opens = String(part.opens || "");
+        if (opens.indexOf("gemstore") === 0 && window.compassGemStore) {
+          window.compassGemStore.open({ filter: opens.split(":")[1] || "" });
+        } else if (window.compassMarket) {
+          window.compassMarket.open(opens);
+        }
       });
       line.appendChild(link);
     });
