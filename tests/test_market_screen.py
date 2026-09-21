@@ -57,9 +57,11 @@ class TheThreeBoxesAreTheBoardsTests(unittest.TestCase):
             self.built["boxes"][1]["subline"])
 
     def test_the_gem_store_note_is_his(self) -> None:
+        # Block 13, section 4: "yours?" answers for every kind of unlock now, and
+        # "cannot tell" left the store.
         self.assertEqual(
-            '"you own this" is shown only for skins, which the API can confirm; for outfits, '
-            'emotes and the rest it says "cannot tell", never a guess.',
+            '"Yours?" comes from your account as the recorder last read it. For things that are '
+            'used up nothing can tell, and the cell stays empty.',
             self.built["boxes"][2]["note"])
 
     def test_the_title_is_the_one_word(self) -> None:

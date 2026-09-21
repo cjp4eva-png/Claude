@@ -131,8 +131,8 @@ GEMS_SUB = ("new · back after a while · price down · sale ends · last 30 day
             "{rate} at today's rate ({clock})")
 GEMS_SUB_NO_RATE = ("new · back after a while · price down · sale ends · last 30 days, "
                     "newest first")
-GEMS_NOTE = ('"you own this" is shown only for skins, which the API can confirm; for outfits, '
-             'emotes and the rest it says "cannot tell", never a guess.')
+GEMS_NOTE = ('"Yours?" comes from your account as the recorder last read it. For things that are '
+             'used up nothing can tell, and the cell stays empty.')
 
 #: The columns of a gem store row.  The board shows this box empty, so it names
 #: no columns; these are what its own sentence asks for - item, section, gems

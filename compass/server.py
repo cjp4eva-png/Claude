@@ -1761,23 +1761,34 @@ class AppState:
         nothing is worked out from one.  What he owns is shown only for skins,
         which the API can confirm, and reads "cannot tell" for everything else.
         """
-        from .gemstore import GONE, changes_for, owns, skins_by_name
+        from . import gemstore
+        from .gemstore import GONE, changes_for
         from .screens import market as screen
 
         since = (now - _dt.timedelta(days=screen.GEM_DAYS)).isoformat()
         changes = changes_for(self.settings, since=since)
         exchange = getattr(graph.market, "exchange", None)
-        by_name = self.skin_names()
         account = getattr(graph, "account", None)
-        owned = getattr(account, "skins", None) if getattr(account, "skins_read", False) else None
+        # "yours?" from the one function on the account's side, for every kind
+        # of unlock (block 13, section 4); nothing where nothing can tell.
+        from .viewer import is_viewer
+
+        sources = gemstore.load(self.settings.reference.directory, viewer=is_viewer(self.settings))
+        found = gemstore.things(sources)
+        by_guid = {thing.guid: thing for thing in found if thing.guid}
+        by_name: dict[str, Any] = {}
+        for thing in found:
+            for name in (thing.name, *thing.list_names):
+                by_name.setdefault(name, thing)
         rows = []
         for change in changes:
             # What it would cost him, so the buy side of the ladder: an offer
             # priced in gems costs the gold it takes to get those gems.
             gold = (exchange.coins_to_buy_gems(change.gems)
                     if (exchange is not None and change.gems and change.kind != GONE) else None)
-            rows.append(screen.gem_row(change, gold=gold,
-                                       owned=owns(change.item, by_name, owned), now=now))
+            thing = by_name.get(change.item) or by_name.get(gemstore.plain(change.item))
+            answer = gemstore.yours_of(thing, account, sources, by_guid) if thing is not None else None
+            rows.append(screen.gem_row(change, gold=gold, owned=answer.words if answer else "", now=now))
         listed, on_sale, checked = self._gem_store_counts()
         return screen.gems_box(rows, rate_words=self._gem_rate_words(exchange),
                                rate_at=getattr(exchange, "observed_at", ""),
@@ -1794,8 +1805,6 @@ class AppState:
             found = getattr(self, "_skin_names", None)
         if found is not None:
             return found
-        from .gemstore import skins_by_name
-
         rows: dict[int, dict[str, Any]] = {}
         path = Path(self.settings.reference.directory) / "api-skins" / "skins.jsonl"
         try:
@@ -1808,7 +1817,12 @@ class AppState:
                     rows[int(row["id"])] = row
         except OSError:
             rows = {}
-        found = skins_by_name(rows)
+        # Only the names that belong to exactly one skin: two skins sharing a
+        # name is nobody, and picking one would be a guess.
+        named: dict[str, list[int]] = {}
+        for skin_id, row in rows.items():
+            named.setdefault(str(row.get("name") or "").strip(), []).append(skin_id)
+        found = {name: ids[0] for name, ids in named.items() if name and len(ids) == 1}
         with self.lock:
             self._skin_names = found
         return found

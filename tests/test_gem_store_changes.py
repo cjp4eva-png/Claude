@@ -144,28 +144,10 @@ class OneCopyADayTests(unittest.TestCase):
 
 
 class YouOwnThisTests(unittest.TestCase):
-    def by_name(self) -> dict[str, int]:
-        return gemstore.skins_by_name({1: {"name": "Swaggering Cape"},
-                                       2: {"name": "Twin"}, 3: {"name": "Twin"}})
-
-    def test_a_skin_he_has_unlocked_reads_you_own_this(self) -> None:
-        self.assertEqual("you own this",
-                         gemstore.owns("Swaggering Cape", self.by_name(), {1, 99}))
-
-    def test_a_skin_he_has_not_reads_cannot_tell_and_not_no(self) -> None:
-        """"cannot tell" and "you do not own this" are different claims, and
-        only one of them is true of an offer the API cannot speak for."""
-        self.assertEqual("cannot tell", gemstore.owns("Swaggering Cape", self.by_name(), {99}))
-
-    def test_an_offer_that_is_not_a_skin_reads_cannot_tell(self) -> None:
-        self.assertEqual("cannot tell",
-                         gemstore.owns('"/Breakdance" Emote Tome', self.by_name(), {1}))
-
-    def test_a_name_two_skins_share_is_nobody_and_reads_cannot_tell(self) -> None:
-        self.assertEqual("cannot tell", gemstore.owns("Twin", self.by_name(), {2, 3}))
-
-    def test_with_the_skins_never_read_everything_reads_cannot_tell(self) -> None:
-        self.assertEqual("cannot tell", gemstore.owns("Swaggering Cape", self.by_name(), None))
+    """Rewritten onto the one function on the account's side (block 13, section 4):
+    the skin-name lookup these asked left, and "cannot tell" left the store with it.
+    Every kind is tests.test_yours_for_every_unlock now; what still proves
+    something about the skins is here."""
 
     def test_the_recorders_slow_cycle_asks_for_them(self) -> None:
         from compass.account import AREA_ROWS, SLOW_AREAS
@@ -182,6 +164,13 @@ class YouOwnThisTests(unittest.TestCase):
         state._account_values([{"kind": "skins", "value": [1, 2, 3]}])
         self.assertEqual({1, 2, 3}, state.skins)
         self.assertTrue(state.skins_read)
+
+    def test_with_the_skins_never_read_nothing_is_said(self) -> None:
+        from compass.account import AccountState
+        from compass.unlocks import UnlockIndex, owns
+
+        self.assertIsNone(owns({"id": 1, "name": "Swaggering Cape Skin", "details": {"skins": [1]}},
+                               AccountState(), UnlockIndex()))
 
 
 class TheBoxTests(unittest.TestCase):
@@ -220,8 +209,8 @@ class TheBoxTests(unittest.TestCase):
         self.assertEqual(10, box["shown"])
         self.assertEqual(4, box["more"])
 
-    def test_the_footnote_says_why_most_rows_cannot_tell(self) -> None:
-        self.assertIn("never a guess", screen.gems_box([])["note"])
+    def test_the_footnote_says_where_yours_comes_from(self) -> None:
+        self.assertIn("as the recorder last read it", screen.gems_box([])["note"])
 
     def test_the_last_thirty_days(self) -> None:
         self.assertEqual(30, screen.GEM_DAYS)

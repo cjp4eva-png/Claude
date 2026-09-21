@@ -239,6 +239,8 @@ class Sources:
     #: What was missing when these were read, said on the screen, never hidden.
     missing: list[str] = field(default_factory=list)
     gw2app: Any = None
+    #: Which item unlocks what (compass.unlocks), read with the items.
+    unlocks: Any = None
 
     def gw2app_price(self, item_id: int | None) -> tuple[int, int] | None:
         """gw2.app's "Gem Store" seller for this item: (gems, how many), the smallest offer."""
@@ -354,6 +356,9 @@ def _read(root: Path, *, items: bool, viewer: bool) -> Sources:
     found.addon = _addon_prices(root)
     if items:
         _read_items(root, found)
+        from .unlocks import index_for
+
+        found.unlocks = index_for(root)
     try:
         from .graph.gw2app_data import Gw2AppData
 
@@ -874,6 +879,14 @@ def _regular(thing: Thing, sources: Sources, asked: list[str]) -> tuple[int | No
 def _what_it_is(said: State, thing: Thing, sources: Sources, by_guid: Mapping[str, Thing]) -> None:
     item = thing.item or {}
     said.kind = kind_of(thing, item)
+    if said.kind in (STORE_ITEM, "container") and sources.unlocks is not None:
+        # The API files some unlocks as plain content ("Ghostly Mail Courier");
+        # the unlock list that names the item says what it is.
+        from .unlocks import KIND_WORDS
+
+        what = sources.unlocks.of_item(item)
+        if what is not None and what[0] != "skins":
+            said.kind = KIND_WORDS.get(what[0], said.kind)
     said.rarity = str(item.get("rarity") or "").lower()
     said.chat_link = str(item.get("chat_link") or "")
     said.description = str(item.get("description") or "") or str(thing.history.get("description") or "")
@@ -930,6 +943,22 @@ def kind_of(thing: Thing, item: Mapping[str, Any]) -> str:
     if not item and _STORY.match(thing.name):
         return STORY
     return STORE_ITEM
+
+
+def yours_of(thing: Thing, account: Any, sources: Sources,
+             by_guid: Mapping[str, Thing] | None = None) -> Any:
+    """"yours?" for one thing (block 13, section 4): what its item unlocks against
+    his account, a bundle through its parts; None where nothing can tell."""
+    from .unlocks import owns, owns_parts
+
+    index = sources.unlocks
+    if index is None:
+        return None
+    contents = thing.entry.get("contents") or {}
+    if contents:
+        parts = [(by_guid or {}).get(str(guid)) for guid in contents]
+        return owns_parts([part.item for part in parts if part is not None], account, index)
+    return owns(thing.item, account, index)
 
 
 def everything(sources: Sources, now: _dt.datetime) -> list[State]:
@@ -1214,11 +1243,7 @@ def read_changes_at(path: Path, *, since: str = "") -> list[Change]:
     return out
 
 
-# What the old box asked of the list copies and of the skins; section 4 replaces
-# the skins' answer and section 6 retires the old box with the rest.
-
-OWNED = "you own this"
-from .everywhere import CANNOT_TELL  # noqa: E402 - the old box's words, until section 4
+# What the old box asked of the list copies; section 6 retires it with the box.
 
 
 def entries_of(document: Any) -> dict[str, dict[str, Any]]:
@@ -1267,22 +1292,6 @@ def changes_between(before: Mapping[str, Mapping[str, Any]], after: Mapping[str,
     return out
 
 
-def skins_by_name(skins: Mapping[int, Any]) -> dict[str, int]:
-    found: dict[str, list[int]] = {}
-    for skin_id, skin in (skins or {}).items():
-        name = str(getattr(skin, "name", "") or (skin.get("name") if isinstance(skin, Mapping) else "")).strip()
-        if name:
-            found.setdefault(name, []).append(int(skin_id))
-    return {name: ids[0] for name, ids in found.items() if len(ids) == 1}
-
-
-def owns(item: str, by_name: Mapping[str, int], owned: Any) -> str:
-    skin = by_name.get(str(item or "").strip())
-    if skin is None or owned is None:
-        return CANNOT_TELL
-    return OWNED if int(skin) in owned else CANNOT_TELL
-
-
 __all__ = ["Sources", "Thing", "State", "Period", "Change", "load", "things", "everything", "state_of",
            "kind_of", "state_words", "sale_words", "in_the_store_words", "habit_words", "day_words",
            "date_words", "days_until", "snapshot", "changes_between_states", "note_what_changed",
@@ -1290,5 +1299,6 @@ __all__ = ["Sources", "Thing", "State", "Period", "Change", "load", "things", "e
            "FOLDS", "FOLD_NOW", "FOLD_ALWAYS", "FOLD_COMING", "FOLD_OUT", "SCHEDULE", "PAGE", "LIST",
            "NEW", "BACK", "BACK_UNKNOWN", "PRICE_DOWN", "SALE", "GONE", "KINDS", "WORDS", "DIRNAME",
            "FILENAME", "STATES_FILENAME", "HISTORY", "STORE_PICTURE", "MONTH_NAMES",
-           # the old box's, until sections 4 and 6
-           "entries_of", "read_copy", "changes_between", "skins_by_name", "owns", "OWNED", "CANNOT_TELL"]
+           "yours_of",
+           # the old box's, until section 6
+           "entries_of", "read_copy", "changes_between"]

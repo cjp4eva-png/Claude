@@ -744,6 +744,27 @@ class AreaStatus:
         return "not observed since" if self.last_observed else "never looked"
 
 
+#: The account's unlock lists read for "yours?" beside the skins (block 13, 4).
+UNLOCK_LISTS = ("outfits", "gliders", "minis", "mailcarriers", "finishers", "novelties", "emotes",
+                "jadebots", "mount_skins", "skiffs")
+
+
+def unlock_ids(kind: str, value: Any) -> set[Any]:
+    """One unlock list's ids: an emote is a word, a finisher counts once it is
+    permanent (uses of one are not owning it), the rest are numbers."""
+    found: set[Any] = set()
+    for one in value or ():
+        if kind == "emotes":
+            if str(one).strip():
+                found.add(str(one))
+        elif kind == "finishers":
+            if isinstance(one, Mapping) and one.get("id") is not None and one.get("permanent"):
+                found.add(int(one["id"]))
+        elif str(one).lstrip("-").isdigit():
+            found.add(int(one))
+    return found
+
+
 @dataclass
 class AccountState:
     """The latest snapshots, in the shape the graph asks questions of."""
@@ -773,6 +794,11 @@ class AccountState:
     #: False until a read has actually carried them, so unread and none-owned
     #: never read the same.
     skins_read: bool = False
+    #: Every other unlock list of his account, by the recorder's own name for
+    #: it - outfits, gliders, minis, mail carriers, finishers, novelties, emotes,
+    #: jade bots, mount skins, skiffs - present only once a read has carried it
+    #: (block 13, section 4: "yours?" for every kind of unlock).
+    unlocks: dict[str, set[Any]] = field(default_factory=dict)
     wallet: dict[int, int] = field(default_factory=dict)
     daily_done: set[str] = field(default_factory=set)
     #: The Wizard's Vault panels, as the game shows them.  None until read -
@@ -1160,6 +1186,8 @@ class AccountState:
             elif kind == "skins":
                 self.skins = {int(i) for i in (row.get("value") or ()) if str(i).isdigit()}
                 self.skins_read = True
+            elif kind in UNLOCK_LISTS:
+                self.unlocks[kind] = unlock_ids(kind, row.get("value"))
             elif kind == "wallet":
                 self.wallet = {int(c["id"]): int(c.get("value") or 0) for c in (row.get("value") or ())
                                if isinstance(c, Mapping) and "id" in c}
