@@ -50,10 +50,6 @@
     return b;
   }
 
-  // The clock mark, drawn once in app.js so this screen and the plan's own tab
-  // cannot show two different clocks.
-  var clockMark = window.compassMarks.clock;
-
   // The jumper's mark: an up-arrow beside the number of a line that is ahead of
   // higher-priority work.  The clock says "this has a deadline"; the arrow says
   // "and that is why it is up here".
@@ -170,22 +166,19 @@
     proj.appendChild(el("span", null, a.project));
     row.appendChild(proj);
     var what = el("span", "c-what");
-    // The clock goes in front of every line whose clock is already running, not
-    // only the ones that jumped: the mark is about the deadline, not the order.
-    if (a.start_now || a.start_now_at) what.appendChild(clockMark());
     // One line, one thing: its picture stands in front of it.  A folded trip
     // names a place rather than a thing and carries none (block 11, section 11).
     window.compassIcon.before(what, a);
     what.appendChild(el("span", null, a.what));
-    if (a.start_now || a.start_now_at) {
-      what.appendChild(el("span", "chip startnow", a.start_now_at
-        ? "START NOW · " + a.start_now_at
-        : "START NOW · " + a.start_now + " DAY" + (a.start_now === 1 ? "" : "S")));
-    }
     if (a.show_the) {
       what.appendChild(clicky("fold linkish", a.show_the, function () { showBehind(wrap, a); },
                               "the steps this one trip covers"));
     }
+    // The clock goes on every line whose clock is already running, not only the
+    // ones that jumped: the mark is about the deadline, not the order.  It sits
+    // inside the START NOW chip, on its own line under the name, as on the plan
+    // (block 12, section 5c).
+    if (a.start_now || a.start_now_at) what.appendChild(window.compassMarks.startNow(a));
     row.appendChild(what);
     row.appendChild(el("span", "c-time", a.time));
     var marked = el("span", "c-marked");

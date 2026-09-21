@@ -391,10 +391,8 @@
         cell.classList.add("kind");
         cell.textContent = line.kind;
       } else if (c.key === "step") {
+        cell.classList.add("stepcell");
         if (line.group) cell.classList.add("under");
-        // The same amber clock the Command Center puts on this line: a step
-        // whose clock is already running says so on whichever screen he reads.
-        if (line.start_now || line.start_now_at) cell.appendChild(window.compassMarks.clock());
         // The game's own picture before the name, the one shared control
         // (block 11, section 11).
         window.compassIcon.before(cell, line);
@@ -403,15 +401,6 @@
           cell.appendChild(clicky("fold linkish", line.ways_label + " \u25be", function () {
             waysFold(d, line, row);
           }, "the ways of getting the rest of this, cheapest by coin"));
-        }
-        if (line.start_now || line.start_now_at) {
-          // A line that waits for days says how many; one that waits for a
-          // clock says the time, because "0 DAYS" is not what a meta waits for.
-          var chip = el("span", "chip startnow", line.start_now_at
-            ? "START NOW · " + line.start_now_at
-            : "START NOW · " + line.start_now + " DAY" + (line.start_now === 1 ? "" : "S"));
-          if (line.start_now_because) chip.title = line.start_now_because;
-          cell.appendChild(chip);
         }
         if (line.other_ways) {
           cell.appendChild(clicky("linkish", "other ways ↗", function () { otherWays(d, line); },
@@ -424,6 +413,11 @@
           cell.appendChild(clicky("linkish", "record how it is made", function () { otherWays(d, line); },
                                   "the wiki and the addon database do not know this one; tell Compass yourself"));
         }
+        // A step whose clock is already running says so on whichever screen he
+        // reads, in the same chip, on its own line under the name.  A line that
+        // waits for days says how many; one that waits for a clock says the
+        // time, because "0 DAYS" is not what a meta waits for.
+        if (line.start_now || line.start_now_at) cell.appendChild(window.compassMarks.startNow(line));
       } else if (c.key === "need") {
         cell.textContent = Number(line.need).toLocaleString();
       } else if (c.key === "have") {

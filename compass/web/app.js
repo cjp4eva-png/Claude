@@ -56,7 +56,27 @@ window.compassMarks = (function () {
     svg.setAttribute("aria-label", "a time gate: its clock runs whether you look or not");
     return svg;
   }
-  return { clock: clock };
+  /* The START NOW chip, on a line of its own under the name, with the amber
+     clock inside it, clock first (block 12, section 5c).  The clock used to
+     stand in front of the icon and pushed that row's name 20 px right of every
+     other name in the column; the chip sat beside a short name and dropped
+     under a long one.  Plan rows and Do next draw it with this one function.
+     A row with the clock and no words shows the clock where the chip would be. */
+  function startNow(line) {
+    var holder = document.createElement("div");
+    holder.className = "startnowline";
+    var words = line.start_now_at ? "START NOW · " + line.start_now_at
+      : line.start_now ? "START NOW · " + line.start_now + " DAY" + (line.start_now === 1 ? "" : "S")
+      : "";
+    var chip = document.createElement("span");
+    chip.className = words ? "chip startnow" : "startnowclock";
+    chip.appendChild(clock());
+    if (words) chip.appendChild(document.createTextNode(words));
+    if (line.start_now_because) chip.title = line.start_now_because;
+    holder.appendChild(chip);
+    return holder;
+  }
+  return { clock: clock, startNow: startNow };
 })();
 
 (function () {

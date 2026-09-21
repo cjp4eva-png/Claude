@@ -164,9 +164,13 @@ dialog .err{color:var(--down);font-size:12px}
 .steps li{padding:3px 0}
 .steps ul ul{margin-left:14px;border-left:1px solid var(--line);padding-left:10px}
 .steps .leg{display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;font-size:13px}
-.steps .kind{color:var(--muted);font-size:11px;letter-spacing:.05em;text-transform:uppercase;min-width:86px}
+/* The label is a column of one width, so the icon after it stands at one x
+   whatever the label says: BUY put it at 471 and ALREADY HAVE IT at 480 (block
+   12, section 5c).  The widest label, ALREADY HAVE IT, measures 95 px. */
+.steps .kind{color:var(--muted);font-size:11px;letter-spacing:.05em;text-transform:uppercase;
+             flex:0 0 100px;width:100px;white-space:nowrap}
 .steps .amount{margin-left:auto}
-.steps .detail{font-size:12px;color:var(--muted);margin-left:94px}
+.steps .detail{font-size:12px;color:var(--muted);margin-left:108px}
 .steps .detail.blocked{color:var(--down)}
 .steps .wp{background:var(--surface-2);border:1px solid var(--line);border-radius:3px;color:var(--accent);padding:0 6px;cursor:pointer;font-size:11px;margin-left:6px}
 .routes td{padding:6px 8px;vertical-align:top}
@@ -270,7 +274,19 @@ dialog .err{color:var(--down);font-size:12px}
 /* NOT KNOWN, on one line whatever the column does with the rest (block 11,
    section 2).  The state has a space in it, so the class is NOT-KNOWN. */
 .chip.NOT-KNOWN{background:var(--t6);border:1px dashed var(--t6-line);color:var(--t6-label);white-space:nowrap}
-.chip.startnow{background:var(--t5-line);color:var(--t5-label);margin-left:8px}
+.chip.startnow{background:var(--t5-line);color:var(--t5-label)}
+/* The START NOW chip on a line of its own under the name, the amber clock
+   inside it, clock first: every name in the column starts at the same x, and
+   the chip is never beside a short name and under a long one (block 12,
+   section 5c).  The line starts where the name starts, past the icon. */
+.startnowline{display:block;margin-top:4px}
+.startnowclock{display:inline-flex;align-items:center}
+/* The name cell hangs its icon in front of the name: whatever runs onto a
+   second line - the "other ways" links, the START NOW chip - starts where the
+   name starts, on the plan and on Do next alike (block 12, section 5c). */
+.planrow .cell.stepcell,.ccrow .c-what{padding-left:32px;text-indent:-32px}
+.planrow .cell.stepcell>*,.ccrow .c-what>*{text-indent:0}
+.planrow .cell.stepcell.under{padding-left:50px}
 /* The code chip, on every screen that shows a waypoint code (block 4, 3.4 and
    3.6): the same shape, the same tints, and every colour a token.  The white
    ground it used to carry on the map is gone - it is the surface every other
@@ -283,6 +299,12 @@ dialog .err{color:var(--down);font-size:12px}
 .wp.plain{color:var(--muted);cursor:default}
 .linkish{background:none;border:0;padding:0 0 0 6px;color:var(--accent);cursor:pointer;white-space:nowrap;font:inherit}
 .linkish:hover{text-decoration:underline}
+/* A link that IS the name - the first thing in its cell, or right after the
+   row's icon - starts where the plain names start.  The padding above keeps a
+   link off the words in front of it, and it pushed every linked name 6 px right
+   of the plain ones: the Drops tab's item names at 453, its currencies at 447
+   (block 12, section 5c). */
+.linkish:first-child,.gicon+.linkish,.nopic+.linkish{padding-left:0}
 .planfoot{color:var(--muted);font-size:12px;padding:10px 10px 0}
 .unconf{color:var(--t3-label)}
 
@@ -641,6 +663,14 @@ dialog .err{color:var(--down);font-size:12px}
 .mrow .m-owned{flex:0 0 120px;color:var(--muted)}
 #market .fold{color:var(--muted);padding:8px;font-size:12px}
 #market .empty{color:var(--muted);padding:8px 8px 4px}
+/* The gem store box's columns stand where their headings stand, like the flips
+   table's: every cell was sized by its own words, so no two rows lined up - the
+   item column's heading at 460 and its rows at 531 to 545 (his list, item 41;
+   block 12, section 5d).  Words left, numbers right.  The rest of the box - its
+   icons, "cannot tell", what it holds - is block 13. */
+#market-gems .mrow .m-when{flex:0 0 200px}
+#market-gems .mrow .m-what{flex:0 0 120px}
+#market-gems .mrow .m-section{flex:0 0 130px}
 
 /* The watch list's two chips, in the board's two tints: met in the green one,
    not yet in the amber one.  They carry no ranking - a condition is true or it
