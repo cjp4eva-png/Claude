@@ -3833,12 +3833,101 @@ class PlanBuilder:
                                    currencies=currencies, project=project.name, days=days,
                                    picked=picked, graph=self.graph,
                                    plan_for=project.plan_for, earn_pace=self.pace)
-            line.ways = [w.to_dict() for w in found] if len(found) > 1 else []
+            line.ways = ([dict(w.to_dict(), thing=self._way_thing(line, w, plan)) for w in found]
+                         if len(found) > 1 else [])
             if picked or project.plan_for != _ways.FASTEST:
                 continue
             quickest = next((w for w in found if w.in_use and w.key != "plan"), None)
             if quickest is not None:
                 self._from_way(line, quickest)
+
+    #: What a way's own words name, in the order they are tried: the trading
+    #: post ("bought up the sell listings"), the container it opens ("open 354x
+    #: Heavy Crafting Bag", "finishing them pays the Chest of the Obscure"), the
+    #: things it is made from ("at a Mystic Forge: 1 Gift of Battle + ..."), and
+    #: the currency it is paid in ("with 1,250 of your 1,630 Static Charge").
+    _AT_THE_TRADING_POST = re.compile(r"trading post|sell listings|buy orders?\b", re.I)
+    _OPENS = re.compile(r"\b(?:open|opening|pays the)\s+(?:[\d,]+x?\s+)?([A-Z][^:;,.]+?)"
+                        r"(?=\s*(?:[:;,.]|\band\b|$))")
+    _MADE_FROM = re.compile(r"(?::|\+)\s*(?:each\s+)?[\d,]+\s+([^+;:]+?)\s*(?=\+|;|:|$)")
+    _PAID_WITH = re.compile(r"\bwith [\d,]+ (?:of your [\d,]+ )?([^;,.()\[\]]+)")
+
+    def _way_thing(self, line: Line, way: "_ways.Way", plan: Plan) -> dict[str, Any]:
+        """The first thing a way names that has a picture, for its icon.
+
+        His answer on 20 September, asked whether the lines under a row carry
+        icons too: "they need to carry icons" (block 12, section 5a; his list,
+        item 62).  A vendor's line names what the vendor is paid in; the trading
+        post's names the coin; a way that opens something names the container;
+        a way that makes the thing names the first thing it is made from, in the
+        order its own words list them; a way paid in a currency names the
+        currency.  A line that names nothing with a picture carries nothing, and
+        the page keeps its place empty so the lines stay in a column.
+        """
+        if way.key.startswith("vendor:"):
+            if way.currency:
+                return self._thing_named(way.currency)
+            return self._thing_named("Coin") if way.copper is not None else {}
+        if way.key != "plan":
+            return {}
+        words = str(way.words or "")
+        if self._AT_THE_TRADING_POST.search(words):
+            return self._thing_named("Coin")
+        for pattern in (self._OPENS, self._MADE_FROM, self._PAID_WITH):
+            for found in pattern.finditer(words):
+                thing = self._thing_named(found.group(1).strip())
+                if thing:
+                    return thing
+        # Words that name nothing by itself: the first row beneath with a picture.
+        by_step = {l.step: l for l in plan.lines}
+        for name in line.needs:
+            below = by_step.get(name)
+            if below is None or below.step == line.step or not (below.icon or below.currency_id):
+                continue
+            return {"item_id": below.item_id, "currency_id": below.currency_id or None,
+                    "name": below.step, "icon": below.icon, "rarity": below.rarity,
+                    "currency": bool(below.currency_id)}
+        # "buy 44x from the vendor": the rest of a line whose own words say what
+        # that vendor is paid in ("with 15,650 of your 15,679 Research Note").
+        for found in self._PAID_WITH.finditer(str(line.how or "")):
+            thing = self._thing_named(found.group(1).strip())
+            if thing:
+                return thing
+        return {}
+
+    def _thing_named(self, name: str) -> dict[str, Any]:
+        """A wallet currency or an item, by the name a line wrote it with."""
+        said = str(name or "").strip()
+        if not said:
+            return {}
+        if not self._currency_ids:
+            self._currency_ids = {str(called): int(cid)
+                                  for cid, called in (self.graph.reference.currencies or {}).items()}
+        currency_id = self._currency_ids.get(said)
+        if currency_id is not None:
+            pictures = getattr(self.graph.reference, "currency_icons", {}) or {}
+            icon = pictures.get(currency_id, "")
+            return ({"currency_id": currency_id, "name": said, "icon": icon, "rarity": "",
+                     "currency": True} if icon else {})
+        item = self._items_named().get(said.lower())
+        if item is None or not getattr(item, "icon", ""):
+            return {}
+        return {"item_id": int(item.id), "name": item.name, "icon": item.icon,
+                "rarity": getattr(item, "rarity", "") or "", "currency": False}
+
+    def _items_named(self) -> dict[str, Any]:
+        """Every item by its name, the first of a name kept: worked out once per world."""
+        found = getattr(self.graph, "_items_by_name_for_ways", None)
+        if found is None:
+            found = {}
+            for item_id in sorted(self.graph.reference.items):
+                item = self.graph.reference.items[item_id]
+                found.setdefault(str(getattr(item, "name", "") or "").lower(), item)
+            try:
+                self.graph._items_by_name_for_ways = found
+            except AttributeError:
+                pass
+        return found
 
     def _from_way(self, line: Line, way: "_ways.Way") -> None:
         """Plan this line the way the speed switch chose.

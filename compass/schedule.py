@@ -1,0 +1,137 @@
+"""Which entry of the event schedule is the same thing another list names.
+
+Three lists name the timed things of the game, and none of them knows the
+others: the event schedule Compass keeps (``reference/estreya``: it knows WHEN),
+ArenaNet's own world bosses and map chests (``api-worldbosses``,
+``api-mapchests``: what the game TICKS when he has done it today), and the
+wiki's answer to which meta pays each map's daily chest (``wiki-metas``).  The
+pin search offered "Inquest Golem Mark II · World Bosses" and "Inquest Golem
+Mark II · world boss" side by side, each knowing half (his list, item 63; block
+12, section 5b), and Appointments said "no time on record" for "Night and the
+Enemy", which the schedule has under that very name (block 12, section 6d).
+
+This is the one place that says two entries are the same thing, and it says so
+only from what the lists themselves carry: first the ArenaNet id the schedule
+entry names itself (``apiType`` and ``apiCode``: "Evolved Jungle Wurm" is
+triple_trouble_wurm), then the entry's name, the title of the wiki page it links
+to, its own key ("drakkar"), and - when every name differs - the map, where the
+map has exactly one entry.  A pairing it cannot make is none, never a guess.
+"""
+
+from __future__ import annotations
+
+import re
+import urllib.parse
+from typing import Any, Iterable, Mapping
+
+#: What a name is compared as: small letters and digits, "The " and "(meta event)" gone.
+_NOT_WORDS = re.compile(r"[^0-9a-z]+")
+
+
+def norm(name: Any) -> str:
+    said = str(name or "").strip().lower()
+    said = re.sub(r"\s*\(meta event\)\s*$", "", said)
+    said = re.sub(r"^the\s+", "", said)
+    return _NOT_WORDS.sub("", said)
+
+
+def wiki_title(event: Mapping[str, Any]) -> str:
+    """The title of the wiki page a schedule entry links to, as a name."""
+    link = str(event.get("wiki") or "")
+    if "/wiki/" not in link:
+        return ""
+    return urllib.parse.unquote(link.rsplit("/wiki/", 1)[1]).replace("_", " ")
+
+
+def answers_to(name: str, event: Mapping[str, Any]) -> set[str]:
+    """Every name a schedule entry answers to, compared as :func:`norm` does."""
+    said = {norm(name), norm(wiki_title(event)), norm(event.get("key"))}
+    said.discard("")
+    return said
+
+
+def _by_name(events: Mapping[str, Mapping[str, Any]], *names: str) -> tuple[str, Mapping[str, Any]] | None:
+    wanted = {norm(n) for n in names if n}
+    wanted.discard("")
+    if not wanted:
+        return None
+    for name, event in events.items():
+        if answers_to(name, event) & wanted:
+            return name, event
+    return None
+
+
+def _by_map(events: Mapping[str, Mapping[str, Any]], map_ids: Iterable[int]) -> tuple[str, Mapping[str, Any]] | None:
+    """The one schedule entry on this map, or none where there are several or none."""
+    ids = {int(i) for i in map_ids if i}
+    if not ids:
+        return None
+    on_it = [(name, event) for name, event in events.items()
+             if ids & {int(i) for i in (event.get("mapIds") or ()) if str(i).lstrip("-").isdigit()}]
+    return on_it[0] if len(on_it) == 1 else None
+
+
+def _by_code(events: Mapping[str, Mapping[str, Any]], api_type: str, key: str,
+             meta: str = "") -> tuple[str, Mapping[str, Any]] | None:
+    """The schedule's entry that names this boss or chest by ArenaNet's own id."""
+    coded = [(name, event) for name, event in events.items()
+             if str(event.get("apiType") or "") == api_type and str(event.get("apiCode") or "") == key]
+    if len(coded) <= 1:
+        return coded[0] if coded else None
+    if meta:
+        named = [(name, event) for name, event in coded if norm(meta) in answers_to(name, event)]
+        if len(named) == 1:
+            return named[0]
+    own = [(name, event) for name, event in coded if norm(name) == norm(wiki_title(event))]
+    return own[0] if len(own) == 1 else None
+
+
+def map_ids_named(names_by_id: Mapping[int, str], map_name: str) -> list[int]:
+    """The map ids that carry this name."""
+    wanted = norm(map_name)
+    return [int(i) for i, said in names_by_id.items() if wanted and norm(said) == wanted]
+
+
+def for_meta(events: Mapping[str, Mapping[str, Any]], meta: str, *, map_name: str = "",
+             names_by_id: Mapping[int, str] | None = None) -> tuple[str, Mapping[str, Any]] | None:
+    """The schedule's entry for a meta: by its name, or, when the names differ, by its map."""
+    found = _by_name(events, meta)
+    if found is not None:
+        return found
+    if map_name and names_by_id:
+        return _by_map(events, map_ids_named(names_by_id, map_name))
+    return None
+
+
+def for_api(events: Mapping[str, Mapping[str, Any]], *, kind: str, key: str, name: str,
+            metas: Mapping[str, Any] | None = None,
+            names_by_id: Mapping[int, str] | None = None) -> tuple[str, Mapping[str, Any]] | None:
+    """The schedule's entry for one of ArenaNet's world bosses or map chests.
+
+    First by the schedule's own word: an entry that carries ArenaNet's id as its
+    ``apiCode`` says it is that boss, or that it pays that chest (all fifteen
+    world bosses and thirteen of the nineteen chests on 21 September).  Where
+    several entries pay one chest (Auric Basin: Defending Tarir, Trial by Fire,
+    Battle in Tarir) the one the wiki names as the chest's meta, else the one
+    that is its own wiki page's subject.  Then, for what carries no code: a
+    world boss by its name or its id ("drakkar", the schedule's own key); a map
+    chest by the meta the wiki says pays it, and then by that meta's map.  A
+    chest the wiki names no meta for (Janthir Syntri on 21 September) is paired
+    with nothing: the only entry on its map would be a guess.
+    """
+    meta = (metas or {}).get(key) if kind == "map chest" else None
+    coded = _by_code(events, "worldboss" if kind == "world boss" else "mapchest", key,
+                     str(getattr(meta, "meta", "") or ""))
+    if coded is not None:
+        return coded
+    if kind == "world boss":
+        return _by_name(events, name, key.replace("_", " "))
+    if kind == "map chest":
+        if meta is None or not str(getattr(meta, "meta", "") or "").strip():
+            return None
+        return for_meta(events, getattr(meta, "meta", "") or "", map_name=getattr(meta, "map", "") or "",
+                        names_by_id=names_by_id)
+    return None
+
+
+__all__ = ["norm", "wiki_title", "answers_to", "for_meta", "for_api", "map_ids_named"]

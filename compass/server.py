@@ -2495,7 +2495,29 @@ class AppState:
                                     reading_project=on_project,
                                     lists={"wings": gamelists.wings(reference),
                                            "dungeons": gamelists.dungeons(reference),
-                                           "rifts": gamelists.rifts(reference)})
+                                           "rifts": gamelists.rifts(reference),
+                                           # Which schedule entry a pinned boss or
+                                           # chest is (block 12, section 5b).
+                                           **self._schedule_pairing(reference)})
+
+    @staticmethod
+    def _schedule_pairing(reference: Path) -> dict[str, Any]:
+        """What pairs a boss or a map chest with its schedule entry: the wiki's
+        answer to which meta pays each chest, and the maps' names."""
+        from .sources.wiki_metas import load as load_metas
+
+        said: dict[str, Any] = {"metas": {}, "map_names": {}}
+        try:
+            said["metas"] = load_metas(reference)
+        except Exception:  # noqa: BLE001 - a pairing is a courtesy
+            pass
+        try:
+            from .maps.places import map_names
+
+            said["map_names"] = map_names(str(reference))
+        except Exception:  # noqa: BLE001
+            pass
+        return said
 
     # -------------------------------------------------------- the quiet line --
 
@@ -2577,25 +2599,51 @@ class AppState:
             if rank != NO_MATCH:
                 found.append({**row, "_rank": rank})
 
-        for name, event in self.events().items():
-            add(_matched(wanted, name),
-                {"what": name, "kind": "event", "key": name,
-                 "note": str(event.get("category") or "")})
         graph, _ = self.snapshot()
         reference = Path(self.settings.reference.directory)
+        events = self.events()
+        # One option per boss and per map chest (block 12, section 5b; his list,
+        # item 63): "when i type golem mark II i get two options, why?" - the
+        # schedule knew WHEN and ArenaNet's list knew what the game TICKS, and
+        # each was offered on its own.  Each of ArenaNet's entries is paired with
+        # the schedule's entry for the same thing, and offered once, with both.
+        from .schedule import for_api
+        from .screens.command import when_words
+
+        pairing = self._schedule_pairing(reference)
+        metas, names_by_id = pairing["metas"], pairing["map_names"]
+        now = _dt.datetime.now(tz=_dt.timezone.utc)
+        theirs: list[tuple[str, str, str, str, Any]] = []
+        paired: set[str] = set()
         # Named, not title-cased: "Tequatl the Sunless", not "Tequatl The
         # Sunless"; "Janthir Syntri: Hero's Choice Chest", whose id still says
         # wild_island.
-        for kind, folder, filename, table in (
-                ("world boss", "api-worldbosses", "worldbosses.jsonl", gamelists.WORLD_BOSSES),
-                ("map chest", "api-mapchests", "mapchests.jsonl", gamelists.MAP_CHESTS)):
+        for kind, prefix, folder, filename, table in (
+                ("world boss", "worldboss", "api-worldbosses", "worldbosses.jsonl", gamelists.WORLD_BOSSES),
+                ("map chest", "mapchest", "api-mapchests", "mapchests.jsonl", gamelists.MAP_CHESTS)):
             for row in _rows_of(reference / folder / filename):
                 key = str(row.get("id") or "")
                 if not key:
                     continue
                 said = gamelists.named(table, key)
-                add(_matched(wanted, said, key.replace("_", " ")),
-                    {"what": said, "kind": kind, "key": key, "note": kind})
+                pair = for_api(events, kind=kind, key=key, name=said, metas=metas, names_by_id=names_by_id)
+                if pair is not None:
+                    paired.add(pair[0])
+                theirs.append((kind, prefix, key, said, pair))
+        for name, event in events.items():
+            if name in paired:
+                continue                      # offered once, with the boss or the chest it is
+            add(_matched(wanted, name),
+                {"what": name, "kind": "event", "key": name,
+                 "note": str(event.get("category") or "")})
+        for kind, prefix, key, said, pair in theirs:
+            texts = [said, key.replace("_", " ")] + ([pair[0]] if pair else [])
+            add(_matched(wanted, *texts),
+                {"what": said, "kind": kind,
+                 # The key the game's own tick is read with (api_progress).
+                 "key": f"{prefix}:{key}",
+                 "note": " · ".join(p for p in (kind, when_words(pair[1], now) if pair else "") if p),
+                 "event": pair[0] if pair else ""})
         # A raid is eight wings and thirty encounters, and he runs encounters:
         # "cairn" has to find Cairn the Indomitable, not only the wing he is in.
         for wing in gamelists.wings(reference):
@@ -3654,6 +3702,36 @@ def look_of(graph: Graph, item_id: Any = None, name: str = "") -> dict[str, Any]
     return {"icon": "", "rarity": "", "currency": False}
 
 
+def way_thing(node: Mapping[str, Any], graph: Graph | None = None) -> dict[str, Any]:
+    """The first thing a road names that has a picture, for the icon on its line.
+
+    His answer of 20 September, on the lines under a row: "they need to carry
+    icons" (block 12, section 5a).  Opening something names the container; a
+    road that makes the thing names the first thing it is made from; a vendor
+    names what it is paid in; the trading post names the coin.  The legs below
+    already carry their pictures (block 11), so the one wanted is picked out of
+    them.  A road that names nothing with a picture gives nothing.
+    """
+    kind = node.get("kind")
+    legs = [leg for leg in (node.get("children") or []) if leg.get("kind") != "recovered"]
+    chosen: Mapping[str, Any] | None = None
+    if kind == "tp_buy":
+        look = look_of(graph, None, "Coin") if graph is not None else {}
+        return ({"name": "Coin", "currency_id": look.get("currency_id"), "icon": look.get("icon", ""),
+                 "rarity": "", "currency": True} if look.get("icon") else {})
+    if kind == "vendor_buy":
+        chosen = next((leg for leg in legs if leg.get("kind") == "currency"), legs[0] if legs else None)
+    elif kind in ("open", "forge", "craft", "salvage", "combine", "use"):
+        chosen = legs[0] if legs else None
+    else:
+        chosen = node
+    if not chosen or not chosen.get("icon"):
+        return {}
+    return {"item_id": chosen.get("item_id"), "currency_id": chosen.get("currency_id"),
+            "name": chosen.get("name"), "icon": chosen.get("icon"),
+            "rarity": chosen.get("rarity") or "", "currency": bool(chosen.get("currency"))}
+
+
 def _step_node(step: Step, graph: Graph | None = None) -> dict[str, Any]:
     """One leg of the route as the page draws it, its own legs beneath it."""
     node = step.to_dict()
@@ -3724,6 +3802,7 @@ def _route_row(step: Step, *, yields: int | None, graph: Graph | None = None) ->
     if step.told_by and step.told_by not in note:
         note = f"{step.told_by} · {note}" if note else step.told_by
     days = _days_of(step)
+    node = _step_node(step, graph)
     return {"kind": step.kind, "label": ROUTE_LABELS.get(step.kind, step.kind), "name": step.name,
             "describe": step.note or "", "where": step.where, "waypoint": _waypoint(step.where),
             "gold": step.total, "true_cost": cost, "confidence": step.confidence,
@@ -3732,7 +3811,9 @@ def _route_row(step: Step, *, yields: int | None, graph: Graph | None = None) ->
             # finish it today (block 11, section 8).
             "days": days, "today": days <= 1 and not step.blocked,
             "recipe": _recipe_words(step),
-            "quantity": step.quantity, "steps": [_step_node(step, graph)]}
+            # The picture on its line (block 12, section 5a).
+            "thing": way_thing(node, graph),
+            "quantity": step.quantity, "steps": [node]}
 
 
 #: "daily limits make it at least 354 day(s)", "daily-limited: 12 craft(s), one
@@ -3836,6 +3917,7 @@ def getmore_payload(graph: Graph, item: Item, quantity: int) -> dict[str, Any]:
                            "note": (was.get("blocked") or "")
                                    or f"the cheapest on record, but the game rations it into "
                                       f"{was['days']:,} day(s)",
+                           "thing": way_thing((was.get("steps") or [{}])[0], graph),
                            "steps": was.get("steps") or []})
             others.sort(key=_rank_route)
             cheapest = {**swap, "steps": swap.get("steps") or [],

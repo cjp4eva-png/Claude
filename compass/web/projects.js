@@ -310,6 +310,9 @@
       var r = el("div", "wayrow");
       r.appendChild(el("span", "w0", String(i + 1)));
       var what = el("span", "w1");
+      // The picture of what this way names, by the one shared icon; a way that
+      // names nothing with a picture keeps the place empty (block 12, 5a).
+      window.compassIcon.before(what, way.thing || {});
       what.appendChild(el("span", null, way.words));
       if (way.waypoint) {
         what.appendChild(clicky("wp", way.waypoint, function (e) { copyCode(way.waypoint, e.target); },

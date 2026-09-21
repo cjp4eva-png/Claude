@@ -46,10 +46,30 @@ def load_events(reference_dir: str | Path) -> dict[str, dict[str, Any]]:
     found: dict[str, dict[str, Any]] = {}
     for category, event in walk_events(data):
         name = str(event.get("name") or "").strip()
-        if not name or name in found:
+        if not name:
             continue
-        found[name] = {**event, "category": str(category.get("name") or "")}
+        kept = found.get(name)
+        if kept is None:
+            found[name] = {**event, "category": str(category.get("name") or "")}
+            if _once_a_day(event):
+                found[name]["offsets"] = [str(event.get("offset") or "")]
+            continue
+        # A thing that comes once a day at set times is listed once per time:
+        # Tequatl at 00:00, 03:00, 07:00, 11:30, 16:00 and 19:00, each with no
+        # repeat.  Only the first used to be kept, and no time was worked out
+        # from it, so a pin of Tequatl said "no time on record" (block 12,
+        # section 5b).  Every time is kept, on the one entry.
+        if (_once_a_day(event) and "offsets" in kept
+                and kept.get("category") == str(category.get("name") or "")):
+            kept["offsets"].append(str(event.get("offset") or ""))
     return found
+
+
+def _once_a_day(event: Mapping[str, Any]) -> bool:
+    """An entry with a start and a length and no repeat: it comes once a day at
+    its offset from the daily reset, as the schedule's own table reads it."""
+    return (minutes_of(event.get("repeat")) <= 0 and bool(str(event.get("offset") or "").strip())
+            and int(str(event.get("duration") or 0) or 0) > 0)
 
 
 # ------------------------------------------------- the schedule's own clock --
@@ -83,9 +103,16 @@ def next_window(event: Mapping[str, Any], now: _dt.datetime) -> tuple[_dt.dateti
     """
     repeat = minutes_of(event.get("repeat"))
     duration = int(str(event.get("duration") or 0) or 0)
+    midnight = now.astimezone(_dt.timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    if repeat <= 0 and duration > 0 and event.get("offsets"):
+        # Once a day at each of its set times: the next one that has not ended.
+        length = _dt.timedelta(minutes=duration)
+        starts = sorted(midnight + _dt.timedelta(days=day, minutes=minutes_of(offset))
+                        for day in (-1, 0, 1) for offset in event["offsets"])
+        start = next((s for s in starts if s + length > now), None)
+        return None if start is None else (start, start + length)
     if repeat <= 0 or duration <= 0:
         return None
-    midnight = now.astimezone(_dt.timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
     start = midnight + _dt.timedelta(minutes=minutes_of(event.get("offset")))
     while start + _dt.timedelta(minutes=duration) <= now:
         start += _dt.timedelta(minutes=repeat)
@@ -100,7 +127,10 @@ def how_often(event: Mapping[str, Any]) -> str:
     """
     repeat = minutes_of(event.get("repeat"))
     if repeat <= 0:
-        return ""
+        times = len(event.get("offsets") or ())
+        if times <= 0:
+            return ""
+        return "once a day" if times == 1 else f"{times} times a day"
     if repeat % 1440 == 0:
         days = repeat // 1440
         return "once a day" if days == 1 else f"every {days} days"

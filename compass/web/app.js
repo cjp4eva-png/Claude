@@ -976,8 +976,11 @@ window.compassMarks = (function () {
         note = "pays for itself: what comes back is worth more than it costs, about "
              + moneyText(-r.true_cost) + " ahead" + (note ? " \u00b7 " + note : "");
       }
+      // The picture of what this way names, by the one shared icon; none keeps
+      // the place, so the lines stay in a column (block 12, section 5a).
+      var pic = window.compassIcon.html(r.thing || {}) || "<span class='nopic' aria-hidden='true'></span>";
       return "<tr" + (r.blocked || r.losing ? " class='stopped'" : "") + "><td class='what'>" + r.label + "</td><td><div class='describe'>" +
-        said + wp + "</div><div class='rnote'>" + note + "</div></td><td class='n'>" + cost + "</td>" + use + "</tr>";
+        pic + said + wp + "</div><div class='rnote'>" + note + "</div></td><td class='n'>" + cost + "</td>" + use + "</tr>";
     });
     state.ways = g.others;
     renderWays(g);

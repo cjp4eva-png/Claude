@@ -659,8 +659,13 @@ def _when_the_meta_runs(line: Any, now: _dt.datetime) -> str:
 
 def appointments(store: ProjectStore, plans: Mapping[str, Plan], mine: Any,
                  events: Mapping[str, Mapping[str, Any]] | None = None,
-                 now: _dt.datetime | None = None, reading: bool = False) -> dict[str, Any]:
-    """What today asks of him at a set time: his plans' needs, and his pins."""
+                 now: _dt.datetime | None = None, reading: bool = False,
+                 account: Any = None, lists: Any = None) -> dict[str, Any]:
+    """What today asks of him at a set time: his plans' needs, and his pins.
+
+    A pinned world boss or map chest carries both halves: the time from the
+    schedule's entry for the same thing, and the game's own tick for today.
+    """
     now = now or _dt.datetime.now(tz=_dt.timezone.utc)
     events = events or {}
     needed: list[dict[str, Any]] = []
@@ -695,10 +700,24 @@ def appointments(store: ProjectStore, plans: Mapping[str, Plan], mine: Any,
     pinned = []
     for pin in getattr(mine, "pins", ()):
         event = events.get(pin.what, {})
+        if not event and pin.kind in ("world boss", "map chest"):
+            # A boss or a chest of ArenaNet's list, pinned once with both halves
+            # (block 12, section 5b): the time from the schedule's entry for the
+            # same thing...
+            from ..schedule import for_api
+
+            pair = for_api(events, kind=pin.kind, key=str(pin.key or "").partition(":")[2] or pin.key,
+                           name=pin.what, metas=(lists or {}).get("metas"),
+                           names_by_id=(lists or {}).get("map_names"))
+            event = dict(pair[1]) if pair else {}
         where, code = where_words(event)
-        pinned.append({"id": pin.id, "what": pin.what, "kind": pin.kind,
-                       "when": when_words(event, now) if event else NO_TIME,
-                       "where": where, "waypoint": code})
+        row = {"id": pin.id, "what": pin.what, "kind": pin.kind,
+               "when": when_words(event, now) if event else NO_TIME,
+               "where": where, "waypoint": code}
+        # ...and the game's own tick for it, read the way the checklist reads it.
+        if pin.kind in ("world boss", "map chest") and ":" in str(pin.key or ""):
+            row["tick"], row["done"] = api_progress(account, pin, lists)
+        pinned.append(row)
     return {"title": APPOINTMENTS_TITLE, "subline": APPOINTMENTS_SUBLINE,
             "needed": needed, "pinned": pinned,
             "none_needed": NO_TIMED_META_UNREAD if reading else NO_TIMED_META,
@@ -1373,7 +1392,8 @@ def build(store: ProjectStore, plans: Mapping[str, Plan], *, account: Any = None
         # project with ninety-six shut steps used to look fine here (block 11,
         # section 9).
         "shut": what_is_shut(store, plans),
-        "appointments": appointments(store, plans, mine, events, now, reading),
+        "appointments": appointments(store, plans, mine, events, now, reading,
+                                     account=account, lists=lists),
         "checklist": checklist(account, mine, store, plans, names, now, lists, spots, graph,
                                archive, reading),
     }

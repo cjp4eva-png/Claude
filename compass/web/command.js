@@ -386,7 +386,10 @@
       line.appendChild(el("span", "name", row.what));
       line.appendChild(el("span", "state", row.when));
       var detail = whereCell(row);
-      detail.appendChild(el("span", null, (row.where || row.waypoint ? " · " : "") + row.kind + " · pinned by you "));
+      // A boss or a map chest carries the game's own tick beside its time
+      // (block 12, section 5b): "world boss · not done today".
+      detail.appendChild(el("span", null, (row.where || row.waypoint ? " · " : "") + row.kind +
+                            (row.tick ? " · " + row.tick : "") + " · pinned by you "));
       detail.appendChild(clicky("linkish", "unpin", function () {
         post("/api/command/unpin", { id: row.id }).then(reload);
       }, "take it off the Command Center"));
