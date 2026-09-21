@@ -138,7 +138,7 @@ class NoWikiMarkupOnARowTests(unittest.TestCase):
         for raw, plain in cases.items():
             self.assertEqual(plain, P._no_markup(raw), raw)
 
-    def test_a_locked_collection_says_compass_words_and_puts_the_wiki_behind_the_i(self) -> None:
+    def test_a_locked_collection_says_what_unlocks_it_and_puts_the_wiki_behind_the_i(self) -> None:
         builder = PlanBuilder.__new__(PlanBuilder)
         builder.graph = SimpleNamespace(account=SimpleNamespace(area_observed=lambda area: True, achievements={}))
         builder._everywhere = SimpleNamespace(what_unlocks=lambda name: (
@@ -146,7 +146,8 @@ class NoWikiMarkupOnARowTests(unittest.TestCase):
         builder.acquisition_text = {}
         line = Line(state="READY", kind="collect", step="Ad Infinitum I", need=1, have=0)
         said = builder._not_unlocked({"id": 1, "name": "Ad Infinitum I", "flags": ["RequiresUnlock"]}, line)
-        self.assertEqual(P.UNLOCK_BEHIND_THE_I, said)
+        # Block 13, section 1a: WHAT unlocks it on the row, never a blanket.
+        self.assertEqual("craft Unbound and then talk to Kelvei", said)
         self.assertEqual("Actually, you need to craft Unbound and then talk to Kelvei", line.explain)
 
     def test_an_open_collection_says_nothing_and_an_unknown_one_says_so(self) -> None:

@@ -248,10 +248,46 @@ window.compassMarks = (function () {
   var TITLE_OF = { command: "Command Center - GW2 Compass", market: "Market - GW2 Compass",
                    projects: "Projects - GW2 Compass", drops: "Drops - GW2 Compass",
                    settings: "Settings - GW2 Compass" };
+  // Every tab has an address of its own and the address follows the screen, so
+  // a reload lands on the tab he was on (block 13, section 1d).  Before, the
+  // Market, Drops and Settings tabs had none: a reload there opened the Command
+  // Center.  An item keeps its own "/item/<id>", which loadItem writes.
+  var ADDRESS_OF = { command: "/command", market: "/market", projects: "/projects", drops: "/drops",
+                     settings: "/settings", welcome: "/item" };
+  var OPENER_OF = { market: "compassMarket", drops: "compassDrops", settings: "compassAlerts" };
   var showing = "";
+
+  function screenOfAddress(path) {
+    if (path === "/" || path === "") return "command";
+    if (/^\/item\/\d+/.test(path)) return "item";
+    var found = "";
+    Object.keys(ADDRESS_OF).forEach(function (name) {
+      var at = ADDRESS_OF[name];
+      if (!found && (path === at || path.indexOf(at + "/") === 0)) found = name;
+    });
+    return found;
+  }
+
+  // The screen an address names, opened by its own module - what a reload, the
+  // back button and a typed address all come through.  False when the address
+  // is not one of these (the Command Center, Projects and an item open
+  // themselves).
+  function openByAddress(path) {
+    var name = screenOfAddress(path);
+    var module = OPENER_OF[name] && window[OPENER_OF[name]];
+    if (module && module.open) { module.open(); return true; }
+    if (name === "welcome") { showScreen("welcome"); return true; }
+    return false;
+  }
+
+  window.addEventListener("popstate", function () { openByAddress(location.pathname); });
 
   function showScreen(name) {
     showing = name;
+    var address = ADDRESS_OF[name];
+    if (address && screenOfAddress(location.pathname) !== name) {
+      try { history.pushState({ screen: name }, "", address); } catch (e) { /* no history here */ }
+    }
     SCREENS.forEach(function (id) {
       var box = $(id);
       if (box) box.hidden = id !== name;
@@ -275,7 +311,7 @@ window.compassMarks = (function () {
 
   function whichScreen() { return showing; }
 
-  window.compassScreens = { show: showScreen, showing: whichScreen };
+  window.compassScreens = { show: showScreen, showing: whichScreen, screenOfAddress: screenOfAddress };
 
   // ------------------------------------------------- came from a plan ----
   // The plan hands the Item screen a reason for being there, and that reason
@@ -1428,6 +1464,9 @@ window.compassMarks = (function () {
                                     location.pathname + (planContext(state.id) ? location.search : ""));
                showLoading("opening item " + state.id); loadItem(); }
       else if (location.pathname.indexOf("/projects") === 0) { /* Projects opens itself */ }
+      // The Market, Drops and Settings tabs, and the Item tab with nothing open:
+      // a reload lands where he was (block 13, section 1d).
+      else if (openByAddress(location.pathname)) { /* opened by its own module */ }
       // The app opens on the Command Center: it is the screen that answers the
       // question he has when he sits down.
       else if (window.compassCommand) { window.compassCommand.open(); }

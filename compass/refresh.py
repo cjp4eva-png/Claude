@@ -123,8 +123,17 @@ class RefreshJob:
         logger: Any = None,
         store_provider: Callable[[], ReferenceStore] | None = None,
         build_provider: Callable[[], int | None] | None = None,
+        routes_runner: Callable[[], dict[str, Any]] | None = None,
     ) -> None:
         self.settings = settings
+        #: How the currency routes are searched: a process of its own, unless a
+        #: runner is given.  A job built on a store of its own (the tests) works
+        #: them out only through the runner it was handed, never by starting one.
+        self._routes_runner = routes_runner
+        self._routes_by_process = store_provider is None and routes_runner is None
+        #: What the last look at the currency routes found, for the log and the
+        #: health row: "currency routes worked out 06:12, 131 s" (block 13, 1c).
+        self.currency_routes: dict[str, Any] = {}
         self.clock = clock or SystemClock()
         self.log = logger or get_logger("refresh")
         self.state_dir = Path(settings.storage.state_directory) / STATE_DIRNAME
@@ -310,6 +319,11 @@ class RefreshJob:
             self.write_health()
             self.clock.wait(PAUSE_BETWEEN_SOURCES, threading.Event())
 
+        # The currency routes, when what was adopted changed the reference they
+        # rest on - or when they were behind before this pass (block 13, 1c).
+        self.work_out_routes("after a pass that adopted " + ", ".join(result.adopted)
+                             if result.adopted else "the saved ones rest on an older reference")
+
         self.doing = "waiting for the next hour"
         self._finish(result, started)
         return result
@@ -348,6 +362,70 @@ class RefreshJob:
         self._publish("reference")
         self.next_check_at = (self.clock.now() + _dt.timedelta(seconds=self.interval_seconds)).isoformat()
         self.write_health()
+
+    # ----------------------------------------------------- currency routes --
+
+    #: What the step is called on the health row while it runs.
+    ROUTES = "currency routes"
+    #: A search took 131 s on his data; ten times that is a fault, not a slow day.
+    ROUTES_TIMEOUT_SECONDS = 1800
+
+    def work_out_routes(self, why: str) -> dict[str, Any]:
+        """Search the currency routes once, when the reference they rest on changed.
+
+        The refresh job is their one owner on the recording PC (block 13,
+        section 1c): it asks cheaply, from the files, whether the saved routes
+        still match the reference, and only when they do not does it search -
+        in a process of its own that ends, so this job's memory stays flat.
+        """
+        if not (self._routes_by_process or self._routes_runner is not None):
+            return self.currency_routes
+        from .graph.factory import routes_due
+
+        try:
+            due, _, saved = routes_due(self.settings)
+        except Exception as exc:  # noqa: BLE001 - a question that cannot be asked is said
+            self.currency_routes = {"state": "failed", "error": f"could not compare: {exc}",
+                                    "checked_at": self.clock.now().isoformat()}
+            return self.currency_routes
+        if not due:
+            self.currency_routes = {"state": "current", "worked_out_at": saved.found_at,
+                                    "seconds": round(float(saved.seconds or 0.0), 1),
+                                    "checked_at": self.clock.now().isoformat()}
+            return self.currency_routes
+        self.currency_routes = {"state": "working", "since": self.clock.now().isoformat(), "why": why}
+        self.doing = "working out the currency routes"
+        self.working_on = self.ROUTES
+        self.step = ""
+        self.working_since = self.clock.now().isoformat()
+        self.write_health()
+        started = self.clock.monotonic()
+        try:
+            with self._beating(self.ROUTES):
+                said = dict(self._run_routes())
+        except Exception as exc:  # noqa: BLE001 - one failed search is said, never fatal
+            said = {"state": "failed", "error": f"{exc.__class__.__name__}: {exc}"}
+        finally:
+            self.working_on = None
+            self.working_since = None
+        said["took"] = round(self.clock.monotonic() - started, 1)
+        said["checked_at"] = self.clock.now().isoformat()
+        said["why"] = why
+        self.currency_routes = said
+        if said.get("state") in ("worked out", "current"):
+            self.log.info("%s", routes_words(said))
+            # The routes are one of his owner files: the recorder publishes them
+            # for a viewer, which reads them instead of searching (block 13, 1c).
+        else:
+            self.last_error = f"currency routes: {said.get('error') or 'not worked out'}"
+            self.log.warning("currency routes not worked out %s", fields(error=said.get("error"), why=why))
+        self.write_health()
+        return said
+
+    def _run_routes(self) -> dict[str, Any]:
+        if self._routes_runner is not None:
+            return self._routes_runner()
+        return run_routes_process(self.settings, timeout=self.ROUTES_TIMEOUT_SECONDS)
 
     # ------------------------------------------------------------- backoff --
 
@@ -413,6 +491,10 @@ class RefreshJob:
                              rate=self.settings.reference.refresh_requests_per_second))
         self.remove_leftovers()
         self._start_publishing()
+        # At start, when the saved routes do not match the reference: nobody has
+        # opened a window on his real store since 15 September, and every
+        # window, check and commit paid the search again (block 13, 1c).
+        self.work_out_routes("at start")
         done = 0
         while not stop.is_set():
             try:
@@ -582,6 +664,7 @@ class RefreshJob:
             "adoptions": self.adoptions,
             "last_error": self.last_error,
             "last_adoption": self.last_adoption,
+            "currency_routes": self.currency_routes or None,
             "game_build": manifest_build,
             "game_update": game_update,
             "behind_the_update": behind,
@@ -684,6 +767,45 @@ def _unreadable_words() -> list[str]:
     from .wholefile import UNREADABLE
 
     return UNREADABLE.words()
+
+
+def run_routes_process(settings: Settings, *, timeout: float = 1800) -> dict[str, Any]:
+    """``python -m compass currency-routes`` on these settings, as a process of its
+    own that ends, and what it said (block 13, section 1c)."""
+    import subprocess
+    import sys
+
+    command = [sys.executable, "-m", "compass"]
+    if settings.config_path:
+        command += ["--config", str(settings.config_path)]
+    command.append("currency-routes")
+    done = subprocess.run(command, cwd=str(Path(__file__).resolve().parent.parent), capture_output=True,
+                          text=True, encoding="utf-8", errors="replace", timeout=timeout,
+                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    lines = [line for line in (done.stdout or "").splitlines() if line.strip().startswith("{")]
+    if lines:
+        return json.loads(lines[-1])
+    return {"state": "failed",
+            "error": ((done.stderr or done.stdout or "").strip().splitlines() or ["no answer"])[-1][:300]}
+
+
+def routes_words(said: Any) -> str:
+    """"currency routes worked out 06:12, 131 s", or why not - one sentence for the
+    refresh job's log and the health window's refresh row (block 13, 1c)."""
+    if not isinstance(said, dict) or not said:
+        return ""
+    state = str(said.get("state") or "")
+    if state in ("worked out", "current"):
+        at = parse_time(said.get("worked_out_at"))
+        clock = at.astimezone().strftime("%H:%M") if at is not None else "?"
+        day = "" if at is None or at.astimezone().date() == _dt.datetime.now().astimezone().date() \
+            else f" on {at.astimezone():%d %b}".replace(" 0", " ")
+        seconds = float(said.get("seconds") or 0.0)
+        return f"currency routes worked out {clock}{day}, {seconds:,.0f} s" + ("" if state == "worked out"
+                                                                                else " (still current)")
+    if state == "working":
+        return "currency routes behind the reference: being worked out now"
+    return f"currency routes behind the reference: {said.get('error') or 'not worked out'}"
 
 
 def read_health(settings: Settings) -> dict[str, Any] | None:

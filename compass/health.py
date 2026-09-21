@@ -517,6 +517,13 @@ def _refresh_row(settings: Settings, now: _dt.datetime) -> Row:
                if adoption.get("source") else "nothing adopted yet")
     started = f" · started {when(health.get('started_at'))}" if health.get("started_at") else ""
     notes = [f"{build_words} · {adopted}{started} · {_megabytes(running.memory_mb if running else None)}"]
+    # The currency routes it owns: "currency routes worked out 06:12, 131 s", or
+    # behind, and why (block 13, section 1c).
+    from .refresh import routes_words
+
+    routes = routes_words(health.get("currency_routes"))
+    if routes:
+        notes.append(routes)
     # A manifest read from its last good copy, and datasets put back at start.
     if health.get("manifest_problem"):
         notes.insert(0, str(health["manifest_problem"]))

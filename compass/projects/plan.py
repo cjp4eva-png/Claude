@@ -193,9 +193,71 @@ GUIDE_PATH: Mapping[str, str] = {
 #: How much of the wiki's own words a line shows.  Cut at a sentence end.
 PROSE_ON_A_LINE = 240
 
-#: What a locked collection's row says when the wiki says how it is unlocked:
-#: the sentence itself is behind the row's "i" (block 12, section 6c).
-UNLOCK_BEHIND_THE_I = "how to unlock it is behind the i"
+#: How the wiki leads into what opens a collection.  The row keeps what comes
+#: after the lead-in, as Compass's own short words; the whole sentence stays
+#: behind the row's "i" (block 13, section 1a).  Measured on all 58 sentences
+#: the unlock load holds (20 September): these are the ways they begin.
+_UNLOCK_LEAD_INS = (
+    # "To unlock this collection, you need to loot ..." / "To Unlock: Complete ..."
+    re.compile(r"^to unlock(?:\s+(?:this|the|it)(?:\s+(?:collection|achievement))?)?\s*[,:]\s*"
+               r"(?:you\s+(?:need\s+to|must|have\s+to)\s+(?:first\s+)?)?", re.I),
+    # "Actually, you need to craft Unbound ..." / "You must first ..."
+    re.compile(r"^you\s+(?:need\s+to|must|have\s+to)\s+(?:first\s+)?", re.I),
+    # "This collection is unlocked by ..." / "It is unlocked after ..." /
+    # "The achievement is initially hidden and can be unlocked by ..."
+    re.compile(r"^(?:(?:the|this)\s+(?:collection|achievement)(?:\s+itself)?|it)\s+is"
+               r"(?:\s+initially\s+hidden\s+and)?(?:\s+can\s+be)?\s+unlocked\b", re.I),
+    # "Missing Brood is an Inner Nayos: Citadel of Zakiros achievement, unlocked after ..."
+    # / "... achievement that requires items from ..., and can be unlocked by Kelvei ..."
+    re.compile(r"^.{1,120}?\s+is\s+an?\s+[^.]{1,120}?\bachievement\b(?:[^.]{1,200}?,?\s+and)?,?"
+               r"(?:\s+that(?:\s+is)?)?(?:\s+can\s+be)?\s+unlocked\b", re.I),
+)
+#: The wiki correcting the game's own instruction text before it says what to do.
+_CORRECTING = re.compile(r"^(?:actually|in fact),\s*", re.I)
+#: After "unlocked": where in the game, and a "by" or "upon" before a doing-word,
+#: which the short words do without ("consuming a Bandit Combat Journal").
+_AFTER_UNLOCKED = re.compile(r"^\s*(?:in\s+the\s+collections\s+tab\s+)?(?:(?:by|upon)\s+(?=\w+ing\b))?",
+                             re.I)
+#: What the wiki adds about the reward, which is not about the lock.
+_UNLOCK_TAIL = re.compile(r",?\s+and\s+upon\s+completion\b.*$", re.I | re.S)
+_SENTENCES = re.compile(r"(?<=[.!?])\s+(?=[A-Z\"'“])")
+
+
+def what_unlocks_in_short(sentence: str) -> str:
+    """What opens a collection, in Compass's own short words (block 13, 1a).
+
+    The wiki's sentence, already cleaned of its markup, with its lead-in cut
+    off and its first letter lowered: "To unlock this collection, you need to
+    loot a victory chest from any of the available Raid encounters." reads
+    "loot a victory chest from any of the available Raid encounters".  The
+    first sentence that begins a way the wiki is known to begin wins; where
+    none does, the whole is carried as the wiki wrote it - never a blanket.
+    """
+    whole = re.sub(r"\s+", " ", str(sentence or "")).strip()
+    for one in _SENTENCES.split(whole):
+        said = _CORRECTING.sub("", one.strip())
+        for lead_in in _UNLOCK_LEAD_INS:
+            cut = lead_in.match(said)
+            if cut is None:
+                continue
+            rest = said[cut.end():]
+            if lead_in is not _UNLOCK_LEAD_INS[0] and lead_in is not _UNLOCK_LEAD_INS[1]:
+                rest = _AFTER_UNLOCKED.sub("", rest, count=1)
+            rest = _UNLOCK_TAIL.sub("", rest).strip().rstrip(" .;")
+            if not rest:
+                continue
+            if rest[:1].isupper() and rest[1:2].islower():
+                rest = rest[:1].lower() + rest[1:]
+            return _no_full_stop(_shorten(rest, PROSE_ON_A_LINE))
+    return _no_full_stop(_shorten(whole.rstrip(" ;"), PROSE_ON_A_LINE))
+
+
+def _no_full_stop(said: str) -> str:
+    """A row's words end without a full stop - but a cut keeps its "..."."""
+    said = said.rstrip(" ;")
+    return said if said.endswith("...") else said.rstrip(" .")
+
+
 #: A meta nobody can put a clock on, in Compass's own words; the wiki's
 #: sentence about it is behind the row's "i" (the page he approved; 6c, 6d).
 NO_TIMER_WORDS = "no timer: players start it by doing events there"
@@ -286,6 +348,10 @@ class Line:
     chain_days: int = 0
     #: What sets that chain, when something below this line does.
     chain_from: str = ""
+    #: The days this row shows in its time ("4 d") because the rest of it comes
+    #: one a day from a map's chest.  The TIME LEFT box reads this very number
+    #: rather than working the wait out a second way (block 13, section 1b).
+    days_waiting: int = 0
     #: Set on the step to start today, when it is not the long one itself.
     start_now_because: str = ""
     #: Which other projects are holding units of this, so the line can name them
@@ -1889,18 +1955,20 @@ class PlanBuilder:
         started, so silence about one that must be unlocked is the answer.  What
         unlocks it is on the collection's own wiki page, under Notes.
 
-        The row carries Compass's own few words; the wiki's sentence - "Actually,
-        you need to craft Unbound ..." - goes behind the row's "i", cleaned of
-        its markup (block 12, section 6c).
+        The row says what unlocks it, in short words made from the wiki's own
+        sentence (block 13, section 1a); the whole sentence - "Actually, you
+        need to craft Unbound ..." - goes behind the row's "i", cleaned of its
+        markup (block 12, section 6c).
         """
         said = self._what_the_wiki_says_unlocks(record)
         if said is None:
             return ""
         if not said:
             return NOT_KNOWN_UNLOCK
+        whole = _no_markup(said)
         if line is not None:
-            line.explain = _join(line.explain, _no_markup(said))
-        return UNLOCK_BEHIND_THE_I
+            line.explain = _join(line.explain, whole)
+        return what_unlocks_in_short(whole)
 
     def _what_the_wiki_says_unlocks(self, record: Mapping[str, Any]) -> str | None:
         """None when the collection is open to him; else the wiki's sentence, or ""."""
@@ -3280,6 +3348,7 @@ class PlanBuilder:
                 left = max(0, line.short - bought)
                 if left:
                     line.time = f"{left:,} d"
+                    line.days_waiting = left
             # The clause this replaces: "one of 2 containers: it comes out of
             # Amnytas: Hero's Choice Chest (choice); or 13 other ways" says the
             # same thing worse, and says it about Compass's own data.
@@ -3971,16 +4040,25 @@ class PlanBuilder:
         One arithmetic: the boxes say it to him, and the ways fold measures
         every way against it, and those two must be the same number.
         """
+        found = (0, "")
         chains = [l for l in plan.lines if l.chain_days > 0 and l.state != DONE]
         if chains:
             worst = max(chains, key=lambda l: l.chain_days)
             # Name the chain, not just its last link: "Orrian Pearl, behind the
             # festival" tells him where the wait actually comes from.
-            return worst.chain_days, (f"{worst.step}, behind {worst.chain_from}"
-                                      if worst.chain_from else worst.step)
-        if result is not None and result.gated_days:
-            return result.gated_days, result.gated_by or ""
-        return 0, ""
+            found = (worst.chain_days, (f"{worst.step}, behind {worst.chain_from}"
+                                        if worst.chain_from else worst.step))
+        elif result is not None and result.gated_days:
+            found = (result.gated_days, result.gated_by or "")
+        # A row that waits on a map's chest, one a day, waits exactly as a
+        # reset-capped one does: the number is the one the row shows ("4 d"),
+        # never worked out a second way (block 13, section 1b).
+        chests = [l for l in plan.lines if l.days_waiting > 0 and l.state == WAITING]
+        if chests:
+            longest = max(chests, key=lambda l: l.days_waiting)
+            if longest.days_waiting > found[0]:
+                found = (longest.days_waiting, longest.step)
+        return found
 
     def _seen_in_game(self, plan: Plan) -> None:
         """What the drop feed saw, on the lines that were waiting for it.
@@ -4128,6 +4206,10 @@ class PlanBuilder:
             line.get, line.get_copper = f"{way.wants:,} {way.currency}", None
         if way.time:
             line.time = way.time
+            if line.time != f"{line.days_waiting:,} d":
+                # The row no longer shows the chest's days, so neither does
+                # the box (block 13, section 1b: one figure).
+                line.days_waiting = 0
         said = ", ".join(p for p in (way.words, way.after) if p)
         # How short he is of what this way charges travels with it.  Without it
         # a line reads "75 Elegy Mosaic, now" when he has sixty-five of them,

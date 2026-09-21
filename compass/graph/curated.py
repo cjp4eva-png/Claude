@@ -139,6 +139,24 @@ def pace_of(offer: "VendorOffer", purchases: int) -> Pace | None:
     return None
 
 
+def curated_version(reference_dir: str | Path) -> str | None:
+    """The add-on database's version as the route search records it, or None
+    when there is no database (block 13, section 1c: read without opening it)."""
+    root = Path(reference_dir)
+    if not (root / "mysticcrafting" / "mysticcrafting-data.db").is_file():
+        return None
+    version = ""
+    manifest_path = root / "manifest.json"
+    if manifest_path.is_file():
+        try:
+            entry = Manifest.load(manifest_path).get("mysticcrafting")
+            if entry is not None:
+                version = f"{entry.upstream_version or '?'} (loaded {str(entry.fetched_at or '')[:10]})"
+        except Exception:  # noqa: BLE001 - the version is a courtesy
+            pass
+    return version
+
+
 class MysticCraftingData:
     """Forge recipes and vendor offers, queried per item from the extracted database."""
 
@@ -152,17 +170,9 @@ class MysticCraftingData:
     def load(cls, reference_dir: str | Path) -> "MysticCraftingData | None":
         root = Path(reference_dir)
         db_path = root / "mysticcrafting" / "mysticcrafting-data.db"
-        if not db_path.is_file():
+        version = curated_version(root)
+        if version is None:
             return None
-        version = ""
-        manifest_path = root / "manifest.json"
-        if manifest_path.is_file():
-            try:
-                entry = Manifest.load(manifest_path).get("mysticcrafting")
-                if entry is not None:
-                    version = f"{entry.upstream_version or '?'} (loaded {str(entry.fetched_at or '')[:10]})"
-            except Exception:  # noqa: BLE001 - the version is a courtesy
-                pass
         return cls(db_path, version=version)
 
     # -- forge -----------------------------------------------------------------

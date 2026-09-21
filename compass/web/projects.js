@@ -882,7 +882,10 @@
     var tries = 0;
     (function wait() {
       api("/api/status").then(function (s) {
-        if (s.loaded) { reload(); return; }
+        // Show the screen as well as build it: a reload on /projects built the
+        // plan into a hidden screen and stayed on "Loading your data" (block 13,
+        // section 1d).
+        if (s.loaded) { window.compassScreens.show("projects"); reload(); return; }
         if (tries++ < 600) setTimeout(wait, 1000);
       }).catch(function () { if (tries++ < 600) setTimeout(wait, 1000); });
     })();

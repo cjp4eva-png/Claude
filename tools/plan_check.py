@@ -35,6 +35,81 @@ from pathlib import Path
 #: from git's.
 SAYS = "pre-commit:"
 
+#: Where the check keeps the currency routes it worked out, between commits: in
+#: the temporary folder, by the fingerprint of the reference they rest on - never
+#: in his store (block 13, section 1c).  The search was about 135 of the hook's
+#: 165 to 181 seconds in block 12, paid again on every commit.
+CACHE_DIRNAME = "compass-plan-check-routes"
+#: How many fingerprints are kept; older ones go.
+CACHE_KEPT = 3
+
+
+def cache_folder() -> Path:
+    import tempfile
+
+    return Path(tempfile.gettempdir()) / CACHE_DIRNAME
+
+
+def routes_from_the_cache(world, folder: Path | None = None) -> str:  # noqa: ANN001 - the CLI's world
+    """Put the cached routes for this reference into the scratch state, when the
+    copied ones rest on another.  Returns what happened, for the timing line.
+
+    A courtesy that saves minutes, never a reason to refuse a commit: anything
+    that goes wrong here leaves the check to work the routes out itself.
+    """
+    try:
+        return _routes_from_the_cache(world, folder)
+    except Exception:                                # noqa: BLE001 - see above
+        return ""
+
+
+def _routes_from_the_cache(world, folder: Path | None) -> str:  # noqa: ANN001
+    import shutil
+
+    from compass.graph.currencies import CurrencyRoutes, fingerprint_key, reference_fingerprint
+    from compass.graph.factory import routes_path
+
+    wanted = reference_fingerprint(world.graph)
+    target = routes_path(world.settings)
+    saved = CurrencyRoutes.load(target)
+    if saved is not None and saved.fingerprint == wanted:
+        return "currency routes from the copied state"
+    cached = (folder or cache_folder()) / f"currency-routes-{fingerprint_key(wanted)}.json"
+    found = CurrencyRoutes.load(cached)
+    if found is None or found.fingerprint != wanted:
+        return ""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(cached, target)
+    return "currency routes from the check's own cache"
+
+
+def routes_into_the_cache(folder: Path | None = None) -> str:
+    """Keep the routes this process had to work out, for the next commit."""
+    try:
+        return _routes_into_the_cache(folder)
+    except Exception:                                # noqa: BLE001 - a courtesy, as above
+        return ""
+
+
+def _routes_into_the_cache(folder: Path | None) -> str:
+    from compass.graph import factory
+    from compass.graph.currencies import fingerprint_key
+
+    kept = list(factory._WORKED_OUT_HERE.values())  # noqa: SLF001 - this process's own memory
+    if not kept:
+        return ""
+    routes = kept[-1]
+    where = folder or cache_folder()
+    where.mkdir(parents=True, exist_ok=True)
+    routes.save(where / f"currency-routes-{fingerprint_key(routes.fingerprint)}.json")
+    older = sorted(where.glob("currency-routes-*.json"), key=lambda f: f.stat().st_mtime, reverse=True)
+    for stale in older[CACHE_KEPT:]:
+        try:
+            stale.unlink()
+        except OSError:
+            pass
+    return f"currency routes worked out in {routes.seconds:.0f} s and kept for the next commit"
+
 
 def his_goals(config: str) -> list[str]:
     """The projects he actually has, read before anything is built.
@@ -86,9 +161,11 @@ def run(config: str, out: Path) -> int:
         import gc
 
         gc.freeze()
+        routes = routes_from_the_cache(world)
         at = time.perf_counter()
         plans, reservations = world.plans()
         times["the plans"] = time.perf_counter() - at
+        routes = routes_into_the_cache() or routes
     except Exception:                                # noqa: BLE001 - said, then refused
         first = goals[0] if goals else "the plans"
         return refuse(f"'projects plan {first}' failed on what you are committing.",
@@ -159,7 +236,8 @@ def run(config: str, out: Path) -> int:
         return refuse("a plan broke one of the truths it has to satisfy.", heard.getvalue(), 30)
     print(f"{SAYS} the plans satisfy every truth.")
     print(f"{SAYS} done in {time.perf_counter() - started:.0f} s ("
-          + ", ".join(f"{name} {seconds:.0f} s" for name, seconds in times.items()) + ").")
+          + ", ".join(f"{name} {seconds:.0f} s" for name, seconds in times.items())
+          + (f"; {routes}" if routes else "") + ").")
     return 0
 
 

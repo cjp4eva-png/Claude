@@ -188,6 +188,17 @@ def keep_the_routes(state_directory: str | Path) -> None:
     fingerprint of the reference it was found from, and the graph checks it as it
     always does: a file that does not match is searched again, not trusted.
     """
+    # Since block 13, section 1c, a plan never writes the routes: what it had to
+    # work out is kept in this process's memory, and that is what is handed on.
+    from compass.graph import factory
+
+    kept = list(factory._WORKED_OUT_HERE.values())      # noqa: SLF001 - this process's own memory
+    if kept:
+        try:
+            kept[-1].save(Path(tempfile.gettempdir()) / ROUTES_OF_THIS_RUN)
+        except OSError:                                  # a courtesy between two tests
+            pass
+        return
     found = Path(state_directory) / "graph" / "currency-routes.json"
     if found.is_file():
         try:

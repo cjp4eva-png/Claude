@@ -1176,11 +1176,23 @@ redeemed, used, crafted, forged). The result is a **ladder**, not one number:
 - **Spent today.** Each rung is what that amount is worth spent today: a
   route limited per day or per account counts once, so a million karma does
   not pretend the same daily offer can be bought forty times.
-- **Routes are kept apart from prices.** The search for routes runs when you
-  run `currencies` (and again on its own when the reference data changes);
-  the recorder re-prices the kept routes after every prices sweep, so the
-  saved ladders follow the market. `cost` and `value` read the saved file
-  and show its age. `market.currency_reprice` turns the recorder's part off.
+- **Routes are kept apart from prices.** The search for routes is the slow
+  part (about two minutes on the owner's data), so it has ONE owner: the
+  refresh job on the recording PC searches them once each time the reference
+  they rest on changes - at its start, and after a pass that adopted
+  something they depend on - in a process of its own, and saves them to
+  `state/graph/currency-routes.json`. Its health row says "currency routes
+  worked out 06:12, 131 s", or that they are behind and why. By hand:
+
+      python -m compass currency-routes
+
+  A window, a typed command and `check` read the saved routes; where they are
+  missing or rest on an older reference, they are worked out in memory and
+  kept for the life of that program, never written. A viewer never searches
+  what it can read: the recording PC's routes arrive with its published files
+  and are taken whenever a new copy is published. The prices on the routes
+  are worked out on demand, when a plan or a walk needs them, never on a
+  timer; `cost` and `value` show their age. (Block 13, section 1c.)
 
 ### The Pact Supply Network Agents
 

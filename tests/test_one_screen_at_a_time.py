@@ -56,8 +56,9 @@ class OneFunctionOwnsItTests(unittest.TestCase):
             self.assertIn("function shown(name)", read(name), name)
 
     def test_it_is_handed_out_for_the_other_modules_to_use(self) -> None:
-        self.assertIn("window.compassScreens = { show: showScreen, showing: whichScreen };",
-                      read("app.js"))
+        # Block 13, section 1d: and the address that names each screen.
+        self.assertIn("window.compassScreens = { show: showScreen, showing: whichScreen, "
+                      "screenOfAddress: screenOfAddress };", read("app.js"))
 
 
 class NoModuleKeepsItsOwnListTests(unittest.TestCase):
@@ -138,7 +139,8 @@ class TheSearchBoxDoesOneThingTests(unittest.TestCase):
 
     def test_a_pick_shows_the_item_screen_and_nothing_else(self) -> None:
         said = read("app.js")
-        body = said[said.index("function open(id, push)"):said.index("window.addEventListener(\"popstate\"")]
+        start = said.index("function open(id, push)")
+        body = said[start:said.index("window.addEventListener(\"popstate\"", start)]
         self.assertIn('showScreen("item")', body)
 
     def test_the_one_door_is_still_the_item_screens_button(self) -> None:

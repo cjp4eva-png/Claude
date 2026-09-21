@@ -39,6 +39,12 @@ from .publish import PUBLISHED_FILENAME, published_root
 #: The viewer's own notes, under its state directory.
 VIEWER_DIRNAME = "viewer"
 SEEDED_FILENAME = "seeded.json"
+#: Owner files only the recording PC's programs write: a viewer takes each new
+#: copy that is published, whatever its own copy is.  The currency routes are the
+#: refresh job's (block 13, section 1c); a viewer's window worked them out and
+#: wrote its own until then, and a file changed here was never taken again - so
+#: CHINO-DESKTOP searched them afresh at every start.
+PRODUCER_OWNED = ("graph/currency-routes.json",)
 LAST_READ_FILENAME = "last-read.json"
 #: Written once, the first time this PC starts on the version whose records carry ids.
 TOOK_THE_MASTER = "took-the-master.json"
@@ -255,6 +261,8 @@ def seed_from_the_mirror(settings: Any, *, log: Any = None) -> list[str]:
     record_path = _notes(settings) / SEEDED_FILENAME
     record = _read(record_path)
     taken_before: dict[str, int] = {str(k): int(v) for k, v in (record.get("files") or {}).items()}
+    #: The published time of each producer-owned file when it was last taken.
+    published_before: dict[str, int] = {str(k): int(v) for k, v in (record.get("published") or {}).items()}
     try:
         listing = nas.look(root, lambda p: [(f, f.relative_to(Path(p)).as_posix())
                                             for f in Path(p).rglob("*") if f.is_file()], seconds=30)
@@ -273,7 +281,15 @@ def seed_from_the_mirror(settings: Any, *, log: Any = None) -> list[str]:
             continue
         target = state / rel
         mine = target.stat().st_mtime_ns if target.is_file() else None
-        if mine is not None:
+        theirs: int | None = None
+        if rel in PRODUCER_OWNED:
+            try:
+                theirs = source.stat().st_mtime_ns
+            except OSError:
+                continue
+            if mine is not None and published_before.get(rel) == theirs:
+                continue                               # this very copy was taken already
+        elif mine is not None:
             if rel not in taken_before or taken_before[rel] != mine:
                 continue                               # changed on this PC, or never taken from the mirror
             try:
@@ -289,12 +305,16 @@ def seed_from_the_mirror(settings: Any, *, log: Any = None) -> list[str]:
         except OSError:
             continue
         taken_before[rel] = target.stat().st_mtime_ns
+        if theirs is not None:
+            published_before[rel] = theirs
         taken.append(rel)
     first = not record
     _write(record_path, {"what": "The owner's files this PC took from the mirror, with the time each had when taken. "
-                                 "A file whose time differs was changed on this PC and is left alone.",
+                                 "A file whose time differs was changed on this PC and is left alone - except "
+                                 "the ones only the recording PC writes, taken whenever a new copy is published.",
                          "seeded_at": record.get("seeded_at") or _now().isoformat(),
-                         "last_look": _now().isoformat(), "files": taken_before})
+                         "last_look": _now().isoformat(), "files": taken_before,
+                         "published": published_before})
     if log is not None and taken:
         log.info("viewer took %d file(s) from the mirror%s", len(taken), " (the first time)" if first else "")
     return taken

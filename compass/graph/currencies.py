@@ -243,10 +243,13 @@ class CurrencyRoutes:
     offers_seen: dict[int, int] = field(default_factory=dict)
     found_at: str = ""
     fingerprint: dict[str, Any] = field(default_factory=dict)
+    #: How long the search took, so the refresh job's health row can say
+    #: "currency routes worked out 06:12, 131 s" (block 13, section 1c).
+    seconds: float = 0.0
 
     def save(self, path: Path) -> Path:
         path.parent.mkdir(parents=True, exist_ok=True)
-        payload = {"found_at": self.found_at, "fingerprint": self.fingerprint,
+        payload = {"found_at": self.found_at, "fingerprint": self.fingerprint, "seconds": round(self.seconds, 1),
                    "routes": {str(k): [r.to_dict() for r in v] for k, v in self.routes.items()},
                    "waiting": {str(k): v for k, v in self.waiting.items()},
                    "offers_seen": {str(k): v for k, v in self.offers_seen.items()}}
@@ -263,21 +266,45 @@ class CurrencyRoutes:
             raw = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return None
+        try:
+            seconds = float(raw.get("seconds") or 0.0)
+        except (TypeError, ValueError):
+            seconds = 0.0
         return cls({int(k): [Route.from_dict(r) for r in v] for k, v in raw.get("routes", {}).items()},
                    {int(k): [str(x) for x in v] for k, v in raw.get("waiting", {}).items()},
                    {int(k): int(v) for k, v in raw.get("offers_seen", {}).items()},
-                   str(raw.get("found_at") or ""), dict(raw.get("fingerprint") or {}))
+                   str(raw.get("found_at") or ""), dict(raw.get("fingerprint") or {}), seconds)
+
+
+def fingerprint_of(game_build: Any, versions: Mapping[str, str], mysticcrafting: str | None,
+                   pact: Any) -> dict[str, Any]:
+    """The one arithmetic of what the route search depended on.
+
+    Both ways of asking go through here - from a built graph, and from the files
+    on disk without building one (the refresh job asks the second way, every
+    pass, and must get the very answer a window gets the first way) - so the two
+    can never drift apart (block 13, section 1c).
+    """
+    fingerprint: dict[str, Any] = {"game_build": game_build, "versions": dict(versions)}
+    if mysticcrafting is not None:
+        fingerprint["mysticcrafting"] = mysticcrafting
+    if pact is not None and pact.loaded:
+        fingerprint["pact"] = {"agents": len(pact.agents), "pool": len(pact.pool_ids), "fetched": str(pact.fetched_at or "")[:10]}
+    return fingerprint
 
 
 def reference_fingerprint(graph: "Graph") -> dict[str, Any]:
     """What the route search depended on: the game build and every loaded dataset's version."""
-    fingerprint: dict[str, Any] = {"game_build": graph.market.game_build, "versions": dict(graph.reference.versions)}
-    if graph.curated is not None:
-        fingerprint["mysticcrafting"] = graph.curated.version
-    pact = getattr(graph, "pact", None)
-    if pact is not None and pact.loaded:
-        fingerprint["pact"] = {"agents": len(pact.agents), "pool": len(pact.pool_ids), "fetched": str(pact.fetched_at or "")[:10]}
-    return fingerprint
+    return fingerprint_of(graph.market.game_build, graph.reference.versions,
+                          graph.curated.version if graph.curated is not None else None,
+                          getattr(graph, "pact", None))
+
+
+def fingerprint_key(fingerprint: Mapping[str, Any]) -> str:
+    """A short name for one fingerprint, for a cache kept by it."""
+    import hashlib
+
+    return hashlib.sha1(json.dumps(fingerprint, sort_keys=True, default=str).encode("utf-8")).hexdigest()[:16]
 
 
 # ----------------------------------------------------------------------------- #
@@ -842,4 +869,4 @@ HEADING = ("Each rung is what that amount is worth spent today, through the best
            "a route limited per day or per account counts once.")
 
 __all__ = ["CurrencyRates", "CurrencyRate", "CurrencyRoutes", "Route", "Rung", "derive", "find_routes", "price_routes",
-           "reference_fingerprint", "describe", "HEADING", "LADDER"]
+           "reference_fingerprint", "fingerprint_of", "fingerprint_key", "describe", "HEADING", "LADDER"]

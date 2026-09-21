@@ -43,7 +43,7 @@ from .archive import human_bytes
 from .graph import (DropResearch, ForgeResearch, Graph, MarketData, MysticCraftingData, Places, ReferenceData,
                     SalvageResearch, format_gold)
 from .graph.currencies import HEADING, derive, describe
-from .graph.factory import build_graph, rates_path, routes_path
+from .graph.factory import build_graph, rates_path
 from .gw2app import FEEDS
 from .graph.loaders import LookupError_
 from .http import HttpClient
@@ -1090,7 +1090,7 @@ def cmd_currencies(args: argparse.Namespace) -> int:
     print(f"Deriving gold values for {'every currency' if only is None else str(len(only)) + ' currencies'} from the vendors "
           f"and recipes (routes found in passes until stable, then priced against the market)")
     started = _dt.datetime.now()
-    routes, rates = derive(graph, only=only, progress=lambda text: print(f"  {text}"))
+    _, rates = derive(graph, only=only, progress=lambda text: print(f"  {text}"))
     # Stamp each figure with the prices behind it, as a route walk does, so the window
     # can tell which are still current instead of re-pricing all of them.
     for rate in rates.rates.values():
@@ -1120,14 +1120,40 @@ def cmd_currencies(args: argparse.Namespace) -> int:
                 print("  " + line)
         print()
     if not args.no_save:
-        if only is None:
-            routes.save(routes_path(settings))
+        # The rates, not the routes: the routes have one owner, the refresh job
+        # on the recording PC ("currency-routes"), since block 13, section 1c.
         path = rates.save(rates_path(settings))
         log = path.with_name("currency-dead-ends.txt")
         log.write_text("\n".join(line for rate in unresolved for line in describe(rate)) + "\n", encoding="utf-8")
         print(f"{OK} Saved to {path} (used by 'cost' and 'value'; nothing re-prices on a timer - "
-              f"this command and the window work it out when it is asked for)"
-              + ("" if only is None else " - routes not saved for a partial run") + f"; dead-end log: {log}")
+              f"this command and the window work it out when it is asked for; the routes are the "
+              f"refresh job's to save); dead-end log: {log}")
+    return 0
+
+
+def cmd_currency_routes(args: argparse.Namespace) -> int:
+    """Search the currency routes once, when the reference they rest on changed.
+
+    The refresh job runs this as a process of its own at its start and after a
+    pass that changed the reference (block 13, section 1c): the search builds a
+    whole graph, and nothing builds one inside a long-running program.  It says
+    one line and ends.  A viewer never runs it: the recording PC's routes reach
+    it with the owner's files.
+    """
+    from .graph.factory import work_out_and_save_routes
+    from .viewer import is_viewer
+
+    settings = load_settings(args.config)
+    if is_viewer(settings):
+        print(f"{INFO} This PC reads another PC's data: the recording PC's refresh job works the currency "
+              f"routes out, and they arrive here with its files.")
+        return 0
+    try:
+        said = work_out_and_save_routes(settings, force=bool(args.force))
+    except Exception as exc:                          # noqa: BLE001 - said, and the job keeps it
+        print(json.dumps({"state": "failed", "error": f"{exc.__class__.__name__}: {exc}"}))
+        return 1
+    print(json.dumps(said))
     return 0
 
 
@@ -2742,6 +2768,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--only", help="comma-separated currency names to derive (default: all)")
     p.add_argument("--no-save", action="store_true", help="show the ladders without saving them for cost/value")
     p.set_defaults(func=cmd_currencies)
+
+    p = sub.add_parser("currency-routes", help="search the currency routes once when the reference changed "
+                                               "(the refresh job runs this; it says one line and ends)")
+    p.add_argument("--force", action="store_true", help="search even when the saved routes are current")
+    p.set_defaults(func=cmd_currency_routes)
 
     p = sub.add_parser("cost", help="the cheapest known way to obtain an item: buy or craft")
     p.add_argument("item", help="item id or exact name (in quotes)")

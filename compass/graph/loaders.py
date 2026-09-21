@@ -29,6 +29,45 @@ class LookupError_(LookupError):
     """An item name that did not resolve, with what to do about it."""
 
 
+#: The datasets whose versions the route search depends on (with the game build,
+#: the add-on database and the Pact Supply Network's schedule).
+VERSIONED = ("api-items", "api-recipes", "api-currencies", "gw2efficiency-blacklist")
+
+
+def manifest_versions(root: str | Path) -> dict[str, str]:
+    """"build 207318 (loaded 2026-09-18)" for each dataset the route search rests on.
+
+    Read from the manifest alone, so the refresh job can ask it every pass
+    without building a graph (block 13, section 1c).
+    """
+    versions: dict[str, str] = {}
+    manifest_path = Path(root) / "manifest.json"
+    if manifest_path.is_file():
+        try:
+            manifest = Manifest.load(manifest_path)
+            for name in VERSIONED:
+                entry = manifest.get(name)
+                if entry is not None:
+                    versions[name] = f"{entry.upstream_version or '?'} (loaded {str(entry.fetched_at or '')[:10]})"
+        except Exception:  # noqa: BLE001 - versions are a courtesy
+            pass
+    return versions
+
+
+def newest_game_build(archive_dir: str | Path) -> int | None:
+    """The game build the newest whole prices snapshot was taken under.
+
+    The header alone, as ``MarketData.load`` reads it - without reading a row.
+    """
+    from ..archive import newest_whole
+
+    latest, _ = newest_whole(Path(archive_dir) / "market" / "prices")
+    if latest is None:
+        return None
+    header, _, _ = iter_snapshot(latest)
+    return header.get("game_build")
+
+
 @dataclass
 class ReferenceData:
     items: dict[int, Item]
@@ -170,17 +209,7 @@ class ReferenceData:
             except (OSError, ValueError, TypeError):
                 blacklist = set()
 
-        versions: dict[str, str] = {}
-        manifest_path = root / "manifest.json"
-        if manifest_path.is_file():
-            try:
-                manifest = Manifest.load(manifest_path)
-                for name in ("api-items", "api-recipes", "api-currencies", "gw2efficiency-blacklist"):
-                    entry = manifest.get(name)
-                    if entry is not None:
-                        versions[name] = f"{entry.upstream_version or '?'} (loaded {str(entry.fetched_at or '')[:10]})"
-            except Exception:  # noqa: BLE001 - versions are a courtesy
-                pass
+        versions = manifest_versions(root)
 
         data = cls(items=items, recipes_by_output=recipes_by_output, recipes_by_id=recipes_by_id,
                    recipes_by_ingredient=recipes_by_ingredient,

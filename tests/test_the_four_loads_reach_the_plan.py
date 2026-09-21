@@ -104,14 +104,15 @@ class WhatUnlocksACollectionTests(unittest.TestCase):
         self.builder._everywhere = Everywhere(reference_dir=self.reference, graph=self.graph)
 
     def test_the_row_says_what_the_wiki_says(self) -> None:
-        # Since block 12, section 6c: the row says Compass's own few words and
-        # the wiki's sentence, cleaned of its markup, is behind the row's "i".
-        from compass.projects.plan import UNLOCK_BEHIND_THE_I, Line
+        # Block 13, section 1a: the row says WHAT unlocks it in short words made
+        # from the wiki's sentence, and the whole sentence, cleaned of its
+        # markup, is behind the row's "i" (block 12, section 6c).
+        from compass.projects.plan import Line
 
         line = Line(state="READY", kind="collect", step="Legendary Backpack: Ad Infinitum", need=1, have=0)
         said = self.builder._not_unlocked({"id": 2963, "name": "Legendary Backpack: Ad Infinitum",
                                            "flags": ["RequiresUnlock"]}, line)
-        self.assertEqual(UNLOCK_BEHIND_THE_I, said)
+        self.assertEqual("craft Unbound and then talk to Kelvei to unlock the collection", said)
         self.assertIn("talk to Kelvei", line.explain)
         self.assertIn("craft Unbound", line.explain)
         self.assertNotIn("[[", line.explain)

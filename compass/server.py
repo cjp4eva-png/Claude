@@ -94,6 +94,9 @@ def _maybe_int(value: Any) -> int | None:
 
 
 WEB_DIR = Path(__file__).parent / "web"
+#: The addresses of the page's own tabs: each is served the one page, which
+#: opens the tab the address names (block 13, section 1d).
+PAGE_ADDRESSES = ("/item", "/projects", "/command", "/market", "/drops", "/settings")
 SPANS: dict[str, _dt.timedelta | None] = {
     "1h": _dt.timedelta(hours=1), "6h": _dt.timedelta(hours=6), "12h": _dt.timedelta(hours=12), "1d": _dt.timedelta(days=1),
     "7d": _dt.timedelta(days=7), "30d": _dt.timedelta(days=30), "1y": _dt.timedelta(days=365), "all": None,
@@ -4486,8 +4489,9 @@ class CompassHandler(BaseHTTPRequestHandler):
                 # this is the request the screen makes for a tile it is about
                 # to put on the page.
                 self._tile(state, path[len("/tiles/"):])
-            elif (path == "/" or path.startswith("/item") or path.startswith("/projects")
-                  or path.startswith("/command")):
+            elif path == "/" or path.startswith(PAGE_ADDRESSES):
+                # Every tab's own address is the one page, so a reload lands on
+                # the tab he was on (block 13, section 1d).
                 self._file(WEB_DIR / "index.html")
             elif path == "/api/projects":
                 built = state.plans()

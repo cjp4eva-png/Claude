@@ -100,6 +100,133 @@ def rates_are_current(settings: Settings, graph: Graph) -> bool:
     return bool(rates is not None and rates.rates and graph.market.prices_at and not stale_currencies(graph))
 
 
+# ------------------------------------------------ the currency routes (1c) --
+#
+# Searching every currency's routes is the slow part of pricing a wallet: about
+# 135 of the commit check's 165 to 181 seconds in block 12, and the same wait at
+# every window start, because his saved routes were of 15 September and nothing
+# that ran on his real settings had saved them since.  So they have ONE owner:
+# the refresh job on the recording PC, which searches them once per change of the
+# reference, in a process of its own, and saves them (work_out_and_save_routes,
+# run as "python -m compass currency-routes").  Everybody else reads what it
+# saved - and where that is missing or stale, works them out in memory and keeps
+# them for the life of the process, never on disk (block 13, section 1c).
+
+#: The routes this process had to work out itself, by fingerprint: one entry.
+_WORKED_OUT_HERE: dict[str, Any] = {}
+#: The last thing said in the log about them, so it is said once, not per price.
+_SAID: dict[str, Any] = {}
+
+#: What each way of getting the routes is called.
+SAVED, IN_MEMORY, WORKED_OUT = "saved", "worked out earlier in this process", "worked out"
+
+
+def fingerprint_on_disk(settings: Settings) -> dict[str, Any]:
+    """The reference fingerprint read from the files, without building a graph.
+
+    The same pieces a graph is built from, put through the same arithmetic
+    (currencies.fingerprint_of), so the refresh job's cheap question gets the
+    answer a window's graph would give.
+    """
+    from .curated import curated_version
+    from .currencies import fingerprint_of
+    from .loaders import manifest_versions, newest_game_build
+
+    return fingerprint_of(newest_game_build(settings.storage.directory),
+                          manifest_versions(settings.reference.directory),
+                          curated_version(settings.reference.directory),
+                          PactSupply.load(settings.reference.directory))
+
+
+def routes_due(settings: Settings) -> tuple[bool, dict[str, Any], Any]:
+    """Whether the saved routes rest on a reference that has since changed.
+
+    (due, the fingerprint now, the saved routes or None).
+    """
+    from .currencies import CurrencyRoutes
+
+    now = fingerprint_on_disk(settings)
+    saved = CurrencyRoutes.load(routes_path(settings))
+    return (saved is None or saved.fingerprint != now), now, saved
+
+
+def routes_for(settings: Settings, graph: Graph, *, between: Any = None,
+               log: Any = None) -> tuple[Any, str]:
+    """The currency routes for this graph's reference, and how they were had.
+
+    The saved routes when they rest on this very reference; else the ones this
+    process already worked out for it; else a search, kept in memory only.
+    """
+    import time
+
+    from .currencies import CurrencyRoutes, find_routes, fingerprint_key, reference_fingerprint
+
+    wanted = reference_fingerprint(graph)
+    saved = CurrencyRoutes.load(routes_path(settings))
+    if saved is not None and saved.fingerprint == wanted:
+        how, routes = SAVED, saved
+    else:
+        key = fingerprint_key(wanted)
+        routes = _WORKED_OUT_HERE.get(key)
+        how = IN_MEMORY
+        if routes is None:
+            started = time.monotonic()
+            routes = find_routes(graph, between=between)
+            routes.seconds = time.monotonic() - started
+            _WORKED_OUT_HERE.clear()
+            _WORKED_OUT_HERE[key] = routes
+            how = WORKED_OUT
+    _say_routes(log, how, routes, settings)
+    return routes, how
+
+
+def _say_routes(log: Any, how: str, routes: Any, settings: Settings) -> None:
+    """One line in the log, once per way: which routes a price rests on."""
+    said = (how, routes.found_at)
+    if _SAID.get("last") == said:
+        return
+    _SAID["last"] = said
+    if log is None:
+        from gw2api.observability import get_logger
+
+        log = get_logger("compass")
+    if how == SAVED:
+        log.info("currency routes reused from %s (worked out %s)", routes_path(settings),
+                 routes.found_at[:16].replace("T", " "))
+    elif how == WORKED_OUT:
+        log.info("currency routes worked out in memory in %.0f s: the saved ones were missing or rest on "
+                 "an older reference, and only the refresh job saves them", routes.seconds)
+
+
+def work_out_and_save_routes(settings: Settings, *, force: bool = False) -> dict[str, Any]:
+    """The owner's step: search the routes once and save them, when they are due.
+
+    Run by the refresh job as a process of its own, which ends - the job's
+    memory stays flat, and nothing builds a graph inside a long-running program
+    (the recorder's stop of 10 September).  Returns what it did, for the job's
+    log and health row.
+    """
+    import datetime as _dt
+    import time
+
+    from .currencies import CurrencyRoutes, find_routes, reference_fingerprint
+
+    started = time.monotonic()
+    graph = build_graph(settings)
+    wanted = reference_fingerprint(graph)
+    saved = CurrencyRoutes.load(routes_path(settings))
+    if saved is not None and saved.fingerprint == wanted and not force:
+        return {"state": "current", "worked_out_at": saved.found_at, "seconds": round(saved.seconds, 1),
+                "loading": round(time.monotonic() - started, 1)}
+    loaded = time.monotonic()
+    routes = find_routes(graph)
+    routes.seconds = time.monotonic() - loaded
+    routes.save(routes_path(settings))
+    return {"state": "worked out", "worked_out_at": routes.found_at, "seconds": round(routes.seconds, 1),
+            "loading": round(loaded - started, 1),
+            "at": _dt.datetime.now(tz=_dt.timezone.utc).isoformat()}
+
+
 def ensure_rates(settings: Settings, graph: Graph, *, only: Iterable[int] | None = None,
                  force: bool = False, save: bool = True,
                  between: Any = None) -> tuple[CurrencyRates, bool]:
@@ -123,7 +250,7 @@ def ensure_rates(settings: Settings, graph: Graph, *, only: Iterable[int] | None
 
     Returns the rates and whether anything was worked out afresh.
     """
-    from .currencies import CurrencyRoutes, find_routes, price_routes, reference_fingerprint
+    from .currencies import price_routes
 
     wanted = None if only is None else set(int(c) for c in only)
     if not force:
@@ -131,11 +258,10 @@ def ensure_rates(settings: Settings, graph: Graph, *, only: Iterable[int] | None
             return graph.currency_rates, False           # type: ignore[return-value]
         if wanted is not None and not stale_currencies(graph, wanted):
             return graph.currency_rates or CurrencyRates(), False
-    routes = CurrencyRoutes.load(routes_path(settings))
-    if routes is None or routes.fingerprint != reference_fingerprint(graph):
-        routes = find_routes(graph, between=between)
-        if save:
-            routes.save(routes_path(settings))
+    # The routes are read, never written here: the refresh job on the recording
+    # PC is their one owner (block 13, section 1c).  Missing or stale, they are
+    # worked out in memory, once per process and per change of the reference.
+    routes, _ = routes_for(settings, graph, between=between)
     priced = price_routes(graph, routes, only=wanted, between=between)
     stamp = graph.market.prices_at or ""
     for rate in priced.rates.values():
@@ -249,5 +375,6 @@ def prices_behind_the_rates(graph: Graph, wanted: Iterable[int] | None = None) -
 
 
 __all__ = ["build_graph", "load_market", "ensure_rates", "rates_are_current", "stale_currencies", "rates_path", "routes_path",
+           "fingerprint_on_disk", "routes_due", "routes_for", "work_out_and_save_routes",
            "state_path", "currencies_a_plan_pays_in", "price_what_the_plans_spend",
            "prices_behind_the_rates", "BEING_WORKED_OUT"]
