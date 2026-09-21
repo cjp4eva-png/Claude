@@ -1,0 +1,586 @@
+{
+"_compass": {
+"endpoint": "Gem Store/data",
+"fetched_at": "2026-09-18T01:48:05.450036+00:00",
+"revid": 3197732,
+"page_timestamp": "2026-09-17T22:10:02Z"
+},
+"entries": [
+{
+"item": "\"/BloodstoneBoogie\" Emote Tome",
+"availability": "available",
+"cost": "400",
+"discounted": null,
+"section": "Style",
+"subsection": "[[Emote]]s"
+},
+{
+"item": "Bag Slot Expansion",
+"availability": "available",
+"cost": "320",
+"discounted": "y",
+"section": "Upgrades",
+"subsection": "Character upgrades"
+},
+{
+"item": "Bag Slot Expansion",
+"availability": "unavailable",
+"cost": "400",
+"discounted": null,
+"section": "Upgrades",
+"subsection": "Character upgrades"
+},
+{
+"item": "Balthazar's Regalia Outfit",
+"availability": "available",
+"cost": "560",
+"discounted": "y",
+"section": "Style",
+"subsection": "[[Outfit]]s"
+},
+{
+"item": "Bat Wings Headpiece Skin",
+"availability": "available",
+"cost": "320",
+"discounted": "y",
+"section": "Style",
+"subsection": "Armor piece skins"
+},
+{
+"item": "Black Lion Chest Key",
+"availability": "available",
+"cost": "125",
+"discounted": null,
+"section": "Utility",
+"subsection": "Supplies"
+},
+{
+"item": "Black Lion Chest Key",
+"availability": "available",
+"cost": "450",
+"discounted": null,
+"section": "Utility",
+"subsection": "Supplies"
+},
+{
+"item": "Black Lion Chest Key",
+"availability": "available",
+"cost": "2100",
+"discounted": null,
+"section": "Utility",
+"subsection": "Supplies"
+},
+{
+"item": "Black Lion Instant Level 80 Ticket",
+"availability": "available",
+"cost": "2000",
+"discounted": null,
+"section": "Upgrades",
+"subsection": "Character upgrades"
+},
+{
+"item": "Black Lion Musical Instrument Voucher",
+"availability": "unavailable",
+"cost": "540",
+"discounted": "y",
+"section": "Style",
+"subsection": "Utility combos"
+},
+{
+"item": "Blazing Lands Homestead Sky",
+"availability": "available",
+"cost": "800",
+"discounted": null,
+"section": "Style",
+"subsection": "[[Decoration]]s"
+},
+{
+"item": "Bloody Prince's Outfit (container)",
+"availability": "available",
+"cost": "560",
+"discounted": "y",
+"section": "Toys",
+"subsection": "Toy combos"
+},
+{
+"item": "Canthan Cuckoo Springer Mounts Pack",
+"availability": "unavailable",
+"cost": "1600",
+"discounted": null,
+"section": "Style",
+"subsection": "[[Mount]] and [[Skiff]] skins"
+},
+{
+"item": "Character Slot Expansion",
+"availability": "available",
+"cost": "800",
+"discounted": null,
+"section": "Upgrades",
+"subsection": "Character upgrades"
+},
+{
+"item": "Code of Creation Supply Drop Requisition",
+"availability": "available",
+"cost": "2400",
+"discounted": "y",
+"section": "Utility",
+"subsection": "Supplies"
+},
+{
+"item": "Communal Boost Bonfire",
+"availability": "available",
+"cost": "250",
+"discounted": null,
+"section": "Utility",
+"subsection": "Supplies"
+},
+{
+"item": "Communal Boost Bonfire",
+"availability": "available",
+"cost": "1000",
+"discounted": null,
+"section": "Utility",
+"subsection": "Supplies"
+},
+{
+"item": "Communal Boost Bonfire",
+"availability": "unavailable",
+"cost": "300",
+"discounted": null,
+"section": "Boosts",
+"subsection": "[[Consumable]]s"
+},
+{
+"item": "Communal Boost Bonfire",
+"availability": "unavailable",
+"cost": "1200",
+"discounted": null,
+"section": "Boosts",
+"subsection": "[[Consumable]]s"
+},
+{
+"item": "Crystal Savant Outfit",
+"availability": "available",
+"cost": "560",
+"discounted": "y",
+"section": "Style",
+"subsection": "[[Outfit]]s"
+},
+{
+"item": "Cuddly Cat Jade Bot Skin",
+"availability": "available",
+"cost": "1600",
+"discounted": null,
+"section": "Style",
+"subsection": "[[Jade Bot]] skins"
+},
+{
+"item": "Dragon Spirit Focus Skin",
+"availability": "available",
+"cost": "600",
+"discounted": null,
+"section": "Style",
+"subsection": "[[Weapon]] skins"
+},
+{
+"item": "Dynamics Streetwear Outfit",
+"availability": "available",
+"cost": "560",
+"discounted": "y",
+"section": "Style",
+"subsection": "[[Outfit]]s"
+},
+{
+"item": "Elonian Beasts Dye Kit",
+"availability": "available",
+"cost": "125",
+"discounted": null,
+"section": "Utility",
+"subsection": "Supplies"
+},
+{
+"item": "Elonian Beasts Dye Kit",
+"availability": "available",
+"cost": "500",
+"discounted": null,
+"section": "Utility",
+"subsection": "Supplies"
+},
+{
+"item": "Elonian Beasts Dye Kit",
+"availability": "available",
+"cost": "2500",
+"discounted": null,
+"section": "Utility",
+"subsection": "Supplies"
+},
+{
+"item": "Etherbound Legguard Skin",
+"availability": "unavailable",
+"cost": "500",
+"discounted": null,
+"section": "Style",
+"subsection": "Armor piece skins"
+},
+{
+"item": "Eve's Prophecies Outfit",
+"availability": "available",
+"cost": "560",
+"discounted": "y",
+"section": "Style",
+"subsection": "[[Outfit]]s"
+},
+{
+"item": "Executioner's Outfit (container)",
+"availability": "available",
+"cost": "560",
+"discounted": "y",
+"section": "Toys",
+"subsection": "Toy combos"
+},
+{
+"item": "Exemplar Attire Outfit",
+"availability": "available",
+"cost": "560",
+"discounted": "y",
+"section": "Style",
+"subsection": "[[Outfit]]s"
+},
+{
+"item": "First Follower Desmina Outfit",
+"availability": "available",
+"cost": "560",
+"discounted": "y",
+"section": "Style",
+"subsection": "[[Outfit]]s"
+},
+{
+"item": "Flower Fashion Package",
+"availability": "available",
+"cost": "400",
+"discounted": "y",
+"section": "Style",
+"subsection": "Armor piece skins"
+},
+{
+"item": "Foggy Day Forest Homestead Sky",
+"availability": "available",
+"cost": "800",
+"discounted": null,
+"section": "Style",
+"subsection": "[[Decoration]]s"
+},
+{
+"item": "Ghostly Outfit",
+"availability": "available",
+"cost": "560",
+"discounted": "y",
+"section": "Style",
+"subsection": "[[Outfit]]s"
+},
+{
+"item": "Grenth's Regalia Outfit",
+"availability": "available",
+"cost": "560",
+"discounted": "y",
+"section": "Style",
+"subsection": "[[Outfit]]s"
+},
+{
+"item": "Gwen's Attire",
+"availability": "available",
+"cost": "560",
+"discounted": "y",
+"section": "Style",
+"subsection": "[[Outfit]]s"
+},
+{
+"item": "Haunted Armor Outfit",
+"availability": "available",
+"cost": "560",
+"discounted": "y",
+"section": "Style",
+"subsection": "[[Outfit]]s"
+},
+{
+"item": "Inquest Exo-Suit Outfit",
+"availability": "available",
+"cost": "560",
+"discounted": "y",
+"section": "Style",
+"subsection": "[[Outfit]]s"
+},
+{
+"item": "Instant Trait Reset",
+"availability": "unavailable",
+"cost": "70",
+"discounted": null,
+"section": "Special",
+"subsection": "[[Consumable]]s"
+},
+{
+"item": "Instant Trait Reset",
+"availability": "unavailable",
+"cost": "300",
+"discounted": null,
+"section": "Special",
+"subsection": "[[Consumable]]s"
+},
+{
+"item": "Instant Trait Reset",
+"availability": "unavailable",
+"cost": "1400",
+"discounted": null,
+"section": "Special",
+"subsection": "[[Consumable]]s"
+},
+{
+"item": "Ironclad Outfit",
+"availability": "available",
+"cost": "560",
+"discounted": "y",
+"section": "Style",
+"subsection": "[[Outfit]]s"
+},
+{
+"item": "Kaineng Lights Mount Adoption License",
+"availability": "unavailable",
+"cost": "400",
+"discounted": null,
+"section": "Style",
+"subsection": "[[Mount]] and [[Skiff]] skins"
+},
+{
+"item": "Kaineng Lights Mount Adoption License",
+"availability": "unavailable",
+"cost": "1800",
+"discounted": null,
+"section": "Style",
+"subsection": "[[Mount]] and [[Skiff]] skins"
+},
+{
+"item": "Kaineng Lights Mount Adoption License",
+"availability": "unavailable",
+"cost": "5100",
+"discounted": null,
+"section": "Style",
+"subsection": "[[Mount]] and [[Skiff]] skins"
+},
+{
+"item": "Lunatic Guard Outfit",
+"availability": "available",
+"cost": "560",
+"discounted": "y",
+"section": "Style",
+"subsection": "[[Outfit]]s"
+},
+{
+"item": "Lyssa's Regalia Outfit",
+"availability": "available",
+"cost": "560",
+"discounted": "y",
+"section": "Style",
+"subsection": "[[Outfit]]s"
+},
+{
+"item": "Mad King's Outfit (container)",
+"availability": "available",
+"cost": "560",
+"discounted": "y",
+"section": "Toys",
+"subsection": "Toy combos"
+},
+{
+"item": "Mad Scientist Outfit",
+"availability": "available",
+"cost": "560",
+"discounted": "y",
+"section": "Style",
+"subsection": "[[Outfit]]s"
+},
+{
+"item": "Marjory's Shrouded Outfit",
+"availability": "available",
+"cost": "560",
+"discounted": "y",
+"section": "Style",
+"subsection": "[[Outfit]]s"
+},
+{
+"item": "Midnight Hunter Outfit",
+"availability": "unavailable",
+"cost": "700",
+"discounted": null,
+"section": "Style",
+"subsection": "[[Outfit]]s"
+},
+{
+"item": "Mini Krytan Floppy Fish",
+"availability": "available",
+"cost": "350",
+"discounted": null,
+"section": "Toys",
+"subsection": "[[Miniature]]s"
+},
+{
+"item": "Mist Stranger Outfit",
+"availability": "available",
+"cost": "560",
+"discounted": "y",
+"section": "Style",
+"subsection": "[[Outfit]]s"
+},
+{
+"item": "Nightspeaker Outfit",
+"availability": "available",
+"cost": "560",
+"discounted": "y",
+"section": "Style",
+"subsection": "[[Outfit]]s"
+},
+{
+"item": "Noble Count Outfit",
+"availability": "available",
+"cost": "560",
+"discounted": "y",
+"section": "Style",
+"subsection": "[[Outfit]]s"
+},
+{
+"item": "Pirate Captain's Outfit (container)",
+"availability": "available",
+"cost": "560",
+"discounted": "y",
+"section": "Toys",
+"subsection": "Toy combos"
+},
+{
+"item": "Primal Warden Outfit",
+"availability": "available",
+"cost": "560",
+"discounted": "y",
+"section": "Style",
+"subsection": "[[Outfit]]s"
+},
+{
+"item": "Raiment of the Lich Outfit",
+"availability": "available",
+"cost": "560",
+"discounted": "y",
+"section": "Style",
+"subsection": "[[Outfit]]s"
+},
+{
+"item": "Scarlet's Spaulders Skin",
+"availability": "available",
+"cost": "320",
+"discounted": "y",
+"section": "Style",
+"subsection": "Armor piece skins"
+},
+{
+"item": "Slayer's Outfit",
+"availability": "available",
+"cost": "560",
+"discounted": "y",
+"section": "Style",
+"subsection": "[[Outfit]]s"
+},
+{
+"item": "Smooth Berry Dye Kit",
+"availability": "available",
+"cost": "125",
+"discounted": null,
+"section": "Utility",
+"subsection": "Supplies"
+},
+{
+"item": "Smooth Berry Dye Kit",
+"availability": "available",
+"cost": "500",
+"discounted": null,
+"section": "Utility",
+"subsection": "Supplies"
+},
+{
+"item": "Smooth Berry Dye Kit",
+"availability": "available",
+"cost": "2500",
+"discounted": null,
+"section": "Utility",
+"subsection": "Supplies"
+},
+{
+"item": "Synergetics Cyberscale Skyscale Skin",
+"availability": "available",
+"cost": "2000",
+"discounted": null,
+"section": "Style",
+"subsection": "[[Mount]] and [[Skiff]] skins"
+},
+{
+"item": "Tiny Royal Crown Skin",
+"availability": "unavailable",
+"cost": "400",
+"discounted": null,
+"section": "Style",
+"subsection": "Armor piece skins"
+},
+{
+"item": "Total Makeover Kit",
+"availability": "available",
+"cost": "350",
+"discounted": null,
+"section": "Utility",
+"subsection": "Town services"
+},
+{
+"item": "Total Makeover Kit",
+"availability": "available",
+"cost": "1400",
+"discounted": null,
+"section": "Utility",
+"subsection": "Town services"
+},
+{
+"item": "True Assassin's Guise Outfit",
+"availability": "available",
+"cost": "560",
+"discounted": "y",
+"section": "Style",
+"subsection": "[[Outfit]]s"
+},
+{
+"item": "Twisted Imaginarium Homestead Package",
+"availability": "available",
+"cost": "800",
+"discounted": null,
+"section": "Style",
+"subsection": "[[Decoration]]s"
+},
+{
+"item": "White Tiger Jackal Skin",
+"availability": "available",
+"cost": "1600",
+"discounted": null,
+"section": "Style",
+"subsection": "[[Mount]] and [[Skiff]] skins"
+},
+{
+"item": "Wide-Rim Glasses Skin",
+"availability": "available",
+"cost": "120",
+"discounted": "y",
+"section": "Style",
+"subsection": "Armor piece skins"
+},
+{
+"item": "Witch's Outfit (container)",
+"availability": "available",
+"cost": "560",
+"discounted": "y",
+"section": "Toys",
+"subsection": "Toy combos"
+}
+]
+}

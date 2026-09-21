@@ -64,13 +64,47 @@ NOT_KNOWN_COST = "no known way to obtain this"
 NOT_KNOWN_UNLOCK = "nothing on record says what unlocks it"
 #: What a gem store row says when nothing can ever tell whether he owns it.
 CANNOT_TELL = "cannot tell"
+#: A gem store thing none of the four places a price is kept has a price for
+#: (block 13, section 3f): its cell shows "–" with these words as its title.
+NO_STORE_PRICE = "no price on record yet"
+#: A gem store thing with no dated period anywhere (block 13, 3b and 6d).
+NO_STORE_DATES = "no store dates on record"
+#: Where a gem store price is kept, every one asked before NO_STORE_PRICE is said.
+STORE_PRICE_SOURCES: tuple[str, ...] = (
+    "the wiki's store list", "the wiki's historical store facts", "gw2.app's Gem Store seller",
+    "the add-on database's Gem Store seller")
+#: Where a dated store period is kept, every one asked before NO_STORE_DATES is said.
+STORE_DATE_SOURCES: tuple[str, ...] = (
+    "the game's own schedule", "its own wiki page", "the wiki's historical store facts")
 
 #: Every one of them, for the test that walks the screens.
 SENTENCES: tuple[str, ...] = (NOT_KNOWN_ROW, NOT_KNOWN_COST, NOT_KNOWN_UNLOCK, CANNOT_TELL,
+                              NO_STORE_PRICE, NO_STORE_DATES,
                               "nothing on record says where this comes from",
                               "nothing in the data says where this comes from",
                               "nothing on record says how to do this",
                               "nothing on record says the ordinary way to get this")
+
+def store_price_unknown(asked: Iterable[str]) -> str:
+    """"no price on record yet" - said only once every place a price is kept was asked.
+
+    The gem store's state module asks the four in turn and hands over the list it
+    asked; a list missing one of them is a question not finished, and is refused
+    rather than answered (block 13, section 3f; list item 48).
+    """
+    missing = [one for one in STORE_PRICE_SOURCES if one not in set(asked)]
+    if missing:
+        raise ValueError("not every price source was asked: " + ", ".join(missing))
+    return NO_STORE_PRICE
+
+
+def store_dates_unknown(asked: Iterable[str]) -> str:
+    """"no store dates on record" - said only once every dated source was asked."""
+    missing = [one for one in STORE_DATE_SOURCES if one not in set(asked)]
+    if missing:
+        raise ValueError("not every dated source was asked: " + ", ".join(missing))
+    return NO_STORE_DATES
+
 
 #: What a row's "kind" column reads for each way this lookup can find.
 CRAFT, FORGE, COMBINE, BUY, OPEN, EARN, VISIT, SALVAGE, GET = (
@@ -879,5 +913,6 @@ def _who(words: str) -> str:
 
 
 __all__ = ["Everywhere", "Way", "Ingredient", "SENTENCES", "NOT_KNOWN_ROW", "NOT_KNOWN_COST",
-           "NOT_KNOWN_UNLOCK", "CANNOT_TELL",
+           "NOT_KNOWN_UNLOCK", "CANNOT_TELL", "NO_STORE_PRICE", "NO_STORE_DATES", "STORE_PRICE_SOURCES",
+           "STORE_DATE_SOURCES", "store_price_unknown", "store_dates_unknown",
            "CRAFT", "FORGE", "COMBINE", "BUY", "OPEN", "EARN", "VISIT", "SALVAGE", "GET"]

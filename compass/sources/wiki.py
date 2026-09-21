@@ -409,18 +409,6 @@ class GemStoreSource(ReferenceSource):
             digest.update(f"{key}\x00{canonical}\n".encode())
         return f"sha256:{digest.hexdigest()}"
 
-    def after_adopt(self, store: Any, live: Path, previous: Path | None,
-                    now: Any) -> None:
-        """Write down what moved between the copy that was in use and this one.
-
-        The list itself only ever says what is on sale today, so "new", "back
-        after a while" and "gone" are questions only two copies can answer.
-        """
-        from ..gemstore import note_adoption
-
-        note_adoption(store.settings.storage.state_directory, store.settings.reference.directory,
-                      live=live, previous=previous, at=now.isoformat())
-
     def diff(self, old: Path, new: Path) -> list[str]:
         """The change feed: new, removed, price changes, availability changes."""
         before, after = _gem_entries_raw(old), _gem_entries_raw(new)

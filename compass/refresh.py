@@ -323,6 +323,9 @@ class RefreshJob:
         # rest on - or when they were behind before this pass (block 13, 1c).
         self.work_out_routes("after a pass that adopted " + ", ".join(result.adopted)
                              if result.adopted else "the saved ones rest on an older reference")
+        # What moved in the gem store since the last pass, from every thing's
+        # state - never from two copies of the wiki's list (block 13, 3i).
+        self.note_store_changes()
 
         self.doing = "waiting for the next hour"
         self._finish(result, started)
@@ -421,6 +424,26 @@ class RefreshJob:
             self.log.warning("currency routes not worked out %s", fields(error=said.get("error"), why=why))
         self.write_health()
         return said
+
+    def note_store_changes(self) -> list[Any]:
+        """Compare every gem store thing's state with the last pass's and write down
+        what moved - arrived, back, cheaper, on sale, gone - by the thing's own key,
+        so a rename on the wiki or a move between its sections is no change at all.
+        On the recording PC only: a viewer reads the copy this job publishes."""
+        from .gemstore import note_what_changed
+        from .viewer import is_viewer
+
+        try:
+            changes = note_what_changed(self.settings.storage.state_directory, self.settings.reference.directory,
+                                        self.clock.now(), viewer=is_viewer(self.settings))
+        except Exception as exc:  # noqa: BLE001 - one unreadable source is said, never fatal
+            self.log.warning("gem store changes not worked out %s", fields(error=f"{exc.__class__.__name__}: {exc}"))
+            return []
+        if changes:
+            self.log.info("gem store changes %s", fields(count=len(changes),
+                                                        kinds=",".join(sorted({c.kind for c in changes}))))
+            self._publish("gemstore")
+        return changes
 
     def _run_routes(self) -> dict[str, Any]:
         if self._routes_runner is not None:

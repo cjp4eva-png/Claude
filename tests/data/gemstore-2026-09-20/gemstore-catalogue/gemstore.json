@@ -1,0 +1,2633 @@
+{
+"build": "207032",
+"categories": {
+"4C45415F-948D-4D93-8493-06585E5EDD61": {
+"name": "Account Upgrades",
+"children": [
+"265B3301-1C93-43A5-BDAF-1C834878D7C5",
+"066B8EBE-214C-4456-8F8E-86E58C270BE9"
+],
+"parents": [
+"64C5EC20-33AB-41F3-857F-0E442C320F7F"
+]
+},
+"F8C15F33-2884-455D-9D28-92544BB9BE03": {
+"name": "April Fool's Day",
+"parents": [
+"A3F7C6E2-9F92-446A-ABAB-F605BED1CBC6"
+]
+},
+"D6BC7A0B-07F7-4482-A090-06FEB621932D": {
+"name": "Armor Heavy",
+"children": [
+"F2441B1B-8A64-49F2-92A3-A9CFDC7F78F0",
+"75468DB0-E377-4E82-AD87-E0A62AC810E0",
+"17B9FFDA-D038-4617-97D7-45EAE28803FF",
+"6E3821CB-2CAD-4E1E-B4A0-02AEBA95650B"
+],
+"parents": [
+"19291B38-3A31-4142-A400-49C09A3E9186"
+]
+},
+"997382D1-4123-4B79-8EBE-9116D3EB23B1": {
+"name": "Armor Light",
+"children": [
+"6E3821CB-2CAD-4E1E-B4A0-02AEBA95650B",
+"F2441B1B-8A64-49F2-92A3-A9CFDC7F78F0",
+"75468DB0-E377-4E82-AD87-E0A62AC810E0",
+"17B9FFDA-D038-4617-97D7-45EAE28803FF"
+],
+"parents": [
+"19291B38-3A31-4142-A400-49C09A3E9186"
+]
+},
+"CEFF54BF-33FF-4238-9940-B8C238C22AA7": {
+"name": "Armor Medium",
+"children": [
+"6E3821CB-2CAD-4E1E-B4A0-02AEBA95650B",
+"F2441B1B-8A64-49F2-92A3-A9CFDC7F78F0",
+"75468DB0-E377-4E82-AD87-E0A62AC810E0",
+"17B9FFDA-D038-4617-97D7-45EAE28803FF"
+],
+"parents": [
+"19291B38-3A31-4142-A400-49C09A3E9186"
+]
+},
+"19291B38-3A31-4142-A400-49C09A3E9186": {
+"name": "Armor Skins",
+"children": [
+"D6BC7A0B-07F7-4482-A090-06FEB621932D",
+"997382D1-4123-4B79-8EBE-9116D3EB23B1",
+"CEFF54BF-33FF-4238-9940-B8C238C22AA7",
+"F2441B1B-8A64-49F2-92A3-A9CFDC7F78F0",
+"6E3821CB-2CAD-4E1E-B4A0-02AEBA95650B",
+"F279DD87-F364-469C-98EF-5FA1DC3E175C",
+"75468DB0-E377-4E82-AD87-E0A62AC810E0",
+"0DD74CD4-0BCD-42EA-9E39-46076548A584",
+"61A97107-0422-4F31-8405-2F5565434BE1",
+"17B9FFDA-D038-4617-97D7-45EAE28803FF"
+],
+"parents": [
+"FC34C13F-D39A-4DEF-8089-4C3658239E1F"
+]
+},
+"6E3821CB-2CAD-4E1E-B4A0-02AEBA95650B": {
+"name": "Backpack",
+"parents": [
+"997382D1-4123-4B79-8EBE-9116D3EB23B1",
+"19291B38-3A31-4142-A400-49C09A3E9186",
+"CEFF54BF-33FF-4238-9940-B8C238C22AA7",
+"D6BC7A0B-07F7-4482-A090-06FEB621932D"
+]
+},
+"4BBEBC83-EE54-44B6-A7D6-A994B7030DF3": {
+"name": "Backpack Glider Combo",
+"parents": [
+"F12B786F-018A-4207-B169-89CA41BDFCCD"
+]
+},
+"D2437097-C15F-4565-B520-316F5E89489B": {
+"name": "BaseCategory_Novelties",
+"children": [
+"EB1A4C8D-37F1-42F7-B555-23D3E3D79763",
+"D134B1DC-0FF8-4838-AE6D-009E2131ACC8",
+"02A82E80-D31C-42F8-9FF3-BFCD4FFB0C6C",
+"2D015FE7-1EE1-47DD-AD97-D4789DD7364F",
+"E76BB2B7-AA84-4CC1-8E66-00BE54D7AEEB",
+"7EF66DE1-D8A1-4C59-B436-A75E5E77CA78",
+"B06B94DD-24C7-4081-9D6E-C50EEEEEE1F2"
+],
+"parents": [
+"DE866E45-633D-4AED-9B5F-DDF27D87B3D0"
+]
+},
+"A3F7C6E2-9F92-446A-ABAB-F605BED1CBC6": {
+"name": "BaseCategory_Promotions",
+"children": [
+"7F032EB3-7C6B-4BEE-937B-7D19B708077D",
+"1F833545-1ECC-486B-B1B1-0F20C8277EFE",
+"14DEE963-18C9-429F-8DC6-A75C6F91675B",
+"B0637A2D-9924-4317-8004-6361B0EFFA9B",
+"3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"F4EB9C7B-E078-4247-A5C6-AF27895D1F69",
+"158A13A9-E826-4EEB-B6C4-C3A14FA063EB",
+"B86B0CE8-67F7-49C8-B5BB-BDD3018176BE",
+"F8C15F33-2884-455D-9D28-92544BB9BE03",
+"B0BF30C2-525F-4FE6-B3C6-5188DC63AD13",
+"EE5ED7B3-DB2C-447F-839D-09733565667C",
+"A92DEB6B-8B2C-4EC9-8B88-B372D458520E",
+"E42EB376-178F-43A5-9432-7748422B5853",
+"5D9A5F19-DB16-44D1-BF90-9194A9EC6137",
+"233147A2-AFFB-4115-9BDD-4D9CE665E4B7"
+],
+"parents": [
+"DE866E45-633D-4AED-9B5F-DDF27D87B3D0",
+"9D76F869-CB3D-48E1-AB28-0B2E71386B57",
+"823D2E4B-0A13-442C-99B2-B81E416B5911"
+]
+},
+"FC34C13F-D39A-4DEF-8089-4C3658239E1F": {
+"name": "BaseCategory_Style",
+"children": [
+"19291B38-3A31-4142-A400-49C09A3E9186",
+"BDE0EFAC-3E45-4938-986D-764D02EDA40A",
+"F12B786F-018A-4207-B169-89CA41BDFCCD",
+"8ABE4305-0528-4577-BD39-BD5312C15D30",
+"737C2400-E245-47D4-9DCA-A6422BD4B567",
+"79FA327E-F3EE-46C1-97CB-BDC50B79B64E",
+"37A14F43-016B-4D8E-865F-E0597F4D7988"
+],
+"parents": [
+"DE866E45-633D-4AED-9B5F-DDF27D87B3D0",
+"0C413AC3-1F29-4A2C-B062-9BB70DCF9CC3"
+]
+},
+"64C5EC20-33AB-41F3-857F-0E442C320F7F": {
+"name": "BaseCategory_Upgrades",
+"children": [
+"4C45415F-948D-4D93-8493-06585E5EDD61",
+"490BE6B3-DA27-42D8-9829-A7456D071B38",
+"265B3301-1C93-43A5-BDAF-1C834878D7C5",
+"066B8EBE-214C-4456-8F8E-86E58C270BE9",
+"528A66B6-203D-4F88-A0CE-4DAE171E204D",
+"989B6878-997E-409E-8D6C-51C7BE6AAC81"
+],
+"parents": [
+"DE866E45-633D-4AED-9B5F-DDF27D87B3D0"
+]
+},
+"364E7C48-19EB-4255-B244-55DCC1CA4E67": {
+"name": "BaseCategory_Utility",
+"children": [
+"3B233DA8-DB31-4ED7-ACBB-005D05A8487C",
+"6833A1E5-C00D-424B-8C18-B5E4F0835BDD",
+"9AF263FD-1A29-4B00-ADD8-1BDFECDD5A49",
+"ABDFF38E-C19F-443C-A66A-2E25E6261D34",
+"45BABA3E-2F5A-40D9-8E5E-22A3B9BE3360",
+"71841D94-C462-4316-9C77-307E2E1EA148"
+],
+"parents": [
+"DE866E45-633D-4AED-9B5F-DDF27D87B3D0"
+]
+},
+"17B9FFDA-D038-4617-97D7-45EAE28803FF": {
+"name": "Boots",
+"parents": [
+"997382D1-4123-4B79-8EBE-9116D3EB23B1",
+"19291B38-3A31-4142-A400-49C09A3E9186",
+"CEFF54BF-33FF-4238-9940-B8C238C22AA7",
+"D6BC7A0B-07F7-4482-A090-06FEB621932D"
+]
+},
+"A0361A06-68A8-481C-914A-AD353BD9A5BC": {
+"name": "Cape"
+},
+"B06B94DD-24C7-4081-9D6E-C50EEEEEE1F2": {
+"name": "Chairs",
+"parents": [
+"D2437097-C15F-4565-B520-316F5E89489B"
+]
+},
+"490BE6B3-DA27-42D8-9829-A7456D071B38": {
+"name": "Character Upgrades",
+"children": [
+"9AF263FD-1A29-4B00-ADD8-1BDFECDD5A49"
+],
+"parents": [
+"64C5EC20-33AB-41F3-857F-0E442C320F7F"
+]
+},
+"0DD74CD4-0BCD-42EA-9E39-46076548A584": {
+"name": "Coat",
+"parents": [
+"19291B38-3A31-4142-A400-49C09A3E9186"
+]
+},
+"906AD3CE-0092-4D34-AB75-27ECEDD947B5": {
+"name": "Costume Brawl"
+},
+"A912858A-0C77-4CED-846D-0698EC0CCD82": {
+"name": "Decorations",
+"parents": [
+"37A14F43-016B-4D8E-865F-E0597F4D7988"
+]
+},
+"E9FF2481-964A-42BA-8703-A5C8AE8B4FE4": {
+"name": "Discontinued"
+},
+"14DEE963-18C9-429F-8DC6-A75C6F91675B": {
+"name": "Discounts",
+"parents": [
+"A3F7C6E2-9F92-446A-ABAB-F605BED1CBC6"
+]
+},
+"A92DEB6B-8B2C-4EC9-8B88-B372D458520E": {
+"name": "Dragon Bash",
+"parents": [
+"A3F7C6E2-9F92-446A-ABAB-F605BED1CBC6"
+]
+},
+"ABDFF38E-C19F-443C-A66A-2E25E6261D34": {
+"name": "Dye",
+"parents": [
+"364E7C48-19EB-4255-B244-55DCC1CA4E67"
+]
+},
+"29BB085D-5592-4B68-94D6-B7F417E43AF3": {
+"name": "Emotes",
+"parents": [
+"37A14F43-016B-4D8E-865F-E0597F4D7988"
+]
+},
+"A3D0E92D-4E1B-42C3-AA2E-89B7B37B01F0": {
+"name": "End of Dragons"
+},
+"1F833545-1ECC-486B-B1B1-0F20C8277EFE": {
+"name": "Ending Soon",
+"parents": [
+"A3F7C6E2-9F92-446A-ABAB-F605BED1CBC6"
+]
+},
+"6AE7A26D-D036-4048-B35C-B06CD3B872DA": {
+"name": "Extra Life"
+},
+"9D76F869-CB3D-48E1-AB28-0B2E71386B57": {
+"name": "Featured_China",
+"children": [
+"B0637A2D-9924-4317-8004-6361B0EFFA9B",
+"A3F7C6E2-9F92-446A-ABAB-F605BED1CBC6",
+"C94F265A-D2AF-419B-ABE0-0BE9E5769F2F"
+]
+},
+"823D2E4B-0A13-442C-99B2-B81E416B5911": {
+"name": "Featured_NAEU",
+"children": [
+"B0637A2D-9924-4317-8004-6361B0EFFA9B",
+"A3F7C6E2-9F92-446A-ABAB-F605BED1CBC6",
+"C94F265A-D2AF-419B-ABE0-0BE9E5769F2F"
+]
+},
+"B0BF30C2-525F-4FE6-B3C6-5188DC63AD13": {
+"name": "Festival of the Four Winds",
+"parents": [
+"A3F7C6E2-9F92-446A-ABAB-F605BED1CBC6"
+]
+},
+"265B3301-1C93-43A5-BDAF-1C834878D7C5": {
+"name": "Finishers",
+"parents": [
+"4C45415F-948D-4D93-8493-06585E5EDD61",
+"64C5EC20-33AB-41F3-857F-0E442C320F7F"
+]
+},
+"8771FAA1-2124-4E90-A434-26E2A7C0274B": {
+"name": "Fishing Rod Skins",
+"parents": [
+"37A14F43-016B-4D8E-865F-E0597F4D7988"
+]
+},
+"9AF263FD-1A29-4B00-ADD8-1BDFECDD5A49": {
+"name": "Gathering Tools",
+"children": [
+"15CAAD07-48D1-4C34-80B1-7549CCABFF65",
+"4E1DE8EB-CA9F-4EE9-94E8-C953E456DF63",
+"2919480C-0389-4431-8B7C-F95E7E5D0760"
+],
+"parents": [
+"490BE6B3-DA27-42D8-9829-A7456D071B38",
+"364E7C48-19EB-4255-B244-55DCC1CA4E67"
+]
+},
+"F12B786F-018A-4207-B169-89CA41BDFCCD": {
+"name": "Gliders",
+"children": [
+"4BBEBC83-EE54-44B6-A7D6-A994B7030DF3"
+],
+"parents": [
+"FC34C13F-D39A-4DEF-8089-4C3658239E1F"
+]
+},
+"F279DD87-F364-469C-98EF-5FA1DC3E175C": {
+"name": "Gloves",
+"parents": [
+"19291B38-3A31-4142-A400-49C09A3E9186"
+]
+},
+"45BABA3E-2F5A-40D9-8E5E-22A3B9BE3360": {
+"name": "Gold Exchange",
+"parents": [
+"364E7C48-19EB-4255-B244-55DCC1CA4E67"
+]
+},
+"E42EB376-178F-43A5-9432-7748422B5853": {
+"name": "Guild Wars 2 Anniversary",
+"parents": [
+"A3F7C6E2-9F92-446A-ABAB-F605BED1CBC6"
+]
+},
+"EE5ED7B3-DB2C-447F-839D-09733565667C": {
+"name": "Guild Wars Anniversary",
+"parents": [
+"A3F7C6E2-9F92-446A-ABAB-F605BED1CBC6"
+]
+},
+"5D9A5F19-DB16-44D1-BF90-9194A9EC6137": {
+"name": "Halloween",
+"parents": [
+"A3F7C6E2-9F92-446A-ABAB-F605BED1CBC6"
+]
+},
+"4E1DE8EB-CA9F-4EE9-94E8-C953E456DF63": {
+"name": "Harvesting Tools",
+"parents": [
+"9AF263FD-1A29-4B00-ADD8-1BDFECDD5A49"
+]
+},
+"42B9C1EF-2A5E-4C29-827C-80F20C32BF2A": {
+"name": "Heart of Thorns"
+},
+"E76BB2B7-AA84-4CC1-8E66-00BE54D7AEEB": {
+"name": "Held Toys",
+"parents": [
+"D2437097-C15F-4565-B520-316F5E89489B",
+"417C26D7-093F-4ABA-A7AE-BAD692D94A51"
+]
+},
+"F2441B1B-8A64-49F2-92A3-A9CFDC7F78F0": {
+"name": "Helm",
+"parents": [
+"997382D1-4123-4B79-8EBE-9116D3EB23B1",
+"19291B38-3A31-4142-A400-49C09A3E9186",
+"CEFF54BF-33FF-4238-9940-B8C238C22AA7",
+"D6BC7A0B-07F7-4482-A090-06FEB621932D"
+]
+},
+"737C2400-E245-47D4-9DCA-A6422BD4B567": {
+"name": "Item Combos",
+"children": [
+"ED156F66-F41C-485F-BA33-02410D7A4EFC"
+],
+"parents": [
+"FC34C13F-D39A-4DEF-8089-4C3658239E1F"
+]
+},
+"E7C6E426-85EE-4D01-9A1B-F6DFF0F90613": {
+"name": "Jade Bot Skins",
+"parents": [
+"37A14F43-016B-4D8E-865F-E0597F4D7988"
+]
+},
+"61A97107-0422-4F31-8405-2F5565434BE1": {
+"name": "Leggings",
+"parents": [
+"19291B38-3A31-4142-A400-49C09A3E9186"
+]
+},
+"066B8EBE-214C-4456-8F8E-86E58C270BE9": {
+"name": "Living World",
+"parents": [
+"4C45415F-948D-4D93-8493-06585E5EDD61",
+"64C5EC20-33AB-41F3-857F-0E442C320F7F"
+]
+},
+"2919480C-0389-4431-8B7C-F95E7E5D0760": {
+"name": "Logging Tools",
+"parents": [
+"9AF263FD-1A29-4B00-ADD8-1BDFECDD5A49"
+]
+},
+"F4EB9C7B-E078-4247-A5C6-AF27895D1F69": {
+"name": "Lunar New Year",
+"parents": [
+"A3F7C6E2-9F92-446A-ABAB-F605BED1CBC6"
+]
+},
+"91D3D8B9-8F35-4E71-9894-9E794A0AA65E": {
+"name": "Magic Door Skins",
+"parents": [
+"37A14F43-016B-4D8E-865F-E0597F4D7988"
+]
+},
+"528A66B6-203D-4F88-A0CE-4DAE171E204D": {
+"name": "Mail Carriers",
+"parents": [
+"64C5EC20-33AB-41F3-857F-0E442C320F7F"
+]
+},
+"EB1A4C8D-37F1-42F7-B555-23D3E3D79763": {
+"name": "Miniatures",
+"parents": [
+"D2437097-C15F-4565-B520-316F5E89489B"
+]
+},
+"15CAAD07-48D1-4C34-80B1-7549CCABFF65": {
+"name": "Mining Tools",
+"parents": [
+"9AF263FD-1A29-4B00-ADD8-1BDFECDD5A49"
+]
+},
+"37A14F43-016B-4D8E-865F-E0597F4D7988": {
+"name": "Miscellaneous",
+"children": [
+"A912858A-0C77-4CED-846D-0698EC0CCD82",
+"29BB085D-5592-4B68-94D6-B7F417E43AF3",
+"8771FAA1-2124-4E90-A434-26E2A7C0274B",
+"E7C6E426-85EE-4D01-9A1B-F6DFF0F90613",
+"91D3D8B9-8F35-4E71-9894-9E794A0AA65E"
+],
+"parents": [
+"FC34C13F-D39A-4DEF-8089-4C3658239E1F"
+]
+},
+"A9C82434-1546-4EBD-BC0A-23CF41BCFA14": {
+"name": "Mount License"
+},
+"1CEB8F58-1473-46B0-BBD8-B6683A613233": {
+"name": "Mount Package"
+},
+"79FA327E-F3EE-46C1-97CB-BDC50B79B64E": {
+"name": "Mounts and Skiffs",
+"children": [
+"C4DA2EAE-A0EE-4B76-A57C-AA1AEA210E48"
+],
+"parents": [
+"FC34C13F-D39A-4DEF-8089-4C3658239E1F"
+]
+},
+"02A82E80-D31C-42F8-9FF3-BFCD4FFB0C6C": {
+"name": "Musical Instruments",
+"parents": [
+"D2437097-C15F-4565-B520-316F5E89489B",
+"417C26D7-093F-4ABA-A7AE-BAD692D94A51"
+]
+},
+"B0637A2D-9924-4317-8004-6361B0EFFA9B": {
+"name": "New Items",
+"parents": [
+"A3F7C6E2-9F92-446A-ABAB-F605BED1CBC6",
+"9D76F869-CB3D-48E1-AB28-0B2E71386B57",
+"823D2E4B-0A13-442C-99B2-B81E416B5911"
+]
+},
+"417C26D7-093F-4ABA-A7AE-BAD692D94A51": {
+"name": "Novelties",
+"children": [
+"E76BB2B7-AA84-4CC1-8E66-00BE54D7AEEB",
+"02A82E80-D31C-42F8-9FF3-BFCD4FFB0C6C",
+"7EF66DE1-D8A1-4C59-B436-A75E5E77CA78",
+"D134B1DC-0FF8-4838-AE6D-009E2131ACC8"
+]
+},
+"BDE0EFAC-3E45-4938-986D-764D02EDA40A": {
+"name": "Outfits",
+"parents": [
+"FC34C13F-D39A-4DEF-8089-4C3658239E1F"
+]
+},
+"631FE519-03F1-4A65-A7D7-EDCECED8F13D": {
+"name": "Pangolin"
+},
+"891B92A1-E865-4711-BE50-3748D76F5F3C": {
+"name": "Path of Fire"
+},
+"7F032EB3-7C6B-4BEE-937B-7D19B708077D": {
+"name": "Returning",
+"parents": [
+"A3F7C6E2-9F92-446A-ABAB-F605BED1CBC6"
+]
+},
+"DE866E45-633D-4AED-9B5F-DDF27D87B3D0": {
+"name": "Root",
+"children": [
+"A3F7C6E2-9F92-446A-ABAB-F605BED1CBC6",
+"FC34C13F-D39A-4DEF-8089-4C3658239E1F",
+"364E7C48-19EB-4255-B244-55DCC1CA4E67",
+"D2437097-C15F-4565-B520-316F5E89489B",
+"64C5EC20-33AB-41F3-857F-0E442C320F7F"
+]
+},
+"3B9C1847-786B-4BF5-A21C-FD6A33E930DF": {
+"name": "Seasonal Swap",
+"parents": [
+"A3F7C6E2-9F92-446A-ABAB-F605BED1CBC6"
+]
+},
+"75468DB0-E377-4E82-AD87-E0A62AC810E0": {
+"name": "Shoulder",
+"parents": [
+"997382D1-4123-4B79-8EBE-9116D3EB23B1",
+"19291B38-3A31-4142-A400-49C09A3E9186",
+"CEFF54BF-33FF-4238-9940-B8C238C22AA7",
+"D6BC7A0B-07F7-4482-A090-06FEB621932D"
+]
+},
+"C4DA2EAE-A0EE-4B76-A57C-AA1AEA210E48": {
+"name": "Skiff Skins",
+"parents": [
+"79FA327E-F3EE-46C1-97CB-BDC50B79B64E"
+]
+},
+"7EF66DE1-D8A1-4C59-B436-A75E5E77CA78": {
+"name": "Spawned Toys",
+"parents": [
+"D2437097-C15F-4565-B520-316F5E89489B",
+"417C26D7-093F-4ABA-A7AE-BAD692D94A51"
+]
+},
+"C94F265A-D2AF-419B-ABE0-0BE9E5769F2F": {
+"name": "Staff Picks",
+"parents": [
+"9D76F869-CB3D-48E1-AB28-0B2E71386B57",
+"823D2E4B-0A13-442C-99B2-B81E416B5911"
+]
+},
+"71BCB92B-5305-4DF8-B558-5833F3B5A33C": {
+"name": "Stand Alone Mounts"
+},
+"ED156F66-F41C-485F-BA33-02410D7A4EFC": {
+"name": "Style Combos",
+"parents": [
+"737C2400-E245-47D4-9DCA-A6422BD4B567"
+]
+},
+"0C413AC3-1F29-4A2C-B062-9BB70DCF9CC3": {
+"name": "Style Featured",
+"children": [
+"FC34C13F-D39A-4DEF-8089-4C3658239E1F"
+]
+},
+"B86B0CE8-67F7-49C8-B5BB-BDD3018176BE": {
+"name": "Super Adventure Box",
+"parents": [
+"A3F7C6E2-9F92-446A-ABAB-F605BED1CBC6"
+]
+},
+"9D033B68-5818-4DF2-BC5C-B6474ED7B862": {
+"name": "Super Adventure Pack"
+},
+"3B233DA8-DB31-4ED7-ACBB-005D05A8487C": {
+"name": "Supplies",
+"parents": [
+"364E7C48-19EB-4255-B244-55DCC1CA4E67"
+]
+},
+"6833A1E5-C00D-424B-8C18-B5E4F0835BDD": {
+"name": "Town Services",
+"parents": [
+"364E7C48-19EB-4255-B244-55DCC1CA4E67"
+]
+},
+"2D015FE7-1EE1-47DD-AD97-D4789DD7364F": {
+"name": "Toy Packages",
+"parents": [
+"D2437097-C15F-4565-B520-316F5E89489B"
+]
+},
+"D134B1DC-0FF8-4838-AE6D-009E2131ACC8": {
+"name": "Travel Toys",
+"parents": [
+"D2437097-C15F-4565-B520-316F5E89489B",
+"417C26D7-093F-4ABA-A7AE-BAD692D94A51"
+]
+},
+"989B6878-997E-409E-8D6C-51C7BE6AAC81": {
+"name": "Upgrade Packages",
+"parents": [
+"64C5EC20-33AB-41F3-857F-0E442C320F7F"
+]
+},
+"71841D94-C462-4316-9C77-307E2E1EA148": {
+"name": "Utility Packages",
+"parents": [
+"364E7C48-19EB-4255-B244-55DCC1CA4E67"
+]
+},
+"158A13A9-E826-4EEB-B6C4-C3A14FA063EB": {
+"name": "Valentine's Day",
+"parents": [
+"A3F7C6E2-9F92-446A-ABAB-F605BED1CBC6"
+]
+},
+"8ABE4305-0528-4577-BD39-BD5312C15D30": {
+"name": "Weapon Skins",
+"parents": [
+"FC34C13F-D39A-4DEF-8089-4C3658239E1F"
+]
+},
+"233147A2-AFFB-4115-9BDD-4D9CE665E4B7": {
+"name": "Wintersday",
+"parents": [
+"A3F7C6E2-9F92-446A-ABAB-F605BED1CBC6"
+]
+}
+},
+"items": {
+"0D40A230-8E89-404D-8C79-1DC687663C58": {
+"name": "Delicate Lace Cape Skin",
+"i18n": {
+"de": "Skin für \"Zarte Spitze\"-Umhang",
+"fr": "Apparence de cape élégante en dentelle",
+"es": "Diseño de capa de encaje delicado"
+},
+"id": 0,
+"image": "b191b29d",
+"flags": [
+"giftable"
+],
+"contents": {
+"87FFFE3E-4AA8-4097-8FBB-56E522A05C48": 1,
+"565057EC-ED6F-4ADD-AF49-02EAC91ECF01": 1
+}
+},
+"3FBC9B0D-D8BD-45A6-9991-BF3B0B54F988": {
+"name": "Canthan Cuckoo Springer Mounts Pack",
+"i18n": {
+"de": "Canthanisches Kuckucksspringer-Reittiere-Paket",
+"fr": "Pack de montures frappesols coucous canthiens",
+"es": "Bolsa de monturas de saltarín cucú canthiano"
+},
+"id": 0,
+"image": "61d2bfa5",
+"flags": [
+"giftable",
+"pof"
+],
+"contents": {
+"F51E2E74-B77B-46FF-BE59-3482E4DCBB41": 1,
+"80DA4863-9D34-4501-A799-28C3CDF712B7": 1,
+"E93FA084-A218-4DE1-AF4E-1022733FB31C": 1
+}
+},
+"87FDE7F8-96A5-4B9D-9820-2737C3D2ED09": {
+"name": "Path of Fire Preparation Pack",
+"i18n": {
+"de": "\"Path of Fire\"-Vorbereitungspaket",
+"fr": "Pack de préparation de Path of Fire",
+"es": "Bolsa de preparación para Path of Fire"
+},
+"id": 0,
+"image": "71b45994",
+"flags": [
+"random",
+"hot",
+"pof"
+],
+"contents": {
+"C5E894E1-AD74-447B-B1B6-B783408CB015": 1,
+"DD98B623-0D91-4493-B569-C092C2C2BCE7": 2,
+"7732AC5E-27CD-4954-9640-638D9CF71B8A": 1,
+"77156714-7D04-4090-82BF-86CA00ACDFDE": 10,
+"071F0187-CDA7-4920-86E4-B054BC1FEC04": 1
+}
+},
+"94436A7D-061D-460E-B2E7-6E150AB89CCA": {
+"name": "Halloween Appearance Package",
+"i18n": {
+"de": "Halloween-Erscheinungsbildpaket",
+"fr": "Pack d'apparence d'Halloween",
+"es": "Paquete de aspectos de Halloween"
+},
+"id": 0,
+"image": "7dc89f76",
+"flags": [
+"random",
+"hot",
+"pof"
+],
+"contents": {
+"D9C91DA4-BB00-4B84-A350-CF85DD674870": 1,
+"44556573-1BE2-486B-8EA3-2000336AD3C3": 1,
+"F069F9EC-3A88-421B-BEB5-CF60D7923368": 1,
+"197A7A03-776F-4A0F-B14D-3130DCAD6953": 1,
+"852FFEB1-EA56-4C43-89FF-FE879B40EC4C": 5
+}
+},
+"C5E894E1-AD74-447B-B1B6-B783408CB015": {
+"name": "Character Slot Expansion",
+"i18n": {
+"de": "Charakterplatz-Erweiterung",
+"fr": "Emplacement de personnage supplémentaire",
+"es": "Ampliación de casilla de personaje"
+},
+"id": 0,
+"image": "57ccbefd",
+"flags": []
+},
+"DE7F962A-CADD-429B-BCD8-9040C77D3972": {
+"name": "Foefire Armor Package",
+"i18n": {
+"de": "Feindfeuer-Rüstungs-Paket",
+"fr": "Pack d'armure du Fléau de feu",
+"es": "Bolsa de armadura de Fuego Enemigo"
+},
+"id": 0,
+"image": "45aa9cce",
+"flags": [
+"giftable"
+],
+"contents": {
+"61C30C1C-E0BD-499A-8308-82C4DE585408": 1,
+"92E64D11-D859-46A5-A844-5CCBEC283F66": 1,
+"4FE501D2-AD8C-4167-9F91-F4243467573C": 1
+}
+},
+"F190DF7F-DCFC-4F6D-8217-89EAE322C4A9": {
+"name": "Flower Fashion Package",
+"i18n": {
+"de": "Blumenmode-Paket",
+"fr": "Pack de mode fleurie",
+"es": "Paquete de moda floral"
+},
+"id": 0,
+"image": "56146ba1",
+"flags": [
+"giftable"
+],
+"contents": {
+"02B287FC-98BF-4D20-9249-768082E24CC2": 1,
+"7554F063-18F2-4B78-9E20-2E0E4CA22E5E": 1
+}
+},
+"FB804368-08FA-41FF-8974-00561A75C435": {
+"name": "Feathered Inquest Armor Pack",
+"i18n": {
+"de": "Gefiedertes Inquestur-Rüstungs-Paket",
+"fr": "Pack d'armure à plumes de l'Enqueste",
+"es": "Paquete de armadura de la Inquisa emplumada"
+},
+"id": 0,
+"image": "d2db4c1d",
+"flags": [
+"giftable"
+],
+"contents": {
+"8EF17BBC-4B8A-4800-8486-7082A5F1862C": 1,
+"A50D1F83-C947-485D-8367-22D1529F7047": 1,
+"8B9D84E3-7359-4E88-9CB0-A12D12A6A544": 1,
+"28C1D1C0-FD21-4ACC-95E1-C0BCD3A24899": 1
+}
+},
+"0CC645E3-033D-4B89-97FF-B94FE9776F62": {
+"name": "4. The Head of the Snake",
+"i18n": {
+"de": "4. Der Kopf der Schlange",
+"fr": "4. La Tête du serpent",
+"es": "4. La cabeza de la serpiente"
+},
+"id": 64,
+"image": "90b21982",
+"flags": [
+"hidden"
+]
+},
+"77156714-7D04-4090-82BF-86CA00ACDFDE": {
+"name": "Black Lion Chest Key",
+"i18n": {
+"de": "Schwarzlöwen-Truhenschlüssel",
+"fr": "Clé de coffre du Lion noir",
+"es": "Llave de cofre del León Negro"
+},
+"id": 19980,
+"image": "22f9ff8",
+"flags": [
+"random",
+"giftable"
+]
+},
+"DD98B623-0D91-4493-B569-C092C2C2BCE7": {
+"name": "Bag Slot Expansion",
+"i18n": {
+"de": "Taschenplatz-Erweiterung",
+"fr": "Ajout d'emplacement de sac",
+"es": "Ampliación de casilla de sacos"
+},
+"id": 19993,
+"image": "442e8e22",
+"flags": [
+"giftable"
+]
+},
+"5750BF5B-64D2-4950-B714-EF733CC3946A": {
+"name": "Pirate Captain's Outfit",
+"i18n": {
+"de": "Piratenkapitän-Kleidungsset",
+"fr": "Tenue de capitaine pirate",
+"es": "Atuendo de capitán pirata"
+},
+"id": 20251,
+"image": "ad3f37ca",
+"flags": [
+"giftable"
+]
+},
+"197A7A03-776F-4A0F-B14D-3130DCAD6953": {
+"name": "Total Makeover Kit",
+"i18n": {
+"de": "Komplettes Umstylingkit",
+"fr": "Kit de transformation complète",
+"es": "Kit de transformación total"
+},
+"id": 35991,
+"image": "f0fabdc5",
+"flags": [
+"giftable"
+]
+},
+"3FA85070-4B99-4AC7-8069-A990A22243F8": {
+"name": "Chain Sword Skin",
+"i18n": {
+"de": "Skin für Ketten-Schwert",
+"fr": "Apparence d'Épée à chaînes",
+"es": "Diseño de espada sierra"
+},
+"id": 36348,
+"image": "716262af",
+"flags": [
+"hidden"
+]
+},
+"5229A2C3-86DE-4FED-8681-D2273882D9EF": {
+"name": "Mad King's Outfit",
+"i18n": {
+"de": "\"Verrückter König\"-Kleidungsset",
+"fr": "Tenue du Roi Dément",
+"es": "Atuendo de Rey Loco"
+},
+"id": 36366,
+"image": "6cb5f580",
+"flags": [
+"giftable"
+]
+},
+"E2B074E3-A607-453D-AAAF-E186C8D4C783": {
+"name": "Witch's Outfit",
+"i18n": {
+"de": "Hexen-Kleidungsset",
+"fr": "Tenue de sorcière",
+"es": "Atuendo de bruja"
+},
+"id": 36379,
+"image": "1dbfbfa9",
+"flags": [
+"giftable"
+]
+},
+"98F1EDFA-16ED-4218-839A-448B41432946": {
+"name": "Mini Toy Ventari",
+"i18n": {
+"de": "Mini Spielzeug-Ventari",
+"fr": "Mini-figurine de Ventari",
+"es": "Miniventari de juguete"
+},
+"id": 38452,
+"image": "6b5fc6a2",
+"flags": [
+"giftable"
+]
+},
+"87FFFE3E-4AA8-4097-8FBB-56E522A05C48": {
+"name": "Backpack Straps",
+"i18n": {
+"de": "Rucksack-Trageriemen",
+"fr": "Lanières de sac à dos",
+"es": "Correas para mochila"
+},
+"id": 39136,
+"image": "47a27a3e",
+"flags": [
+"giftable",
+"hidden"
+]
+},
+"32E2AF3F-55CA-452E-BAAE-5CB1A4072D6A": {
+"name": "Communal Boost Bonfire",
+"i18n": {
+"de": "Gemeinschaftsverstärkung-Lagerfeuer",
+"fr": "Feu de joie collectif d'augmentation",
+"es": "Fogata de potenciadores comunitaria"
+},
+"id": 41741,
+"image": "59bcf0de",
+"flags": [
+"giftable"
+]
+},
+"0092D44D-C89D-477B-8B30-D470EEA1EC2F": {
+"name": "Mini Jaguar Cub",
+"i18n": {
+"de": "Mini Jaguar-Junges",
+"fr": "Mini-jeune jaguar",
+"es": "Minicachorro de jaguar"
+},
+"id": 42584,
+"image": "cb8d7c02",
+"flags": [
+"giftable"
+]
+},
+"203BBDC4-A9B0-4211-BE6B-C7FDE9C5B0ED": {
+"name": "Consortium Mobile Crafting Station",
+"i18n": {
+"de": "Mobile Handwerksstation des Konsortiums",
+"fr": "Atelier d'artisan mobile du Consortium",
+"es": "Taller móvil del Consorcio"
+},
+"id": 42595,
+"image": "833690a7",
+"flags": [
+"hidden"
+]
+},
+"F6D58D3E-3E05-416D-B724-8080CBDDE56E": {
+"name": "Braham's Mace Skin",
+"i18n": {
+"de": "Skin für Braham-Streitkolben",
+"fr": "Apparence de masse de Braham",
+"es": "Diseño de maza de Braham"
+},
+"id": 42653,
+"image": "5022ace4",
+"flags": [
+"giftable"
+]
+},
+"8C35E1C8-B4D7-4391-B58C-397DD6857400": {
+"name": "Polla",
+"i18n": {
+"de": "Polla",
+"fr": "Polla",
+"es": "Polly"
+},
+"id": 42879,
+"image": "70495975",
+"flags": [
+"hidden"
+]
+},
+"C5C379DD-03F6-48C9-9C84-B24E726496E9": {
+"name": "Instant Trait Reset",
+"i18n": {
+"de": "Sofort-Zurücksetzung der Eigenschaften",
+"fr": "Réinitialisation instantanée d'aptitudes",
+"es": "Reinicio instantáneo de rasgos"
+},
+"id": 43075,
+"image": "ac15d4e2",
+"flags": [
+"hidden"
+]
+},
+"B0D97276-475F-422D-929D-A82C1B10AB24": {
+"name": "Bloody Prince's Outfit",
+"i18n": {
+"de": "\"Blutiger Prinz\"-Kleidungsset",
+"fr": "Tenue du Prince Sanglant",
+"es": "Atuendo del Príncipe Sangriento"
+},
+"id": 43091,
+"image": "b77ba579",
+"flags": [
+"giftable"
+]
+},
+"3BD8E058-51EF-429A-A7C3-A5A1E85031A9": {
+"name": "Executioner's Outfit",
+"i18n": {
+"de": "Henker-Kleidungsset",
+"fr": "Tenue de bourreau",
+"es": "Atuendo de verdugo"
+},
+"id": 43098,
+"image": "7efc70c",
+"flags": [
+"giftable"
+]
+},
+"16F0FCE1-9C8C-46A0-919F-2DE4C806F98B": {
+"name": "Scarlet's Spaulders Skin",
+"i18n": {
+"de": "Skin für Scarlet-Schiftung",
+"fr": "Apparence de spallières de Scarlet",
+"es": "Diseño de protectores de hombros de Scarlet"
+},
+"id": 48824,
+"image": "3f1b5ee4",
+"flags": [
+"giftable"
+]
+},
+"D8B4B164-7BFC-4C6D-B2C3-BB12A08F4E3A": {
+"name": "Fuzzy Leopard Hat Skin",
+"i18n": {
+"de": "Skin für Flauschige Leoparden-Mütze",
+"fr": "Apparence de chapeau de panthère poilu",
+"es": "Diseño de gorro de leopardo suave"
+},
+"id": 64746,
+"image": "6d08ed99",
+"flags": [
+"giftable"
+]
+},
+"312EFF98-AAF1-4D9D-AC0D-1B63E0C8F9B4": {
+"name": "Wide-Rim Glasses Skin",
+"i18n": {
+"de": "Skin für Hornbrille",
+"fr": "Apparence de lunettes à large monture",
+"es": "Diseño de gafas de montura ancha"
+},
+"id": 64753,
+"image": "c0d3fc0",
+"flags": [
+"giftable"
+]
+},
+"A188E2B2-670A-460A-814E-0BB71FA5A859": {
+"name": "Raiment of the Lich Outfit",
+"i18n": {
+"de": "\"Gewand des Lich\"-Kleidungsset",
+"fr": "Tenue de parure de la liche",
+"es": "Atuendo de ropaje del liche"
+},
+"id": 67037,
+"image": "7f8b78f3",
+"flags": [
+"giftable"
+]
+},
+"4430351E-7495-4D2D-A4F6-052D80A51035": {
+"name": "Noble Count Outfit",
+"i18n": {
+"de": "\"Edler Graf\"-Kleidungsset",
+"fr": "Tenue de comte",
+"es": "Atuendo de conde noble"
+},
+"id": 67398,
+"image": "7e52ef81",
+"flags": [
+"giftable"
+]
+},
+"43FAEB25-0F97-431B-AD2A-E9B9A302E02A": {
+"name": "Mini Sand Giant",
+"i18n": {
+"de": "Mini Sand-Riese",
+"fr": "Mini-géant des sables",
+"es": "Minigigante del desierto"
+},
+"id": 67838,
+"image": "4940d815",
+"flags": [
+"giftable"
+]
+},
+"63CF4164-C464-4519-B4C8-864746051E35": {
+"name": "Mini Drooburt's Ghost",
+"i18n": {
+"de": "Mini Druuburts Geist",
+"fr": "Mini-fantôme de Drooburt",
+"es": "Minifantasma de Druburt"
+},
+"id": 67840,
+"image": "4775614b",
+"flags": [
+"giftable"
+]
+},
+"2A146254-9AFE-45A7-A992-290B0A10075F": {
+"name": "Glint's Gaze Mask Skin",
+"i18n": {
+"de": "Skin für Starrende Glint-Maske",
+"fr": "Apparence de masque perçant de Brill",
+"es": "Diseño de máscara de mirada de Glint"
+},
+"id": 67857,
+"image": "5d4b2d13",
+"flags": [
+"giftable"
+]
+},
+"498E15D6-1626-4235-95D7-00291459ED4C": {
+"name": "Permanent Chickenado Finisher",
+"i18n": {
+"de": "Permanenter Huhnado-Todesstoß",
+"fr": "Coup de grâce de la poulnade permanent",
+"es": "Remate de pollonado permanente"
+},
+"id": 67862,
+"image": "7a01f507",
+"flags": []
+},
+"E174B6FD-F24C-40E7-B4FF-8D8B3098522E": {
+"name": "Balthazar's Regalia Outfit",
+"i18n": {
+"de": "\"Balthasars Ornat\"-Kleidungsset",
+"fr": "Tenue régalienne de Balthazar",
+"es": "Atuendo de ropajes de Balthazar"
+},
+"id": 69607,
+"image": "88a40e9f",
+"flags": [
+"giftable"
+]
+},
+"A5B5563A-16A2-464E-9C64-717FB17121EE": {
+"name": "Exemplar Attire Outfit",
+"i18n": {
+"de": "Vorstreiter-Gewandung-Kleidungsset",
+"fr": "Tenue de mentor",
+"es": "Atuendo de vestimenta ejemplar"
+},
+"id": 69623,
+"image": "286c8145",
+"flags": [
+"giftable"
+]
+},
+"497D7DA6-F811-4FC3-995F-8AE9ADA5E279": {
+"name": "Mad Scientist Outfit",
+"i18n": {
+"de": "\"Verrückter Wissenschaftler\"-Kleidungsset",
+"fr": "Tenue du scientifique fou",
+"es": "Atuendo de científico loco"
+},
+"id": 69753,
+"image": "d1b0ae39",
+"flags": [
+"giftable"
+]
+},
+"282BB996-C133-4256-80CB-9D390E5EE0F4": {
+"name": "Mini Angry Chest",
+"i18n": {
+"de": "Mini Wütende Truhe",
+"fr": "Mini-coffre en colère",
+"es": "Minicofre iracundo"
+},
+"id": 70234,
+"image": "366a112f",
+"flags": [
+"giftable"
+]
+},
+"E62966EA-7DB9-4EF9-91E0-510A2701C161": {
+"name": "Lunatic Guard Outfit",
+"i18n": {
+"de": "\"Verrückte Wache\"-Kleidungsset",
+"fr": "Tenue de la Garde lunatique",
+"es": "Atuendo de guardia lunático"
+},
+"id": 70385,
+"image": "b7688698",
+"flags": [
+"giftable"
+]
+},
+"12DE04D9-814D-481B-8F63-B3207744EB98": {
+"name": "Lyssa's Regalia Outfit",
+"i18n": {
+"de": "Lyssa-Ornat-Kleidungsset",
+"fr": "Tenue régalienne de Lyssa",
+"es": "Atuendo de ropajes de Lyssa"
+},
+"id": 75129,
+"image": "448fac8b",
+"flags": [
+"giftable"
+]
+},
+"9B63D1D1-ECD6-431A-AB4B-D3D750CB0DED": {
+"name": "Mini Sabetha",
+"i18n": {
+"de": "Mini Sabetha",
+"fr": "Mini-Sabetha",
+"es": "Miniatura de Sabetha"
+},
+"id": 77339,
+"image": "fd5f361e",
+"flags": [
+"giftable"
+]
+},
+"3D73EA20-20D5-44F5-9F91-4AC2C8B727BB": {
+"name": "Slayer's Outfit",
+"i18n": {
+"de": "Bezwinger-Kleidungsset",
+"fr": "Tenue de pourfendeur",
+"es": "Atuendo de asesino"
+},
+"id": 77483,
+"image": "5e29cc4e",
+"flags": [
+"giftable"
+]
+},
+"F5FFD6AF-10E1-4E4C-AA9F-DFEC901A3600": {
+"name": "Mini Arrowhead",
+"i18n": {
+"de": "Mini Pfeilkopf",
+"fr": "Mini-têtenflèche",
+"es": "Minisaetasaurio"
+},
+"id": 77649,
+"image": "96badb54",
+"flags": [
+"giftable"
+]
+},
+"F107B1C3-3979-453C-AD70-0A98215AB526": {
+"name": "Crystal Savant Outfit",
+"i18n": {
+"de": "Kristalldenker-Kleidungsset",
+"fr": "Tenue de savant cristallin",
+"es": "Atuendo de savant de cristal"
+},
+"id": 77808,
+"image": "5a2e9b0",
+"flags": [
+"giftable"
+]
+},
+"158CA40B-7A8B-4851-B8A3-0F905ABB208D": {
+"name": "Gwen's Attire",
+"i18n": {
+"de": "Gwen-Gewandung",
+"fr": "Tenue de Gwen",
+"es": "Atuendo de Gwen"
+},
+"id": 78008,
+"image": "56e9ec06",
+"flags": [
+"giftable"
+]
+},
+"4819A38B-BE0D-4CD8-84A5-76ED5CEF925F": {
+"name": "Ironclad Outfit",
+"i18n": {
+"de": "Eisenverkleidetes Kleidungsset",
+"fr": "Tenue blindée",
+"es": "Atuendo blindado"
+},
+"id": 78010,
+"image": "c367d6e0",
+"flags": [
+"giftable"
+]
+},
+"38CBDA0A-AB0D-4F27-BBC5-FB33F0BACA5F": {
+"name": "Mursaat Robes Outfit",
+"i18n": {
+"de": "Mursaat-Roben-Kleidungsset",
+"fr": "Tenue de robes de Mursaat",
+"es": "Atuendo de túnicas mursaat"
+},
+"id": 79531,
+"image": "774cf4b",
+"flags": [
+"giftable"
+]
+},
+"8D4C77D0-0046-477A-8FFD-06E608B4809C": {
+"name": "Ghostly Outfit",
+"i18n": {
+"de": "Geisterhaftes Kleidungsset",
+"fr": "Tenue fantomatique",
+"es": "Atuendo fantasmal"
+},
+"id": 79671,
+"image": "23614425",
+"flags": [
+"giftable"
+]
+},
+"F36AA17B-02B0-4305-BCD8-377380611AA0": {
+"name": "Marjory's Shrouded Outfit",
+"i18n": {
+"de": "Marjorys Verschleiertes Kleidungsset",
+"fr": "Tenue de linceul de Marjory",
+"es": "Atuendo de sudario de Marjory"
+},
+"id": 79705,
+"image": "bec60778",
+"flags": [
+"giftable"
+]
+},
+"8A56840B-0B31-419A-AA9C-DED2A76DC1A7": {
+"name": "Raven's Spirit Glider",
+"i18n": {
+"de": "Rabengeist-Gleitschirm",
+"fr": "Deltaplane de l'esprit du Corbeau",
+"es": "Planeador del espíritu del Cuervo"
+},
+"id": 80725,
+"image": "cb8d70cf",
+"flags": [
+"giftable",
+"hot",
+"pof"
+]
+},
+"A431EE07-783F-4C63-91EB-4C4775FAA7E6": {
+"name": "Mini Krytan Floppy Fish",
+"i18n": {
+"de": "Mini Krytanischer Zappelfisch",
+"fr": "Mini-poisson frétillant krytien",
+"es": "Minipez blanducho krytense"
+},
+"id": 80860,
+"image": "e6b100c3",
+"flags": [
+"giftable"
+]
+},
+"19BF644E-389C-4E89-93CE-248EE1ABF110": {
+"name": "Mini Outlaw Puppy",
+"i18n": {
+"de": "Mini Gesetzlosen-Welpe",
+"fr": "Mini-chiot de hors-la-loi",
+"es": "Minicachorro proscrito"
+},
+"id": 81242,
+"image": "49433578",
+"flags": [
+"giftable"
+]
+},
+"92E64D11-D859-46A5-A844-5CCBEC283F66": {
+"name": "Foefire Wraps Skin",
+"i18n": {
+"de": "Skin für Feindfeuer-Bandagen",
+"fr": "Apparence de protège-mains du Fléau de feu",
+"es": "Diseño de vendas de fuego enemigo"
+},
+"id": 81293,
+"image": "6bb1bb",
+"flags": [
+"giftable"
+]
+},
+"61C30C1C-E0BD-499A-8308-82C4DE585408": {
+"name": "Foefire Mantle Skin",
+"i18n": {
+"de": "Skin für Feindfeuer-Überwurf",
+"fr": "Apparence de houppelande du Fléau de feu",
+"es": "Diseño de manto de fuego enemigo"
+},
+"id": 81412,
+"image": "12412dd5",
+"flags": [
+"giftable"
+]
+},
+"E58A4DD5-B5B8-46D5-BC58-996699339699": {
+"name": "Abaddon's Glider",
+"i18n": {
+"de": "Abaddon-Gleitschirm",
+"fr": "Deltaplane d'Abaddon",
+"es": "Planeador de Abaddon"
+},
+"id": 82011,
+"image": "21c04332",
+"flags": [
+"giftable",
+"hot",
+"pof"
+]
+},
+"071F0187-CDA7-4920-86E4-B054BC1FEC04": {
+"name": "Black Lion Instant Level 80 Ticket",
+"i18n": {
+"de": "Schwarzlöwen-Aufwertungsticket auf Stufe 80",
+"fr": "Billet d'augmentation au niveau 80 du Lion noir",
+"es": "Tique instantáneo a nivel 80 del León Negro"
+},
+"id": 82152,
+"image": "ef0e6fca",
+"flags": [
+"hot",
+"pof"
+]
+},
+"0E6107D4-17A7-460C-BC46-C1014D4BDB97": {
+"name": "Grenth's Regalia Outfit",
+"i18n": {
+"de": "\"Grenths Ornat\"-Kleidungsset",
+"fr": "Tenue régalienne de Grenth",
+"es": "Atuendo de ropajes de Grenth"
+},
+"id": 82391,
+"image": "9ff091a6",
+"flags": [
+"giftable"
+]
+},
+"7732AC5E-27CD-4954-9640-638D9CF71B8A": {
+"name": "Unbreakable Gathering Tools Container",
+"i18n": {
+"de": "Behälter mit Unzerbrechlichen Sammelwerkzeugen",
+"fr": "Conteneur d'outils de récolte incassables",
+"es": "Contenedor de herramientas de recolección irrompibles"
+},
+"id": 82752,
+"image": "f5561634",
+"flags": [
+"giftable",
+"hidden"
+]
+},
+"4FE501D2-AD8C-4167-9F91-F4243467573C": {
+"name": "Foefire Greaves Skin",
+"i18n": {
+"de": "Skin für Feindfeuer-Beinschienen",
+"fr": "Apparence de grèves du Fléau de feu",
+"es": "Diseño de grebas de fuego enemigo"
+},
+"id": 85282,
+"image": "d2e7673d",
+"flags": [
+"giftable"
+]
+},
+"7C0BE6A3-BCD6-4DF9-A6CB-06E9A56A4DD4": {
+"name": "Mini Choya Pumpkin Gang",
+"i18n": {
+"de": "Mini Choya Kürbis-Bande",
+"fr": "Gang de mini-citrouilles de choyas",
+"es": "Banda de minichumbos calabaza"
+},
+"id": 85481,
+"image": "a476771b",
+"flags": [
+"giftable"
+]
+},
+"5951EB49-529C-4334-9561-49082293CC1D": {
+"name": "Mini Elonian Familiar",
+"i18n": {
+"de": "Mini Elonischer Gefährte",
+"fr": "Mini-familier élonien",
+"es": "Minifamiliar eloniano"
+},
+"id": 85506,
+"image": "7f7a13cb",
+"flags": [
+"giftable"
+]
+},
+"852FFEB1-EA56-4C43-89FF-FE879B40EC4C": {
+"name": "Elonian Beasts Dye Kit",
+"i18n": {
+"de": "\"Elonische Bestien\"-Farbkit",
+"fr": "Kit de teintures de bêtes éloniennes",
+"es": "Kit de tintes de bestias elonianas"
+},
+"id": 85628,
+"image": "d367ebed",
+"flags": [
+"random",
+"giftable"
+]
+},
+"5BC4EFA9-A21A-42D1-9EE8-2CDF48E36B47": {
+"name": "First Follower Desmina Outfit",
+"i18n": {
+"de": "\"Erste Anhängerin Desmina\"-Kleidungsset",
+"fr": "Tenue de la première adepte Desmina",
+"es": "Atuendo de la Primera Seguidora Desmina"
+},
+"id": 85740,
+"image": "741c3382",
+"flags": [
+"giftable"
+]
+},
+"8FDA6547-BA3E-4240-A7BB-A991B3D9314B": {
+"name": "Inquest Exo-Suit Outfit",
+"i18n": {
+"de": "Inquestur-Exoanzug-Kleidungsset",
+"fr": "Tenue d'exocombinaison de l'Enqueste",
+"es": "Atuendo de exotraje de la Inquisa"
+},
+"id": 87182,
+"image": "555e762d",
+"flags": [
+"giftable"
+]
+},
+"F069F9EC-3A88-421B-BEB5-CF60D7923368": {
+"name": "Onyx and Gold Lion Weapon Choice",
+"i18n": {
+"de": "Auswahlkiste der Onyx- und Gold-Löwen-Waffen",
+"fr": "Choix d'armes du Lion d'or et d'onyx",
+"es": "Elección de armas de león de ónice y de oro"
+},
+"id": 88250,
+"image": "ae67b9af",
+"flags": [
+"giftable",
+"hidden"
+]
+},
+"25191A95-6C28-4F4E-B4DD-CD560177CF26": {
+"name": "Shattered Cathedral Glider",
+"i18n": {
+"de": "\"Zerschmetterte Kathedrale\"-Gleitschirm",
+"fr": "Deltaplane de cathédrale brisé",
+"es": "Planeador de la Catedral Asolada"
+},
+"id": 88431,
+"image": "72eb7ab6",
+"flags": [
+"giftable",
+"hot",
+"pof"
+]
+},
+"44556573-1BE2-486B-8EA3-2000336AD3C3": {
+"name": "Arachnid Glider",
+"i18n": {
+"de": "Arachniden-Gleitschirm",
+"fr": "Deltaplane d'arachnide",
+"es": "Planeador arácnido"
+},
+"id": 89030,
+"image": "e9f27caf",
+"flags": [
+"giftable",
+"hot",
+"pof"
+]
+},
+"D9C91DA4-BB00-4B84-A350-CF85DD674870": {
+"name": "Haunted Armor Outfit",
+"i18n": {
+"de": "\"Verwunschene Rüstung\"-Kleidungsset",
+"fr": "Armure hantée",
+"es": "Atuendo de armadura encantada"
+},
+"id": 89079,
+"image": "73b76f85",
+"flags": [
+"giftable"
+]
+},
+"710618AF-7961-4E1D-86BD-7C7B999CD54C": {
+"name": "Sun Temple Gecko Springer Skin",
+"i18n": {
+"de": "Springer-Skin \"Sonnentempel-Gecko\"",
+"fr": "Apparence de frappesol gecko du temple du soleil",
+"es": "Diseño de saltarín geco del Templo del Sol"
+},
+"id": 89425,
+"image": "b66240bf",
+"flags": [
+"giftable",
+"pof"
+]
+},
+"CBA3E27A-B826-48A9-80A0-C8ABC0D24C0F": {
+"name": "Mini Shrine Guardian",
+"i18n": {
+"de": "Mini Schreinwächter",
+"fr": "Mini-Garde de sanctuaire",
+"es": "Miniguardián del santuario"
+},
+"id": 90009,
+"image": "495eaad8",
+"flags": [
+"giftable"
+]
+},
+"1A756CD8-8CA2-4B92-84A3-91391A981169": {
+"name": "Embermane Warclaw Skin",
+"i18n": {
+"de": "Skin für Glutmähnen-Kriegsklaue",
+"fr": "Apparence de razziafelis braisecrin",
+"es": "Diseño de garrabélica de pelaje de ascuas"
+},
+"id": 90076,
+"image": "6424b56a",
+"flags": [
+"giftable",
+"hidden"
+]
+},
+"8FD25678-0762-4EBA-8B92-CC3114309050": {
+"name": "Legion Jetpack Glider",
+"i18n": {
+"de": "Raketenrucksack-Gleitschirm der Legion",
+"fr": "Deltaplane jetpack de la Légion",
+"es": "Planeador de propulsor de la legión"
+},
+"id": 90093,
+"image": "888b6fd0",
+"flags": [
+"giftable",
+"hidden",
+"hot",
+"pof"
+]
+},
+"500A14AE-088A-4120-AE28-9FC2C9E750F5": {
+"name": "Ritualist Staff Skin",
+"i18n": {
+"de": "Skin für Ritualisten-Stab",
+"fr": "Apparence de bâton de ritualiste",
+"es": "Diseño de báculo de ritualista"
+},
+"id": 90127,
+"image": "eaf1eede",
+"flags": [
+"giftable"
+]
+},
+"01A7319B-9EFD-4FE7-B84D-185271A1B5C1": {
+"name": "Mist Stranger Outfit",
+"i18n": {
+"de": "Nebelfremd-Kleidungsset",
+"fr": "Tenue d'étranger des brumes",
+"es": "Atuendo de extraño de la Niebla"
+},
+"id": 91207,
+"image": "f6796e5e",
+"flags": [
+"giftable"
+]
+},
+"6401C7BC-E72D-4C2A-A91D-B8A92AB56A3B": {
+"name": "Primal Warden Outfit",
+"i18n": {
+"de": "Urzeit-Hüter-Kleidungsset",
+"fr": "Tenue de gardien primaire",
+"es": "Atuendo de guarda primigenio"
+},
+"id": 92200,
+"image": "7314d2ea",
+"flags": [
+"giftable"
+]
+},
+"F5F2F465-6CCC-49CE-BCBA-F26DD84AC595": {
+"name": "Norn Dye Kit",
+"i18n": {
+"de": "Norn-Farbkit",
+"fr": "Kit de teintures norns",
+"es": "Kit de tintes norn"
+},
+"id": 92201,
+"image": "de79efe",
+"flags": [
+"random",
+"giftable"
+]
+},
+"2121D237-0895-4F7B-B4B6-966B1FAD08A1": {
+"name": "Alchemist Glider",
+"i18n": {
+"de": "Alchemisten-Gleitschirm",
+"fr": "Deltaplane d'alchimiste",
+"es": "Planeador de alquimista"
+},
+"id": 92830,
+"image": "74791bb7",
+"flags": [
+"giftable",
+"hidden",
+"hot",
+"pof"
+]
+},
+"F954B9A2-694D-4ED2-91D7-1B0115FEF4AE": {
+"name": "Eve's Prophecies Outfit",
+"i18n": {
+"de": "\"Eves Prophezeiungen\"-Kleidungsset",
+"fr": "Tenue des prophéties d'Eve",
+"es": "Atuendo de profecías de Eve"
+},
+"id": 93332,
+"image": "37588ff6",
+"flags": [
+"giftable"
+]
+},
+"0A8EEF96-053B-4DC1-AC3B-AB2E9AFD7875": {
+"name": "Bat Wings Headpiece Skin",
+"i18n": {
+"de": "Skin für Fledermausflügel-Kopfbedeckung",
+"fr": "Apparence de coiffe à ailes de chauve-souris",
+"es": "Diseño de capacete de alas de murciélago"
+},
+"id": 94139,
+"image": "d72d9fe4",
+"flags": [
+"giftable"
+]
+},
+"AC1DD268-21B5-4382-98E8-071DA930CF24": {
+"name": "Nightspeaker Outfit",
+"i18n": {
+"de": "Nachtsprecher-Kleidungsset",
+"fr": "Tenue glosenuit",
+"es": "Atuendo de voz de la noche"
+},
+"id": 94159,
+"image": "e06b9aac",
+"flags": [
+"giftable"
+]
+},
+"F028929E-0670-457B-B2D9-9FE0B9973330": {
+"name": "Volcanic Glider",
+"i18n": {
+"de": "Vulkanischer Gleitschirm",
+"fr": "Deltaplane volcanique",
+"es": "Planeador volcánico"
+},
+"id": 94279,
+"image": "12a71eb9",
+"flags": [
+"giftable",
+"hidden",
+"hot",
+"pof"
+]
+},
+"3CEBD8C3-42F4-4999-9462-283962738A31": {
+"name": "Shrine Guardian Backpack Skin",
+"i18n": {
+"de": "Skin für Schreinwächter-Rucksack",
+"fr": "Apparence de sac à dos de garde de sanctuaire",
+"es": "Diseño de mochila de guardián del santuario"
+},
+"id": 94391,
+"image": "67f61d48",
+"flags": [
+"giftable",
+"hidden"
+]
+},
+"914CA4C8-670E-465F-8DBF-E75B65DF4EAA": {
+"name": "Dragon Spirit Focus Skin",
+"i18n": {
+"de": "Skin für Drachengeist-Fokus",
+"fr": "Apparence de focus d'esprit draconique",
+"es": "Diseño de foco de espíritu de dragón"
+},
+"id": 94456,
+"image": "e009b23d",
+"flags": [
+"giftable"
+]
+},
+"F196B2B4-1AB6-4857-A4CD-7463B29D3B1B": {
+"name": "Ravensoul Dagger Skin",
+"i18n": {
+"de": "Skin für Rabenseele-Dolch",
+"fr": "Apparence de dague de l'âme du Corbeau",
+"es": "Diseño de daga almacuervo"
+},
+"id": 94705,
+"image": "a5d694c6",
+"flags": [
+"giftable"
+]
+},
+"E56EFE2B-B977-4EF3-BD19-FC4381A66FBE": {
+"name": "True Assassin's Guise Outfit",
+"i18n": {
+"de": "\"Wahrer Assassine\"-Verkleidung-Kleidungsset",
+"fr": "Déguisement du véritable assassin",
+"es": "Atuendo de indumentaria de asesino auténtico"
+},
+"id": 94908,
+"image": "5f4bd47e",
+"flags": [
+"giftable"
+]
+},
+"6056BF4E-4E55-4D14-B9FA-1AC75CF07C09": {
+"name": "Pharaoh's Regalia Outfit",
+"i18n": {
+"de": "Pharao-Ornat-Kleidungsset",
+"fr": "Tenue régalienne du pharaon",
+"es": "Atuendo de ropajes de faraón"
+},
+"id": 95031,
+"image": "67b240a5",
+"flags": [
+"giftable"
+]
+},
+"A42AA493-D425-4E84-AC1C-A24C1B065AEF": {
+"name": "Magical Weapon Choice",
+"i18n": {
+"de": "Magische Waffen: Auswahl",
+"fr": "Choix d'arme magique",
+"es": "Elección de arma mágica"
+},
+"id": 95198,
+"image": "20f0dbc6",
+"flags": [
+"giftable",
+"hidden"
+]
+},
+"DDABA1F5-116C-43CB-91B8-298F8FAFA954": {
+"name": "Venombite Weapon Choice",
+"i18n": {
+"de": "Giftbiss-Waffen: Auswahl",
+"fr": "Choix d'arme envenimeuse",
+"es": "Elección de arma de mordisco venenoso"
+},
+"id": 95469,
+"image": "cb3e170b",
+"flags": [
+"giftable",
+"hidden"
+]
+},
+"A3432E43-9BFC-4D91-993C-3159124066E0": {
+"name": "Synergetics Cyberscale Skyscale Skin",
+"i18n": {
+"de": "Skin für Synergetik-Cyberschuppen-Himmelsschuppe",
+"fr": "Apparence de dracaille cyberplaqué synergétique",
+"es": "Diseño de ciberescamaceleste de sinergética"
+},
+"id": 95493,
+"image": "181a707a",
+"flags": [
+"giftable",
+"pof"
+]
+},
+"F30D7632-F261-4055-9A9D-A546477F78BA": {
+"name": "White Tiger Jackal Skin",
+"i18n": {
+"de": "Skin für \"Weißer Tiger\"-Schakal",
+"fr": "Apparence de chacal tigre blanc",
+"es": "Diseño de chacal tigre blanco"
+},
+"id": 95574,
+"image": "6511e76e",
+"flags": [
+"giftable",
+"pof"
+]
+},
+"A7F6E8E6-34BC-4B17-B5AB-11F26EE3D0D6": {
+"name": "Black Lion Musical Instrument Voucher",
+"i18n": {
+"de": "Schwarzlöwen-Gutschein für Musikinstrumente",
+"fr": "Bon d'instruments de musique du Lion noir",
+"es": "Vale para instrumentos musicales del León Negro"
+},
+"id": 97892,
+"image": "1dc9e8ca",
+"flags": [
+"giftable"
+]
+},
+"1F713D40-CCB1-4694-94BD-119EAA1F05AE": {
+"name": "Auspicious Vision Backpack and Glider Voucher",
+"i18n": {
+"de": "Gutschein für Verheißungsvolle-Vision-Rucksack- und Gleitschirm-Kombo",
+"fr": "Bon d'ensemble de sac à dos et deltaplane de la vision propice",
+"es": "Vale para conjuntos de planeador y mochila de visión propicia"
+},
+"id": 97898,
+"image": "d625295c",
+"flags": [
+"giftable",
+"hidden"
+]
+},
+"E93FA084-A218-4DE1-AF4E-1022733FB31C": {
+"name": "Stormy Cuckoo Springer Skin",
+"i18n": {
+"de": "Skin für Stürmischen Kuckucksspringer",
+"fr": "Apparence de frappesol coucou tempêtueux",
+"es": "Diseño de saltarín cucú tormentoso"
+},
+"id": 97913,
+"image": "6c5db3c6",
+"flags": [
+"giftable",
+"hidden"
+]
+},
+"80DA4863-9D34-4501-A799-28C3CDF712B7": {
+"name": "Canthan Cuckoo Springer Skin",
+"i18n": {
+"de": "Skin für Canthanischen Kuckucksspringer",
+"fr": "Apparence de frappesol coucou canthien",
+"es": "Diseño de saltarín cucú canthiano"
+},
+"id": 97962,
+"image": "82674e27",
+"flags": [
+"giftable",
+"hidden"
+]
+},
+"F51E2E74-B77B-46FF-BE59-3482E4DCBB41": {
+"name": "Tiger-Breasted Cuckoo Springer Skin",
+"i18n": {
+"de": "Skin für Tigerbrüstigen Kuckucksspringer",
+"fr": "Apparence de frappesol coucou tigré",
+"es": "Diseño de saltarín cucú de pecho de tigre"
+},
+"id": 97984,
+"image": "4b31fa6d",
+"flags": [
+"giftable",
+"hidden"
+]
+},
+"2748A9DB-0ED3-407D-890B-1D4BD83FE9CC": {
+"name": "Cuddly Cat Jade Bot Skin",
+"i18n": {
+"de": "Skin für Kuschelkätzchen-Jade-Bot",
+"fr": "Apparence de drone de jade de chat câlin",
+"es": "Diseño de robot de jade de gato mimoso"
+},
+"id": 98311,
+"image": "edf8ce75",
+"flags": [
+"giftable"
+]
+},
+"11F835DE-87C6-4CC8-8641-0D536778026A": {
+"name": "Etherbound Legguard Skin",
+"i18n": {
+"de": "Skin für äthergebundene Beinschützer",
+"fr": "Apparence de garde-jambes lié à l'éther",
+"es": "Diseño de perneras etéricas"
+},
+"id": 98954,
+"image": "2bbc3d40",
+"flags": [
+"giftable"
+]
+},
+"6CBB297B-CF16-45CD-A509-2C2E19F6475A": {
+"name": "Midnight Hunter Outfit",
+"i18n": {
+"de": "Mitternacht-Jäger-Kleidungsset",
+"fr": "Tenue de chasseur de Minuit",
+"es": "Atuendo de cazador de medianoche"
+},
+"id": 99281,
+"image": "3c01d3ed",
+"flags": [
+"giftable"
+]
+},
+"5850F11F-190F-4139-AE65-AA7997A43056": {
+"name": "Lunar Rabbit Stompers Skin",
+"i18n": {
+"de": "Skin für Mondhasen-Stampfer",
+"fr": "Apparence de bottes lourdes du Lapin lunaire",
+"es": "Diseño de zuecos de conejo lunar"
+},
+"id": 99341,
+"image": "470cfdfd",
+"flags": [
+"giftable",
+"hidden"
+]
+},
+"C14650D8-4A84-427B-86E2-BA51F8553256": {
+"name": "Kaineng Lights Mount Adoption License",
+"i18n": {
+"de": "\"Lichter von Kaineng\"-Reittier-Adoptionslizenz",
+"fr": "Licence d'adoption de monture des lumières de Kaineng",
+"es": "Permiso de adopción de monturas de Luces de Kaineng"
+},
+"id": 99901,
+"image": "e49684c9",
+"flags": [
+"random",
+"giftable",
+"pof"
+]
+},
+"30A0C9F2-0D0C-475E-8E03-915F077C84D1": {
+"name": "Infernal Envoy Backpack Skin",
+"i18n": {
+"de": "Skin für \"Infernalischer Gesandter\"-Rucksack",
+"fr": "Apparence de sac à dos d'émissaire infernal",
+"es": "Diseño de mochila de enviado infernal"
+},
+"id": 100708,
+"image": "f7e9f85f",
+"flags": [
+"giftable",
+"hidden"
+]
+},
+"2AE06CD8-3BC4-42F4-8D59-0EAF7B05201F": {
+"name": "Smooth Berry Dye Kit",
+"i18n": {
+"de": "Glattbeeren-Farbkit",
+"fr": "Kit de teintures de baies douces",
+"es": "Kit de tintes de baya delicada"
+},
+"id": 101657,
+"image": "aa38c2e7",
+"flags": [
+"random",
+"giftable"
+]
+},
+"565057EC-ED6F-4ADD-AF49-02EAC91ECF01": {
+"name": "Delicate Lace Cape Skin",
+"i18n": {
+"de": "Skin für \"Zarte Spitze\"-Umhang",
+"fr": "Apparence de cape élégante en dentelle",
+"es": "Diseño de capa de encaje delicado"
+},
+"id": 101698,
+"image": "b191b29d",
+"flags": [
+"giftable",
+"hidden"
+]
+},
+"F06D3979-098E-4813-A8E7-83BAC7A7A7C1": {
+"name": "Spirit of Wolf Logging Tool",
+"i18n": {
+"de": "\"Geist des Wolfes\"-Holzfällerwerkzeug",
+"fr": "Outil de bûcheron de l'esprit du Loup",
+"es": "Herramienta de talar del espíritu del Lobo"
+},
+"id": 102008,
+"image": "592e918",
+"flags": [
+"giftable",
+"hidden"
+]
+},
+"2305B70D-9432-4BD5-BC71-6DDC30330555": {
+"name": "Tiny Royal Crown Skin",
+"i18n": {
+"de": "Skin für Winzige Königskrone",
+"fr": "Apparence de couronne royale minuscule",
+"es": "Diseño de corona real diminuta"
+},
+"id": 104111,
+"image": "685cdca5",
+"flags": [
+"giftable"
+]
+},
+"5415D652-3E5E-4AD7-B9F2-63EA1AD14B4B": {
+"name": "\"/BloodstoneBoogie\" Emote Tome",
+"i18n": {
+"de": "\"/BlutsteinBoogie\"-Emote-Foliant",
+"fr": "Grimoire d'emote \"/boogiedesang\"",
+"es": "Tomo de animación de \"/bailedelahematites\""
+},
+"id": 104124,
+"image": "909c81ce",
+"flags": [
+"giftable"
+]
+},
+"76ECB0B7-D9EA-48F3-B148-203FC08E8C1D": {
+"name": "Hooded Windbreaker (Up) Skin",
+"i18n": {
+"de": "Skin für Windjacke mit Kapuze (Auf)",
+"fr": "Apparence de coupe-vent à capuche (relevée)",
+"es": "Diseño de cortavientos con capucha (puesta)"
+},
+"id": 104144,
+"image": "e9af8438",
+"flags": [
+"giftable",
+"hidden"
+]
+},
+"D201E745-FF59-451D-BF54-6038AD9F1B50": {
+"name": "Twisted Imaginarium Homestead Package",
+"i18n": {
+"de": "\"Verdrehtes Imaginarium\"-Heimstatt-Paket",
+"fr": "Pack de pavillon de l'imaginarium cruel",
+"es": "Paquete para heredades de imaginario retorcido"
+},
+"id": 104218,
+"image": "a24897ab",
+"flags": [
+"giftable"
+]
+},
+"A50D1F83-C947-485D-8367-22D1529F7047": {
+"name": "Feathered Inquest Breastplate Skin",
+"i18n": {
+"de": "Skin für Gefiederte Inquestur-Brustplatte",
+"fr": "Apparence de harnois à plumes de l'Enqueste",
+"es": "Diseño de peto de la Inquisa emplumado"
+},
+"id": 106126,
+"image": "64915613",
+"flags": [
+"giftable",
+"hidden"
+]
+},
+"8EF17BBC-4B8A-4800-8486-7082A5F1862C": {
+"name": "Feathered Inquest Helm Skin",
+"i18n": {
+"de": "Skin für Gefiederter Inquestur-Helm",
+"fr": "Apparence de heaume à plumes de l'Enqueste",
+"es": "Diseño de yelmo de la Inquisa emplumado"
+},
+"id": 106319,
+"image": "fcb75752",
+"flags": [
+"giftable",
+"hidden"
+]
+},
+"28C1D1C0-FD21-4ACC-95E1-C0BCD3A24899": {
+"name": "Feathered Inquest Mantle Skin",
+"i18n": {
+"de": "Skin für Gefiederter Inquestur-Überwurf",
+"fr": "Apparence de houppelande à plumes de l'Enqueste",
+"es": "Diseño de manto de la Inquisa emplumado"
+},
+"id": 106394,
+"image": "5d54fb63",
+"flags": [
+"giftable",
+"hidden"
+]
+},
+"8B9D84E3-7359-4E88-9CB0-A12D12A6A544": {
+"name": "Feathered Inquest Leggings Skin",
+"i18n": {
+"de": "Skin für Gefiedertes Inquestur-Beinkleid",
+"fr": "Apparence de jambières à plumes de l'Enqueste",
+"es": "Diseño de calzas de la Inquisa emplumadas"
+},
+"id": 106545,
+"image": "af30ae10",
+"flags": [
+"giftable",
+"hidden"
+]
+},
+"01E0C8FF-D921-4088-8C0F-A9698D8F1132": {
+"name": "Dynamics Streetwear Outfit",
+"i18n": {
+"de": "Dynamik-Straßenkleidung-Kleidungsset",
+"fr": "Tenue urbaine de la Dynamique",
+"es": "Atuendo de moda callejera dinámica"
+},
+"id": 108812,
+"image": "f331cc5f",
+"flags": [
+"giftable"
+]
+},
+"7554F063-18F2-4B78-9E20-2E0E4CA22E5E": {
+"name": "Flower Corsage Shoulder Skin",
+"i18n": {
+"de": "Skin für Blumensträußchen-Schultern",
+"fr": "Apparence d'épaulières à bouquet fleuri",
+"es": "Diseño de hombros de ramillete floral"
+},
+"id": 108814,
+"image": "6ce41ba1",
+"flags": [
+"giftable",
+"hidden"
+]
+},
+"02B287FC-98BF-4D20-9249-768082E24CC2": {
+"name": "Flower Eyepatch Skin",
+"i18n": {
+"de": "Skin für Blumen-Augenklappe",
+"fr": "Apparence de cache-œil fleuri",
+"es": "Diseño de parche floral"
+},
+"id": 108824,
+"image": "a414f303",
+"flags": [
+"giftable",
+"hidden"
+]
+},
+"50363315-245F-4529-9F70-10D3EE413808": {
+"name": "Blazing Lands Homestead Sky",
+"i18n": {
+"de": "Heimstatt-Himmel \"Flammendes Land\"",
+"fr": "Ciel de pavillon des terres embrasées",
+"es": "Cielo de heredad de tierras flamígeras"
+},
+"id": 108825,
+"image": "d695fdbb",
+"flags": [
+"giftable"
+]
+},
+"D64243FF-F6BE-470B-B3AE-44D75217CA1C": {
+"name": "Dynamics Extractor Harvesting Tool",
+"i18n": {
+"de": "Dynamik-Extraktor-Erntewerkzeug",
+"fr": "Outil de moissonnage d'extraction de la Dynamique",
+"es": "Herramienta de cosecha de extracción dinámica"
+},
+"id": 108897,
+"image": "e1bb4aed",
+"flags": [
+"giftable",
+"hidden"
+]
+},
+"D21849F5-BECB-431F-B466-ED5BEF2A5E0D": {
+"name": "Foggy Day Forest Homestead Sky",
+"i18n": {
+"de": "Heimstatt-Himmel \"Nebelwald\"",
+"fr": "Ciel de pavillon de forêt brumeuse",
+"es": "Cielo de heredad de bosque brumoso"
+},
+"id": 109825,
+"image": "5c6326c6",
+"flags": [
+"giftable"
+]
+},
+"7CFF5027-86D9-44D0-AD5D-9980C7AE8A74": {
+"name": "Code of Creation Supply Drop Requisition",
+"i18n": [],
+"id": 110119,
+"image": "76818d78",
+"flags": [
+"random"
+]
+}
+},
+"schedule": [
+{
+"item": "0A8EEF96-053B-4DC1-AC3B-AB2E9AFD7875",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2026-09-04T16:00:00Z",
+"end": "2026-09-18T16:00:00Z"
+},
+{
+"item": "F190DF7F-DCFC-4F6D-8217-89EAE322C4A9",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2026-09-04T16:00:00Z",
+"end": "2026-09-18T16:00:00Z"
+},
+{
+"item": "16F0FCE1-9C8C-46A0-919F-2DE4C806F98B",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2026-09-04T16:00:00Z",
+"end": "2026-09-18T16:00:00Z"
+},
+{
+"item": "312EFF98-AAF1-4D9D-AC0D-1B63E0C8F9B4",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2026-09-04T16:00:00Z",
+"end": "2026-09-18T16:00:00Z"
+},
+{
+"item": "E174B6FD-F24C-40E7-B4FF-8D8B3098522E",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2026-09-11T16:00:00Z",
+"end": "2026-09-25T16:00:00Z"
+},
+{
+"item": "B0D97276-475F-422D-929D-A82C1B10AB24",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2026-09-11T16:00:00Z",
+"end": "2026-09-25T16:00:00Z"
+},
+{
+"item": "F107B1C3-3979-453C-AD70-0A98215AB526",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2026-09-11T16:00:00Z",
+"end": "2026-09-25T16:00:00Z"
+},
+{
+"item": "01E0C8FF-D921-4088-8C0F-A9698D8F1132",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2026-09-11T16:00:00Z",
+"end": "2026-09-25T16:00:00Z"
+},
+{
+"item": "F954B9A2-694D-4ED2-91D7-1B0115FEF4AE",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2026-09-11T16:00:00Z",
+"end": "2026-09-25T16:00:00Z"
+},
+{
+"item": "3BD8E058-51EF-429A-A7C3-A5A1E85031A9",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2026-09-11T16:00:00Z",
+"end": "2026-09-25T16:00:00Z"
+},
+{
+"item": "A5B5563A-16A2-464E-9C64-717FB17121EE",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2026-09-11T16:00:00Z",
+"end": "2026-09-25T16:00:00Z"
+},
+{
+"item": "5BC4EFA9-A21A-42D1-9EE8-2CDF48E36B47",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2026-09-11T16:00:00Z",
+"end": "2026-09-25T16:00:00Z"
+},
+{
+"item": "8D4C77D0-0046-477A-8FFD-06E608B4809C",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2026-09-11T16:00:00Z",
+"end": "2026-09-25T16:00:00Z"
+},
+{
+"item": "0E6107D4-17A7-460C-BC46-C1014D4BDB97",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2026-09-11T16:00:00Z",
+"end": "2026-09-25T16:00:00Z"
+},
+{
+"item": "158CA40B-7A8B-4851-B8A3-0F905ABB208D",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2026-09-11T16:00:00Z",
+"end": "2026-09-25T16:00:00Z"
+},
+{
+"item": "D9C91DA4-BB00-4B84-A350-CF85DD674870",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2026-09-11T16:00:00Z",
+"end": "2026-09-25T16:00:00Z"
+},
+{
+"item": "8FDA6547-BA3E-4240-A7BB-A991B3D9314B",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2026-09-11T16:00:00Z",
+"end": "2026-09-25T16:00:00Z"
+},
+{
+"item": "4819A38B-BE0D-4CD8-84A5-76ED5CEF925F",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2026-09-11T16:00:00Z",
+"end": "2026-09-25T16:00:00Z"
+},
+{
+"item": "E62966EA-7DB9-4EF9-91E0-510A2701C161",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2026-09-11T16:00:00Z",
+"end": "2026-09-25T16:00:00Z"
+},
+{
+"item": "12DE04D9-814D-481B-8F63-B3207744EB98",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2026-09-11T16:00:00Z",
+"end": "2026-09-25T16:00:00Z"
+},
+{
+"item": "5229A2C3-86DE-4FED-8681-D2273882D9EF",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2026-09-11T16:00:00Z",
+"end": "2026-09-25T16:00:00Z"
+},
+{
+"item": "497D7DA6-F811-4FC3-995F-8AE9ADA5E279",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2026-09-11T16:00:00Z",
+"end": "2026-09-25T16:00:00Z"
+},
+{
+"item": "F36AA17B-02B0-4305-BCD8-377380611AA0",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2026-09-11T16:00:00Z",
+"end": "2026-09-25T16:00:00Z"
+},
+{
+"item": "01A7319B-9EFD-4FE7-B84D-185271A1B5C1",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2026-09-11T16:00:00Z",
+"end": "2026-09-25T16:00:00Z"
+},
+{
+"item": "AC1DD268-21B5-4382-98E8-071DA930CF24",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2026-09-11T16:00:00Z",
+"end": "2026-09-25T16:00:00Z"
+},
+{
+"item": "4430351E-7495-4D2D-A4F6-052D80A51035",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2026-09-11T16:00:00Z",
+"end": "2026-09-25T16:00:00Z"
+},
+{
+"item": "5750BF5B-64D2-4950-B714-EF733CC3946A",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2026-09-11T16:00:00Z",
+"end": "2026-09-25T16:00:00Z"
+},
+{
+"item": "6401C7BC-E72D-4C2A-A91D-B8A92AB56A3B",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2026-09-11T16:00:00Z",
+"end": "2026-09-25T16:00:00Z"
+},
+{
+"item": "A188E2B2-670A-460A-814E-0BB71FA5A859",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2026-09-11T16:00:00Z",
+"end": "2026-09-25T16:00:00Z"
+},
+{
+"item": "3D73EA20-20D5-44F5-9F91-4AC2C8B727BB",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2026-09-11T16:00:00Z",
+"end": "2026-09-25T16:00:00Z"
+},
+{
+"item": "E56EFE2B-B977-4EF3-BD19-FC4381A66FBE",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2026-09-11T16:00:00Z",
+"end": "2026-09-25T16:00:00Z"
+},
+{
+"item": "E2B074E3-A607-453D-AAAF-E186C8D4C783",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2026-09-11T16:00:00Z",
+"end": "2026-09-25T16:00:00Z"
+},
+{
+"item": "7CFF5027-86D9-44D0-AD5D-9980C7AE8A74",
+"category": "B0637A2D-9924-4317-8004-6361B0EFFA9B",
+"start": "2026-09-15T16:00:00Z",
+"end": "2026-10-13T16:00:00Z"
+},
+{
+"item": "282BB996-C133-4256-80CB-9D390E5EE0F4",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2026-09-18T16:00:00Z",
+"end": "2026-10-02T16:00:00Z"
+},
+{
+"item": "F5FFD6AF-10E1-4E4C-AA9F-DFEC901A3600",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2026-09-18T16:00:00Z",
+"end": "2026-10-02T16:00:00Z"
+},
+{
+"item": "7C0BE6A3-BCD6-4DF9-A6CB-06E9A56A4DD4",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2026-09-18T16:00:00Z",
+"end": "2026-10-02T16:00:00Z"
+},
+{
+"item": "63CF4164-C464-4519-B4C8-864746051E35",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2026-09-18T16:00:00Z",
+"end": "2026-10-02T16:00:00Z"
+},
+{
+"item": "5951EB49-529C-4334-9561-49082293CC1D",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2026-09-18T16:00:00Z",
+"end": "2026-10-02T16:00:00Z"
+},
+{
+"item": "0092D44D-C89D-477B-8B30-D470EEA1EC2F",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2026-09-18T16:00:00Z",
+"end": "2026-10-02T16:00:00Z"
+},
+{
+"item": "19BF644E-389C-4E89-93CE-248EE1ABF110",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2026-09-18T16:00:00Z",
+"end": "2026-10-02T16:00:00Z"
+},
+{
+"item": "9B63D1D1-ECD6-431A-AB4B-D3D750CB0DED",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2026-09-18T16:00:00Z",
+"end": "2026-10-02T16:00:00Z"
+},
+{
+"item": "43FAEB25-0F97-431B-AD2A-E9B9A302E02A",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2026-09-18T16:00:00Z",
+"end": "2026-10-02T16:00:00Z"
+},
+{
+"item": "CBA3E27A-B826-48A9-80A0-C8ABC0D24C0F",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2026-09-18T16:00:00Z",
+"end": "2026-10-02T16:00:00Z"
+},
+{
+"item": "E58A4DD5-B5B8-46D5-BC58-996699339699",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2026-09-25T16:00:00Z",
+"end": "2026-10-09T16:00:00Z"
+},
+{
+"item": "44556573-1BE2-486B-8EA3-2000336AD3C3",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2026-09-25T16:00:00Z",
+"end": "2026-10-09T16:00:00Z"
+},
+{
+"item": "5415D652-3E5E-4AD7-B9F2-63EA1AD14B4B",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2026-10-02T16:00:00Z",
+"end": "2026-10-16T16:00:00Z"
+},
+{
+"item": "50363315-245F-4529-9F70-10D3EE413808",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2026-10-02T16:00:00Z",
+"end": "2026-10-16T16:00:00Z"
+},
+{
+"item": "0D40A230-8E89-404D-8C79-1DC687663C58",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2026-10-16T16:00:00Z",
+"end": "2026-10-30T16:00:00Z"
+},
+{
+"item": "F196B2B4-1AB6-4857-A4CD-7463B29D3B1B",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2026-10-23T16:00:00Z",
+"end": "2026-11-06T16:00:00Z"
+},
+{
+"item": "D8B4B164-7BFC-4C6D-B2C3-BB12A08F4E3A",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2026-12-04T16:00:00Z",
+"end": "2026-12-18T16:00:00Z"
+},
+{
+"item": "2A146254-9AFE-45A7-A992-290B0A10075F",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2026-12-04T16:00:00Z",
+"end": "2026-12-18T16:00:00Z"
+},
+{
+"item": "38CBDA0A-AB0D-4F27-BBC5-FB33F0BACA5F",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2026-12-11T16:00:00Z",
+"end": "2026-12-25T16:00:00Z"
+},
+{
+"item": "6056BF4E-4E55-4D14-B9FA-1AC75CF07C09",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2026-12-11T16:00:00Z",
+"end": "2026-12-25T16:00:00Z"
+},
+{
+"item": "2748A9DB-0ED3-407D-890B-1D4BD83FE9CC",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2027-01-01T16:00:00Z",
+"end": "2027-01-15T16:00:00Z"
+},
+{
+"item": "F5F2F465-6CCC-49CE-BCBA-F26DD84AC595",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2027-02-05T16:00:00Z",
+"end": "2027-02-19T16:00:00Z"
+},
+{
+"item": "710618AF-7961-4E1D-86BD-7C7B999CD54C",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2027-02-19T16:00:00Z",
+"end": "2027-03-05T16:00:00Z"
+},
+{
+"item": "5415D652-3E5E-4AD7-B9F2-63EA1AD14B4B",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2050-01-01T16:00:00Z",
+"end": "2050-01-01T16:00:00Z"
+},
+{
+"item": "50363315-245F-4529-9F70-10D3EE413808",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2050-01-01T16:00:00Z",
+"end": "2050-01-01T16:00:00Z"
+},
+{
+"item": "2748A9DB-0ED3-407D-890B-1D4BD83FE9CC",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2050-01-01T16:00:00Z",
+"end": "2050-01-01T16:00:00Z"
+},
+{
+"item": "D201E745-FF59-451D-BF54-6038AD9F1B50",
+"category": "3B9C1847-786B-4BF5-A21C-FD6A33E930DF",
+"start": "2050-01-01T16:00:00Z",
+"end": "2050-01-01T16:00:00Z"
+}
+]
+}

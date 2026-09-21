@@ -106,22 +106,10 @@ class TheRecordTests(unittest.TestCase):
     def test_nothing_written_yet_is_an_empty_list_and_not_a_crash(self) -> None:
         self.assertEqual([], gemstore.read_changes(self.root))
 
-    def test_an_adoption_with_nothing_before_it_writes_nothing(self) -> None:
-        """A first copy is not a change."""
-        live = self.root / "gemstore.json"
-        live.write_text(json.dumps({"entries": [offer("A Cape")]}), encoding="utf-8")
-        self.assertEqual([], gemstore.note_adoption(self.root, self.root, live=live,
-                                                    previous=None, at=AT))
-        self.assertFalse(gemstore.changes_path(self.root).is_file())
-
-    def test_an_adoption_writes_what_moved(self) -> None:
-        before = self.root / "before.json"
-        live = self.root / "gemstore.json"
-        before.write_text(json.dumps({"entries": [offer("A Cape", "800")]}), encoding="utf-8")
-        live.write_text(json.dumps({"entries": [offer("A Cape", "500")]}), encoding="utf-8")
-        said = gemstore.note_adoption(self.root, self.root, live=live, previous=before, at=AT)
-        self.assertEqual([gemstore.PRICE_DOWN], [c.kind for c in said])
-        self.assertEqual(1, len(gemstore.read_changes(self.root)))
+    # Block 13, section 3i: "what changed" is written from every thing's state by
+    # the refresh job, not from two copies of the wiki's list, so the two tests of
+    # note_adoption left with it; the first run writing nothing and a pass writing
+    # what moved are tests.test_the_store_state.WhatChangedTests now.
 
 
 class OneCopyADayTests(unittest.TestCase):
@@ -151,17 +139,8 @@ class OneCopyADayTests(unittest.TestCase):
         finally:
             source.keep_history = False
 
-    def test_history_remembers_when_each_offer_was_last_seen(self) -> None:
-        root = temp_root()
-        history = root / "history"
-        history.mkdir(parents=True)
-        (history / "2026-09-01.json").write_text(
-            json.dumps({"entries": [offer("A Cape"), offer("A Tome")]}), encoding="utf-8")
-        (history / "2026-09-10.json").write_text(
-            json.dumps({"entries": [offer("A Cape")]}), encoding="utf-8")
-        said = gemstore.seen_in_history(history)
-        self.assertEqual("2026-09-10", said["A Cape|Style|"])
-        self.assertEqual("2026-09-01", said["A Tome|Style|"])
+    # Block 13, section 3i: how long a thing was away is its own page's last
+    # period, not the kept copies of the list; seen_in_history left with them.
 
 
 class YouOwnThisTests(unittest.TestCase):
