@@ -127,6 +127,8 @@ def _summary_boxes(plan: Plan, prices_from: str = "", now: Any = None,
     """
     summary = plan.summary
     spend_sub = UNDER_SPEND
+    if summary.vendors_text():
+        spend_sub += f" \u00b7 {summary.vendors_text()}"
     if summary.left_to_spend_unknown:
         spend_sub += f"; {_steps(summary.left_to_spend_unknown)} could not be priced"
     # How old the money is.  Gold prices and currency rates together, the oldest
@@ -317,7 +319,8 @@ def print_plan(plan: Plan, *, width: int = 118) -> str:
         lines.append(f"  {plan.comparison.text()}")
         lines.append("")
     lines.append(f"  Progress        {summary.progress_text()}   ({UNDER_PROGRESS})")
-    lines.append(f"  Left to spend   {summary.spend_text()}   ({UNDER_SPEND})")
+    lines.append(f"  Left to spend   {summary.spend_text()}   ({UNDER_SPEND}"
+                 + (f" \u00b7 {summary.vendors_text()}" if summary.vendors_text() else "") + ")")
     time_box = next((b for b in _summary_boxes(plan) if b["key"] == "time"), None)
     lines.append(f"  Time left       {summary.time_text()}"
                  + (f"   ({time_box['sub']})" if time_box else ""))

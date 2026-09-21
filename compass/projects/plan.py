@@ -307,6 +307,9 @@ class Line:
     #: What the rest costs, in the currency it is paid in.  Never converted.
     get: str = "not priced: nothing on record prices it"
     get_copper: int | None = None
+    #: The part of ``get_copper`` a vendor takes in coin (block 14, section 4c):
+    #: Icy Runestone's 96g, bought from Grandmaster Craftsman Hobbs.
+    to_vendors: int = 0
     time: str = ""
     #: How, where and who: vendor and map with a waypoint chat code, or the
     #: discipline and the character who has it.
@@ -435,6 +438,8 @@ class Summary:
     #: Gold still to pay, over the cheapest routes, after what he holds.
     left_to_spend: int | None = None
     left_to_spend_unknown: int = 0        # lines whose cost could not be priced
+    #: How much of left_to_spend goes to vendors, in coin (block 14, section 4c).
+    to_vendors: int = 0
     #: What the waiting is, and what sets it.
     days_left: int = 0
     days_set_by: str = ""
@@ -459,6 +464,10 @@ class Summary:
         if not self.left_to_spend:
             return "nothing"          # "0c" reads as a price; this is no price
         return format_gold(self.left_to_spend)
+
+    def vendors_text(self) -> str:
+        """"96g of it to vendors" - and nothing at all when no vendor takes gold."""
+        return f"{_coin(self.to_vendors)} of it to vendors" if self.to_vendors else ""
 
     def time_text(self) -> str:
         parts = []
@@ -3543,7 +3552,12 @@ class PlanBuilder:
             return _coin(amount) if coin else f"{amount:,} {cost.name}"
 
         line.get = f"{can:,} now: {of_it(spend)}"
-        line.get_copper = None
+        # Coin is gold, and gold a vendor takes is gold he spends: the row
+        # carries it and Left to spend counts it, and the box says how much of
+        # its total goes to vendors (block 14, section 4c; list item 76 - his
+        # decision of 21 September).  Other currencies are not gold, and stay out.
+        line.get_copper = line.short * each if coin else None
+        line.to_vendors = line.get_copper or 0
         paid_with = (f", with {_coin(spend)} of your {_coin(purse)}" if coin
                      else f", with {spend:,} of your {purse:,} {cost.name}")
         if can >= line.short:
@@ -4341,6 +4355,7 @@ class PlanBuilder:
         # stands on.
         spends = self._paid_for(plan)
         priced = [l.get_copper for l in spends if l.get_copper is not None]
+        summary.to_vendors = sum(l.to_vendors for l in spends if l.get_copper is not None)
         summary.left_to_spend_unknown = sum(
             1 for l in spends if l.get_copper is None and l.get != "nothing")
         summary.left_to_spend = sum(priced) if priced else (None if summary.left_to_spend_unknown else 0)
