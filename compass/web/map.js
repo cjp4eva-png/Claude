@@ -453,7 +453,7 @@
 
   /* The places are kept by who they are and moved, never made again (block 12,
      section 2).  The page draws the whole payload once a second and his mark
-     moves ten times a second in between, and every mark on the map used to be
+     moves four times a second in between, and every mark on the map used to be
      thrown away and made again on every draw, a drag and a zoom included.  A
      place that is new is made; one that has gone is taken off; every other one
      is the node it was, put where the view now says. */
@@ -791,8 +791,9 @@
   /* The light read (block 12, section 2).  His words, 20 September 20:22: "is
      there a way for the map to update my position and way im looking faster
      than it does now?"  /api/map/you says only where he is and which way he
-     faces, and at what pace to ask: ten times a second where the game runs on
-     this PC, once a second for a packet.  Each answer moves and turns his mark
+     faces, and at what pace to ask: four times a second where the game runs on
+     this PC (his word, 21 September: "lets make it 4 times a second"), once a
+     second for a packet.  Each answer moves and turns his mark
      alone.  When it says he has gone to another map, the whole payload is asked
      for at once.  It stops the moment keepGoing() says no map is being shown,
      as the whole read's own timer does.  One loop, used by the Command Center's

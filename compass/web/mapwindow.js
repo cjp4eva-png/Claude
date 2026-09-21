@@ -278,7 +278,7 @@
   // The whole payload once a second, as it always was.
   setInterval(function () { draw(chosen); }, 1000);
   // ...and his mark between those reads, moved and turned at the pace the light
-  // read names: ten times a second where the game runs on this PC, once a second
+  // read names: four times a second where the game runs on this PC, once a second
   // for a packet (block 12, section 2).  This page is the map, so it never stops.
   window.compassMap.followHim(function () { return engine; }, function () { return true; },
                               function () { draw(chosen); });

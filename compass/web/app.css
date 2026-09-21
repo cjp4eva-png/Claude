@@ -818,8 +818,9 @@ dialog .err{color:var(--down);font-size:12px}
    motion" - only a position that has gone stale stops it.
    And since 20 September a pointed tip, turned the way he faces, like the arrow
    on the game's own minimap (block 12, section 2): he asked for it.  The page
-   places the mark with a transform, and the light read moves it ten times a
-   second, so it glides for the tenth of a second between two reads. */
+   places the mark with a transform, and the light read moves it four times a
+   second (his word, 21 September), so it glides for the quarter of a second
+   between two reads. */
 .mapyou {
   position: absolute;
   left: 0; top: 0;
@@ -829,7 +830,7 @@ dialog .err{color:var(--down);font-size:12px}
   background: var(--map-you);
   border: 2px solid var(--map-you-rim);
   box-shadow: 0 0 0 1px var(--map-mark-edge);
-  transition: transform 100ms linear;
+  transition: transform 250ms linear;
   z-index: 3;
 }
 /* The tip: a point beyond the rim on the side he faces.  It turns about the
@@ -838,7 +839,7 @@ dialog .err{color:var(--down);font-size:12px}
   position: absolute;
   left: 50%; top: 50%;
   width: 0; height: 0;
-  transition: transform 100ms linear;
+  transition: transform 250ms linear;
   pointer-events: none;
 }
 .mapyoutip::before, .mapyoutip::after {
@@ -882,7 +883,7 @@ dialog .err{color:var(--down);font-size:12px}
   position: absolute;
   left: 0; top: 0;
   transform: translate(-50%, 14px);
-  transition: transform 100ms linear;
+  transition: transform 250ms linear;
   color: var(--map-you);
   font-size: 12px;
   font-weight: 600;

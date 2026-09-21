@@ -1,9 +1,11 @@
-"""(Block 12, section 2) The map shows which way he faces, and his mark moves ten times a second.
+"""(Block 12, section 2) The map shows which way he faces, and his mark moves four times a second.
 
 His words, 20 September 20:21: "lets do add to the compass map the way my
 character is facing at all times, i found out i need it when im farming and
 trying to follow a trail".  And 20:22: "is there a way for the map to update my
-position and way im looking faster than it does now?"
+position and way im looking faster than it does now?"  And on 21 September,
+at 00:02, the pace: "10 times a second is too much and honestly is not
+needed", and then "lets make it 4 times a second".
 
 Four things are held here: the direction, on a kept sample of his own packets;
 the arrow's angle and the dot that carries it; the light read and its pace; and
@@ -170,7 +172,7 @@ class TheLightReadTests(unittest.TestCase):
         self.assertEqual(1000, said["pace_ms"])
         self.assertEqual("CHINO-DESKTOP", said["from"])
 
-    def test_the_game_on_this_pc_is_asked_for_ten_times_a_second(self) -> None:
+    def test_the_game_on_this_pc_is_asked_for_four_times_a_second(self) -> None:
         from compass.maps.mumble import FROM_THIS_PC
 
         here = Position.from_payload({"machine": "CHINO-DESKTOP", "character": "Babyrasta", "map_id": 1574,
@@ -178,7 +180,7 @@ class TheLightReadTests(unittest.TestCase):
                                       "at": NOW.isoformat(), "source": FROM_THIS_PC},
                                      arrived_at=NOW.isoformat())
         said = self.state_with(here).where_you_are(NOW)
-        self.assertEqual(100, said["pace_ms"])
+        self.assertEqual(250, said["pace_ms"])
         self.assertEqual(FROM_THIS_PC, said["from"])
 
     def test_its_dot_is_the_map_payloads_dot(self) -> None:
@@ -231,7 +233,7 @@ PAGE = """<!doctype html><meta charset="utf-8">
   engine.show(WHOLE);
   var places = Array.prototype.slice.call(document.querySelectorAll("#host .mapmarks .mapmark"));
   places.forEach(function (el, i) { el.__kept = i + 1; });
-  // The stand-in for the light read: he walks a circle, ten reads a second.
+  // The stand-in for the light read: he walks a circle, four reads a second.
   var step = 0;
   var real = window.fetch;
   window.fetch = function (url) {
@@ -240,7 +242,7 @@ PAGE = """<!doctype html><meta charset="utf-8">
       var a = step * 12 * Math.PI / 180;
       var you = { map_id: WHOLE.map.id, x: 256 + 120 * Math.sin(a), y: 256 - 120 * Math.cos(a),
                   angle: (step * 12 + 90) % 360, stale: false, name: "Babyrasta",
-                  from: "this PC's game", pace_ms: 100 };
+                  from: "this PC's game", pace_ms: 250 };
       return Promise.resolve({ json: function () { return Promise.resolve(you); } });
     }
     return real.apply(this, arguments);
@@ -295,7 +297,7 @@ WHOLE = {
 
 class ThePageMovesOnlyHisMarkTests(unittest.TestCase):
     @unittest.skipUnless(sys.platform == "win32", "the window runs on Edge's engine, on Windows")
-    def test_ten_times_a_second_and_the_places_are_never_made_again(self) -> None:
+    def test_four_times_a_second_and_the_places_are_never_made_again(self) -> None:
         from tests.test_the_map_engine_redraws import edge
 
         found = edge()
@@ -316,7 +318,7 @@ class ThePageMovesOnlyHisMarkTests(unittest.TestCase):
         self.assertNotEqual("running", said, "the page never finished")
         result = json.loads(said.replace("&quot;", '"').replace("&amp;", "&"))
         print(f"\n[the page] {result}")
-        self.assertGreaterEqual(result["moves"], 40, "his mark moved ten times a second for five seconds")
+        self.assertGreaterEqual(result["moves"], 16, "his mark moved four times a second for five seconds")
         self.assertGreaterEqual(result["wholes"], 4, "while the whole payload was read once a second")
         self.assertEqual(3, result["places"])
         self.assertTrue(result["same_nodes"], "the places were not made again, not once")

@@ -419,10 +419,12 @@ class AppState:
                                  zoom, zoom).payload()
         return payload
 
-    #: The light read's pace: ten a second where the game runs on this PC (it
-    #: rewrites its memory every frame), once a second for a packet (a packet
-    #: arrives once a second, and asking faster would only repeat it).
-    PACE_FROM_THE_GAME_MS = 100
+    #: The light read's pace: four times a second where the game runs on this PC,
+    #: once a second for a packet (a packet arrives once a second, and asking
+    #: faster would only repeat it).  Four is his: "10 times a second is too much
+    #: and honestly is not needed", and then "lets make it 4 times a second" (21
+    #: September, 00:02).
+    PACE_FROM_THE_GAME_MS = 250
     PACE_FROM_A_PACKET_MS = 1000
     #: What the light read answers, and nothing else.
     YOU_KEYS = ("map_id", "x", "y", "angle", "stale", "name", "from", "pace_ms")
@@ -432,7 +434,7 @@ class AppState:
 
         Block 12, section 2: "is there a way for the map to update my position and
         way im looking faster than it does now?"  The whole map payload is 33 KB
-        and 0.15 to 0.27 s a read on a warm window - too heavy to ask ten times a
+        and 0.15 to 0.27 s a read on a warm window - too heavy to ask four times a
         second - so this is a read of its own: the position, and the map it is
         on, both already held.  The dot's x and y are exactly the ones the map
         payload gives (the same ``position_card``).  It builds no plan and no
@@ -4491,7 +4493,7 @@ class CompassHandler(BaseHTTPRequestHandler):
             elif path == "/api/map":
                 self._json(state.map_payload(query, now))
             elif path == "/api/map/you":
-                # The light read: his mark alone, ten times a second where the
+                # The light read: his mark alone, four times a second where the
                 # game runs here (block 12, section 2).
                 self._json(state.where_you_are(now))
             elif path == "/api/map/list":
