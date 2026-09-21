@@ -157,7 +157,7 @@ class Position:
 
         y is up in Mumble and the map is seen from above, so y plays no part.
         """
-        return self.x * INCHES_PER_METRE, self.z * INCHES_PER_METRE * Z_SIGN
+        return inches_of(self.x, self.z)
 
     def on(self, found: Any) -> tuple[float, float] | None:
         """This position in continent pixels, or None when it is not that map.
@@ -170,8 +170,7 @@ class Position:
             return None
         if self.continent is not None:
             return self.continent
-        across, down = self.inches()
-        return to_continent(across, down, found.map_rect, found.continent_rect)
+        return metres_on_the_map(self.x, self.z, found)
 
     def seconds_since(self, now: _dt.datetime) -> float | None:
         """How long ago it arrived **here**, by this PC's clock.
@@ -183,6 +182,51 @@ class Position:
         if when is None:
             return None
         return max(0.0, (now - when).total_seconds())
+
+
+def inches_of(x: float, z: float) -> tuple[float, float]:
+    """Mumble's ground metres in the game's inches: the one place the sign lives."""
+    return x * INCHES_PER_METRE, z * INCHES_PER_METRE * Z_SIGN
+
+
+def metres_on_the_map(x: float, z: float, found: Any) -> tuple[float, float]:
+    """Mumble's ground metres as continent pixels on this map: the settled conversion."""
+    across, down = inches_of(x, z)
+    return to_continent(across, down, found.map_rect, found.continent_rect)
+
+
+def facing_angle(position: "Position | None", found: Any) -> float | None:
+    """Which way he faces on the map: degrees clockwise, 0 straight up the screen.
+
+    Block 12, section 2.  Worked out from the position's own conversion and from
+    nothing else: the direction the dot would move if he walked one metre along
+    the facing pair - (x, z) and (x + fx, z + fz) turned into continent pixels
+    the way every position is, and the angle between the two.  So no sign is
+    written twice, and whatever the conversion says about which way is up, the
+    arrow says too.
+
+    Settled on his own data by the design session before it was built: over
+    20,604 moving pairs of 18 to 21 September, the pair read as (x, z) in the
+    position's own frame pointed the way he travelled within 20 degrees 64.1 % of
+    the time, and every mirrored or swapped reading 10 to 13 %.
+
+    None when there is no facing on record, when the position is on another map,
+    or when the pair has no length on the ground.
+    """
+    if position is None or found is None or position.facing is None:
+        return None
+    if position.map_id != getattr(found, "id", None):
+        return None
+    fx, fz = position.facing
+    if not (fx or fz):
+        return None
+    here = metres_on_the_map(position.x, position.z, found)
+    ahead = metres_on_the_map(position.x + fx, position.z + fz, found)
+    across, down = ahead[0] - here[0], ahead[1] - here[1]
+    if not (across or down):
+        return None
+    # Screen y grows downwards, so "up the screen" is a negative down.
+    return round(math.degrees(math.atan2(across, -down)) % 360.0, 1)
 
 
 def _finite(value: Any) -> float:
@@ -578,6 +622,7 @@ def health_clause(position: Position | None, found_name: str, now: _dt.datetime,
 
 __all__ = ["PORT", "DIRNAME", "LATEST", "INCHES_PER_METRE", "Z_SIGN", "STALE_SECONDS", "GONE_SECONDS",
            "NONE_YET", "Position", "Listener", "folder_of", "path_of", "day_path",
+           "inches_of", "metres_on_the_map", "facing_angle",
            "read_latest", "read_latest_said", "keep", "health_clause", "where_words", "from_words",
            "ago_words",
            "map_words", "UNREADABLE"]

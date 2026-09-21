@@ -188,7 +188,8 @@ def position_card(position: Any, found: Any, now: _dt.datetime, *,
     is on, never the one being looked at, because a line that says he is
     somewhere he is not is worse than a line that says nothing.
     """
-    from ..maps.position import GONE_SECONDS, STALE_SECONDS, ago_words, from_words, map_words
+    from ..maps.position import (GONE_SECONDS, STALE_SECONDS, ago_words, facing_angle, from_words,
+                                 map_words)
 
     if position is None:
         # A cut latest.json is not "no position received yet": that is what it
@@ -211,6 +212,12 @@ def position_card(position: Any, found: Any, now: _dt.datetime, *,
     if at is not None:
         dot = {"x": at[0], "y": at[1], "name": who,
                "stale": ago is not None and ago >= STALE_SECONDS}
+        # Which way he faces, when the game or the packet said (block 12,
+        # section 2): degrees clockwise, 0 straight up the screen.  No facing on
+        # record is no key at all, and the mark is the plain dot it always was.
+        angle = facing_angle(position, found)
+        if angle is not None:
+            dot["angle"] = angle
     if ago is None:
         line = f"{who} on {where}"
     elif ago >= GONE_SECONDS:

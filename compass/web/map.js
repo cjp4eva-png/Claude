@@ -131,6 +131,12 @@
     this.gone = {};
     this.picture.textContent = "";
     this.marks.textContent = "";
+    // ...and the marks it kept to move rather than make again: they were this
+    // map's (block 12, section 2).
+    this.placeNodes = {};
+    this.youNode = this.youName = this.youTip = this.pinNode = null;
+    this.youAt = null;
+    this.youLive = null;
     this.mapPicture = null;
     this.noPicture = null;
     this.pictureNote = null;
@@ -192,6 +198,9 @@
       // the card beside the map, with their codes.
       if (this.data.picture && this.data.picture.places === false) {
         this.marks.textContent = "";
+        this.placeNodes = {};
+        this.youNode = this.youName = this.youTip = this.pinNode = null;
+        this.youAt = null;
         // A trail is in continent pixels, and a wiki picture is not to the grid:
         // a line drawn on it would be in the wrong place, for the same reason a
         // waypoint would be.  Its trails are in the card beside the map.
@@ -442,34 +451,137 @@
     });
   };
 
+  /* The places are kept by who they are and moved, never made again (block 12,
+     section 2).  The page draws the whole payload once a second and his mark
+     moves ten times a second in between, and every mark on the map used to be
+     thrown away and made again on every draw, a drag and a zoom included.  A
+     place that is new is made; one that has gone is taken off; every other one
+     is the node it was, put where the view now says. */
+  Engine.prototype.placeKey = function (place) {
+    return [place.kind, place.name || "", place.x, place.y, place.icon || "",
+            place.chat_link || ""].join("|");
+  };
+
   Engine.prototype.drawMarks = function (box) {
     var self = this;
     this.drawTrails(box);
-    this.marks.textContent = "";
+    var kept = this.placeNodes || {};
+    var now = {};
     (this.data.map.places || []).forEach(function (place) {
-      self.marks.appendChild(self.mark(place));
-    });
-    // Where he is, when the playing PC has said so in the last five minutes.
-    // Grey after ten seconds: a dot that has stopped moving must not look live.
-    if (this.data.map.you) {
-      var you = node("div", "mapyou" + (this.data.map.you.stale ? " stale" : ""));
-      you.title = this.data.map.you.name || "";
-      this.point(you, this.data.map.you.x, this.data.map.you.y);
-      this.marks.appendChild(you);
-      if (this.data.map.you.name) {
-        var who = node("div", "mapyouname", this.data.map.you.name);
-        this.point(who, this.data.map.you.x, this.data.map.you.y);
-        this.marks.appendChild(who);
+      var key = self.placeKey(place);
+      var made = kept[key];
+      if (made && made.parentNode === self.marks) {
+        self.point(made, place.x, place.y);
+      } else {
+        made = self.mark(place);
+        self.marks.appendChild(made);
       }
-    }
+      now[key] = made;
+    });
+    Object.keys(kept).forEach(function (key) {
+      if (!now[key] && kept[key].parentNode) kept[key].parentNode.removeChild(kept[key]);
+    });
+    this.placeNodes = now;
+    // Where he is, when the playing PC has said so in the last five minutes.
+    // Grey after ten seconds: a mark that has stopped moving must not look live.
+    this.drawYou(this.data.map.you);
     // The one pin, over everything else, when it is on the map being shown.
+    if (this.pinNode && this.pinNode.parentNode) this.pinNode.parentNode.removeChild(this.pinNode);
+    this.pinNode = null;
     if (this.data.map.pin) {
       var pin = node("div", "mappin", "▼");
       pin.title = this.data.map.pin.name || "";
       this.point(pin, this.data.map.pin.x, this.data.map.pin.y);
       this.marks.appendChild(pin);
+      this.pinNode = pin;
     }
     if (this.options.onDrawn) this.options.onDrawn(this, box);
+  };
+
+  /* His mark (block 12, section 2): the dot with a pointed tip turned the way he
+     faces, like the arrow on the game's own minimap, and his name under it,
+     upright.  He asked for it on 20 September: "lets do add to the compass map
+     the way my character is facing at all times".  No facing on record is the
+     plain dot it always was.  Made once and moved: a whole draw puts it where the
+     view says, and the light read moves and turns it in between with a short
+     glide.  Grey with the dot when the position has gone stale, keeping the last
+     direction it had. */
+  var GLIDE_UP_TO_PX = 300;          // a longer jump is a jump, never a glide
+  var LIVE_FOR_MS = 1500;            // a light read this fresh outranks the whole payload's
+
+  Engine.prototype.drawYou = function (you) {
+    // The whole payload is read once a second and its position can be older
+    // than the light read that came in after it was asked for: the mark must not
+    // step back to it.  A fresh light read of this map is the one drawn.
+    var live = this.youLive;
+    if (you && live && Date.now() - live.at < LIVE_FOR_MS && live.map === this.mapId()) you = live.you;
+    if (!you || you.x === null || you.x === undefined) {
+      if (this.youNode && this.youNode.parentNode) this.youNode.parentNode.removeChild(this.youNode);
+      if (this.youName && this.youName.parentNode) this.youName.parentNode.removeChild(this.youName);
+      this.youNode = this.youName = this.youTip = null;
+      this.youAt = null;
+      return;
+    }
+    if (!this.youNode || this.youNode.parentNode !== this.marks) {
+      this.youNode = node("div", "mapyou");
+      this.youTip = node("div", "mapyoutip");
+      this.youTip.hidden = true;
+      this.youNode.appendChild(this.youTip);
+      this.youName = node("div", "mapyouname");
+      this.marks.appendChild(this.youNode);
+      this.marks.appendChild(this.youName);
+      this.youAt = null;
+      this.youAngle = null;
+    }
+    this.placeYou(you, false);
+  };
+
+  Engine.prototype.mapId = function () {
+    return this.data && this.data.map ? this.data.map.id : null;
+  };
+
+  /* The light read's answer: his mark alone moves and turns, nothing else is
+     touched.  Only for the map on the screen. */
+  Engine.prototype.moveYou = function (you) {
+    if (!you || you.x === null || you.x === undefined || you.map_id !== this.mapId()) return;
+    // Nothing is drawn over a wiki picture that is not to the grid, him included.
+    if (this.data && !this.data.tiles && this.data.picture && this.data.picture.places === false) return;
+    this.youLive = { you: you, at: Date.now(), map: this.mapId() };
+    if (!this.youNode || this.youNode.parentNode !== this.marks) {
+      this.drawYou(you);
+      return;
+    }
+    this.placeYou(you, true);
+  };
+
+  Engine.prototype.placeYou = function (you, glide) {
+    var x = (you.x - this.at.x) * this.scale, y = (you.y - this.at.y) * this.scale;
+    var far = this.youAt ? Math.sqrt(Math.pow(x - this.youAt.x, 2) + Math.pow(y - this.youAt.y, 2)) : Infinity;
+    var smooth = !!glide && far <= GLIDE_UP_TO_PX;
+    var parts = [this.youNode, this.youName, this.youTip];
+    parts.forEach(function (el) { el.style.transition = smooth ? "" : "none"; });
+    var at = "translate(" + x.toFixed(1) + "px," + y.toFixed(1) + "px)";
+    this.youNode.style.transform = at + " translate(-50%,-50%)";
+    this.youName.style.transform = at + " translate(-50%,14px)";
+    this.youNode.classList.toggle("stale", !!you.stale);
+    this.youNode.title = you.name || "";
+    this.youName.textContent = you.name || "";
+    this.youName.hidden = !you.name;
+    if (you.angle === null || you.angle === undefined) {
+      this.youTip.hidden = true;                      // no facing on record: the plain dot
+    } else {
+      // Turned the short way round: 350 to 10 is twenty degrees, not three hundred and forty.
+      var was = this.youAngle === null || this.youAngle === undefined ? you.angle : this.youAngle;
+      var turn = ((you.angle - was) % 360 + 540) % 360 - 180;
+      this.youAngle = was + turn;
+      this.youTip.hidden = false;
+      this.youTip.style.transform = "rotate(" + this.youAngle.toFixed(1) + "deg)";
+    }
+    if (!smooth) {
+      void this.youNode.offsetWidth;                 // settled where it is, then glides again
+      parts.forEach(function (el) { el.style.transition = ""; });
+    }
+    this.youAt = { x: x, y: y };
   };
 
   Engine.prototype.edge = function (value) {
@@ -676,6 +788,39 @@
     });
   }
 
+  /* The light read (block 12, section 2).  His words, 20 September 20:22: "is
+     there a way for the map to update my position and way im looking faster
+     than it does now?"  /api/map/you says only where he is and which way he
+     faces, and at what pace to ask: ten times a second where the game runs on
+     this PC, once a second for a packet.  Each answer moves and turns his mark
+     alone.  When it says he has gone to another map, the whole payload is asked
+     for at once.  It stops the moment keepGoing() says no map is being shown,
+     as the whole read's own timer does.  One loop, used by the Command Center's
+     panel and by the map window alike. */
+  function followHim(engine, keepGoing, wholeRead) {
+    var timer = null, lastMap = null, stopped = false;
+    function next(ms) {
+      if (stopped) return;
+      timer = setTimeout(tick, Math.max(50, ms || 1000));
+    }
+    function tick() {
+      timer = null;
+      if (stopped || !keepGoing()) { stopped = true; return; }
+      fetch("/api/map/you").then(function (r) { return r.json(); }).then(function (you) {
+        if (stopped || !keepGoing()) { stopped = true; return; }
+        var eng = typeof engine === "function" ? engine() : engine;
+        if (you && you.map_id !== null && you.map_id !== undefined) {
+          if (lastMap !== null && you.map_id !== lastMap && wholeRead) wholeRead();
+          lastMap = you.map_id;
+          if (eng) eng.moveYou(you);
+        }
+        next(you && you.pace_ms);
+      }).catch(function () { next(1000); });
+    }
+    tick();
+    return { stop: function () { stopped = true; if (timer) clearTimeout(timer); timer = null; } };
+  }
+
   // Every line the panel shows says where its fact came from, the way every
   // card in the window does.  The panel is 320 pixels wide, so it says it where
   // a line's worth of words will not fit: on the line itself, to rest on.
@@ -790,15 +935,26 @@
   function open() {
     state.open = true;
     panel();
-    // The position arrives once a second when it arrives at all, so the panel
-    // reads at the same pace.  It stops the moment another screen is shown:
-    // nothing on the Command Center reads while it is not being looked at.
+    // The whole payload once a second, as it always was.  It stops the moment
+    // another screen is shown: nothing on the Command Center reads while it is
+    // not being looked at.
     if (!state.timer) {
       state.timer = setInterval(function () {
         if (state.open) { panel(); return; }
         clearInterval(state.timer);
         state.timer = null;
       }, 1000);
+    }
+    // ...and his mark between those reads, at the pace the light read names
+    // (block 12, section 2).  Stopped the same way.
+    if (!state.following) {
+      state.following = followHim(function () { return state.engine; },
+                                  function () {
+                                    if (state.open) return true;
+                                    state.following = null;
+                                    return false;
+                                  },
+                                  panel);
     }
   }
 
@@ -816,5 +972,6 @@
     place: place,
     clear: clear,
     follow: follow,
+    followHim: followHim,
   };
 })();

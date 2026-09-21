@@ -26,14 +26,15 @@ NOW = _dt.datetime(2026, 9, 17, 20, 0, tzinfo=_dt.timezone.utc)
 def a_block(*, tick: int = 12, character: str = "El Chavo Del Ochö", map_id: int = 1442,
             metres: tuple[float, float, float] = (12.5, 4.0, -67.25),
             continent: tuple[float, float] | None = (35_000.0, 28_000.0),
-            context_length: int = 96) -> bytes:
+            context_length: int = 96,
+            front: tuple[float, float, float] = (0.6, 0.0, -0.8)) -> bytes:
     """One MumbleLink block, as the game writes it."""
     raw = bytearray(mumble.BLOCK_BYTES)
     struct.pack_into("<I", raw, mumble.UI_VERSION_AT, 2)
     struct.pack_into("<I", raw, mumble.UI_TICK_AT, tick)
     struct.pack_into("<3f", raw, mumble.AVATAR_AT, *metres)
-    # fAvatarFront and fAvatarTop are written by the game and read by nobody here.
-    struct.pack_into("<3f", raw, mumble.AVATAR_AT + 12, 0.7, 0.0, -0.7)
+    # fAvatarFront, straight after the position: which way he faces, y up.
+    struct.pack_into("<3f", raw, mumble.AVATAR_AT + 12, *front)
     _text(raw, mumble.NAME_AT, "Guild Wars 2")
     _text(raw, mumble.IDENTITY_AT, json.dumps({"name": character, "profession": 4, "map_id": map_id,
                                                "world_id": 1001, "fov": 0.873}))
@@ -113,11 +114,21 @@ class TheBlockReadsTests(unittest.TestCase):
         self.assertIsNone(block.map_id)
         self.assertEqual("", block.character)
 
-    def test_the_facing_is_not_read_into_anything(self) -> None:
-        # The owner asked for no facing: the block carries one and nothing here
-        # has a way to hand it to a screen.
-        self.assertFalse(hasattr(mumble.Block(a_block()), "facing"))
-        self.assertFalse(hasattr(mumble.Block(a_block()), "front"))
+    def test_the_facing_is_read_now_that_he_has_asked_for_it(self) -> None:
+        # Block 12, section 2.  He once asked for no facing, and on 20 September
+        # at 20:21 he asked for the arrow: "lets do add to the compass map the way
+        # my character is facing at all times".  fAvatarFront's x and z, the
+        # same pair a Black Box packet carries.
+        self.assertEqual(mumble.AVATAR_AT + 12, mumble.FRONT_AT)
+        found = mumble.Block(a_block(front=(0.6, 0.25, -0.8))).facing
+        self.assertAlmostEqual(0.6, found[0], places=6)
+        self.assertAlmostEqual(-0.8, found[1], places=6)
+
+    def test_a_front_of_nothing_is_no_facing(self) -> None:
+        self.assertIsNone(mumble.Block(a_block(front=(0.0, 0.0, 0.0))).facing)
+        self.assertIsNone(mumble.Block(a_block(front=(0.0, 1.0, 0.0))).facing,
+                          "straight up or down says nothing about the ground")
+        self.assertIsNone(mumble.Block(a_block(front=(float("nan"), 0.0, 1.0))).facing)
 
 
 class WhatTheWindowReadsTests(unittest.TestCase):
@@ -140,7 +151,8 @@ class WhatTheWindowReadsTests(unittest.TestCase):
         self.assertEqual(1442, found.map_id)
         self.assertEqual("CHINO-DESKTOP", found.machine)
         self.assertEqual(mumble.FROM_THIS_PC, found.source)
-        self.assertIsNone(found.facing, "no facing, ever")
+        self.assertAlmostEqual(0.6, found.facing[0], places=6)
+        self.assertAlmostEqual(-0.8, found.facing[1], places=6)
         self.assertEqual((35_000.0, 28_000.0), found.continent)
 
     def test_the_continent_numbers_are_used_as_they_are(self) -> None:

@@ -358,8 +358,11 @@ class TheDotOnThePictureTests(unittest.TestCase):
         self.map = (WEB / "map.js").read_text(encoding="utf-8")
 
     def test_the_engine_draws_it(self) -> None:
-        self.assertIn("if (this.data.map.you) {", self.map)
-        self.assertIn('"mapyou" + (this.data.map.you.stale ? " stale" : "")', self.map)
+        # One mark, made once and moved since block 12, section 2: every draw
+        # hands it the payload's position, and a stale one greys it.
+        self.assertIn("this.drawYou(this.data.map.you);", self.map)
+        self.assertIn('this.youNode = node("div", "mapyou");', self.map)
+        self.assertIn('this.youNode.classList.toggle("stale", !!you.stale);', self.map)
 
     def test_the_panel_reads_once_a_second_while_it_is_looked_at(self) -> None:
         at = self.map.index("function open()")
@@ -374,8 +377,9 @@ class TheDotOnThePictureTests(unittest.TestCase):
 
     def test_no_colour_of_its_own(self) -> None:
         css = (WEB / "app.css").read_text(encoding="utf-8")
-        for rule in (".mapyou {", ".mapyou.stale {", ".mapyouname {"):
-            at = css.index(rule)
+        for rule in (".mapyou {", ".mapyou.stale {", ".mapyouname {", ".mapyoutip::before {",
+                     ".mapyoutip::after {", ".mapyou.stale .mapyoutip::after {"):
+            at = css.index("\n" + rule) + 1          # the rule of its own, at the start of a line
             self.assertIn("var(--map-you", css[at:css.index("}", at)])
 
 

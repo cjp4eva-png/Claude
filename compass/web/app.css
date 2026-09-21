@@ -798,19 +798,52 @@ dialog .err{color:var(--down);font-size:12px}
    magenta no map ground has, a white rim and a dark outline so it reads on
    water, grass, stone and snow alike, and a ring that pulses out of it whenever
    the position is live.  Smaller than the icons around it and still the first
-   thing the eye finds.  No facing: he asked for no arrow, so there is none.
-   The pulse is his: it is not turned off for "reduce motion" - only a position
-   that has gone stale stops it. */
+   thing the eye finds.  The pulse is his: it is not turned off for "reduce
+   motion" - only a position that has gone stale stops it.
+   And since 20 September a pointed tip, turned the way he faces, like the arrow
+   on the game's own minimap (block 12, section 2): he asked for it.  The page
+   places the mark with a transform, and the light read moves it ten times a
+   second, so it glides for the tenth of a second between two reads. */
 .mapyou {
   position: absolute;
+  left: 0; top: 0;
   box-sizing: content-box;
   transform: translate(-50%, -50%);
   width: 10px; height: 10px; border-radius: 50%;
   background: var(--map-you);
   border: 2px solid var(--map-you-rim);
   box-shadow: 0 0 0 1px var(--map-mark-edge);
+  transition: transform 100ms linear;
   z-index: 3;
 }
+/* The tip: a point beyond the rim on the side he faces.  It turns about the
+   middle of the dot; the white under it is the rim, the colour on top the dot's. */
+.mapyoutip {
+  position: absolute;
+  left: 50%; top: 50%;
+  width: 0; height: 0;
+  transition: transform 100ms linear;
+  pointer-events: none;
+}
+.mapyoutip::before, .mapyoutip::after {
+  content: "";
+  position: absolute;
+  width: 0; height: 0;
+  border-style: solid;
+  border-color: transparent;
+}
+.mapyoutip::before {
+  left: -7px; top: -19px;
+  border-width: 0 7px 12px 7px;
+  border-bottom-color: var(--map-you-rim);
+  filter: drop-shadow(0 0 1px var(--map-mark-edge));
+}
+.mapyoutip::after {
+  left: -4px; top: -15px;
+  border-width: 0 4px 8px 4px;
+  border-bottom-color: var(--map-you);
+}
+.mapyoutip[hidden] { display: none; }
 .mapyou::after {
   content: "";
   position: absolute;
@@ -824,12 +857,16 @@ dialog .err{color:var(--down);font-size:12px}
   0%   { transform: scale(0.5); opacity: 0.95; }
   100% { transform: scale(1.6); opacity: 0; }
 }
-/* A dot that has stopped moving must not look live: the ring stops with it. */
+/* A dot that has stopped moving must not look live: the ring stops with it, and
+   the tip goes grey with it and keeps the last way he faced. */
 .mapyou.stale { background: var(--map-you-stale); }
 .mapyou.stale::after { animation: none; opacity: 0.25; }
+.mapyou.stale .mapyoutip::after { border-bottom-color: var(--map-you-stale); }
 .mapyouname {
   position: absolute;
+  left: 0; top: 0;
   transform: translate(-50%, 14px);
+  transition: transform 100ms linear;
   color: var(--map-you);
   font-size: 12px;
   font-weight: 600;

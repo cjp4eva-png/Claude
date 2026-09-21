@@ -419,6 +419,52 @@ class AppState:
                                  zoom, zoom).payload()
         return payload
 
+    #: The light read's pace: ten a second where the game runs on this PC (it
+    #: rewrites its memory every frame), once a second for a packet (a packet
+    #: arrives once a second, and asking faster would only repeat it).
+    PACE_FROM_THE_GAME_MS = 100
+    PACE_FROM_A_PACKET_MS = 1000
+    #: What the light read answers, and nothing else.
+    YOU_KEYS = ("map_id", "x", "y", "angle", "stale", "name", "from", "pace_ms")
+
+    def where_you_are(self, now: _dt.datetime | None = None) -> dict[str, Any]:
+        """Where he is and which way he faces, for the map to move his mark alone.
+
+        Block 12, section 2: "is there a way for the map to update my position and
+        way im looking faster than it does now?"  The whole map payload is 33 KB
+        and 0.15 to 0.27 s a read on a warm window - too heavy to ask ten times a
+        second - so this is a read of its own: the position, and the map it is
+        on, both already held.  The dot's x and y are exactly the ones the map
+        payload gives (the same ``position_card``).  It builds no plan and no
+        places, writes nothing, and marks nothing as looked at: no asked-for map
+        is remembered or forgotten here.
+        """
+        from .maps import maps_on_disk
+        from .maps.mumble import FROM_THIS_PC
+        from .screens import map as screen
+
+        now = now or _dt.datetime.now(tz=_dt.timezone.utc)
+        position = self.position()
+        found = None
+        if position is not None and position.map_id is not None:
+            try:
+                found = maps_on_disk(str(self.settings.reference.directory)).get(int(position.map_id))
+            except Exception as exc:  # noqa: BLE001 - a position is never a crash
+                self.log.debug("could not read the maps for the light read: %s", exc)
+        dot = screen.position_card(position, found, now)["dot"] or {}
+        from_here = position is not None and getattr(position, "source", "") == FROM_THIS_PC
+        return {
+            "map_id": position.map_id if position is not None else None,
+            "x": dot.get("x"),
+            "y": dot.get("y"),
+            "angle": dot.get("angle"),
+            "stale": bool(dot.get("stale")) if dot else True,
+            "name": dot.get("name") or (getattr(position, "character", "") if position else ""),
+            "from": ((getattr(position, "source", "") or getattr(position, "machine", "") or "")
+                     if position is not None else ""),
+            "pace_ms": self.PACE_FROM_THE_GAME_MS if from_here else self.PACE_FROM_A_PACKET_MS,
+        }
+
     # ------------------------------------------------------------- his trails --
 
     def trails(self) -> Any:
@@ -4444,6 +4490,10 @@ class CompassHandler(BaseHTTPRequestHandler):
                     dates_set=(query.get("dates") or [""])[0] == "set"))
             elif path == "/api/map":
                 self._json(state.map_payload(query, now))
+            elif path == "/api/map/you":
+                # The light read: his mark alone, ten times a second where the
+                # game runs here (block 12, section 2).
+                self._json(state.where_you_are(now))
             elif path == "/api/map/list":
                 # Every map by name, for the window's "show this map" control.
                 # Read once by the page; the payload a map draws from stays the

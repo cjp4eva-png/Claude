@@ -22,3 +22,7 @@ logs/
 data/
 state/
 health.json
+
+# ...except the tests' own kept samples of real data, which are part of the
+# tests (block 12, section 2: 2,000 of his position packets).
+!tests/data/

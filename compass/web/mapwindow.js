@@ -275,9 +275,13 @@
   }
 
   draw();
-  // The position arrives once a second when it arrives at all, so the window
-  // reads at the same pace; nothing else on this page moves.
+  // The whole payload once a second, as it always was.
   setInterval(function () { draw(chosen); }, 1000);
+  // ...and his mark between those reads, moved and turned at the pace the light
+  // read names: ten times a second where the game runs on this PC, once a second
+  // for a packet (block 12, section 2).  This page is the map, so it never stops.
+  window.compassMap.followHim(function () { return engine; }, function () { return true; },
+                              function () { draw(chosen); });
   // The engine watches its own box now (block 8, section 7).  This page used to
   // force a re-fit on every window resize, which threw away wherever he had
   // dragged the map to; and a window resize is not the same thing as the map's

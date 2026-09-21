@@ -10,7 +10,7 @@ The block's standard layout, and the only parts of it that are read here::
     uiVersion        uint32
     uiTick           uint32          the game moved: it counts up while he plays
     fAvatarPosition  float[3]        metres, y up
-    fAvatarFront     float[3]        which way he faces - NOT read (see below)
+    fAvatarFront     float[3]        which way he faces: x and z are the ground
     fAvatarTop       float[3]
     name             wchar[256]      "Guild Wars 2"
     fCameraPosition  float[3]
@@ -30,9 +30,13 @@ Compass is drawn in - so they are used as they are.  The metres in
 hold them, and that conversion (``Z_SIGN``, inches per metre, the map rectangle)
 is the settled one in ``compass.maps.position``; nothing here changes it.
 
-**The facing is not read.**  The owner asked for no arrow and no heading, so
-``fAvatarFront`` is stepped over rather than parsed: there is nothing here for a
-screen to draw it from.
+**The facing is read** (block 12, section 2).  His words, 20 September 20:21:
+"lets do add to the compass map the way my character is facing at all times, i
+found out i need it when im farming and trying to follow a trail".  Its x and z
+are the pair Black Box's packets already carry as ``facing``, in the same frame
+as the position's own metres - settled on his own data, 95,578 packets of 18 to
+21 September - so the one conversion in ``compass.maps.position`` turns both.  A
+vector of nothing (the game has not said) is no facing at all.
 
 Nothing in this module writes anything, and on a PC where the game is not
 running there is simply no block to read: ``look`` answers None and the screens
@@ -57,6 +61,7 @@ TAG = "MumbleLink"
 UI_VERSION_AT = 0
 UI_TICK_AT = 4
 AVATAR_AT = 8                       # 3 floats: metres, y up
+FRONT_AT = 20                       # 3 floats: which way he faces, y up
 NAME_AT = 44                        # after avatar position, front and top
 IDENTITY_AT = 592                   # after the name and the three camera vectors
 CONTEXT_LEN_AT = 1104
@@ -116,6 +121,24 @@ class Block:
             return struct.unpack_from("<3f", self.raw, AVATAR_AT)
         except struct.error:
             return (0.0, 0.0, 0.0)
+
+    @property
+    def facing(self) -> tuple[float, float] | None:
+        """fAvatarFront's x and z: which way he faces on the ground, or None.
+
+        The same pair, in the same frame, as the ``facing`` a Black Box packet
+        carries.  All nought is the game saying nothing, and a number that is not
+        a number is no facing either.
+        """
+        import math
+
+        try:
+            fx, _up, fz = struct.unpack_from("<3f", self.raw, FRONT_AT)
+        except struct.error:
+            return None
+        if not (math.isfinite(fx) and math.isfinite(fz)) or (fx == 0.0 and fz == 0.0):
+            return None
+        return float(fx), float(fz)
 
     @property
     def name(self) -> str:
@@ -377,7 +400,7 @@ class Reader:
         self.last = Position(
             machine=self.machine(), character=block.character, map_id=block.map_id,
             x=float(x), y=float(y), z=float(z),
-            facing=None,                       # the owner asked for no facing.  None, always.
+            facing=block.facing,               # he asked for the arrow on 20 September
             at=at, arrived_at=at, source=FROM_THIS_PC,
             continent=found)
         return self.last
