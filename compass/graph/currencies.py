@@ -182,12 +182,20 @@ class CurrencyRates:
         now = now or _dt.datetime.now(tz=_dt.timezone.utc)
         return (now - stamp).total_seconds() / 60.0
 
+    def to_dict(self) -> dict[str, Any]:
+        return {"computed_at": self.computed_at, "priced_from": self.priced_from, "notes": self.notes,
+                "rates": {str(k): v.to_dict() for k, v in self.rates.items()}}
+
+    @classmethod
+    def from_dict(cls, raw: Mapping[str, Any]) -> "CurrencyRates":
+        rates = {int(k): CurrencyRate.from_dict(v) for k, v in (raw.get("rates") or {}).items()}
+        return cls(rates, str(raw.get("computed_at") or ""), [str(n) for n in raw.get("notes", [])],
+                   priced_from=str(raw.get("priced_from") or ""))
+
     def save(self, path: Path) -> Path:
         path.parent.mkdir(parents=True, exist_ok=True)
-        payload = {"computed_at": self.computed_at, "priced_from": self.priced_from, "notes": self.notes,
-                   "rates": {str(k): v.to_dict() for k, v in self.rates.items()}}
         tmp = mine(path)
-        tmp.write_text(json.dumps(payload, indent=1), encoding="utf-8")
+        tmp.write_text(json.dumps(self.to_dict(), indent=1), encoding="utf-8")
         replace_patiently(tmp, path)
         return path
 
@@ -199,9 +207,7 @@ class CurrencyRates:
             raw = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return None
-        rates = {int(k): CurrencyRate.from_dict(v) for k, v in raw.get("rates", {}).items()}
-        return cls(rates, str(raw.get("computed_at") or ""), [str(n) for n in raw.get("notes", [])],
-                   priced_from=str(raw.get("priced_from") or ""))
+        return cls.from_dict(raw)
 
 
 # ----------------------------------------------------------------------------- #

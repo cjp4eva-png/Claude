@@ -27,7 +27,7 @@ from pathlib import Path
 
 from compass.graph import Graph, factory
 from compass.graph.currencies import CurrencyRoutes, fingerprint_key, reference_fingerprint
-from compass.graph.factory import (build_graph, ensure_rates, fingerprint_on_disk, routes_due, routes_for,
+from compass.graph.factory import (build_graph, ensure_rates, fingerprint_on_disk, rates_path, routes_due, routes_for,
                                    routes_path, work_out_and_save_routes)
 
 from tests.compass_support import make_settings, temp_root
@@ -185,6 +185,117 @@ class TheCommitCheckKeepsItsOwnTests(_World):
         factory._WORKED_OUT_HERE.clear()                 # noqa: SLF001 - the next commit is a new process
         _, how = routes_for(self.settings, world.graph)
         self.assertEqual(factory.SAVED, how, "the next check searched again")
+
+
+def _plan_check():
+    sys.path.insert(0, str(ROOT / "tools"))
+    try:
+        import plan_check
+    finally:
+        sys.path.remove(str(ROOT / "tools"))
+    return plan_check
+
+
+class TheCommitCheckKeepsItsRatesTests(_World):
+    """Block 14, section 1a: the rates the check priced are kept beside the routes,
+    and a later check within six hours, on routes of the same fingerprint, takes
+    them as they stand - the pricing was about 45 s of a warm check, and his
+    recorder lands a new prices snapshot every five minutes."""
+
+    def _priced(self):
+        from compass.graph.currencies import CurrencyRate, Rung
+
+        graph = Graph(self.ref, self.market)
+        ensure_rates(self.settings, graph, save=False)
+        # The test world has no route for karma, so its rate is put in by hand,
+        # priced from these prices, the way price_routes stamps one.
+        graph.currency_rates.rates[2] = CurrencyRate(2, "Karma", "derived", [Rung(1_000, 1_000, 500, ("a route",))],
+                                                     priced_from=self.market.prices_at)
+
+        class Line:
+            step, source, kind, ways = "Karma", "currency", "currency", ()
+
+        class Plan:
+            lines = [Line()]
+
+        class World:
+            pass
+
+        world = World()
+        world.graph, world.settings = graph, self.settings
+        return world, {"P": Plan()}, 2
+
+    def _next_commit(self, prices_at: str = "2026-09-11T09:00:00+00:00"):
+        class World:
+            pass
+
+        self.market.prices_at = prices_at                # a newer snapshot has landed since
+        world = World()
+        world.graph, world.settings = Graph(self.ref, self.market), self.settings
+        return world
+
+    def test_priced_rates_are_kept_and_the_next_check_takes_them_as_they_stand(self) -> None:
+        plan_check = _plan_check()
+        cache = self.root / "cache"
+        world, plans, cid = self._priced()
+        said = plan_check.rates_into_the_cache(world, plans, set(), cache)
+        self.assertIn("kept for the next commits", said)
+        self.assertEqual(1, len(list(cache.glob("currency-rates-*.json"))))
+
+        later = self._next_commit()
+        kept, line = plan_check.rates_from_the_cache(later, cache)
+        self.assertEqual({cid}, kept)
+        self.assertRegex(line, r"^currency rates reused from \d\d:\d\d, priced from the \d\d:\d\d prices$")
+        self.assertIsNotNone(later.graph.currency_rates.get(cid))
+        worked, did = factory.price_what_the_plans_spend(self.settings, later.graph, plans.values(),
+                                                         save=False, kept=kept)
+        self.assertEqual((set(), False), (worked, did), "the kept rate was priced again")
+        worked, did = factory.price_what_the_plans_spend(self.settings, later.graph, plans.values(), save=False)
+        self.assertTrue(did, "without the check's word the same rate is stale and priced again")
+        self.assertFalse(rates_path(self.settings).is_file(), "nothing written in the store")
+
+    def test_six_hours_later_or_on_other_routes_nothing_is_reused(self) -> None:
+        import datetime as _dt
+
+        plan_check = _plan_check()
+        cache = self.root / "cache"
+        world, plans, _ = self._priced()
+        plan_check.rates_into_the_cache(world, plans, set(), cache)
+        written = json.loads(next(cache.glob("currency-rates-*.json")).read_text(encoding="utf-8"))
+        priced_at = _dt.datetime.fromisoformat(written["priced_at"])
+        later = self._next_commit()
+        self.assertTrue(plan_check.rates_from_the_cache(later, cache, now=priced_at + _dt.timedelta(hours=5, minutes=59))[0])
+        later = self._next_commit()
+        self.assertEqual((set(), ""), plan_check.rates_from_the_cache(later, cache, now=priced_at + _dt.timedelta(hours=6)))
+        self.assertIsNone(later.graph.currency_rates, "an old file was put into the graph anyway")
+        other = self._next_commit()
+        other.graph.market.game_build = 999999            # a game update: the routes move, the rates with them
+        self.assertEqual((set(), ""), plan_check.rates_from_the_cache(other, cache))
+
+    def test_a_check_that_reused_them_leaves_the_file_as_it_was(self) -> None:
+        plan_check = _plan_check()
+        cache = self.root / "cache"
+        world, plans, cid = self._priced()
+        plan_check.rates_into_the_cache(world, plans, set(), cache)
+        kept = next(cache.glob("currency-rates-*.json"))
+        before = (os.stat(kept).st_mtime_ns, kept.read_bytes())
+        self.assertEqual("", plan_check.rates_into_the_cache(world, plans, {cid}, cache))
+        self.assertEqual(before, (os.stat(kept).st_mtime_ns, kept.read_bytes()))
+
+    def test_the_check_writes_its_cache_in_the_temporary_folder_only(self) -> None:
+        import tempfile
+
+        plan_check = _plan_check()
+        self.assertEqual(Path(tempfile.gettempdir()), plan_check.cache_folder().parent)
+        said = (ROOT / "tools" / "plan_check.py").read_text(encoding="utf-8")
+        writes = re.findall(r"^.*(?:write_text|\.save\(|copyfile|tmp\.replace\(|open\().*$", said, re.M)
+        self.assertTrue(writes)
+        # The cache (under cache_folder()), the hook's own scratch state and its
+        # folder for the printed plans - both made by the hook with mktemp - and
+        # nothing else.
+        for line in writes:
+            self.assertRegex(line, r"routes\.save\(where / |copyfile\(cached, target\)|tmp\.write_text\(json\.dumps\(payload\)"
+                                   r"|tmp\.replace\(path\)|\(out / |open\(out / ", line)
 
 
 class AViewerTakesEachNewCopyTests(unittest.TestCase):

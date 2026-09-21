@@ -96,7 +96,7 @@ class _World:
         self._plans = plans
         self.built = 0
 
-    def plans(self):
+    def plans(self, *, rates_kept=()):  # noqa: ANN001 - the commit check names the rates it reused
         self.built += 1
         return self._plans, "the reservations"
 
@@ -183,7 +183,7 @@ class TheCheckIsOneProcessTests(unittest.TestCase):
 
     def test_a_plan_that_crashes_is_refused(self) -> None:
         class Broken(_World):
-            def plans(self):
+            def plans(self, *, rates_kept=()):  # noqa: ANN001
                 raise RuntimeError("the walk fell over")
 
         answer, said = self.run_it(Broken(["Obsidian Light Pants"], {}))

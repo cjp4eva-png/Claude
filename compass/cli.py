@@ -22,7 +22,7 @@ import threading
 import time
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Iterable, Sequence
 
 from gw2api.cli import BAD, INFO, OK, report_failure
 from gw2api.client import GW2Client
@@ -1822,7 +1822,13 @@ class ProjectWorld:
             object.__setattr__(self, "_everywhere", found)
         return found
 
-    def plans(self):
+    def plans(self, *, rates_kept: Iterable[int] = ()):
+        """Every plan, built on rates priced from the newest prices.
+
+        ``rates_kept``: currencies whose rate in the graph is taken as it stands.
+        Only the commit check passes it, for rates it priced a few commits ago
+        (tools/plan_check.py); nothing a person runs does.
+        """
         def make():
             from .recipes import forged_at
 
@@ -1841,7 +1847,7 @@ class ProjectWorld:
         # something out of the game", which was never true of Conflux.
         from .graph.factory import price_what_the_plans_spend
 
-        if price_what_the_plans_spend(self.settings, self.graph, found[0].values())[1]:
+        if price_what_the_plans_spend(self.settings, self.graph, found[0].values(), kept=rates_kept)[1]:
             found = make()
         # Which events these plans named, so the wiki source knows which pages
         # are worth reading.  Written wherever the plans are built, so the list

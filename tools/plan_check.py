@@ -16,6 +16,12 @@ is being committed, on the scratch settings the hook wrote, and it still
 refuses the commit when a plan cannot print, when Do next cannot print, or when
 a truth fails - with the same lines it always printed.
 
+What it worked out that costs minutes is kept between commits under the
+temporary folder, never in his store: the currency routes (block 13), and the
+rates it priced for the currencies his plans pay in, reused for six hours on
+routes of the same fingerprint (block 14, section 1a) - one line says so when
+they are.  A window, a typed command and ``check`` never see either cache.
+
     python tools/plan_check.py <scratch settings> <folder for the printed plans>
 
 It answers 0, or prints REFUSED and answers 1.
@@ -42,6 +48,14 @@ SAYS = "pre-commit:"
 CACHE_DIRNAME = "compass-plan-check-routes"
 #: How many fingerprints are kept; older ones go.
 CACHE_KEPT = 3
+#: How long the check reuses the currency rates it priced itself, kept beside
+#: the routes (block 14, section 1a).  Pricing the currencies his plans pay in
+#: was about 45 s of the warm check, and a rate goes stale with every prices
+#: snapshot - his recorder lands one every five minutes - so a cache keyed by
+#: the snapshot would almost never hit.  The check guards the truths of the
+#: plans, not the freshness of a rate: rates it priced within these hours, on
+#: routes of the same fingerprint, are taken as they stand, and it says so.
+RATES_KEPT_HOURS = 6
 
 
 def cache_folder() -> Path:
@@ -111,6 +125,108 @@ def _routes_into_the_cache(folder: Path | None) -> str:
     return f"currency routes worked out in {routes.seconds:.0f} s and kept for the next commit"
 
 
+def _rates_file(world, folder: Path | None) -> Path:  # noqa: ANN001 - the CLI's world
+    from compass.graph.currencies import fingerprint_key, reference_fingerprint
+
+    return (folder or cache_folder()) / f"currency-rates-{fingerprint_key(reference_fingerprint(world.graph))}.json"
+
+
+def _clock(stamp: str) -> str:
+    """"10:12" on this PC's clock, from a stamp with its zone."""
+    import datetime as _dt
+
+    try:
+        when = _dt.datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+    except ValueError:
+        return str(stamp)
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=_dt.timezone.utc)
+    return when.astimezone().strftime("%H:%M")
+
+
+def rates_from_the_cache(world, folder: Path | None = None,  # noqa: ANN001 - the CLI's world
+                         now=None) -> tuple[set[int], str]:    # noqa: ANN001 - a datetime, for the tests
+    """Put the rates an earlier check priced into this world's graph, when they
+    rest on routes of the same fingerprint and are younger than
+    ``RATES_KEPT_HOURS``.  Returns the currencies to take as they stand, and the
+    line to print ("" when nothing was reused).
+
+    A courtesy, like the routes: anything that goes wrong leaves the check to
+    price them itself.
+    """
+    try:
+        return _rates_from_the_cache(world, folder, now)
+    except Exception:                                # noqa: BLE001 - see above
+        return set(), ""
+
+
+def _rates_from_the_cache(world, folder: Path | None, now) -> tuple[set[int], str]:  # noqa: ANN001
+    import datetime as _dt
+
+    from compass.graph.currencies import CurrencyRates
+
+    path = _rates_file(world, folder)
+    if not path.is_file():
+        return set(), ""
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    priced_at = _dt.datetime.fromisoformat(str(raw["priced_at"]))
+    now = now or _dt.datetime.now(tz=_dt.timezone.utc)
+    if not (_dt.timedelta(0) <= now - priced_at < _dt.timedelta(hours=RATES_KEPT_HOURS)):
+        return set(), ""
+    rates = CurrencyRates.from_dict(raw["rates"])
+    kept = {int(c) for c in raw.get("currencies") or () if rates.get(int(c)) is not None}
+    if not kept:
+        return set(), ""
+    world.graph.currency_rates = rates
+    return kept, (f"currency rates reused from {_clock(raw['priced_at'])}, "
+                  f"priced from the {_clock(raw.get('priced_from') or '')} prices")
+
+
+def rates_into_the_cache(world, plans, reused: set[int],  # noqa: ANN001 - the CLI's world and plans
+                         folder: Path | None = None) -> str:
+    """Keep the rates this check priced, for the next commits.
+
+    Only after a check that priced them all itself (nothing reused): one that
+    took them from the cache leaves the file as it was, so its age stays the age
+    of its oldest figure.
+    """
+    try:
+        return _rates_into_the_cache(world, plans, reused, folder)
+    except Exception:                                # noqa: BLE001 - a courtesy, as above
+        return ""
+
+
+def _rates_into_the_cache(world, plans, reused: set[int], folder: Path | None) -> str:  # noqa: ANN001
+    import datetime as _dt
+
+    from compass.graph.factory import currencies_a_plan_pays_in
+
+    if reused:
+        return ""
+    graph = world.graph
+    rates, stamp = graph.currency_rates, graph.market.prices_at or ""
+    if rates is None or not stamp:
+        return ""
+    priced = sorted(cid for cid in currencies_a_plan_pays_in(plans.values(), graph)
+                    if rates.get(cid) is not None and rates.get(cid).priced_from == stamp)
+    if not priced:
+        return ""
+    path = _rates_file(world, folder)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {"priced_at": _dt.datetime.now(tz=_dt.timezone.utc).isoformat(), "priced_from": stamp,
+               "currencies": priced, "rates": rates.to_dict()}
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(payload), encoding="utf-8")
+    tmp.replace(path)
+    older = sorted(path.parent.glob("currency-rates-*.json"), key=lambda f: f.stat().st_mtime, reverse=True)
+    for stale in older[CACHE_KEPT:]:
+        try:
+            stale.unlink()
+        except OSError:
+            pass
+    return f"currency rates for {len(priced)} currencies kept for the next commits"
+
+
 def his_goals(config: str) -> list[str]:
     """The projects he actually has, read before anything is built.
 
@@ -162,15 +278,19 @@ def run(config: str, out: Path) -> int:
 
         gc.freeze()
         routes = routes_from_the_cache(world)
+        reused, rates_said = rates_from_the_cache(world)
         at = time.perf_counter()
-        plans, reservations = world.plans()
+        plans, reservations = world.plans(rates_kept=reused)
         times["the plans"] = time.perf_counter() - at
         routes = routes_into_the_cache() or routes
+        routes = "; ".join(said for said in (routes, rates_into_the_cache(world, plans, reused)) if said)
     except Exception:                                # noqa: BLE001 - said, then refused
         first = goals[0] if goals else "the plans"
         return refuse(f"'projects plan {first}' failed on what you are committing.",
                       traceback.format_exc())
 
+    if rates_said:
+        print(f"{SAYS} {rates_said}.")
     at = time.perf_counter()
     from compass.screens.projects import print_plan
 

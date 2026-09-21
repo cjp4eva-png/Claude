@@ -317,7 +317,8 @@ def currencies_a_plan_pays_in(plans: Iterable[Any], graph: Graph) -> set[int]:
 
 
 def price_what_the_plans_spend(settings: Settings, graph: Graph, plans: Iterable[Any],
-                               *, save: bool = True, between: Any = None) -> tuple[set[int], bool]:
+                               *, save: bool = True, between: Any = None,
+                               kept: Iterable[int] = ()) -> tuple[set[int], bool]:
     """Work out what these plans pay in, where the saved figure is older than the
     prices in hand.
 
@@ -333,11 +334,19 @@ def price_what_the_plans_spend(settings: Settings, graph: Graph, plans: Iterable
 
     ``save`` off keeps the figures in this graph and writes nothing: asking a
     question about the owner's data must not change the owner's data.
+
+    ``kept`` names currencies whose rate in this graph is taken as it stands,
+    however old its prices: only the commit check asks it, for the rates it
+    priced a few commits ago (tools/plan_check.py; block 14, section 1a).  A
+    window, a typed command and ``check`` never pass it.  A kept currency with no
+    rate at all is still worked out.
     """
     rates = graph.currency_rates
     first_run = rates is None or not rates.rates
     wanted = currencies_a_plan_pays_in(plans, graph)
     stale = stale_currencies(graph, wanted)
+    if kept and not first_run:
+        stale = {cid for cid in stale if not (int(cid) in set(int(c) for c in kept) and rates.get(cid) is not None)}
     if not first_run and not stale:
         return set(), False
     try:
