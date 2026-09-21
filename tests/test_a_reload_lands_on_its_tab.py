@@ -75,7 +75,8 @@ JOURNEY = """
                                       path: location.pathname }); }
     await after(1500);
     look("opened");
-    for (var nav of ["nav-market", "nav-drops", "nav-settings", "nav-projects", "nav-command", "nav-item"]) {
+    for (var nav of ["nav-market", "nav-gemstore", "nav-drops", "nav-settings", "nav-projects", "nav-command",
+                     "nav-item"]) {
       document.getElementById(nav).click();
       await after(300);
       look(nav);
@@ -94,7 +95,8 @@ JOURNEY = """
 #: Each tab's address and the screen a reload on it must show.
 ADDRESSES = {
     "/": "command", "/command": "command", "/projects": "projects", "/market": "market",
-    "/drops": "drops", "/settings": "settings", "/item": "welcome", "/item/19721": "item",
+    "/gem-store": "gemstore", "/drops": "drops", "/settings": "settings", "/item": "welcome",
+    "/item/19721": "item",
 }
 
 
@@ -188,7 +190,9 @@ class AReloadLandsOnItsTabTests(unittest.TestCase):
     def test_the_address_follows_every_tab_and_back_goes_back(self) -> None:
         said = {one["step"]: one for one in self.journey}   # type: ignore[union-attr]
         self.assertEqual(("command", "/command"), (said["opened"]["screen"], said["opened"]["path"]))
-        for nav, (screen, path) in {"nav-market": ("market", "/market"), "nav-drops": ("drops", "/drops"),
+        for nav, (screen, path) in {"nav-market": ("market", "/market"),
+                                    "nav-gemstore": ("gemstore", "/gem-store"),
+                                    "nav-drops": ("drops", "/drops"),
                                     "nav-settings": ("settings", "/settings"),
                                     "nav-projects": ("projects", "/projects"),
                                     "nav-command": ("command", "/command"),

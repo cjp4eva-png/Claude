@@ -32,7 +32,7 @@ PAGE = """<!doctype html><html><head><meta charset="utf-8">
 <link rel="stylesheet" href="app.css"></head>
 <body style="width:1900px">
 <div id="plans"></div><div id="donext"></div><div id="drops"></div>
-<div class="steps" id="steps"></div><div id="market-gems"></div>
+<div class="steps" id="steps"></div><div id="gemstore-grid"></div>
 <div id="out">running</div>
 <script src="icon.js"></script><script src="app.js"></script>
 <script>
@@ -123,19 +123,32 @@ PAGE = """<!doctype html><html><head><meta charset="utf-8">
   });
   out.steps = icons;
 
-  // The gem store box: short words beside long ones in every column.
-  var gems = document.getElementById("market-gems");
-  var KEYS = ["when", "item", "what", "section", "gems", "gold", "owned"];
-  var ROWS = [["when", "item", "what changed", "section", "gems", "today's gold", ""],
-              ["Thursday 17 September", "Rebel Long and Short Boots Package", "new", "Decorations", "400", "15g", "cannot tell"],
-              ["Mon 1 June", "Stone", "price changed", "Toys", "5", "1c", "cannot tell"]];
-  ROWS.forEach(function (words, at) {
-    var row = el("div", "mrow" + (at === 0 ? " head" : ""));
-    KEYS.forEach(function (key, i) { row.appendChild(el("span", "m-cell m-" + key, words[i])); });
-    gems.appendChild(row);
-  });
+  // The gem store tab (block 13, 6d; the old box went in 6h): one grid for every
+  // fold and every week - a table in a fold and a table in a week inside
+  // "Coming back" - short words beside long ones in every column.
+  var gems = document.getElementById("gemstore-grid");
+  var KEYS = ["star", "item", "state", "kind", "gems", "gold", "yours"];
+  var ROWS = [["", "item", "in the store", "kind", "gems", "today's gold", "yours?"],
+              ["☆", "Rebel Long and Short Boots Package", "until Fri 25 Sep · 5 days left", "bundle", "400", "15g", "not unlocked"],
+              ["★", "Stone", "always in the store", "mini", "5", "1c", ""]];
+  function aTable(holder) {
+    var table = el("div", "gstable");
+    ROWS.forEach(function (words, at) {
+      var row = el("div", "gsrow" + (at === 0 ? " gshead" : ""));
+      KEYS.forEach(function (key, i) { row.appendChild(el("div", "gscell gs-" + key, words[i])); });
+      table.appendChild(row);
+    });
+    var scroll = el("div", "gsscroll");
+    scroll.appendChild(table);
+    holder.appendChild(scroll);
+  }
+  var fold = el("details", "foldbox"); fold.open = true; fold.appendChild(el("summary", null, "In the store now"));
+  aTable(fold); gems.appendChild(fold);
+  var coming = el("details", "foldbox"); coming.open = true; coming.appendChild(el("summary", null, "Coming back"));
+  var week = el("details", "foldbox nested"); week.open = true; week.appendChild(el("summary", null, "Fri 25 Sep"));
+  aTable(week); coming.appendChild(week); gems.appendChild(coming);
   out.gems = KEYS.map(function (key) {
-    return [].map.call(gems.querySelectorAll(".m-" + key), function (c) {
+    return [].map.call(gems.querySelectorAll(".gs-" + key), function (c) {
       return Math.round(c.getBoundingClientRect().left); });
   });
   document.getElementById("out").textContent = JSON.stringify(out);
@@ -209,7 +222,10 @@ class EveryNameStartsAtOneXTests(unittest.TestCase):
         self.assertEqual({"depth 1", "depth 2"}, set(self.said["steps"]))
 
     def test_every_gem_store_cell_starts_where_its_heading_starts(self) -> None:
-        for key, xs in zip(("when", "item", "what", "section", "gems", "gold", "owned"), self.said["gems"]):
+        """Rewritten onto the store's own grid (block 13, 6d and 6h): every cell of a
+        column at its heading's x, in a fold and in a week inside a fold alike."""
+        for key, xs in zip(("star", "item", "state", "kind", "gems", "gold", "yours"), self.said["gems"]):
+            self.assertEqual(6, len(xs), key)
             self.assertEqual(1, len(set(xs)), f"{key}: {xs}")
 
 

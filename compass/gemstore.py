@@ -241,6 +241,8 @@ class Sources:
     gw2app: Any = None
     #: Which item unlocks what (compass.unlocks), read with the items.
     unlocks: Any = None
+    #: The one lookup the hover's "other ways to get it" asks, made when first asked.
+    _look: Any = field(default=None, repr=False)
 
     def gw2app_price(self, item_id: int | None) -> tuple[int, int] | None:
         """gw2.app's "Gem Store" seller for this item: (gems, how many), the smallest offer."""
@@ -268,13 +270,19 @@ class Sources:
 
     def other_ways(self, item_id: int | None, name: str) -> list[str]:
         """gw2.app's other ways for the same item, in the words the Item screen's
-        "Other ways" table uses - the Gem Store's own offer left out."""
+        "Other ways" table uses - the Gem Store's own offer left out - with what a
+        way costs where the source says ("the Wizard's Vault, 500 Astral Acclaim").
+
+        One lookup is kept for these sources: the hover asks for one thing at a
+        time, and a lookup built for each would read the wiki's facts each time."""
         if not item_id:
             return []
         try:
-            from .everywhere import Everywhere
+            if self._look is None:
+                from .everywhere import Everywhere
 
-            ways = Everywhere(reference_dir=self.reference_dir).ways(item_id=int(item_id), name=name)
+                self._look = Everywhere(reference_dir=self.reference_dir, gw2app=self.gw2app)
+            ways = self._look.ways(item_id=int(item_id), name=name)
         except Exception:                               # noqa: BLE001 - no ways is an answer
             return []
         said = []
@@ -282,10 +290,43 @@ class Sources:
             words = str(getattr(way, "words", "") or "").strip()
             if not words or "gem store" in words.lower():
                 continue
+            cost = " + ".join(f"{int(one.quantity):,} {one.name}" for one in getattr(way, "ingredients", ()) or ()
+                              if getattr(one, "name", "") and getattr(one, "quantity", 0))
+            if not cost and words == VAULT_WORDS:
+                cost = self._vault_cost(int(item_id))
+            if cost and cost not in words:
+                words = f"{words}, {cost}"
             if words not in said:
                 said.append(words)
         return said
 
+
+    def _vault_cost(self, item_id: int) -> str:
+        """"500 Astral Acclaim": what the Wizard's Vault asks, from gw2.app's page for
+        the item, the currency's name from the API's own list."""
+        try:
+            page = self.gw2app.page(item_id) or {}
+        except Exception:                               # noqa: BLE001 - no page is no cost
+            return ""
+        data = page.get("data", page) if isinstance(page, Mapping) else {}
+        for method in (data or {}).get("acquisitionMethods") or ():
+            listing = method.get("wvlisting") if isinstance(method, Mapping) else None
+            cost = _whole((listing or {}).get("cost")) if isinstance(listing, Mapping) else None
+            if not cost:
+                continue
+            name = str(((self._look.currency(VAULT_CURRENCY) if self._look is not None else None) or {})
+                       .get("name") or "")
+            if not name:
+                return ""
+            many = _whole(listing.get("item_count")) or 1
+            return f"{cost:,} {name}" + (f" for {many:,}" if many > 1 else "")
+        return ""
+
+
+#: What the one lookup calls a Wizard's Vault listing, and the currency it asks
+#: (the API's id for Astral Acclaim): the store's hover names the cost with it.
+VAULT_WORDS = "the Wizard's Vault"
+VAULT_CURRENCY = 63
 
 _CACHE: dict[str, tuple[tuple, Sources]] = {}
 
@@ -958,7 +999,17 @@ def yours_of(thing: Thing, account: Any, sources: Sources,
     if contents:
         parts = [(by_guid or {}).get(str(guid)) for guid in contents]
         return owns_parts([part.item for part in parts if part is not None], account, index)
-    return owns(thing.item, account, index)
+    answer = owns(thing.item, account, index)
+    if answer is not None:
+        return answer
+    # The store sells some unlocks as a container of the same name ("Witch's
+    # Outfit", item 36379, holds the outfit's own unlock item 65201, which the
+    # outfits list names).  The other API item of exactly that name answers -
+    # when exactly one of them does; two that disagree answer nothing.
+    others = [item for item in sources.items_by_name.get(thing.name, ())
+              if thing.item is None or int(item.get("id") or 0) != int(thing.item.get("id") or 0)]
+    told = [found for found in (owns(item, account, index) for item in others) if found is not None]
+    return told[0] if len(told) == 1 else None
 
 
 def everything(sources: Sources, now: _dt.datetime) -> list[State]:
@@ -974,6 +1025,18 @@ _WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 MONTH_NAMES = ("January", "February", "March", "April", "May", "June", "July", "August", "September",
                "October", "November", "December")
+
+
+def next_turn(now: _dt.datetime) -> _dt.datetime:
+    """The next moment any thing's state can change by the clock alone: the store's
+    turnover (16:00 UTC, when every period and schedule row begins and ends) or a
+    new day (UTC: the "5 days left" counts are the calendar's)."""
+    utc = now.astimezone(_dt.timezone.utc)
+    midnight = _dt.datetime(utc.year, utc.month, utc.day, tzinfo=_dt.timezone.utc) + _dt.timedelta(days=1)
+    turnover = _dt.datetime(utc.year, utc.month, utc.day, TURNOVER_HOUR, tzinfo=_dt.timezone.utc)
+    if turnover <= utc:
+        turnover += _dt.timedelta(days=1)
+    return min(midnight, turnover)
 
 
 def day_words(moment: _dt.datetime, now: _dt.datetime) -> str:
@@ -1309,7 +1372,25 @@ def note_what_changed(state_dir: str | Path, reference_dir: str | Path, now: _dt
     return changes
 
 
-# ------------------------------------------------ the old box's reader, until 6 --
+#: What the Command Center's strip counts of what moved: arrivals, returns, sales
+#: and departures - of the things he watches (block 13, 5e; his "Agreed.").
+HIS_KINDS = (NEW, BACK, SALE, GONE)
+
+
+def watched_changes(changes: Iterable[Change], starred: Iterable[str]) -> list[Change]:
+    """Of what moved, what he watches: one line per thing, the newest, in the
+    kinds the strip counts.  The one function the strip and its tests ask."""
+    keys = set(starred)
+    seen: set[str] = set()
+    out: list[Change] = []
+    for change in changes:
+        if change.key in keys and change.kind in HIS_KINDS and change.key not in seen:
+            seen.add(change.key)
+            out.append(change)
+    return out
+
+
+# --------------------------------------------------------- what changed, read --
 
 
 def changes_for(settings: Any, *, since: str = "") -> list[Change]:
@@ -1343,55 +1424,6 @@ def read_changes_at(path: Path, *, since: str = "") -> list[Change]:
     return out
 
 
-# What the old box asked of the list copies; section 6 retires it with the box.
-
-
-def entries_of(document: Any) -> dict[str, dict[str, Any]]:
-    rows = (document or {}).get("entries") if isinstance(document, Mapping) else None
-    out: dict[str, dict[str, Any]] = {}
-    for row in rows or ():
-        item = str(row.get("item") or "")
-        if item:
-            out[f"{item}|{row.get('section', '')}|{row.get('subsection', '')}"] = dict(row)
-    return out
-
-
-def read_copy(path: Path) -> dict[str, dict[str, Any]]:
-    try:
-        return entries_of(json.loads(path.read_text(encoding="utf-8")))
-    except (OSError, ValueError):
-        return {}
-
-
-def changes_between(before: Mapping[str, Mapping[str, Any]], after: Mapping[str, Mapping[str, Any]], *,
-                    seen_before: Mapping[str, str] | None = None, at: str = "") -> list[Change]:
-    """The old box's changes between two copies of the list (retires in section 6)."""
-    out: list[Change] = []
-    for key in sorted(set(after) - set(before)):
-        row = after[key]
-        kind = BACK if (seen_before and key in seen_before) else NEW
-        away = None
-        if kind == BACK:
-            first, last = _utc(at), _utc((seen_before or {}).get(key) or "")
-            away = max(0, (first - last).days) if first is not None and last is not None else None
-        out.append(Change(kind=kind, item=str(row.get("item") or ""), section=str(row.get("section") or ""),
-                          gems=_whole(row.get("cost")), days_away=away, at=at))
-    for key in sorted(set(before) - set(after)):
-        row = before[key]
-        out.append(Change(kind=GONE, item=str(row.get("item") or ""), section=str(row.get("section") or ""),
-                          gems=_whole(row.get("cost")), at=at))
-    for key in sorted(set(before) & set(after)):
-        was, now = before[key], after[key]
-        was_gems, gems = _whole(was.get("cost")), _whole(now.get("cost"))
-        if was_gems is not None and gems is not None and gems < was_gems:
-            out.append(Change(kind=PRICE_DOWN, item=str(now.get("item") or ""), section=str(now.get("section") or ""),
-                              gems=gems, was_gems=was_gems, at=at))
-        if "sale" in str(now.get("availability") or "").lower() and "sale" not in str(was.get("availability") or "").lower():
-            out.append(Change(kind=SALE, item=str(now.get("item") or ""), section=str(now.get("section") or ""),
-                              gems=gems, at=at))
-    return out
-
-
 __all__ = ["Sources", "Thing", "State", "Period", "Change", "load", "things", "everything", "state_of",
            "kind_of", "state_words", "sale_words", "in_the_store_words", "habit_words", "day_words",
            "date_words", "days_until", "snapshot", "changes_between_states", "note_what_changed",
@@ -1399,6 +1431,5 @@ __all__ = ["Sources", "Thing", "State", "Period", "Change", "load", "things", "e
            "FOLDS", "FOLD_NOW", "FOLD_ALWAYS", "FOLD_COMING", "FOLD_OUT", "SCHEDULE", "PAGE", "LIST",
            "NEW", "BACK", "BACK_UNKNOWN", "PRICE_DOWN", "SALE", "GONE", "KINDS", "WORDS", "DIRNAME",
            "FILENAME", "STATES_FILENAME", "HISTORY", "STORE_PICTURE", "MONTH_NAMES",
-           "yours_of", "watched", "reminder", "REMIND_DAYS", "NO_LONGER",
-           # the old box's, until section 6
-           "entries_of", "read_copy", "changes_between"]
+           "yours_of", "watched", "reminder", "REMIND_DAYS", "NO_LONGER", "watched_changes", "HIS_KINDS",
+           "next_turn"]

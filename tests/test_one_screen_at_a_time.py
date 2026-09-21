@@ -22,8 +22,8 @@ from pathlib import Path
 WEB = Path(__file__).resolve().parent.parent / "compass" / "web"
 
 #: Every screen the window has, and the nav button that marks it.
-SCREENS = ("command", "item", "market", "projects", "drops", "settings")
-MODULES = ("market.js", "drops.js", "alerts.js", "command.js", "projects.js")
+SCREENS = ("command", "item", "market", "gemstore", "projects", "drops", "settings")
+MODULES = ("market.js", "gemstore.js", "drops.js", "alerts.js", "command.js", "projects.js")
 
 
 def read(name: str) -> str:
@@ -47,12 +47,12 @@ class OneFunctionOwnsItTests(unittest.TestCase):
     def test_it_tells_the_modules_that_keep_their_own_state(self) -> None:
         said = read("app.js")
         body = said[said.index("function showScreen"):said.index("function whichScreen")]
-        for module in ("compassCommand", "compassMarket", "compassDrops", "compassAlerts"):
+        for module in ("compassCommand", "compassMarket", "compassGemStore", "compassDrops", "compassAlerts"):
             self.assertIn(module, body, module)
         self.assertIn("module.shown(name)", body)
 
     def test_every_module_is_told_rather_than_guessing(self) -> None:
-        for name in ("market.js", "drops.js", "alerts.js", "command.js"):
+        for name in ("market.js", "gemstore.js", "drops.js", "alerts.js", "command.js"):
             self.assertIn("function shown(name)", read(name), name)
 
     def test_it_is_handed_out_for_the_other_modules_to_use(self) -> None:
@@ -81,8 +81,8 @@ class NoModuleKeepsItsOwnListTests(unittest.TestCase):
     def test_no_module_calls_another_ones_show(self) -> None:
         for name in MODULES + ("app.js",):
             said = read(name)
-            for module in ("compassCommand", "compassMarket", "compassDrops", "compassAlerts",
-                           "compassProjects"):
+            for module in ("compassCommand", "compassMarket", "compassGemStore", "compassDrops",
+                           "compassAlerts", "compassProjects"):
                 self.assertNotIn(f"{module}.show(", said, f"{name} -> {module}.show")
 
     def test_projects_working_no_longer_shows_its_own_screen(self) -> None:

@@ -30,9 +30,9 @@ from tests.test_the_viewer import Heard
 
 
 def a_change(kind: str = gemstore.NEW, item: str = "Aetherblade Backpack", *,
-             at: str = "") -> gemstore.Change:
+             at: str = "", key: str = "") -> gemstore.Change:
     return gemstore.Change(kind=kind, item=item, section="Style", gems=700,
-                           at=at or NOW.isoformat())
+                           at=at or NOW.isoformat(), key=key)
 
 
 class TheRecordTravelsTests(TwoPCs):
@@ -64,14 +64,19 @@ class TheRecordTravelsTests(TwoPCs):
         self.assertEqual(["Chaos Gloves", "Aetherblade Backpack"], [c.item for c in found],
                          "newest first, as the box lists them")
 
-    def test_the_market_box_and_the_quiet_line_count_it_on_the_other_pc(self) -> None:
-        self.adopt_on_a(a_change(), a_change(gemstore.GONE, "Chaos Gloves"))
+    def test_the_quiet_line_counts_what_he_watches_on_the_other_pc(self) -> None:
+        """Rewritten (block 13, sections 5e and 6h): the box it also counted went, and
+        the strip counts only the things he watches."""
+        self.adopt_on_a(a_change(key="GUID-BACKPACK"), a_change(gemstore.GONE, "Chaos Gloves", key="GUID-GLOVES"),
+                        a_change(gemstore.NEW, "A Cape", key="GUID-CAPE"))
         self.publish_refresh()
         self.refresh_b(minutes=1)
         with self.as_b():
             found = gemstore.changes_for(self.settings)
-            quiet = command_screen.quiet_line(last_looked="", met=0, store=len(found))
+            mine = gemstore.watched_changes(found, {"GUID-BACKPACK", "GUID-GLOVES"})
+            quiet = command_screen.quiet_line(last_looked="", met=0, store=len(mine))
         said = [part for part in quiet["parts"] if part["key"] == "gems"][0]
+        self.assertEqual(3, len(found), "every change reached the other PC")
         self.assertEqual("2 things you watch changed in the gem store", said["words"])
         self.assertEqual(2, said["count"])
 

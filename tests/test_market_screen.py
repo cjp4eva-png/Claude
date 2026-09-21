@@ -24,15 +24,17 @@ NOW = _dt.datetime(2026, 9, 14, 22, 58, tzinfo=_dt.timezone.utc)
 
 
 class TheThreeBoxesAreTheBoardsTests(unittest.TestCase):
+    """Two boxes since block 13 (section 6h): the third, "What changed in the gem
+    store", went when the store got a tab of its own."""
+
     def setUp(self) -> None:
         self.built = screen.build(prices_at=PRICES_AT, book_at=BOOK_AT, now=NOW)
 
     def test_three_boxes_in_his_order(self) -> None:
-        self.assertEqual(["watch", "flips", "gems"], [b["key"] for b in self.built["boxes"]])
+        self.assertEqual(["watch", "flips"], [b["key"] for b in self.built["boxes"]])
 
     def test_the_headings_are_his(self) -> None:
-        self.assertEqual(["Your watch list", "Worth flipping now",
-                          "What changed in the gem store"],
+        self.assertEqual(["Your watch list", "Worth flipping now"],
                          [b["title"] for b in self.built["boxes"]])
 
     def test_there_is_no_rare_items_box(self) -> None:
@@ -56,13 +58,8 @@ class TheThreeBoxesAreTheBoardsTests(unittest.TestCase):
             "over the highest buy order, sell at = one copper under the lowest listing",
             self.built["boxes"][1]["subline"])
 
-    def test_the_gem_store_note_is_his(self) -> None:
-        # Block 13, section 4: "yours?" answers for every kind of unlock now, and
-        # "cannot tell" left the store.
-        self.assertEqual(
-            '"Yours?" comes from your account as the recorder last read it. For things that are '
-            'used up nothing can tell, and the cell stays empty.',
-            self.built["boxes"][2]["note"])
+    # test_the_gem_store_note_is_his left with the box (block 13, 6h): the words are
+    # the store's own foot line now, tests.test_the_gem_store_screen.
 
     def test_the_title_is_the_one_word(self) -> None:
         self.assertEqual("Market", self.built["title"])
@@ -109,16 +106,10 @@ class EveryFigureCarriesItsAgeTests(unittest.TestCase):
         self.assertEqual("not recorded", built["book_read"])
 
 
-class TheGemStoreSublineTests(unittest.TestCase):
-    def test_it_carries_the_exchange_rate_and_when_it_was_read(self) -> None:
-        said = screen.gem_subline("100 gems = 40g 00s 00c", "2026-09-14T22:56:00+00:00")
-        clock = f"{_dt.datetime.fromisoformat('2026-09-14T22:56:00+00:00').astimezone():%H:%M}"
-        self.assertEqual("new · back after a while · price down · sale ends · last 30 days, "
-                         f"newest first · 100 gems = 40g 00s 00c at today's rate ({clock})", said)
-
-    def test_with_no_rate_it_leaves_the_clause_out_rather_than_guessing(self) -> None:
-        self.assertEqual("new · back after a while · price down · sale ends · last 30 days, "
-                         "newest first", screen.gem_subline())
+# TheGemStoreSublineTests (test_it_carries_the_exchange_rate_and_when_it_was_read,
+# test_with_no_rate_it_leaves_the_clause_out_rather_than_guessing) left with the box's
+# sub-line (block 13, 6h); the store's panel sub-line carries the rate and its time,
+# tests.test_the_gem_store_screen.ThePanelTests.
 
 
 class TheScreenIsWiredIntoTheWindowTests(unittest.TestCase):
@@ -164,7 +155,9 @@ class TheBoardIsWhereTheWordsCameFromTests(unittest.TestCase):
         return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", "", said)).strip()
 
     def test_every_heading_is_on_the_board(self) -> None:
-        for title in (screen.WATCH_TITLE, screen.FLIPS_TITLE, screen.GEMS_TITLE):
+        # The board's third heading, "What changed in the gem store", left the Market
+        # tab with its box (block 13, 6h).
+        for title in (screen.WATCH_TITLE, screen.FLIPS_TITLE):
             self.assertIn(title, self.board, title)
 
     def test_the_flips_subline_is_the_boards_word_for_word(self) -> None:

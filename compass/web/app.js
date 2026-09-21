@@ -240,21 +240,23 @@ window.compassMarks = (function () {
   //
   // A late answer renders into its own screen whether or not that screen is
   // shown.  It never shows it: he left.
-  var SCREENS = ["command", "item", "market", "projects", "drops", "settings", "welcome",
+  var SCREENS = ["command", "item", "market", "gemstore", "projects", "drops", "settings", "welcome",
                  "loading"];
-  var NAV_OF = { command: "nav-command", item: "nav-item", market: "nav-market",
+  var NAV_OF = { command: "nav-command", item: "nav-item", market: "nav-market", gemstore: "nav-gemstore",
                  projects: "nav-projects", drops: "nav-drops", settings: "nav-settings",
                  welcome: "nav-item" };
   var TITLE_OF = { command: "Command Center - GW2 Compass", market: "Market - GW2 Compass",
+                   gemstore: "Gem store - GW2 Compass",
                    projects: "Projects - GW2 Compass", drops: "Drops - GW2 Compass",
                    settings: "Settings - GW2 Compass" };
   // Every tab has an address of its own and the address follows the screen, so
   // a reload lands on the tab he was on (block 13, section 1d).  Before, the
   // Market, Drops and Settings tabs had none: a reload there opened the Command
   // Center.  An item keeps its own "/item/<id>", which loadItem writes.
-  var ADDRESS_OF = { command: "/command", market: "/market", projects: "/projects", drops: "/drops",
-                     settings: "/settings", welcome: "/item" };
-  var OPENER_OF = { market: "compassMarket", drops: "compassDrops", settings: "compassAlerts" };
+  var ADDRESS_OF = { command: "/command", market: "/market", gemstore: "/gem-store", projects: "/projects",
+                     drops: "/drops", settings: "/settings", welcome: "/item" };
+  var OPENER_OF = { market: "compassMarket", gemstore: "compassGemStore", drops: "compassDrops",
+                    settings: "compassAlerts" };
   var showing = "";
 
   function screenOfAddress(path) {
@@ -300,7 +302,7 @@ window.compassMarks = (function () {
     if (mark) mark.classList.add("on");
     // The screens that keep their own state are told, rather than only hidden,
     // so what each one thinks it is doing matches what is on the page.
-    ["compassCommand", "compassMarket", "compassDrops", "compassAlerts"].forEach(function (mod) {
+    ["compassCommand", "compassMarket", "compassGemStore", "compassDrops", "compassAlerts"].forEach(function (mod) {
       var module = window[mod];
       if (module && module.shown) module.shown(name);
     });
@@ -1464,8 +1466,8 @@ window.compassMarks = (function () {
                                     location.pathname + (planContext(state.id) ? location.search : ""));
                showLoading("opening item " + state.id); loadItem(); }
       else if (location.pathname.indexOf("/projects") === 0) { /* Projects opens itself */ }
-      // The Market, Drops and Settings tabs, and the Item tab with nothing open:
-      // a reload lands where he was (block 13, section 1d).
+      // The Market, Gem store, Drops and Settings tabs, and the Item tab with
+      // nothing open: a reload lands where he was (block 13, sections 1d and 6a).
       else if (openByAddress(location.pathname)) { /* opened by its own module */ }
       // The app opens on the Command Center: it is the screen that answers the
       // question he has when he sits down.

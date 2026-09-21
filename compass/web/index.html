@@ -14,6 +14,7 @@
     <button type="button" id="nav-command" class="on">Command Center</button>
     <button type="button" id="nav-item">Item</button>
     <button type="button" id="nav-market">Market</button>
+    <button type="button" id="nav-gemstore">Gem store</button>
     <button type="button" id="nav-projects">Projects</button>
     <button type="button" id="nav-drops">Drops</button>
     <button type="button" id="nav-settings">Settings</button>
@@ -316,14 +317,35 @@
   <!-- Drops: everything Black Box recorded, newest first.  Its own screen
        because it answers its own question and because the answer is thousands
        of rows a week. -->
-  <!-- The Market screen: three boxes in the owner's order - his watch list,
-       what is worth flipping now, and what changed in the gem store.  Nothing
-       on it sounds and nothing pops up: it is a list to read when he sits
-       down.  Every word of every box comes down in the payload. -->
+  <!-- The Market screen: two boxes in the owner's order - his watch list and
+       what is worth flipping now.  (The gem store has a tab of its own since
+       block 13.)  Nothing on it sounds and nothing pops up: it is a list to read
+       when he sits down.  Every word of every box comes down in the payload. -->
   <section id="market" hidden>
     <h1 class="screentitle">Market</h1>
     <div class="intro" id="market-intro"></div>
     <div id="market-boxes"></div>
+  </section>
+
+  <!-- The Gem store: the whole store as he approved it (block 13, section 6;
+       the picture's page 8).  The two boxes of what he watches, then the store:
+       its bar, four folds and the foot line.  Every word comes down in the
+       payload; gemstore.js arranges them. -->
+  <section id="gemstore" hidden>
+    <div class="gswatch">
+      <div class="panel"><div class="panel-head"><h2 id="gs-watched-title"></h2>
+        <div class="subline" id="gs-watched-sub"></div></div><div id="gs-watched"></div></div>
+      <div class="panel"><div class="panel-head"><h2 id="gs-says-title"></h2>
+        <div class="subline" id="gs-says-sub"></div></div><div id="gs-says"></div></div>
+    </div>
+    <div class="panel" id="gs-panel">
+      <div class="panel-head"><h2 id="gs-title"></h2><div class="subline" id="gs-sub"></div></div>
+      <div class="gsmissing muted" id="gs-missing" hidden></div>
+      <div class="gsbar" id="gs-bar"></div>
+      <div class="gshint muted" id="gs-hint" hidden></div>
+      <div id="gs-folds"></div>
+      <div class="gsfoot muted" id="gs-foot"></div>
+    </div>
   </section>
 
   <section id="drops" hidden>
@@ -372,10 +394,14 @@
 <script src="/static/chip.js"></script>
 <script src="/static/icon.js"></script>
 <script src="/static/star.js"></script>
+<script src="/static/fold.js"></script>
+<script src="/static/hover.js"></script>
+<script src="/static/search.js"></script>
 <script src="/static/money.js"></script>
 <script src="/static/countdown.js"></script>
 <script src="/static/app.js"></script>
 <script src="/static/market.js"></script>
+<script src="/static/gemstore.js"></script>
 <script src="/static/drops.js"></script>
 <script src="/static/alerts.js"></script>
 <script src="/static/projects.js"></script>

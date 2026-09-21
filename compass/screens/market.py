@@ -126,36 +126,6 @@ FLIPS_CONTROLS: dict[str, str] = {
     "fewer": "show the first 10 only",
 }
 
-GEMS_TITLE = "What changed in the gem store"
-GEMS_SUB = ("new · back after a while · price down · sale ends · last 30 days, newest first · "
-            "{rate} at today's rate ({clock})")
-GEMS_SUB_NO_RATE = ("new · back after a while · price down · sale ends · last 30 days, "
-                    "newest first")
-GEMS_NOTE = ('"Yours?" comes from your account as the recorder last read it. For things that are '
-             'used up nothing can tell, and the cell stays empty.')
-
-#: The columns of a gem store row.  The board shows this box empty, so it names
-#: no columns; these are what its own sentence asks for - item, section, gems
-#: and today's gold - with what changed in front of them and what he owns after.
-GEM_COLUMNS: tuple[tuple[str, str], ...] = (
-    ("when", "when"),
-    ("item", "item"),
-    ("what", "what changed"),
-    ("section", "section"),
-    ("gems", "gems"),
-    ("gold", "today's gold"),
-    ("owned", ""),
-)
-#: The empty state, in the board's words, with the day Compass began keeping
-#: copies of the list filled in from what is on disk.
-GEMS_EMPTY = ("Nothing has changed since {since}, when Compass began keeping the store list: "
-              "{on_sale:,} of {listed:,} listed items are on sale now. Checked {checked}.")
-#: ...and what it says before any copy has been kept at all.
-GEMS_NO_HISTORY = ("Compass has one copy of the store list and nothing to compare it with yet. "
-                   "The next daily check that finds a change is the first row here.")
-#: How far back the box looks.
-GEM_DAYS = 30
-
 #: How many rows of a box are shown before the rest are folded.
 SHOWN = 10
 
@@ -186,21 +156,14 @@ def minutes_old(stamp: Any, now: _dt.datetime | None = None) -> float | None:
     return max(0.0, (now - taken).total_seconds() / 60.0)
 
 
-def gem_subline(rate_words: str = "", rate_at: Any = "") -> str:
-    """"100 gems = 40g 00s 00c at today's rate (22:56)", or the half of it that is true."""
-    if not rate_words:
-        return GEMS_SUB_NO_RATE
-    return GEMS_SUB.format(rate=rate_words, clock=clock(rate_at) or "not recorded")
-
-
 def build(*, prices_at: Any = "", book_at: Any = "", now: _dt.datetime | None = None,
-          watch: dict[str, Any] | None = None, flips: dict[str, Any] | None = None,
-          gems: dict[str, Any] | None = None) -> dict[str, Any]:
-    """The whole screen: a title, an intro line, and three boxes in his order.
+          watch: dict[str, Any] | None = None, flips: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The whole screen: a title, an intro line, and two boxes in his order.
 
     Each box is built by its own part of this module and handed in, so that a
-    box which cannot be built - no archive, no store history - can say so by
-    itself without taking the other two down with it.
+    box which cannot be built - no archive - can say so by itself without
+    taking the other down with it.  The gem store has a tab of its own since
+    block 13 (section 6); its old box here went with it.
     """
     return {
         "title": TITLE,
@@ -212,7 +175,6 @@ def build(*, prices_at: Any = "", book_at: Any = "", now: _dt.datetime | None = 
         "boxes": [
             watch or empty_watch(),
             flips or empty_flips(),
-            gems or empty_gems(),
         ],
     }
 
@@ -347,68 +309,11 @@ def flips_box(rows: Sequence[dict[str, Any]], looked: Any = None,
             "measured_until": str(looked.get("until") or "")}
 
 
-def empty_gems() -> dict[str, Any]:
-    return gems_box([])
-
-
-def gem_row(change: Any, *, gold: int | None = None, owned: str = "",
-            now: _dt.datetime | None = None) -> dict[str, Any]:
-    """One thing that moved in the store, in the words of its own kind."""
-    return {"when": _day_words(change.at, now),
-            "at": change.at,
-            "item": change.item,
-            "what": change.words(),
-            "kind": change.kind,
-            "section": change.section,
-            "gems": f"{change.gems:,}" if change.gems is not None else "",
-            "gold": gold,
-            "owned": owned,
-            "tone": "gone" if change.kind == "gone" else ""}
-
-
-def _day_words(stamp: Any, now: _dt.datetime | None = None) -> str:
-    """"today", "yesterday", or "Sunday 13 September"."""
-    try:
-        when = _dt.datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
-    except (TypeError, ValueError):
-        return ""
-    if when.tzinfo is None:
-        when = when.replace(tzinfo=_dt.timezone.utc)
-    now = now or _dt.datetime.now(tz=_dt.timezone.utc)
-    days = (now.astimezone().date() - when.astimezone().date()).days
-    if days <= 0:
-        return "today"
-    if days == 1:
-        return "yesterday"
-    local = when.astimezone()
-    # The day without a leading nought, spelled out rather than asked of the
-    # platform: "%-d" is not a thing on Windows.
-    return f"{local:%A} {local.day} {local:%B}"
-
-
-def gems_box(rows: Sequence[dict[str, Any]], *, rate_words: str = "", rate_at: Any = "",
-             since: str = "", listed: int = 0, on_sale: int = 0, checked: str = "",
-             shown: int = SHOWN) -> dict[str, Any]:
-    """What changed in the gem store: the last 30 days, newest first."""
-    empty = ""
-    if not rows:
-        empty = (GEMS_EMPTY.format(since=since, on_sale=on_sale, listed=listed, checked=checked)
-                 if since and listed else GEMS_NO_HISTORY)
-    more = max(0, len(rows) - shown)
-    return {"key": "gems", "title": GEMS_TITLE,
-            "subline": gem_subline(rate_words, rate_at),
-            "columns": [{"key": k, "label": l, "money": k == "gold"} for k, l in GEM_COLUMNS],
-            "rows": list(rows), "shown": shown, "empty": empty, "note": GEMS_NOTE, "more": more,
-            "more_words": f"{more:,} more · show" if more else ""}
-
-
 __all__ = ["TITLE", "INTRO", "INTRO_NO_READS", "WATCH_TITLE", "WATCH_SUB", "WATCH_EMPTY",
            "WATCH_EMPTY_PLAIN", "WATCH_COLUMNS", "REMOVE", "REMOVE_ASKS", "EXAMPLE",
            "EXAMPLE_ITEM", "CHECK_NOW", "watch_row", "watch_box", "example_watch",
            "FLIP_COLUMNS", "FLIPS_NOTE", "FLIPS_EMPTY", "FLIPS_CONTROLS",
            "FLIPS_NO_READS", "FLIPS_MORE", "FLIPS_WORKING", "flip_row", "flips_box",
-           "FLIPS_TITLE", "FLIPS_SUB", "GEMS_TITLE", "GEMS_SUB", "GEMS_SUB_NO_RATE",
-           "GEMS_NOTE", "GEM_COLUMNS", "GEMS_EMPTY", "GEMS_NO_HISTORY", "GEM_DAYS",
-           "gem_row", "gems_box",
-           "SHOWN", "intro", "gem_subline", "read_words", "minutes_old", "build",
-           "empty_watch", "empty_flips", "empty_gems"]
+           "FLIPS_TITLE", "FLIPS_SUB",
+           "SHOWN", "intro", "read_words", "minutes_old", "build",
+           "empty_watch", "empty_flips"]

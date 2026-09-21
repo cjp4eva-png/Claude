@@ -10,6 +10,10 @@
    the star flips back and its title says why: a star that looks on and is not
    kept would be a lie.
 
+   Every star on the page answers through ONE listener on the page, whether it
+   was made as an element (make) or as markup (html): a list that is redrawn
+   keeps its stars working, and no star answers a click twice.
+
    Every colour is a token in tokens.css; nothing here knows a hex code. */
 (function () {
   "use strict";
@@ -39,42 +43,59 @@
     });
   }
 
+  /* One press on one star. */
+  function press(button) {
+    // One press, one post: a second click while the first is on its way does
+    // nothing, so the window never hears on-off-on for one press.
+    if (button.dataset.sending === "1") return;
+    button.dataset.sending = "1";
+    var key = button.dataset.star, name = button.dataset.name || "";
+    var on = button.getAttribute("aria-pressed") !== "true";
+    paint(button, on);
+    send(key, name, on).then(function (body) {
+      button.dataset.sending = "";
+      heard.forEach(function (fn) {
+        try { fn(key, on, body); } catch (err) { /* one listener never stops the next */ }
+      });
+    }, function (err) {
+      button.dataset.sending = "";
+      paint(button, !on);
+      button.title = "not kept: " + (err && err.message ? err.message : "the window did not answer") +
+        " · " + (!on ? STOP : WATCH);
+    });
+  }
+
+  function esc(text) {
+    return String(text == null ? "" : text).replace(/&/g, "&amp;").replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+
   /* One star for one thing: { key, name, starred }. */
   function make(thing) {
     var button = document.createElement("button");
     button.type = "button";
     button.className = "star";
     button.dataset.star = String(thing.key || "");
-    var on = !!thing.starred;
-    var sending = false;
-    paint(button, on);
-    button.addEventListener("click", function (event) {
-      event.stopPropagation();
-      // One press, one post: a second click while the first is on its way does
-      // nothing, so the window never hears on-off-on for one press.
-      if (sending) return;
-      sending = true;
-      on = !on;
-      paint(button, on);
-      send(thing.key, thing.name, on).then(function (body) {
-        sending = false;
-        thing.starred = on;
-        heard.forEach(function (fn) {
-          try { fn(thing.key, on, body); } catch (err) { /* one listener never stops the next */ }
-        });
-      }, function (err) {
-        sending = false;
-        on = !on;
-        paint(button, on);
-        button.title = "not kept: " + (err && err.message ? err.message : "the window did not answer") +
-          " · " + (on ? STOP : WATCH);
-      });
-    });
+    button.dataset.name = String(thing.name || "");
+    paint(button, !!thing.starred);
     return button;
   }
 
+  /* ...and the same star as markup, for the lists built as HTML strings. */
+  function html(thing) {
+    var on = !!thing.starred;
+    return '<button type="button" class="star' + (on ? " on" : "") + '" data-star="' + esc(thing.key) +
+      '" data-name="' + esc(thing.name) + '" title="' + (on ? STOP : WATCH) + '" aria-pressed="' +
+      (on ? "true" : "false") + '">' + (on ? "★" : "☆") + "</button>";
+  }
+
+  document.addEventListener("click", function (event) {
+    var button = event.target && event.target.closest ? event.target.closest("button.star[data-star]") : null;
+    if (button) press(button);
+  });
+
   window.compassStar = {
-    make: make, paint: paint, WATCH: WATCH, STOP: STOP, ADDRESS: ADDRESS,
+    make: make, html: html, paint: paint, WATCH: WATCH, STOP: STOP, ADDRESS: ADDRESS,
     /* Told after every press the window kept: (key, on, what the window said). */
     heard: function (fn) { heard.push(fn); }
   };

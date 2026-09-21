@@ -96,7 +96,7 @@ def _maybe_int(value: Any) -> int | None:
 WEB_DIR = Path(__file__).parent / "web"
 #: The addresses of the page's own tabs: each is served the one page, which
 #: opens the tab the address names (block 13, section 1d).
-PAGE_ADDRESSES = ("/item", "/projects", "/command", "/market", "/drops", "/settings")
+PAGE_ADDRESSES = ("/item", "/projects", "/command", "/market", "/gem-store", "/drops", "/settings")
 SPANS: dict[str, _dt.timedelta | None] = {
     "1h": _dt.timedelta(hours=1), "6h": _dt.timedelta(hours=6), "12h": _dt.timedelta(hours=12), "1d": _dt.timedelta(days=1),
     "7d": _dt.timedelta(days=7), "30d": _dt.timedelta(days=30), "1y": _dt.timedelta(days=365), "all": None,
@@ -1729,7 +1729,9 @@ class AppState:
     # --------------------------------------------------------- the Market --
 
     def market_screen(self) -> dict[str, Any]:
-        """The Market screen: three boxes, in the owner's order.
+        """The Market screen: two boxes, in the owner's order.  The third, "What
+        changed in the gem store", went when the store got a tab of its own
+        (block 13, section 6h).
 
         The two reads it rests on are not one read: prices come off the
         5-minute sweep and depth off the listings sweep, which the API serves on
@@ -1749,51 +1751,7 @@ class AppState:
         book_at = graph.market.listings_at or ""
         return screen.build(prices_at=graph.market.prices_at or "", book_at=book_at, now=now,
                             watch=self.watch_box(graph, ledger, now),
-                            flips=self.flips_box(graph, now),
-                            gems=self.gems_box(graph, now))
-
-    # ------------------------------------------------------- the gem store --
-
-    def gems_box(self, graph: Any, now: _dt.datetime) -> dict[str, Any]:
-        """What changed in the gem store, over the last 30 days.
-
-        Every figure here is a fact about two kept copies of the wiki's list;
-        nothing is worked out from one.  What he owns is shown only for skins,
-        which the API can confirm, and reads "cannot tell" for everything else.
-        """
-        from . import gemstore
-        from .gemstore import GONE, changes_for
-        from .screens import market as screen
-
-        since = (now - _dt.timedelta(days=screen.GEM_DAYS)).isoformat()
-        changes = changes_for(self.settings, since=since)
-        exchange = getattr(graph.market, "exchange", None)
-        account = getattr(graph, "account", None)
-        # "yours?" from the one function on the account's side, for every kind
-        # of unlock (block 13, section 4); nothing where nothing can tell.
-        from .viewer import is_viewer
-
-        sources = gemstore.load(self.settings.reference.directory, viewer=is_viewer(self.settings))
-        found = gemstore.things(sources)
-        by_guid = {thing.guid: thing for thing in found if thing.guid}
-        by_name: dict[str, Any] = {}
-        for thing in found:
-            for name in (thing.name, *thing.list_names):
-                by_name.setdefault(name, thing)
-        rows = []
-        for change in changes:
-            # What it would cost him, so the buy side of the ladder: an offer
-            # priced in gems costs the gold it takes to get those gems.
-            gold = (exchange.coins_to_buy_gems(change.gems)
-                    if (exchange is not None and change.gems and change.kind != GONE) else None)
-            thing = by_name.get(change.item) or by_name.get(gemstore.plain(change.item))
-            answer = gemstore.yours_of(thing, account, sources, by_guid) if thing is not None else None
-            rows.append(screen.gem_row(change, gold=gold, owned=answer.words if answer else "", now=now))
-        listed, on_sale, checked = self._gem_store_counts()
-        return screen.gems_box(rows, rate_words=self._gem_rate_words(exchange),
-                               rate_at=getattr(exchange, "observed_at", ""),
-                               since=self._gem_history_began(), listed=listed, on_sale=on_sale,
-                               checked=checked)
+                            flips=self.flips_box(graph, now))
 
     def skin_names(self) -> dict[str, int]:
         """Skin ids by name, for the names that belong to exactly one skin.
@@ -1833,53 +1791,6 @@ class AppState:
 
         coins = exchange.coins_to_buy_gems(100) if exchange is not None else None
         return f"100 gems = {format_gold(coins)}" if coins else ""
-
-    def _gem_store_counts(self) -> tuple[int, int, str]:
-        """How many offers the list holds, how many are on sale, and when it was read."""
-        path = Path(self.settings.reference.directory) / "gemstore" / "gemstore.json"
-        try:
-            document = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return 0, 0, ""
-        entries = document.get("entries") or []
-        on_sale = sum(1 for e in entries
-                      if str(e.get("availability") or "").lower() == "available")
-        # When it was last *checked*, not when this copy was taken: the wiki's
-        # list is looked at every day and the copy only changes when it moves.
-        read_at = self._gemstore_checked_at() or str(
-            (document.get("_compass") or {}).get("fetched_at") or "")
-        from .screens.market import _day_words
-
-        clock = _clock(read_at)
-        return len(entries), on_sale, f"{_day_words(read_at)} {clock}".strip()
-
-    def _gemstore_checked_at(self) -> str:
-        from .manifest import MANIFEST_FILENAME, Manifest
-
-        try:
-            manifest = Manifest.load(Path(self.settings.reference.directory) / MANIFEST_FILENAME)
-        except Exception:                    # noqa: BLE001 - a date is not worth a crash
-            return ""
-        entry = manifest.sources.get("gemstore")
-        return str(getattr(entry, "last_checked", "") or getattr(entry, "last_verified", "")
-                   or "") if entry else ""
-
-    def _gem_history_began(self) -> str:
-        """The day the first kept copy is from: what "since" means in the empty state."""
-        from .screens.market import _day_words
-
-        history = Path(self.settings.reference.directory) / "gemstore" / "history"
-        days = sorted(p.stem[:10] for p in history.glob("*.json")) if history.is_dir() else []
-        if not days:
-            # No copy kept yet, so the only date anybody can stand behind is the
-            # day the one copy in use was taken.
-            path = Path(self.settings.reference.directory) / "gemstore" / "gemstore.json"
-            try:
-                document = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                return ""
-            return _day_words(str((document.get("_compass") or {}).get("fetched_at") or ""))
-        return _day_words(days[0] + "T00:00:00+00:00")
 
     # ------------------------------------------------------------ check now --
 
@@ -2519,35 +2430,132 @@ class AppState:
 
     # ------------------------------------------------ the gem store (block 13) --
 
-    #: The store's states are kept this long: every payload asks, and a thing's
-    #: state moves at 16:00 UTC and when a load lands, never within a minute.
-    STORE_SECONDS = 60.0
-
     def store_view(self, now: _dt.datetime | None = None) -> dict[str, Any]:
-        """Every thing of the gem store and its state, kept a minute (block 13, 3)."""
+        """Every thing of the gem store and its state (block 13, section 3).
+
+        Kept until the next moment any state can change: the store's turnover at
+        16:00 UTC, a new day (the day counts are the calendar's), or a load that
+        lands (a new reading of the reference).  Between those the states are the
+        same whatever the minute, so the tab opens on a kept answer instead of
+        working out 2,036 states again every minute (block 3 said "keep the answer
+        a minute"; this keeps it exactly as long as it stays true)."""
         from . import gemstore
 
         now = now or _dt.datetime.now(tz=_dt.timezone.utc)
+        sources = gemstore.load(self.settings.reference.directory, viewer=self.viewer)
         with self.lock:
             kept = getattr(self, "_store_view", None)
-        if kept is not None and abs((now - kept["now"]).total_seconds()) < self.STORE_SECONDS:
-            sources = gemstore.load(self.settings.reference.directory, viewer=self.viewer)
-            if sources is kept["sources"]:
-                return kept
-        sources = gemstore.load(self.settings.reference.directory, viewer=self.viewer)
+        if kept is not None and sources is kept["sources"] and kept["now"] <= now < kept["until"]:
+            return kept
         found = gemstore.things(sources)
         by_guid = {thing.guid: thing for thing in found if thing.guid}
         states = {thing.key: gemstore.state_of(thing, sources, now, by_guid=by_guid) for thing in found}
-        view = {"now": now, "sources": sources, "things": {thing.key: thing for thing in found},
-                "by_guid": by_guid, "states": states}
+        view = {"now": now, "until": gemstore.next_turn(now), "sources": sources,
+                "things": {thing.key: thing for thing in found}, "by_guid": by_guid, "states": states}
         with self.lock:
             self._store_view = view
+        self._warm_the_ways(sources)
         return view
+
+    def _ways_lock(self) -> Any:
+        """The one lookup behind the hover's other ways is read by one thread at a time
+        - its own lock, so a first read never holds up the rest of the window."""
+        with self.lock:
+            found = getattr(self, "_ways_lock_itself", None)
+            if found is None:
+                found = self._ways_lock_itself = threading.Lock()
+        return found
+
+    def _warm_the_ways(self, sources: Any) -> None:
+        """The hover's "other ways to get it" reads the wiki's facts and the achievements
+        the first time it is asked: done once in the background, so the first hover
+        does not wait for it."""
+        with self.lock:
+            if getattr(self, "_ways_warmed", None) is sources:
+                return
+            self._ways_warmed = sources
+
+        def warm() -> None:
+            try:
+                with self._ways_lock():
+                    sources.other_ways(19993, "Bag Slot Expansion")
+            except Exception:  # noqa: BLE001 - a warm-up that fails leaves the first hover slower, nothing else
+                pass
+
+        threading.Thread(target=warm, name="compass-store-ways", daemon=True).start()
 
     def stars(self) -> Any:
         from .stars import Stars
 
         return Stars(self.settings.storage.state_directory)
+
+    def _stars_stamp(self) -> tuple:
+        from .stars import DIRNAME, FILENAME
+
+        path = Path(self.settings.storage.state_directory) / DIRNAME / FILENAME
+        try:
+            info = path.stat()
+            return (info.st_mtime_ns, info.st_size)
+        except OSError:
+            return (None, None)
+
+    def gemstore_screen(self, now: _dt.datetime | None = None) -> dict[str, Any]:
+        """The Gem store tab (block 13, section 6): every thing of the store, its
+        state, "yours?", today's gold, the stars and the two boxes.
+
+        Built once per state of the store and kept: the states are a minute's
+        answer (store_view), and the rows are rebuilt only when those, his stars,
+        his unlocks as the recorder read them or the gem rate change - so the tab
+        opens on rows that are ready."""
+        from . import gemstore, unlocks
+        from .screens import gemstore as screen
+
+        graph, _ = self.snapshot()
+        view = self.store_view(now)
+        account = getattr(graph, "account", None)
+        exchange = getattr(graph.market, "exchange", None)
+        read_at = unlocks.read_at(account)
+        key = (id(view), self._stars_stamp(), read_at, str(getattr(exchange, "observed_at", "") or ""),
+               id(account))
+        with self.lock:
+            kept = getattr(self, "_store_payload", None)
+        if kept is not None and kept[0] == key:
+            return kept[1]
+        sources, when = view["sources"], view["now"]
+        rows = []
+        for thing_key, state in view["states"].items():
+            thing = view["things"].get(thing_key)
+            yours = gemstore.yours_of(thing, account, sources, view["by_guid"]) if thing is not None else None
+            gold = (exchange.coins_to_buy_gems(state.price_now)
+                    if (exchange is not None and state.price_now) else None)
+            rows.append(screen.row(state, yours=yours, gold=gold, now=when))
+        try:
+            stars = self.stars()
+            starred, boxes = stars.keys(), gemstore.watched(view["states"], stars.watched(), when)
+        except Exception as exc:  # noqa: BLE001 - an unreadable star file is said, never fatal
+            self.log.warning("gem store stars not read: %s", exc)
+            starred, boxes = set(), gemstore.watched(view["states"], [], when)
+        payload = screen.build(view["states"], sources, rows=rows, boxes=boxes, starred=starred,
+                               read_at=read_at, rate_words=self._gem_rate_words(exchange),
+                               rate_at=getattr(exchange, "observed_at", ""), now=when)
+        with self.lock:
+            self._store_payload = (key, payload)
+        return payload
+
+    def gemstore_thing(self, key: str, now: _dt.datetime | None = None) -> dict[str, Any]:
+        """The hover on one thing's name, written when it is first asked for: the
+        official picture, the description, what is in it, in the store, earlier
+        periods, its habit and the other ways to get it (block 13, section 6e)."""
+        from .screens import gemstore as screen
+
+        view = self.store_view(now)
+        state = view["states"].get(str(key or ""))
+        if state is None:
+            return {"error": "the store has no such thing"}
+        sources = view["sources"]
+        with self._ways_lock():
+            ways = sources.other_ways(state.item_id, state.name)
+        return screen.hover(state, sources, now=view["now"], ways=ways)
 
     def star(self, body: Mapping[str, Any]) -> dict[str, Any]:
         """A press on a gem store star: on or off (block 13, section 5b)."""
@@ -2640,8 +2648,9 @@ class AppState:
             starred = self.stars().keys()
         except Exception:  # noqa: BLE001 - no stars read is no stars
             starred = set()
-        store = len({change.key for change in changes_for(self.settings, since=since)
-                     if change.key in starred and change.kind in ("new", "back", "sale", "gone")})
+        from .gemstore import watched_changes
+
+        store = len(watched_changes(changes_for(self.settings, since=since), starred))
         # And the forges nobody had to be asked about, said once (block 4, section 1.3).
         forged = [forged_words(r) for r in
                   matched_forges(self.settings.storage.state_directory, since=since)]
@@ -4680,6 +4689,10 @@ class CompassHandler(BaseHTTPRequestHandler):
                 self._json(state.market_screen())
             elif path == "/api/gemstore/watched":
                 self._json(state.watched_payload())
+            elif path == "/api/gemstore":
+                self._json(state.gemstore_screen())
+            elif path == "/api/gemstore/thing":
+                self._json(state.gemstore_thing((query.get("key") or [""])[0]))
             elif path == "/api/command":
                 self._json(state.command_center())
             elif path == "/api/command/search":
