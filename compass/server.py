@@ -2581,17 +2581,23 @@ class AppState:
         account = getattr(graph, "account", None)
         exchange = getattr(graph.market, "exchange", None)
         read_at = unlocks.read_at(account)
+        # What Black Box saw of the store's unlocks, asked once per change of the
+        # archive, never once per row (block 16, section 1).
+        seen_mark, seen = self._black_box_seen(view)
         key = (id(view), self._stars_stamp(), read_at, str(getattr(exchange, "observed_at", "") or ""),
-               id(account))
+               id(account), seen_mark)
         with self.lock:
             kept = getattr(self, "_store_payload", None)
         if kept is not None and kept[0] == key:
             return kept[1]
+        from . import yours as yours_rule
+
         sources, when = view["sources"], view["now"]
         rows = []
         for thing_key, state in view["states"].items():
             thing = view["things"].get(thing_key)
-            yours = gemstore.yours_of(thing, account, sources, view["by_guid"]) if thing is not None else None
+            yours = (yours_rule.yours_of(thing, account, sources, view["by_guid"], seen, when)
+                     if thing is not None else None)
             gold = (exchange.coins_to_buy_gems(state.price_now)
                     if (exchange is not None and state.price_now) else None)
             rows.append(screen.row(state, yours=yours, gold=gold, now=when))
@@ -2607,6 +2613,35 @@ class AppState:
         with self.lock:
             self._store_payload = (key, payload)
         return payload
+
+    def _black_box_seen(self, view: Mapping[str, Any]) -> tuple[str, dict[int, Any]]:
+        """What Black Box's archive saw arrive and go of the store's unlocks (block
+        16, section 1): one question for every unlock's item id, asked again only
+        when a copy of the archive has been written since, or the store changed.
+        The Drops tab's reader is the one asked; an archive that will not answer
+        is no answer, never a failed tab."""
+        from . import yours
+
+        marks = []
+        for path in (self.settings.drops.live_archive_path, self.settings.drops.archive_path):
+            try:
+                marks.append(str(Path(path).stat().st_mtime_ns) if path else "-")
+            except OSError:
+                marks.append("-")
+        mark = "|".join(marks)
+        with self.lock:
+            kept = getattr(self, "_seen_kept", None)
+        if kept is not None and kept[0] == mark and kept[1] is view["sources"]:
+            return mark, kept[2]
+        try:
+            ids = yours.unlock_ids(view["things"].values(), view["sources"])
+            seen = yours.seen_in_archive(self.reader().archive, ids)
+        except Exception as exc:  # noqa: BLE001 - no archive is "not known", never a failed screen
+            self.log.warning("the gem store could not ask Black Box's archive: %s", exc)
+            seen = {}
+        with self.lock:
+            self._seen_kept = (mark, view["sources"], seen)
+        return mark, seen
 
     def gemstore_thing(self, key: str, now: _dt.datetime | None = None) -> dict[str, Any]:
         """The hover on one thing's name, written when it is first asked for: the

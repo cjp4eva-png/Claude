@@ -95,7 +95,7 @@
     // rotation's end - the thing does not leave.
     if (state.on.soon && !((r.fold === "coming" && r.back && Date.parse(r.back) - now < bar.soon_days * DAY) ||
                            (r.rotation && Date.parse(r.rotation) - now < bar.soon_days * DAY))) return false;
-    if (state.on.notyours && !(r.yours && !r.owned)) return false;
+    if (state.on.notyours && !(r.yours && !r.owned && r.yours_state !== "used_up")) return false;
     if (state.on.watched && !state.starred[r.key]) return false;
     return true;
   }
@@ -134,7 +134,13 @@
       gems = r.many ? esc(fill(words.for_many, { gems: num(r.gems), many: num(r.many) })) : num(r.gems);
       if (r.was) gems += '<div class="gswas">' + esc(fill(words.was, { gems: num(r.was) })) + "</div>";
     }
-    var yours = r.yours ? (r.owned ? '<span class="gsown">' + esc(r.yours) + "</span>" : esc(r.yours)) : "";
+    // Four states (block 16, section 1): the NOT KNOWN box for an unlock nobody
+    // can answer, the muted words for a thing used up, and the answers; the
+    // hover says which source answered.
+    var yours = "";
+    if (r.yours_state === "not_known") yours = '<span class="gsnotknown">' + esc(r.yours) + "</span>";
+    else if (r.yours_state === "used_up") yours = '<span class="muted">' + esc(r.yours) + "</span>";
+    else if (r.yours) yours = r.owned ? '<span class="gsown">' + esc(r.yours) + "</span>" : esc(r.yours);
     return '<div class="gsrow" data-key="' + esc(r.key) + '">' +
       '<div class="gscell gs-star">' + window.compassStar.html({ key: r.key, name: r.name, starred: !!state.starred[r.key] }) + "</div>" +
       '<div class="gscell gs-item">' + icon(r) + name + chip +
@@ -143,7 +149,8 @@
       '<div class="gscell gs-kind muted">' + esc(r.kind) + "</div>" +
       '<div class="gscell gs-gems gsn">' + gems + "</div>" +
       '<div class="gscell gs-gold gsn">' + (r.gold === null || r.gold === undefined ? "" : window.compassMoney.html(r.gold)) + "</div>" +
-      '<div class="gscell gs-yours">' + yours + "</div></div>";
+      '<div class="gscell gs-yours"' + (r.yours_from ? ' title="' + esc(r.yours_from) + '"' : "") + ">" +
+      yours + "</div></div>";
   }
 
   function table(d, list) {

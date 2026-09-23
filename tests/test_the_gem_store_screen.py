@@ -144,8 +144,10 @@ class ThePanelTests(_FixedDay):
         at = FIXED_DAY - _dt.timedelta(hours=2)
         said = self.payload(read_at=at.isoformat())
         clock = at.astimezone().strftime("%H:%M")
-        self.assertEqual(f"“Yours?” comes from your account as the recorder last read it ({clock}). For things "
-                         "that are used up nothing can tell, and the cell stays empty.", said["foot"])
+        # Block 16, section 1: no cell stays empty any more, and Black Box answers too.
+        self.assertEqual(f"“Yours?” comes from your account as the recorder last read it ({clock}), or from what "
+                         "Black Box saw arrive and go where the game’s API does not list the unlock; hover an "
+                         "answer to see which.", said["foot"])
         self.assertTrue(said["bar"]["hint"].startswith(
             f"“Not unlocked yet” is answered from your account as the recorder last read it ({clock}): skins, "))
         self.assertIn("it has not read them yet", self.payload()["foot"])

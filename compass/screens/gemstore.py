@@ -52,9 +52,9 @@ SOON_DAYS = 28
 #: the picture's (the picture's hint spoke of the picture's own limits).
 HINT = ("“Not unlocked yet” is answered from your account as the recorder last read it ({time}): skins, "
         "outfits, gliders, minis, mail carriers, finishers, novelties, emotes, jade bot skins and the mount "
-        "skins Compass can match. Things that are used up are left out.")
-FOOT = ("“Yours?” comes from your account as the recorder last read it ({time}). For things that are used up "
-        "nothing can tell, and the cell stays empty.")
+        "skins Compass can match, and what Black Box saw. Things that are used up are left out.")
+FOOT = ("“Yours?” comes from your account as the recorder last read it ({time}), or from what Black Box saw "
+        "arrive and go where the game’s API does not list the unlock; hover an answer to see which.")
 #: What the time in those two says when the recorder has never read his unlocks.
 NEVER_READ = "it has not read them yet"
 
@@ -160,8 +160,13 @@ def row(state: G.State, *, yours: Any = None, gold: int | None = None, now: _dt.
         "sale": G.sale_words(state, now), "on_sale": bool(state.in_store and state.on_sale),
         "kind": state.kind, "gems": state.price_now, "was": was, "many": state.per if state.per > 1 else None,
         "gold": gold, "yours": getattr(yours, "words", "") if yours is not None else "",
+        # Which source answered, for the hover, and which of the four states it
+        # is (block 16, section 1): api, holdings, blackbox, not_known, used_up.
+        "yours_from": getattr(yours, "source", "") if yours is not None else "",
+        "yours_state": getattr(yours, "state", "") if yours is not None else "",
         # "not unlocked yet" is every thing whose "yours?" is not "you own it".
-        "owned": bool(getattr(yours, "owned", False)) if yours is not None else None,
+        "owned": (bool(yours.owned) if getattr(yours, "owned", None) is not None else None)
+                 if yours is not None else None,
         "leaves": _iso(leaves) if state.in_store else "",
         "leaves_day": G.day_words(leaves, now) if (state.in_store and leaves) else "",
         "ends": _iso(state.ends) if state.in_store else "",

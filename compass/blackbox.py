@@ -288,6 +288,24 @@ class Archive:
                     found[int(row["id"])] = str(row["item_type"] or "")
         return found
 
+    def item_events(self, item_ids: Iterable[int]) -> list[Event]:
+        """Every arrival and every going of these items, oldest first, moves
+        included (the caller decides what a move means).  One query per 500
+        ids: the gem store's "yours?" asks once per screen build (block 16,
+        section 1), never once per row."""
+        wanted = sorted({int(i) for i in item_ids if i is not None})
+        if not wanted:
+            return []
+        found: list[Event] = []
+        with self.reading() as conn:
+            for start in range(0, len(wanted), 500):
+                some = wanted[start:start + 500]
+                marks = ",".join("?" * len(some))
+                sql = (_SELECT + f" WHERE e.entity_kind = 'item' AND e.entity_id IN ({marks})"
+                       " ORDER BY e.occurred_at, e.id")
+                found += [_event(row) for row in conn.execute(sql, some)]
+        return sorted(found, key=lambda e: (e.occurred_at, e.id))
+
     def newest(self) -> Event | None:
         with self.reading() as conn:
             row = conn.execute(_SELECT + " ORDER BY e.occurred_at DESC, e.id DESC LIMIT 1").fetchone()
@@ -452,6 +470,11 @@ class Both:
         wanted = list(item_ids)
         mine, theirs = self._both("item_types", wanted)
         return {**(theirs or {}), **(mine or {})}
+
+    def item_events(self, item_ids: Iterable[int]) -> list[Event]:
+        wanted = list(item_ids)
+        mine, theirs = self._both("item_events", wanted)
+        return sorted(_joined(mine or [], theirs or []), key=lambda e: (e.occurred_at, e.id))
 
     def schema_version(self) -> int | None:
         mine, theirs = self._both("schema_version")
