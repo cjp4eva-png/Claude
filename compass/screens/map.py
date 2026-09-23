@@ -85,6 +85,10 @@ SHOWN, HIDDEN = "shown", "hidden"
 DRAWN_BY = {"clicked": "drawn by clicking", "walked": "walked"}
 #: And what deleting one asks, once.
 DELETE_ASKS = "delete {name}? it cannot be undone"
+#: Erase, when nothing is being drawn (block 15, section 4b; list item 95): with
+#: a trail picked it offers that trail's delete, the same two-press ask; with
+#: nothing picked it says what it would take.
+ERASE_NOTHING = "nothing to erase: pick a trail and press Delete, or start drawing"
 
 #: The empty words.  Nothing here sounds and nothing pops up.  A tile the
 #: service does not have used to be one of them; it has no words at all now and
@@ -391,6 +395,7 @@ def trails_card(rows: Iterable[Mapping[str, Any]], *, colours: Iterable[str] = (
                   "stop": RECORDING, "recording_hint": RECORDING_HINT,
                   "stop_name": STOP_NAME, "stop_note": STOP_NOTE,
                   "left_the_map": LEFT_THE_MAP, "delete_asks": DELETE_ASKS,
+                  "erase_nothing": ERASE_NOTHING,
                   "rename": RENAME, "delete": DELETE, "shown": SHOWN, "hidden": HIDDEN,
                   "length": LENGTH, "length_short": LENGTH_SHORT},
         # "Record a trail" is greyed where the game is not running: the position

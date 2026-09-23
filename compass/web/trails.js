@@ -180,11 +180,36 @@
     redraw();
   }
 
+  // The erase button (block 15, section 4b; list item 95).  A drawing under way is cleared,
+  // as it always was.  With nothing being drawn and a trail picked, it offers
+  // that trail's delete with the same two-press ask, in place - the first press
+  // changes its own words, the second deletes.  With nothing drawn and nothing
+  // picked it says, in place, what it would take.
   function erase() {
-    if (!making) return;
-    making.points = [];
-    making.stops = [];
-    redraw();
+    var button = at("trail-erase");
+    if (making && !picked) {
+      making.points = [];
+      making.stops = [];
+      redraw();
+      return;
+    }
+    if (picked) {
+      if (button.dataset.asked !== "yes") {
+        button.dataset.asked = "yes";
+        say("trail-erase", (words.delete_asks || "").replace("{name}", picked.name || ""));
+        return;
+      }
+      var id = picked.id;
+      button.dataset.asked = "";
+      say("trail-erase", words.erase);
+      post("/api/trails/delete", { id: id }).then(function () {
+        picked = null;
+        making = null;
+        if (reload) reload();
+      });
+      return;
+    }
+    say("trail-hint", words.erase_nothing || "");
   }
 
   function redraw() {
@@ -342,6 +367,9 @@
     post: post,
     pick: function (row) {
       picked = row;
+      // A pick is a new question: an erase that was asked about another trail is not.
+      at("trail-erase").dataset.asked = "";
+      say("trail-erase", words.erase);
       making = row ? JSON.parse(JSON.stringify(row)) : null;
       if (making) { making.map_id = mapId; at("trail-name").value = making.name || ""; }
       marking = false;

@@ -232,11 +232,31 @@
       if (window.compassTrails) {
         window.compassTrails.show(d, engine, function () { draw(chosen); });
       }
+      // The cards are built again only when what they show changed - the trails
+      // list, the pin, the map (the payload's stamp) - so an asked Delete stays
+      // asked and the second press deletes (block 15, section 4b; list item 95).
+      // The live things - his position's line, the timed things, the WvW
+      // objectives - are refreshed in place on every read.
       var cards = document.getElementById("map-cards");
-      cards.textContent = "";
-      [trails, thisMap, position, timed, places, wvw, pin].forEach(function (make) {
-        cards.appendChild(make(d));
-      });
+      var stamp = String(d.stamp || "") + "|" + String((d.map && d.map.id) || "");
+      if (cards.dataset.stamp !== stamp || !cards.childNodes.length) {
+        cards.textContent = "";
+        cards.dataset.stamp = stamp;
+        [trails, thisMap, position, timed, places, wvw, pin].forEach(function (make) {
+          var made = make(d);
+          made.dataset.card = make.name;
+          cards.appendChild(made);
+        });
+        cards.dataset.built = String((parseInt(cards.dataset.built || "0", 10) || 0) + 1);
+      } else {
+        [position, timed, wvw].forEach(function (make) {
+          var old = cards.querySelector('.mapcard[data-card="' + make.name + '"]');
+          if (!old) return;
+          var made = make(d);
+          made.dataset.card = make.name;
+          cards.replaceChild(made, old);
+        });
+      }
       legend(d);
     }).catch(function () { /* the window says nothing rather than an error */ });
   }
