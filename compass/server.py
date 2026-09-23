@@ -3657,11 +3657,24 @@ class AppState:
                               on_packet=self._own_position, on_quiet=self._game_quiet)
         self._sender.start()
 
+    def _own_record(self) -> Any:
+        """This PC's own track and game-session records (block 16, section 6)."""
+        found = getattr(self, "_own", None)
+        if found is None:
+            from .maps.own import OwnRecord
+            from .processes import machine_name
+
+            found = self._own = OwnRecord(self.settings, machine_name(), log=self.log)
+        return found
+
     def _own_position(self, packet: Mapping[str, Any], block: Any) -> None:
-        """What the window does with each packet it sends, besides sending it."""
+        """Each packet the window sends is also a row of this PC's own track."""
+        self._own_record().packet(packet, block)
 
     def _game_quiet(self, now: _dt.datetime) -> None:
-        """A second in which the game's block did not tick here."""
+        """A second in which the game's block did not tick here: after thirty of
+        them, or the game's process gone, the session is closed."""
+        self._own_record().quiet(now)
 
     def stop(self) -> None:
         self._stop.set()

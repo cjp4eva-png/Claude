@@ -120,6 +120,10 @@ class PeerMerge:
         for machine in folders:
             if machine.upper() == mine.upper():
                 continue
+            # That PC's own track (block 16, section 6): appended, not journalled.
+            track = self._take_the_track(machine)
+            if track:
+                said.setdefault("track", {})[machine] = track
             path = self.root / PEERS_DIRNAME / machine / records.JOURNAL_FILENAME
             known = int((machines.get(machine) or {}).get("seq") or 0)
             try:
@@ -187,6 +191,63 @@ class PeerMerge:
             self.log.warning("what was merged could not be written down %s", fields(error=str(exc)))
         self.last_words = self.words(said)
         return said
+
+    def _take_the_track(self, machine: str) -> int:
+        """The new whole lines of that PC's own track, appended to the same path here.
+
+        ``state/positions/own/<MACHINE>/<day>.jsonl``, beside the track the
+        recorder writes from the packets it hears (block 16, section 6).  What has
+        been taken of each NAS day file is kept, in bytes, in this PC's merged.json
+        under the machine's "track" - which the viewer reads to tidy the NAS.
+        Returns how many rows were taken.  Raises nothing.
+        """
+        from .maps.own import TRACK_DIRNAME, append_bytes, own_folder
+
+        source_dir = self.root / PEERS_DIRNAME / machine / TRACK_DIRNAME
+
+        def listing(p: str) -> list[tuple[str, int]]:
+            if not Path(p).is_dir():
+                return []
+            return sorted((f.name, f.stat().st_size) for f in Path(p).glob("????-??-??.jsonl"))
+
+        try:
+            days = nas.look(source_dir, listing, seconds=10)
+        except OSError:
+            return 0
+        row = (self.merged.setdefault("machines", {})).setdefault(machine, {})
+        taken: dict[str, int] = {name: int(n) for name, n in (row.get("track") or {}).items()}
+        rows = 0
+        for name, size in days:
+            known = int(taken.get(name) or 0)
+            if size <= known:
+                continue
+
+            def read(p: str, known: int = known, size: int = size) -> bytes:
+                with open(p, "rb") as handle:
+                    handle.seek(known)
+                    return handle.read(size - known)
+
+            try:
+                chunk = nas.look(source_dir / name, read, seconds=30)
+            except OSError:
+                continue
+            whole = chunk[:chunk.rfind(b"\n") + 1]
+            if not whole:
+                continue
+            try:
+                append_bytes(own_folder(self.state, machine) / name, whole)
+            except OSError as exc:
+                self.log.warning("the track from %s could not be kept %s", machine,
+                                 fields(day=name, error=str(exc)))
+                continue
+            taken[name] = known + len(whole)
+            rows += whole.count(b"\n")
+        present = {name for name, _ in days}
+        if taken or row.get("track"):
+            row["track"] = {name: n for name, n in taken.items() if name in present}
+        if rows:
+            self.log.info("track taken %s", fields(machine=machine, rows=rows))
+        return rows
 
     def _waits(self, machine: str, unknown: Any, line: Any, behind: int) -> dict[str, Any]:
         """What waits, when it was first met, and the log line - once an hour.

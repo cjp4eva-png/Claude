@@ -138,6 +138,13 @@ KINDS: dict[str, RecordFile] = {
     "stars": RecordFile("stars", ("market", "gemstore-stars.json"), ("stars",),
                         named_by=lambda row: f"star:{row.get('key')}",
                         what="the gem store things you watch"),
+    # The game opening, closing and changing character on the PC he plays on
+    # (block 16, section 6): one line per moment, written at the source by the
+    # window there (compass.maps.own) and never by the recorder, appended and
+    # never rewritten, travelling line by line as his recipes do.
+    "game-sessions": RecordFile("game-sessions", ("positions", "game-sessions.jsonl"), ("lines",), jsonl=True,
+                                named_by=lambda row: f"{row.get('kind')}:{row.get('machine')}:{row.get('at')}",
+                                what="the game's sessions on each PC"),
 }
 
 
@@ -1110,7 +1117,7 @@ def _words(kind: str, row: Mapping[str, Any], *, was: Mapping[str, Any] | None =
     # with "a change could not be applied: KeyError" (block 8, section 1).
     what = {"projects": "project", "earned": "row", "mine": "list entry", "watch": "watch condition",
             "holdbacks": "held back", "alerts": "alert", "questions": "forge answer",
-            "recipes": "recipe", "trails": "trail"}.get(kind, kind)
+            "recipes": "recipe", "trails": "trail", "game-sessions": "game"}.get(kind, kind)
     name = str(row.get("name") or row.get("item") or row.get("output") or row.get("what")
                or row.get("id") or "")
     when = _at(row.get("changed_at") or row.get("removed_at"))

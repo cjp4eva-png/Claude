@@ -80,14 +80,16 @@ class TheTableItselfTests(unittest.TestCase):
     def test_no_record_kind_of_his_was_added(self) -> None:
         # His own records (compass/records.py KINDS) are the files the two PCs
         # merge.  This section writes only into the account snapshot, which is not
-        # one of them (new-record-kind-needs-restarts.md).  The one kind added
-        # since is block 13's "stars" (section 5, his gem store watch list), whose
-        # restart order - the recorder first - its report gives.
+        # one of them (new-record-kind-needs-restarts.md).  The kinds added
+        # since are block 13's "stars" (section 5, his gem store watch list) and
+        # block 16's "game-sessions" (section 6, the game opening, closing and
+        # changing character on the PC he plays on), whose restart order - the
+        # recorder first - their reports give.
         from compass import records
 
         self.assertEqual(
             ("projects", "earned", "mine", "watch", "holdbacks", "alerts", "questions",
-             "recipes", "trails", "stars"),
+             "recipes", "trails", "stars", "game-sessions"),
             tuple(records.KINDS),
             "a new record kind of his needs both PCs restarting, the recorder first; say so in the report")
 

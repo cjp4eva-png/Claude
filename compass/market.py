@@ -1639,7 +1639,16 @@ class MarketRecorder:
                 name = map_names(str(self.settings.reference.directory)).get(where.map_id, "")
             except Exception:                    # noqa: BLE001 - a nameless map is still a map
                 name = ""
-        return position_feed.health_clause(where, name, self.clock.now(), problem=problem)
+        said = position_feed.health_clause(where, name, self.clock.now(), problem=problem)
+        # The game's own records, when there are any (block 16, section 6): "game
+        # running on CHINO-DESKTOP since 19:02" rather than a guess from packets.
+        try:
+            from .maps.own import game_words
+
+            game = game_words(self.settings.storage.state_directory)
+        except Exception:                        # noqa: BLE001 - never a fault of the market
+            game = ""
+        return f"{said} · {game}" if game else said
 
     def write_health(self) -> Path:
         # Two writers now - the loop between jobs and the heartbeat during one -

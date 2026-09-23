@@ -564,6 +564,14 @@ class LocalCopy:
             self._land_published(raw)
             self._say_this_pc_is_here()
             said["journal"] = self._publish_the_journal(published)
+            try:
+                said["track"] = self._publish_the_track()
+            except nas.NasNotAnswering:
+                raise
+            except OSError as exc:
+                # The track is never why his copy stops: the next pass sends
+                # what this one could not (block 16, section 6).
+                self.log.warning("the track could not be published %s", fields(error=str(exc)))
         except nas.NasNotAnswering as exc:
             self._nas_down(exc)
             said["problem"] = nas_down_words(self.record)
@@ -742,6 +750,71 @@ class LocalCopy:
                                   for line in waiting]
         return len(waiting)
 
+    def _publish_the_track(self) -> int:
+        """This PC's own track (block 16, section 6) to peers/<MACHINE>/positions/<day>.jsonl.
+
+        The third and last thing a viewer writes under the mirror, beside its
+        journal.  Not journal lines: a row a second would be 3,600 journal lines
+        and 3,600 "merged from" log lines an hour.  The day files are appended
+        instead, byte for byte: what the NAS copy holds is a prefix of this PC's
+        file, so its size is where the next pass starts - a pass cut part-way
+        through a line is finished by the next one - and only whole lines are
+        sent.  Today and yesterday (UTC) are looked at; a day file the recorder
+        has taken whole is removed from the NAS a week after its day.
+
+        Returns how many rows were sent.
+        """
+        from . import records
+        from .maps.own import TRACK_DIRNAME, own_folder
+        from .publish import PEERS_DIRNAME
+
+        machine = records.machine_now()
+        folder = own_folder(self.settings.storage.state_directory, machine)
+        if not folder.is_dir():
+            return 0
+        target_dir = self.mirror / PEERS_DIRNAME / machine / TRACK_DIRNAME
+        sent = 0
+        for day in sorted(folder.glob("????-??-??.jsonl"))[-2:]:
+            target = target_dir / day.name
+
+            def put(_: str, day: Path = day, target: Path = target) -> int:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                there = target.stat().st_size if target.is_file() else 0
+                size = day.stat().st_size
+                if there >= size:
+                    return 0
+                with day.open("rb") as source:
+                    source.seek(there)
+                    chunk = source.read(size - there)
+                whole = chunk[:chunk.rfind(b"\n") + 1]
+                if not whole:
+                    return 0
+                with target.open("ab") as out:
+                    out.write(whole)
+                return whole.count(b"\n")
+
+            sent += int(nas.look(target_dir, put, seconds=LIST_SECONDS, again=True) or 0)
+        self._forget_the_old_track(target_dir)
+        self.record["track_sent"] = int(self.record.get("track_sent") or 0) + sent
+        return sent
+
+    def _forget_the_old_track(self, target_dir: Path) -> None:
+        """A NAS day file older than a week that the recorder has taken whole goes."""
+        taken = self.record.get("track_merged") or {}
+        cutoff = (self.now() - _dt.timedelta(days=TRACK_KEPT_DAYS)).strftime("%Y-%m-%d")
+
+        def tidy(_: str) -> None:
+            if not target_dir.is_dir():
+                return
+            for path in target_dir.glob("????-??-??.jsonl"):
+                if path.stem < cutoff and int(taken.get(path.name) or 0) >= path.stat().st_size:
+                    path.unlink()
+
+        try:
+            nas.look(target_dir, tidy, seconds=LIST_SECONDS, again=True)
+        except OSError as exc:
+            self.log.debug("the old track could not be tidied %s", fields(error=str(exc)))
+
     def _merged_seq(self, machine: str) -> int:
         """What the recording PC says it has merged of this PC's journal.
 
@@ -757,6 +830,9 @@ class LocalCopy:
             return int(self.record.get("journal_merged_seq") or 0)
         row = (said.get("machines") or {}).get(machine) or {}
         self.record["waiting_there"] = dict(row.get("waiting") or {})
+        # How much of each day of this PC's own track the recorder has taken
+        # (block 16, section 6): what lets an old NAS day file go.
+        self.record["track_merged"] = dict(row.get("track") or {})
         return int(row.get("seq") or 0)
 
     def _copy_one(self, rel: str, size: int) -> bool:
@@ -870,6 +946,10 @@ def _remove_quietly(path: Path) -> None:
 
 
 # ------------------------------------------------------------ the keeper --
+
+#: How long a day of this PC's own track stays on the NAS after the recorder took it.
+TRACK_KEPT_DAYS = 7
+
 
 class CopyKeeper:
     """Refreshes the copy once a minute in the background, when this program holds the lock.

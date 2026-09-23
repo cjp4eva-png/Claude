@@ -85,6 +85,9 @@ CONTEXT_BUILD_AT = 44
 CONTEXT_UI_STATE_AT = 48
 #: Where the game's own compass says he is: playerX, then playerY.
 CONTEXT_PLAYER_AT = 60
+#: processId: the game's own process, read past context_len as uiState is
+#: (block 16, section 6: a game-session closes when its process is gone).
+CONTEXT_PROCESS_AT = 80
 CONTEXT_MOUNT_AT = 84
 
 #: How long after its last change the tick counts as stopped: the game is not
@@ -266,6 +269,11 @@ class Block:
         context_len, every packet would say "not in combat" for good.
         """
         return self._u32(CONTEXT_AT + CONTEXT_UI_STATE_AT)
+
+    @property
+    def process_id(self) -> int:
+        """The game's process id, 0 when the block does not say."""
+        return self._u32(CONTEXT_AT + CONTEXT_PROCESS_AT)
 
     @property
     def mount(self) -> int:
