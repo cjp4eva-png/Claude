@@ -63,6 +63,9 @@ UI_TICK_AT = 4
 AVATAR_AT = 8                       # 3 floats: metres, y up
 FRONT_AT = 20                       # 3 floats: which way he faces, y up
 NAME_AT = 44                        # after avatar position, front and top
+CAMERA_AT = 556                     # fCameraPosition: 3 floats, after the name
+CAMERA_FRONT_AT = 568               # fCameraFront: which way the camera looks
+CAMERA_TOP_AT = 580
 IDENTITY_AT = 592                   # after the name and the three camera vectors
 CONTEXT_LEN_AT = 1104
 CONTEXT_AT = 1108
@@ -77,6 +80,7 @@ DESCRIPTION_AT = 1364
 CONTEXT_MAP_ID_AT = 28
 CONTEXT_MAP_TYPE_AT = 32
 CONTEXT_SHARD_AT = 36
+CONTEXT_INSTANCE_AT = 40
 CONTEXT_BUILD_AT = 44
 CONTEXT_UI_STATE_AT = 48
 #: Where the game's own compass says he is: playerX, then playerY.
@@ -87,6 +91,16 @@ CONTEXT_MOUNT_AT = 84
 #: running, or it is sitting at a loading screen.  Two seconds of a game that
 #: ticks every frame is a long time.
 STOPPED_SECONDS = 5.0
+
+#: uiState's bits by name, numbered as the wiki's API:MumbleLink page numbers
+#: them (read 23 September 2026): "Bitmask: Bit 1 = IsMapOpen, Bit 2 =
+#: IsCompassTopRight, Bit 3 = DoesCompassHaveRotationEnabled, Bit 4 = Game has
+#: focus, Bit 5 = Is in Competitive game mode, Bit 6 = Textbox has focus, Bit 7 =
+#: Is in Combat".  Bit 1 is the lowest, so bit n is the value 1 << (n - 1): in
+#: combat is 64 (block 16, section 5).
+UI_BITS: tuple[tuple[str, int], ...] = (
+    ("map_open", 1), ("compass_top_right", 2), ("compass_rotation_enabled", 3),
+    ("game_has_focus", 4), ("competitive", 5), ("textbox_has_focus", 6), ("in_combat", 7))
 
 #: What the card says this position came from.
 FROM_THIS_PC = "this PC's game"
@@ -144,6 +158,50 @@ class Block:
     def name(self) -> str:
         return self._text(NAME_AT, 256)
 
+    # -- the camera, and the rest block 16 records (section 5) ----------------
+
+    def _vector(self, at: int) -> tuple[float, float, float] | None:
+        import math
+
+        try:
+            found = struct.unpack_from("<3f", self.raw, at)
+        except struct.error:
+            return None
+        if not all(math.isfinite(v) for v in found):
+            return None
+        return float(found[0]), float(found[1]), float(found[2])
+
+    @property
+    def camera_position(self) -> tuple[float, float, float] | None:
+        """fCameraPosition: where the camera is, in metres, y up."""
+        return self._vector(CAMERA_AT)
+
+    @property
+    def camera_front(self) -> tuple[float, float, float] | None:
+        """fCameraFront: which way the camera looks."""
+        return self._vector(CAMERA_FRONT_AT)
+
+    @property
+    def fov(self) -> float | None:
+        """The identity's vertical field of view, in radians (the fan of block C)."""
+        found = self.identity.get("fov")
+        return float(found) if isinstance(found, (int, float)) and not isinstance(found, bool) else None
+
+    @property
+    def team_color_id(self) -> int | None:
+        found = self.identity.get("team_color_id")
+        return int(found) if isinstance(found, int) and not isinstance(found, bool) else None
+
+    @property
+    def instance(self) -> int:
+        return self._context_u32(CONTEXT_INSTANCE_AT)
+
+    @property
+    def ui(self) -> dict[str, bool]:
+        """uiState's bits by name: map_open, in_combat and the rest."""
+        state = self.ui_state
+        return {name: bool(state & (1 << (bit - 1))) for name, bit in UI_BITS}
+
     @property
     def identity(self) -> dict[str, Any]:
         """The identity JSON: the character's name, map_id, profession and the rest."""
@@ -199,14 +257,19 @@ class Block:
 
     @property
     def ui_state(self) -> int:
-        """The bits the game sets: the map open, in combat, and the rest."""
-        return self._context_u32(CONTEXT_UI_STATE_AT)
+        """The bits the game sets: the map open, in combat, and the rest.
+
+        Read whatever context_len says (block 16, section 5).  The wiki's
+        API:MumbleLink page: "context_len; // Despite the actual context
+        containing more data, this value is currently 48", and uiState is the
+        first of the "Additional data beyond the <context_len> bytes".  Held to
+        context_len, every packet would say "not in combat" for good.
+        """
+        return self._u32(CONTEXT_AT + CONTEXT_UI_STATE_AT)
 
     @property
     def mount(self) -> int:
-        """Which mount he is on, 0 for none."""
-        if self.context_length < CONTEXT_MOUNT_AT + 1:
-            return 0
+        """Which mount he is on, 0 for none - read past context_len, as uiState is."""
         try:
             return int(self.raw[CONTEXT_AT + CONTEXT_MOUNT_AT])
         except IndexError:
@@ -409,5 +472,5 @@ class Reader:
         self._forget()
 
 
-__all__ = ["TAG", "BLOCK_BYTES", "STOPPED_SECONDS", "FROM_THIS_PC", "Block", "Reader", "Opened",
+__all__ = ["TAG", "BLOCK_BYTES", "STOPPED_SECONDS", "FROM_THIS_PC", "UI_BITS", "Block", "Reader", "Opened",
            "open_block"]

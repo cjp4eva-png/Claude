@@ -38,6 +38,19 @@ from .places import to_continent
 
 #: The one port, agreed with the Black Box block.
 PORT = 41326
+#: Compass's own port (block 16, section 5): the window on the PC he plays on
+#: sends the game's block here once a second; 41326 stays Black Box's.  The
+#: settings name it (window.position_port); this is the default.
+COMPASS_PORT = 41327
+
+#: Which feed a row was heard from, as the track and the health words say it.
+COMPASS, BLACKBOX = "compass", "blackbox"
+HEARD_WORDS = {COMPASS: "Compass", BLACKBOX: "Black Box"}
+#: For one machine, Compass's own packets are kept while any arrived this recently.
+PREFER_COMPASS_SECONDS = 5.0
+#: The fields block 16 added to every row, in the order a row carries them.
+NEW_FIELDS = ("map_type", "shard_id", "instance", "build_id", "ui", "mount", "camera_position",
+              "camera_front", "fov", "team_color_id", "ui_tick")
 
 #: Under the state folder, beside everything else the recorder keeps.
 DIRNAME = "positions"
@@ -98,9 +111,27 @@ class Position:
     #: MumbleLink's context carries the numbers the game's own compass draws with,
     #: and they are preferred over any sum of ours.
     continent: tuple[float, float] | None = None
+    #: Everything else the game's block says (block 16, section 5), None where the
+    #: feed did not say it - Black Box's packets carry none of these.
+    map_type: int | None = None
+    shard_id: int | None = None
+    instance: int | None = None
+    build_id: int | None = None
+    #: uiState's bits by name: map_open, in_combat and the rest.
+    ui: Mapping[str, bool] | None = None
+    mount: int | None = None
+    camera_position: tuple[float, float, float] | None = None
+    camera_front: tuple[float, float, float] | None = None
+    #: The identity's vertical field of view, in radians (block C draws the fan from it).
+    fov: float | None = None
+    team_color_id: int | None = None
+    ui_tick: int | None = None
+    #: Which feed brought it: "compass" (the window on the playing PC) or "blackbox".
+    heard_from: str = ""
 
     @classmethod
-    def from_payload(cls, payload: Mapping[str, Any], arrived_at: str = "") -> "Position | None":
+    def from_payload(cls, payload: Mapping[str, Any], arrived_at: str = "",
+                     heard_from: str = "") -> "Position | None":
         """A packet, or None when it is not one of ours.
 
         Anything at all can arrive on a broadcast port, so a packet without a
@@ -136,11 +167,25 @@ class Position:
             here = (_finite(found[0]), _finite(found[1])) if found else None
         except (IndexError, KeyError, TypeError, ValueError):
             here = None
+        ui = payload.get("ui")
         return cls(machine=machine.strip(), character=character.strip(), map_id=int(map_id),
                    x=x, y=y, z=z, facing=pair,
                    at=str(payload.get("at") or ""),
                    arrived_at=str(arrived_at or ""),
-                   source=str(payload.get("source") or ""), continent=here)
+                   source=str(payload.get("source") or ""), continent=here,
+                   map_type=_whole_or_none(payload.get("map_type")),
+                   shard_id=_whole_or_none(payload.get("shard_id")),
+                   instance=_whole_or_none(payload.get("instance")),
+                   build_id=_whole_or_none(payload.get("build_id")),
+                   ui=({str(k): bool(v) for k, v in ui.items() if isinstance(v, bool)}
+                       if isinstance(ui, Mapping) else None),
+                   mount=_whole_or_none(payload.get("mount")),
+                   camera_position=_three_or_none(payload.get("camera_position")),
+                   camera_front=_three_or_none(payload.get("camera_front")),
+                   fov=_number_or_none(payload.get("fov")),
+                   team_color_id=_whole_or_none(payload.get("team_color_id")),
+                   ui_tick=_whole_or_none(payload.get("ui_tick")),
+                   heard_from=str(heard_from or payload.get("heard_from") or ""))
 
     def payload(self) -> dict[str, Any]:
         said = {"machine": self.machine, "character": self.character, "map_id": self.map_id,
@@ -150,6 +195,12 @@ class Position:
             said["source"] = self.source
         if self.continent is not None:
             said["continent"] = list(self.continent)
+        # Every row carries every field block 16 added, null where the feed did
+        # not say it, so a reader never has to guess which kind of row it holds.
+        for name in NEW_FIELDS:
+            value = getattr(self, name)
+            said[name] = (list(value) if isinstance(value, tuple)
+                          else dict(value) if isinstance(value, Mapping) else value)
         return said
 
     def inches(self) -> tuple[float, float]:
@@ -229,6 +280,30 @@ def facing_angle(position: "Position | None", found: Any) -> float | None:
     return round(math.degrees(math.atan2(across, -down)) % 360.0, 1)
 
 
+def _whole_or_none(value: Any) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return int(number) if math.isfinite(number) and number == int(number) else None
+
+
+def _number_or_none(value: Any) -> float | None:
+    try:
+        return _finite(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _three_or_none(value: Any) -> tuple[float, float, float] | None:
+    try:
+        return (_finite(value[0]), _finite(value[1]), _finite(value[2])) if value else None
+    except (IndexError, KeyError, TypeError, ValueError):
+        return None
+
+
 def _finite(value: Any) -> float:
     """A number that is a number: not text, not a list, not NaN, not infinity."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
@@ -303,7 +378,44 @@ UNREADABLE_NOTHING = "the position file was unreadable, and no packet before it 
 def _row_position(row: Any) -> Position | None:
     if not isinstance(row, Mapping) or not isinstance(row.get("position"), Mapping):
         return None
-    return Position.from_payload(row["position"], arrived_at=str(row.get("arrived_at") or ""))
+    return Position.from_payload(row["position"], arrived_at=str(row.get("arrived_at") or ""),
+                                 heard_from=str(row.get("heard_from") or ""))
+
+
+def track_row(position: Position) -> dict[str, Any]:
+    """One row of a track file: the position with every field, when it arrived
+    here, and which feed brought it (block 16, section 5)."""
+    return {"position": position.payload(), "arrived_at": position.arrived_at,
+            "heard_from": position.heard_from}
+
+
+class Chooser:
+    """One machine's position from two feeds (block 16, section 5).
+
+    Compass's own packets are kept while any arrived for that machine in the
+    last five seconds, and Black Box's otherwise; never both for the same
+    second.  One of these is shared by the recorder's two ears.
+    """
+
+    def __init__(self, prefer_seconds: float = PREFER_COMPASS_SECONDS) -> None:
+        self.prefer_seconds = float(prefer_seconds)
+        self._lock = threading.Lock()
+        self._compass_at: dict[str, _dt.datetime] = {}
+        self._second: dict[str, str] = {}
+
+    def wanted(self, machine: str, heard_from: str, arrived: _dt.datetime) -> bool:
+        second = arrived.astimezone(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S")
+        with self._lock:
+            if heard_from == COMPASS:
+                self._compass_at[machine] = arrived
+            else:
+                last = self._compass_at.get(machine)
+                if last is not None and 0 <= (arrived - last).total_seconds() < self.prefer_seconds:
+                    return False
+            if self._second.get(machine) == second:
+                return False
+            self._second[machine] = second
+            return True
 
 
 def _last_whole_line(state_dir: str | Path) -> Position | None:
@@ -365,7 +477,8 @@ def _clock_of(stamp: Any) -> str:
     return when.astimezone().strftime("%H:%M") if when is not None else "?"
 
 
-def keep(state_dir: str | Path, payload: Mapping[str, Any], arrived: _dt.datetime) -> Position | None:
+def keep(state_dir: str | Path, payload: Mapping[str, Any], arrived: _dt.datetime,
+         heard_from: str = "") -> Position | None:
     """Write the newest packet down and add it to the day's line file.
 
     Both, every time: the newest is what the two screens read, and the day's
@@ -373,14 +486,19 @@ def keep(state_dir: str | Path, payload: Mapping[str, Any], arrived: _dt.datetim
     whose every number is a number reaches either: NaN was once written into
     both, and neither was JSON after it.
     """
-    from gw2api.storage import replace_patiently
-
-    position = Position.from_payload(payload, arrived_at=arrived.isoformat())
+    position = Position.from_payload(payload, arrived_at=arrived.isoformat(), heard_from=heard_from)
     if position is None:
         return None
+    return keep_position(state_dir, position, arrived)
+
+
+def keep_position(state_dir: str | Path, position: Position, arrived: _dt.datetime) -> Position:
+    """latest.json and the day's line file, for a position already read."""
+    from gw2api.storage import replace_patiently
+
     folder = folder_of(state_dir)
     folder.mkdir(parents=True, exist_ok=True)
-    row = {"position": position.payload(), "arrived_at": position.arrived_at}
+    row = track_row(position)
     line = json.dumps(row, allow_nan=False) + "\n"
     path = path_of(state_dir)
     tmp = path.with_suffix(path.suffix + ".tmp")
@@ -421,8 +539,15 @@ class Listener:
 
     def __init__(self, state_dir: str | Path, *, port: int = PORT, logger: Any = None,
                  now: Callable[[], _dt.datetime] | None = None,
-                 retry_seconds: float = RETRY_SECONDS, share_port: bool = True) -> None:
+                 retry_seconds: float = RETRY_SECONDS, share_port: bool = True,
+                 heard_from: str = BLACKBOX, chooser: "Chooser | None" = None) -> None:
         self.state_dir = Path(state_dir)
+        #: Which feed this ear hears (block 16, section 5): Black Box's port or
+        #: Compass's own; the chooser, shared by the two, keeps one per second.
+        self.heard_from = heard_from
+        self.chooser = chooser
+        #: Packets another feed already answered for that machine and second.
+        self.skipped = 0
         #: False for a viewer's window: it must never share the port with a
         #: recorder on the same PC, or the two would split its packets.
         self.share_port = share_port
@@ -527,8 +652,15 @@ class Listener:
         if not isinstance(payload, Mapping):
             self._drop()
             return None
+        arrived = self.now()
         try:
-            position = keep(self.state_dir, payload, self.now())
+            position = Position.from_payload(payload, arrived_at=arrived.isoformat(), heard_from=self.heard_from)
+            if position is not None and self.chooser is not None \
+                    and not self.chooser.wanted(position.machine, self.heard_from, arrived):
+                self.skipped += 1
+                return None
+            if position is not None:
+                position = keep_position(self.state_dir, position, arrived)
         except OSError as exc:
             self._fault("could not write", f"could not write the position down: {exc}")
             return None
@@ -591,10 +723,14 @@ def _no_constants(word: str) -> Any:
 
 
 def from_words(position: Position) -> str:
-    """"from this PC's game", or "from CHINO-DESKTOP" when a packet brought it."""
+    """"from this PC's game", or "from CHINO-DESKTOP by Compass" / "by Black Box"
+    when a packet brought it (block 16, section 5: which feed it hears)."""
     if position.source:
         return f"from {position.source}"
-    return f"from {position.machine}" if position.machine else ""
+    if not position.machine:
+        return ""
+    by = HEARD_WORDS.get(position.heard_from)
+    return f"from {position.machine}" + (f" by {by}" if by else "")
 
 
 def where_words(position: Position, found_name: str, now: _dt.datetime) -> str:
@@ -620,7 +756,8 @@ def health_clause(position: Position | None, found_name: str, now: _dt.datetime,
     return f"{said} · {problem}" if problem else said
 
 
-__all__ = ["PORT", "DIRNAME", "LATEST", "INCHES_PER_METRE", "Z_SIGN", "STALE_SECONDS", "GONE_SECONDS",
+__all__ = ["PORT", "COMPASS_PORT", "COMPASS", "BLACKBOX", "HEARD_WORDS", "NEW_FIELDS", "Chooser", "track_row",
+           "keep_position", "DIRNAME", "LATEST", "INCHES_PER_METRE", "Z_SIGN", "STALE_SECONDS", "GONE_SECONDS",
            "NONE_YET", "Position", "Listener", "folder_of", "path_of", "day_path",
            "inches_of", "metres_on_the_map", "facing_angle",
            "read_latest", "read_latest_said", "keep", "health_clause", "where_words", "from_words",

@@ -3575,6 +3575,10 @@ class AppState:
     def start_background(self) -> None:
         def run() -> None:
             self.remove_leftovers()
+            try:
+                self.start_sending()
+            except Exception as exc:  # noqa: BLE001 - a position is never why a window does not open
+                self.log.warning("could not start sending the position: %s", exc)
             if self.viewer:
                 from . import records
 
@@ -3640,8 +3644,29 @@ class AppState:
         self._thread = threading.Thread(target=run, name="compass-window-data", daemon=True)
         self._thread.start()
 
+    def start_sending(self) -> None:
+        """The window on the PC he plays on sends the game's position once a
+        second while the game runs (block 16, section 5).  Where the game does
+        not run there is no block, and nothing is sent."""
+        from .maps import mumble
+        from .maps.sender import Sender
+
+        window = self.settings.window
+        self._sender = Sender(reader=mumble.Reader(), send_to=window.position_send_to,
+                              port=window.position_port, logger=self.log,
+                              on_packet=self._own_position, on_quiet=self._game_quiet)
+        self._sender.start()
+
+    def _own_position(self, packet: Mapping[str, Any], block: Any) -> None:
+        """What the window does with each packet it sends, besides sending it."""
+
+    def _game_quiet(self, now: _dt.datetime) -> None:
+        """A second in which the game's block did not tick here."""
+
     def stop(self) -> None:
         self._stop.set()
+        if getattr(self, "_sender", None) is not None:
+            self._sender.stop()
         if self._listener is not None:
             self._listener.stop()
         if self.copy_keeper is not None:

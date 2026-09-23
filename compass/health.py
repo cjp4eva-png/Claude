@@ -396,6 +396,9 @@ def _recorder_row(settings: Settings, now: _dt.datetime) -> Row:
         notes.append(str(feed["problem"]))
     if feed.get("dropped_words"):
         notes.append(str(feed["dropped_words"]))
+    # Compass's own port, when it cannot listen (block 16, section 5).
+    if feed.get("compass_problem"):
+        notes.append(str(feed["compass_problem"]))
     quiet = _too_quiet(health.get("checked_at"), now)
     if running is None or quiet:
         trailing = (f"Last price sweep {when(last.get('finished_at'))} · "

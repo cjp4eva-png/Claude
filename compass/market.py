@@ -247,7 +247,17 @@ class MarketRecorder:
         # what listens for the position Black Box broadcasts from the PC that
         # plays.  It is opened in run_forever, not here: making a recorder must
         # not take a port.
-        self.positions = PositionListener(settings.storage.state_directory, logger=self.log)
+        self._choose_position = position_feed.Chooser()
+        self.positions = PositionListener(settings.storage.state_directory, logger=self.log,
+                                          heard_from=position_feed.BLACKBOX, chooser=self._choose_position)
+        # And Compass's own port (block 16, section 5): the window on the PC he
+        # plays on sends the game's whole block there.  One chooser for the two:
+        # a machine's Compass packets while any arrived in the last five
+        # seconds, its Black Box packets otherwise, never both for one second.
+        self.compass_positions = PositionListener(
+            settings.storage.state_directory, port=int(getattr(settings.window, "position_port", 0)
+                                                        or position_feed.COMPASS_PORT),
+            logger=self.log, heard_from=position_feed.COMPASS, chooser=self._choose_position)
         self._transactions_reason: str | None = None
         self._transactions_checked = False
         self.schedule: dict[str, dict[str, Any]] = self._load_schedule()
@@ -1335,6 +1345,7 @@ class MarketRecorder:
             archive=str(self.archive_root)))
         self.remove_leftovers()
         self.positions.start()
+        self.compass_positions.start()
         self._stop_event = stop
         self._start_publishing()
         self._start_merging()
@@ -1360,6 +1371,7 @@ class MarketRecorder:
             if self.clock.wait(wait, stop):
                 break
         self.positions.stop()
+        self.compass_positions.stop()
         self.moves_folder.stop()
         if self.publishing is not None:
             self.publishing.stop()
@@ -1527,6 +1539,13 @@ class MarketRecorder:
                 "problem": self.positions.problem,
                 # A port another program holds turns the row red until it listens.
                 "port_held": self.positions.port_held,
+                # Compass's own port (block 16, section 5), and the packets each
+                # feed lost to the other for the same machine and second.
+                "compass_port": self.compass_positions.port,
+                "compass_kept": self.compass_positions.kept,
+                "compass_problem": self.compass_positions.problem,
+                "compass_port_held": self.compass_positions.port_held,
+                "skipped": self.positions.skipped + self.compass_positions.skipped,
             },
             # Every folder it could not write, in one sentence each, until a
             # write there works again; and the log lines it could not write.

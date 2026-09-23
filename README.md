@@ -424,6 +424,8 @@ which line to look at and why.
 | Setting | Default | What it does |
 |---|---|---|
 | `browser` | _empty_ | Leave empty to open the Compass window through the Windows web engine (the WebView2 runtime, which Windows keeps updated on its own; the Edge browser is not needed). To use an installed browser in app mode instead, put its full path here, for example C:\Program Files\Google\Chrome\Application\chrome.exe. |
+| `position_port` | `41327` | Compass's own position port (block 16): the window on the PC you play on sends the game's position there once a second while the game runs, and the recorder listens on it beside Black Box's 41326. The same number on both PCs. |
+| `position_send_to` | `255.255.255.255` | Where the window sends the game's position: the home network's broadcast address, as Black Box does, or the recording PC's name or address. |
 | `port` | `0` | The port the local server listens on, on this computer only (127.0.0.1). 0 lets Windows pick a free one each time; set a number if you want the address to stay the same. |
 
 #### `viewer` — a PC that only views what another PC publishes: the copy it keeps on its own disk

@@ -82,7 +82,7 @@ class WhatArrivesTests(unittest.TestCase):
         self.assertEqual(3, calls["n"], "it went on reading after the error")
 
     def test_a_write_that_fails_is_said_and_the_next_one_that_works_takes_it_away(self) -> None:
-        with mock.patch.object(feed, "keep", side_effect=PermissionError(5, "Access is denied")):
+        with mock.patch.object(feed, "keep_position", side_effect=PermissionError(5, "Access is denied")):
             self.assertIsNone(self.ear.take(raw(a_packet())))
         self.assertTrue(self.ear.problem.startswith("could not write the position down"), self.ear.problem)
         self.assertIsNotNone(self.ear.take(raw(a_packet())))

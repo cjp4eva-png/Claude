@@ -183,6 +183,8 @@
   },
   "window": {
     "browser": null,
+    "position_port": 41327,
+    "position_send_to": "255.255.255.255",
     "port": 0
   },
   "viewer": {

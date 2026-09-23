@@ -465,6 +465,13 @@ OPTIONS: tuple[Option, ...] = (
            "WebView2 runtime, which Windows keeps updated on its own; the Edge browser is not "
            "needed). To use an installed browser in app mode instead, put its full path here, "
            "for example C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe."),
+    Option("window.position_port", NUMBER, 41327,
+           "Compass's own position port (block 16): the window on the PC you play on sends the "
+           "game's position there once a second while the game runs, and the recorder listens on it "
+           "beside Black Box's 41326. The same number on both PCs."),
+    Option("window.position_send_to", TEXT, "255.255.255.255",
+           "Where the window sends the game's position: the home network's broadcast address, as "
+           "Black Box does, or the recording PC's name or address."),
     Option("window.port", NUMBER, 0,
            "The port the local server listens on, on this computer only (127.0.0.1). 0 lets "
            "Windows pick a free one each time; set a number if you want the address to stay "
@@ -906,6 +913,9 @@ class WindowSettings:
 
     browser: str = ""
     port: int = 0
+    #: Compass's own position port and where the window sends to (block 16, section 5).
+    position_port: int = 41327
+    position_send_to: str = "255.255.255.255"
 
 
 @dataclass(frozen=True)
@@ -1153,7 +1163,9 @@ def settings_from_values(
         graph=GraphSettings(currency_values=dict(values["graph.currency_values"])),
         viewer=viewer,
         window=WindowSettings(browser=expand_path(str(values["window.browser"]), env) if values["window.browser"] else "",
-                              port=int(values["window.port"])),
+                              port=int(values["window.port"]),
+                              position_port=int(values["window.position_port"]),
+                              position_send_to=str(values["window.position_send_to"] or "255.255.255.255")),
         api_key=api_key,
         api_key_source=key_source,
         config_path=config_path,
