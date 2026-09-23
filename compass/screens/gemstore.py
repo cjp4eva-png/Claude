@@ -154,6 +154,8 @@ def row(state: G.State, *, yours: Any = None, gold: int | None = None, now: _dt.
         "item_id": state.item_id, "fold": state.fold,
         # A bundle, or a thing with no chat code of its own, shows no chip.
         "code": "" if state.kind == G.BUNDLE else state.chat_link,
+        # Two rows share this name: what tells this one apart (block 15, section 6a).
+        "apart": state.apart,
         "state": cell["words"], "state_sub": cell["sub"], "muted": cell["muted"],
         "sale": G.sale_words(state, now), "on_sale": bool(state.in_store and state.on_sale),
         "kind": state.kind, "gems": state.price_now, "was": was, "many": state.per if state.per > 1 else None,

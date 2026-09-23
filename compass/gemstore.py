@@ -80,7 +80,9 @@ STATES_FILENAME = "gemstore-states.json"
 #: The version of the rules that made a pass's states (block 14, section 5d).  A
 #: change of rules is not a change in the store: when the saved states were made
 #: by other rules, the pass saves the new ones and writes no line.
-RULES_VERSION = "2"
+#: "3" since block 15, section 6a: one row per thing, so a row stands for every
+#: listing of it and the keys of the folded listings are gone from the states.
+RULES_VERSION = "3"
 HISTORY = "history"
 
 # ------------------------------------------------------------ the rules' numbers --
@@ -227,6 +229,8 @@ class Sources:
     reference_dir: Path
     catalogue: dict[str, dict[str, Any]] = field(default_factory=dict)
     schedule: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    #: The store's sections by their GUID, as the schedule's rows name them.
+    categories: dict[str, str] = field(default_factory=dict)
     build: int | None = None
     #: The last real date the schedule reaches, and when the catalogue was fetched.
     schedule_reaches: _dt.datetime | None = None
@@ -374,6 +378,8 @@ def _read(root: Path, *, items: bool, viewer: bool) -> Sources:
     if not catalogue:
         found.missing.append("the game's own store catalogue is not loaded")
     found.build = catalogue.get("build")
+    found.categories = {str(guid): str(row.get("name") or "")
+                        for guid, row in (catalogue.get("categories") or {}).items() if isinstance(row, Mapping)}
     found.catalogue = {str(guid): dict(entry) for guid, entry in (catalogue.get("items") or {}).items()
                        if isinstance(entry, Mapping) and str(entry.get("name") or "").strip()}
     reaches: list[_dt.datetime] = []
@@ -579,6 +585,42 @@ class Thing:
         return self._entries
 
     _entries: list[dict[str, Any]] = field(default_factory=list)
+    #: The wiki page its facts were read from: what says two listings are one
+    #: thing (block 15, section 6a).
+    page: str = ""
+    #: The store's listings this row stands for: itself first, then every other
+    #: listing of the same thing folded into it.
+    listings: list["Thing"] = field(default_factory=list)
+    #: What tells it from another row of the same name, when there is one.
+    apart: str = ""
+
+    @property
+    def code(self) -> int | None:
+        """The catalogue's item id - which is the chat code - or None for a bundle."""
+        return int(self.entry.get("id") or 0) or None
+
+    @property
+    def every(self) -> list["Thing"]:
+        return self.listings or [self]
+
+    @property
+    def keys(self) -> list[str]:
+        """Its key and the keys of the listings folded into it: a star on any counts."""
+        return list(dict.fromkeys([self.key] + [one.key for one in self.every]))
+
+    @property
+    def hidden(self) -> bool:
+        """Kept out of the store's own listings: every listing of it is."""
+        return all("hidden" in (one.entry.get("flags") or ()) for one in self.every)
+
+    @property
+    def contents(self) -> dict[str, int]:
+        """What is in it: its own listing's contents, else the first folded listing's that has any."""
+        for one in self.every:
+            found = one.entry.get("contents") or {}
+            if found:
+                return {str(guid): int(count or 1) for guid, count in found.items()}
+        return {}
 
 
 def things(sources: Sources) -> list[Thing]:
@@ -609,7 +651,202 @@ def things(sources: Sources) -> list[Thing]:
         thing = Thing(key=f"name:{name}", name=name, list_names=[name])
         _join(thing, sources)
         out.append(thing)
+    return tell_apart(one_per_thing(out), sources)
+
+
+def one_per_thing(found: list[Thing]) -> list[Thing]:
+    """One row per THING (block 15, section 6a; list item 87).
+
+    The catalogue keeps several listings for one thing - the cape skin and the
+    bundle that sells it with its straps, the gathering-tool pack twice with one
+    of them hidden - and the screen showed each: 78 names on 158 rows on 21
+    September, Infinite Volatile Magic Gathering Tools twice in Always with the
+    rotation date on one of them.  Listings that are the same thing - the same
+    chat code, or the same wiki page - are folded into one, which carries every
+    fact any of them has.  Two listings with different chat codes really are
+    different items (Jack-in-the-Box Scythe 44876, soulbound, and 48934, account
+    bound): both stay, and tell_apart says what tells them apart.  A listing
+    with no chat code on a page that has two goes with neither.
+    """
+    parent = list(range(len(found)))
+
+    def root(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    def join(a: int, b: int) -> None:
+        parent[root(b)] = root(a)
+
+    by_code: dict[int, list[int]] = {}
+    for n, thing in enumerate(found):
+        if thing.code:
+            by_code.setdefault(thing.code, []).append(n)
+    for ones in by_code.values():
+        for n in ones[1:]:
+            join(ones[0], n)
+    # The wiki keeps "Emblazoned Cape (package)" beside "Emblazoned Cape", the
+    # cape sold with its straps and the cape itself: one thing, so the page is
+    # read the way the list names are joined - "(package)", "(item)" and the
+    # game's name in front set aside.
+    by_page: dict[str, list[int]] = {}
+    for n, thing in enumerate(found):
+        by_page.setdefault(_join_key(thing.page or thing.name), []).append(n)
+    for ones in by_page.values():
+        if len({found[n].code for n in ones if found[n].code}) <= 1:
+            for n in ones[1:]:
+                join(ones[0], n)
+    groups: dict[int, list[Thing]] = {}
+    for n, thing in enumerate(found):
+        groups.setdefault(root(n), []).append(thing)
+    return [_fold(ones) for ones in groups.values()]
+
+
+def _fold(ones: list[Thing]) -> Thing:
+    """The listings of one thing as one row: the listing with a chat code that the
+    store shows leads, and the others are folded into it."""
+    if len(ones) == 1:
+        return ones[0]
+
+    def rank(pair: tuple[int, Thing]) -> tuple[int, int, int, int]:
+        # A chat code first, then a listing the store shows, then the one whose
+        # name is the wiki page's own, then the catalogue's order.
+        n, thing = pair
+        return (0 if thing.code else 1, 1 if "hidden" in (thing.entry.get("flags") or ()) else 0,
+                0 if _join_key(thing.name) == _join_key(thing.page or thing.name) else 1, n)
+
+    lead = min(enumerate(ones), key=rank)[1]
+    rest = [one for one in ones if one is not lead]
+    lead.listings = [lead, *rest]
+    lead.list_names = sorted(set(lead.list_names).union(*(one.list_names for one in rest)))
+    seen: set[tuple[Any, ...]] = set()
+    schedule: list[dict[str, Any]] = []
+    for one in ones:
+        for row in one.schedule:
+            mark = (row["start"], row["end"], row.get("category"))
+            if mark not in seen:
+                seen.add(mark)
+                schedule.append(row)
+    lead.schedule = sorted(schedule, key=lambda r: r["start"])
+    entries: list[dict[str, Any]] = []
+    had: set[int] = set()
+    for one in ones:
+        for entry in one.list_entries:
+            if id(entry) not in had:
+                had.add(id(entry))
+                entries.append(entry)
+    lead._entries = entries
+    if not lead.history:
+        for one in rest:
+            if one.history:
+                lead.history, lead.periods, lead.renamed_to = one.history, one.periods, one.renamed_to
+                break
+    if lead.item is None and not lead.code:
+        lead.item = next((one.item for one in rest if one.item is not None), None)
+    return lead
+
+
+def by_guid_of(found: Iterable[Thing]) -> dict[str, Thing]:
+    """Every listing's GUID -> the row that stands for it, a folded listing's too."""
+    out: dict[str, Thing] = {}
+    for thing in found:
+        for one in thing.every:
+            if one.guid:
+                out[one.guid] = thing
     return out
+
+
+def aliases_of(found: Iterable[Thing]) -> dict[str, str]:
+    """A folded listing's key -> the key of the row that stands for it: a star on
+    either counts for the row, and its reminder follows it (block 15, section 6a)."""
+    return {alias: thing.key for thing in found for alias in thing.keys if alias != thing.key}
+
+
+def chat_link_of(item_id: int | None) -> str:
+    """The game's chat code for an item id, written as the API writes it."""
+    if not item_id:
+        return ""
+    import base64
+
+    return "[&" + base64.b64encode(bytes([2, 1]) + int(item_id).to_bytes(3, "little") + b"\x00").decode("ascii") + "]"
+
+
+#: Two rows share a name (block 15, section 6a): what tells this one apart.
+APART = "{count} things share this name · this one: {facts}"
+APART_INSIDE = "sold inside {bundle}"
+APART_SECTION = "in the store's {section} section"
+APART_HIDDEN = "a listing the store keeps hidden"
+APART_SHOWN = "a listing the store shows"
+APART_SOULBOUND = "Soulbound on Use"
+APART_ACCOUNT_BOUND = "Account Bound on Use"
+APART_BUNDLE = "a bundle holding {things}"
+APART_CODE = "chat code {code}"
+#: How many facts besides the chat code a row says.
+APART_FACTS = 2
+
+
+def _holders(sources: Sources) -> dict[str, list[str]]:
+    """Which bundles of the catalogue hold each listing, by the listing's GUID."""
+    out: dict[str, list[str]] = {}
+    for entry in sources.catalogue.values():
+        for guid in (entry.get("contents") or {}):
+            out.setdefault(str(guid), []).append(str(entry.get("name") or "").strip())
+    return {guid: sorted(set(names)) for guid, names in out.items()}
+
+
+def _facts_of(thing: Thing, sources: Sources, holders: Mapping[str, list[str]]) -> list[tuple[str, str]]:
+    """The facts that can tell a row from another of its name, in the order they
+    are said: which bundle sells it and the store's section (the catalogue's own
+    fields), the item's binding, whether the store shows the listing, and the
+    chat code."""
+    inside = sorted({name for one in thing.every for name in holders.get(one.guid, ())})
+    held = [str((sources.catalogue.get(guid) or {}).get("name") or "").strip() for guid in thing.contents]
+    held = [name for name in held if name]
+    sections = [sources.categories.get(str(row.get("category") or ""), "") for row in thing.schedule]
+    sections = [name for name in sections if name]
+    flags = set((thing.item or {}).get("flags") or ())
+    bound = (APART_SOULBOUND if "SoulBindOnUse" in flags
+             else APART_ACCOUNT_BOUND if "AccountBindOnUse" in flags else "")
+    # The chat code is the catalogue's own item id, never the API item's: an
+    # API item found by name would give two listings the one code.
+    code = chat_link_of(thing.code)
+    return [("inside", APART_INSIDE.format(bundle=inside[0]) if inside else ""),
+            ("bundle", APART_BUNDLE.format(things=", ".join(held[:3])) if held else ""),
+            ("section", APART_SECTION.format(section=sections[0]) if sections else ""),
+            ("bound", bound),
+            ("shown", APART_HIDDEN if thing.hidden else APART_SHOWN),
+            ("code", APART_CODE.format(code=code) if code else "")]
+
+
+def tell_apart(found: list[Thing], sources: Sources) -> list[Thing]:
+    """Rows that still share a name after the join say what tells them apart,
+    and say which fact it is.  A fact is said only where it differs between the
+    rows; the chat code, which always does, comes last."""
+    by_name: dict[str, list[Thing]] = {}
+    for thing in found:
+        thing.apart = ""
+        by_name.setdefault(thing.name.casefold(), []).append(thing)
+    holders = _holders(sources)
+    for ones in by_name.values():
+        if len(ones) < 2:
+            continue
+        facts = [_facts_of(thing, sources, holders) for thing in ones]
+        for thing, own in zip(ones, facts):
+            said: list[str] = []
+            code = ""
+            for label, words in own:
+                if not words:
+                    continue
+                if label == "code":
+                    code = words
+                    continue
+                others = [dict(other).get(label, "") for other in facts if other is not own]
+                if any(other != words for other in others):
+                    said.append(words)
+            said = said[:APART_FACTS] + ([code] if code else [])
+            thing.apart = APART.format(count=len(ones), facts=", ".join(said))
+    return found
 
 
 def _catalogue_guid(name: str, by_name: Mapping[str, list[str]], sources: Sources) -> str:
@@ -651,6 +888,7 @@ def _join(thing: Thing, sources: Sources) -> None:
     if not history:
         history = sources.histories.get(thing.name) or {}
     thing.history = dict(history)
+    thing.page = str(history.get("page") or "") or thing.name
     thing.renamed_to = str(history.get("redirect") or "")
     thing.periods = periods_of(history)
     thing.schedule = list(sources.schedule.get(thing.guid, ())) if thing.guid else []
@@ -744,6 +982,8 @@ class State:
     contents: list[dict[str, Any]] = field(default_factory=list)
     renamed_to: str = ""
     hidden: bool = False
+    #: Two rows share this name: what tells this one apart (block 15, section 6a).
+    apart: str = ""
     #: An earlier price in "Gem Store/data (historical)": in the store before, undated.
     returning_by_price: bool = False
     #: A thing always in the store that is also on the game's rotation (block 14,
@@ -765,7 +1005,7 @@ def state_of(thing: Thing, sources: Sources, now: _dt.datetime,
     """What this thing is doing at ``now``, by the rules of block 13, section 3."""
     now = now.astimezone(_dt.timezone.utc)
     said = State(key=thing.key, name=thing.name, guid=thing.guid, item_id=thing.item_id,
-                 renamed_to=thing.renamed_to, hidden="hidden" in (thing.entry.get("flags") or ()))
+                 renamed_to=thing.renamed_to, hidden=thing.hidden, apart=thing.apart)
     _where_it_is(said, thing, sources, now)
     _its_past(said, thing, sources, now)
     _its_price(said, thing, sources, now)
@@ -974,7 +1214,7 @@ def _what_it_is(said: State, thing: Thing, sources: Sources, by_guid: Mapping[st
         said.icon, said.icon_from = str(thing.history["icon"]), "the wiki's icon file"
     elif said.picture:
         said.icon, said.icon_from = said.picture, "the official store picture"
-    for guid, count in (thing.entry.get("contents") or {}).items():
+    for guid, count in thing.contents.items():
         part = by_guid.get(str(guid))
         if part is None:
             entry = sources.catalogue.get(str(guid)) or {}
@@ -1029,13 +1269,15 @@ def yours_of(thing: Thing, account: Any, sources: Sources,
     index = sources.unlocks
     if index is None:
         return None
-    contents = thing.entry.get("contents") or {}
-    if contents:
-        parts = [(by_guid or {}).get(str(guid)) for guid in contents]
-        return owns_parts([part.item for part in parts if part is not None], account, index)
-    answer = owns(thing.item, account, index)
+    # Its own item answers first: a joined row is the item, whatever bundle also
+    # sells it (block 15, section 6a); a bundle answers through its parts.
+    answer = owns(thing.item, account, index) if thing.item is not None else None
     if answer is not None:
         return answer
+    contents = thing.contents
+    if contents:
+        parts = [(by_guid or {}).get(str(guid)) for guid in contents]
+        return owns_parts([part.item for part in parts if part is not None and part is not thing], account, index)
     # The store sells some unlocks as a container of the same name ("Witch's
     # Outfit", item 36379, holds the outfit's own unlock item 65201, which the
     # outfits list names).  The other API item of exactly that name answers -
@@ -1049,8 +1291,7 @@ def yours_of(thing: Thing, account: Any, sources: Sources,
 def everything(sources: Sources, now: _dt.datetime) -> list[State]:
     """Every thing's state at ``now``."""
     found = things(sources)
-    by_guid = {thing.guid: thing for thing in found if thing.guid}
-    return [state_of(thing, sources, now, by_guid=by_guid) for thing in found]
+    return [state_of(thing, sources, now, by_guid=by_guid_of(found)) for thing in found]
 
 
 # ---------------------------------------------------------------- the words --
@@ -1506,7 +1747,8 @@ def read_changes_at(path: Path, *, since: str = "") -> list[Change]:
 
 __all__ = ["Sources", "Thing", "State", "Period", "Change", "load", "things", "everything", "state_of",
            "kind_of", "state_words", "sale_words", "in_the_store_words", "habit_words", "day_words",
-           "rotation_words", "RULES_VERSION",
+           "rotation_words", "RULES_VERSION", "one_per_thing", "tell_apart", "by_guid_of", "aliases_of",
+           "chat_link_of", "APART",
            "date_words", "days_until", "snapshot", "changes_between_states", "note_what_changed",
            "changes_for", "read_changes", "read_changes_at", "changes_path", "states_path", "write_changes",
            "FOLDS", "FOLD_NOW", "FOLD_ALWAYS", "FOLD_COMING", "FOLD_OUT", "SCHEDULE", "PAGE", "LIST",

@@ -2498,10 +2498,12 @@ class AppState:
         if kept is not None and sources is kept["sources"] and kept["now"] <= now < kept["until"]:
             return kept
         found = gemstore.things(sources)
-        by_guid = {thing.guid: thing for thing in found if thing.guid}
+        by_guid = gemstore.by_guid_of(found)
         states = {thing.key: gemstore.state_of(thing, sources, now, by_guid=by_guid) for thing in found}
         view = {"now": now, "until": gemstore.next_turn(now), "sources": sources,
-                "things": {thing.key: thing for thing in found}, "by_guid": by_guid, "states": states}
+                "things": {thing.key: thing for thing in found}, "by_guid": by_guid, "states": states,
+                # A folded listing's key -> its row's key (block 15, section 6a).
+                "aliases": gemstore.aliases_of(found)}
         with self.lock:
             self._store_view = view
         self._warm_the_ways(sources)
@@ -2549,6 +2551,20 @@ class AppState:
         except OSError:
             return (None, None)
 
+    def _his_stars(self, view: Mapping[str, Any]) -> tuple[set[str], list[Any]]:
+        """His stars as the rows know them: a star on a listing folded into a row
+        counts for the row, and its reminder follows it (block 15, section 6a).
+        Two stars on one thing are one, the latest."""
+        from dataclasses import replace
+
+        aliases = view.get("aliases") or {}
+        kept: dict[str, Any] = {}
+        for star in self.stars().watched():
+            key = aliases.get(star.key, star.key)
+            if key not in kept or star.at >= kept[key].at:
+                kept[key] = replace(star, key=key)
+        return set(kept), list(kept.values())
+
     def gemstore_screen(self, now: _dt.datetime | None = None) -> dict[str, Any]:
         """The Gem store tab (block 13, section 6): every thing of the store, its
         state, "yours?", today's gold, the stars and the two boxes.
@@ -2580,8 +2596,8 @@ class AppState:
                     if (exchange is not None and state.price_now) else None)
             rows.append(screen.row(state, yours=yours, gold=gold, now=when))
         try:
-            stars = self.stars()
-            starred, boxes = stars.keys(), gemstore.watched(view["states"], stars.watched(), when)
+            starred, watched = self._his_stars(view)
+            boxes = gemstore.watched(view["states"], watched, when)
         except Exception as exc:  # noqa: BLE001 - an unreadable star file is said, never fatal
             self.log.warning("gem store stars not read: %s", exc)
             starred, boxes = set(), gemstore.watched(view["states"], [], when)
@@ -2599,7 +2615,8 @@ class AppState:
         from .screens import gemstore as screen
 
         view = self.store_view(now)
-        state = view["states"].get(str(key or ""))
+        key = (view.get("aliases") or {}).get(str(key or ""), str(key or ""))
+        state = view["states"].get(key)
         if state is None:
             return {"error": "the store has no such thing"}
         sources = view["sources"]
@@ -2614,9 +2631,19 @@ class AppState:
             return {"error": "which thing? the star came without one"}
         name = str(body.get("name") or "").strip()
         on = bool(body.get("on"))
-        state = self.store_view()["states"].get(key)
+        view = self.store_view()
+        aliases = view.get("aliases") or {}
+        key = aliases.get(key, key)                    # a folded listing's star lands on its row
+        state = view["states"].get(key)
         stars = self.stars()
         stars.set(key, name or (state.name if state is not None else key), on)
+        if not on:
+            # Off is off for the row: a star still on a listing folded into it
+            # would light the row again (block 15, section 6a).
+            for alias, row in aliases.items():
+                kept = stars.stars.get(alias)
+                if row == key and kept is not None and kept.on:
+                    stars.set(alias, kept.name, False)
         self.log.info("gem store star %s", fields(thing=name or key, on=on))
         # The two boxes come back with the answer: the page redraws them from
         # what was kept, never from what it guessed.
@@ -2626,7 +2653,7 @@ class AppState:
         """Which things are starred, and the two boxes (block 13, 5b and 5c)."""
         boxes = self.watched_in_the_store(now)
         try:
-            starred = sorted(self.stars().keys())
+            starred = sorted(self._his_stars(self.store_view(now))[0])
         except Exception:  # noqa: BLE001 - an unreadable file is said in the log, never fatal
             starred = []
         return {"starred": starred, "watched": boxes["watched"], "says": boxes["says"]}
@@ -2637,7 +2664,7 @@ class AppState:
 
         view = self.store_view(now)
         try:
-            stars = self.stars().watched()
+            stars = self._his_stars(view)[1]
         except Exception as exc:  # noqa: BLE001 - an unreadable file is said, never fatal
             self.log.warning("gem store stars not read: %s", exc)
             stars = []
@@ -2695,7 +2722,11 @@ class AppState:
         # Of what moved in the store since he last looked, only what he watches,
         # and only arrivals, returns, sales and departures (block 13, 5e).
         try:
-            starred = self.stars().keys()
+            # The change lines carry the key of their day: a row's and its folded
+            # listings' keys alike count for a starred row (block 15, section 6a).
+            view = self.store_view()
+            starred = self._his_stars(view)[0]
+            starred |= {alias for alias, row in (view.get("aliases") or {}).items() if row in starred}
         except Exception:  # noqa: BLE001 - no stars read is no stars
             starred = set()
         from .gemstore import watched_changes

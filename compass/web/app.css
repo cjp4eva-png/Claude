@@ -725,6 +725,7 @@ dialog .err{color:var(--down);font-size:12px}
 .gssale{color:var(--warn);font-size:12px;border:1px solid var(--warn);border-radius:3px;padding:0 5px;margin-left:6px;white-space:nowrap}
 .gswas{color:var(--muted);font-size:11.5px;text-decoration:line-through}
 .gssub{color:var(--muted);font-size:12px}
+.gsapart{flex-basis:100%;font-size:11.5px}
 .gsown{color:var(--up)}
 .gsmore{padding:10px 8px}
 .gsfoot{padding:10px 8px 2px;font-size:12px}

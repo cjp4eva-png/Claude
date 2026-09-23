@@ -137,7 +137,8 @@
     var yours = r.yours ? (r.owned ? '<span class="gsown">' + esc(r.yours) + "</span>" : esc(r.yours)) : "";
     return '<div class="gsrow" data-key="' + esc(r.key) + '">' +
       '<div class="gscell gs-star">' + window.compassStar.html({ key: r.key, name: r.name, starred: !!state.starred[r.key] }) + "</div>" +
-      '<div class="gscell gs-item">' + icon(r) + name + chip + "</div>" +
+      '<div class="gscell gs-item">' + icon(r) + name + chip +
+        (r.apart ? '<div class="gsapart muted">' + esc(r.apart) + "</div>" : "") + "</div>" +
       '<div class="gscell gs-state">' + said + "</div>" +
       '<div class="gscell gs-kind muted">' + esc(r.kind) + "</div>" +
       '<div class="gscell gs-gems gsn">' + gems + "</div>" +

@@ -1806,19 +1806,24 @@ class PlanBuilder:
             # naming them all counts nothing twice.
             heading.needs = sorted({part.step for part in parts if part.state != DONE}
                                    | set(heading.needs))
-            # What the heading is waiting for, its parts are waiting for too: the
-            # game does not let him start them until the collection is his.
+            # What the heading is waiting for - the collection before it, which
+            # the API says comes first - its parts are waiting for too.
+            #
+            # But a part is never blocked by the collection it is a part of
+            # (block 15, section 6b; list item 90; block 14's finding 15).  The
+            # parts of a collection the game has not unlocked used to be shut
+            # with it, "for the same reason" - and Astralaria Vol. 4, sold by
+            # Grandmaster Craftsman Hobbs after crafting The Mechanism and
+            # training Scholar of Secrets, read as blocked behind Astralaria IV:
+            # The Cosmos, the very collection the book unlocks and belongs to.
+            # A part is blocked, or not, by what its own seller asks - the
+            # mastery, the skin - and its own line says so.
             gate = [name for name in heading.needs
                     if name in self.by_achievement_name and name != heading.step]
             for part in parts:
                 if part.state == DONE:
                     continue
-                if heading.state == BLOCKED and heading.unblock:
-                    # The collection itself is shut - the game has not unlocked
-                    # it - so its parts are shut with it, for the same reason.
-                    part.state = BLOCKED
-                    part.how = _join(part.how, heading.unblock)
-                elif gate:
+                if gate:
                     part.state = WAITING
                     part.needs = sorted(set(part.needs) | set(gate))
             plan.lines.extend(parts)
