@@ -67,8 +67,11 @@ def build(alerts: Alerts, *, sounds: Mapping[str, bool] | None = None,
 #: A wallet currency's row: the Drops tab's words where the worth would be, and
 #: why it never sounds, said once (block 15, section 1b; list item 86).
 NOT_A_DROP_AT_ALL = "not a drop"
-#: The reasons the log holds for a wallet currency, before this block and since.
-_A_CURRENCYS_REASONS = (NOT_A_DROP.format(why=A_CURRENCY), NOT_A_DROP.format(why=A_CURRENCY_BEFORE))
+#: The reasons the log holds for a wallet currency: since this block, before it,
+#: and the oldest rows' "not a drop: it is not a drop", which was what Astral
+#: Acclaim, Volatile Magic and Unbound Magic read before block 10.
+_A_CURRENCYS_REASONS = (NOT_A_DROP.format(why=A_CURRENCY), NOT_A_DROP.format(why=A_CURRENCY_BEFORE),
+                        NOT_A_DROP.format(why="it is not a drop"))
 
 
 def _log_row(row: Mapping[str, Any]) -> dict[str, Any]:
