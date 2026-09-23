@@ -603,6 +603,7 @@
       working(!!d.reading, d.intro || "");
       renderQuiet(d.quiet);
       state.data = d;
+      state.stamp = d.stamp || "";
       renderDoNext(d);
       renderMap(d);
       renderGauges(d);
@@ -634,12 +635,13 @@
       try { sessionStorage.removeItem(HAND_OFF); } catch (e) { /* ignore */ }
       if (state.data) { renderDoNext(state.data); }
     }
-    // Always ask again.  Showing this screen used to redraw whatever it had
-    // last been told, so a priority he had just saved, and a project he had just
-    // added, were not on it - Obsidian Light Pants still read HIGH and Conflux
-    // was not there at all, for three minutes, with no word that anything was
-    // being worked out (block 10, section 6).
-    reload();
+    // Asked again only when something it rests on moved (block 15, section 4a):
+    // a priority he had just saved, a project he had just added, move the stamp,
+    // so what block 10's section 6 fixed stays fixed - Obsidian Light Pants read
+    // HIGH for three minutes once - and a click on a tab where nothing moved
+    // draws nothing again.  The quiet line counts from this look either way.
+    window.compassStamps.whenMoved("command", state.stamp, function () { return reload(); },
+                                   function (said) { if (said && said.quiet) renderQuiet(said.quiet); });
     if (state.restoreScroll) {
       var to = state.restoreScroll;
       state.restoreScroll = 0;

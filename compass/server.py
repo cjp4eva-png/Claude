@@ -1159,6 +1159,7 @@ class AppState:
         built = {"plans": plans, "reservations": reservations, "overlaps": shared}
         with self.lock:
             self._plans, self._plans_mark = built, mark
+            self._plans_built = int(getattr(self, "_plans_built", 0)) + 1
             # Kept past the next drop: while the plans are being worked out again,
             # these are what his projects had claimed, and a safe-to-sell count
             # stands on them rather than on nothing (section 4).
@@ -1889,6 +1890,7 @@ class AppState:
             if getattr(self, "_checked", None) is None:
                 self._checked = {}
             self._checked[item_id] = read
+            self._checked_version = int(getattr(self, "_checked_version", 0)) + 1
         self.log.info("check now %s", fields(item=item.name, requests=spent))
         return {"ok": True, "item_id": item_id, "at": read["at"], "requests": spent,
                 "name": item.name}
@@ -2731,6 +2733,92 @@ class AppState:
                 "at": _dt.datetime.now(tz=_dt.timezone.utc).isoformat()})
         except OSError as exc:                  # noqa: BLE001 - a line is not the screen
             self.log.debug("could not write when he last looked: %s", exc)
+
+    # ------------------------------------------------------ what moved --
+
+    #: The tabs, and what each one's screen depends on (block 15, section 4a).
+    TABS = ("command", "market", "gemstore", "projects", "drops", "settings", "map")
+
+    def stamps(self, *, showing: str = "") -> dict[str, Any]:
+        """Per tab, the stamp of the newest thing that tab depends on: the
+        recorder's published stamps, the store files' write times, the drops
+        archive's newest row, the gem store states' save time, the trails list,
+        the position's map (block 15, section 4a; list item 94).
+
+        A few milliseconds: file write times and stamps already in memory, and
+        nothing built.  A tab redraws only when its stamp moved since it was
+        drawn.  ``showing`` names the tab he has in front of him: for the
+        Command Center that is the moment its quiet line counts from, so the
+        mark is written here and the fresh line handed back for the page to
+        draw in place.
+        """
+        from .maps.pin import path_of as pin_path
+        from .viewer import state_for_reading
+
+        started = time.perf_counter()
+        state = Path(self.settings.storage.state_directory)
+
+        def mtime(path: Path) -> str:
+            try:
+                return str(path.stat().st_mtime_ns)
+            except OSError:
+                return "-"
+
+        def read(*parts: str) -> Path:
+            return state_for_reading(self.settings, *parts)
+
+        graph = getattr(self, "graph", None)
+        market = getattr(graph, "market", None)
+        prices = str(getattr(market, "prices_at", "") or "")
+        listings = str(getattr(market, "listings_at", "") or "")
+        account = getattr(graph, "account", None)
+        holdings = str(getattr(account, "holdings_at", "") or "") + "|" + str(getattr(account, "account_at", "") or "")
+        try:
+            folded = str(self.moves.folded().get("newest") or "")
+        except Exception:                        # noqa: BLE001 - no fold is a stamp too
+            folded = ""
+        plans = str(getattr(self, "_plans_built", 0))
+        position = self.position()
+        on_map = str(getattr(position, "map_id", "") or "")
+        with self.lock:
+            checked = str(getattr(self, "_checked_version", 0))
+            chosen = str(getattr(self, "_chosen", "") or "")
+        stamps = {
+            "command": "|".join((plans, prices, holdings, mtime(state / "projects" / "projects.json"),
+                                 mtime(state / "command-center" / "mine.json"),
+                                 mtime(read("market", "gemstore-changes.jsonl")),
+                                 mtime(state / "market" / "gemstore-stars.json"),
+                                 mtime(state / "trails" / "trails.json"), on_map)),
+            "market": "|".join((prices, listings, folded, mtime(state / "market" / "watch.json"), checked)),
+            "gemstore": "|".join((mtime(read("market", "gemstore-states.json")),
+                                  mtime(state / "market" / "gemstore-stars.json"), prices)),
+            "projects": "|".join((plans, prices, holdings, mtime(state / "projects" / "projects.json"),
+                                  mtime(state / "projects" / "earned-by-playing.json"))),
+            "drops": "|".join((mtime(Path(self.settings.drops.archive_path)),
+                               str(getattr(market, "transactions_at", "") or ""), mtime(state / "ledger" / "holdbacks.json"))),
+            "settings": "|".join((mtime(state / "alerts" / "alerts.json"), mtime(state / "alerts" / "log.jsonl"))),
+            "map": "|".join((mtime(state / "trails" / "trails.json"), mtime(pin_path(state)), on_map, chosen)),
+        }
+        said: dict[str, Any] = {"stamps": stamps, "at": _dt.datetime.now(tz=_dt.timezone.utc).isoformat()}
+        if showing == "command":
+            # He has the Command Center in front of him: the quiet line counts
+            # from now, and its fresh words go back with the stamps.
+            try:
+                said["quiet"] = self.quiet_line(looked=True)
+            except Exception as exc:             # noqa: BLE001 - a line, never the answer
+                self.log.debug("the quiet line could not be worked out: %s", exc)
+        said["ms"] = round((time.perf_counter() - started) * 1000.0, 1)
+        return said
+
+    def stamped(self, name: str, payload: dict[str, Any]) -> dict[str, Any]:
+        """The tab's payload with the stamp it was built under, so the page can
+        tell later whether it has moved."""
+        try:
+            if isinstance(payload, dict) and "error" not in payload:
+                payload["stamp"] = self.stamps()["stamps"].get(name, "")
+        except Exception as exc:                 # noqa: BLE001 - a stamp, never the screen
+            self.log.debug("no stamp for %s: %s", name, exc)
+        return payload
 
     def command_search(self, text: str) -> dict[str, Any]:
         """What he can pin or add, from what the data already knows.
@@ -4681,7 +4769,7 @@ class CompassHandler(BaseHTTPRequestHandler):
                 payload["footnote"] = (projects_screen.footnote(plan) if plan
                                        else projects_screen.PLAN_FOOTNOTE)
                 payload["account"] = state.account_read(now)
-                self._json(payload)
+                self._json(state.stamped("projects", payload))
             elif path == "/api/projects/search":
                 graph, _ = state.snapshot()
                 self._json({"matches": project_matches((query.get("q") or [""])[0],
@@ -4722,8 +4810,10 @@ class CompassHandler(BaseHTTPRequestHandler):
                 if state.loaded:
                     payload["freshness"] = freshness(state.graph, now)     # type: ignore[arg-type]
                 self._json(payload)
+            elif path == "/api/stamps":
+                self._json(state.stamps(showing=(query.get("showing") or [""])[0]))
             elif path == "/api/settings":
-                self._json(state.settings_screen())
+                self._json(state.stamped("settings", state.settings_screen()))
             elif path == "/api/band":
                 self._json({"band": state.band()})
             elif path.startswith("/api/alert-sound/"):
@@ -4735,15 +4825,15 @@ class CompassHandler(BaseHTTPRequestHandler):
                     search=(query.get("search") or [""])[0],
                     at_least=int((query.get("at_least") or ["0"])[0] or 0)))
             elif path == "/api/drops":
-                self._json(state.drops_screen(
+                self._json(state.stamped("drops", state.drops_screen(
                     since=(query.get("from") or [""])[0],
                     until=(query.get("to") or [""])[0],
                     which=(query.get("filter") or [""])[0],
                     search=(query.get("q") or [""])[0].strip(),
                     at_least=_whole((query.get("worth") or ["0"])[0]),
-                    dates_set=(query.get("dates") or [""])[0] == "set"))
+                    dates_set=(query.get("dates") or [""])[0] == "set")))
             elif path == "/api/map":
-                self._json(state.map_payload(query, now))
+                self._json(state.stamped("map", state.map_payload(query, now)))
             elif path == "/api/map/you":
                 # The light read: his mark alone, four times a second where the
                 # game runs here (block 12, section 2).
@@ -4756,15 +4846,15 @@ class CompassHandler(BaseHTTPRequestHandler):
             elif path == "/api/market/slow":
                 self._json(state.slow_box(utc_now()))
             elif path == "/api/market":
-                self._json(state.market_screen())
+                self._json(state.stamped("market", state.market_screen()))
             elif path == "/api/gemstore/watched":
                 self._json(state.watched_payload())
             elif path == "/api/gemstore":
-                self._json(state.gemstore_screen())
+                self._json(state.stamped("gemstore", state.gemstore_screen()))
             elif path == "/api/gemstore/thing":
                 self._json(state.gemstore_thing((query.get("key") or [""])[0]))
             elif path == "/api/command":
-                self._json(state.command_center())
+                self._json(state.stamped("command", state.command_center()))
             elif path == "/api/command/search":
                 self._json(state.command_search((query.get("q") or [""])[0]))
             elif path == "/api/recipes/compare":

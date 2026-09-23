@@ -276,7 +276,13 @@ window.compassMarks = (function () {
 
   window.addEventListener("popstate", function () { openByAddress(location.pathname); });
 
+  //: Where he was on each tab, kept when he leaves it and put back when he comes
+  //: back (block 15, section 4a).
+  var scrollOf = {};
+
   function showScreen(name) {
+    if (showing && showing !== name) scrollOf[showing] = window.scrollY;
+    var back = showing !== name ? (scrollOf[name] || 0) : null;
     showing = name;
     var address = ADDRESS_OF[name];
     if (address && screenOfAddress(location.pathname) !== name) {
@@ -300,12 +306,36 @@ window.compassMarks = (function () {
     });
     if (TITLE_OF[name]) document.title = TITLE_OF[name];
     else document.title = "GW2 Compass";
+    if (back !== null) window.scrollTo(0, back);
     return name;
   }
 
   function whichScreen() { return showing; }
 
   window.compassScreens = { show: showScreen, showing: whichScreen, screenOfAddress: screenOfAddress };
+
+  // ------------------------------------------------- a tab shows at once ----
+  // Block 15, section 4a; his words: "why does every tab in compass refresh on
+  // me switching to them?  its freaking annoying".  A tab he goes back to shows
+  // at once exactly as he left it; one light read, /api/stamps, says whether
+  // that tab's data changed since it was drawn, and only then is it drawn
+  // again - keeping his place.  A change he makes himself moves the stamps,
+  // so the other tabs redraw on their next click.
+  function whenMoved(name, drawn, redraw, unchanged) {
+    return api("/api/stamps?showing=" + encodeURIComponent(name)).then(function (said) {
+      var stamp = ((said || {}).stamps || {})[name] || "";
+      if (!drawn || stamp !== drawn) {
+        var keep = window.scrollY;
+        var done = redraw(stamp, said);
+        if (done && typeof done.then === "function") done.then(function () { window.scrollTo(0, keep); });
+      } else if (unchanged) {
+        unchanged(said);
+      }
+      return said;
+    }).catch(function () { redraw("", null); });
+  }
+
+  window.compassStamps = { whenMoved: whenMoved };
 
   // ------------------------------------------------- came from a plan ----
   // The plan hands the Item screen a reason for being there, and that reason

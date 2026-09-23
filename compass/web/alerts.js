@@ -161,12 +161,12 @@
   }
 
   function load() {
-    return api("/api/settings").then(renderSettings);
+    return api("/api/settings").then(function (d) { state.stamp = (d && d.stamp) || ""; state.data = d; renderSettings(d); });
   }
 
   function open() {
     window.compassScreens.show("settings");
-    load();
+    window.compassStamps.whenMoved("settings", state.data ? state.stamp : "", function () { return load(); });
   }
 
   // Told by the one function that decides which screen is shown.

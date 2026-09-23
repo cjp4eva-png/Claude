@@ -715,6 +715,7 @@
           return;
         }
         state.data = d;
+        state.stamp = d.stamp || "";
         state.open = d.open || "";
         show(d);
       })
@@ -772,7 +773,9 @@
   $("nav-projects").addEventListener("click", function () {
     history.pushState({ projects: true }, "", "/projects");
     window.compassScreens.show("projects");
-    reload();
+    // The plan is read again only when a project, a plan or the prices moved
+    // (block 15, section 4a): the rows stay as he left them otherwise.
+    window.compassStamps.whenMoved("projects", state.data ? state.stamp : "", function () { return reload(); });
   });
   window.addEventListener("popstate", function () {
     if (location.pathname.indexOf("/projects") === 0) {

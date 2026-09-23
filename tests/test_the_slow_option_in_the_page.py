@@ -30,6 +30,7 @@ def slow_page(fast_rows: list, slow_rows: list, kept: dict | None, script: str) 
 <script>
   __SEED__
   window.compassScreens = { show: function () {} };
+  window.compassStamps = { whenMoved: function (name, drawn, redraw) { return Promise.resolve(redraw("", null)); } };
   var PAYLOAD = __PAYLOAD__, SLOW = __SLOW__, asked = { market: 0, slow: 0 };
   window.fetch = function (url) {
     var body = /slow/.test(String(url)) ? SLOW : PAYLOAD;

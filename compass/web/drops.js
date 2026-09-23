@@ -51,8 +51,12 @@
     if (state.worth) q.push("worth=" + state.worth);
     if (state.datesSet) q.push("dates=set");
     return api("/api/drops" + (q.length ? "?" + q.join("&") : "")).then(function (d) {
+      var was = state.data;
       state.data = d;
-      state.showAllDays = {};          // a new answer, a new day: folded again
+      state.stamp = d.stamp || "";
+      // A new day or a new filter: folded again.  The same day read again
+      // keeps the folds he opened (block 15, section 4a).
+      if (!was || was.since !== d.since || was.until !== d.until || was.which !== d.which) state.showAllDays = {};
       state.since = d.since;
       state.until = d.until;
       state.filter = d.which || "all";
@@ -275,7 +279,30 @@
 
   function open() {
     window.compassScreens.show("drops");
-    load();
+    // A tab he comes back to shows as he left it; when something landed since,
+    // only what landed is asked for and appended (block 15, section 4a): the
+    // whole day is read again only when the day or the filters change.
+    window.compassStamps.whenMoved("drops", state.data ? state.stamp : "", function (stamp) {
+      if (state.data && state.newest) {
+        state.stamp = stamp || state.stamp;
+        return appendWhatLanded();
+      }
+      return load();
+    });
+  }
+
+  function appendWhatLanded() {
+    var d = state.data;
+    if (!d) return load();
+    var q = ["day=" + encodeURIComponent(d.until || d.since),
+             "after=" + encodeURIComponent(state.newest)];
+    if (state.filter) q.push("which=" + encodeURIComponent(state.filter));
+    if (state.search) q.push("search=" + encodeURIComponent(state.search));
+    if (state.worth) q.push("at_least=" + state.worth);
+    return api("/api/drops/since?" + q.join("&")).then(function (fresh) {
+      landed(fresh);
+      keepUp();
+    }).catch(function () { keepUp(); });
   }
 
   // Told by the one function that decides which screen is shown.  A tab he has

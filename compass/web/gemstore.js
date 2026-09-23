@@ -331,6 +331,7 @@
   // ------------------------------------------------------------ the screen --
   function render(d) {
     state.data = d;
+    state.stamp = (d && d.stamp) || state.stamp || "";
     if (!d || !d.rows) {
       $("gs-sub").textContent = (d && d.error) || "";
       return;
@@ -371,7 +372,12 @@
       if (state.data) drawBar(state.data);
     }
     window.compassScreens.show("gemstore");
-    return load();
+    // The 2,037 rows are drawn again only when the store's states, his stars or
+    // the rate moved (block 15, section 4a); a filter the strip asked for is a
+    // redraw from what the page holds, not a read.
+    return window.compassStamps.whenMoved("gemstore", state.data && state.data.rows ? state.stamp : "",
+                                          function () { return load(); },
+                                          function () { if (o.filter && state.data) { drawBar(state.data); draw(); } });
   }
 
   // Told by the one function that decides which screen is shown.

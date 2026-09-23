@@ -578,6 +578,7 @@
 
   function render(data) {
     state.data = data;
+    state.stamp = data.stamp || state.stamp || "";
     $("market-intro").textContent = data.intro || "";
     var boxes = $("market-boxes");
     boxes.innerHTML = "";
@@ -641,7 +642,7 @@
   function open(lights) {
     state.lights = typeof lights === "string" ? lights : "";
     window.compassScreens.show("market");
-    load().then(function () {
+    function light() {
       if (!state.lights) return;
       var box = $("market-" + state.lights);
       state.lights = "";
@@ -649,7 +650,10 @@
       box.classList.add("lit");
       box.scrollIntoView({ block: "start" });
       window.setTimeout(function () { box.classList.remove("lit"); }, 2500);
-    });
+    }
+    // Drawn again only when a sweep, the fold or his watch list moved (block 15, 4a).
+    window.compassStamps.whenMoved("market", state.data ? state.stamp : "",
+                                   function () { return load().then(light); }, light);
   }
 
   // Told by the one function that decides which screen is shown, so what this

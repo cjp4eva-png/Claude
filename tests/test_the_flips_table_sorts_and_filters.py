@@ -162,6 +162,7 @@ def market_page(rows: list, kept: dict | None = None) -> str:
 <script>
   __SEED__
   window.compassScreens = { show: function () {} };
+  window.compassStamps = { whenMoved: function (name, drawn, redraw) { return Promise.resolve(redraw("", null)); } };
   var PAYLOAD = __PAYLOAD__;
   window.fetch = function (url) {
     return Promise.resolve({ json: function () { return Promise.resolve(JSON.parse(JSON.stringify(PAYLOAD))); } });
