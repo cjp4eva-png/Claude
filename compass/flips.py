@@ -20,11 +20,12 @@ or nobody had touched for a week.  All four have to pass:
 the day's movement on each side - because the smallest of them is what actually
 stops him.
 
-**Movement is measured, not guessed.**  From the recorder's own 5-minute
-snapshots: a fall in the listed quantity while the lowest listing price did not
-fall is units sold; a fall together with a lower price is somebody withdrawing a
-listing and is not a sale.  The buy side the same way against the highest buy
-order, and an empty read is no evidence either way.
+**Movement is counted, not guessed.**  Level by level, from the recorder's
+hourly full books, by the fold (compass.moves; block 15, section 2): units gone
+from the best level of a side are sold or filled, units gone below a level that
+is still there are pulled, a level that grew counts nothing, and an empty side
+is no evidence.  The 5-minute totals it once read counted every pulled order and
+listing as a trade.
 
 There is no second measure.  gw2.app publishes no traded volume - its daily
 columns are what is listed once a day - so comparing our figure with a fall in
@@ -80,79 +81,20 @@ class Movement:
         return self.a_day(self.filled)
 
 
-def movement_over(store: Any, since: _dt.datetime, until: _dt.datetime) -> dict[int, Movement]:
-    """How much really moved on each side of every item, over one window.
+def movement_over(moves: Any, since: _dt.datetime, until: _dt.datetime) -> dict[int, Movement]:
+    """How much really moved on each side of every item, over one window: the
+    fold's points for the pairs of books that ended inside it, summed.
 
     One pass per bucket rather than one per item: 28,000 separate reads of the
     same files is what made this question unaffordable.
     """
-    from .series import BUCKETS
-
     hours = max(0.0, (until - since).total_seconds() / 3600.0)
     out: dict[int, Movement] = {}
-    for bucket in range(BUCKETS):
-        for item_id, points in store.points_in(bucket, since).items():
-            moved = _walk(points, hours)
-            if moved.sold or moved.filled or moved.withdrawn or moved.cancelled:
-                out[int(item_id)] = moved
+    for item_id, one in moves.moved_over(since, until).items():
+        if one.any:
+            out[int(item_id)] = Movement(sold=one.sold, filled=one.filled, withdrawn=one.withdrawn,
+                                         cancelled=one.cancelled, hours=hours)
     return out
-
-
-def _walk(points: Sequence[Any], hours: float) -> Movement:
-    """One item's points, in order, turned into what left each side.
-
-    The rule, both sides the same shape:
-
-    * the supply falls and the lowest listing did **not** fall -> those units
-      sold;
-    * the supply falls and the lowest listing fell with it -> somebody
-      undercut by pulling their listing, which is not a sale;
-    * the demand falls and the highest buy order did not fall -> those orders
-      were filled;
-    * the demand falls with a lower highest buy order -> an order was pulled.
-
-    **And an empty side is no evidence about that side at all.**  The prices
-    sweep of 14 September 19:54:42Z answered every one of its 27,987 ids and
-    carried nothing on both sides for 2,674 of them - 17,473,787 listed units
-    that were there five minutes before and back five minutes later.  Read as a
-    fall with no price to compare, that one read "sold" the whole listed supply
-    of 2,674 items: Nightmare Coil showed "about 131 a day" against 4 units
-    really sold, and Rabid Pearl Bludgeoner "about 2,262" against 20.  So a
-    pair of reads where either one carries no price on that side is skipped for
-    that side, in both directions and for pulls as well as sales.
-    """
-    sold = filled = withdrawn = cancelled = 0
-    for before, after in zip(points, points[1:]):
-        if after.supply < before.supply and _both_priced(before.sell, after.sell):
-            gone = before.supply - after.supply
-            if _fell(before.sell, after.sell):
-                withdrawn += gone
-            else:
-                sold += gone
-        if after.demand < before.demand and _both_priced(before.buy, after.buy):
-            gone = before.demand - after.demand
-            if _fell(before.buy, after.buy):
-                cancelled += gone
-            else:
-                filled += gone
-    return Movement(sold=sold, filled=filled, withdrawn=withdrawn, cancelled=cancelled,
-                    hours=hours)
-
-
-def _both_priced(before: Any, after: Any) -> bool:
-    """Whether both reads carry a price on that side, so the two can be compared.
-
-    Either one empty and there is nothing to compare: an absence is not a low
-    price, and it is not a sale.
-    """
-    return before is not None and after is not None
-
-
-def _fell(before: Any, after: Any) -> bool:
-    """Whether the price on that side went down between two reads."""
-    if before is None or after is None:
-        return False
-    return int(after) < int(before)
 
 
 # ---------------------------------------------------------------- the gate --
@@ -339,24 +281,33 @@ def _levels(raw: Any, best_first: bool) -> list[_Level]:
     return found
 
 
-def find(*, archive_dir: str | Path, series: Any, reference_dir: str | Path, items: Mapping[int, Any],
-         now: _dt.datetime) -> tuple[list[Flip], dict[str, Any]]:
+def find(*, archive_dir: str | Path, moves: Any, reference_dir: str | Path, items: Mapping[int, Any],
+         now: _dt.datetime, prices_file: Path | None = None,
+         books_file: Path | None = None) -> tuple[list[Flip], dict[str, Any]]:
     """Every item that passes the whole gate, and what was looked at to say so.
 
     In the cheap order: the prices sweep rules out all but a few hundred in a
-    tenth of a second, the movement pass costs one read of the day's series,
-    and only then is the 20 MB book read opened - for the survivors alone.
+    tenth of a second, the movement pass costs one read of the day's fold, and
+    only then is the 20 MB book read opened - for the survivors alone.  While
+    the fold cannot answer - nothing folded yet, or the week's backfill still
+    running - the list is not worked out at all and ``looked["counting"]`` says
+    so (block 15, section 2c): never a zero, never the old numbers.  The two
+    files may be named, for a check by hand on one and the same snapshot.
     """
-    prices_file = latest_snapshot(archive_dir, "prices")
-    books_file = latest_snapshot(archive_dir, "listings")
-    looked = {"priced": 0, "passed": 0, "prices_at": "", "book_at": "", "hours": 0.0}
+    prices_file = prices_file or latest_snapshot(archive_dir, "prices")
+    books_file = books_file or latest_snapshot(archive_dir, "listings")
+    looked = {"priced": 0, "passed": 0, "prices_at": "", "book_at": "", "hours": 0.0, "counting": ""}
     if prices_file is None or books_file is None:
+        return [], looked
+    counting = str(moves.counting_words() or "")
+    if counting:
+        looked["counting"] = counting
         return [], looked
     prices_at, prices = read_prices(prices_file)
     looked["priced"] = len(prices)
     looked["prices_at"] = prices_at
     since = now - WINDOW
-    moved = movement_over(series, since, now)
+    moved = movement_over(moves, since, now)
     looked["hours"] = WINDOW.total_seconds() / 3600.0
     # The window the day's movement was measured over, written down with the
     # figures: a list worked out once per pair of sweeps is read minutes later,
@@ -398,7 +349,7 @@ def find(*, archive_dir: str | Path, series: Any, reference_dir: str | Path, ite
     return out, looked
 
 
-__all__ = ["Movement", "Sides", "Flip", "movement_over", "near_the_top", "_both_priced",
+__all__ = ["Movement", "Sides", "Flip", "movement_over", "near_the_top",
            "latest_snapshot", "read_prices", "read_books", "find", "again",
            "sides_of", "gain_of", "prices_pass", "could_do",
            "GAIN_FLOOR", "GAIN_SHARE", "SPREAD_CAP", "NEAR_TOP", "DEPTH_FLOOR",

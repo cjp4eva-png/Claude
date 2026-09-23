@@ -54,6 +54,7 @@ from .maps.places import map_names
 from .maps.position import Listener as PositionListener
 from .holdings import HOLDINGS_FEATURES, fetch_holdings, item_ids
 from .watchlist import Watchlist
+from .moves import MovesFolder, MovesStore
 from .series import SeriesStore
 from .transactions import TRANSACTION_FEATURES, current_fingerprint, fetch_transactions, prune_known
 from .wholefile import UNREADABLE
@@ -218,13 +219,22 @@ class MarketRecorder:
             del self.jobs["transactions"]
         self.series = SeriesStore(self.state_dir / "series", log=self.log,
                                   nas_prices_dir=Path(settings.storage.nas_directory) / "prices")
+        #: The fold: what really left each side of every book, counted level by
+        #: level from each hourly full book against the one before it (block 15,
+        #: section 2).  Its points live in the series store's own folders and
+        #: travel with them; the folding runs on its own thread after every
+        #: full-book sweep, and at the first start folds every pair on this PC.
+        self.moves = MovesStore(self.state_dir / "series", log=self.log)
+        self.moves_folder = MovesFolder(self.moves, self.archive_root / "listings", log=self.log,
+                                        on_folded=lambda: self._publish("series"))
         # Raw books and prices more than seven days old move to the NAS, hourly,
         # between sweeps.  Nothing is removed from this PC without a checked copy.
         from .archive_move import ArchiveMover
 
         self.mover = ArchiveMover(self.archive_root, settings.storage.nas_directory, self.state_dir,
                                   log=self.log, now=lambda: self.clock.now(),
-                                  may_go_on=self._room_for_a_move, unfolded=self.series.owed_in)
+                                  may_go_on=self._room_for_a_move, unfolded=self.series.owed_in,
+                                  unfolded_books=self.moves_folder.owed_in)
         self._stop_event: threading.Event | None = None
         #: The mirror on the NAS a window on another PC reads.  Started in
         #: run_forever, like the position listener: making a recorder publishes nothing.
@@ -425,6 +435,10 @@ class MarketRecorder:
             if job.name in ("listings", "listings-watch") and run.ok:
                 self._note_book_pace(job.name, self._sweep_marks.pop(job.name, {}),
                                      run.started_at)
+            if job.name == "listings" and run.ok:
+                # The new book against the one before it, on the fold's own
+                # thread: a sweep never waits for it (block 15, section 2a).
+                self.moves_folder.wake()
         finished = self.clock.now()
         run.finished_at = finished.isoformat()
         run.overran = run.seconds > job.interval_seconds
@@ -1324,6 +1338,9 @@ class MarketRecorder:
         self._stop_event = stop
         self._start_publishing()
         self._start_merging()
+        # Every pair of full books still on this PC that is not folded yet - at
+        # the first start with this code, about seven days of them - oldest first.
+        self.moves_folder.wake()
         while not stop.is_set():
             try:
                 self.run_once(stop=stop)
@@ -1343,6 +1360,7 @@ class MarketRecorder:
             if self.clock.wait(wait, stop):
                 break
         self.positions.stop()
+        self.moves_folder.stop()
         if self.publishing is not None:
             self.publishing.stop()
         self.write_health()
@@ -1498,6 +1516,8 @@ class MarketRecorder:
             # or the days waiting for a NAS that does not answer.
             "archive_move": self._archive_move_health(),
             "series": self.series.usage(),
+            # The fold: pairs folded, the newest, and how far the backfill is.
+            "moves": self._moves_health(),
             "position": {
                 "clause": self.position_clause(),
                 "port": position_feed.PORT,
@@ -1525,6 +1545,12 @@ class MarketRecorder:
             # could not, because their Compass is newer than this one (block 9, 1).
             "merging": self._merging_health(),
         }
+
+    def _moves_health(self) -> dict[str, Any] | None:
+        try:
+            return self.moves_folder.health()
+        except Exception:                        # noqa: BLE001 - a line of the health file is never what fails
+            return None
 
     def _merging_health(self) -> dict[str, Any] | None:
         try:

@@ -294,7 +294,11 @@ def flips_box(rows: Sequence[dict[str, Any]], looked: Any = None,
         note = FLIPS_NOTE.format(passed=int(looked.get("passed") or 0),
                                  priced=int(looked.get("priced") or 0))
     empty = ""
-    if not rows:
+    if looked.get("counting"):
+        # The fold is not there to count from yet: the sentence, in place of the
+        # rows, and never the old numbers (block 15, section 2c).
+        empty = str(looked["counting"])
+    elif not rows:
         empty = FLIPS_EMPTY if looked.get("priced") else FLIPS_NO_READS
     more = max(0, len(rows) - shown)
     return {"key": "flips", "title": FLIPS_TITLE, "subline": FLIPS_SUB,

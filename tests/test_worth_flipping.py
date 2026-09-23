@@ -10,9 +10,9 @@ is decoration:
 3. at least fifty units within 5% of the top price on both sides;
 4. at least twenty units a day really moved, on both sides.
 
-And movement is measured rather than guessed: a fall in the listed quantity
-while the price did not fall is a sale, and a fall with the price is somebody
-pulling their listing.
+And movement is counted rather than guessed: level by level from the
+recorder's hourly full books (compass.moves; block 15, section 2), never from a
+fall in the totals.
 """
 
 from __future__ import annotations
@@ -27,11 +27,17 @@ from compass.screens import market as screen
 NOW = _dt.datetime(2026, 9, 15, 6, 0, tzinfo=_dt.timezone.utc)
 
 
-class Point:
-    def __init__(self, minutes: int, buy: int | None, sell: int | None,
-                 demand: int, supply: int) -> None:
-        self.at = NOW - _dt.timedelta(minutes=minutes)
-        self.buy, self.sell, self.demand, self.supply = buy, sell, demand, supply
+class Moves:
+    """A fold that answers with what it is given."""
+
+    def __init__(self, moved=None, counting: str = "") -> None:
+        self.moved, self.counting = dict(moved or {}), counting
+
+    def moved_over(self, since, until):
+        return dict(self.moved)
+
+    def counting_words(self) -> str:
+        return self.counting
 
 
 class Tier:
@@ -114,30 +120,27 @@ class TheDepthGateTests(unittest.TestCase):
 
 
 class TheMovementGateTests(unittest.TestCase):
-    """(iv) something really moved, on both sides."""
+    """(iv) something really moved, on both sides - from the fold's points."""
 
-    def test_a_fall_in_the_listings_with_the_price_holding_is_a_sale(self) -> None:
-        moved = flips._walk([Point(60, 100, 200, 500, 900), Point(0, 100, 200, 500, 700)], 24.0)
-        self.assertEqual(200, moved.sold)
-        self.assertEqual(0, moved.withdrawn)
+    def test_the_folds_counts_are_the_movement(self) -> None:
+        from compass.moves import Moved
 
-    def test_a_fall_with_the_price_is_a_listing_pulled_and_not_a_sale(self) -> None:
-        """Somebody undercutting by taking their listing down did not sell it."""
-        moved = flips._walk([Point(60, 100, 200, 500, 900), Point(0, 100, 190, 500, 700)], 24.0)
-        self.assertEqual(0, moved.sold)
-        self.assertEqual(200, moved.withdrawn)
+        since, until = NOW - _dt.timedelta(hours=24), NOW
+        moved = flips.movement_over(Moves({7: Moved(sold=200, filled=30, withdrawn=5, cancelled=0)}), since, until)
+        self.assertEqual((200, 30, 5, 0, 24.0),
+                         (moved[7].sold, moved[7].filled, moved[7].withdrawn, moved[7].cancelled, moved[7].hours))
+        self.assertEqual(200.0, moved[7].sold_a_day)
 
-    def test_the_buy_side_is_the_same_rule_the_other_way_up(self) -> None:
-        filled = flips._walk([Point(60, 100, 200, 500, 900), Point(0, 100, 200, 300, 900)], 24.0)
-        self.assertEqual(200, filled.filled)
-        pulled = flips._walk([Point(60, 100, 200, 500, 900), Point(0, 90, 200, 300, 900)], 24.0)
-        self.assertEqual(0, pulled.filled)
-        self.assertEqual(200, pulled.cancelled)
+    def test_an_item_that_did_not_move_is_not_in_the_answer(self) -> None:
+        from compass.moves import Moved
 
-    def test_a_rise_is_somebody_listing_and_is_not_movement(self) -> None:
-        moved = flips._walk([Point(60, 100, 200, 500, 900), Point(0, 100, 200, 800, 1500)], 24.0)
-        self.assertEqual(0, moved.sold)
-        self.assertEqual(0, moved.filled)
+        moved = flips.movement_over(Moves({7: Moved()}), NOW - _dt.timedelta(hours=24), NOW)
+        self.assertEqual({}, moved)
+
+    def test_nothing_reads_the_five_minute_totals_as_a_trade_any_more(self) -> None:
+        said = (Path(__file__).resolve().parent.parent / "compass" / "flips.py").read_text(encoding="utf-8")
+        for gone in ("def _walk(", "def _both_priced(", "def _fell(", "points_in("):
+            self.assertNotIn(gone, said, gone)
 
     def test_a_count_over_a_window_is_said_as_a_rate(self) -> None:
         moved = flips.Movement(sold=120, filled=60, hours=12.0)
@@ -157,47 +160,26 @@ class WhatHeCouldDoTests(unittest.TestCase):
                          "now the day's selling stops him")
 
 
-class AnEmptyReadIsNotASaleTests(unittest.TestCase):
-    """The failure the gate exists to stop, and it got through.
+class WhileTheFoldCannotCountTests(unittest.TestCase):
+    """Nothing folded yet, or the week's backfill still running: the list says
+    so in place, and never shows a zero or the old numbers (block 15, 2c)."""
 
-    The prices sweep of 14 September 19:54:42Z answered every one of its 27,987
-    ids and carried nothing on either side for 2,674 of them - 17,473,787
-    listed units that were there five minutes before and back five minutes
-    later.  Read as a fall against no price, that one read "sold" every one of
-    them: Nightmare Coil showed "about 131 a day" against 4 really sold.
-    """
+    def test_the_list_is_not_worked_out_and_the_sentence_is_carried(self) -> None:
+        from compass.moves import COUNTING
 
-    def test_a_fall_into_an_empty_side_is_no_sale(self) -> None:
-        moved = flips._walk([Point(10, 100, 200, 500, 900), Point(5, None, None, 0, 0)], 24.0)
-        self.assertEqual(0, moved.sold)
-        self.assertEqual(0, moved.filled)
-        self.assertEqual(0, moved.withdrawn)
-        self.assertEqual(0, moved.cancelled)
+        root = Path(__file__).resolve().parent / "data" / "flips-empty-archive"
+        rows, looked = flips.find(archive_dir=root, moves=Moves(counting=COUNTING.format(done=40, of=166)),
+                                  reference_dir=root, items={}, now=NOW,
+                                  prices_file=Path("nowhere-prices"), books_file=Path("nowhere-books"))
+        self.assertEqual([], rows)
+        self.assertEqual("counting the week's books, 40 of 166 done", looked["counting"])
+        self.assertEqual(0, looked["priced"], "nothing was read")
 
-    def test_and_the_rise_back_out_of_it_is_nothing_either(self) -> None:
-        moved = flips._walk([Point(10, 100, 200, 500, 900), Point(5, None, None, 0, 0),
-                             Point(0, 100, 200, 500, 900)], 24.0)
-        self.assertEqual(0, moved.sold)
-        self.assertEqual(0, moved.filled)
-
-    def test_the_real_day_of_the_two_rows_it_inflated(self) -> None:
-        """Nightmare Coil's real day, with one empty read in the middle of it:
-        4 units sold, not the 1,663 the empty read would have counted."""
-        day = [Point(30, 2007, 5954, 1663, 128),
-               Point(25, None, None, 0, 0),
-               Point(20, 2007, 5954, 1663, 128),
-               Point(15, 2007, 5954, 1663, 124)]
-        self.assertEqual(4, flips._walk(day, 24.0).sold)
-
-    def test_a_side_that_is_empty_in_both_reads_says_nothing(self) -> None:
-        moved = flips._walk([Point(10, 100, None, 500, 0), Point(5, 100, None, 400, 0)], 24.0)
-        self.assertEqual(0, moved.sold, "there was never anything listed")
-        self.assertEqual(100, moved.filled, "but the buy side was priced in both")
-
-    def test_an_ordinary_pair_is_still_counted(self) -> None:
-        """Quieting the wrong thing is how a real measure goes silent."""
-        moved = flips._walk([Point(10, 100, 200, 500, 900), Point(5, 100, 200, 500, 700)], 24.0)
-        self.assertEqual(200, moved.sold)
+    def test_the_box_shows_the_sentence_in_place_of_rows(self) -> None:
+        box = screen.flips_box([], {"counting": "counting the week's books, 40 of 166 done"})
+        self.assertEqual("counting the week's books, 40 of 166 done", box["empty"])
+        self.assertEqual("", box["note"])
+        self.assertFalse(box["working"])
 
     def test_the_window_it_measured_is_written_down_with_the_figures(self) -> None:
         box = screen.flips_box([], {"priced": 1, "passed": 0, "since": "2026-09-14T14:00:00+00:00",
@@ -269,6 +251,7 @@ class TheRowsTheScreenDrawsTests(unittest.TestCase):
         self.assertEqual("196 more that pass the same test · show", box["more_words"])
 
     def test_the_footnote_says_where_the_figures_come_from(self) -> None:
+
         box = screen.flips_box([], {"priced": 27987, "passed": 206})
         self.assertIn("how many a day: sold, from the recorder's last 24 hours", box["note"])
         self.assertIn("206 items pass today out of 27,987 priced", box["note"])

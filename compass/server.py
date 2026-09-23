@@ -245,6 +245,10 @@ class AppState:
         self.copy_keeper: Any = None
         self.opened_at = utc_now()
         self.series = SeriesStore(state_for_reading(settings, "market", "series"))
+        # The fold's points, beside the price points (block 15, section 2).
+        from .moves import MovesStore
+
+        self.moves = MovesStore(state_for_reading(settings, "market", "series"))
         #: On a viewer: its own ear on the position feed, when no recorder here holds it.
         self._listener: Any = None
         #: And on the PC where the game runs, the game's own MumbleLink, read here
@@ -1896,7 +1900,14 @@ class AppState:
         from .flips import latest_snapshot
 
         archive = Path(self.settings.storage.directory) / "market"
-        return "|".join(str(latest_snapshot(archive, kind) or "") for kind in ("prices", "listings"))
+        # ...and the fold's newest pair: a list worked out while the fold was
+        # still catching up is worked out again when it has.
+        newest = ""
+        try:
+            newest = str(self.moves.folded().get("newest") or "") + "|" + str(self.moves.counting_words() or "")
+        except Exception:                        # noqa: BLE001 - a key, never the screen
+            pass
+        return "|".join(str(latest_snapshot(archive, kind) or "") for kind in ("prices", "listings")) + "|" + newest
 
     def flips_box(self, graph: Any, now: _dt.datetime) -> dict[str, Any]:
         """The flips list for the sweeps in hand, worked out behind the screen.
@@ -1949,7 +1960,7 @@ class AppState:
         try:
             graph, _ = self.snapshot()
             rows, looked = find(archive_dir=Path(self.settings.storage.directory) / "market",
-                                series=self.series,
+                                moves=self.moves,
                                 reference_dir=self.settings.reference.directory,
                                 items=graph.reference.items, now=now)
             self.log.info("worth flipping %s", fields(

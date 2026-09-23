@@ -375,6 +375,10 @@ def _recorder_row(settings: Settings, now: _dt.datetime) -> Row:
     # "working: full depth, chunk 42 of 140".  Between jobs there is nothing to say.
     if health.get("doing"):
         notes.insert(0, f"working: {health['doing']}")
+    # The fold catching up on the week's books, while it does (block 15, section 2).
+    folding = str((health.get("moves") or {}).get("doing") or "")
+    if folding:
+        notes.insert(0, folding)
     if clock_words:
         # "this PC's clock is 180 minutes behind the API since 14:58", first.
         notes.insert(0, clock_words)

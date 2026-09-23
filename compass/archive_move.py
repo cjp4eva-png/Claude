@@ -88,6 +88,7 @@ class ArchiveMover:
                  log: Any, now: Callable[[], _dt.datetime],
                  may_go_on: Callable[[], bool] = lambda: True,
                  unfolded: Callable[[Path], list[str]] | None = None,
+                 unfolded_books: Callable[[Path], list[str]] | None = None,
                  monotonic: Callable[[], float] = time.monotonic) -> None:
         self.archive_root = Path(archive_root)
         self.nas_root = Path(nas_root)
@@ -98,6 +99,10 @@ class ArchiveMover:
         self.may_go_on = may_go_on
         #: For a prices day: the whole snapshots in it the series has not folded yet.
         self.unfolded = unfolded
+        #: ...and for a listings day: the full books of it the fold has not folded
+        #: (block 15, section 2): a day that left with a pair unfolded would leave
+        #: its points out for good.
+        self.unfolded_books = unfolded_books
         self.monotonic = monotonic
         self.last_look: float | None = None
         self.local_days = 0
@@ -211,6 +216,8 @@ class ArchiveMover:
             self.count_local()
 
     def _fold_owes(self, kind: str, folder: Path) -> list[str]:
+        if kind == "listings" and self.unfolded_books is not None:
+            return self.unfolded_books(folder)
         if kind != "prices" or self.unfolded is None:
             return []
         try:
