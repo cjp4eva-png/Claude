@@ -2841,14 +2841,28 @@ class AppState:
         said["ms"] = round((time.perf_counter() - started) * 1000.0, 1)
         return said
 
-    def stamped(self, name: str, payload: dict[str, Any]) -> dict[str, Any]:
+    def stamped(self, name: str, payload: Any, *, stamp: str | None = None) -> dict[str, Any]:
         """The tab's payload with the stamp it was built under, so the page can
-        tell later whether it has moved."""
-        try:
-            if isinstance(payload, dict) and "error" not in payload:
-                payload["stamp"] = self.stamps()["stamps"].get(name, "")
-        except Exception as exc:                 # noqa: BLE001 - a stamp, never the screen
-            self.log.debug("no stamp for %s: %s", name, exc)
+        tell later whether it has moved.
+
+        The stamp is read BEFORE the payload is built (``payload`` is the
+        builder): a change that lands while the payload is being built - a
+        trail deleted as the map window's once-a-second read was on its way
+        (23 September, the truth of section 4b) - then shows as a moved stamp
+        on the next read, and the page redraws once more.  A stamp read after
+        the build would carry the change's mark on a body that predates it, and
+        the page would keep that body until something else moved.
+        """
+        if stamp is None:
+            stamp = ""
+            try:
+                stamp = self.stamps()["stamps"].get(name, "")
+            except Exception as exc:             # noqa: BLE001 - a stamp, never the screen
+                self.log.debug("no stamp for %s: %s", name, exc)
+        if callable(payload):
+            payload = payload()
+        if isinstance(payload, dict) and "error" not in payload:
+            payload["stamp"] = stamp
         return payload
 
     def command_search(self, text: str) -> dict[str, Any]:
@@ -4779,6 +4793,9 @@ class CompassHandler(BaseHTTPRequestHandler):
                 # the tab he was on (block 13, section 1d).
                 self._file(WEB_DIR / "index.html")
             elif path == "/api/projects":
+                # The stamp before the plans are built (block 15, section 4a): a
+                # change that lands during the build moves it on the next read.
+                stamp_before = state.stamps()["stamps"].get("projects", "")
                 built = state.plans()
                 graph, _ = state.snapshot()
                 view = projects_screen.build(built["store"], built["plans"], built["reservations"],
@@ -4800,7 +4817,7 @@ class CompassHandler(BaseHTTPRequestHandler):
                 payload["footnote"] = (projects_screen.footnote(plan) if plan
                                        else projects_screen.PLAN_FOOTNOTE)
                 payload["account"] = state.account_read(now)
-                self._json(state.stamped("projects", payload))
+                self._json(state.stamped("projects", payload, stamp=stamp_before))
             elif path == "/api/projects/search":
                 graph, _ = state.snapshot()
                 self._json({"matches": project_matches((query.get("q") or [""])[0],
@@ -4844,7 +4861,7 @@ class CompassHandler(BaseHTTPRequestHandler):
             elif path == "/api/stamps":
                 self._json(state.stamps(showing=(query.get("showing") or [""])[0]))
             elif path == "/api/settings":
-                self._json(state.stamped("settings", state.settings_screen()))
+                self._json(state.stamped("settings", lambda: state.settings_screen()))
             elif path == "/api/band":
                 self._json({"band": state.band()})
             elif path.startswith("/api/alert-sound/"):
@@ -4856,7 +4873,7 @@ class CompassHandler(BaseHTTPRequestHandler):
                     search=(query.get("search") or [""])[0],
                     at_least=int((query.get("at_least") or ["0"])[0] or 0)))
             elif path == "/api/drops":
-                self._json(state.stamped("drops", state.drops_screen(
+                self._json(state.stamped("drops", lambda: state.drops_screen(
                     since=(query.get("from") or [""])[0],
                     until=(query.get("to") or [""])[0],
                     which=(query.get("filter") or [""])[0],
@@ -4864,7 +4881,7 @@ class CompassHandler(BaseHTTPRequestHandler):
                     at_least=_whole((query.get("worth") or ["0"])[0]),
                     dates_set=(query.get("dates") or [""])[0] == "set")))
             elif path == "/api/map":
-                self._json(state.stamped("map", state.map_payload(query, now)))
+                self._json(state.stamped("map", lambda: state.map_payload(query, now)))
             elif path == "/api/map/you":
                 # The light read: his mark alone, four times a second where the
                 # game runs here (block 12, section 2).
@@ -4877,15 +4894,15 @@ class CompassHandler(BaseHTTPRequestHandler):
             elif path == "/api/market/slow":
                 self._json(state.slow_box(utc_now()))
             elif path == "/api/market":
-                self._json(state.stamped("market", state.market_screen()))
+                self._json(state.stamped("market", lambda: state.market_screen()))
             elif path == "/api/gemstore/watched":
                 self._json(state.watched_payload())
             elif path == "/api/gemstore":
-                self._json(state.stamped("gemstore", state.gemstore_screen()))
+                self._json(state.stamped("gemstore", lambda: state.gemstore_screen()))
             elif path == "/api/gemstore/thing":
                 self._json(state.gemstore_thing((query.get("key") or [""])[0]))
             elif path == "/api/command":
-                self._json(state.stamped("command", state.command_center()))
+                self._json(state.stamped("command", lambda: state.command_center()))
             elif path == "/api/command/search":
                 self._json(state.command_search((query.get("q") or [""])[0]))
             elif path == "/api/recipes/compare":

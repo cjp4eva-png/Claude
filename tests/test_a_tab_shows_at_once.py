@@ -106,6 +106,19 @@ class TheStampsTests(unittest.TestCase):
         self.assertEqual(self.app.stamps()["stamps"]["market"], payload["stamp"])
         self.assertNotIn("stamp", self.app.stamped("market", {"error": "loading"}))
 
+    def test_the_stamp_is_read_before_the_payload_is_built(self) -> None:
+        # A trail deleted while the map window's read was being built (23
+        # September): the body predates the change, so the stamp must too, and
+        # the next read then moves and the page redraws once more.
+        def build() -> dict:
+            (self.root / "state" / "trails" / "trails.json").write_text('{"trails": []}', encoding="utf-8")
+            return {"title": "Map"}
+
+        payload = self.app.stamped("map", build)
+        self.assertIn("stamp", payload)
+        self.assertNotEqual(self.app.stamps()["stamps"]["map"], payload["stamp"],
+                            "the change during the build shows as a moved stamp on the next read")
+
 
 class EveryTabGoesThroughTheOneReadTests(unittest.TestCase):
     """Source: every tab's open goes through compassStamps.whenMoved, every tab's
