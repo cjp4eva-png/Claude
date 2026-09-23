@@ -1041,8 +1041,12 @@ class Everywhere:
     SAME_NAMED = {"it comes out of": "container", "open": "container", "sold by": "vendor",
                   "dropped by": "thing", "gather it from": "place", "rewarded by": "reward"}
     #: ...and the sentence: "it comes out of the container of the same name (a
-    #: different item, 104894)".
-    OF_THE_SAME_NAME = "{verb} the {what} of the same name (a different item{which})"
+    #: different item, 104894)" - and, where the source is not an item at all
+    #: (a place, a vendor, a creature, a reward), "gather it from the place of
+    #: the same name (not the item itself)".
+    OF_THE_SAME_NAME = "{verb} the {what} of the same name ({tail})"
+    ANOTHER_ITEM = "a different item{which}"
+    NOT_THE_ITEM = "not the item itself{which}"
 
     def source_words(self, verb: str, page: str, *, row_name: str = "", item_id: int | None = None,
                      source_id: int | None = None) -> str:
@@ -1062,7 +1066,9 @@ class Everywhere:
             return f"{verb} {page}"
         other = source_id if source_id is not None else self.game_id(page)
         which = f", {int(other)}" if other and int(other) != int(item_id or 0) else ""
-        return self.OF_THE_SAME_NAME.format(verb=verb, what=self.SAME_NAMED.get(verb, "thing"), which=which)
+        what = self.SAME_NAMED.get(verb, "thing")
+        tail = (self.ANOTHER_ITEM if what == "container" else self.NOT_THE_ITEM).format(which=which)
+        return self.OF_THE_SAME_NAME.format(verb=verb, what=what, tail=tail)
 
     def _place_ways(self, name: str) -> list[Way]:
         """A name that is somewhere on the map is somewhere he can go."""

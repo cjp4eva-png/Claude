@@ -52,6 +52,14 @@ class TheSentenceTests(unittest.TestCase):
                          a_lookup({}).source_words("it comes out of", "A Chest (container)",
                                                    row_name="A Chest", item_id=5))
 
+    def test_a_place_or_a_vendor_of_the_same_name_is_not_an_item(self) -> None:
+        # Raven Egg is gathered from the Raven Egg node: the node is no item, so
+        # "(a different item)" was wrong of it (the six-plan sweep, 23 September).
+        self.assertEqual("gather it from the place of the same name (not the item itself)",
+                         a_lookup({}).source_words("gather it from", "Raven Egg", row_name="Raven Egg", item_id=7))
+        self.assertEqual("sold by the vendor of the same name (not the item itself)",
+                         a_lookup({}).source_words("sold by", "Bandit Crest", row_name="Bandit Crest", item_id=8))
+
     def test_the_wikis_disambiguator_is_not_part_of_the_name(self) -> None:
         self.assertEqual("Dragon's Stand: Commander's Choice Chest",
                          _plain_page("Dragon's Stand: Commander's Choice Chest (container)"))
