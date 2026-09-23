@@ -228,10 +228,11 @@ class WhatTheSettingsSectionSaysTests(unittest.TestCase):
                                             "worth": 100, "rule": None,
                                             "silent_because": UNDER}])
         row = said["silence"]["rows"][0]
-        from gw2api.clock import local_clock
+        from gw2api.clock import drop_clock
 
         # His own clock, off the row's UTC stamp (block 15, section 1b).
-        self.assertEqual(local_clock("2026-09-14T06:00:00+00:00"), row["at"])
+        # To the second, on his clock (block 16, section 2).
+        self.assertEqual(drop_clock("2026-09-14T06:00:00+00:00"), row["at"])
         self.assertEqual(UNDER, row["said"])
         self.assertFalse(row["sounded"])
 

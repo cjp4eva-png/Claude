@@ -77,12 +77,12 @@ _A_CURRENCYS_REASONS = (NOT_A_DROP.format(why=A_CURRENCY), NOT_A_DROP.format(why
 def _log_row(row: Mapping[str, Any]) -> dict[str, Any]:
     """One judged drop, in the panel's words: the clock his, off the row's own
     UTC stamp (it once cut "10:10" out of a stamp the Drops tab read as 06:10)."""
-    from gw2api.clock import local_day
+    from gw2api.clock import drop_clock, local_day
 
     at = str(row.get("at") or "")
     why = str(row.get("silent_because") or "")
     currency = why in _A_CURRENCYS_REASONS
-    return {"at": clock(at) or at, "day": local_day(at) or at[:10],
+    return {"at": drop_clock(at) or at, "day": local_day(at) or at[:10],
             "name": str(row.get("name") or ""), "worth": row.get("worth"),
             "worth_words": A_WALLET_CURRENCY if currency else "",
             "rule": row.get("rule"),
@@ -106,7 +106,7 @@ def band(fired: Sequence[Fired], *, now: _dt.datetime | None = None) -> dict[str
     when = newest.at
     try:
         at = _dt.datetime.fromisoformat(when.replace("Z", "+00:00")).astimezone()
-        said = f"today {at:%H:%M}"
+        said = f"today {at:%H:%M:%S}"         # a drop's time keeps its seconds (block 16, 2)
     except (TypeError, ValueError):
         said = when
     return {

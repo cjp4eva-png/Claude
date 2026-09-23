@@ -58,7 +58,7 @@ class WhichMapIsShowingTests(unittest.TestCase):
         found, why, note = which_map(self.maps, drop=drop, now=NOW)
         self.assertEqual("Bava Nisos", found.name)
         self.assertEqual("the map of your last recorded drop", why)
-        self.assertEqual("today 18:59 (Babyrasta)", note)
+        self.assertEqual("today 18:59:01 (Babyrasta)", note)
 
     def test_a_map_he_asked_for_beats_the_drop(self) -> None:
         drop = LastDrop(map_id=9999, at="", character="")
@@ -83,7 +83,7 @@ class WhichMapIsShowingTests(unittest.TestCase):
         drop = LastDrop(map_id=1574, at="2026-09-15T22:59:01+00:00", character="Babyrasta")
         found, why, note = which_map(self.maps, drop=drop, now=NOW)
         self.assertEqual("Bava Nisos · Janthir · the map of your last recorded drop · "
-                         "today 18:59 (Babyrasta)", screen.this_map(found, why, note)["line"])
+                         "today 18:59:01 (Babyrasta)", screen.this_map(found, why, note)["line"])
 
     def test_yesterday_and_a_day_of_the_month_are_said_as_a_person_says_them(self) -> None:
         self.assertTrue(screen.drop_words("Babyrasta", "2026-09-14T22:59:01+00:00", NOW)

@@ -139,10 +139,16 @@ class Event:
             return None
 
     def local_time(self) -> str:
-        from gw2api.clock import local_clock
+        """"23:15:29": to the second, on his clock (block 16, section 2)."""
+        from gw2api.clock import drop_clock
 
-        found = self.at()
-        return local_clock(found) if found is not None else "?"
+        return drop_clock(self.occurred_at) or "?"
+
+    def full_time(self) -> str:
+        """The time's hover: the whole stamp with its fraction, his clock and UTC."""
+        from gw2api.clock import full_stamp
+
+        return full_stamp(self.occurred_at)
 
     def local_day(self) -> str:
         from gw2api.clock import local_day

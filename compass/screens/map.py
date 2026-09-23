@@ -172,10 +172,13 @@ def this_map(found: Any, why: str, note: str = "") -> dict[str, Any]:
 
 
 def drop_words(character: str, at: Any, now: _dt.datetime) -> str:
-    """"today 01:33 (Babyrasta)" - when the drop that chose this map landed."""
+    """"today 01:33:07 (Babyrasta)" - when the drop that chose this map landed,
+    to the second like every drop's time (block 16, section 2)."""
+    from gw2api.clock import drop_clock
+
     day = _day(at, now)
     who = f" ({character})" if character else ""
-    return f"{day} {_clock(at)}{who}".strip()
+    return f"{day} {drop_clock(at) or '?'}{who}".strip()
 
 
 def position_card(position: Any, found: Any, now: _dt.datetime, *,

@@ -540,7 +540,7 @@ dialog .err{color:var(--down);font-size:12px}
       font-size:13px;line-height:1.7}
 .drow.head{color:var(--muted);font-size:12px;border-top:0}
 .drow.moved{opacity:.55}
-.drow .d-time{flex:0 0 52px;color:var(--muted);font-variant-numeric:tabular-nums}
+.drow .d-time{flex:0 0 66px;color:var(--muted);font-variant-numeric:tabular-nums}
 /* One item icon, everywhere Compass names an item (block 11, section 11): the
    game's own picture in a small square bordered in the rarity's colour.  It was
    the Drops tab's; it is shared now, and the Drops tab uses this one. */

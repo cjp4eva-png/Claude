@@ -61,6 +61,44 @@ def local_clock(stamp: object) -> str:
     return f"{taken.astimezone():%H:%M}"
 
 
+def _taken(stamp: object) -> _dt.datetime | None:
+    if isinstance(stamp, _dt.datetime):
+        taken = stamp
+    else:
+        try:
+            taken = _dt.datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+        except (TypeError, ValueError):
+            return None
+    return taken if taken.tzinfo is not None else taken.replace(tzinfo=UTC)
+
+
+def drop_clock(stamp: object) -> str:
+    """"23:15:29": a drop's time on this PC's clock, to the second (block 16,
+    section 2; his words: "i NEED the seconds").  Black Box keeps the fraction;
+    every screen that shows when a drop landed shows the seconds.  Empty for no
+    stamp."""
+    taken = _taken(stamp)
+    return f"{taken.astimezone():%H:%M:%S}" if taken is not None else ""
+
+
+def full_stamp(stamp: object) -> str:
+    """The hover of a drop's time: the whole stamp with its fraction, on his
+    clock and in UTC - "2026-09-09 23:15:29.4409832 your time · 2026-09-10
+    03:15:29.4409832 UTC".  The fraction is the stamp's own digits (Black Box
+    writes seven; a datetime keeps six)."""
+    import re
+
+    text = stamp.isoformat() if isinstance(stamp, _dt.datetime) else str(stamp or "")
+    taken = _taken(stamp)
+    if taken is None:
+        return ""
+    found = re.search(r"T\d\d:\d\d:\d\d(\.\d+)", text)
+    fraction = found.group(1) if found else ""
+    local, utc = taken.astimezone(), taken.astimezone(UTC)
+    return (f"{local:%Y-%m-%d %H:%M:%S}{fraction} your time · "
+            f"{utc:%Y-%m-%d %H:%M:%S}{fraction} UTC")
+
+
 def local_day(stamp: object) -> str:
     """"2026-09-20": the day that stamp falls on, on this PC's clock; "" for none."""
     if isinstance(stamp, _dt.datetime):

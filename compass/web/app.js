@@ -496,7 +496,8 @@ window.compassMarks = (function () {
       return;
     }
     var html = w.rows.map(function (r) {
-      return "<tr><td>" + r.when + "</td><td>" + (r.quantity > 0 ? "+" : "") + r.quantity.toLocaleString() +
+      return "<tr><td" + (r.time_full ? ' title="' + String(r.time_full).replace(/"/g, "&quot;") + '"' : "") + ">" +
+        r.when + "</td><td>" + (r.quantity > 0 ? "+" : "") + r.quantity.toLocaleString() +
         "</td><td>" + r.character + "</td><td>" + r.map + '</td><td class="muted">' + r["from"] + "</td></tr>";
     });
     fold(body, html, GOT_CAP, function (n) { return n.toLocaleString() + " more"; }, 5);

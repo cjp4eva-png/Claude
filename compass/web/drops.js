@@ -237,7 +237,10 @@
     // A move is greyed and says so.  It is in the feed, it is not a drop, and
     // hiding it would be Compass deciding what he may see.
     var row = el("div", "drow" + (r.moved ? " moved" : ""));
-    row.appendChild(el("span", "d-time", r.time));
+    var time = el("span", "d-time", r.time);
+    // The whole stamp, with its fraction and in UTC (block 16, section 2).
+    if (r.time_full) time.title = r.time_full;
+    row.appendChild(time);
     // The one shared control, the same piece every other screen uses now
     // (block 11, section 11).  A row with no picture on record keeps its
     // column: the feed's rows are a grid, and a missing square would shift

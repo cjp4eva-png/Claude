@@ -28,6 +28,7 @@ from typing import Any, Mapping, Sequence
 from ..blackbox import (KIND_COIN, KIND_CURRENCY, KIND_DROP, KIND_MOVE, KIND_PURCHASE,
                         KIND_SALE, KIND_SPENT, Event, today)
 from ..blackbox import LIVE_EVERY_SECONDS
+from gw2api.clock import full_stamp
 from ..drops import MOVED, Verdict
 from ..graph.model import format_gold
 from ..graph.valuation import net_of_a_sale
@@ -219,6 +220,7 @@ def row_of(event: Event, verdict: Verdict) -> dict[str, Any]:
     """One row of Black Box's, in the words the board uses."""
     return {
         "time": event.local_time(),
+        "time_full": event.full_time(),
         "day": event.local_day(),
         "icon": event.icon_url,
         "name": event.name or f"{event.entity_kind} {event.entity_id}",
@@ -305,7 +307,8 @@ def trade_row(trade: Any, item: Any = None) -> dict[str, Any]:
         kind = KIND_PURCHASE
     worth = None if each is None else int(each) * quantity
     return {
-        "time": f"{local:%H:%M}" if local is not None else "?",
+        "time": f"{local:%H:%M:%S}" if local is not None else "?",
+        "time_full": full_stamp(getattr(trade, "at", None)) if local is not None else "",
         "day": f"{local:%Y-%m-%d}" if local is not None else "",
         "icon": getattr(item, "icon", "") or "",
         "name": getattr(item, "name", "") or f"item {getattr(trade, 'item_id', '?')}",
