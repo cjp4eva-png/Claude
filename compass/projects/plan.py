@@ -1807,23 +1807,29 @@ class PlanBuilder:
             heading.needs = sorted({part.step for part in parts if part.state != DONE}
                                    | set(heading.needs))
             # What the heading is waiting for - the collection before it, which
-            # the API says comes first - its parts are waiting for too.
+            # the API says comes first - its parts are waiting for too; and the
+            # parts of a collection the game has not unlocked are shut with it,
+            # for the same reason: the owner's golden question of block 11 says
+            # Coalescence I's parts do not count before a raid's victory chest
+            # unlocks it.
             #
-            # But a part is never blocked by the collection it is a part of
-            # (block 15, section 6b; list item 90; block 14's finding 15).  The
-            # parts of a collection the game has not unlocked used to be shut
-            # with it, "for the same reason" - and Astralaria Vol. 4, sold by
+            # Except the part the lock's own words name (block 15, section 6b;
+            # list item 90; block 14's finding 15): Astralaria Vol. 4, sold by
             # Grandmaster Craftsman Hobbs after crafting The Mechanism and
-            # training Scholar of Secrets, read as blocked behind Astralaria IV:
-            # The Cosmos, the very collection the book unlocks and belongs to.
-            # A part is blocked, or not, by what its own seller asks - the
-            # mastery, the skin - and its own line says so.
+            # training Scholar of Secrets, is what unlocks Astralaria IV: The
+            # Cosmos and read as blocked behind it.  What the lock names is
+            # blocked, or not, by what its own seller asks - the mastery, the
+            # skin - and its own line says so.
             gate = [name for name in heading.needs
                     if name in self.by_achievement_name and name != heading.step]
+            lock = heading.unblock if heading.state == BLOCKED and heading.unblock else ""
             for part in parts:
                 if part.state == DONE:
                     continue
-                if gate:
+                if lock and part.step not in lock:
+                    part.state = BLOCKED
+                    part.how = _join(part.how, heading.unblock)
+                elif gate:
                     part.state = WAITING
                     part.needs = sorted(set(part.needs) | set(gate))
             plan.lines.extend(parts)

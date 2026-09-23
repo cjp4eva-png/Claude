@@ -415,8 +415,9 @@ class EveryPlanTellsTheTruthTests(unittest.TestCase):
         # The API says Coalescence II requires Coalescence I and III requires
         # II.  Until the one before it is finished the game has not opened this
         # collection, so none of its parts is something he can go and do.
-        # (A collection the game has not unlocked is another matter: its parts
-        # are blocked, or not, by what their own sellers ask - block 15, 6b.)
+        # The one exception (block 15, section 6b): the part the collection's
+        # own lock names - Astralaria Vol. 4, which unlocks Astralaria IV - is
+        # read by its own line.
         for name, plan in self.plans.items():
             by_step = {l.step: l for l in plan.lines}
             for line in plan.lines:
@@ -428,17 +429,21 @@ class EveryPlanTellsTheTruthTests(unittest.TestCase):
                 earlier = [by_step[n] for n in heading.needs
                            if n in by_step and n != heading.step and by_step[n].group is None]
                 unmet = [l.step for l in earlier if l.state != "DONE"]
-                if not unmet:
+                if not unmet and heading.state != "BLOCKED":
+                    continue
+                if heading.state == "BLOCKED" and line.step in (heading.unblock or ""):
                     continue
                 self.assertNotEqual("READY", line.state,
                                     f"{name}/{line.step} is ready while its collection "
-                                    f"{line.group} is not open yet (needs {', '.join(unmet)})")
+                                    f"{line.group} is not open yet "
+                                    f"({'needs ' + ', '.join(unmet) if unmet else heading.unblock})")
 
-    def test_no_part_is_blocked_by_the_collection_it_is_a_part_of(self) -> None:
+    def test_the_part_a_collections_lock_names_is_never_blocked_by_that_lock(self) -> None:
         # Block 15, section 6b (list item 90): Astralaria Vol. 4 read as blocked
         # behind Astralaria IV: The Cosmos, the collection it is a part of and
-        # the one it unlocks.  A part is blocked, or not, by what its own seller
-        # asks; the collection's own lock is never its reason.
+        # the one it unlocks ("its part Astralaria Vol. 4: purchasable after
+        # crafting The Mechanism ...").  The part the lock names is blocked, or
+        # not, by what its own seller asks; the lock is never its reason.
         for name, plan in self.plans.items():
             by_step = {l.step: l for l in plan.lines}
             for line in plan.lines:
@@ -446,11 +451,13 @@ class EveryPlanTellsTheTruthTests(unittest.TestCase):
                     continue
                 heading = by_step.get(line.group)
                 lock = (heading.unblock or "") if heading is not None else ""
+                if not lock or line.step not in lock:
+                    continue
                 words = f"{line.how} {line.unblock}"
-                self.assertFalse(lock and lock in words,
-                                 f"{name}/{line.step} is blocked by {line.group}, which it is a part of: {lock}")
+                self.assertNotIn(lock, words,
+                                 f"{name}/{line.step} is blocked by {line.group}, which its own lock says it unlocks")
                 self.assertNotIn(f"behind {line.group}", words,
-                                 f"{name}/{line.step} is blocked behind {line.group}, which it is a part of")
+                                 f"{name}/{line.step} is blocked behind {line.group}, which it unlocks")
 
     # -- what the account can answer about itself --------------------------
 
