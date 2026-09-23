@@ -794,6 +794,8 @@ dialog .err{color:var(--down);font-size:12px}
    button that sorts, the two boxes above it filter, and the line under it says
    what is going on.  A head keeps the head row's own small capitals. */
 .flipbar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:2px 8px 10px;font-size:13px}
+.flipbar button.opt{background:var(--surface-2);border:1px solid var(--line);color:var(--muted);border-radius:14px;padding:2px 10px;font:inherit;cursor:pointer}
+.flipbar button.opt.on{background:var(--accent);border-color:var(--accent);color:var(--accent-text)}
 .flipbar .gapx{width:14px}
 .flipbar .roibox{width:74px;background:var(--surface-2);border:1px solid var(--line);border-radius:5px;
                  padding:4px 8px;color:var(--text);font:inherit;font-size:13px;color-scheme:dark}

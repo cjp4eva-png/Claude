@@ -1929,6 +1929,25 @@ class AppState:
                 keep = None
         if keep is not None:
             return screen.flips_box([self._flip_row(f, now) for f in keep[1]], keep[2])
+        self._start_flips(key, now)
+        return screen.flips_box([], {}, working=True)
+
+    def slow_box(self, now: _dt.datetime) -> dict[str, Any]:
+        """The slow option's rows for the same table (block 15, section 3), on
+        demand: about 12,000 rows, asked for only when he chooses "slow flips",
+        worked out on the same thread as the fast list right after it."""
+        from .screens import market as screen
+
+        key = self.flips_key()
+        with self.lock:
+            found = getattr(self, "_flips", None)
+            keep = found if found is not None and found[0] == key and len(found) > 4 else None
+        if keep is not None:
+            return screen.slow_box([self._flip_row(f, now) for f in keep[3]], keep[4])
+        self._start_flips(key, now)
+        return screen.slow_box([], {}, working=True)
+
+    def _start_flips(self, key: str, now: _dt.datetime) -> None:
         with self.lock:
             running = bool(getattr(self, "_flips_running", False))
             start = not running
@@ -1937,40 +1956,52 @@ class AppState:
         if start:
             threading.Thread(target=self._run_flips, args=(key, now), name="compass-flips",
                              daemon=True).start()
-        return screen.flips_box([], {}, working=True)
 
     def _flip_row(self, flip: Any, now: _dt.datetime) -> dict[str, Any]:
-        """One row, worked out again if he pressed check now on it."""
+        """One row, worked out again if he pressed check now on it - a slow row
+        as a fast one (block 15, section 3d)."""
         from .flips import again
         from .screens import market as screen
 
+        as_row = screen.slow_row if getattr(flip, "slow", False) else screen.flip_row
         fresh = self.checked(int(flip.item_id))
         if fresh is None:
-            return screen.flip_row(flip, now)
-        row = screen.flip_row(again(flip, fresh["price"], fresh["book"]), now)
+            return as_row(flip, now)
+        row = as_row(again(flip, fresh["price"], fresh["book"]), now)
         row["checked"] = True
         return row
 
     def _run_flips(self, key: str, now: _dt.datetime) -> None:
-        from .flips import find
+        from .flips import find, find_slow
 
         started = time.monotonic()
         rows: list[Any] = []
         looked: dict[str, Any] = {}
+        slow_rows: list[Any] = []
+        slow_looked: dict[str, Any] = {}
         try:
             graph, _ = self.snapshot()
-            rows, looked = find(archive_dir=Path(self.settings.storage.directory) / "market",
-                                moves=self.moves,
+            archive = Path(self.settings.storage.directory) / "market"
+            rows, looked = find(archive_dir=archive, moves=self.moves,
                                 reference_dir=self.settings.reference.directory,
                                 items=graph.reference.items, now=now)
             self.log.info("worth flipping %s", fields(
                 passed=looked.get("passed"), priced=looked.get("priced"),
                 seconds=round(time.monotonic() - started, 1)))
+            # The slow option: what the fast list leaves out, over the week.
+            at = time.monotonic()
+            slow_rows, slow_looked = find_slow(archive_dir=archive, moves=self.moves,
+                                               reference_dir=self.settings.reference.directory,
+                                               items=graph.reference.items, now=now,
+                                               fast_ids=[f.item_id for f in rows])
+            self.log.info("slow flips %s", fields(
+                slow=slow_looked.get("slow"), with_gain=slow_looked.get("with_gain"),
+                priced=slow_looked.get("priced"), seconds=round(time.monotonic() - at, 1)))
         except Exception as exc:                 # noqa: BLE001 - one box, never the screen
             self.log.warning("could not work out what is worth flipping: %s", exc, exc_info=True)
         finally:
             with self.lock:
-                self._flips = (key, rows, looked)
+                self._flips = (key, rows, looked, slow_rows, slow_looked)
                 self._flips_running = False
 
     # ------------------------------------------------------- his watch list --
@@ -4722,6 +4753,8 @@ class CompassHandler(BaseHTTPRequestHandler):
                 # Read once by the page; the payload a map draws from stays the
                 # size of one map.
                 self._json(state.map_list())
+            elif path == "/api/market/slow":
+                self._json(state.slow_box(utc_now()))
             elif path == "/api/market":
                 self._json(state.market_screen())
             elif path == "/api/gemstore/watched":

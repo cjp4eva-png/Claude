@@ -288,7 +288,7 @@ class TheTableInThePageTests(unittest.TestCase):
         wanted = [r for r in self.rows if r["roi"] >= 30 and r["each"] >= 1000]
         self.assertEqual(len(wanted), len(self.said["both"]))
         self.assertIn("(made each: at least 10s 00c)", self.said["line_both"])
-        self.assertEqual({"sort": "tied", "down": False, "roi": 30, "each": 1000},
+        self.assertEqual({"sort": "tied", "down": False, "roi": 30, "each": 1000, "option": "fast"},
                          json.loads(self.said["kept"]), "kept on this PC")
 
     def test_a_redraw_keeps_the_sort_and_the_boxes(self) -> None:
@@ -300,7 +300,7 @@ class TheTableInThePageTests(unittest.TestCase):
 
     def test_the_button_puts_it_back_and_forgets(self) -> None:
         self.assertEqual([r["item"] for r in self.rows[:10]], self.said["after_reset"])
-        self.assertEqual({"sort": None, "down": True, "roi": None, "each": None},
+        self.assertEqual({"sort": None, "down": True, "roi": None, "each": None, "option": "fast"},
                          json.loads(self.said["kept_after_reset"]))
         self.assertEqual("25 pass today", self.said["line_reset"])
 
@@ -311,7 +311,7 @@ class RememberedWhenTheWindowOpensAgainTests(unittest.TestCase):
         if _edge() is None:                                      # pragma: no cover
             self.skipTest("Microsoft Edge is not installed here")
         rows = [screen.flip_row(a_flip(n)) for n in range(1, 13)]
-        page = market_page(rows, kept={"sort": "each", "down": True, "roi": None, "each": None})
+        page = market_page(rows, kept={"sort": "each", "down": True, "roi": None, "each": None, "option": "fast"})
         said = run_page(page, ("icon.js", "money.js", "market.js"), budget_ms=8000)
         self.assertEqual(f"Item {12:02d}", said["first_ten"][0], "sorted by made each, highest first")
 

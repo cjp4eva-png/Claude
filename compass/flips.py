@@ -54,6 +54,8 @@ DEPTH_FLOOR = 50                 # units, on both sides
 MOVEMENT_FLOOR = 20              # units a day, on both sides
 #: The window movement is measured over.
 WINDOW = _dt.timedelta(hours=24)
+#: ...and the slow option's (block 15, section 3; list item 97): the last 7 days.
+SLOW_WINDOW = _dt.timedelta(days=7)
 
 
 @dataclass(frozen=True)
@@ -190,6 +192,12 @@ class Flip:
     #: Whether it still passes the gate.  Only a row read again by hand can say
     #: no: the list itself is only ever built from rows that pass.
     still_passes: bool = True
+    #: What really left each side over the window the row was counted on: the
+    #: day's for a fast row, the week's for a slow one ("sold 12 · filled 53").
+    sold: int = 0
+    filled: int = 0
+    #: A slow row (block 15, section 3): counted over the week, no floor asked.
+    slow: bool = False
 
     @property
     def rank(self) -> int:
@@ -200,24 +208,52 @@ class Flip:
 def again(flip: Flip, price: Any, book: Any) -> Flip:
     """One row, worked out again from a read he asked for by hand.
 
-    The day's movement is not measured again - a minute later it is the same
-    day - but everything the read itself decides is: the two prices, the gain,
-    how deep each side is now, and therefore how much he could do.
+    The movement is not measured again - a minute later it is the same day, or
+    the same week - but everything the read itself decides is: the two prices,
+    the gain, how deep each side is now, and therefore how much he could do.  A
+    slow row asks no floor: it still passes while its prices make a gain inside
+    three times the buy order (block 15, section 3d).
     """
-    ok, buy_at, sell_at, gain = prices_pass(getattr(price, "buy_price", None),
-                                            getattr(price, "sell_price", None))
+    if flip.slow:
+        ok, buy_at, sell_at, gain = slow_prices_pass(getattr(price, "buy_price", None),
+                                                     getattr(price, "sell_price", None))
+    else:
+        ok, buy_at, sell_at, gain = prices_pass(getattr(price, "buy_price", None),
+                                                getattr(price, "sell_price", None))
     sides = Sides(buy=near_the_top(getattr(book, "buys", ()) or (), best_first=True),
                   sell=near_the_top(getattr(book, "sells", ()) or (), best_first=False))
-    moved = Movement(sold=int(flip.a_day), filled=int(flip.filled_a_day), hours=24.0)
-    count = could_do(sides, moved)
+    if flip.slow:
+        count = int(min(sides.buy, sides.sell, int(flip.sold), int(flip.filled)))
+    else:
+        moved = Movement(sold=int(flip.a_day), filled=int(flip.filled_a_day), hours=24.0)
+        count = could_do(sides, moved)
     return Flip(item_id=flip.item_id, name=flip.name, icon=flip.icon, rarity=flip.rarity,
                 buy_at=buy_at, sell_at=sell_at, each=gain,
                 percent=gain / buy_at if buy_at else 0.0, a_day=flip.a_day,
                 filled_a_day=flip.filled_a_day, could=max(0, count),
                 tied_up=buy_at * max(0, count),
                 sides=sides, book_at=str(getattr(book, "observed_at", "") or ""),
-                still_passes=bool(ok and sides.buy >= DEPTH_FLOOR and sides.sell >= DEPTH_FLOOR
-                                  and count > 0))
+                still_passes=bool(ok if flip.slow else
+                                  (ok and sides.buy >= DEPTH_FLOOR and sides.sell >= DEPTH_FLOOR and count > 0)),
+                sold=flip.sold, filled=flip.filled, slow=flip.slow)
+
+
+def slow_prices_pass(buy_price: int | None, sell_price: int | None) -> tuple[bool, int, int, int]:
+    """The slow option's own price test (block 15, section 3): both prices, a
+    gain after fees, and the listing at most three times the buy order - no
+    silver floor, no tenth.  Returns whether it passes and the three figures."""
+    if not buy_price or not sell_price:
+        return False, 0, 0, 0
+    buy_at = int(buy_price) + 1
+    sell_at = int(sell_price) - 1
+    if sell_at <= buy_at:
+        return False, buy_at, sell_at, 0
+    gain = gain_of(buy_at, sell_at)
+    if gain <= 0:
+        return False, buy_at, sell_at, gain
+    if int(sell_price) > int(buy_price) * SPREAD_CAP:
+        return False, buy_at, sell_at, gain
+    return True, buy_at, sell_at, gain
 
 
 def latest_snapshot(archive_dir: str | Path, kind: str) -> Path | None:
@@ -343,14 +379,78 @@ def find(*, archive_dir: str | Path, moves: Any, reference_dir: str | Path, item
                         percent=gain / buy_at if buy_at else 0.0,
                         a_day=one.sold_a_day, filled_a_day=one.filled_a_day,
                         could=count, tied_up=buy_at * count,
-                        sides=side, book_at=book_at))
+                        sides=side, book_at=book_at, sold=int(one.sold), filled=int(one.filled)))
     looked["passed"] = len(out)
     out.sort(key=lambda f: -f.rank)
     return out, looked
 
 
+def find_slow(*, archive_dir: str | Path, moves: Any, reference_dir: str | Path, items: Mapping[int, Any],
+              now: _dt.datetime, fast_ids: Iterable[int], prices_file: Path | None = None,
+              books_file: Path | None = None) -> tuple[list[Flip], dict[str, Any]]:
+    """The slow option (block 15, section 3; list item 97): what the fast test
+    leaves out.
+
+    A slow row is an item with both prices, a gain after fees, the listing at
+    most three times the buy order, and NOT on the fast list.  It asks no
+    minimum sold, no minimum filled and no minimum depth: the row shows what
+    sold and what was filled over the last 7 days, counted level by level by the
+    fold, and "you could do" is the smallest of the near-top depth on each side
+    and the week's sold and filled - it may be 0, and the row still shows.
+    Compass's order is what he would make times what he could do, then what he
+    would make each.
+    """
+    prices_file = prices_file or latest_snapshot(archive_dir, "prices")
+    books_file = books_file or latest_snapshot(archive_dir, "listings")
+    looked = {"priced": 0, "with_gain": 0, "slow": 0, "prices_at": "", "book_at": "", "hours": 0.0,
+              "counting": ""}
+    if prices_file is None or books_file is None:
+        return [], looked
+    counting = str(moves.counting_words() or "")
+    if counting:
+        looked["counting"] = counting
+        return [], looked
+    fast = {int(i) for i in fast_ids}
+    prices_at, prices = read_prices(prices_file)
+    looked["priced"] = len(prices)
+    looked["prices_at"] = prices_at
+    since = now - SLOW_WINDOW
+    moved = movement_over(moves, since, now)
+    looked["hours"] = SLOW_WINDOW.total_seconds() / 3600.0
+    looked["since"] = since.isoformat()
+    looked["until"] = now.isoformat()
+    first: list[tuple[int, int, int, int]] = []
+    for item_id, (buy, sell, _demand, _supply) in prices.items():
+        ok, buy_at, sell_at, gain = slow_prices_pass(buy, sell)
+        if not ok:
+            continue
+        looked["with_gain"] += 1
+        if item_id in fast:
+            continue
+        first.append((item_id, buy_at, sell_at, gain))
+    book_at, sides = read_books(books_file, {i for i, *_ in first})
+    looked["book_at"] = book_at
+    out: list[Flip] = []
+    for item_id, buy_at, sell_at, gain in first:
+        side = sides.get(item_id) or Sides()
+        one = moved.get(item_id) or Movement(hours=looked["hours"])
+        count = int(min(side.buy, side.sell, int(one.sold), int(one.filled)))
+        item = items.get(item_id)
+        out.append(Flip(item_id=item_id, name=getattr(item, "name", "") or f"item {item_id}",
+                        icon=getattr(item, "icon", "") or "",
+                        rarity=(getattr(item, "rarity", "") or "").lower(),
+                        buy_at=buy_at, sell_at=sell_at, each=gain,
+                        percent=gain / buy_at if buy_at else 0.0,
+                        a_day=one.sold_a_day, filled_a_day=one.filled_a_day,
+                        could=count, tied_up=buy_at * count,
+                        sides=side, book_at=book_at, sold=int(one.sold), filled=int(one.filled), slow=True))
+    looked["slow"] = len(out)
+    out.sort(key=lambda f: (-f.rank, -f.each))
+    return out, looked
+
+
 __all__ = ["Movement", "Sides", "Flip", "movement_over", "near_the_top",
-           "latest_snapshot", "read_prices", "read_books", "find", "again",
-           "sides_of", "gain_of", "prices_pass", "could_do",
+           "latest_snapshot", "read_prices", "read_books", "find", "find_slow", "again",
+           "sides_of", "gain_of", "prices_pass", "slow_prices_pass", "could_do",
            "GAIN_FLOOR", "GAIN_SHARE", "SPREAD_CAP", "NEAR_TOP", "DEPTH_FLOOR",
-           "MOVEMENT_FLOOR", "WINDOW"]
+           "MOVEMENT_FLOOR", "WINDOW", "SLOW_WINDOW"]

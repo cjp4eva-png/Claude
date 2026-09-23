@@ -101,10 +101,36 @@ FLIPS_WORKING = ("Working out what the market would take today. This reads every
 #: The fold, in the board's words.
 FLIPS_MORE = "{count:,} more that pass the same test · show"
 
+#: The slow option, in the same table (block 15, section 3; list item 97; the
+#: picture's page 2): what the fast test leaves out, counted over the week, no
+#: minimum asked.  Its columns are the fast row's seven with "how many a week".
+SLOW_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("item", "item"),
+    ("buy", "buy at"),
+    ("sell", "sell at"),
+    ("each", "you would make, each"),
+    ("aweek", "how many a week"),
+    ("could", "you could do"),
+    ("tied", "money tied up"),
+    ("check", ""),
+)
+SLOW_WEEK = "sold {sold:,} · filled {filled:,}"
+SLOW_LINE = "{count} slow flips today, none of them on the fast list"
+SLOW_NOTE = ("how many a week: sold and buy orders filled, counted level by level from the recorder's "
+             "hourly books over the last 7 days · you could do: the smallest of the buy orders, the "
+             "listings and the week's movement · {slow:,} slow ones today out of {priced:,} priced")
+SLOW_EMPTY = ("No slow flip today: nothing with a gain inside three times the buy order that the fast "
+              "list leaves out.")
+
 #: The table's own controls, in the words of the page he tried and approved (the
 #: block-11 picture, page 5; block 12, section 3).  The page fills in the counts,
 #: the money and the column; every word comes down from here.
 FLIPS_CONTROLS: dict[str, str] = {
+    # The choice, before the two boxes: "show  fast flips  slow flips" (block 15, 3a).
+    "show": "show",
+    "fast": "fast flips",
+    "slow": "slow flips",
+    "slow_passed": SLOW_LINE,
     "roi_before": "at least",
     "roi_after": "% return",
     "each_before": "at least",
@@ -281,6 +307,46 @@ def flip_row(flip: Any, now: _dt.datetime | None = None) -> dict[str, Any]:
     }
 
 
+def slow_row(flip: Any, now: _dt.datetime | None = None) -> dict[str, Any]:
+    """One row of the slow option: the fast row's cells with the week's counts
+    where the day's would be, and the numbers the table sorts on."""
+    row = flip_row(flip, now)
+    row["aweek"] = SLOW_WEEK.format(sold=int(flip.sold), filled=int(flip.filled))
+    row["aweek_n"] = int(flip.sold)
+    row["sold_n"] = int(flip.sold)
+    row["filled_n"] = int(flip.filled)
+    row["slow"] = True
+    return row
+
+
+def slow_box(rows: Sequence[dict[str, Any]], looked: Any = None,
+             shown: int = SHOWN, working: bool = False) -> dict[str, Any]:
+    """The slow option's rows for the same table: ten shown, the rest folded, its
+    own line and footnote (block 15, section 3b and 3c)."""
+    looked = dict(looked or {})
+    if working:
+        return {"key": "slow", "title": FLIPS_TITLE, "subline": FLIPS_SUB, "columns": [],
+                "rows": [], "shown": shown, "empty": FLIPS_WORKING, "note": "", "more": 0,
+                "more_words": "", "working": True}
+    note = ""
+    if looked.get("priced"):
+        note = SLOW_NOTE.format(slow=int(looked.get("slow") or 0), priced=int(looked.get("priced") or 0))
+    empty = ""
+    if looked.get("counting"):
+        empty = str(looked["counting"])
+    elif not rows:
+        empty = SLOW_EMPTY if looked.get("priced") else FLIPS_NO_READS
+    more = max(0, len(rows) - shown)
+    return {"key": "slow", "title": FLIPS_TITLE, "subline": FLIPS_SUB,
+            "columns": [{"key": k, "label": l, "money": k in ("buy", "sell", "each", "tied")}
+                        for k, l in SLOW_COLUMNS],
+            "rows": list(rows), "shown": shown, "empty": empty, "note": note, "more": more,
+            "more_words": FLIPS_MORE.format(count=more) if more else "", "working": False,
+            "controls": dict(FLIPS_CONTROLS),
+            "measured_since": str(looked.get("since") or ""),
+            "measured_until": str(looked.get("until") or "")}
+
+
 def flips_box(rows: Sequence[dict[str, Any]], looked: Any = None,
               shown: int = SHOWN, working: bool = False) -> dict[str, Any]:
     """What is worth flipping now: ten rows, the rest folded, and what was looked at."""
@@ -318,6 +384,7 @@ __all__ = ["TITLE", "INTRO", "INTRO_NO_READS", "WATCH_TITLE", "WATCH_SUB", "WATC
            "EXAMPLE_ITEM", "CHECK_NOW", "watch_row", "watch_box", "example_watch",
            "FLIP_COLUMNS", "FLIPS_NOTE", "FLIPS_EMPTY", "FLIPS_CONTROLS",
            "FLIPS_NO_READS", "FLIPS_MORE", "FLIPS_WORKING", "flip_row", "flips_box",
+           "SLOW_COLUMNS", "SLOW_WEEK", "SLOW_LINE", "SLOW_NOTE", "SLOW_EMPTY", "slow_row", "slow_box",
            "FLIPS_TITLE", "FLIPS_SUB",
            "SHOWN", "intro", "read_words", "minutes_old", "build",
            "empty_watch", "empty_flips"]

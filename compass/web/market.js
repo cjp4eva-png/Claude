@@ -310,15 +310,18 @@
   // this PC when the window is closed and opened again.
   var FLIPS_KEPT = "compass.flips";
 
+  // The choice between fast and slow flips is remembered with them (block 15,
+  // section 3a); "Compass's order, no boxes" leaves it alone.
   function flipsAsKept() {
-    var none = { sort: null, down: true, roi: null, each: null };
+    var none = { sort: null, down: true, roi: null, each: null, option: "fast" };
     try {
       var raw = window.localStorage.getItem(FLIPS_KEPT);
       if (!raw) return none;
       var said = JSON.parse(raw);
       return { sort: typeof said.sort === "string" ? said.sort : null, down: said.down !== false,
                roi: typeof said.roi === "number" ? said.roi : null,
-               each: typeof said.each === "number" ? said.each : null };
+               each: typeof said.each === "number" ? said.each : null,
+               option: said.option === "slow" ? "slow" : "fast" };
     } catch (e) { return none; }
   }
 
@@ -330,7 +333,7 @@
 
   //: What each head sorts by: the row's own number where its words are text.
   var SORT_BY = { item: "item", buy: "buy", sell: "sell", each: "each", roi: "roi",
-                  aday: "aday_n", could: "could_n", tied: "tied" };
+                  aday: "aday_n", aweek: "aweek_n", could: "could_n", tied: "tied" };
 
   function sortValue(row, key) {
     var value = row[SORT_BY[key] || key];
@@ -387,7 +390,11 @@
 
   function flipsLine(box, passing) {
     var words = box.controls || {}, f = state.flips;
-    var said = (words.passed || "{count} pass today").replace("{count}", (box.rows || []).length.toLocaleString());
+    var count = (box.rows || []).length.toLocaleString();
+    // The slow option's own line: "{count} slow flips today, none of them on the
+    // fast list", then the box and sort clauses as today (block 15, section 3c).
+    var said = box.key === "slow" ? (words.slow_passed || "{count} slow flips today").replace("{count}", count)
+      : (words.passed || "{count} pass today").replace("{count}", count);
     if (f.roi !== null || f.each !== null) {
       said += " · " + (words.clear || "{count} clear your boxes").replace("{count}", passing.length.toLocaleString());
       if (f.each !== null) said += " " + (words.clear_each || "").replace("{money}", window.compassMoney.words(f.each));
@@ -405,6 +412,24 @@
   function flipsControls(box, redraw) {
     var words = box.controls || {};
     var bar = el("div", "flipbar");
+    // The choice first: "show  fast flips  slow flips", the pressed one in the
+    // accent like every pressed control (block 15, section 3a).
+    bar.appendChild(el("span", "muted", words.show || "show"));
+    ["fast", "slow"].forEach(function (option) {
+      var button = el("button", "opt" + (state.flips.option === option ? " on" : ""), words[option] || option);
+      button.type = "button";
+      button.dataset.option = option;
+      button.setAttribute("aria-pressed", state.flips.option === option ? "true" : "false");
+      button.addEventListener("click", function () {
+        if (state.flips.option === option) return;
+        state.flips.option = option;
+        state.showAll.flips = false;
+        keepFlips();
+        render(state.data);
+      });
+      bar.appendChild(button);
+    });
+    bar.appendChild(el("span", "gapx"));
     bar.appendChild(el("span", "muted", words.roi_before));
     var roi = el("input", "roibox");
     roi.type = "number";
@@ -433,7 +458,7 @@
     var reset = el("button", "linkish", words.reset);
     reset.type = "button";
     reset.addEventListener("click", function () {
-      state.flips = { sort: null, down: true, roi: null, each: null };
+      state.flips = { sort: null, down: true, roi: null, each: null, option: state.flips.option };
       state.showAll.flips = false;
       keepFlips();
       render(state.data);
@@ -473,6 +498,19 @@
     head.appendChild(el("div", "subline", box.subline));
     panel.appendChild(head);
     if (box.key === "flips" && box.columns && box.columns.length && box.controls) {
+      // The slow option in the same table (block 15, section 3): its rows come
+      // on demand, about 12,000 of them, and are kept for this pair of sweeps.
+      if (state.flips.option === "slow") {
+        var slow = slowBoxFor(data_stamp());
+        if (slow === null) {
+          var waiting = el("div", "fliptable");
+          panel.appendChild(flipsControls(box, function () { render(state.data); }));
+          panel.appendChild(waiting);
+          panel.appendChild(el("div", "empty", box.controls.working || (state.slowWorking || "")));
+          return panel;
+        }
+        box = slow;
+      }
       var host = el("div", "fliptable");
       panel.appendChild(flipsControls(box, function () { flipsTable(box, host); }));
       panel.appendChild(host);
@@ -509,6 +547,33 @@
     }
     if (box.note) panel.appendChild(el("div", "footnote", box.note));
     return panel;
+  }
+
+  // The stamp of the pair of sweeps the screen rests on: the slow rows fetched
+  // for it are good until it changes.
+  function data_stamp() {
+    var d = state.data || {};
+    return String(d.prices_at || "") + "|" + String(d.book_at || "");
+  }
+
+  // The slow rows for this pair of sweeps, or null while they are being asked
+  // for (once); the panel is drawn again when they arrive.
+  function slowBoxFor(stamp) {
+    if (state.slow && state.slow.stamp === stamp && state.slow.box) return state.slow.box;
+    if (state.slow && state.slow.stamp === stamp && state.slow.asking) return null;
+    state.slow = { stamp: stamp, asking: true, box: null };
+    fetch("/api/market/slow").then(function (r) { return r.json(); }).then(function (box) {
+      if (!state.slow || state.slow.stamp !== stamp) return;
+      if (box.working) {
+        state.slowWorking = box.empty || "";
+        state.slow.asking = false;
+        if (state.open) askAgainSoon();
+        return;
+      }
+      state.slow = { stamp: stamp, asking: false, box: box };
+      if (state.open && state.flips.option === "slow") render(state.data);
+    }).catch(function () { if (state.slow) state.slow.asking = false; });
+    return null;
   }
 
   function render(data) {
