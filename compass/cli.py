@@ -2388,7 +2388,10 @@ def cmd_window(args: argparse.Namespace) -> int:
                       filename=log_file_for(role="window"))
     path = _window_path(settings, args.item)
     print(f"{OK} Opening the Compass window" + (f" on {args.item}" if args.item else "") + ". Close the window to stop.")
-    error = run_window(settings, path=path)
+    # Opened by the logon task of "Start Compass when Windows starts" (block 16,
+    # section 7): minimised, and nothing counted as looked at until his first
+    # click or key in it.
+    error = run_window(settings, path=path, at_logon=bool(getattr(args, "at_logon", False)))
     if error:
         print(f"{BAD} {error}")
         # Started from the shortcut there is no console: the same sentence goes
@@ -2715,6 +2718,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_account)
     p = sub.add_parser("window", help="open the Compass window (the item screen) on the second monitor")
     p.add_argument("item", nargs="?", default=None, help="item id or exact name to open on")
+    p.add_argument("--at-logon", action="store_true",
+                   help="opened by the logon task of the switch Start Compass when Windows starts: "
+                        "minimised, and nothing counted as looked at until the first click or key")
     p.set_defaults(func=cmd_window)
     p = sub.add_parser("health", help="the health window: is everything running, and is the data current")
     p.add_argument("--quiet", action="store_true", help="log to the file only")

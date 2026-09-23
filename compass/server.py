@@ -224,6 +224,11 @@ class AppState:
     reads_copy = False
     copy_keeper: Any = None
     _listener: Any = None
+    #: Opened by the logon task of "Start Compass when Windows starts": the
+    #: Command Center's "since you last looked" mark waits for his first click or
+    #: key in the window (block 16, section 7).  A window he opens himself does not wait.
+    waiting_for_him = False
+    _logon: Any = None
 
     def __init__(self, settings: Settings, *, logger: Any = None) -> None:
         from .viewer import is_viewer, state_for_reading
@@ -2378,8 +2383,12 @@ class AppState:
         folder = Alerts.sounds_dir(self.settings.storage.state_directory)
         sounds = {rule.sound: (folder / rule.sound).is_file()
                   for rule in alerts.rules if rule.sound}
+        try:
+            logon = self.logon_task().state()
+        except Exception as exc:  # noqa: BLE001 - a switch that cannot be asked is said, never a crash
+            logon = {"problem": str(exc)}
         return screen.build(alerts, sounds=sounds,
-                            log=read_log(self.settings.storage.state_directory, limit=40))
+                            log=read_log(self.settings.storage.state_directory, limit=40), logon=logon)
 
     def set_alert(self, body: Mapping[str, Any]) -> dict[str, Any]:
         alerts = self.alerts()
@@ -2784,9 +2793,32 @@ class AppState:
         carried = account.not_reread_words() if account is not None else ""
         if carried:
             line["note"] = f"{line.get('note') or ''} · {carried}".strip(" ·")
-        if looked:
+        if looked and not self.waiting_for_him:
             self._looked_now()
         return line
+
+    def he_is_here(self) -> dict[str, Any]:
+        """His first click or key in the window: from now the Command Center's
+        quiet line counts from when he looks, as in a window he opened himself."""
+        was = bool(self.waiting_for_him)
+        self.waiting_for_him = False
+        if was:
+            self.log.info("his first click or key in the window the logon task opened: "
+                          "the Command Center counts from when he looks")
+        return {"ok": True, "was_waiting": was}
+
+    # ------------------------------------------ Start Compass when Windows starts --
+
+    def logon_task(self) -> Any:
+        """The switch's task on this PC (block 16, section 7)."""
+        if self._logon is None:
+            from .logon import LogonTask
+
+            self._logon = LogonTask(self.settings, log=self.log)
+        return self._logon
+
+    def set_logon(self, body: Mapping[str, Any]) -> dict[str, Any]:
+        return self.logon_task().switch(bool(body.get("on")))
 
     def _looked_now(self) -> None:
         """He has this screen in front of him, so this is the moment to count from."""
@@ -5257,6 +5289,12 @@ class CompassHandler(BaseHTTPRequestHandler):
             return
         if parsed.path == "/api/alerts/dismiss":
             self._json(self.state.dismiss_band(str(body.get("key") or "")))
+            return
+        if parsed.path == "/api/here":
+            self._json(self.state.he_is_here())
+            return
+        if parsed.path == "/api/logon":
+            self._json(self.state.set_logon(body))
             return
         if parsed.path == "/api/forge-seen":
             try:

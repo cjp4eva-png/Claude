@@ -1513,6 +1513,17 @@ window.compassMarks = (function () {
   // missing and opened on the welcome screen (seen during block 12).
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
   else boot();
+  // His first click or key in the window (block 16, section 7): a window the
+  // logon task opened counts nothing as looked at before it.  Said once; a
+  // window he opened himself was never waiting, and the server says so.
+  function hereAtLast() {
+    document.removeEventListener("pointerdown", hereAtLast, true);
+    document.removeEventListener("keydown", hereAtLast, true);
+    fetch("/api/here", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })
+      .catch(function () {});
+  }
+  document.addEventListener("pointerdown", hereAtLast, true);
+  document.addEventListener("keydown", hereAtLast, true);
   setInterval(function () {
     api("/api/status").then(function (s) {
       showGameUpdate(s.game_update, s.build_check_failed);

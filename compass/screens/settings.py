@@ -51,10 +51,17 @@ def rules_for(alerts: Alerts, *, sounds: Mapping[str, bool] | None = None) -> li
 
 
 def build(alerts: Alerts, *, sounds: Mapping[str, bool] | None = None,
-          log: Sequence[Mapping[str, Any]] = ()) -> dict[str, Any]:
+          log: Sequence[Mapping[str, Any]] = (), logon: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """The Settings screen."""
+    from ..logon import SWITCH
+
+    said = dict(logon or {})
     return {
         "title": TITLE,
+        # Start Compass when Windows starts (block 16, section 7): the switch, and
+        # the command Windows holds for it when it is on.
+        "logon": {"switch": SWITCH, "on": bool(said.get("on")), "command": str(said.get("command") or ""),
+                  "problem": str(said.get("problem") or "")},
         "alerts": {"title": ALERTS_TITLE, "subline": ALERTS_SUB,
                    "rules": rules_for(alerts, sounds=sounds),
                    "threshold_label": THRESHOLD, "sound_label": SOUND,

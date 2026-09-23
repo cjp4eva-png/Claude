@@ -93,8 +93,33 @@
   }
 
   // ----------------------------------------------------------- the settings --
+  // Start Compass when Windows starts (block 16, section 7): one switch for
+  // this PC, and the command Windows holds for it while it is on.
+  function renderLogon(d) {
+    var box = $("set-logon");
+    if (!box || !d.logon) return;
+    box.innerHTML = "";
+    var row = el("label", "alertrow logonrow");
+    var onoff = el("input");
+    onoff.type = "checkbox";
+    onoff.checked = !!d.logon.on;
+    onoff.addEventListener("change", function () {
+      onoff.disabled = true;
+      post("/api/logon", { on: onoff.checked }).then(function (r) {
+        if (r && r.problem) { d.logon.problem = r.problem; }
+        return load();
+      }, function () { onoff.disabled = false; });
+    });
+    row.appendChild(onoff);
+    row.appendChild(el("span", "lbl", d.logon.switch));
+    box.appendChild(row);
+    if (d.logon.command) box.appendChild(el("div", "logoncmd", d.logon.command));
+    if (d.logon.problem) box.appendChild(el("div", "unconf", d.logon.problem));
+  }
+
   function renderSettings(d) {
     state.data = d;
+    renderLogon(d);
     $("set-alerts-title").textContent = d.alerts.title;
     $("set-alerts-sub").textContent = d.alerts.subline;
     var body = $("set-alerts");

@@ -63,6 +63,8 @@ WS_VISIBLE = 0x10000000
 CW_USEDEFAULT = ctypes.c_int(0x80000000).value
 WM_SIZE, WM_MOVE, WM_CLOSE, WM_DESTROY = 0x0005, 0x0003, 0x0010, 0x0002
 SW_SHOW = 5
+#: Minimised to the taskbar, without taking the focus from what he is doing.
+SW_SHOWMINNOACTIVE = 7
 MONITOR_DEFAULTTONULL = 0
 
 
@@ -186,7 +188,8 @@ class WebViewWindow:
     until the window is closed."""
 
     def __init__(self, *, loader: Path, user_data_dir: Path, placement_file: Path | None = None,
-                 title: str = "GW2 Compass", on_ready: Callable[[], None] | None = None) -> None:
+                 title: str = "GW2 Compass", on_ready: Callable[[], None] | None = None,
+                 minimised: bool = False) -> None:
         if sys.platform != "win32":
             raise RuntimeError("the Compass window needs Windows")
         self.loader = loader
@@ -194,6 +197,8 @@ class WebViewWindow:
         self.placement_file = placement_file
         self.title = title
         self.on_ready = on_ready
+        #: Opened by the logon task: on the taskbar, not in front of him (block 16, section 7).
+        self.minimised = minimised
         self.hwnd = 0
         self.controller: int | None = None
         self.webview: int | None = None
@@ -347,11 +352,12 @@ class WebViewWindow:
         user32.CreateWindowExW.argtypes = [ctypes.c_uint, wintypes.LPCWSTR, wintypes.LPCWSTR, ctypes.c_uint, ctypes.c_int,
                                            ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p,
                                            ctypes.c_void_p, ctypes.c_void_p]
-        self.hwnd = user32.CreateWindowExW(0, "GW2CompassWindow", self.title, WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+        style = WS_OVERLAPPEDWINDOW if self.minimised else WS_OVERLAPPEDWINDOW | WS_VISIBLE
+        self.hwnd = user32.CreateWindowExW(0, "GW2CompassWindow", self.title, style,
                                            x, y, w, h, None, None, instance, None)
         if not self.hwnd:
             return "Windows refused to create the window"
-        user32.ShowWindow(self.hwnd, SW_SHOW)
+        user32.ShowWindow(self.hwnd, SW_SHOWMINNOACTIVE if self.minimised else SW_SHOW)
 
         library = ctypes.WinDLL(str(self.loader))
         create = library.CreateCoreWebView2EnvironmentWithOptions

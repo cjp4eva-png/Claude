@@ -29,7 +29,7 @@ def browser_command(browser: str, url: str, profile: Path) -> list[str]:
 
 def run_window(settings: Settings, *, path: str = "/", logger: Any = None, state: AppState | None = None,
                title: str = "GW2 Compass", load_data: bool = True,
-               placement: str = "placement.json", on_port: Any = None) -> str | None:
+               placement: str = "placement.json", on_port: Any = None, at_logon: bool = False) -> str | None:
     """Serve and show the window; returns an error description or None when the
     window was closed normally.
 
@@ -38,6 +38,8 @@ def run_window(settings: Settings, *, path: str = "/", logger: Any = None, state
     hundred megabytes and several seconds for nothing.
     """
     state = state or AppState(settings, logger=logger)
+    # A window the logon task opened waits for him (block 16, section 7).
+    state.waiting_for_him = bool(at_logon)
     server = make_server(settings, state)
     port = server.server_address[1]
     url = f"http://127.0.0.1:{port}{path}"
@@ -70,7 +72,7 @@ def run_window(settings: Settings, *, path: str = "/", logger: Any = None, state
             loader = webview.ensure_loader(cache_root(settings, "webview2").parent)
             window = webview.WebViewWindow(loader=loader, user_data_dir=state_path(settings, "window", "engine-profile"),
                                            placement_file=state_path(settings, "window", placement),
-                                           title=title)
+                                           title=title, minimised=bool(at_logon))
             # The page asks for a flash through the server, which is in this
             # process: a page cannot reach a window handle by itself.
             state.flash_the_taskbar = window.flash
