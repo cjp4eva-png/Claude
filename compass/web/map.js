@@ -139,7 +139,7 @@
     // ...and the marks it kept to move rather than make again: they were this
     // map's (block 12, section 2).
     this.placeNodes = {};
-    this.youNode = this.youName = this.youTip = this.pinNode = null;
+    this.youNode = this.youName = this.youTear = this.pinNode = null;
     this.youAt = null;
     this.youLive = null;
     this.mapPicture = null;
@@ -204,7 +204,7 @@
       if (this.data.picture && this.data.picture.places === false) {
         this.marks.textContent = "";
         this.placeNodes = {};
-        this.youNode = this.youName = this.youTip = this.pinNode = null;
+        this.youNode = this.youName = this.youTear = this.pinNode = null;
         this.youAt = null;
         // A trail is in continent pixels, and a wiki picture is not to the grid:
         // a line drawn on it would be in the wrong place, for the same reason a
@@ -514,36 +514,58 @@
      his pins and every mark's icon stay.  Among waypoints the one nearer his
      position wins; with no position on this map, the one nearer the middle of
      the view.  A hidden waypoint keeps its name in its title.  Names keep their
-     screen size however far he zooms, so zooming in makes room. */
+     screen size however far he zooms, so zooming in makes room.
+
+     What was left (block 15, section 5c; list item 89; block 14's finding 4):
+     a name is measured against every mark's icon box as well, never only
+     against the other names, so it cannot run under a waypoint's or a vista's
+     picture; a name whose box would cross the edge of the map is hidden like an
+     overlapping one - it used to be cut off mid-word - and comes back on a zoom
+     or a drag like any other; and among the waypoints, one whose name holds
+     "Emergency" loses the room to one that does not, however near him it is. */
   Engine.prototype.placeNames = function () {
     if (!this.marks) return;
     var started = window.performance ? window.performance.now() : Date.now();
     var placed = [];
     var host = this.host.getBoundingClientRect();
+    // The part of the box that is really on the screen: inside its border.
+    var inside = { left: host.left + this.host.clientLeft, top: host.top + this.host.clientTop };
+    inside.right = inside.left + this.host.clientWidth;
+    inside.bottom = inside.top + this.host.clientHeight;
     function box(el) { return el.getBoundingClientRect(); }
-    function clear(r) {
-      for (var i = 0; i < placed.length; i++) {
-        var b = placed[i];
-        if (r.left < b.right && b.left < r.right && r.top < b.bottom && b.top < r.bottom) return false;
-      }
+    function over(r, b) { return r.left < b.right && b.left < r.right && r.top < b.bottom && b.top < r.bottom; }
+    // Every mark's own box - the game's icon where there is one, the shape
+    // where there is not - his mark and his pin: a name never runs under one.
+    var marks = [];
+    Array.prototype.forEach.call(this.marks.querySelectorAll(".mapmark, .mapyou, .mappin"), function (mark) {
+      var r = box(mark);
+      if (r.width > 0 && r.height > 0 && over(r, inside)) marks.push({ r: r, el: mark });
+    });
+    function clear(r, own) {
+      var i;
+      for (i = 0; i < placed.length; i++) if (over(r, placed[i])) return false;
+      for (i = 0; i < marks.length; i++) if (marks[i].el !== own && over(r, marks[i].r)) return false;
       return true;
     }
-    function put(el, always) {
+    function put(el, always, own) {
       if (!el || el.hidden) return;
       var r = box(el);
       if (!(r.width > 0 && r.height > 0)) return;
       // A name wholly outside the view takes no room from one inside it.
-      if (r.right <= host.left || r.left >= host.right || r.bottom <= host.top || r.top >= host.bottom) {
+      if (r.right <= inside.left || r.left >= inside.right || r.bottom <= inside.top || r.top >= inside.bottom) {
         el.style.visibility = "";
         return;
       }
-      var fits = always || clear(r);
+      // One that would cross the edge is hidden whole rather than cut in half.
+      var cut = r.left < inside.left || r.right > inside.right || r.top < inside.top || r.bottom > inside.bottom;
+      var fits = always || (!cut && clear(r, own));
       el.style.visibility = fits ? "" : "hidden";
       if (fits) placed.push(r);
     }
     // 1. His own name, always.
-    if (this.youName && this.youName.parentNode === this.marks) put(this.youName, true);
-    // 2. Waypoint names, nearest him first (or the middle of the view).
+    if (this.youName && this.youName.parentNode === this.marks) put(this.youName, true, null);
+    // 2. Waypoint names, nearest him first (or the middle of the view); the
+    //    emergency waypoints of WvW after every other waypoint.
     var here = { x: host.left + host.width / 2, y: host.top + host.height / 2 };
     if (this.youNode && this.youNode.parentNode === this.marks) {
       var you = box(this.youNode);
@@ -555,30 +577,57 @@
       var mark = label.parentNode;
       var at = mark.getBoundingClientRect();
       var far = Math.pow(at.left + at.width / 2 - here.x, 2) + Math.pow(at.top + at.height / 2 - here.y, 2);
-      (/\bwaypoint\b/.test(mark.className) ? waypoints : others).push({ el: label, far: far });
+      var emergency = /\bEmergency\b/.test(label.textContent) ? 1 : 0;
+      (/\bwaypoint\b/.test(mark.className) ? waypoints : others).push({ el: label, mark: mark, far: far,
+                                                                        emergency: emergency });
     });
-    waypoints.sort(function (a, b) { return a.far - b.far; });
-    waypoints.forEach(function (one) { put(one.el, false); });
+    waypoints.sort(function (a, b) { return (a.emergency - b.emergency) || (a.far - b.far); });
+    waypoints.forEach(function (one) { put(one.el, false, one.mark); });
     // 3. Area names.
-    Array.prototype.forEach.call(this.marks.querySelectorAll(".mapsector"), function (el) { put(el, false); });
+    Array.prototype.forEach.call(this.marks.querySelectorAll(".mapsector"), function (el) { put(el, false, null); });
     // 4. Anything else that has a text name.
     others.sort(function (a, b) { return a.far - b.far; });
-    others.forEach(function (one) { put(one.el, false); });
+    others.forEach(function (one) { put(one.el, false, one.mark); });
     var took = (window.performance ? window.performance.now() : Date.now()) - started;
     this.namesMs.push(took);
     if (this.namesMs.length > 200) this.namesMs.shift();
   };
 
-  /* His mark (block 12, section 2): the dot with a pointed tip turned the way he
-     faces, like the arrow on the game's own minimap, and his name under it,
-     upright.  He asked for it on 20 September: "lets do add to the compass map
-     the way my character is facing at all times".  No facing on record is the
-     plain dot it always was.  Made once and moved: a whole draw puts it where the
-     view says, and the light read moves and turns it in between with a short
-     glide.  Grey with the dot when the position has gone stale, keeping the last
-     direction it had. */
+  /* His mark (block 12, section 2): turned the way he faces, like the marker on
+     the game's own minimap, and his name under it, upright.  He asked for it on
+     20 September: "lets do add to the compass map the way my character is facing
+     at all times".  Made once and moved: a whole draw puts it where the view
+     says, and the light read moves and turns it in between with a short glide.
+     Grey when the position has gone stale, keeping the last direction it had.
+
+     One shape (block 15, section 5a; list item 101).  His words: "The player's
+     icon with the little pointy thing, it looks like it's two separate things.
+     It looks horrible.  It should be one, more like the official icon."  It was
+     a dot with a triangle inside it.  Now it is one drawn shape, an inline SVG in
+     the mark's own node: a body the size of the dot it always was (radius 5)
+     whose outline runs on into a point 10 px from the centre, the way the game's
+     own marker does.  The same path twice: under it a wide stroke in the edge
+     colour, over it a narrower one in the rim colour, and the fill on top, so 2
+     px of rim show outside the path and 1 px of edge outside that.  No facing on
+     record draws the same path without its point: the plain disc. */
   var GLIDE_UP_TO_PX = 300;          // a longer jump is a jump, never a glide
   var LIVE_FOR_MS = 1500;            // a light read this fresh outranks the whole payload's
+  var TEAR = "M0,-10 L4.33,-2.5 A5,5 0 1,1 -4.33,-2.5 Z";
+  var DISC = "M0,-5 A5,5 0 1,1 0,5 A5,5 0 1,1 0,-5 Z";
+
+  Engine.prototype.tear = function () {
+    var made = svg("svg", "tear");
+    made.setAttribute("viewBox", "-24 -24 48 48");
+    made.setAttribute("width", "48");
+    made.setAttribute("height", "48");
+    made.setAttribute("aria-hidden", "true");
+    ["edge", "body"].forEach(function (cls) {
+      var path = svg("path", cls);
+      path.setAttribute("d", TEAR);
+      made.appendChild(path);
+    });
+    return made;
+  };
 
   Engine.prototype.drawYou = function (you) {
     // The whole payload is read once a second and its position can be older
@@ -589,15 +638,14 @@
     if (!you || you.x === null || you.x === undefined) {
       if (this.youNode && this.youNode.parentNode) this.youNode.parentNode.removeChild(this.youNode);
       if (this.youName && this.youName.parentNode) this.youName.parentNode.removeChild(this.youName);
-      this.youNode = this.youName = this.youTip = null;
+      this.youNode = this.youName = this.youTear = null;
       this.youAt = null;
       return;
     }
     if (!this.youNode || this.youNode.parentNode !== this.marks) {
       this.youNode = node("div", "mapyou");
-      this.youTip = node("div", "mapyoutip");
-      this.youTip.hidden = true;
-      this.youNode.appendChild(this.youTip);
+      this.youTear = this.tear();
+      this.youNode.appendChild(this.youTear);
       this.youName = node("div", "mapyouname");
       this.marks.appendChild(this.youNode);
       this.marks.appendChild(this.youName);
@@ -629,7 +677,7 @@
     var x = (you.x - this.at.x) * this.scale, y = (you.y - this.at.y) * this.scale;
     var far = this.youAt ? Math.sqrt(Math.pow(x - this.youAt.x, 2) + Math.pow(y - this.youAt.y, 2)) : Infinity;
     var smooth = !!glide && far <= GLIDE_UP_TO_PX;
-    var parts = [this.youNode, this.youName, this.youTip];
+    var parts = [this.youNode, this.youName, this.youTear];
     parts.forEach(function (el) { el.style.transition = smooth ? "" : "none"; });
     var at = "translate(" + x.toFixed(1) + "px," + y.toFixed(1) + "px)";
     this.youNode.style.transform = at + " translate(-50%,-50%)";
@@ -638,15 +686,18 @@
     this.youNode.title = you.name || "";
     this.youName.textContent = you.name || "";
     this.youName.hidden = !you.name;
-    if (you.angle === null || you.angle === undefined) {
-      this.youTip.hidden = true;                      // no facing on record: the plain dot
-    } else {
+    var plain = you.angle === null || you.angle === undefined;
+    this.youNode.classList.toggle("plain", plain);   // no facing on record: the plain disc
+    var shape = plain ? DISC : TEAR;
+    Array.prototype.forEach.call(this.youTear.querySelectorAll("path"), function (path) {
+      if (path.getAttribute("d") !== shape) path.setAttribute("d", shape);
+    });
+    if (!plain) {
       // Turned the short way round: 350 to 10 is twenty degrees, not three hundred and forty.
       var was = this.youAngle === null || this.youAngle === undefined ? you.angle : this.youAngle;
       var turn = ((you.angle - was) % 360 + 540) % 360 - 180;
       this.youAngle = was + turn;
-      this.youTip.hidden = false;
-      this.youTip.style.transform = "rotate(" + this.youAngle.toFixed(1) + "deg)";
+      this.youTear.style.setProperty("--turn", this.youAngle.toFixed(1) + "deg");
     }
     if (!smooth) {
       void this.youNode.offsetWidth;                 // settled where it is, then glides again
@@ -845,8 +896,12 @@
     if (!host) return;
     // The panel is 320 pixels across: its trails carry no numbers and no names,
     // and its chevrons sit wider apart, or a short trail is a dotted line.
+    // It takes the wheel and the drag exactly as the map window does - the one
+    // engine, the same zoom steps - so a name the crowd hid comes back as he
+    // zooms in here too (block 15, section 5b; list item 88; his "Yes" of 23
+    // September).  The button that opens the map in its own window stays.
     if (!state.engine) {
-      state.engine = new Engine(host, { interactive: false, stopNumbers: false,
+      state.engine = new Engine(host, { interactive: true, stopNumbers: false,
                                         chevronEvery: CHEVRON_EVERY_SMALL });
     }
     read(function (d) {

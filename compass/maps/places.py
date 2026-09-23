@@ -150,6 +150,13 @@ def _rect(value: Any) -> tuple[tuple[float, float], tuple[float, float]] | None:
     return (first, second) if first and second else None
 
 
+def _name(value: Any) -> str:
+    """A name as the reference gives it, trimmed: in WvW the game fills a
+    colour in before " Hill Waypoint" and " Alpine Borderlands", and the
+    reference keeps the space (block 15, section 5c; list item 89)."""
+    return str(value or "").strip()
+
+
 def _places_of(raw: Mapping[str, Any]) -> list[Place]:
     """Everything the map data draws on one map, in the order the board draws it."""
     found: list[Place] = []
@@ -160,7 +167,7 @@ def _places_of(raw: Mapping[str, Any]) -> list[Place]:
             continue
         kind = str(entry.get("type") or LANDMARK)
         kind = kind if kind in (WAYPOINT, VISTA, LANDMARK) else LANDMARK
-        found.append(Place(kind=kind, name=str(entry.get("name") or ""), x=at[0], y=at[1],
+        found.append(Place(kind=kind, name=_name(entry.get("name")), x=at[0], y=at[1],
                            chat_link=str(entry.get("chat_link") or ""), id=entry.get("id")))
 
     for entry in (raw.get("skill_challenges") or ()):
@@ -171,28 +178,28 @@ def _places_of(raw: Mapping[str, Any]) -> list[Place]:
     for entry in (raw.get("mastery_points") or ()):
         at = _pair(entry.get("coord"))
         if at is not None:
-            found.append(Place(kind=MASTERY, name=str(entry.get("region") or ""),
+            found.append(Place(kind=MASTERY, name=_name(entry.get("region")),
                                x=at[0], y=at[1], id=entry.get("id"),
                                extra={"region": entry.get("region")}))
 
     for entry in (raw.get("tasks") or {}).values():
         at = _pair(entry.get("coord"))
         if at is not None:
-            found.append(Place(kind=HEART, name=str(entry.get("objective") or ""),
+            found.append(Place(kind=HEART, name=_name(entry.get("objective")),
                                x=at[0], y=at[1], chat_link=str(entry.get("chat_link") or ""),
                                id=entry.get("id"), extra={"level": entry.get("level")}))
 
     for entry in (raw.get("adventures") or ()):
         at = _pair(entry.get("coord"))
         if at is not None:
-            found.append(Place(kind=ADVENTURE, name=str(entry.get("name") or ""),
+            found.append(Place(kind=ADVENTURE, name=_name(entry.get("name")),
                                x=at[0], y=at[1], id=entry.get("id"),
                                extra={"description": entry.get("description")}))
 
     for entry in (raw.get("sectors") or {}).values():
         at = _pair(entry.get("coord"))
         if at is not None:
-            found.append(Place(kind=SECTOR, name=str(entry.get("name") or ""),
+            found.append(Place(kind=SECTOR, name=_name(entry.get("name")),
                                x=at[0], y=at[1], chat_link=str(entry.get("chat_link") or ""),
                                id=entry.get("id"), extra={"level": entry.get("level")}))
     return found
@@ -239,8 +246,8 @@ def _read(reference_dir: str | Path) -> dict[int, MapPlaces]:
                 if continent_rect is None or map_rect is None:
                     continue
                 maps[map_id] = MapPlaces(
-                    id=map_id, name=str(raw.get("name") or ""),
-                    region=str(region.get("name") or ""), continent=continent,
+                    id=map_id, name=_name(raw.get("name")),
+                    region=_name(region.get("name")), continent=continent,
                     floor=int(raw.get("default_floor") if raw.get("default_floor") is not None
                               else floor.get("id") or 0),
                     continent_rect=continent_rect, map_rect=map_rect,
@@ -270,7 +277,7 @@ def map_names(reference_dir: str) -> dict[int, str]:
                     map_id = int(raw.get("id") or key)
                 except (TypeError, ValueError):
                     continue
-                names.setdefault(map_id, str(raw.get("name") or ""))
+                names.setdefault(map_id, _name(raw.get("name")))
     return names
 
 

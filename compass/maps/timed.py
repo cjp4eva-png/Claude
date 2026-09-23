@@ -173,11 +173,11 @@ class WvwFeed:
             kind = str(objective.get("type") or "")
             at = objective.get("coord") or objective.get("label_coord") or []
             rows.append({
-                "id": key, "name": str(objective.get("name") or ""), "kind": kind,
+                "id": key, "name": str(objective.get("name") or "").strip(), "kind": kind,
                 "owner": owner, "since": since, "marker": str(objective.get("marker") or ""),
                 "x": float(at[0]) if len(at) > 0 else None,
                 "y": float(at[1]) if len(at) > 1 else None,
-                "line": " · ".join(p for p in (objective.get("name"), kind,
+                "line": " · ".join(p for p in (str(objective.get("name") or "").strip(), kind,
                                                f"{owner} since {since}" if owner and since
                                                else owner or "") if p),
             })

@@ -232,14 +232,23 @@ class TheSizesAndTheMarkerTests(unittest.TestCase):
         self.assertIn(".mapmark.waypoint .mapicon, .mapmark.waypoint-contested .mapicon "
                       "{ width: 28px; height: 28px; }", said)
 
-    def test_his_marker_is_the_small_magenta_dot_with_a_rim_and_an_outline(self) -> None:
+    def test_his_marker_is_one_magenta_shape_with_a_rim_and_an_outline(self) -> None:
+        # Block 15, section 5a: the body is the 10 px dot it always was, drawn
+        # as one shape with its point; 2 px of white rim outside the path and
+        # 1 px of dark edge outside that, as two strokes under the fill.
         said = self.style()
-        marker = said.split(".mapyou {", 1)[1].split("}", 1)[0]
+        marker = said.split("\n.mapyou {", 1)[1].split("}", 1)[0]
         self.assertIn("width: 10px; height: 10px", marker)
-        self.assertIn("background: var(--map-you)", marker)
-        self.assertIn("border: 2px solid var(--map-you-rim)", marker)
-        self.assertIn("box-shadow: 0 0 0 1px var(--map-mark-edge)", marker)
-        self.assertIn("box-sizing: content-box", marker)   # the dot is 10 px, not 6
+        body = said.split(".mapyou .tear .body {", 1)[1].split("}", 1)[0]
+        self.assertIn("fill: var(--map-you)", body)
+        self.assertIn("stroke: var(--map-you-rim)", body)
+        self.assertIn("stroke-width: 4", body)
+        self.assertIn("paint-order: stroke", body)
+        edge = said.split(".mapyou .tear .edge {", 1)[1].split("}", 1)[0]
+        self.assertIn("stroke: var(--map-mark-edge)", edge)
+        self.assertIn("stroke-width: 6", edge)
+        self.assertIn("paint-order: stroke", edge)
+        self.assertNotIn(".mapyoutip", said, "the tip that was a second thing is gone")
 
     def test_the_magenta_and_the_rim_are_tokens_and_nothing_else_is(self) -> None:
         tokens = self.TOKENS.read_text(encoding="utf-8")

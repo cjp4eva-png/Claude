@@ -263,19 +263,21 @@ PAGE = """<!doctype html><meta charset="utf-8">
     clearInterval(whole);
     var now = Array.prototype.slice.call(document.querySelectorAll("#host .mapmarks .mapmark"));
     var same = now.length === places.length && now.every(function (el, i) { return el.__kept === i + 1; });
-    var tip = document.querySelector("#host .mapyoutip");
+    var you = document.querySelector("#host .mapyou");
+    var tear = you.querySelector(".tear");
     var result = { moves: moves, wholes: wholes, places: places.length, same_nodes: same,
-                   tip_hidden: tip ? tip.hidden : null };
-    // East, then north-west: the turn the arrow makes.
+                   plain: you.classList.contains("plain") };
+    // East, then north-west: the turn the shape makes.
     engine.moveYou({ map_id: WHOLE.map.id, x: 256, y: 256, angle: 90, stale: false, name: "Babyrasta" });
-    result.east = tip.style.transform;
+    result.east = tear.style.getPropertyValue("--turn");
     engine.moveYou({ map_id: WHOLE.map.id, x: 256, y: 256, angle: 315, stale: false, name: "Babyrasta" });
-    result.north_west = tip.style.transform;
+    result.north_west = tear.style.getPropertyValue("--turn");
     engine.moveYou({ map_id: WHOLE.map.id, x: 256, y: 256, angle: 315, stale: true, name: "Babyrasta" });
-    result.stale = document.querySelector("#host .mapyou").classList.contains("stale");
-    result.stale_tip = tip.style.transform;
+    result.stale = you.classList.contains("stale");
+    result.stale_turn = tear.style.getPropertyValue("--turn");
     engine.moveYou({ map_id: WHOLE.map.id, x: 256, y: 256, angle: null, stale: false, name: "Babyrasta" });
-    result.no_angle_hidden = tip.hidden;
+    result.no_angle_plain = you.classList.contains("plain");
+    result.no_angle_path = tear.querySelector("path").getAttribute("d");
     document.getElementById("out").textContent = JSON.stringify(result);
   }, 5000);
 </script>
@@ -322,18 +324,19 @@ class ThePageMovesOnlyHisMarkTests(unittest.TestCase):
         self.assertGreaterEqual(result["wholes"], 4, "while the whole payload was read once a second")
         self.assertEqual(3, result["places"])
         self.assertTrue(result["same_nodes"], "the places were not made again, not once")
-        self.assertFalse(result["tip_hidden"], "a facing on record draws the tip")
+        self.assertFalse(result["plain"], "a facing on record draws the point")
 
         def degrees(said: str) -> float:
-            # The tip turns the short way round, so the number it carries runs on
-            # past 360 as he turns: the direction is the number round the circle.
-            return float(said.split("rotate(")[1].split("deg")[0]) % 360.0
+            # The shape turns the short way round, so the number it carries runs
+            # on past 360 as he turns: the direction is the number round the circle.
+            return float(said.replace("deg", "")) % 360.0
 
-        self.assertEqual(90.0, degrees(result["east"]), "facing east, the tip points right")
+        self.assertEqual(90.0, degrees(result["east"]), "facing east, the point is to the right")
         self.assertEqual(315.0, degrees(result["north_west"]), "north-west points up and left")
         self.assertTrue(result["stale"], "stale greys the mark")
-        self.assertEqual(315.0, degrees(result["stale_tip"]), "and it keeps its last direction")
-        self.assertTrue(result["no_angle_hidden"], "no facing on record is the plain dot")
+        self.assertEqual(315.0, degrees(result["stale_turn"]), "and it keeps its last direction")
+        self.assertTrue(result["no_angle_plain"], "no facing on record is the plain disc")
+        self.assertEqual("M0,-5 A5,5 0 1,1 0,5 A5,5 0 1,1 0,-5 Z", result["no_angle_path"])
 
 
 class TheOldRuleIsGoneTests(unittest.TestCase):

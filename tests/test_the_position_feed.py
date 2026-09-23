@@ -377,8 +377,8 @@ class TheDotOnThePictureTests(unittest.TestCase):
 
     def test_no_colour_of_its_own(self) -> None:
         css = (WEB / "app.css").read_text(encoding="utf-8")
-        for rule in (".mapyou {", ".mapyou.stale {", ".mapyouname {", ".mapyoutip::before {",
-                     ".mapyoutip::after {", ".mapyou.stale .mapyoutip::after {"):
+        for rule in (".mapyou .tear .edge {", ".mapyou .tear .body {", ".mapyou::after {", ".mapyouname {",
+                     ".mapyou.stale .tear .edge, .mapyou.stale .tear .body {"):
             at = css.index("\n" + rule) + 1          # the rule of its own, at the start of a line
             self.assertIn("var(--map-you", css[at:css.index("}", at)])
 
