@@ -311,7 +311,7 @@ def contract_problems(dataset: str, counts: Mapping[str, int]) -> list[str]:
         return []
     problems = []
     if result.missing:
-        problems.append(f"the contract requires {contract.unit}(s) this does not have: "
+        problems.append(f"the contract requires {contract.unit}s this does not have: "
                         + ", ".join(result.missing))
     for short in result.short:
         problems.append(f"below the contract's floor: {short}")

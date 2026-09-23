@@ -66,15 +66,12 @@ def clock(stamp: Any) -> str:
     """"22:55", on his own clock, off a stamp the data carries itself.
 
     Empty when there is no stamp: a screen that invented a time for a read that
-    never happened would be the worst kind of wrong.
+    never happened would be the worst kind of wrong.  The one clock every
+    screen uses lives in gw2api.clock (block 15, section 1b).
     """
-    try:
-        taken = _dt.datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
-    except (TypeError, ValueError):
-        return ""
-    if taken.tzinfo is None:
-        taken = taken.replace(tzinfo=_dt.timezone.utc)
-    return f"{taken.astimezone():%H:%M}"
+    from gw2api.clock import local_clock
+
+    return local_clock(stamp)
 
 
 def when(stamp: str, now: _dt.datetime | None = None, working: bool = False) -> str:

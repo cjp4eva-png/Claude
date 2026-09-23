@@ -102,7 +102,7 @@ class SilenceHasAReasonTests(unittest.TestCase):
         acclaim = an_event(name="Astral Acclaim", entity_kind="currency", entity_id=63,
                            worth=None)
         said = self.reason(acclaim, Verdict(KIND_CURRENCY, says="", confirmed=False))
-        self.assertEqual(NOT_A_DROP.format(why="it is a currency, not an item"), said)
+        self.assertEqual(NOT_A_DROP.format(why="a wallet currency"), said)
         self.assertNotIn("it is not a drop", said)
 
     def test_coin_says_it_is_coin(self) -> None:
@@ -228,7 +228,10 @@ class WhatTheSettingsSectionSaysTests(unittest.TestCase):
                                             "worth": 100, "rule": None,
                                             "silent_because": UNDER}])
         row = said["silence"]["rows"][0]
-        self.assertEqual("06:00", row["at"])
+        from gw2api.clock import local_clock
+
+        # His own clock, off the row's UTC stamp (block 15, section 1b).
+        self.assertEqual(local_clock("2026-09-14T06:00:00+00:00"), row["at"])
         self.assertEqual(UNDER, row["said"])
         self.assertFalse(row["sounded"])
 

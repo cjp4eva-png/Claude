@@ -12,6 +12,8 @@ Every command says plainly whether it worked and, if not, what to do.
 
 from __future__ import annotations
 
+from .words import counted
+
 import argparse
 import datetime as _dt
 import json
@@ -263,7 +265,7 @@ def cmd_status(args: argparse.Namespace) -> int:
         print(f"{mark} {row['source']}: {headline}")
         print(f"       {row['description']}")
         if status != "never loaded":
-            cadence = (f"refresh every {row['cadence_days']:g} day(s)" if row["cadence_days"] > 0
+            cadence = (f"refresh every {counted(row['cadence_days'], 'day')}" if row["cadence_days"] > 0
                        else "refreshes when the game updates" if row["group"] == "api"
                        else "pinned - refreshes only with --force")
             print(f"       version {row.get('version') or '-'}  |  loaded {_when(row.get('fetched_at'))}"
@@ -364,11 +366,11 @@ def cmd_refresh(args: argparse.Namespace) -> int:
     held = [o for o in outcomes if o.action == "needs_review"]
     print()
     if problems:
-        print(f"{BAD} {len(problems)} source(s) could not be refreshed. The copies already loaded "
+        print(f"{BAD} {counted(len(problems), 'source')} could not be refreshed. The copies already loaded "
               f"(if any) are still in use. See {Path(store.settings.logging.directory) / LOG_FILENAME}.")
         return 1
     if held:
-        print(f"{INFO} {len(held)} update(s) held back for review: "
+        print(f"{INFO} {counted(len(held), 'update')} held back for review: "
               + ", ".join(f"python -m compass review {o.source}" for o in held))
     else:
         print(f"{OK} Reference data is up to date.")
@@ -483,7 +485,7 @@ def cmd_market_run(args: argparse.Namespace) -> int:
         recorder.write_health()
         print(f"\n{OK} Stopped. Progress was saved - the next run continues where this left off.")
         return 0
-    print(f"\n{OK} Finished after {recorder.cycles} cycle(s).")
+    print(f"\n{OK} Finished after {counted(recorder.cycles, 'cycle')}.")
     return 0
 
 
@@ -834,12 +836,12 @@ def print_refresh_section(settings: Settings) -> int:
           + (f"   ({health['source']}"
              + (f", {health['progress']}" if health.get("progress") else "") + ")"
              if health.get("source") else ""))
-    print(f"       {health.get('passes', 0):,} check(s), {health.get('adoptions', 0):,} adoption(s), "
+    print(f"       {counted(health.get('passes', 0), 'check')}, {counted(health.get('adoptions', 0), 'adoption')}, "
           f"every {health.get('interval_minutes', 0):g} min, next {_when(health.get('next_due'))}")
     update = health.get("game_update") or {}
     if update.get("seen_at"):
         behind = health.get("behind_the_update") or []
-        said = (f"{len(behind)} dataset(s) still from before it: " + ", ".join(behind[:4])
+        said = (f"{counted(len(behind), 'dataset')} still from before it: " + ", ".join(behind[:4])
                 if behind else "every dataset has caught up")
         print(f"       the game updated on {_weekday(update.get('seen_at'))} "
               f"(build {update.get('previous')} -> {update.get('build')}); {said}")
@@ -879,7 +881,7 @@ def cmd_market_status(args: argparse.Namespace) -> int:
         print(f"  last checked in        {_when(health.get('checked_at'))}")
         limiter = health.get("rate_limit") or {}
         print(f"  requests made          {health.get('requests_made', 0):,}"
-              f"   rate limited {limiter.get('rate_limit_hits', 0)} time(s)")
+              f"   rate limited {counted(limiter.get('rate_limit_hits', 0), 'time')}")
         wl = health.get("watchlist") or {}
         line = f"  fast lane              {wl.get('manual', 0)} manual + {wl.get('holdings', 0)} held"
         if wl.get("holdings_reason"):
@@ -906,7 +908,7 @@ def cmd_market_status(args: argparse.Namespace) -> int:
     series = recorder.series.usage()
     if series.get("files"):
         print(f"Price series (derived from the prices snapshots, read by the item screen): "
-              f"{human_bytes(series['bytes'])} in {series['files']:,} files over {series['days']} day(s)")
+              f"{human_bytes(series['bytes'])} in {series['files']:,} files over {counted(series['days'], 'day')}")
         print()
     _print_archive_places(recorder)
     if not report["kinds"]:
@@ -914,7 +916,7 @@ def cmd_market_status(args: argparse.Namespace) -> int:
         return 0
     print("Disk")
     for kind, info in report["kinds"].items():
-        print(f"  {kind:16} {human_bytes(info['bytes']):>10} in {info['files']:,} files over {info['days_recorded']} day(s)"
+        print(f"  {kind:16} {human_bytes(info['bytes']):>10} in {info['files']:,} files over {counted(info['days_recorded'], 'day')}"
               f"   ~{human_bytes(info['per_day_bytes'])}/day   ~{human_bytes(info['projected_year_bytes'])}/year")
     print(f"  {'total':16} {human_bytes(report['total_bytes']):>10}"
           f"   ~{human_bytes(report['per_day_bytes'])}/day   ~{human_bytes(report['projected_year_bytes'])}/year")
@@ -930,11 +932,11 @@ def _print_archive_places(recorder: Any) -> None:
     mover.count_local()
     print("Archive (" + ", ".join(MOVED_KINDS) + ")")
     print(f"  on this PC             {mover.archive_root}")
-    print(f"                         {mover.local_days} day(s), {human_bytes(mover.local_bytes)}")
+    print(f"                         {counted(mover.local_days, 'day')}, {human_bytes(mover.local_bytes)}")
     print(f"  on the NAS             {mover.nas_root}")
     days = mover.nas_days()
     if days:
-        print(f"                         {len(days)} day(s), {human_bytes(mover.nas_bytes())}, "
+        print(f"                         {counted(len(days), 'day')}, {human_bytes(mover.nas_bytes())}, "
               f"since {day_and_month(days[0])}")
     else:
         print("                         nothing moved yet")
@@ -993,7 +995,7 @@ def cmd_watch_list(args: argparse.Namespace) -> int:
     for item_id, entry in entries:
         note = f"   {entry['note']}" if entry.get("note") else ""
         print(f"  {item_id:>7}  {entry.get('name') or '(name unknown)'}{note}")
-    print(f"{OK} {len(entries)} manual item(s), plus everything the account holds.")
+    print(f"{OK} {counted(len(entries), 'manual item')}, plus everything the account holds.")
     return 0
 
 
@@ -1044,7 +1046,7 @@ def cmd_gw2app(args: argparse.Namespace) -> int:
           f"hourly overlaps {cached.get('hourly', 0):,}, feeds {cached.get('feeds', 0)} of {len(FEEDS)}")
     print(f"  requests {health.get('requests', 0):,} in total, {health.get('requests_per_second_last_5_min', 0):.2f} a second over the last 5 minutes"
           + (f", using {health['memory_mb']:,.0f} MB" if health.get("memory_mb") else ""))
-    print(f"  queued {health.get('queued', 0):,} request(s), about {health.get('eta_hours', 0):.1f} h at that rate; passes finished {health.get('passes', 0)}")
+    print(f"  queued {counted(health.get('queued', 0), 'request')}, about {health.get('eta_hours', 0):.1f} h at that rate; passes finished {health.get('passes', 0)}")
     errors = health.get("errors", 0)
     mark = OK if not errors else INFO
     print(f"{mark} errors {errors:,}" + (f"; last: {health.get('last_error')}" if health.get("last_error") else "")
@@ -1067,7 +1069,7 @@ def cmd_gw2app(args: argparse.Namespace) -> int:
         log.parent.mkdir(parents=True, exist_ok=True)
         log.write_text("only in gw2.app timers:\n" + "\n".join(f"  {n}" for n in only_theirs)
                        + "\n\nonly in the Estreya schedule:\n" + "\n".join(f"  {n}" for n in only_ours) + "\n", encoding="utf-8")
-        print(f"  timers against the Estreya schedule: {len(only_theirs)} name(s) only in gw2.app, {len(only_ours)} only in Estreya; list: {log}")
+        print(f"  timers against the Estreya schedule: {counted(len(only_theirs), 'name')} only in gw2.app, {len(only_ours)} only in Estreya; list: {log}")
     for kind in ("vendor-waypoint", "forge-yield"):
         path = Path(settings.storage.state_directory) / "gw2app" / f"{kind}-differences.jsonl"
         if path.is_file():
@@ -1242,7 +1244,7 @@ def cmd_value(args: argparse.Namespace) -> int:
             if shown >= 12:
                 rest = sum(1 for l in opened.lines if l.total is not None) - shown
                 if rest > 0:
-                    print(f"         {'':>12}  ... and {rest} more priced line(s)")
+                    print(f"         {'':>12}  ... and {counted(rest, 'more priced line')}")
                 break
         for text in opened.in_kind:
             print(f"         in kind: {text}")
@@ -1334,7 +1336,7 @@ def cmd_cost(args: argparse.Namespace) -> int:
     if result.craft_time_ms:
         print(f"       active crafting time about {result.craft_time_ms / 60000:.1f} minutes")
     if result.gated_days:
-        print(f"       daily-limited crafts along the way: at least {result.gated_days} day(s), set by {result.gated_by}")
+        print(f"       daily-limited crafts along the way: at least {counted(result.gated_days, 'day')}, set by {result.gated_by}")
     if result.blocked:
         print(f"       blocked: {result.blocked}")
     print()
@@ -1413,7 +1415,7 @@ def cmd_projects_dead_ends(args: argparse.Namespace) -> int:
     settings, graph = _graph(args)
     stale = _stale_walk_sources(settings)
     if stale and not args.even_if_stale:
-        print(f"{BAD} Not walking: {len(stale)} source(s) this depends on are not ready to be read.")
+        print(f"{BAD} Not walking: {counted(len(stale), 'source')} this depends on are not ready to be read.")
         for name, why in stale:
             print(f"       {name:28} {why}")
         print()
@@ -1453,8 +1455,8 @@ def cmd_projects_dead_ends(args: argparse.Namespace) -> int:
     complete = sum(1 for w in walks if w.complete)
     steps = sum(len(w.steps) for w in walks)
     print()
-    print(f"{OK} {complete:,} of {len(walks):,} goals resolve end to end, over {steps:,} requirement(s).")
-    print(f"       {len(walks) - complete:,} run into {len(dead):,} distinct dead end(s).")
+    print(f"{OK} {complete:,} of {len(walks):,} goals resolve end to end, over {counted(steps, 'requirement')}.")
+    print(f"       {len(walks) - complete:,} run into {counted(len(dead), 'distinct dead end')}.")
     print()
     by_kind: dict[str, int] = {}
     for entry in dead:
@@ -1463,7 +1465,7 @@ def cmd_projects_dead_ends(args: argparse.Namespace) -> int:
         print("Dead ends by kind:")
         for kind, count in sorted(by_kind.items(), key=lambda kv: -kv[1]):
             blocked = sum(d.weight for d in dead if d.kind == kind)
-            print(f"  {kind:12} {count:>6,} distinct   blocking {blocked:>6,} goal(s) in total")
+            print(f"  {kind:12} {count:>6,} distinct   blocking {counted(blocked, 'goal'):>12} in total")
         print()
     if args.top:
         print(f"The {args.top} worst, by how many goals run into each:")
@@ -1471,7 +1473,7 @@ def cmd_projects_dead_ends(args: argparse.Namespace) -> int:
         for entry in dead[:args.top]:
             names = sorted(entry.goals)
             shown = ", ".join(names[:3]) + (f", and {len(names) - 3} more" if len(names) > 3 else "")
-            print(f"  {entry.weight:>5,} goal(s)  [{entry.kind}] {entry.what[:66]}")
+            print(f"  {counted(entry.weight, 'goal'):>11}  [{entry.kind}] {entry.what[:66]}")
             print(f"           why: {entry.why}")
             print(f"           wanted by: {shown[:110]}")
         print()
@@ -1518,9 +1520,9 @@ def _write_dead_end_report(path: Path, walks: list, dead: list, earned: "EarnedT
         ("A. BLOCKING SEVERAL GOALS", [d for d in dead if d.weight >= 3], "The ones worth your time first."),
         ("B. BLOCKING ONE OR TWO GOALS", [d for d in dead if d.weight < 3], "The long tail, same shape."),
     ):
-        lines += ["", title, "-" * 78, note, f"({len(chosen)} gap(s))", ""]
+        lines += ["", title, "-" * 78, note, f"({counted(len(chosen), 'gap')})", ""]
         for entry in chosen[:60]:
-            lines.append(f"  {entry.weight:>3} goal(s)  [{entry.kind}] {entry.what[:56]}")
+            lines.append(f"  {counted(entry.weight, 'goal'):>9}  [{entry.kind}] {entry.what[:56]}")
             lines.append(f"             why: {entry.why[:70]}")
             lines.append(f"             wanted by: {', '.join(sorted(entry.goals)[:3])[:64]}")
         if len(chosen) > 60:
@@ -1685,18 +1687,18 @@ def _report_earned(settings: Settings, earned: "EarnedTable", dead: list,
     earned.rows.sort(key=lambda r: (r.item not in wanted, r.item))
     path = earned.save(settings.storage.state_directory)
     if gone:
-        print(f"{INFO} earned-by-playing: {len(gone)} row(s) dropped - the wiki says they are no "
+        print(f"{INFO} earned-by-playing: {counted(len(gone), 'row')} dropped - the wiki says they are no "
               f"longer in the game: " + ", ".join(r.item for r in gone[:4])
               + (f" and {len(gone) - 4} more" if len(gone) > 4 else ""))
     if filled:
-        print(f"{INFO} earned-by-playing: the wiki's own sentence added to {filled} row(s) "
+        print(f"{INFO} earned-by-playing: the wiki's own sentence added to {counted(filled, 'row')} "
               f"nobody has filled in yet.")
     if added or dropped:
-        print(f"{INFO} earned-by-playing: {added} row(s) added, {dropped} no longer needed and removed.")
+        print(f"{INFO} earned-by-playing: {counted(added, 'row')} added, {dropped} no longer needed and removed.")
     unconfirmed = [r for r in earned.rows if not r.confirmed]
     print()
     needed = [r for r in earned.rows if r.item in wanted]
-    print(f"Earned by playing - {len(earned)} row(s), {len(earned.confirmed)} confirmed"
+    print(f"Earned by playing - {counted(len(earned), 'row')}, {len(earned.confirmed)} confirmed"
           + (f"; the first {len(needed)} are what your projects are waiting on" if needed else "")
           + ":")
     for row in earned.rows:
@@ -1872,7 +1874,7 @@ def cmd_projects_list(args: argparse.Namespace) -> int:
         print(f"{INFO} No projects yet.  Add one with: python -m compass projects add \"Aurora\"")
         return 0
     plans, reservations = world.plans()
-    print(f"{len(store.active)} project(s), in the order they are served")
+    print(f"{counted(len(store.active), 'project')}, in the order they are served")
     print()
     for position, project in enumerate(store.active, start=1):
         plan = plans.get(project.name)
@@ -2008,7 +2010,7 @@ def _the_copy_for_check(settings: Settings) -> bool:
     if not said:
         print(f"{OK} local copy: another Compass program on this PC keeps it; refreshed from the NAS at {clock}")
     elif said.get("landed"):
-        print(f"{OK} local copy: refreshed from the NAS at {clock} ({said.get('copied', 0):,} file(s) copied)")
+        print(f"{OK} local copy: refreshed from the NAS at {clock} ({counted(said.get('copied', 0), 'file')} copied)")
     else:
         print(f"{INFO} local copy: {said.get('problem')}")
     if not copy_ready(record):
@@ -2036,7 +2038,7 @@ def cmd_merge(args: argparse.Namespace) -> int:
     merge = PeerMerge(settings, log=get_logger("merge"))
     said = merge.look()
     for machine, row in (said.get("machines") or {}).items():
-        print(f"{OK} {machine}: {row.get('lines', 0)} line(s) read, {row.get('applied', 0)} merged, "
+        print(f"{OK} {machine}: {counted(row.get('lines', 0), 'line')} read, {row.get('applied', 0)} merged, "
               f"{row.get('skipped', 0)} already here or skipped (up to seq {row.get('seq')})")
     if not said.get("machines"):
         print(f"{OK} nothing waiting from another PC.")
@@ -2074,8 +2076,8 @@ def cmd_publish(args: argparse.Namespace) -> int:
         for part in parts:
             state = publisher.publish(part)
             done += 1
-            print(f"{OK} {part.name}: {state.state}, {state.files:,} file(s), {state.copied:,} copied")
-    print(f"{OK} published {done} part(s) to {settings.storage.published_directory}.")
+            print(f"{OK} {part.name}: {state.state}, {counted(state.files, 'file')}, {state.copied:,} copied")
+    print(f"{OK} published {counted(done, 'part')} to {settings.storage.published_directory}.")
     return 0
 
 
@@ -2102,9 +2104,18 @@ def cmd_check(args: argparse.Namespace) -> int:
     settings, store = _load(args)
     rows = {row["source"]: row for row in store.status_rows()}
 
+    # No part of his API key in any tracked file (block 15, section 1a).  Read
+    # from his own settings at this moment, never printed; a hit names the file
+    # and the line.  Where nothing can be compared, it says so and passes.
+    from .keyguard import guard as key_guard
+
+    clean, said = key_guard(args.config)
+    print(f"{OK if clean else BAD} {said}")
+    print()
+
     print("Data contracts")
     contracts = load_contracts()
-    bad = 0
+    bad = 0 if clean else 1
     for name in sorted(contracts):
         contract = contracts[name]
         counts = measure(contract, rows=rows, reference_dir=settings.reference.directory,
@@ -2171,8 +2182,8 @@ def cmd_check(args: argparse.Namespace) -> int:
         if answer.question.disagrees_with_the_brief:
             print(f"       note:  {answer.question.disagrees_with_the_brief}")
     print()
-    print(f"{OK if not bad else BAD} {len(contracts)} contract(s), {passed} of {len(answers)} question(s) answered as written down."
-          + ("" if not bad else f"  {bad} need(s) attention."))
+    print(f"{OK if not bad else BAD} {counted(len(contracts), 'contract')}, {passed} of {counted(len(answers), 'question')} answered as written down."
+          + ("" if not bad else f"  {counted(bad, 'need')} attention."))
     return 0 if not bad else 1
 
 
@@ -2503,7 +2514,7 @@ def cmd_door_status(args: argparse.Namespace) -> int:
     print(f"  setup code     made {_when(door.get('set_up_at'))}, valid until {_when(code.get('expires_at'))}")
     login = Login(door_folder(state))
     print(f"  pass phrase    {'set' if login.has_pass_phrase else 'not set yet'}; "
-          f"{len(login.data.get('clients') or {})} client(s) registered")
+          f"{counted(len(login.data.get('clients') or {}), 'client')} registered")
     last = QuestionLog(door_folder(state)).last()
     said = (f"{last.get('tool')} at {_when(last.get('at'))} from {last.get('client') or 'a client'}"
             if last else "none yet")

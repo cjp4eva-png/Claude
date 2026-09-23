@@ -214,7 +214,16 @@
     return root;
   }
 
+  /* The one plural, beside the money words: "1 day" / "29 days", never "day(s)"
+     (block 15, section 1c; list item 92).  `many` when the plural is not the
+     word plus an s. */
+  function counted(count, one, many) {
+    var number = Number(count) || 0;
+    var said = Number.isInteger(number) ? number.toLocaleString("en-US") : String(number);
+    return said + " " + (number === 1 ? one : (many || one + "s"));
+  }
+
   window.compassMoney = { make: make, read: read, show: show, words: words,
                           coins: coins, html: html, amounts: amounts, sentence: sentence, fill: fill,
-                          coinsIn: coinsIn };
+                          coinsIn: coinsIn, counted: counted };
 })();

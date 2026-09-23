@@ -20,6 +20,8 @@ Two behaviours matter more than speed:
 
 from __future__ import annotations
 
+from ..words import counted
+
 import hashlib
 import json
 from dataclasses import dataclass, field
@@ -355,7 +357,7 @@ class ArenaNetSource(ReferenceSource):
                 write_json_atomically(progress_path, progress)
                 raise RefreshError(
                     f"/v2/{self.spec.endpoint}: chunk {index + 1} of {len(chunks)} failed "
-                    f"({result.errors[0]}); {len(done)} chunk(s) saved, the next run resumes from there"
+                    f"({result.errors[0]}); {counted(len(done), 'chunk')} saved, the next run resumes from there"
                 )
             with part.open("a", encoding="utf-8") as out:
                 for row in result.rows():
@@ -424,7 +426,7 @@ class ArenaNetSource(ReferenceSource):
         }
         result.version = f"build {header.get('game_build')}"
         if without_id:
-            result.problems.append(f"{without_id} record(s) have no id")
+            result.problems.append(f"{counted(without_id, 'record')} have no id")
         if records < self.spec.floor:
             result.problems.append(f"only {records} records; at least {self.spec.floor} expected")
         requested = header.get("requested") or 0

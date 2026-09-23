@@ -793,7 +793,7 @@ class Everywhere:
             found += self._vendor_ways(int(item_id))
             found += self._achievement_ways(int(item_id))
         if name:
-            found += self._wiki_ways(name)
+            found += self._wiki_ways(name, int(item_id) if item_id else None)
             found += self._place_ways(name)
             found += self._currency_ways(name)
         # A way whose source is the thing itself is no way (block 14, section
@@ -908,7 +908,10 @@ class Everywhere:
                 return None
             chance = str(body.get("chance_kind") or "")
             opened = container.get("item_id") or body.get("container_item_id")
-            return Way(kind=OPEN, words=f"open {said}", source="gw2.app's page",
+            own = str(getattr(self.item(item_id), "name", "") or "")
+            words = self.source_words("open", said, row_name=own, item_id=item_id,
+                                      source_id=int(opened) if str(opened or "").isdigit() else None)
+            return Way(kind=OPEN, words=words, source="gw2.app's page",
                        # The container's own name, where a reader wants the
                        # thing rather than the sentence (block 11, section 6).
                        place=said,
@@ -997,7 +1000,7 @@ class Everywhere:
                   "Gathered item": (EARN, "Gathered from", "gather it from"),
                   "Rewards item": (EARN, "Rewarded by", "rewarded by")}
 
-    def _wiki_ways(self, name: str) -> list[Way]:
+    def _wiki_ways(self, name: str, item_id: int | None = None) -> list[Way]:
         if self.data is None or not name:
             return []
         found = []
@@ -1013,7 +1016,8 @@ class Everywhere:
             where = ((fact.extra or {}).get(field_name) or [""])[0]
             if not where:
                 continue
-            found.append(Way(kind=kind, words=f"{verb} {where}", source="the wiki's facts",
+            found.append(Way(kind=kind, words=self.source_words(verb, where, row_name=name, item_id=item_id),
+                             source="the wiki's facts",
                              place=where, source_id=self.game_id(where) if kind == OPEN else None))
         return found
 
@@ -1031,6 +1035,34 @@ class Everywhere:
         if not item_id:
             return False
         return self.game_id(source_page) == int(item_id)
+
+    #: What a source that shares the row's own name is called, by the verb the
+    #: way says it with (block 15, section 1d; list item 91).
+    SAME_NAMED = {"it comes out of": "container", "open": "container", "sold by": "vendor",
+                  "dropped by": "thing", "gather it from": "place", "rewarded by": "reward"}
+    #: ...and the sentence: "it comes out of the container of the same name (a
+    #: different item, 104894)".
+    OF_THE_SAME_NAME = "{verb} the {what} of the same name (a different item{which})"
+
+    def source_words(self, verb: str, page: str, *, row_name: str = "", item_id: int | None = None,
+                     source_id: int | None = None) -> str:
+        """"it comes out of <page>" - or, where the page shares the row's own
+        name, which is which.
+
+        "Dragon's Stand: Commander's Choice Chest ... it comes out of Dragon's
+        Stand: Commander's Choice Chest (container)" was true - the Gizmo 104906
+        comes out of the Container 104894, two items with one name - and read as
+        nonsense (block 15, section 1d).  A way whose source IS the row's item
+        was left out before this is asked (block 14, 4b-iii), so a same-named
+        source here is always another item; its id is said when the wiki's page
+        or the gw2.app entry carries one.
+        """
+        page = str(page or "")
+        if not row_name or _key(_plain_page(page)) != _key(row_name):
+            return f"{verb} {page}"
+        other = source_id if source_id is not None else self.game_id(page)
+        which = f", {int(other)}" if other and int(other) != int(item_id or 0) else ""
+        return self.OF_THE_SAME_NAME.format(verb=verb, what=self.SAME_NAMED.get(verb, "thing"), which=which)
 
     def _place_ways(self, name: str) -> list[Way]:
         """A name that is somewhere on the map is somewhere he can go."""
@@ -1063,6 +1095,12 @@ class Everywhere:
 
 def _key(name: str) -> str:
     return re.sub(r"\s+", " ", str(name or "")).strip().lower()
+
+
+def _plain_page(page: str) -> str:
+    """A wiki page's name without the " (container)" the wiki tells two pages
+    of one name apart by."""
+    return re.sub(r"\s*\([^()]*\)\s*$", "", str(page or ""))
 
 
 def _is_forge(recipe: Any) -> bool:

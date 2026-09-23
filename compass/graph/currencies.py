@@ -42,6 +42,8 @@ pre-filled.
 
 from __future__ import annotations
 
+from ..words import counted
+
 import datetime as _dt
 import json
 import os
@@ -374,7 +376,7 @@ def find_routes(graph: "Graph", *, only: Iterable[int] | None = None, ladder: tu
                 result.waiting.pop(cid, None)
                 known[cid] = _price_currency(graph, cid, currencies[cid], routes, ladder, known)
                 added += 1
-                say(f"pass {step}: {currencies[cid]} - {len(routes)} route(s) from {len(offers_by_currency.get(cid, ()))} offers")
+                say(f"pass {step}: {currencies[cid]} - {counted(len(routes), 'route')} from {len(offers_by_currency.get(cid, ()))} offers")
             else:
                 result.waiting[cid] = reasons
         if not added:
@@ -482,13 +484,13 @@ def _search_currency(graph: "Graph", cid: int, offers: Iterable[VendorOffer],
     scored.extend(_wizard_vault_routes(graph, cid))
     scored.sort(key=lambda t: -t[0])
     routes = [route for _, route in scored[:KEPT_ROUTES]]
-    reasons = [f"{key}: {len(examples)} offer(s), e.g. {', '.join(examples[:3])}"
+    reasons = [f"{key}: {counted(len(examples), 'offer')}, e.g. {', '.join(examples[:3])}"
                for key, examples in sorted(grouped.items(), key=lambda kv: -len(kv[1]))]
     if losing and not routes:
-        reasons.append(f"a road to gold exists for {len(losing)} offer(s) but loses money at today's prices "
+        reasons.append(f"a road to gold exists for {counted(len(losing), 'offer')} but loses money at today's prices "
                        f"(re-checked every run), e.g. {'; '.join(losing[:3])}")
     if worthless and not routes:
-        reasons.append(f"{worthless} offer(s) buy things with no road to gold at all (account-bound, nothing to make or redeem)")
+        reasons.append(f"{counted(worthless, 'offer')} buy things with no road to gold at all (account-bound, nothing to make or redeem)")
     return routes, reasons
 
 
@@ -656,7 +658,7 @@ def _pact_candidate(graph: "Graph", cid: int, route: Route, name: str) -> _Candi
         return int(round(sum(v for v, _ in per_agent[:purchases])))
 
     def describe(purchases: int) -> str:
-        return (f"{purchases:,}x Pact Supply Network Agent purchase(s) for about {purchases * route.price:,} {name} "
+        return (f"{counted(purchases, 'Pact Supply Network Agent purchase')} for about {purchases * route.price:,} {name} "
                 f"(one item per agent per day): {summary}, about {format_gold(expected)} each{locations}")
     return _Candidate(route, max(1, route.price), route.cap, net_at, describe)
 

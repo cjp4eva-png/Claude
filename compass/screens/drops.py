@@ -97,7 +97,7 @@ NOT_PRICED = "not priced"
 #: A wallet currency other than coin - karma, Volatile Magic - has no price by
 #: nature, which is not the same as nothing having priced it (block 14, section
 #: 3e; list item 80).  "not priced" stays for an ITEM nothing prices.
-A_WALLET_CURRENCY = "a wallet currency"
+from ..alerts import A_WALLET_CURRENCY  # noqa: E402 - one wording, shared with the alerts panel
 #: What the count beside the filters says: how many rows are on the screen for
 #: the range, and how many OF THOSE are drops.
 #:

@@ -41,6 +41,40 @@ class Clock(Protocol):
 SKEW_ALLOWED_SECONDS = 300.0
 
 
+def local_clock(stamp: object) -> str:
+    """"22:55" on this PC's clock, off a stamp the data carries itself - the one
+    place a stamp becomes clock words on a screen (block 15, section 1b).
+
+    A stamp is UTC and he is not: the alerts panel once cut "10:10" straight out
+    of the stamp of a drop the Drops tab listed at 06:10.  Empty when there is no
+    stamp: a screen that invented a time would be the worst kind of wrong.
+    """
+    if isinstance(stamp, _dt.datetime):
+        taken = stamp
+    else:
+        try:
+            taken = _dt.datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+        except (TypeError, ValueError):
+            return ""
+    if taken.tzinfo is None:
+        taken = taken.replace(tzinfo=UTC)
+    return f"{taken.astimezone():%H:%M}"
+
+
+def local_day(stamp: object) -> str:
+    """"2026-09-20": the day that stamp falls on, on this PC's clock; "" for none."""
+    if isinstance(stamp, _dt.datetime):
+        taken = stamp
+    else:
+        try:
+            taken = _dt.datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+        except (TypeError, ValueError):
+            return ""
+    if taken.tzinfo is None:
+        taken = taken.replace(tzinfo=UTC)
+    return f"{taken.astimezone():%Y-%m-%d}"
+
+
 class ClockGuard:
     """This PC's clock against the API's, from the Date header every answer carries.
 

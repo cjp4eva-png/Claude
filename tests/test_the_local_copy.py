@@ -461,7 +461,7 @@ class BOpensWhileTheCopyIsStillFetchingTests(TheWindowOnACopyTests):
         graph, _ = state.snapshot()
         self.assertTrue(graph.reference.items, "the screen has its data")
         self.assertTrue(landing.is_file(), "the half-landed file is still there; it was skipped")
-        self.assertEqual("fetching 165 file(s) from the NAS", state.copy_is_catching_up())
+        self.assertEqual("fetching 165 files from the NAS", state.copy_is_catching_up())
 
     def test_a_file_that_goes_between_the_listing_and_the_open_is_skipped(self) -> None:
         from compass.server import AppState

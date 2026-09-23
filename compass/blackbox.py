@@ -139,12 +139,16 @@ class Event:
             return None
 
     def local_time(self) -> str:
+        from gw2api.clock import local_clock
+
         found = self.at()
-        return f"{found.astimezone():%H:%M}" if found is not None else "?"
+        return local_clock(found) if found is not None else "?"
 
     def local_day(self) -> str:
+        from gw2api.clock import local_day
+
         found = self.at()
-        return f"{found.astimezone():%Y-%m-%d}" if found is not None else ""
+        return local_day(found) if found is not None else ""
 
 
 #: Everything a feed row needs, in one query.  The joins are by id against the

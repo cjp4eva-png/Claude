@@ -14,6 +14,8 @@ Everything is copper, integers, and the fees are applied through
 
 from __future__ import annotations
 
+from ..words import counted
+
 from dataclasses import dataclass, field
 from typing import Sequence
 
@@ -139,7 +141,7 @@ def competitive_buy(book: Book) -> Competitive | None:
     if ask is not None and top + 1 >= ask:
         queued = sum(t.quantity for t in book.buys if t.unit_price == top)
         return Competitive(top, queued, f"the top bid is 1c under the lowest listing, so it cannot be beaten without buying outright; "
-                                        f"match it and queue behind {queued:,} unit(s)")
+                                        f"match it and queue behind {counted(queued, 'unit')}")
     return Competitive(top + 1, 0, "1c over the top bid: first in the queue")
 
 
@@ -152,7 +154,7 @@ def competitive_sell(book: Book) -> Competitive | None:
     if top is not None and ask - 1 <= top:
         queued = sum(t.quantity for t in book.sells if t.unit_price == ask)
         return Competitive(ask, queued, f"the lowest listing is 1c over the top bid, so it cannot be undercut without selling outright; "
-                                        f"match it and queue behind {queued:,} unit(s)")
+                                        f"match it and queue behind {counted(queued, 'unit')}")
     return Competitive(ask - 1, 0, "1c under the lowest listing: first to sell")
 
 

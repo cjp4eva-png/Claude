@@ -14,6 +14,8 @@ can count what is still waiting and trim its journal.
 
 from __future__ import annotations
 
+from .words import counted
+
 import datetime as _dt
 import json
 from pathlib import Path
@@ -239,7 +241,7 @@ class PeerMerge:
         held = [waiting_words(row, machine) for machine, row in self.waiting().items()]
         if not by_machine:
             return " · ".join(held) or "nothing waiting from another PC"
-        return " · ".join([f"merged {row.get('applied', 0)} change(s) from {machine}"
+        return " · ".join([f"merged {counted(row.get('applied', 0), 'change')} from {machine}"
                            for machine, row in by_machine.items()] + [w for w in held if w])
 
     def to_health(self) -> dict[str, Any]:

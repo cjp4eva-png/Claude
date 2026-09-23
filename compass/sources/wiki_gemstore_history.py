@@ -32,6 +32,8 @@ own gap between requests to the wiki, and a User-Agent that names Compass.
 
 from __future__ import annotations
 
+from ..words import counted
+
 import datetime as _dt
 import json
 import re
@@ -377,7 +379,7 @@ class WikiGemStoreHistorySource(ReferenceSource):
             "a full read" if full else "a top-up", wiki.requests, len(edited),
             since.isoformat() if since else "the start", len(asking))
         return Fetched(path=target, origin=f"{wiki.api_url} ({'full read' if full else 'top-up'}, "
-                                            f"{wiki.requests} request(s))",
+                                            f"{counted(wiki.requests, 'request')})",
                        upstream_version=f"read {now:%Y-%m-%d %H:%M} UTC ({'full' if full else 'top-up'})")
 
     @staticmethod

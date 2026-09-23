@@ -153,12 +153,12 @@ class PactRouteTests(unittest.TestCase):
         self.assertEqual([75], [e["item_id"] for e in pact.fixed], "Mapping Materials are not in the pool: a fixed offer")
         first = karma.rungs[0]
         self.assertEqual(2 * pact.price + 40000, first.spent, "one purchase per agent, plus the shared fixture's quartz offer")
-        self.assertIn("2x Pact Supply Network Agent purchase(s)", first.routes[0])
+        self.assertIn("2 Pact Supply Network Agent purchases", first.routes[0])
         self.assertIn("exotic pool of 3", first.routes[0])
         self.assertIn("fixed best Mapping Materials", first.routes[0])
         self.assertIn("no source exists for today's draw", first.routes[0])
         self.assertIn("Lady Derwena at Kryta spot 0 [&K0] (Queensdale)", first.routes[0])
-        self.assertTrue(any(r.startswith("2x Pact Supply Network Agent purchase(s)") for r in karma.rungs[1].routes),
+        self.assertTrue(any(r.startswith("2 Pact Supply Network Agent purchases") for r in karma.rungs[1].routes),
                         "a million karma buys no more from the agents today: one per agent")
 
     def test_a_vendor_step_names_the_rule_and_the_agents_places(self) -> None:
@@ -166,7 +166,7 @@ class PactRouteTests(unittest.TestCase):
         result = graph.cost(self.ref.find("Recipe: Dusty Ingot"), 2)
         vendor = next(s for s in [result.steps[0], *result.alternatives] if s.kind == "vendor_buy")
         self.assertIn("one item per agent per day", vendor.note)
-        self.assertIn("daily cap 1: 2 day(s)", vendor.note)
+        self.assertIn("daily cap 1: 2 days", vendor.note)
         self.assertIn("Verma Giftrender at Ascalon spot 0 [&A0] (Plains of Ashford)", vendor.where)
 
 

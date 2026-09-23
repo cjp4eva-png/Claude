@@ -310,7 +310,7 @@ class MarketStatusTests(unittest.TestCase):
             cli._print_archive_places(recorder)
         text = out.getvalue()
         self.assertIn("on this PC", text)
-        self.assertIn("1 day(s), 14.7 KB", text)
+        self.assertIn("1 day, 14.7 KB", text)
         self.assertIn("on the NAS", text)
         self.assertIn("nothing moved yet", text)
 

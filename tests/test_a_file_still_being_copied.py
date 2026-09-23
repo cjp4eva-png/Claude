@@ -131,12 +131,12 @@ class AFileThatVanishesTests(unittest.TestCase):
 
 class WhatTheWindowSaysTests(unittest.TestCase):
     def test_it_says_how_many_files_it_is_fetching(self) -> None:
-        self.assertEqual("fetching 165 file(s) from the NAS",
+        self.assertEqual("fetching 165 files from the NAS",
                          catching_up_words({"catching_up": {"total": 165, "done": 0}}))
 
     def test_it_counts_down_as_they_land(self) -> None:
         said = catching_up_words({"catching_up": {"total": 165, "done": 40}})
-        self.assertEqual("fetching 125 more file(s) from the NAS (40 of 165 done)", said)
+        self.assertEqual("fetching 125 more files from the NAS (40 of 165 done)", said)
 
     def test_a_copy_that_is_not_fetching_says_nothing(self) -> None:
         self.assertEqual("", catching_up_words({}))

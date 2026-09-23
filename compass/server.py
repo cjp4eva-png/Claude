@@ -27,6 +27,8 @@ Routes (JSON unless said otherwise):
 
 from __future__ import annotations
 
+from .words import counted
+
 from .everywhere import NO_KNOWN_WAY_LABEL  # the words live in the one lookup (block 14, 4d)
 
 import datetime as _dt
@@ -4031,7 +4033,7 @@ def getmore_payload(graph: Graph, item: Item, quantity: int) -> dict[str, Any]:
             others.append({**was, "name": item.name,
                            "note": (was.get("blocked") or "")
                                    or f"the cheapest on record, but the game rations it into "
-                                      f"{was['days']:,} day(s)",
+                                      f"{counted(was['days'], 'day')}",
                            "thing": way_thing((was.get("steps") or [{}])[0], graph),
                            "steps": was.get("steps") or []})
             others.sort(key=_rank_route)

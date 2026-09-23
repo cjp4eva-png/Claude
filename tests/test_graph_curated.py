@@ -198,7 +198,7 @@ class CuratedTests(unittest.TestCase):
         result = graph.cost(self.ref.find("Karma Trinket"), 12)
         self.assertEqual(3, result.gated_days, "12 purchases at 5 a day")
         self.assertEqual("Karma Trinket at a vendor (name not on record)", result.gated_by)
-        self.assertIn("daily cap 5: 3 day(s)", result.steps[0].note)
+        self.assertIn("daily cap 5: 3 days", result.steps[0].note)
 
     def test_an_item_priced_offer_recurses_and_a_total_cap_blocks(self) -> None:
         graph = self.graph(holdings={24: {"materials": 9}}, characters=[character("Babyrasta")])
@@ -207,7 +207,7 @@ class CuratedTests(unittest.TestCase):
         token = next(c for c in result.steps[0].children if c.name == "Token")
         self.assertEqual((6, 6), (token.quantity, token.have))
         three = graph.cost(self.ref.find("Token Trinket"), 3)
-        self.assertIn("only 2 purchase(s) per account", three.blocked)
+        self.assertIn("only 2 purchases per account", three.blocked)
 
     def test_karma_can_undercut_the_trading_post_when_the_wallet_covers_it(self) -> None:
         # 250 quartz: TP 8000 listed at 400c = 100,000c; the vendor wants 40,000 karma - covered.

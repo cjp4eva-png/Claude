@@ -14,7 +14,9 @@ from __future__ import annotations
 import datetime as _dt
 from typing import Any, Iterable, Mapping, Sequence
 
-from ..alerts import Alerts, Fired, HOW_MANY
+from ..alerts import (A_CURRENCY, A_CURRENCY_BEFORE, A_WALLET_CURRENCY, Alerts, Fired, HOW_MANY,
+                      NOT_A_DROP)
+from .ages import clock
 
 TITLE = "Settings"
 ALERTS_TITLE = "Drop alerts"
@@ -62,13 +64,27 @@ def build(alerts: Alerts, *, sounds: Mapping[str, bool] | None = None,
     }
 
 
+#: A wallet currency's row: the Drops tab's words where the worth would be, and
+#: why it never sounds, said once (block 15, section 1b; list item 86).
+NOT_A_DROP_AT_ALL = "not a drop"
+#: The reasons the log holds for a wallet currency, before this block and since.
+_A_CURRENCYS_REASONS = (NOT_A_DROP.format(why=A_CURRENCY), NOT_A_DROP.format(why=A_CURRENCY_BEFORE))
+
+
 def _log_row(row: Mapping[str, Any]) -> dict[str, Any]:
+    """One judged drop, in the panel's words: the clock his, off the row's own
+    UTC stamp (it once cut "10:10" out of a stamp the Drops tab read as 06:10)."""
+    from gw2api.clock import local_day
+
     at = str(row.get("at") or "")
-    return {"at": at[11:16] if len(at) > 16 else at, "day": at[:10],
+    why = str(row.get("silent_because") or "")
+    currency = why in _A_CURRENCYS_REASONS
+    return {"at": clock(at) or at, "day": local_day(at) or at[:10],
             "name": str(row.get("name") or ""), "worth": row.get("worth"),
+            "worth_words": A_WALLET_CURRENCY if currency else "",
             "rule": row.get("rule"),
             "said": (f"Alert {row['rule']} sounded" if row.get("rule")
-                     else str(row.get("silent_because") or "")),
+                     else (NOT_A_DROP_AT_ALL if currency else why)),
             "sounded": bool(row.get("rule"))}
 
 

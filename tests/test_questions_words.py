@@ -66,8 +66,8 @@ class GoldSaidAsGold(unittest.TestCase):
         self.assertEqual(gold(-4_787_725), "minus 479 gold")
 
     def test_the_screens_coin_is_said_as_gold_inside_a_sentence(self):
-        self.assertEqual(plain("Making it: about 992g 14s 95c and 22 day(s)."),
-                         "Making it: about 992 gold and 22 day(s).")
+        self.assertEqual(plain("Making it: about 992g 14s 95c and 22 days."),
+                         "Making it: about 992 gold and 22 days.")
         self.assertEqual(plain("20g 40s 92c for 1, 4 from what you hold"), "20 gold 41 silver for 1, 4 from what you hold")
         self.assertIn("coin not said as gold", problems("It costs 992g 14s now."))
 

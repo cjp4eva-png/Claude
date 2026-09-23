@@ -10,6 +10,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Sequence, Iterable
 
+from ..words import counted  # noqa: F401 - the one plural, beside the money words (block 15, 1c)
+
 GOLD = 10_000
 SILVER = 100
 

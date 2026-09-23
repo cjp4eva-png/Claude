@@ -13,6 +13,8 @@ says so, and is reported rather than silently skipped.
 
 from __future__ import annotations
 
+from ..words import counted
+
 from ..everywhere import NOT_PRICED  # the words live in the one lookup (block 14, 4d)
 
 import datetime as _dt
@@ -207,7 +209,7 @@ def _battle_master_historical(ctx: Mapping[str, Any]) -> tuple[bool, str]:
                            "a plan would send him to a vendor removed in 2016")
         return False, "the Battle Master's offer is not on record at all, so its availability cannot be read"
     return True, (f"no: {closed[0].availability.lower()}, "
-                  f"{len(closed)} Battle Master offer(s) on record and every one marked so")
+                  f"{counted(len(closed), 'Battle Master offer')} on record and every one marked so")
 
 
 def _conflux_recipe(ctx: Mapping[str, Any]) -> tuple[bool, str]:
@@ -578,7 +580,7 @@ def _gemstore_copper_fed(ctx: Mapping[str, Any]) -> tuple[bool, str]:
         return False, "the Copper-Fed Salvage-o-Matic is not in the list at all"
     live = [e for e in offers if str(e.get("availability")) == "available"]
     if not live:
-        return False, (f"{len(offers)} offer(s), none marked available: "
+        return False, (f"{counted(len(offers), 'offer')}, none marked available: "
                        + ", ".join(f"{e.get('cost')} gems ({e.get('availability')})" for e in offers[:3]))
     return True, ", ".join(f"{e.get('cost')} gems, {e.get('availability')}, in {e.get('section')}"
                            for e in live[:2])
@@ -626,7 +628,7 @@ def _drop_rates_bag_of_gear(ctx: Mapping[str, Any]) -> tuple[bool, str]:
     common = rows.get("Piece of Common Unidentified Gear")
     plain = rows.get("Piece of Unidentified Gear")
     if common is None or plain is None:
-        return False, f"{len(rows)} row(s), and not the two that matter: {', '.join(list(rows)[:4])}"
+        return False, f"{counted(len(rows), 'row')}, and not the two that matter: {', '.join(list(rows)[:4])}"
     if not (1.0 < common < 3.0) or not (0.5 < plain < 2.0):
         return False, f"{common:.2f} common and {plain:.2f} plain, which is not what was measured"
     return True, (f"{common:.2f} Pieces of Common Unidentified Gear and {plain:.2f} Pieces of "
@@ -837,10 +839,10 @@ def _a_moved_infusion_is_not_a_drop(ctx: Mapping[str, Any]) -> tuple[bool, str]:
         return False, "nothing in the archive is classed as a move"
     infusions = [r for r in rows if "Infusion" in str(r["name"] or "")]
     if not infusions:
-        return False, (f"{len(rows)} move(s) on record and not one of them an infusion: "
+        return False, (f"{counted(len(rows), 'move')} on record and not one of them an infusion: "
                        f"{', '.join(str(r['name']) for r in rows[:4])}")
     first = infusions[0]
-    return True, (f"no: {len(rows)} row(s) classed as moves, {len(infusions)} of them infusions - "
+    return True, (f"no: {counted(len(rows), 'row')} classed as moves, {len(infusions)} of them infusions - "
                   f"{first['name']} on {str(first['occurred_at'])[:10]}, \"{first['reason']}\"")
 
 
@@ -861,17 +863,17 @@ def _a_parking_spot_gives_something(ctx: Mapping[str, Any]) -> tuple[bool, str]:
         return False, "no parking spots are loaded"
     spot = found.get("Rich Orichalcum Vein")
     if spot is None:
-        return False, f"no Rich Orichalcum Vein among {len(found)} spot(s)"
+        return False, f"no Rich Orichalcum Vein among {counted(len(found), 'spot')}"
     names = [g.get("item") for g in spot.gives]
     if "Orichalcum Ore" not in names:
-        return False, (f"the vein gives {len(names)} thing(s) and Orichalcum Ore is not one of "
+        return False, (f"the vein gives {counted(len(names), 'thing')} and Orichalcum Ore is not one of "
                        f"them: {', '.join(str(n) for n in names[:5])}")
     if not spot.waypoint:
         return False, f"the vein is at {spot.where} with no chat code"
     if "Orichalcum Ore" not in spot.also_called:
         return False, ("the vein carries no name off Fast Farming's list: "
                        f"{', '.join(spot.also_called) or 'nothing'}")
-    return True, (f"Orichalcum Ore, one of {len(names)} thing(s) it gives; {spot.where} "
+    return True, (f"Orichalcum Ore, one of {counted(len(names), 'thing')} it gives; {spot.where} "
                   f"{spot.waypoint}; Fast Farming calls it {', '.join(spot.also_called)}; "
                   f"{spot.how_often}")
 
@@ -894,7 +896,7 @@ def _bounty_starts_at_a_board(ctx: Mapping[str, Any]) -> tuple[bool, str]:
         return False, "no event pages are loaded"
     bounties = {p: f for p, f in found.items() if "Legendary bounty" in p and f.starts}
     if not bounties:
-        return False, (f"none of the {len(found)} event page(s) read says how a legendary "
+        return False, (f"none of the {counted(len(found), 'event page')} read says how a legendary "
                        f"bounty starts")
     page, facts = sorted(bounties.items())[0]
     if "bounty board" not in facts.starts.lower():
@@ -955,9 +957,9 @@ def _no_developer_text(ctx: Mapping[str, Any]) -> tuple[bool, str]:
                 if "not priced" in said and not any(why in said for why in _WHY_NOT_PRICED):
                     unexplained.append(f"{name}/{line.step}/{field}: {said[:40]}")
     if found:
-        return False, f"{len(found)} line(s): " + "; ".join(found[:3])
+        return False, f"{counted(len(found), 'line')}: " + "; ".join(found[:3])
     if unexplained:
-        return False, (f"{len(unexplained)} line(s) say 'not priced' without saying why: "
+        return False, (f"{counted(len(unexplained), 'line')} say 'not priced' without saying why: "
                        + "; ".join(unexplained[:3]))
     return True, "none, on either acceptance plan; and every unpriced cell says why"
 
@@ -1007,7 +1009,7 @@ def _gw2app_knows_where_an_ectoplasm_comes_from(ctx: Mapping[str, Any]) -> tuple
     methods = data.get("acquisitionMethods") or []
     names = [str(((m.get("achievement") or {}).get("name")) or "") for m in methods]
     if "Alpha Crafter" not in names:
-        return False, (f"gw2.app lists {len(methods)} way(s) to get one and Alpha Crafter is "
+        return False, (f"gw2.app lists {counted(len(methods), 'way')} to get one and Alpha Crafter is "
                        f"not among them")
     return True, ("gw2.app names the Alpha Crafter achievement among the ways to a Glob of "
                   f"Ectoplasm, one of {len(methods)} it lists")
@@ -1158,7 +1160,7 @@ def _waypoint_icon(ctx: Mapping[str, Any]) -> tuple[bool, str]:
     missing = [key_of(kind, region) for kind, region, _ in ICONS
                if not icons.rows.get(key_of(kind, region))]
     if missing:
-        return False, f"{len(missing)} kind(s) have no picture: {', '.join(missing[:4])}"
+        return False, f"{counted(len(missing), 'kind')} have no picture: {', '.join(missing[:4])}"
     return True, f"{row.get('file')}, {len(body):,} bytes, out of {len(icons)} icons"
 
 
@@ -1230,11 +1232,11 @@ def _auric_basin_chest_meta(ctx: Mapping[str, Any]) -> tuple[bool, str, str]:
         return True, "", why
     found = [r for r in rows if str(r.get("chest", "")).startswith("Auric Basin")]
     if not found:
-        return False, f"no Auric Basin chest among {len(rows)} chest(s)", ""
+        return False, f"no Auric Basin chest among {counted(len(rows), 'chest')}", ""
     row = found[0]
     if str(row.get("meta")) != "Battle in Tarir" or str(row.get("map")) != "Auric Basin":
         return False, f"{row.get('meta')!r} on {row.get('map')!r}", ""
-    return True, f"{row['meta']}, in {row['map']}, over {len(rows)} chest(s)", ""
+    return True, f"{row['meta']}, in {row['map']}, over {counted(len(rows), 'chest')}", ""
 
 
 def _collections_that_say_what_unlocks_them(ctx: Mapping[str, Any]) -> tuple[bool, str, str]:
@@ -1243,9 +1245,9 @@ def _collections_that_say_what_unlocks_them(ctx: Mapping[str, Any]) -> tuple[boo
         return True, "", why
     pages = {str(r.get("page")) for r in rows}
     if len(rows) < 300:
-        return False, f"only {len(rows)} collection(s) say what unlocks them", ""
+        return False, f"only {counted(len(rows), 'collection')} say what unlocks them", ""
     if not any(p.startswith("Coalescence I") for p in pages):
-        return False, f"{len(rows)} collection(s), and Coalescence I is not among them", ""
+        return False, f"{counted(len(rows), 'collection')}, and Coalescence I is not among them", ""
     return True, f"{len(rows)} collections, Coalescence I: Unbridled among them", ""
 
 
@@ -1255,13 +1257,13 @@ def _wings_of_war_rank(ctx: Mapping[str, Any]) -> tuple[bool, str, str]:
         return True, "", why
     wings = {str(r.get("page")): r for r in rows if "Wings of War" in str(r.get("page"))}
     if len(wings) < 4:
-        return False, f"{len(wings)} Wings of War among {len(rows)} item(s)", ""
+        return False, f"{len(wings)} Wings of War among {counted(len(rows), 'item')}", ""
     said = wings.get("Commander's Wings of War") or {}
     text = " ".join(str(said.get(key) or "") for key in ("lead", "acquisition", "notes"))
     if "350" not in text:
         return False, "the Commander's wings page names no rank 350", ""
     return True, (f"rank 350 on the Commander's Wings of War page, one of {len(wings)} "
-                  f"Wings of War over {len(rows)} item(s) a WvW seller offers"), ""
+                  f"Wings of War over {counted(len(rows), 'item')} a WvW seller offers"), ""
 
 
 def _heart_of_thorns_act_one(ctx: Mapping[str, Any]) -> tuple[bool, str, str]:
@@ -1270,10 +1272,10 @@ def _heart_of_thorns_act_one(ctx: Mapping[str, Any]) -> tuple[bool, str, str]:
         return True, "", why
     found = [r for r in rows if int(r.get("achievement_id") or 0) == 2314]
     if not found:
-        return False, f"achievement 2314 is not among {len(rows)} row(s)", ""
+        return False, f"achievement 2314 is not among {counted(len(rows), 'row')}", ""
     parts = found[0].get("parts") or []
     if len(parts) < 10 or str((parts[0] or {}).get("name")) != "Rally to Maguuma":
-        return False, f"{len(parts)} step(s), the first {((parts[0] or {}).get('name') if parts else None)!r}", ""
+        return False, f"{counted(len(parts), 'step')}, the first {((parts[0] or {}).get('name') if parts else None)!r}", ""
     return True, f"{len(parts)} steps, the first of them {parts[0]['name']}", ""
 
 
@@ -1291,13 +1293,13 @@ def _catalogue_bag_slot_expansion(ctx: Mapping[str, Any]) -> tuple[bool, str, st
     found = [thing for thing in (document.get("items") or {}).values()
              if isinstance(thing, Mapping) and thing.get("name") == "Bag Slot Expansion"]
     if not found:
-        return False, f"no Bag Slot Expansion among {len(document.get('items') or {}):,} thing(s)", ""
+        return False, f"no Bag Slot Expansion among {counted(len(document.get('items') or {}), 'thing')}", ""
     if not found[0].get("image"):
         return False, "the Bag Slot Expansion has no official picture", ""
     counts, _ = measured(document)
     if counts.get("schedule_items_in_items") != counts.get("schedule"):
-        return False, (f"{counts.get('schedule', 0) - counts.get('schedule_items_in_items', 0):,} schedule "
-                       f"row(s) name a thing that is not in the catalogue"), ""
+        return False, (f"{counted(counts.get('schedule', 0) - counts.get('schedule_items_in_items', 0), 'schedule row')}"
+                       f" name a thing that is not in the catalogue"), ""
     return True, (f"the Bag Slot Expansion, picture {found[0]['image']}; {counts['schedule']:,} of "
                   f"{counts['schedule']:,} schedule rows name a thing in the catalogue of {counts['items']:,}"), ""
 
@@ -1311,14 +1313,14 @@ def _history_bag_slot_expansion(ctx: Mapping[str, Any]) -> tuple[bool, str, str]
         return True, "", why
     found = next((r for r in rows if r.get("name") == "Bag Slot Expansion"), None)
     if found is None:
-        return False, f"no Bag Slot Expansion among {len(rows):,} name(s)", ""
+        return False, f"no Bag Slot Expansion among {counted(len(rows), 'name')}", ""
     periods = list(found.get("rows") or ())
     if not periods:
         return False, "its page has no dated history", ""
     first = periods[0]
     if first.get("from") != "2012-08-25" or first.get("to") != "live":
         return False, f"its first period reads {first.get('from')} to {first.get('to')}", ""
-    return True, f"since {first['from']}, still {first['to']}; {len(periods)} period(s) on its page", ""
+    return True, f"since {first['from']}, still {first['to']}; {counted(len(periods), 'period')} on its page", ""
 
 
 ASKERS: dict[str, Callable[[Mapping[str, Any]], tuple[bool, str]]] = {

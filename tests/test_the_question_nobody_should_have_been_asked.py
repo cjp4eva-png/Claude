@@ -137,7 +137,7 @@ class EveryWayOnRecordKeepsItQuietTests(unittest.TestCase):
 
     def test_several_vendors_are_counted_in_the_line(self) -> None:
         seen = self.ask(sold_for=lambda item_id: ("Historian Meliza", "Steward Brizio"))
-        self.assertIn("Historian Meliza and 1 other(s) sells it", seen.words)
+        self.assertIn("Historian Meliza and 1 other sells it", seen.words)
 
     def test_his_own_recipe_with_an_ingredient_leaving_is_written_down(self) -> None:
         book = RecipeBook.load(self.state)

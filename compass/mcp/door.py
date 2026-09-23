@@ -36,6 +36,8 @@ Its files, beside his state and never in the repo, and nothing else:
 
 from __future__ import annotations
 
+from ..words import counted
+
 import base64
 import datetime as _dt
 import hashlib
@@ -266,7 +268,7 @@ class Login:
         now = self.clock()
         if now < self._locked_until:
             minutes = max(1, round((self._locked_until - now) / 60))
-            return f"Too many wrong tries. The login is locked for {minutes} more minute(s)."
+            return f"Too many wrong tries. The login is locked for {counted(minutes, 'more minute')}."
         return ""
 
     def _a_wrong_try(self, said: str) -> str:

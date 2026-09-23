@@ -37,6 +37,8 @@ that cannot be written.
 
 from __future__ import annotations
 
+from .words import counted
+
 import datetime as _dt
 import json
 import os
@@ -295,8 +297,8 @@ def catching_up_words(record: dict[str, Any]) -> str:
     done = int(caught.get("done") or 0)
     left = max(0, total - done)
     if done:
-        return f"fetching {left:,} more file(s) from the NAS ({done:,} of {total:,} done)"
-    return f"fetching {total:,} file(s) from the NAS"
+        return f"fetching {counted(left, 'more file')} from the NAS ({done:,} of {total:,} done)"
+    return f"fetching {counted(total, 'file')} from the NAS"
 
 
 def is_catching_up(settings: Any) -> bool:

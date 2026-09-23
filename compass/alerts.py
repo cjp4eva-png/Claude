@@ -257,7 +257,12 @@ def evaluate(events: Sequence[tuple[Event, Verdict]], alerts: Alerts, *,
 #: Why a thing that is not an item never sounds.  "Not a drop: it is not a drop"
 #: told him nothing, and it was what Astral Acclaim, Volatile Magic and Unbound
 #: Magic all read.  Every other reason on that list says something; so does this.
-A_CURRENCY = "it is a currency, not an item"
+#: The Drops tab's words for a wallet currency, and the alerts panel's - one
+#: thing, one wording (block 15, section 1b; list item 86).  The rows the log
+#: holds from before this say A_CURRENCY_BEFORE and are read as the same.
+A_WALLET_CURRENCY = "a wallet currency"
+A_CURRENCY = A_WALLET_CURRENCY
+A_CURRENCY_BEFORE = "it is a currency, not an item"
 COIN_ITSELF = "it is coin"
 NOT_AN_ITEM = "it is not an item that can drop"
 
@@ -373,4 +378,4 @@ __all__ = ["Alerts", "Rule", "Fired", "evaluate", "write_log", "write_watch_met"
            "KIND_DROP", "KIND_WATCH", "HOW_MANY", "BURST",
            "OFF", "UNDER", "NO_PRICE", "NOT_TRADABLE", "LOUDER", "NO_SOUND", "NOT_A_DROP",
            "NOT_YET", "DIRNAME", "FILENAME", "LOG", "SOUNDS", "WHAT",
-           "A_CURRENCY", "COIN_ITSELF", "NOT_AN_ITEM"]
+           "A_CURRENCY", "A_CURRENCY_BEFORE", "A_WALLET_CURRENCY", "COIN_ITSELF", "NOT_AN_ITEM"]

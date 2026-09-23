@@ -26,6 +26,8 @@ printout - and stored keyed by the item they produce.
 
 from __future__ import annotations
 
+from ..words import counted
+
 import datetime as _dt
 import hashlib
 import json
@@ -822,9 +824,9 @@ class WikiRequirementsSource(ReferenceSource):
         added, gone = after - before, before - after
         lines = []
         if added:
-            lines.append(f"{len(added):,} fact(s) added")
+            lines.append(f"{counted(len(added), 'fact')} added")
         if gone:
-            lines.append(f"{len(gone):,} fact(s) gone")
+            lines.append(f"{counted(len(gone), 'fact')} gone")
         return lines or ["no requirement facts changed"]
 
 

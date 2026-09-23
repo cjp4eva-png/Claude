@@ -16,6 +16,8 @@ Rules (scope spec §6.5, §6.6):
 
 from __future__ import annotations
 
+from .words import counted
+
 import datetime as _dt
 from dataclasses import dataclass, field
 from typing import Iterable
@@ -151,7 +153,7 @@ def fifo(transactions: Iterable[Transaction], *, held_now: int | None = None) ->
         if tracked > held_now:
             gone = tracked - held_now
             basis.left_unattributed += gone
-            basis.notes.append(f"{gone:,} tracked unit(s) are not in the account any more and no sale was recorded: "
+            basis.notes.append(f"{counted(gone, 'tracked unit')} are not in the account any more and no sale was recorded: "
                                f"they left another way (vendor, forge, player trade, guild bank); the oldest lots are treated as gone")
             while gone > 0 and lots:
                 take = min(gone, lots[0].quantity)
@@ -169,7 +171,7 @@ def fifo(transactions: Iterable[Transaction], *, held_now: int | None = None) ->
     basis.priced = sum(lot.quantity for lot in lots if lot.unit_price is not None)
     basis.basis = sum(lot.quantity * lot.unit_price for lot in lots if lot.unit_price is not None)
     if basis.sold_untracked:
-        basis.notes.append(f"{basis.sold_untracked:,} unit(s) were sold with no recorded purchase behind them: no profit is claimed for those")
+        basis.notes.append(f"{counted(basis.sold_untracked, 'unit')} were sold with no recorded purchase behind them: no profit is claimed for those")
     return basis
 
 

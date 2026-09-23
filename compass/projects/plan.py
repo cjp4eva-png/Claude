@@ -34,6 +34,8 @@ measured, the line says the pace is not measured yet rather than guessing.
 
 from __future__ import annotations
 
+from ..words import counted
+
 import datetime as _dt
 import re
 from dataclasses import dataclass, field
@@ -526,14 +528,14 @@ class Comparison:
             # paid in currencies and time (block 12, section 6g).
             line = "Making it costs no more gold: what is left is paid in currencies and play."
             if self.making_days:
-                line += f"  It takes {self.making_days:,} day(s)."
+                line += f"  It takes {counted(self.making_days, 'day')}."
             if self.only_making or self.buying_gold is None:
                 return line + "  It cannot be bought outright."
             return line + f"  Buying it outright: {format_gold(self.buying_gold)}, now."
         making = (format_gold(self.making_gold) if self.making_gold is not None else "not priced")
         if self.making_unpriced:
             making = f"about {making}"
-        when = f" and {self.making_days:,} day(s)" if self.making_days else ""
+        when = f" and {counted(self.making_days, 'day')}" if self.making_days else ""
         line = f"Making it: {making}{when}."
         if self.only_making or self.buying_gold is None:
             return line + "  It cannot be bought outright."
@@ -2292,6 +2294,15 @@ class PlanBuilder:
         except Exception:                                # noqa: BLE001 - a lookup that will not answer
             return False
 
+    def _source_words(self, verb: str, where: str, name: str, line: Line | None) -> str:
+        """"it comes out of <page>", or which is which when the page shares the
+        row's own name - the one rule, in the lookup (block 15, section 1d)."""
+        try:
+            return self.everywhere.source_words(verb, where, row_name=name,
+                                                item_id=getattr(line, "item_id", None))
+        except Exception:                                # noqa: BLE001 - a lookup that will not answer
+            return f"{verb} {where}"
+
     def _open_road(self, name: str, line: Line | None = None) -> tuple[str, str] | None:
         """The best road the wiki records that is not the blocked one.
 
@@ -2327,7 +2338,7 @@ class PlanBuilder:
                             or (fact.extra or {}).get("Has rewarded item chance") or ())
             sure = 0 if odds.strip().lower() == "guaranteed" else 1
             rank = (sure, self.ROAD_ORDER.get(fact.property, 9))
-            said = f"{verb} {where}"
+            said = self._source_words(verb, where, name, line)
             if odds and odds.strip().lower() != "guaranteed":
                 said += f" ({odds.strip().lower()})"
             if best is None or rank < best[0]:
@@ -2457,7 +2468,7 @@ class PlanBuilder:
         if held:
             return f"tier {tier} of {track_name}, {label}, is already trained"
         free = account.mastery_points_free(region) if (account is not None and region) else None
-        cost = f", {costs} mastery point(s)" if costs else ""
+        cost = f", {counted(costs, 'mastery point')}" if costs else ""
         if isinstance(free, int):
             points = f"; you have {free:,} free in {region}"
         elif region:

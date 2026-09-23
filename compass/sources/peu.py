@@ -35,6 +35,8 @@ downloader or how that process was started.
 
 from __future__ import annotations
 
+from ..words import counted
+
 import datetime as _dt
 import hashlib
 import json
@@ -446,7 +448,7 @@ class PeuResearchSource(ReferenceSource):
             # discovered.  Two or three is a section the site has emptied; a
             # dozen is a mistake in the list.
             result.problems.append(
-                f"{len(empty)} page(s) came back with no measurements at all: "
+                f"{counted(len(empty), 'page')} came back with no measurements at all: "
                 + ", ".join(empty[:6]) + ("..." if len(empty) > 6 else ""))
         return result
 

@@ -202,7 +202,7 @@ class RemediesTests(unittest.TestCase):
         self.assertIn("tier 5", said)
         self.assertIn("Advanced Logistics", said)
         self.assertIn("Pact Commander", said)
-        self.assertIn("2 mastery point(s)", said)
+        self.assertIn("2 mastery points", said)
         self.assertIn("7 free in Tyria", said)
 
 

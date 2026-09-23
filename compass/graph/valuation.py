@@ -30,6 +30,8 @@ when nothing unblocked exists.  Confidence propagates as the minimum.
 
 from __future__ import annotations
 
+from ..words import counted
+
 from decimal import Decimal as _Decimal, ROUND_HALF_UP as _ROUND_HALF_UP
 
 import datetime as _dt
@@ -216,9 +218,9 @@ class Fastest:
     @property
     def describe_time(self) -> str:
         if self.days:
-            return f"about {self.days} day(s)"
+            return f"about {counted(self.days, 'day')}"
         minutes = self.time_ms / 60000
-        return "under a minute" if minutes < 1 else f"about {minutes:.0f} minute(s)"
+        return "under a minute" if minutes < 1 else f"about {counted(round(minutes), 'minute')}"
 
 
 @dataclass
@@ -495,7 +497,7 @@ class Graph:
             sold += take
         if sold:
             steps.append(Step("tp_sell", item.id, item.name, sold, proceeds, "confirmed",
-                              f"sold into {len([t for t in book.buys if t.quantity])} buy-order tier(s) after the 15% fee, "
+                              f"sold into {counted(len([t for t in book.buys if t.quantity]), 'buy-order tier')} after the 15% fee, "
                               f"best {self._money(book.best_buy)} each",
                               unit_price=proceeds / sold))
         total = proceeds
@@ -974,7 +976,7 @@ class Graph:
             if not ok or (offer.total_cap is not None and purchases > offer.total_cap):
                 continue
             if best is None or gold < best[0]:
-                note = f"{purchases:,} purchase(s) at {offer.vendor_name}: " + " + ".join(parts)
+                note = f"{counted(purchases, 'purchase')} at {offer.vendor_name}: " + " + ".join(parts)
                 best = (gold, Step("vendor_buy", item.id, item.name, quantity, gold, "curated", note,
                                    unit_price=gold / quantity if quantity else None))
         return best[1] if best else None
@@ -1033,7 +1035,7 @@ class Graph:
             discipline = "/".join(recipe.disciplines) or "no discipline"
             note = (f"craft {crafts:,}x {output.name} ({discipline} {recipe.min_rating})"
                     + (f" with {', '.join(parts)}" if parts else "") + f", {how} for {self._money(sub.total)}"
-                    + (f"; by {who}" if who else "") + (f" ({quantity:,} of the {crafts * need:,} for {crafts:,} craft(s): the partial batch at its share)" if scale < 1 else ""))
+                    + (f"; by {who}" if who else "") + (f" ({quantity:,} of the {crafts * need:,} for {counted(crafts, 'craft')}: the partial batch at its share)" if scale < 1 else ""))
             step = Step("craft", item.id, item.name, quantity, net, worst("estimated", sub.confidence), note,
                         blocked=blocked, crafter=who, unit_price=net / quantity if quantity else None,
                         children=[Step("content", output.id, output.name, crafts * recipe.output_count, sub.total, sub.confidence,
@@ -1132,7 +1134,7 @@ class Graph:
             how = {"tp_sell": "sold on the trading post", "vendor_sell": "vendored", "open": "opened", "salvage": "salvaged",
                    "redeem": "redeemed", "use": "used"}.get(sub.method, sub.method)
             note = (f"Mystic Forge {runs:,}x into {output.name}" + (f" with {', '.join(parts)}" if parts else "")
-                    + f", {how} for {self._money(sub.total)}" + (f" ({quantity:,} of the {runs * need:,} for {runs:,} run(s): the partial batch at its share)" if scale < 1 else ""))
+                    + f", {how} for {self._money(sub.total)}" + (f" ({quantity:,} of the {runs * need:,} for {counted(runs, 'run')}: the partial batch at its share)" if scale < 1 else ""))
             step = Step("forge", item.id, item.name, quantity, net, worst("curated", sub.confidence), note,
                         unit_price=net / quantity if quantity else None, where="any Mystic Forge (Lion's Arch, Mystic Plaza)",
                         children=[Step("content", output.id, output.name, runs * forge.output_count, sub.total, sub.confidence,
@@ -1508,7 +1510,7 @@ class Graph:
                     options.append((self._open_step(item, shortfall, dist, expected, depth=depth, stack=stack | {item.id}), 0))
                     states.append(self._ledger.snapshot())
                 if skipped:
-                    notes.append(f"{skipped} other container(s) give this item; only the {OPEN_CANDIDATES} best-yielding "
+                    notes.append(f"{counted(skipped, 'other container')} give this item; only the {OPEN_CANDIDATES} best-yielding "
                                  f"obtainable ones were considered")
             if self.salvage is not None and depth <= OPEN_COST_DEPTH:
                 candidates, skipped = self._salvage_candidates(item)
@@ -1517,7 +1519,7 @@ class Graph:
                     options.append((self._salvage_step(item, shortfall, source, dist, expected, depth=depth, stack=stack | {item.id}), 0))
                     states.append(self._ledger.snapshot())
                 if skipped:
-                    notes.append(f"{skipped} other salvageable item(s) give this; only the {OPEN_CANDIDATES} best-yielding "
+                    notes.append(f"{counted(skipped, 'other salvageable item')} give this; only the {OPEN_CANDIDATES} best-yielding "
                                  f"obtainable ones were considered")
         self._ledger.restore(before)
 
@@ -1590,7 +1592,7 @@ class Graph:
             others = [still_to_earn(step) for i, (step, _) in enumerate(options)
                       if i != best_index and step.blocked and still_to_earn(step)]
             if others and min(others) > asked:
-                best.note = f"{best.note}; fewer to earn than the other {len(others)} way(s)"
+                best.note = f"{best.note}; fewer to earn than the other {counted(len(others), 'way')}"
 
         self._ledger.restore(states[best_index])
         best.quantity = need
@@ -1770,7 +1772,7 @@ class Graph:
             done = self.account.daily_done_for(item.id) if self.account is not None else None
             days = previous + runs + (1 if done is True and previous == 0 else 0)
             self._ledger.gated[("daily", item.id)] = (days, item.name)
-            note += f"; daily-limited: {runs:,} craft(s), one per day"
+            note += f"; daily-limited: {counted(runs, 'craft')}, one per day"
             if done is True:
                 note += " (today's is already done)"
             elif done is None and self.account is not None:
@@ -2203,9 +2205,9 @@ class Graph:
                 blocked.append(f"{child.name}: {child.blocked}")
 
         if offer.total_cap is not None and purchases > offer.total_cap:
-            blocked.append(f"only {offer.total_cap} purchase(s) per account at this vendor; {purchases:,} needed")
+            blocked.append(f"only {counted(offer.total_cap, 'purchase')} per account at this vendor; {purchases:,} needed")
         if offer.character_cap is not None and purchases > offer.character_cap:
-            notes.append(f"{offer.character_cap} purchase(s) per character - needs {math.ceil(purchases / offer.character_cap)} characters")
+            notes.append(f"{counted(offer.character_cap, 'purchase')} per character - needs {math.ceil(purchases / offer.character_cap)} characters")
         if offer.pact_supply:
             notes.append("one item per agent per day; which recipe an agent sells is drawn daily and no source records it")
         vault = self._vault_note(item, offer, purchases)
@@ -2218,11 +2220,11 @@ class Graph:
         pace = pace_of(offer, purchases)
         if pace is not None and pace.every == "day":
             self._ledger.gated[("vendor", offer.id)] = (pace.days, f"{item.name} at {offer.vendor_name}")
-            notes.append(f"one a day at each of {pace.sellers}: {pace.periods} day(s)" if pace.sellers > 1
-                         else f"daily cap {pace.many}: {pace.periods} day(s)")
+            notes.append(f"one a day at each of {pace.sellers}: {counted(pace.periods, 'day')}" if pace.sellers > 1
+                         else f"daily cap {pace.many}: {counted(pace.periods, 'day')}")
         elif pace is not None:
             self._ledger.gated[("vendor", offer.id)] = (pace.days, f"{item.name} at {offer.vendor_name}")
-            notes.append(f"weekly cap {pace.many}: {pace.periods} week(s)")
+            notes.append(f"weekly cap {pace.many}: {counted(pace.periods, 'week')}")
         if offer.requirement:
             # Three shapes the account can answer itself: an expansion, a WvW
             # rank, a fractal level.  Everything else is somebody else's job.

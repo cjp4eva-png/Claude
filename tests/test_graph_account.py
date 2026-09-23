@@ -350,7 +350,7 @@ class PersonalCostTests(unittest.TestCase):
             self.assertEqual(3, result.gated_days, "two ingots, one per day, plus one because today's is done")
             self.assertEqual("Dusty Ingot", result.gated_by)
             ingot = next(c for c in result.steps[0].children if c.name == "Dusty Ingot")
-            self.assertIn("daily-limited: 2 craft(s), one per day (today's is already done)", ingot.note)
+            self.assertIn("daily-limited: 2 crafts, one per day (today's is already done)", ingot.note)
 
     def test_the_real_table_matches_the_one_l_id_to_the_two_l_item(self) -> None:            # change 2
         from compass.graph.model import Item

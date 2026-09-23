@@ -22,6 +22,8 @@ the market to answer one item):
 
 from __future__ import annotations
 
+from ..words import counted
+
 from ..everywhere import NOTHING_BEYOND_THE_TP
 
 import datetime as _dt
@@ -143,7 +145,7 @@ def build(graph: Graph, item: Item, *, ledger: Ledger, series: SeriesStore, refe
     if view.basis.average is not None:
         view.target = target(view.book, walk_quantity, view.basis.average, roi)
         if walk_quantity > view.basis.tracked:
-            view.target_note = (f"the target uses the average cost of the {view.basis.tracked:,} tracked unit(s); "
+            view.target_note = (f"the target uses the average cost of the {counted(view.basis.tracked, 'tracked unit')}; "
                                 f"the other {walk_quantity - view.basis.tracked:,} have no recorded cost")
     else:
         view.target_note = "no cost basis on record, so no target price can be worked out; enter purchases with 'python -m compass ledger add'"
@@ -197,10 +199,10 @@ def _obtained_from(graph: Graph, item: Item) -> list[str]:
             out.append(f"... and {len(offers) - 4} more vendor offers")
         recipes = graph.curated.forge_recipes(item.id)
         if recipes:
-            out.append(f"{len(recipes)} Mystic Forge recipe(s) make it")
+            out.append(f"{counted(len(recipes), 'Mystic Forge recipe')} make it")
     recipes = graph.reference.recipes_by_output.get(item.id, ()) if hasattr(graph.reference, "recipes_by_output") else ()
     if recipes:
-        out.append(f"{len(recipes)} crafting recipe(s) make it")
+        out.append(f"{counted(len(recipes), 'crafting recipe')} make it")
     if graph.gw2app is not None and graph.gw2app.loaded:
         page = graph.gw2app.page(item.id)
         if page:
@@ -291,7 +293,7 @@ def render(view: ItemView) -> list[str]:
                          f"cost of what you hold {format_gold(basis.basis)}")
             lines.append(f"  break-even       {format_gold(basis.break_even):>14}   the listing price that returns the average cost after the 15% fee")
         if basis.realised_units:
-            lines.append(f"  realised so far  {format_gold(basis.realised):>14}   on {basis.realised_units:,} unit(s) sold with a recorded cost")
+            lines.append(f"  realised so far  {format_gold(basis.realised):>14}   on {counted(basis.realised_units, 'unit')} sold with a recorded cost")
         lines.append(f"  bought / sold    {basis.bought_units:>14,} / {basis.sold_units:,}   {format_gold(basis.bought_total)} paid, "
                      f"{format_gold(basis.sold_net)} received after fees")
     for note in (basis.notes if basis else ()):
@@ -311,7 +313,7 @@ def render(view: ItemView) -> list[str]:
     lines.append("")
 
     # Order book
-    lines.append(f"BUY ORDERS AND SELL LISTINGS   walked for {view.quantity:,} unit(s)" + (f"   depth from the {'fast lane' if view.book.snapshot == 'listings-watch' else 'hourly full sweep'}, {_when(view.book.observed_at)}" if view.book else ""))
+    lines.append(f"BUY ORDERS AND SELL LISTINGS   walked for {counted(view.quantity, 'unit')}" + (f"   depth from the {'fast lane' if view.book.snapshot == 'listings-watch' else 'hourly full sweep'}, {_when(view.book.observed_at)}" if view.book else ""))
     if view.book is None:
         lines.append(f"  {view.book_note or 'not tradable, so no buy orders or sell listings'}")
     else:
@@ -324,7 +326,7 @@ def render(view: ItemView) -> list[str]:
             lines.append(f"  {l}      {r}")
         more_b, more_s = len(view.book.buys) - len(view.buys), len(view.book.sells) - len(view.sells)
         if more_b > 0 or more_s > 0:
-            lines.append(f"  ... {max(more_b, 0)} more buy level(s), {max(more_s, 0)} more sell level(s)")
+            lines.append(f"  ... {counted(max(more_b, 0), 'more buy level')}, {counted(max(more_s, 0), 'more sell level')}")
         lines.append("")
         lines.append(f"SELL {view.quantity:,} NOW (into the buy orders)")
         sn = view.sell_now
@@ -333,7 +335,7 @@ def render(view: ItemView) -> list[str]:
                 lines.append(f"  fills {sn.walk.filled:,} from {format_gold(sn.walk.best_price)} down to {format_gold(sn.walk.worst_price)}: "
                              f"{format_gold(sn.net)} after fees ({format_gold(sn.net_each)} each)")
             if sn.walk.unfilled:
-                lines.append(f"  {sn.walk.unfilled:,} unit(s) find no buy order at all")
+                lines.append(f"  {counted(sn.walk.unfilled, 'unit')} find no buy order at all")
         lines.append("")
         fl = view.flip
         if fl is not None:
@@ -370,7 +372,7 @@ def render(view: ItemView) -> list[str]:
             lines.append(f"  vs the market    {'at or under' if tg.beats_market else 'above'} the lowest listing ({format_gold(tg.lowest_listing)})"
                          + ("" if tg.beats_market else ": it waits for the market to come up"))
         if tg.clears_now:
-            lines.append(f"  clears today     {tg.clears_now:,} unit(s) have buy orders at or above the required price: "
+            lines.append(f"  clears today     {counted(tg.clears_now, 'unit')} have buy orders at or above the required price: "
                          f"{format_gold(tg.clears_now_net)} after fees if sold into them now")
         else:
             lines.append("  clears today     none: no buy order reaches the required price")
@@ -426,7 +428,7 @@ def _range_line(rng: Range) -> str:
     sells = (f"listing {format_gold(rng.first_sell)} -> {format_gold(rng.last_sell)} (low {format_gold(rng.low_sell)}, high {format_gold(rng.high_sell)})"
              if rng.last_sell is not None else "no listings")
     buys = (f"buy {format_gold(rng.first_buy)} -> {format_gold(rng.last_buy)}" if rng.last_buy is not None else "no buy orders")
-    return f"  {rng.label:<24} {sells}; {buys}   [{rng.source}, {rng.points} point(s)]"
+    return f"  {rng.label:<24} {sells}; {buys}   [{rng.source}, {counted(rng.points, 'point')}]"
 
 
 __all__ = ["ItemView", "build", "render"]

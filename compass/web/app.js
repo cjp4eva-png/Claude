@@ -589,7 +589,8 @@ window.compassMarks = (function () {
       '<span><b style="background:' + token("--sell") + '"></b>quantity listed</span>' +
       '<span><b style="background:' + token("--buy") + '"></b>quantity wanted</span>' +
       (h.daily.length ? '<span><i class="dash" style="border-color:' + token("--muted") + '"></i>dashed: gw2.app daily (kept apart from the recorder)</span>' : "") +
-      '<span class="muted">recorder: ' + h.recorder.length + " point(s), gw2.app: " + h.daily.length + " day(s)</span>";
+      '<span class="muted">recorder: ' + window.compassMoney.counted(h.recorder.length, "point") + ", gw2.app: " +
+      window.compassMoney.counted(h.daily.length, "day") + "</span>";
     // An empty chart with a count beside it never said whether nothing happened
     // or nothing was recorded.  The sentence says which, and since when.
     var box = document.getElementById("history-nothing");
@@ -988,7 +989,7 @@ window.compassMarks = (function () {
     if (c.opportunity) sub += ", " + window.compassMoney.words(c.opportunity) + " of yours used up";
     if (c.recovered) sub += ", " + window.compassMoney.words(c.recovered) + " back";
     if (c.craft_minutes) sub += " \u00b7 about " + c.craft_minutes + " minutes of crafting";
-    if (c.gated_days) sub += " \u00b7 daily limits make it at least " + c.gated_days + " day(s), set by " + c.gated_by;
+    if (c.gated_days) sub += " \u00b7 daily limits make it at least " + window.compassMoney.counted(c.gated_days, "day") + ", set by " + c.gated_by;
     sub += " \u00b7 " + c.source;
     if (c.blocked) sub += " \u00b7 blocked: " + c.blocked;
     if (g.worked_out_at) sub += " \u00b7 worked out " + when(g.worked_out_at) + (g.working_on_newer ? ", newer prices being worked through" : "");

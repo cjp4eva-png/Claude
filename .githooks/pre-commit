@@ -29,6 +29,13 @@
 
 set -e
 
+# No part of his API key in anything git tracks (block 15, section 1a; list item
+# 93).  Every commit, before anything else: the key was once committed in a test
+# file, which touches no plan, so the plan check below would never have seen it.
+# The guard reads the key from his own settings at that moment and never prints
+# it; a hit names the file and the line.
+python tools/key_guard.py || exit 1
+
 TOUCHES=$(git diff --cached --name-only --diff-filter=ACMR | grep -E \
     '^(compass/projects/|compass/screens/|compass/cli\.py|compass/server\.py|compass/account\.py|compass/forge\.py|compass/graph/)' || true)
 [ -z "$TOUCHES" ] && exit 0

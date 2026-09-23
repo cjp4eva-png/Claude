@@ -98,7 +98,9 @@ def _say_which() -> None:
     for name, reason in sorted(_SKIPPED):
         print(f"  {name}")
         print(f"      {reason}")
-    print(f"  {len(_SKIPPED)} test(s) skipped; every one of them is named above.")
+    from compass.words import counted
+
+    print(f"  {counted(len(_SKIPPED), 'test')} skipped; every one of them is named above.")
 
 
 def _install() -> None:

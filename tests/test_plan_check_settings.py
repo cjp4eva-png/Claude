@@ -38,7 +38,8 @@ def his_config(root: Path) -> Path:
 
     path = root / "his" / "config.local.json"
     path.write_text(json.dumps(with_paths_inside(root / "his", {
-        "api_key": "56AB4EFF-70EC-5546-828E-B720DFFD05A3",
+        # A made-up key of the API's own shape, nobody's (block 15, section 1a).
+        "api_key": "00000000-0000-4000-8000-00000000000000000000-0000-4000-8000-000000000000",
         "api_key_env": "GW2_API_KEY",
         "api_key_file": None,
         "storage": {"directory": str(root / "his" / "archive"),

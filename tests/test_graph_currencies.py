@@ -113,7 +113,7 @@ class DeriveTests(unittest.TestCase):
         self.assertIn("unknown - no priced route", describe(shards)[1])
         magic = rates.get(45)
         self.assertFalse(magic.known)
-        self.assertIn("needs Legendary Gift (no price): 1 offer(s), e.g. Dusty Sword for 100", magic.waiting[0])
+        self.assertIn("needs Legendary Gift (no price): 1 offer, e.g. Dusty Sword for 100", magic.waiting[0])
         gem = rates.get(4)
         self.assertEqual("exchange", gem.source)
         self.assertEqual(1000 * 2600, gem.rungs[0].value)

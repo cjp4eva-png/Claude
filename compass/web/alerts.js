@@ -149,7 +149,10 @@
       var line = el("div", "check");
       line.appendChild(el("span", "name", r.name));
       line.appendChild(el("span", "state " + (r.sounded ? "ok" : "notyet"), r.at));
-      var detail = worth(r.worth, "detail");
+      // A wallet currency has no worth to price: the Drops tab's words stand
+      // where the coins would (block 15, section 1b).
+      var detail = r.worth_words ? el("span", "detail") : worth(r.worth, "detail");
+      if (r.worth_words) detail.appendChild(el("span", "muted", r.worth_words));
       detail.appendChild(window.compassMoney.sentence(" · " + r.said));
       line.appendChild(detail);
       log.appendChild(line);

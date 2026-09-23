@@ -53,6 +53,8 @@ counts it saw, and the questions waiting.
 
 from __future__ import annotations
 
+from .words import counted
+
 import datetime as _dt
 import json
 from dataclasses import dataclass, field
@@ -813,7 +815,7 @@ class ForgeWatch:
         sellers = self._sold_by(made)
         if sellers:
             said = (sellers[0] if len(sellers) == 1
-                    else f"{sellers[0]} and {len(sellers) - 1:,} other(s)")
+                    else f"{sellers[0]} and {counted(len(sellers) - 1, 'other')}")
             return f"{said} sells it"
         if self.recipes_for is not None and any(_inputs_of(r) for r in self.recipes_for(made)):
             return "a recipe the data already knows makes it, and none of it was seen leaving"
