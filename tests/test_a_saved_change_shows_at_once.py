@@ -89,17 +89,25 @@ class AProjectWithNoPlanYetSaysSoTests(unittest.TestCase):
 
 
 class ShowingTheScreenAsksAgainTests(unittest.TestCase):
-    """The page's own half: ``open()`` always reloads."""
+    """The page's own half: ``open()`` always asks whether what it rests on moved.
+
+    Since block 15, section 4a, the asking is one light read (/api/stamps) and
+    the reload follows only when the stamp moved - and a priority he saved or a
+    project he added moves it, so what this file fixed stays fixed without
+    drawing the whole screen again on a click where nothing moved.
+    """
 
     def body(self) -> str:
         said = (WEB / "command.js").read_text(encoding="utf-8")
         return said[said.index("function open()"):said.index("$(\"nav-command\")")]
 
-    def test_open_reloads_every_time_it_is_shown(self) -> None:
+    def test_open_asks_every_time_it_is_shown_and_reloads_when_something_moved(self) -> None:
         body = self.body()
         self.assertNotIn("if (!state.data) reload();", body,
                          "showing the screen must not depend on never having had an answer")
-        self.assertTrue(re.search(r"\n\s*reload\(\);", body), body)
+        self.assertTrue(re.search(r'whenMoved\("command", state\.stamp, function \(\) \{ return reload\(\); \}', body), body)
+        # ...and nothing in open() reloads without asking first.
+        self.assertFalse(re.search(r"\n\s*reload\(\);", body), body)
 
     def test_it_still_puts_him_back_where_he_was(self) -> None:
         self.assertIn("state.restoreScroll", self.body())

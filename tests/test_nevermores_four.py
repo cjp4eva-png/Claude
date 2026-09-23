@@ -110,7 +110,10 @@ class NoThingIsItsOwnSourceTests(unittest.TestCase):
         look._page_ways = lambda item_id: [itself, namesake]
         for name in ("_recipes_for", "_vendor_ways", "_achievement_ways"):
             setattr(look, name, lambda item_id: [])
-        for name in ("_wiki_ways", "_place_ways", "_currency_ways"):
+        # The wiki ways take the item's id too since block 15, section 1d (a
+        # same-named source says which is which).
+        look._wiki_ways = lambda name, item_id=None: []
+        for name in ("_place_ways", "_currency_ways"):
             setattr(look, name, lambda name: [])
         found = look.ways(item_id=104906, name="Dragon's Stand: Commander's Choice Chest")
         self.assertEqual(["open X (container)"], [w.words for w in found])
