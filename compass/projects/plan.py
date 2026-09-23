@@ -1832,9 +1832,50 @@ class PlanBuilder:
                 elif gate:
                     part.state = WAITING
                     part.needs = sorted(set(part.needs) | set(gate))
+                if lock and part.step in lock:
+                    self._wait_on_what_the_lock_names(part, lock, heading, plan, parts)
             plan.lines.extend(parts)
             added.extend(parts)
         return added
+
+    @staticmethod
+    def _wait_on_what_the_lock_names(part: Line, lock: str, heading: Line, plan: Plan,
+                                     parts: Sequence[Line]) -> None:
+        """A part named in its own collection's unlock words waits on the thing
+        those words name (block 16, section 3; list item 90; his decision of 23
+        September: "Add the rule").
+
+        Astralaria Vol. 4 read "READY - buy it now from Grandmaster Craftsman
+        Hobbs" because the seller's record carries only the mastery he has, while
+        the game sells it only after The Mechanism is crafted - a step on this
+        very plan.  The words are the collection's lock: its part's own page,
+        "Purchasable after crafting The Mechanism and training the Scholar of
+        Secrets mastery" (the wiki-acquisition dataset's sentence for the part,
+        through compass/everywhere.py parts_that_open), or the collection's own
+        Notes sentence (wiki-unlocks) when it names the part.  A step of this
+        plan named there, not done yet, is what the part waits on - the plan's
+        own words for it, "after The Mechanism (in this plan)"; a thing named
+        there that is not on the plan leaves the row as it is, and its "i" says
+        what the collection's words ask.
+        """
+        marker = f"its part {part.step}:"
+        said = lock[lock.index(marker) + len(marker):] if marker in lock else lock
+        said = said.split(" · ")[0].strip()
+        named: list[Line] = []
+        for other in list(plan.lines) + list(parts):
+            name = other.step or ""
+            if not name or other is part or name in (part.step, heading.step) or other.heading:
+                continue
+            if re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", said, re.I) and other not in named:
+                named.append(other)
+        waiting = [other.step for other in named if other.state != DONE]
+        if waiting:
+            part.state = WAITING
+            part.needs = sorted(set(part.needs) | set(waiting))
+            how = re.sub(r"^buy (it|all [\d,]+) now from ", lambda m: f"buy {m.group(1)} from ", part.how or "")
+            part.how = _join(how, f"after {_names_in_this_plan(waiting)} (in this plan)")
+        elif not named:
+            part.explain = _join(part.explain, f"what {heading.step} asks: {said}")
 
     def _one_action_over_and_over(self, heading: Line, record: Mapping[str, Any]) -> bool:
         """A collection whose parts are all places on one map: one row, counted.
@@ -4443,6 +4484,12 @@ def _how_many_runs(how: str, rounds: int, hours: float) -> str:
     what = "the track" if "reward track" in (how or "").lower() else "it"
     each = _hours(int(max(0.0, float(hours or 0)) * 3600))
     return f"run {what} {rounds:,} more times, about {each} each"
+
+
+def _names_in_this_plan(names: Sequence[str]) -> str:
+    """"The Mechanism", "A and B", "A, B and C"."""
+    names = list(dict.fromkeys(names))
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
 
 
 def _join(existing: str, extra: str) -> str:
