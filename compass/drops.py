@@ -67,6 +67,19 @@ MOVED = "not a drop · moved"
 KIND_SWAPPED = "swapped"
 SWAPPED = "swapped"
 SWAPPED_VERDICT = "not a drop · swapped"
+#: A slot change (block 19, section 2; his "agreed" of 24 September): a thing he
+#: wore, taken out of the piece it sat in and put back, or into another.  The
+#: account's own gear reads say which piece; "gear" when a read names none (a
+#: ring or a weapon taken off is itself the piece).
+KIND_TAKEN_OUT = "taken out"
+TAKEN_OUT = "taken out of your {piece}"
+TAKEN_OUT_VERDICT = "not a drop · taken out of your {piece}"
+PUT_INTO = "put into your {piece}"
+YOUR_GEAR = "gear"
+#: The rows that are not drops and say so after their name, with no worth.
+NOT_A_DROP_KINDS = (KIND_SWAPPED, KIND_TAKEN_OUT)
+#: What the worth column says for them: they are not a gain, so no amount.
+NO_WORTH_NOT_A_DROP = "not a drop"
 
 #: The item type the archive gives a thing that is opened rather than sold.
 CONTAINER = "Container"
@@ -138,7 +151,8 @@ class Holdings:
                  totals: Mapping[int, Sequence[int]] | None = None,
                  gear_times: Sequence[_dt.datetime] = (),
                  gear_totals: Mapping[int, Sequence[int]] | None = None,
-                 bound_totals: Mapping[int, Sequence[int]] | None = None) -> None:
+                 bound_totals: Mapping[int, Sequence[int]] | None = None,
+                 gear_where: Sequence[Mapping[int, str]] = ()) -> None:
         self.times: list[_dt.datetime] = list(times)
         self.totals: dict[int, list[int]] = {int(k): list(v) for k, v in (totals or {}).items()}
         #: ...and, of each read's totals, how many were bound to the account or a
@@ -152,6 +166,10 @@ class Holdings:
         self.gear_times: list[_dt.datetime] = list(gear_times)
         self.gear_totals: dict[int, list[int]] = {int(k): list(v)
                                                   for k, v in (gear_totals or {}).items()}
+        #: For each gear read, where each worn thing sat: the slot of the piece a
+        #: socketed thing is in ("Boots"), or "" for a thing worn in its own slot
+        #: (block 19, section 2).  Empty for readings made without it.
+        self.gear_where: list[dict[int, str]] = [dict(w) for w in gear_where]
 
     @property
     def reads(self) -> int:
@@ -199,8 +217,9 @@ class Holdings:
         gear_files = cls._files_under(Path(archive_dir) / "market" / "account", asked)
         if own is not None:
             gear_files += cls._files_under(Path(own) / "account", asked)
-        gear_times, gear_totals = _read(gear_files, only, gear=True)
-        return cls(times, totals, gear_times, gear_totals, bound)
+        where: list[dict[int, str]] = []
+        gear_times, gear_totals = _read(gear_files, only, gear=True, where_into=where)
+        return cls(times, totals, gear_times, gear_totals, bound, where)
 
     @classmethod
     def newest(cls, archive_dir: str | Path, *, own: str | Path | None = None) -> "Holdings":
@@ -216,8 +235,9 @@ class Holdings:
             if found is not None:
                 into.append(found)
         times, totals = _read(files, None, gear=False)
-        gear_times, gear_totals = _read(gear, None, gear=True)
-        return cls(times, totals, gear_times, gear_totals)
+        where: list[dict[int, str]] = []
+        gear_times, gear_totals = _read(gear, None, gear=True, where_into=where)
+        return cls(times, totals, gear_times, gear_totals, gear_where=where)
 
     @staticmethod
     def newest_files(archive_dir: str | Path, *, own: str | Path | None = None) -> tuple[str, ...]:
@@ -323,6 +343,30 @@ class Holdings:
         held = self.gear_totals.get(int(item_id))
         return held[found] if held else 0
 
+    def worn_at(self, item_id: int, at: _dt.datetime) -> tuple[int, str, _dt.datetime | None]:
+        """The last gear read at or before this moment: how many were worn, where
+        the first sat, and when that read was taken (None when none was)."""
+        index = 0
+        for when in self.gear_times:
+            if when <= at:
+                index += 1
+            else:
+                break
+        if index == 0:
+            return 0, "", None
+        held = self.gear_totals.get(int(item_id))
+        where = self.gear_where[index - 1].get(int(item_id), "") if index - 1 < len(self.gear_where) else ""
+        return (held[index - 1] if held else 0), where, self.gear_times[index - 1]
+
+    def worn_after(self, item_id: int, at: _dt.datetime) -> tuple[int, str, _dt.datetime] | None:
+        """The first gear read after this moment, or None while none has come."""
+        for number, when in enumerate(self.gear_times):
+            if when > at:
+                held = self.gear_totals.get(int(item_id))
+                where = self.gear_where[number].get(int(item_id), "") if number < len(self.gear_where) else ""
+                return (held[number] if held else 0), where, when
+        return None
+
     def reads_after(self, at: _dt.datetime, *, at_least: float = 0.0) -> int:
         """How many reads came after this moment - of them, with ``at_least``,
         only those taken that many seconds after it or more."""
@@ -369,6 +413,7 @@ def _newest_read(archive_dir: str | Path, own: str | Path | None, name: str) -> 
 
 def _read(files: Sequence[Path], only: set[int] | None,
           *, gear: bool, bound_into: dict[int, list[int]] | None = None,
+          where_into: list[dict[int, str]] | None = None,
           ) -> tuple[list[_dt.datetime], dict[int, list[int]]]:
     """Every snapshot in turn, as one timeline of totals by item.
 
@@ -383,7 +428,7 @@ def _read(files: Sequence[Path], only: set[int] | None,
     bound = bound_into if bound_into is not None else {}
     # Each read is a point in time: whichever road it came by (the archive's, or
     # this PC's own since block 18), the timeline is in the order they were taken.
-    taken: list[tuple[_dt.datetime, int, dict[int, int], dict[int, int]]] = []
+    taken: list[tuple[_dt.datetime, int, dict[int, int], dict[int, int], dict[int, str]]] = []
     for number, path in enumerate(files):
         try:
             header, rows, _ = iter_snapshot(path)
@@ -394,6 +439,7 @@ def _read(files: Sequence[Path], only: set[int] | None,
             continue
         here: dict[int, int] = {}
         tied: dict[int, int] = {}
+        sat: dict[int, str] = {}
         seen_any = False
         for row in rows:
             if gear:
@@ -413,13 +459,19 @@ def _read(files: Sequence[Path], only: set[int] | None,
             here[item_id] = here.get(item_id, 0) + count
             if row.get("binding"):
                 tied[item_id] = tied.get(item_id, 0) + count
+            if gear:
+                # A socketed thing sits in the piece of that slot; a piece worn in
+                # its own slot sits in nothing but the slot (block 19, section 2).
+                sat.setdefault(item_id, str(row.get("slot") or "") if row.get("kind") == "socketed" else "")
         if gear and not seen_any:
             continue                    # a snapshot that never asked about gear
-        taken.append((when, number, here, tied))
+        taken.append((when, number, here, tied, sat))
     taken.sort(key=lambda one: (one[0], one[1]))
-    for when, _, here, tied in taken:
+    for when, _, here, tied, sat in taken:
         index = len(times)
         times.append(when)
+        if where_into is not None:
+            where_into.append(sat)
         for into, counted in ((totals, here), (bound, tied)):
             for item_id, count in counted.items():
                 held = into.setdefault(item_id, [])
@@ -455,6 +507,9 @@ def classify(event: Event, *, siblings: Sequence[Event] = (), holdings: Holdings
         return _currency(event, siblings)
 
     if event.quantity < 0:
+        piece = put_into(event, siblings, holdings)
+        if piece is not None:
+            return Verdict(KIND_USED, says=PUT_INTO.format(piece=piece))
         return _left(event, siblings, item_types or {})
 
     return _arrived(event, siblings, holdings, now, item_types)
@@ -524,6 +579,90 @@ def _how_it_arrived(event: Event, item_types: Mapping[int, str] | None = None) -
     return f"out of {event.source_name}"
 
 
+def piece_words(slot: str) -> str:
+    """"boots" for "Boots", "ring" for "Ring1", "aquatic helm" for "HelmAquatic";
+    "gear" when the read names no piece."""
+    import re as _re
+
+    said = _re.sub(r"\d+$", "", str(slot or "")).strip()
+    if not said:
+        return YOUR_GEAR
+    named = {"HelmAquatic": "aquatic helm", "Backpack": "back item", "WeaponA": "weapon", "WeaponB": "weapon",
+             "WeaponAquaticA": "aquatic weapon", "WeaponAquaticB": "aquatic weapon", "Sickle": "harvesting sickle",
+             "Axe": "logging axe", "Pick": "mining pick", "PowerCore": "power core",
+             "SensoryArray": "sensory array", "ServiceChip": "service chip"}
+    if said in named:
+        return named[said]
+    return " ".join(part.lower() for part in _re.findall(r"[A-Z][a-z]*|[a-z]+", said)) or YOUR_GEAR
+
+
+def _opposite_between(event: Event, siblings: Sequence[Event], since: _dt.datetime | None,
+                      until: _dt.datetime | None, quantity: int) -> bool:
+    """A row of the same thing, the same character, moving ``quantity`` between
+    these two moments: the other half of a thing taken out and put back."""
+    for other in siblings:
+        # By the row's own key, not its id: every row of Compass's own record
+        # carries id 0 (droprecord.to_events), so an id says nothing there.
+        if other is event or other.dedup_key == event.dedup_key:
+            continue
+        if other.entity_kind != "item" or other.entity_id != event.entity_id:
+            continue
+        if other.quantity != quantity:
+            continue
+        if event.character and other.character and other.character != event.character:
+            continue
+        when = other.at()
+        if when is None or (since is not None and when <= since) or (until is not None and when > until):
+            continue
+        return True
+    return False
+
+
+def taken_out_of(event: Event, siblings: Sequence[Event], holdings: "Holdings | None") -> str | None:
+    """The piece this +N was taken out of, or None when it was not: he wore it
+    before the moment, and the first gear read after shows the worn count down by
+    N - or the same, with the -N of it (put back) between (block 19, section 2).
+    Until that read has come, None: the row waits as any unconfirmed arrival."""
+    if holdings is None or event.quantity <= 0 or event.entity_kind != "item" or event.entity_id is None:
+        return None
+    at = event.at()
+    if at is None:
+        return None
+    worn, where, _ = holdings.worn_at(int(event.entity_id), at)
+    if worn < event.quantity:
+        return None
+    after = holdings.worn_after(int(event.entity_id), at)
+    if after is None:
+        return None
+    worn_after, _, read_at = after
+    if worn_after == worn - event.quantity or (
+            worn_after == worn and _opposite_between(event, siblings, at, read_at, -event.quantity)):
+        return piece_words(where)
+    return None
+
+
+def put_into(event: Event, siblings: Sequence[Event], holdings: "Holdings | None") -> str | None:
+    """The piece this -N went into, or None: the first gear read after the moment
+    shows the worn count up by N - or the same, with the +N of it (taken out)
+    between the read before and this moment (block 19, section 2)."""
+    if holdings is None or event.quantity >= 0 or event.entity_kind != "item" or event.entity_id is None:
+        return None
+    at = event.at()
+    if at is None:
+        return None
+    worn, where_before, read_before = holdings.worn_at(int(event.entity_id), at)
+    after = holdings.worn_after(int(event.entity_id), at)
+    if after is None:
+        return None
+    worn_after, where_after, _ = after
+    if worn_after == worn - event.quantity:
+        return piece_words(where_after)
+    if worn_after == worn and worn >= -event.quantity and read_before is not None and _opposite_between(
+            event, siblings, read_before, at, -event.quantity):
+        return piece_words(where_after or where_before)
+    return None
+
+
 def _hearing(event: Event) -> str:
     """Which hearing of which message a row came from: its key without the thing's
     own part ("drflive:<connection>:<frame>" of "drflive:<connection>:<frame>:i:<id>")."""
@@ -560,6 +699,10 @@ def _arrived(event: Event, siblings: Sequence[Event], holdings: Holdings | None,
         # It never sounds and never counts; the reader classifies, the records
         # are never edited - Black Box's old rows read the same.
         return Verdict(KIND_SWAPPED, says=SWAPPED, confirmed=False, waiting=SWAPPED_VERDICT)
+    piece = taken_out_of(event, siblings, holdings)
+    if piece is not None:
+        return Verdict(KIND_TAKEN_OUT, says=TAKEN_OUT.format(piece=piece), confirmed=False,
+                       waiting=TAKEN_OUT_VERDICT.format(piece=piece))
     says = _how_it_arrived(event, item_types)
     at = event.at()
     if holdings is None or at is None or holdings.reads == 0:
@@ -843,4 +986,6 @@ __all__ = ["Verdict", "Holdings", "Seen", "seen_lately", "seen_today", "read_day
            "item_types_for",
            "NOT_YET", "NOT_IN_THE_READS", "MOVED", "READS_BEFORE_GIVING_UP", "GIVE_UP_AFTER_SECONDS", "CONTAINER",
            "KIND_SWAPPED", "SWAPPED", "SWAPPED_VERDICT", "is_a_swap",
+           "KIND_TAKEN_OUT", "TAKEN_OUT", "TAKEN_OUT_VERDICT", "PUT_INTO", "YOUR_GEAR", "NOT_A_DROP_KINDS",
+           "NO_WORTH_NOT_A_DROP", "taken_out_of", "put_into", "piece_words",
            "SEEN_IN_GAME", "CONFIRMED_BY_THE_API", "OPENED_FROM", "SALVAGED_FROM"]

@@ -29,7 +29,7 @@ from ..blackbox import (KIND_COIN, KIND_CURRENCY, KIND_DROP, KIND_MOVE, KIND_PUR
                         KIND_SALE, KIND_SPENT, Event, today)
 from ..blackbox import LIVE_EVERY_SECONDS
 from gw2api.clock import full_stamp
-from ..drops import KIND_SWAPPED, MOVED, SWAPPED_VERDICT, Verdict, map_not_known
+from ..drops import MOVED, NO_WORTH_NOT_A_DROP, NOT_A_DROP_KINDS, Verdict, map_not_known
 from ..everywhere import NO_MAGIC_FIND, NO_MAP, NO_MAP_HEARD
 from ..graph.model import format_gold
 from ..graph.valuation import net_of_a_sale
@@ -250,8 +250,10 @@ def row_of(event: Event, verdict: Verdict) -> dict[str, Any]:
         # A Coin row is worth its own amount - "+52 Coin" is 52 copper, "-487
         # Coin" minus 4 silver 87 - and another wallet currency says what it is
         # (block 14, section 3e).
-        "worth": _worth(event),
-        "worth_text": _worth_text(event),
+        # A row that is not a drop - swapped, taken out of a piece - is not a
+        # gain: no amount in the worth column (block 19, section 2).
+        "worth": None if verdict.kind in NOT_A_DROP_KINDS else _worth(event),
+        "worth_text": NO_WORTH_NOT_A_DROP if verdict.kind in NOT_A_DROP_KINDS else _worth_text(event),
         "from": verdict.says or "",
         "who": " · ".join(p for p in (event.character, event.map_name) if p),
         # A drop of Compass's own record heard while the window where he plays
@@ -265,8 +267,9 @@ def row_of(event: Event, verdict: Verdict) -> dict[str, Any]:
                             else NO_MAGIC_FIND),
         "kind": verdict.kind,
         "moved": verdict.kind == KIND_MOVE,
-        # A gear swap: not a drop, said after the name as a move is (block 18, 7).
-        "not_a_drop": SWAPPED_VERDICT if verdict.kind == KIND_SWAPPED else "",
+        # Not a drop, said after the name as a move is: a gear swap (block 18, 7),
+        # a thing taken out of a piece (block 19, 2).
+        "not_a_drop": verdict.waiting if verdict.kind in NOT_A_DROP_KINDS else "",
         "waiting": "" if verdict.confirmed or verdict.kind != KIND_DROP else verdict.waiting,
         # Black Box's rows carry no mark: it is the record this tab is named for.
         "record": "",
