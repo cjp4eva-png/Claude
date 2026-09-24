@@ -191,7 +191,7 @@ def _line_row(line: Line, ways_open: Sequence[dict[str, Any]] = ()) -> dict[str,
         # section 11).
         "icon": line.icon, "rarity": line.rarity, "currency_id": line.currency_id,
         "need": line.need, "have": line.have, "short": line.short,
-        "get": line.get, "time": line.time, "how": line.how,
+        "get": line.get, "get_hover": line.get_hover, "time": line.time, "how": line.how,
         "start_now": line.start_now_days, "start_now_at": line.start_now_at,
         "start_now_because": line.start_now_because,
         "unblock": line.unblock, "chain_days": line.chain_days, "chain_from": line.chain_from,

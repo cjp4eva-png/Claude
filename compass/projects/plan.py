@@ -355,6 +355,14 @@ class Line:
     source: str = ""
     #: The steps that have to be done before this one.
     needs: list[str] = field(default_factory=list)
+    #: Steps of this plan it waits on without being made of them: Astralaria
+    #: Vol. 4 is sold only after The Mechanism is crafted, and costs its own 80c
+    #: (block 17, section 2).  A wait, never an ingredient: the money leaves it
+    #: alone, so the row keeps its own price and "left to spend" counts it.
+    waits_on: list[str] = field(default_factory=list)
+    #: The hover of the row's money, where it waits on a step: whose wait, and
+    #: that the price shown is its own.
+    get_hover: str = ""
     #: This step's own wait plus the longest chain of waits beneath it.  A
     #: sixteen-day farm behind a story chapter is sixteen days after it, not now.
     chain_days: int = 0
@@ -1871,7 +1879,8 @@ class PlanBuilder:
         waiting = [other.step for other in named if other.state != DONE]
         if waiting:
             part.state = WAITING
-            part.needs = sorted(set(part.needs) | set(waiting))
+            # Waits on it, is not made of it (block 17, section 2).
+            part.waits_on = sorted(set(part.waits_on) | set(waiting))
             how = re.sub(r"^buy (it|all [\d,]+) now from ", lambda m: f"buy {m.group(1)} from ", part.how or "")
             part.how = _join(how, f"after {_names_in_this_plan(waiting)} (in this plan)")
         elif not named:
@@ -2652,7 +2661,7 @@ class PlanBuilder:
         for line in plan.lines:
             if line.state != BLOCKED or not unknown:
                 continue
-            if set(line.needs) & unknown and not line.unblock:
+            if set(line.needs + line.waits_on) & unknown and not line.unblock:
                 line.state = WAITING
 
     def _pass_on_waiting(self, plan: Plan) -> None:
@@ -2661,12 +2670,13 @@ class PlanBuilder:
         Children are walked before their parents, so one forward pass settles
         it.  Something blocked below blocks the step above; something that has
         to wait below makes the step above wait; everything else stays ready.
+        A step it waits on counts here as much as one it is made of.
         """
         by_name = {line.step: line for line in plan.lines}
         for line in plan.lines:
-            if line.state in (DONE, BLOCKED) or not line.needs:
+            if line.state in (DONE, BLOCKED) or not (line.needs or line.waits_on):
                 continue
-            below = [by_name[name] for name in line.needs if name in by_name]
+            below = [by_name[name] for name in line.needs + line.waits_on if name in by_name]
             stopped = [b for b in below if b.state == BLOCKED]
             waiting = [b for b in below if b.state == WAITING or b.lead_days > 0]
             if stopped or waiting:
@@ -2700,7 +2710,8 @@ class PlanBuilder:
         """
         by_name = {line.step: line for line in plan.lines}
         for line in plan.lines:
-            below = [by_name[name] for name in line.needs if name in by_name and by_name[name] is not line]
+            below = [by_name[name] for name in line.needs + line.waits_on
+                     if name in by_name and by_name[name] is not line]
             line.chain_days = line.lead_days + max((b.chain_days for b in below), default=0)
             line.chain_from = max(below, key=lambda b: b.chain_days).step if below and any(
                 b.chain_days for b in below) else ""
@@ -2762,7 +2773,7 @@ class PlanBuilder:
         seen: set[str] = set()
         current = line
         while True:
-            below = [by_name[name] for name in current.needs
+            below = [by_name[name] for name in current.needs + current.waits_on
                      if name in by_name and name not in seen and by_name[name].state != DONE]
             if not below:
                 return current
@@ -3433,6 +3444,12 @@ class PlanBuilder:
                 # and count the thing twice - the plan truths caught it on
                 # Ad Infinitum's Mystic Clover.
                 continue
+            if line.waits_on:
+                # A row that waits on a step of this plan is not bought now,
+                # whatever his wallet holds: it keeps its WAITING words and its
+                # own price (block 17, section 2).  Before that block the wait
+                # rode on "needs", which kept these rows out of here too.
+                continue
             if "replacement" in (line.how or "").lower():
                 # An offer the wiki calls a repurchase is not the road, whatever
                 # his wallet could pay for it with.
@@ -3648,7 +3665,7 @@ class PlanBuilder:
         # A purchase is instant; "pace not measured yet" was the row still
         # wearing the time of the earning it no longer asks him to do.
         line.time = "instant"
-        if can >= line.short and line.state == WAITING and not line.needs:
+        if can >= line.short and line.state == WAITING and not line.needs and not line.waits_on:
             # Nothing is under it and his own wallet pays for it: that is
             # something he can go and do now.
             line.state = READY
@@ -3760,7 +3777,9 @@ class PlanBuilder:
                 line.how = line.how.replace(f"requires {asked}",
                                             f"after {asked} (in this plan)")
                 line.state = WAITING if line.state == READY else line.state
-                line.needs = sorted(set(line.needs) | {asked})
+                # Waits on the step, is not made of it: the Wings of Glory rows
+                # of The Ascension keep their own price (block 17, section 2).
+                line.waits_on = sorted(set(line.waits_on) | {asked})
                 return False
             line.how = line.how.replace(f"requires {asked}",
                                         f"requires {asked} - {CHECK_IN_GAME}")
@@ -4416,6 +4435,14 @@ class PlanBuilder:
             # rewritten after it was worked out (block 11, section 2).
             if line.reserved_note and "reserved" not in (line.how or ""):
                 line.how = _join(line.how, line.reserved_note)
+            # A row that waits on a step shows its own price, and says so
+            # (block 17, section 2): "waits on The Mechanism; its own price 80c".
+            if line.waits_on and line.state != DONE:
+                # A price in coin is named as its own; a row priced in tickets
+                # or not at all says what its money cell says.
+                said = (f"its own price {format_gold(line.get_copper)}" if line.get_copper
+                        else (line.get or ""))
+                line.get_hover = f"waits on {_names_in_this_plan(line.waits_on)}" + (f"; {said}" if said else "")
         summary.steps_done = sum(1 for l in plan.lines if l.state == DONE)
         # Only what he actually pays for.  A craft's price already contains its
         # ingredients, and those ingredients are lines of their own, so adding

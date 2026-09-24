@@ -38,7 +38,10 @@ class TheRuleTests(unittest.TestCase):
         heading, part, plan = the_rows()
         PlanBuilder._wait_on_what_the_lock_names(part, LOCK, heading, plan, [part])
         self.assertEqual(WAITING, part.state)
-        self.assertEqual(["The Mechanism"], part.needs)
+        # Waits on it, is not made of it (block 17, section 2): the row keeps its
+        # own price, so The Mechanism is a wait, never an ingredient.
+        self.assertEqual(["The Mechanism"], part.waits_on)
+        self.assertEqual([], part.needs)
         self.assertEqual("buy it from Grandmaster Craftsman Hobbs, Trader's Forum, with 80c of your 9,652g 24s 35c; "
                          "after The Mechanism (in this plan)", part.how)
 

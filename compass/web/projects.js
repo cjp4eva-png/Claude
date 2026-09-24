@@ -427,6 +427,9 @@
         cell.textContent = Number(line.have).toLocaleString();
       } else if (c.key === "get") {
         cell.textContent = line.get;
+        // A row that waits on a step shows its own price, and says so
+        // (block 17, section 2): "waits on The Mechanism; its own price 80c".
+        if (line.get_hover) cell.title = line.get_hover;
       } else if (c.key === "time") {
         cell.classList.add("muted");
         cell.textContent = line.time;
