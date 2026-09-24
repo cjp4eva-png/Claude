@@ -76,8 +76,14 @@ TAKEN_OUT = "taken out of your {piece}"
 TAKEN_OUT_VERDICT = "not a drop · taken out of your {piece}"
 PUT_INTO = "put into your {piece}"
 YOUR_GEAR = "gear"
+#: A forge (block 19, section 3; his "Forged should be the word"): one item came
+#: out and two or more different items went in, in one message - the Mystic
+#: Forge takes four, an attunement a ring and three materials.  Not a drop.
+KIND_FORGED = "forged"
+FORGED_FROM = "forged from {names}"
+FORGED_VERDICT = "not a drop · forged"
 #: The rows that are not drops and say so after their name, with no worth.
-NOT_A_DROP_KINDS = (KIND_SWAPPED, KIND_TAKEN_OUT)
+NOT_A_DROP_KINDS = (KIND_SWAPPED, KIND_TAKEN_OUT, KIND_FORGED)
 #: What the worth column says for them: they are not a gain, so no amount.
 NO_WORTH_NOT_A_DROP = "not a drop"
 
@@ -675,18 +681,46 @@ def _is_gear(event: Event, item_types: Mapping[int, str] | None) -> bool:
             and str((item_types or {}).get(int(event.entity_id), "")) in SALVAGED_FROM)
 
 
+def one_message(event: Event, siblings: Sequence[Event]) -> list[Event]:
+    """The rows of the message this row came in - the same second, the same
+    hearing, the same character where the rows say one - itself included once.
+    Rows are told apart by their own key: every row of Compass's own record
+    carries id 0, so an id says nothing there."""
+    hearing = _hearing(event)
+    same = [s for s in siblings if s.occurred_at == event.occurred_at
+            and (not hearing or not _hearing(s) or _hearing(s) == hearing)
+            and (not event.character or not s.character or s.character == event.character)]
+    if not any(s is event or s.dedup_key == event.dedup_key for s in same):
+        same.append(event)
+    return same
+
+
+def forged_from(event: Event, siblings: Sequence[Event]) -> list[str] | None:
+    """The names of what went in, when this row is the one item that came out of
+    a message in which two or more different items went in (block 19, section 3);
+    None otherwise."""
+    if event.quantity <= 0 or event.entity_kind != "item":
+        return None
+    same = one_message(event, siblings)
+    up = [s for s in same if s.entity_kind == "item" and s.quantity > 0]
+    if len(up) != 1:
+        return None
+    names: list[str] = []
+    ids: set[int] = set()
+    for s in same:
+        if s.entity_kind == "item" and s.quantity < 0 and s.entity_id is not None and int(s.entity_id) not in ids:
+            ids.add(int(s.entity_id))
+            names.append(s.name or f"item {s.entity_id}")
+    return names if len(ids) >= 2 else None
+
+
 def is_a_swap(event: Event, siblings: Sequence[Event], item_types: Mapping[int, str] | None = None) -> bool:
     """One piece of gear came up and one went down in one message - the same
     second, the same hearing, the same character where the rows say one - and
     nothing else of gear moved: a swap, not a drop (block 18, section 7)."""
     if event.quantity <= 0 or not _is_gear(event, item_types):
         return False
-    hearing = _hearing(event)
-    same = [s for s in siblings if s.occurred_at == event.occurred_at
-            and (not hearing or not _hearing(s) or _hearing(s) == hearing)
-            and (not event.character or not s.character or s.character == event.character)]
-    if not any(s.id == event.id for s in same):
-        same.append(event)
+    same = one_message(event, siblings)
     up = [s for s in same if s.quantity > 0 and _is_gear(s, item_types)]
     down = [s for s in same if s.quantity < 0 and _is_gear(s, item_types)]
     return len(up) == 1 and len(down) == 1
@@ -695,6 +729,11 @@ def is_a_swap(event: Event, siblings: Sequence[Event], item_types: Mapping[int, 
 def _arrived(event: Event, siblings: Sequence[Event], holdings: Holdings | None,
              now: _dt.datetime | None, item_types: Mapping[int, str] | None = None) -> Verdict:
     """A thing that arrived: a drop, once the account's own reads agree."""
+    went_in = forged_from(event, siblings)
+    if went_in is not None:
+        # One out of two or more in: a forge, never a drop (block 19, section 3).
+        return Verdict(KIND_FORGED, says=FORGED_FROM.format(names=", ".join(went_in)), confirmed=False,
+                       waiting=FORGED_VERDICT)
     if is_a_swap(event, siblings, item_types):
         # It never sounds and never counts; the reader classifies, the records
         # are never edited - Black Box's old rows read the same.
@@ -987,5 +1026,6 @@ __all__ = ["Verdict", "Holdings", "Seen", "seen_lately", "seen_today", "read_day
            "NOT_YET", "NOT_IN_THE_READS", "MOVED", "READS_BEFORE_GIVING_UP", "GIVE_UP_AFTER_SECONDS", "CONTAINER",
            "KIND_SWAPPED", "SWAPPED", "SWAPPED_VERDICT", "is_a_swap",
            "KIND_TAKEN_OUT", "TAKEN_OUT", "TAKEN_OUT_VERDICT", "PUT_INTO", "YOUR_GEAR", "NOT_A_DROP_KINDS",
+           "KIND_FORGED", "FORGED_FROM", "FORGED_VERDICT", "forged_from", "one_message",
            "NO_WORTH_NOT_A_DROP", "taken_out_of", "put_into", "piece_words",
            "SEEN_IN_GAME", "CONFIRMED_BY_THE_API", "OPENED_FROM", "SALVAGED_FROM"]
