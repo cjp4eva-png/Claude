@@ -249,6 +249,14 @@ class MarketRecorder:
                                   log=self.log, now=lambda: self.clock.now(),
                                   may_go_on=self._room_for_a_move, unfolded=self.series.owed_in,
                                   unfolded_books=self.moves_folder.owed_in)
+        # Since block 18 (section 4): with storage.raw_days set, raw days older than
+        # it are removed from this PC once folded, and the mover moves nothing.
+        from .archive_diet import ArchiveDiet
+
+        self.diet = ArchiveDiet(settings, self.archive_root, self.state_dir, mover=self.mover,
+                                log=self.log, now=lambda: self.clock.now(),
+                                may_go_on=self._room_for_a_move, unfolded=self.series.owed_in,
+                                unfolded_books=self.moves_folder.owed_in)
         self._stop_event: threading.Event | None = None
         #: The mirror on the NAS a window on another PC reads.  Started in
         #: run_forever, like the position listener: making a recorder publishes nothing.
@@ -1642,16 +1650,22 @@ class MarketRecorder:
 
     def _archive_move_health(self) -> dict[str, Any]:
         try:
+            if self.diet.on:
+                return self.diet.to_health()
             return self.mover.to_health()
         except Exception as exc:                 # noqa: BLE001 - a line of the health file is never what fails
             return {"words": f"archive: could not be counted ({exc.__class__.__name__}: {exc})", "problem": False}
 
     def _move_old_days(self) -> None:
         """Once an hour, after a cycle's sweeps and never inside one: raw books older
-        than seven days go to the NAS."""
+        than storage.raw_days are removed from this PC once folded (block 18) - or,
+        with raw_days empty, older than seven days go to the NAS as before."""
         if not self._room_for_a_move():
             return
         try:
+            if self.diet.on:
+                self.diet.look()
+                return
             self.mover.look()
         except Exception as exc:  # noqa: BLE001 - moving the archive is never why the recorder stops
             self.log.warning("archive move failed %s", fields(error=f"{exc.__class__.__name__}: {exc}",

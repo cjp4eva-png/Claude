@@ -786,6 +786,10 @@ def _archive_cell(health: Mapping[str, Any] | None) -> Cell:
     if not said:
         return Cell("archive", "Archive", "not said by the recorder yet", "", wide=True)
     where = str(said.get("nas_directory") or "")
+    if said.get("raw_days") is not None:
+        # The diet (block 18, section 4): this PC's days on the first line, the days
+        # already on the NAS from before it on the second - his to delete.
+        return Cell("archive", "Archive", str(said.get("words") or ""), str(said.get("nas_words") or ""), wide=True)
     if said.get("problem"):
         here = (f"on this PC {int(said.get('local_days') or 0)} days, "
                 f"{_bytes(int(said.get('local_bytes') or 0))}; nothing is removed until its copy on the NAS is checked")

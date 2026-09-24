@@ -71,6 +71,8 @@ DEFAULT_WATCHLIST_FILE = f"{DEFAULT_CONFIG_DIR}/watchlist.json"
 #: to the next ten, never under 20 and never over 200.  Measured by
 #: tools/measure_book_walk.py; its words say when and what set it.
 DEFAULT_BOOK_LEVELS = 200
+#: His decision of 24 September 2026: "14 days is fine" (block 18, section 4).
+DEFAULT_RAW_DAYS = 14
 BOOK_LEVELS_MEASURED = ("Measured 2026-09-24 on his own books with tools/measure_book_walk.py: the deepest walk "
                         "was 265 levels, buying 935 Reclaimed Torch for Astralaria; twice that is 530, past the "
                         "cap of 200 - so 200.")
@@ -374,7 +376,8 @@ OPTIONS: tuple[Option, ...] = (
            "Folder holding progress and health files. Deleting these loses the "
            "ability to resume an interrupted sweep, nothing more."),
     Option("storage.nas_directory", TEXT, DEFAULT_NAS_ARCHIVE_DIR,
-           "Where the market recorder moves its raw order books and prices (listings, "
+           "Only while storage.raw_days is empty: where the market recorder moves its raw "
+           "order books and prices (listings, "
            "listings-watch, prices) once a day folder is more than seven days old. Every "
            "file is copied and its size and hash checked before the folder on this PC is "
            "removed; while this folder cannot be reached nothing is removed. The price "
@@ -387,6 +390,16 @@ OPTIONS: tuple[Option, ...] = (
            "(no recorder, puller or refresh job), point this at the same folder and point "
            "storage.directory and reference.directory inside it: the window then reads "
            "everything from there and writes nothing of the other PC's."),
+    Option("storage.raw_days", WHOLE_OR_NULL, DEFAULT_RAW_DAYS,
+           "How many days of raw order books and prices (listings, listings-watch, prices) "
+           "the market recorder keeps on this PC. Every hour, between sweeps, each whole day "
+           "folder more than this many days old is removed - a listings day only once the "
+           "fold has folded every book in it, a prices day once the price series has. The "
+           "price series, the index, holdings, account, transactions and exchange stay for "
+           "ever; nothing moves to the NAS while this is set and nothing on the NAS is "
+           "touched. What went is written to archive-diet.json in the state folder. Empty "
+           "keeps every day and moves days older than seven to storage.nas_directory, as "
+           "before 24 September 2026."),
     Option("storage.retention_days", WHOLE_OR_NULL, None,
            "How many days of collected data to keep. Empty means keep everything "
            "forever. Nothing is ever deleted automatically - see allow_delete."),
@@ -847,6 +860,9 @@ class StorageSettings:
     state_directory: str = DEFAULT_STATE_DIR
     retention_days: int | None = None
     allow_delete: bool = False
+    #: Days of raw books and prices kept on this PC (block 18, section 4); None keeps
+    #: them all and the mover takes days older than seven to the NAS, as before.
+    raw_days: int | None = DEFAULT_RAW_DAYS
     nas_directory: str = DEFAULT_NAS_ARCHIVE_DIR
     published_directory: str = DEFAULT_PUBLISHED_DIR
 
@@ -1140,6 +1156,7 @@ def settings_from_values(
             state_directory=expand_path(str(values["storage.state_directory"]), env),
             retention_days=values["storage.retention_days"],
             allow_delete=values["storage.allow_delete"],
+            raw_days=values["storage.raw_days"],
             nas_directory=expand_path(str(values["storage.nas_directory"]), env),
             published_directory=expand_path(str(values["storage.published_directory"] or ""), env),
         ),

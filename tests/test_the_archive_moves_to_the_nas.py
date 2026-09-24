@@ -28,6 +28,14 @@ from tests.test_series import T0, write_prices
 TODAY = _dt.datetime(2026, 9, 18, 10, 0, tzinfo=_dt.timezone.utc)
 
 
+def keep_every_day(settings):  # noqa: ANN001, ANN201
+    """storage.raw_days empty: the mover moves days older than seven to the NAS, as
+    before block 18 - what these tests are about."""
+    import dataclasses
+
+    return dataclasses.replace(settings, storage=dataclasses.replace(settings.storage, raw_days=None))
+
+
 class Heard:
     def __init__(self) -> None:
         self.lines: list[str] = []
@@ -232,6 +240,8 @@ class TheRecorderMovesBetweenSweepsTests(unittest.TestCase):
 
         base = MarketBase()
         base.setUp()
+        # The mover of before the diet: storage.raw_days empty (block 18, section 4).
+        base.settings = keep_every_day(base.settings)
         recorder = base.recorder()
         seen = []
         recorder.mover.look = lambda **kw: seen.append((recorder.doing, recorder.seconds_until_next()))  # type: ignore[method-assign]
@@ -301,6 +311,7 @@ class MarketStatusTests(unittest.TestCase):
 
         base = MarketBase()
         base.setUp()
+        base.settings = keep_every_day(base.settings)
         recorder = base.recorder()
         a_day(recorder.archive_root, "prices", "2026-09-01")
         from compass import cli

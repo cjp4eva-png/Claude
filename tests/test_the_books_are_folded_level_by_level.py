@@ -255,7 +255,8 @@ class TheFolderTests(unittest.TestCase):
 
     def test_a_days_books_are_owed_until_folded_so_the_day_does_not_leave(self) -> None:
         day = self.listings / "2026-09-22"
-        self.assertEqual(3, len(self.folder.owed_in(day)), "the three later books of the three pairs")
+        self.assertEqual(4, len(self.folder.owed_in(day)), "the four books of the three pairs, the first as the "
+                                                           "earlier book of the first pair (block 18)")
         self.folder.fold_now()
         self.assertEqual([], self.folder.owed_in(day))
 

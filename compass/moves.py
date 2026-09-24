@@ -480,13 +480,18 @@ class MovesFolder:
         return pending, max(0, len(books) - 1)
 
     def owed_in(self, folder: str | Path) -> list[str]:
-        """The full books in one listings day the fold has not folded yet - as the
-        later book of a pair.  A day leaves for the NAS only when this is empty.
-        The first book of all has no pair and is owed by nothing."""
+        """The full books in one listings day a pair the fold has not folded yet
+        still needs - as its later book or as its earlier one.  A day leaves this
+        PC (for the NAS, or since block 18 for good) only when this is empty.
+
+        Until block 18 only the later book counted, so a day whose last book was
+        the earlier book of a pair still to fold could leave, and that pair - its
+        later book now the first book of all - was never folded: its moves were
+        lost.  The diet's truth on a scratch archive found it (section 4)."""
         folder = Path(folder)
         books = self.books()
-        pending = {after.name for _, after in self.pairs()[0]}
-        return sorted(p.name for p in books if p.parent == folder and p.name in pending)
+        pending = {book for pair in self.pairs()[0] for book in pair}
+        return sorted(p.name for p in books if p.parent == folder and p in pending)
 
     def wake(self) -> None:
         """Fold whatever is pending, on the thread; nothing if it is already at it."""

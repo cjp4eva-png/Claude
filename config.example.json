@@ -55,6 +55,7 @@
     "state_directory": "%UserProfile%/GW2Compass/state",
     "nas_directory": "N:/GW2 Compass/archive/market",
     "published_directory": "N:/GW2 Compass/published",
+    "raw_days": 14,
     "retention_days": null,
     "allow_delete": false
   },

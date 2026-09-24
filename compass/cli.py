@@ -938,6 +938,20 @@ def _print_archive_places(recorder: Any) -> None:
 
     mover = recorder.mover
     mover.count_local()
+    diet = getattr(recorder, "diet", None)
+    if diet is not None and diet.on:
+        # The diet (block 18, section 4): nothing moves to the NAS any more.
+        print("Archive (" + ", ".join(MOVED_KINDS) + ")")
+        print(f"  on this PC             {mover.archive_root}")
+        print(f"                         {diet.words()}")
+        removed = diet.record.get("removed") or []
+        if removed:
+            print(f"                         removed so far: {counted(len({r.get('day') for r in removed}), 'day')}, "
+                  f"{human_bytes(sum(int(r.get('bytes') or 0) for r in removed))}")
+        print(f"  on the NAS             {mover.nas_root}")
+        print(f"                         {diet.nas_words()}")
+        print()
+        return
     print("Archive (" + ", ".join(MOVED_KINDS) + ")")
     print(f"  on this PC             {mover.archive_root}")
     print(f"                         {counted(mover.local_days, 'day')}, {human_bytes(mover.local_bytes)}")
