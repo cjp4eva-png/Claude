@@ -138,14 +138,44 @@ class Tier:
 
 
 @dataclass(frozen=True)
+class Beyond:
+    """What one side of a recorded book holds past the levels kept (block 18,
+    section 2): how many more levels, and how many units in them."""
+
+    levels: int = 0
+    quantity: int = 0
+
+    @classmethod
+    def read(cls, raw: Any) -> "Beyond":
+        """A book row's ``buys_beyond`` / ``sells_beyond``; nothing for a whole book."""
+        if not isinstance(raw, dict):
+            return cls()
+        try:
+            return cls(max(0, int(raw.get("levels") or 0)), max(0, int(raw.get("quantity") or 0)))
+        except (TypeError, ValueError):
+            return cls()
+
+
+#: What a walk that reaches the last recorded level with units still to place
+#: says, wherever a screen shows the walk (block 18, section 2), letter for letter.
+BEYOND_WORDS = "the book is recorded to its top {n} levels; {q} more units are listed deeper"
+
+
+@dataclass(frozen=True)
 class Book:
-    """An item's order book as recorded: buys highest-first, sells lowest-first."""
+    """An item's order book as recorded: buys highest-first, sells lowest-first.
+
+    Since block 18 a recorded book keeps its top levels only; ``buys_beyond``
+    and ``sells_beyond`` say how many levels and units lie deeper, so the totals
+    and the level counts read the same as the whole book's did."""
 
     item_id: int
     buys: tuple[Tier, ...]
     sells: tuple[Tier, ...]
     observed_at: str
     snapshot: str            # which sweep it came from (full or watch lane)
+    buys_beyond: Beyond = Beyond()
+    sells_beyond: Beyond = Beyond()
 
     @property
     def best_buy(self) -> int | None:
@@ -157,11 +187,35 @@ class Book:
 
     @property
     def demand(self) -> int:
-        return sum(t.quantity for t in self.buys)
+        return sum(t.quantity for t in self.buys) + self.buys_beyond.quantity
 
     @property
     def supply(self) -> int:
-        return sum(t.quantity for t in self.sells)
+        return sum(t.quantity for t in self.sells) + self.sells_beyond.quantity
+
+    @property
+    def buy_levels(self) -> int:
+        """Every price level of the buy side, the ones past the recorded top included."""
+        return len(self.buys) + self.buys_beyond.levels
+
+    @property
+    def sell_levels(self) -> int:
+        return len(self.sells) + self.sells_beyond.levels
+
+    def deeper(self, side: str, unplaced: int) -> str:
+        """The block's sentence when a walk of ``side`` ("buys" or "sells") ran off
+        the last recorded level with ``unplaced`` units still to place and the
+        book goes deeper; "" otherwise - never when nothing was cut."""
+        return deeper_words(self.buys if side == "buys" else self.sells,
+                            self.buys_beyond if side == "buys" else self.sells_beyond, unplaced)
+
+
+def deeper_words(kept: Sequence[Any], beyond: Beyond, unplaced: int) -> str:
+    """The sentence for a walk over ``kept`` levels that still had ``unplaced``
+    units to place where ``beyond`` says the book goes on; "" when it does not."""
+    if unplaced <= 0 or beyond.levels <= 0:
+        return ""
+    return BEYOND_WORDS.format(n=len(kept), q=f"{beyond.quantity:,}")
 
 
 @dataclass
@@ -256,5 +310,5 @@ def ingredients_words(each: "Iterable[tuple[str, int]]") -> str:
 
 __all__ = [
     "GOLD", "SILVER", "CONFIDENCE_ORDER", "BOUND_FLAGS", "worst", "format_gold", "ingredients_words",
-    "Item", "Ingredient", "Recipe", "Tier", "Book", "Step",
+    "Item", "Ingredient", "Recipe", "Tier", "Book", "Beyond", "BEYOND_WORDS", "deeper_words", "Step",
 ]

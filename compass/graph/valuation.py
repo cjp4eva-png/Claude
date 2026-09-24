@@ -495,9 +495,15 @@ class Graph:
             proceeds += take * net_after_fees(tier.unit_price)
             remaining -= take
             sold += take
+        # The whole side's tiers: the recorded ones with units, and the ones past
+        # the recorded top (block 18, section 2), so the count reads as it did.
+        tiers = len([t for t in book.buys if t.quantity]) + book.buys_beyond.levels
+        deeper = book.deeper("buys", remaining)
+        if deeper:
+            notes.append(deeper)
         if sold:
             steps.append(Step("tp_sell", item.id, item.name, sold, proceeds, "confirmed",
-                              f"sold into {counted(len([t for t in book.buys if t.quantity]), 'buy-order tier')} after the 15% fee, "
+                              f"sold into {counted(tiers, 'buy-order tier')} after the 15% fee, "
                               f"best {self._money(book.best_buy)} each",
                               unit_price=proceeds / sold))
         total = proceeds
@@ -517,7 +523,8 @@ class Graph:
 
         if sold and remaining and vendor_total is not None:
             rec = (f"Sell {sold:,} into buy orders ({self._money(proceeds)}), vendor the remaining "
-                   f"{remaining:,} ({self._money(item.vendor_value * remaining)}). The buy orders run out.")
+                   f"{remaining:,} ({self._money(item.vendor_value * remaining)}). "
+                   + (f"{deeper[0].upper()}{deeper[1:]}." if deeper else "The buy orders run out."))
         elif sold and remaining:
             rec = f"Sell {sold:,} into buy orders ({self._money(proceeds)}); the remaining {remaining:,} have no bid and cannot be vendored."
         elif sold:
@@ -1642,6 +1649,10 @@ class Graph:
         if bought == 0:
             return Step("unknown", item.id, item.name, quantity, None, "unknown", "nothing is listed for sale")
         if remaining:
+            deeper = book.deeper("sells", remaining)
+            if deeper:
+                return Step("tp_buy", item.id, item.name, quantity, None, "unknown", deeper,
+                            unit_price=spent / bought)
             return Step("tp_buy", item.id, item.name, quantity, None, "unknown",
                         f"only {bought:,} are listed at any price ({self._money(spent)} for those); "
                         f"the other {remaining:,} cannot be bought right now", unit_price=spent / bought)

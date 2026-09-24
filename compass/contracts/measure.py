@@ -25,7 +25,7 @@ from .contract import Contract
 
 def measure(contract: Contract, *, rows: Mapping[str, Mapping[str, Any]],
             reference_dir: str | Path = "", state_dir: str | Path = "",
-            archive_path: str | Path = "") -> dict[str, int]:
+            archive_path: str | Path = "", market_dir: str | Path = "") -> dict[str, int]:
     """What this contract's dataset holds, in the names the contract uses."""
     if contract.unit == "dataset":
         # A group: each requirement names a dataset of its own.
@@ -45,6 +45,12 @@ def measure(contract: Contract, *, rows: Mapping[str, Mapping[str, Any]],
         return _gw2app(reference_dir)
     if contract.dataset == "blackbox-archive":
         return _blackbox(archive_path)
+    if contract.dataset == "book-levels":
+        # The books the recorder writes, cut to their top levels since block 18
+        # (section 2): read off the newest two book files themselves.
+        from ..booktop import measure as measure_books
+
+        return measure_books(market_dir) if market_dir else {}
     if contract.dataset == "drops-record":
         # The drops Compass heard itself (block 17, section 5): a record of his,
         # counted from the file, in events.

@@ -293,6 +293,9 @@ def flip_row(flip: Any, now: _dt.datetime | None = None) -> dict[str, Any]:
         "each_note": f"({flip.percent * 100:.0f}%)",
         "aday": f"about {int(flip.a_day):,}",
         "could": f"{flip.could:,}",
+        # The book recorded to its top levels cut a side's depth short (block
+        # 18, section 2): the "you could do" figure says so on its hover.
+        "could_hover": str(getattr(getattr(flip, "sides", None), "deeper", "") or ""),
         "tied": flip.tied_up,
         # The same figures as numbers, for the table to sort and filter on every
         # row that passes, not only the ten on the screen (block 12, section 3).

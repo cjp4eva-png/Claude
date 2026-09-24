@@ -107,6 +107,10 @@ class Sides:
 
     buy: int = 0
     sell: int = 0
+    #: When a side's recorded top is within 5% all the way down and the book goes
+    #: deeper (block 18, section 2), the count may be short: the sentence that
+    #: says so, for the "you could do" hover; "" when nothing was cut short.
+    deeper: str = ""
 
 
 def near_the_top(tiers: Iterable[Any], *, best_first: bool, share: float = NEAR_TOP) -> int:
@@ -129,8 +133,23 @@ def near_the_top(tiers: Iterable[Any], *, best_first: bool, share: float = NEAR_
 def sides_of(book: Any) -> Sides:
     if book is None:
         return Sides()
-    return Sides(buy=near_the_top(getattr(book, "buys", ()) or (), best_first=True),
-                 sell=near_the_top(getattr(book, "sells", ()) or (), best_first=False))
+    buys, sells = getattr(book, "buys", ()) or (), getattr(book, "sells", ()) or ()
+    return Sides(buy=near_the_top(buys, best_first=True), sell=near_the_top(sells, best_first=False),
+                 deeper=cut_short(buys, getattr(book, "buys_beyond", None), best_first=True)
+                 or cut_short(sells, getattr(book, "sells_beyond", None), best_first=False))
+
+
+def cut_short(tiers: Any, beyond: Any, *, best_first: bool, share: float = NEAR_TOP) -> str:
+    """The sentence when every recorded level of a side is within ``share`` of its
+    top and the book goes deeper: the near-top count stops at the recorded edge."""
+    from .graph.model import Beyond, deeper_words
+
+    rows = list(tiers or ())
+    if not rows or beyond is None:
+        return ""
+    top, last = int(rows[0].unit_price), int(rows[-1].unit_price)
+    within = last >= top * (1.0 - share) if best_first else last <= top * (1.0 + share)
+    return deeper_words(rows, beyond if isinstance(beyond, Beyond) else Beyond.read(beyond), 1) if within else ""
 
 
 def gain_of(buy_at: int, sell_at: int) -> int:
@@ -299,8 +318,10 @@ def read_books(path: Path, wanted: set[int]) -> tuple[str, dict[int, Sides]]:
             continue
         if item_id not in wanted:
             continue
-        out[item_id] = Sides(buy=near_the_top(_levels(row.get("buys"), True), best_first=True),
-                             sell=near_the_top(_levels(row.get("sells"), False), best_first=False))
+        buys, sells = _levels(row.get("buys"), True), _levels(row.get("sells"), False)
+        out[item_id] = Sides(buy=near_the_top(buys, best_first=True), sell=near_the_top(sells, best_first=False),
+                             deeper=cut_short(buys, row.get("buys_beyond"), best_first=True)
+                             or cut_short(sells, row.get("sells_beyond"), best_first=False))
     return str(header.get("started_at") or ""), out
 
 

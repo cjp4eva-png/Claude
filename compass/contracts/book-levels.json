@@ -1,0 +1,18 @@
+{
+  "dataset": "book-levels",
+  "what": "The order books the recorder writes keep their top market.book_levels levels a side since block 18 (section 2), and say what lay deeper. check reads the newest full book and the newest five-minute book: every book row whose file header carries book_levels has at most that many levels on each side and carries both buys_beyond and sells_beyond; each of the two is counted as 1 while it holds. A file recorded before block 18 has no book_levels in its header: the contract is silent on it and says so, because those books were written whole on purpose.",
+  "unit": "book",
+  "measured_at": "2026-09-24",
+  "requires": [
+    {
+      "name": "every book within its levels",
+      "minimum": 1,
+      "note": "1 while no book row of a file with book_levels in its header has more levels on a side than that."
+    },
+    {
+      "name": "every book says what lies deeper",
+      "minimum": 1,
+      "note": "1 while every such book row carries buys_beyond and sells_beyond (0 and 0 when nothing was cut)."
+    }
+  ]
+}

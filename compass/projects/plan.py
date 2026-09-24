@@ -625,12 +625,24 @@ def why_not_priced(step: Any) -> str:
 
     A currency is not sold, it is earned, and the engine says so in its own
     language ("cannot be bought with gold", "no gold value on record"); anything
-    else with no figure has no listing anybody has recorded.
+    else with no figure has no listing anybody has recorded - unless its walk
+    reached the edge of a book recorded to its top levels (block 18, section 2),
+    which says that instead: there IS a price on record, for fewer units.
     """
     if getattr(step, "kind", "") == "currency" or _NOT_FOR_GOLD.search(str(getattr(step, "note", "") or "")):
         return EARNED_NOT_BOUGHT
+    if past_the_recorded_top(step):
+        return str(step.note)
     name = str(getattr(step, "name", "") or "")
     return NO_LISTING.format(what=name) if name else NOT_PRICED_AT_ALL
+
+
+def past_the_recorded_top(step: Any) -> bool:
+    """Whether this trading-post buy stopped at the recorded top of the book."""
+    from ..graph.model import BEYOND_WORDS
+
+    return (getattr(step, "kind", "") == "tp_buy"
+            and str(getattr(step, "note", "") or "").startswith(BEYOND_WORDS.split("{", 1)[0]))
 
 
 def is_a_reason(said: Any) -> bool:
@@ -2871,6 +2883,10 @@ class PlanBuilder:
                     pinned=pinned,
                     other_ways=step.item_id is not None, source=step.kind)
         line.how, line.waypoints = _where_and_who(step)
+        # The row's cost hover says where a buy stopped at the recorded top of
+        # the book (block 18, section 2).
+        if past_the_recorded_top(step) and not line.get_hover:
+            line.get_hover = str(step.note)
         # One place and one chip for the forge, the same on this tab as on the
         # Command Center.  Twenty-one rows of Conflux read "any Mystic Forge,
         # Lion's Arch, Mystic Plaza" with no chip, while the Command Center's

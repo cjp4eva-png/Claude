@@ -2120,7 +2120,8 @@ def cmd_check(args: argparse.Namespace) -> int:
         contract = contracts[name]
         counts = measure(contract, rows=rows, reference_dir=settings.reference.directory,
                          state_dir=settings.storage.state_directory,
-                         archive_path=settings.drops.archive_path)
+                         archive_path=settings.drops.archive_path,
+                         market_dir=Path(settings.storage.directory) / "market")
         row = rows.get(name) or {}
         line = _contract_line(name, counts, row.get("fetched_at") or "",
                               settings.reference.directory)
@@ -2133,6 +2134,12 @@ def cmd_check(args: argparse.Namespace) -> int:
             if problem:
                 line = f"contract NOT satisfied - {problem}"
         mark, line = contract_verdict(name, counts, line, settings.reference.directory)
+        if name == "book-levels" and counts:
+            # Block 18, section 2: how many books were held to their levels, and
+            # the files from before the cut, on which it is silent.
+            books, before = int(counts.get("books", 0)), int(counts.get("files recorded before block 18", 0))
+            line = f"{line} · {books:,} books held to their top levels" + (
+                f" · silent on {before} of the newest book files: recorded whole, before block 18" if before else "")
         if name == "drops-record" and counts:
             # Counted as events, not lines (block 17, section 5).
             line = (f"{line} · {int(counts.get('events', 0)):,} events in "

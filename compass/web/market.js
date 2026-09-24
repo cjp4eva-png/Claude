@@ -208,6 +208,9 @@
   function cell(column, row, box) {
     var holder = el("span", "m-cell m-" + column.key);
     var value = row[column.key];
+    // A figure with something to add says it on its hover: the flips row's "you
+    // could do" when the book is recorded to its top levels (block 18, section 2).
+    if (row[column.key + "_hover"]) holder.title = row[column.key + "_hover"];
     if (column.key === "item") {
       if (row.tag) holder.appendChild(el("span", "tag", row.tag));
       // The one shared control, the same square and border the Drops tab has

@@ -229,7 +229,8 @@ class MarketRecorder:
         #: full-book sweep, and at the first start folds every pair on this PC.
         self.moves = MovesStore(self.state_dir / "series", log=self.log)
         self.moves_folder = MovesFolder(self.moves, self.archive_root / "listings", log=self.log,
-                                        on_folded=lambda: self._publish("series"))
+                                        on_folded=lambda: self._publish("series"),
+                                        cut=getattr(settings.market, "book_levels", None))
         # Raw books and prices more than seven days old move to the NAS, hourly,
         # between sweeps.  Nothing is removed from this PC without a checked copy.
         from .archive_move import ArchiveMover
@@ -1055,7 +1056,7 @@ class MarketRecorder:
         self.log.info("exchange recorded %s", fields(rows=len(rows), problems=len(problems) or None, file=final.name))
 
     def _header(self, job: Job, run_id: str, *, ids: Sequence[int] | None) -> dict[str, Any]:
-        return {
+        said = {
             "kind": job.kind,
             "job": job.name,
             "endpoint": job.endpoint,
@@ -1069,6 +1070,21 @@ class MarketRecorder:
             "machine": self.machine,
             "ids_requested": len(ids) if ids is not None else None,
         }
+        levels = self._book_levels(job)
+        if levels:
+            # Every book in this file keeps its top so many levels a side
+            # (block 18, section 2); `check` holds the rows to it.
+            said["book_levels"] = levels
+        return said
+
+    def _book_levels(self, job: Job) -> int | None:
+        """How many levels a side the books of this job keep; None for a job that
+        writes no books, or with market.book_levels empty (every level)."""
+        from .booktop import BOOK_ENDPOINT
+
+        if job.endpoint != BOOK_ENDPOINT:
+            return None
+        return getattr(self.settings.market, "book_levels", None) or None
 
     def _run_sweep(self, job: Job, *, stop: threading.Event | None) -> JobRun:
         started = self.clock.monotonic()
@@ -1104,6 +1120,10 @@ class MarketRecorder:
             writer.write_header(self._header(job, state.run_id, ids=ids))
             state.part_bytes = writer.part.stat().st_size
         assert state is not None
+        # The top of each book only (block 18, section 2): None writes it whole.
+        from .booktop import cut_row
+
+        levels = self._book_levels(job)
         run = JobRun(name=job.name, run_id=state.run_id, started_at=state.started_at, ids=len(ids),
                      resumed=resumed, records=state.records_written, missing=state.missing_ids,
                      requests=state.requests_spent)
@@ -1125,13 +1145,17 @@ class MarketRecorder:
                 for record in result.records:
                     row = dict(record.payload)
                     row["observed_at"] = record.provenance.observed_at.isoformat()
+                    # The book pace compares the whole book, as the API sent it,
+                    # before the top of it is all that is kept.
+                    if marks is not None and row.get("id") is not None:
+                        marks[int(row["id"])] = self._book_mark(row)
+                    if levels:
+                        cut_row(row, levels)
                     rows.append(row)
                     # Kept as it goes past, so his conditions can be decided
                     # against this read without re-opening a 28,000-row file.
                     if watched and int(row.get("id") or 0) in watched:
                         self._watched_rows.setdefault(job.name, {})[int(row["id"])] = row
-                    if marks is not None and row.get("id") is not None:
-                        marks[int(row["id"])] = self._book_mark(row)
                     if counts is not None and row.get("id") is not None:
                         buys, sells = row.get("buys") or {}, row.get("sells") or {}
                         counts[int(row["id"])] = (int(buys.get("quantity") or 0),

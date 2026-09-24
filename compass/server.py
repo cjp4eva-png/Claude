@@ -4338,12 +4338,22 @@ def _daily_fractals(reference: Path) -> list[str]:
 
 def _book_rows(book: Book | None) -> dict[str, Any]:
     if book is None:
-        return {"buys": [], "sells": [], "buy_levels": 0, "sell_levels": 0, "observed_at": None, "lane": None}
+        return {"buys": [], "sells": [], "buy_levels": 0, "sell_levels": 0, "observed_at": None, "lane": None,
+                "buys_beyond": {"levels": 0, "quantity": 0, "words": ""},
+                "sells_beyond": {"levels": 0, "quantity": 0, "words": ""}}
     return {
         "buys": [{"price": l.unit_price, "units": l.quantity, "running": l.cumulative} for l in cumulative(book.buys)],
         "sells": [{"price": l.unit_price, "units": l.quantity, "running": l.cumulative} for l in cumulative(book.sells)],
-        "buy_levels": len(book.buys), "sell_levels": len(book.sells), "observed_at": book.observed_at,
+        # Every level of each side, the ones past the recorded top included
+        # (block 18, section 2): the counts read as the whole book's did.
+        "buy_levels": book.buy_levels, "sell_levels": book.sell_levels, "observed_at": book.observed_at,
         "lane": _which_lane(getattr(book, "snapshot", "")),
+        # ...and what lies past the recorded top, with the sentence the table
+        # ends on when anything does.
+        "buys_beyond": {"levels": book.buys_beyond.levels, "quantity": book.buys_beyond.quantity,
+                        "words": book.deeper("buys", 1)},
+        "sells_beyond": {"levels": book.sells_beyond.levels, "quantity": book.sells_beyond.quantity,
+                         "words": book.deeper("sells", 1)},
     }
 
 
@@ -4365,6 +4375,9 @@ def walk(book: Book | None, quantity: int) -> dict[str, Any]:
     listing = competitive_sell(book)
     return {
         "quantity": quantity,
+        # A sale that ran past the recorded top of the buy side (block 18,
+        # section 2): the book line says so after where the depth came from.
+        "deeper": book.deeper("buys", sold.walk.unfilled),
         "sell_now": {"net": sold.net, "filled": sold.walk.filled, "unfilled": sold.walk.unfilled,
                      "tiers": len(sold.walk.fills), "each_net": (sold.net / sold.walk.filled) if sold.walk.filled else None,
                      "worst_price": sold.walk.worst_price},
@@ -4379,12 +4392,19 @@ def walk(book: Book | None, quantity: int) -> dict[str, Any]:
 
 
 def _ahead(book: Book | None, transaction: Transaction) -> int | None:
+    """How many units wait ahead of his order: every unit at his price or better.
+    Where his price lies past the recorded top of the book (block 18, section 2),
+    every unit past it is counted too - "up to" stays true."""
     if book is None or transaction.unit_price is None:
         return None
     if transaction.kind == "current_buy":
-        return sum(t.quantity for t in book.buys if t.unit_price >= transaction.unit_price)
+        past = bool(book.buys) and transaction.unit_price < book.buys[-1].unit_price
+        return (sum(t.quantity for t in book.buys if t.unit_price >= transaction.unit_price)
+                + (book.buys_beyond.quantity if past else 0))
     if transaction.kind == "current_sell":
-        return sum(t.quantity for t in book.sells if t.unit_price <= transaction.unit_price)
+        past = bool(book.sells) and transaction.unit_price > book.sells[-1].unit_price
+        return (sum(t.quantity for t in book.sells if t.unit_price <= transaction.unit_price)
+                + (book.sells_beyond.quantity if past else 0))
     return None
 
 

@@ -873,6 +873,36 @@ def _a_listing_fee_names_no_container(ctx: Mapping[str, Any]) -> tuple[bool, str
     return True, "no: coin going down never names a container" + held
 
 
+def _a_deep_walk_says_the_book_goes_deeper(ctx: Mapping[str, Any]) -> tuple[bool, str]:
+    """The recorder keeps the top market.book_levels levels of each book (block
+    18, section 2): when a walk needs more units than those levels hold, does
+    the screen say so, and only then?
+
+    Asked of the Book every screen reads, and of the newest two book files on
+    this PC, which `check`'s contract book-levels holds to their levels.
+    """
+    from pathlib import Path
+
+    from ..booktop import measure as measure_books
+    from ..graph.model import BEYOND_WORDS, Beyond, Book, Tier
+
+    kept = (Tier(300, 10), Tier(290, 5))
+    cut = Book(1, kept, (), "", "listings", Beyond(4, 1100))
+    said = cut.deeper("buys", 20)
+    if said != BEYOND_WORDS.format(n=2, q="1,100"):
+        return False, f"a walk past the recorded top says {said!r}"
+    if cut.deeper("buys", 0) or Book(1, kept, (), "", "listings").deeper("buys", 20):
+        return False, "the sentence was said where nothing was cut short"
+    settings = ctx.get("settings")
+    where = getattr(getattr(settings, "storage", None), "directory", "") if settings is not None else ""
+    counts = measure_books(Path(where) / "market") if where else {}
+    if counts and not (counts.get("every book within its levels") and counts.get("every book says what lies deeper")):
+        return False, "a recorded book is over its levels or does not say what lay deeper"
+    books = int(counts.get("books", 0)) if counts else 0
+    held = f"; {counted(books, 'recorded book')} held to their levels" if books else ""
+    return True, "yes, only then: " + BEYOND_WORDS + held
+
+
 def _a_parking_spot_gives_something(ctx: Mapping[str, Any]) -> tuple[bool, str]:
     """What a parking spot gives, and where he stands to get it.
 
@@ -1373,6 +1403,7 @@ ASKERS: dict[str, Callable[[Mapping[str, Any]], tuple[bool, str]]] = {
     "a-parking-spot-gives-something": _a_parking_spot_gives_something,
     "a-moved-infusion-is-not-a-drop": _a_moved_infusion_is_not_a_drop,
     "a-listing-fee-names-no-container": _a_listing_fee_names_no_container,
+    "a-deep-walk-says-the-book-goes-deeper": _a_deep_walk_says_the_book_goes_deeper,
     "no-developer-text-on-any-line": _no_developer_text,
     "item-data-knows-an-ectoplasm": _the_item_data_knows_an_ectoplasm,
     "gw2app-knows-where-an-ectoplasm-comes-from": _gw2app_knows_where_an_ectoplasm_comes_from,

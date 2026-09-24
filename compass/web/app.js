@@ -163,16 +163,18 @@ window.compassMarks = (function () {
   // No list scrolls inside a panel: rows past the cap collapse into one line
   // with a "show" control that expands them in place.  Built once, used for the
   // buy orders, the sell listings, the trades and the characters.
-  function fold(tbody, rows, cap, summary, columns) {
+  // ``total``, when given, is what "showing all" counts: a book recorded to its
+  // top levels ends on a sentence row, and holds more levels than it lists.
+  function fold(tbody, rows, cap, summary, columns, total) {
     if (rows.length <= cap) { tbody.innerHTML = rows.join(""); window.compassMoney.coinsIn(tbody); return; }
     var shown = rows.slice(0, cap), rest = rows.slice(cap);
     var line = '<tr class="fold"><td colspan="' + columns + '">' + summary(rest.length) + ' <button type="button">show</button></td></tr>';
     tbody.innerHTML = shown.join("") + line;
     window.compassMoney.coinsIn(tbody);
     tbody.querySelector("tr.fold button").addEventListener("click", function () {
-      tbody.innerHTML = shown.join("") + rest.join("") + '<tr class="fold"><td colspan="' + columns + '">showing all ' + rows.length.toLocaleString() + ' <button type="button">fold</button></td></tr>';
+      tbody.innerHTML = shown.join("") + rest.join("") + '<tr class="fold"><td colspan="' + columns + '">showing all ' + (total || rows.length).toLocaleString() + ' <button type="button">fold</button></td></tr>';
       window.compassMoney.coinsIn(tbody);
-      tbody.querySelector("tr.fold button").addEventListener("click", function () { fold(tbody, rows, cap, summary, columns); });
+      tbody.querySelector("tr.fold button").addEventListener("click", function () { fold(tbody, rows, cap, summary, columns, total); });
     });
   }
 
@@ -472,8 +474,11 @@ window.compassMarks = (function () {
     var b = d.book;
     $("buy-head").textContent = "Buy orders" + (b.buy_levels ? " · " + b.buy_levels.toLocaleString() + " prices" : "");
     $("sell-head").textContent = "Sell listings" + (b.sell_levels ? " · " + b.sell_levels.toLocaleString() + " prices" : "");
-    bookRows($("buys"), b.buys); bookRows($("sells"), b.sells);
-    $("book-note").textContent = d.book_note || (b.observed_at ? "depth as recorded " + when(b.observed_at) + ", " + b.lane : "");
+    bookRows($("buys"), b.buys, b.buys_beyond); bookRows($("sells"), b.sells, b.sells_beyond);
+    $("book-note").textContent = d.book_note || (b.observed_at ? "depth as recorded " + when(b.observed_at) + ", " + b.lane
+      // A walk that reached the recorded top of the book says so here, after
+      // where the depth came from (block 18, section 2).
+      + (d.walk && d.walk.deeper ? " · " + d.walk.deeper : "") : "");
     // trades (the all-time view; the range bar re-fetches)
     renderTrades(d.trades.summary, d.trades.rows, d.trades.count);
     $("trades-head").textContent = "Every trade · " + d.trades.count.toLocaleString() + (d.trades.count === 1 ? " on record" : " on record");
@@ -508,8 +513,11 @@ window.compassMarks = (function () {
     fold(body, html, GOT_CAP, function (n) { return n.toLocaleString() + " more"; }, 5);
   }
   var BOOK_CAP = 10, TRADES_CAP = 10, CHARACTERS_CAP = 5;
-  function bookRows(tbody, rows) {
+  function bookRows(tbody, rows, beyond) {
     if (!rows.length) { tbody.innerHTML = '<tr><td colspan="3" class="empty">none recorded</td></tr>'; return; }
+    // What lies past the recorded top of this side (block 18, section 2): the
+    // fold counts it with the rows it hides, and the table ends on the sentence.
+    var past = beyond || { levels: 0, quantity: 0, words: "" };
     var total = rows[rows.length - 1].running || 1,
         walk = state.qty !== null ? state.qty : ((state.data.walk && state.data.walk.quantity) || 0);
     var html = rows.map(function (r) {
@@ -518,7 +526,11 @@ window.compassMarks = (function () {
         '</td><td class="n">' + r.running.toLocaleString() + "</td></tr>";
     });
     var last = rows[rows.length - 1], shownUnits = rows.length > BOOK_CAP ? rows[BOOK_CAP - 1].running : last.running;
-    fold(tbody, html, BOOK_CAP, function (n) { return n.toLocaleString() + " more prices: " + (last.running - shownUnits).toLocaleString() + " units"; }, 3);
+    if (past.levels) html.push('<tr><td colspan="3" class="muted">' + past.words + "</td></tr>");
+    fold(tbody, html, BOOK_CAP, function (n) {
+      var more = n - (past.levels ? 1 : 0) + past.levels;
+      return more.toLocaleString() + " more prices: " + (last.running - shownUnits + past.quantity).toLocaleString() + " units";
+    }, 3, rows.length + past.levels);
   }
 
   // ----------------------------------------------------------- position --
@@ -593,8 +605,10 @@ window.compassMarks = (function () {
     }
     var s = w.sell_now;
     $("a-sell").innerHTML = window.compassMoney.html(s.net);
+    // Units the recorded top of the book could not place do not "find no buy
+    // order at all": the book goes on past it, and the note above says so.
     $("a-sell-sub").textContent = "runs through " + s.tiers + (s.tiers === 1 ? " tier, " : " tiers, ") + window.compassMoney.words(s.each_net) + " each after fees" +
-      (s.unfilled ? "; " + s.unfilled.toLocaleString() + " find no buy order at all" : "");
+      (s.unfilled && !w.deeper ? "; " + s.unfilled.toLocaleString() + " find no buy order at all" : "");
     if (w.list_at) {
       $("a-list-head").textContent = "List at " + window.compassMoney.words(w.list_at.price) + ", if it all sells";
       $("a-list").innerHTML = window.compassMoney.html(w.list_at.net);
@@ -604,7 +618,13 @@ window.compassMarks = (function () {
   }
   $("qty").addEventListener("change", function () {
     state.qty = Math.max(0, parseInt($("qty").value || "0", 10));
-    api("/api/item/" + state.id + "/walk?qty=" + state.qty).then(function (w) { renderWalk(w); bookRows($("buys"), state.data.book.buys); bookRows($("sells"), state.data.book.sells); });
+    api("/api/item/" + state.id + "/walk?qty=" + state.qty).then(function (w) {
+      renderWalk(w);
+      var b = state.data.book;
+      bookRows($("buys"), b.buys, b.buys_beyond); bookRows($("sells"), b.sells, b.sells_beyond);
+      $("book-note").textContent = state.data.book_note || (b.observed_at ? "depth as recorded " + when(b.observed_at) + ", " + b.lane
+        + (w && w.deeper ? " · " + w.deeper : "") : "");
+    });
   });
   $("copy").addEventListener("click", function () {
     var code = $("chat").textContent;

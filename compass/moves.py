@@ -84,8 +84,8 @@ Level = tuple[int, int]
 def levels(raw: Any, *, best_first: bool, cut: int | None = None) -> list[Level]:
     """One side of a book as ``(price, quantity)`` levels, best price first: the
     sell side lowest first, the buy side highest first.  ``cut`` keeps only the
-    best so many levels (the design session's script kept 20; the fold keeps
-    the whole book)."""
+    best so many levels: since block 18 the fold cuts both books of a pair to
+    market.book_levels, the levels the recorder keeps."""
     out: list[Level] = []
     for tier in raw or ():
         try:
@@ -430,8 +430,13 @@ class MovesFolder:
 
     def __init__(self, store: MovesStore, listings_dir: str | Path, *, log: Any = None,
                  on_folded: Callable[[], None] | None = None,
-                 clock: Callable[[], float] = time.monotonic) -> None:
+                 clock: Callable[[], float] = time.monotonic, cut: int | None = None) -> None:
         self.store = store
+        #: Both books of a pair are cut to this many levels a side before they are
+        #: compared (block 18, section 2): the recorder keeps only the top of each
+        #: book now, and the pair that spans that change - a whole book before, a
+        #: cut one after - must not read the levels that were cut as withdrawn.
+        self.cut = cut or None
         self.listings_dir = Path(listings_dir)
         self.log = log
         self.on_folded = on_folded
@@ -520,7 +525,7 @@ class MovesFolder:
                 break
             self.doing = FOLDING.format(done=done_before + folded, of=of)
             try:
-                pair = fold_pair(before, after)
+                pair = fold_pair(before, after, cut=self.cut)
                 self.store.write_pair(pair)
                 self.last_seconds = pair.seconds
                 self.problem = ""

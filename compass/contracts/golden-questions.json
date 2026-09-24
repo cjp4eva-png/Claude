@@ -528,6 +528,17 @@
    ],
    "after_adoption": false,
    "note": "Black Box once recorded that 40 copper came out of a Trebuchet Blueprint: the listing fee, read as a container opening. The drop record Compass writes from block 17 on names a container only when one item went down by one while others came up, and never on coin going down; this asks the rule and every line the record holds."
+  },
+  {
+   "id": "a-deep-walk-says-the-book-goes-deeper",
+   "asks": "The recorder keeps the top 200 levels of each order book: when a walk needs more units than those levels hold, does the screen say so, and only then?",
+   "answer": "yes, only then: the book is recorded to its top {n} levels; {q} more units are listed deeper",
+   "source": "Compass's own Book (block 18, section 2) and the newest two book files on this PC",
+   "needs": [
+    "book-levels"
+   ],
+   "after_adoption": false,
+   "note": "Since block 18 the recorder keeps each side of a book to its best market.book_levels levels and says how many levels and units lay deeper. A walk that reaches the last recorded level with units still to place says so where the screen shows the walk; a walk that placed every unit, or a book nothing was cut from, says nothing of the kind."
   }
  ]
 }

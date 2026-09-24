@@ -205,6 +205,16 @@ def _depth(watch: Watch, book: Any) -> Decision:
     highest = format_gold(int(tops[0].unit_price)) if tops else "nothing"
     said = (f"buy orders take {take:,} above that price; the highest is {highest}"
             if tops else "nobody has a buy order in for it")
+    # A book recorded to its top levels (block 18, section 2): when every kept
+    # level is above his price and his units are not all placed, the orders
+    # below the recorded top may take the rest - the answer says so, never a
+    # thinner book read as the whole one.
+    from .graph.model import Beyond, deeper_words
+
+    if tops and int(tops[-1].unit_price) >= watch.price:
+        deeper = deeper_words(tops, getattr(book, "buys_beyond", None) or Beyond(), int(watch.units) - take)
+        if deeper:
+            said = f"{said}; {deeper}"
     return Decision(take >= watch.units and watch.units > 0, said,
                     str(getattr(book, "observed_at", "") or ""), known=bool(tops))
 
@@ -252,6 +262,9 @@ class BookRead:
     observed_at: str = ""
     item_id: int = 0
     snapshot: str = "check now"
+    #: What lies past the recorded top of each side (block 18, section 2).
+    buys_beyond: Any = None
+    sells_beyond: Any = None
 
 
 def carries_a_price(read: Any) -> bool:
@@ -295,9 +308,13 @@ def book_read(row: Mapping[str, Any]) -> BookRead:
                  if t.get("unit_price") is not None]
         return tuple(sorted(found, key=lambda t: -t.unit_price if reverse else t.unit_price))
 
+    from .graph.model import Beyond
+
     return BookRead(buys=levels(row.get("buys"), True), sells=levels(row.get("sells"), False),
                     observed_at=str(row.get("observed_at") or ""),
-                    item_id=int(row.get("id") or 0))
+                    item_id=int(row.get("id") or 0),
+                    buys_beyond=Beyond.read(row.get("buys_beyond")),
+                    sells_beyond=Beyond.read(row.get("sells_beyond")))
 
 
 # ----------------------------------------------------------------- the file --

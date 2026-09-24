@@ -20,7 +20,7 @@ from gw2api.storage import replace_patiently
 from ..archive import iter_snapshot, open_text
 from ..manifest import Manifest, parse_time
 from ..sources.arenanet import payload_of, read_rows
-from .model import Book, Item, Recipe, Tier
+from .model import Beyond, Book, Item, Recipe, Tier
 
 _ROW_ID = re.compile(r'^\{"id":\s*(\d+)\b')
 
@@ -473,6 +473,9 @@ class MarketData:
                                        key=lambda t: t.unit_price)),
                     observed_at=str(row.get("observed_at") or ""),
                     snapshot=kind,
+                    # What lies past the recorded top of each side (block 18).
+                    buys_beyond=Beyond.read(row.get("buys_beyond")),
+                    sells_beyond=Beyond.read(row.get("sells_beyond")),
                 )
                 current = self._books.get(item_id)
                 if current is None or (parse_time(book.observed_at) or _dt.datetime.min.replace(tzinfo=_dt.timezone.utc)) \

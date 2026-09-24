@@ -313,7 +313,11 @@ def render(view: ItemView) -> list[str]:
     lines.append("")
 
     # Order book
-    lines.append(f"BUY ORDERS AND SELL LISTINGS   walked for {counted(view.quantity, 'unit')}" + (f"   depth from the {'fast lane' if view.book.snapshot == 'listings-watch' else 'hourly full sweep'}, {_when(view.book.observed_at)}" if view.book else ""))
+    deeper = (view.book.deeper("buys", view.sell_now.walk.unfilled)
+              if view.book is not None and view.sell_now is not None else "")
+    lines.append(f"BUY ORDERS AND SELL LISTINGS   walked for {counted(view.quantity, 'unit')}" + (f"   depth from the {'fast lane' if view.book.snapshot == 'listings-watch' else 'hourly full sweep'}, {_when(view.book.observed_at)}" if view.book else "")
+                 # A walk that reached the recorded top of the book (block 18, section 2).
+                 + (f"; {deeper}" if deeper else ""))
     if view.book is None:
         lines.append(f"  {view.book_note or 'not tradable, so no buy orders or sell listings'}")
     else:
@@ -324,7 +328,8 @@ def render(view: ItemView) -> list[str]:
             l = f"{format_gold(left.unit_price):>14} {left.quantity:>9,} {left.cumulative:>11,}" if left else " " * 36
             r = f"{format_gold(right.unit_price):>14} {right.quantity:>9,} {right.cumulative:>11,}" if right else ""
             lines.append(f"  {l}      {r}")
-        more_b, more_s = len(view.book.buys) - len(view.buys), len(view.book.sells) - len(view.sells)
+        # Every level, the ones past the recorded top included (block 18, section 2).
+        more_b, more_s = view.book.buy_levels - len(view.buys), view.book.sell_levels - len(view.sells)
         if more_b > 0 or more_s > 0:
             lines.append(f"  ... {counted(max(more_b, 0), 'more buy level')}, {counted(max(more_s, 0), 'more sell level')}")
         lines.append("")
