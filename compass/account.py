@@ -208,7 +208,16 @@ def _character_rows(client: GW2Client, rows: list[dict[str, Any]], problems: lis
     """Each character: level, profession, what it can craft, what it is wearing."""
     try:
         result = characters if characters is not None else fetch_characters(client, priority=priority)
-        rows.append(area_row("characters", True))
+        # The names the index returned, and how many (block 18, section 7): what
+        # lets "can every character be read by name?" follow the account as he
+        # makes and deletes characters, rather than a number written down once.
+        said = area_row("characters", True)
+        named = [str(n) for n in (getattr(result, "requested_ids", ()) or ())]
+        if not named:
+            named = [str(r.get("name") or r.id) for r in result.records] + [str(n) for n in result.missing_ids]
+        said["names"] = named
+        said["count"] = len(named)
+        rows.append(said)
         for record in result.records:
             rows.append({
                 "kind": "character",
@@ -850,6 +859,10 @@ class AccountState:
     #: 02:02 on 21 September one "ErrTimeout" put his material storage at nought
     #: on every plan row for ten minutes.
     carried: dict[str, tuple[str, str]] = field(default_factory=dict)
+    #: The newest account read that asked about the characters: the names the
+    #: index returned (None for a read from before block 18, which kept none),
+    #: the names that came back as character rows in that same read, and when.
+    names_read: dict[str, Any] | None = None
 
     @property
     def loaded(self) -> bool:
@@ -1191,6 +1204,7 @@ class AccountState:
         self._account_values(rows)
         self.account_at = at
         self.problems.extend(str(p) for p in trailer.get("problems", []) or [])
+        self.names_read = _names_read(files)
         self._carry_characters_forward(files[:-1], self._did_not_come_back(), bags=False)
         self._carry_forward(files[:-1], set(AREA_ROWS) - asked)
         self._fill_last_observed(files[:-1])
@@ -1507,6 +1521,26 @@ def read_failed_because(problem: Any) -> str:
         said = inside.group(1) if inside else text.rsplit(": ", 1)[-1]
         return f"the API rejected the key ({said.strip().lower()})"
     return text if len(text) <= 120 else text[:117].rstrip() + "..."
+
+
+def _names_read(files: list[Path], lookback: int = 12) -> dict[str, Any] | None:
+    """The newest account read that asked about the characters, newest first: the
+    names its characters area row carries, and the character rows it holds."""
+    for path in reversed(files[-lookback:]):
+        try:
+            header, rows, _ = iter_snapshot(path)
+            rows = list(rows)
+        except (OSError, ValueError):
+            continue
+        area = next((r for r in rows if r.get("kind") == "area" and r.get("area") == "characters"
+                     and r.get("observed")), None)
+        if area is None:
+            continue
+        names = area.get("names")
+        return {"names": [str(n) for n in names] if isinstance(names, list) else None,
+                "rows": sorted({str(r.get("name")) for r in rows if r.get("kind") == "character"}),
+                "at": header.get("started_at")}
+    return None
 
 
 def _complete_files(kind_dir: Path) -> list[Path]:

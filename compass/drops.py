@@ -61,6 +61,12 @@ GIVE_UP_AFTER_SECONDS = 300
 #: What a move's row says, in the owner's own framing: it is not a drop, and the
 #: reason is that it went somewhere and came back.
 MOVED = "not a drop · moved"
+#: A gear swap (block 18, section 7; his "It should just say swapped"): one piece
+#: of gear went down and one came up in one message.  Salvaging never gives a
+#: piece of gear, so "salvaged: Nika's Boots" was untrue.  Not a drop.
+KIND_SWAPPED = "swapped"
+SWAPPED = "swapped"
+SWAPPED_VERDICT = "not a drop · swapped"
 
 #: The item type the archive gives a thing that is opened rather than sold.
 CONTAINER = "Container"
@@ -518,9 +524,42 @@ def _how_it_arrived(event: Event, item_types: Mapping[int, str] | None = None) -
     return f"out of {event.source_name}"
 
 
+def _hearing(event: Event) -> str:
+    """Which hearing of which message a row came from: its key without the thing's
+    own part ("drflive:<connection>:<frame>" of "drflive:<connection>:<frame>:i:<id>")."""
+    key = str(event.dedup_key or "")
+    return key.rsplit(":", 2)[0] if key.count(":") >= 3 else ""
+
+
+def _is_gear(event: Event, item_types: Mapping[int, str] | None) -> bool:
+    return (event.entity_kind == "item" and event.entity_id is not None
+            and str((item_types or {}).get(int(event.entity_id), "")) in SALVAGED_FROM)
+
+
+def is_a_swap(event: Event, siblings: Sequence[Event], item_types: Mapping[int, str] | None = None) -> bool:
+    """One piece of gear came up and one went down in one message - the same
+    second, the same hearing, the same character where the rows say one - and
+    nothing else of gear moved: a swap, not a drop (block 18, section 7)."""
+    if event.quantity <= 0 or not _is_gear(event, item_types):
+        return False
+    hearing = _hearing(event)
+    same = [s for s in siblings if s.occurred_at == event.occurred_at
+            and (not hearing or not _hearing(s) or _hearing(s) == hearing)
+            and (not event.character or not s.character or s.character == event.character)]
+    if not any(s.id == event.id for s in same):
+        same.append(event)
+    up = [s for s in same if s.quantity > 0 and _is_gear(s, item_types)]
+    down = [s for s in same if s.quantity < 0 and _is_gear(s, item_types)]
+    return len(up) == 1 and len(down) == 1
+
+
 def _arrived(event: Event, siblings: Sequence[Event], holdings: Holdings | None,
              now: _dt.datetime | None, item_types: Mapping[int, str] | None = None) -> Verdict:
     """A thing that arrived: a drop, once the account's own reads agree."""
+    if is_a_swap(event, siblings, item_types):
+        # It never sounds and never counts; the reader classifies, the records
+        # are never edited - Black Box's old rows read the same.
+        return Verdict(KIND_SWAPPED, says=SWAPPED, confirmed=False, waiting=SWAPPED_VERDICT)
     says = _how_it_arrived(event, item_types)
     at = event.at()
     if holdings is None or at is None or holdings.reads == 0:
@@ -803,4 +842,5 @@ __all__ = ["Verdict", "Holdings", "Seen", "seen_lately", "seen_today", "read_day
            "classify", "classify_all",
            "item_types_for",
            "NOT_YET", "NOT_IN_THE_READS", "MOVED", "READS_BEFORE_GIVING_UP", "GIVE_UP_AFTER_SECONDS", "CONTAINER",
+           "KIND_SWAPPED", "SWAPPED", "SWAPPED_VERDICT", "is_a_swap",
            "SEEN_IN_GAME", "CONFIRMED_BY_THE_API", "OPENED_FROM", "SALVAGED_FROM"]

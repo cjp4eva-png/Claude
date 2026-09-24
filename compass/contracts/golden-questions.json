@@ -59,7 +59,7 @@
   {
    "id": "all-characters-readable",
    "asks": "Can every character be read by name?",
-   "answer": "all 27, accents included",
+   "answer": "every name the names index returns, read by name in the same read, accents included (the count follows the account: never written down)",
    "source": "api",
    "needs": [],
    "after_adoption": false,

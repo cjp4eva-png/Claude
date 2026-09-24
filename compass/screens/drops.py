@@ -29,7 +29,7 @@ from ..blackbox import (KIND_COIN, KIND_CURRENCY, KIND_DROP, KIND_MOVE, KIND_PUR
                         KIND_SALE, KIND_SPENT, Event, today)
 from ..blackbox import LIVE_EVERY_SECONDS
 from gw2api.clock import full_stamp
-from ..drops import MOVED, Verdict, map_not_known
+from ..drops import KIND_SWAPPED, MOVED, SWAPPED_VERDICT, Verdict, map_not_known
 from ..everywhere import NO_MAGIC_FIND, NO_MAP, NO_MAP_HEARD
 from ..graph.model import format_gold
 from ..graph.valuation import net_of_a_sale
@@ -265,6 +265,8 @@ def row_of(event: Event, verdict: Verdict) -> dict[str, Any]:
                             else NO_MAGIC_FIND),
         "kind": verdict.kind,
         "moved": verdict.kind == KIND_MOVE,
+        # A gear swap: not a drop, said after the name as a move is (block 18, 7).
+        "not_a_drop": SWAPPED_VERDICT if verdict.kind == KIND_SWAPPED else "",
         "waiting": "" if verdict.confirmed or verdict.kind != KIND_DROP else verdict.waiting,
         # Black Box's rows carry no mark: it is the record this tab is named for.
         "record": "",

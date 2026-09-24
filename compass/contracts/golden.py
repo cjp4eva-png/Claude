@@ -111,12 +111,25 @@ def _aurora_recipe(ctx: Mapping[str, Any]) -> tuple[bool, str]:
     return wanted <= found, ", ".join(sorted(found)) or "no forge recipe"
 
 
+#: The characters question's words (block 18, section 7): his "I make characters
+#: all the time and I even delete some. So we can't hard code this."
+CHARACTERS_READ = "{read} of {n} characters read by name"
+NO_NAMES_LIST = "this read carries no names list; the next read will"
+
+
 def _characters_readable(ctx: Mapping[str, Any]) -> tuple[bool, str]:
+    """Every name the names index returned has a character row in the same read -
+    never a number written down: the account's own list is the answer."""
     account = ctx.get("account")
     if account is None or not account.characters:
         return False, "no characters were read"
-    count = len(account.characters)
-    return count == 27, f"{count} characters read"
+    said = getattr(account, "names_read", None) or {}
+    names = said.get("names")
+    if not names:
+        return False, NO_NAMES_LIST
+    rows = set(said.get("rows") or ())
+    read = sum(1 for name in names if name in rows)
+    return read == len(names), CHARACTERS_READ.format(read=read, n=len(names))
 
 
 def _hero_points_unknown(ctx: Mapping[str, Any]) -> tuple[bool, str]:

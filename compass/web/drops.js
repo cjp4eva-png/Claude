@@ -275,6 +275,7 @@
                                                           className: "namecopy" }));
     }
     if (r.moved) what.appendChild(el("span", "muted", " · " + d.moved_says));
+    if (r.not_a_drop) what.appendChild(el("span", "muted", " · " + r.not_a_drop));
     if (r.waiting) what.appendChild(el("span", "unconf", " · " + r.waiting));
     // Ours, not Black Box's: the one thing that says whose record a row is.
     if (r.record) what.appendChild(el("span", "ours", " · " + r.record));
