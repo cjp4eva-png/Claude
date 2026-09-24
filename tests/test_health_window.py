@@ -97,6 +97,9 @@ class HealthBase(unittest.TestCase):
                 "transactions": {"interval_minutes": 6.0, "next_due": stamp(23, 55)},
                 "listings": {"interval_minutes": 60.0, "next_due": stamp(0, 45, day=13)},
             },
+            # Since block 17 the recorder listens to DRF and says so here.
+            "drf": {"state": "listening", "reason": "", "since": stamp(21, 2), "messages_today": 12,
+                    "last_message_at": stamp(23, 49), "raw_path": "", "machine": "DEDICATED-PC"},
         }
         body.update(over)
         self._write(self.state / "market" / "market-health.json", body)
@@ -172,6 +175,23 @@ class HealthBase(unittest.TestCase):
              mock.patch.object(health, "archive_path", return_value=self.archive), \
              mock.patch.object(health, "task_info", side_effect=lambda name: self.tasks.get(name, {})):
             return health.picture(self.settings, now=now, fresh=True)
+
+    def old_picture(self, now: _dt.datetime = NOW) -> dict[str, Any]:
+        """Black Box's three old drop cards - Recording, Backed up to the NAS,
+        Combined from every PC - built by their own functions: since block 17
+        (section 9) the window draws the three new cards instead, and these
+        stay tested for as long as their code is kept."""
+        from compass import nas
+
+        with mock.patch.object(health, "archive_path", return_value=self.archive), \
+             mock.patch.object(health, "task_info", side_effect=lambda name: self.tasks.get(name, {})):
+            root = health.backups_folder(self.settings)
+            backups, trouble = health.nas_backups(root)
+            backup_task, combine_task = health._black_box_tasks(self.settings, now, backups)
+            rows = [health._recording_row(now, backups, combine_task, backup_task, self.settings),
+                    health._backup_row(now, backups, trouble, backup_task),
+                    health._combine_row(now, combine_task, nas_down=nas.words(root))]
+        return {"programs": [], "drops": [r.to_dict() for r in rows]}
 
     def row(self, picture: dict[str, Any], key: str) -> dict[str, Any]:
         for group in ("programs", "drops"):
@@ -379,7 +399,7 @@ class TheDropFeedTests(HealthBase):
     def test_the_newest_drop_on_each_computer(self) -> None:
         # Always a time, never "none today" on its own: a drop eleven hours old
         # is information, and the hour it happened is the information.
-        row = self.row(self.picture(), "recording")
+        row = self.row(self.old_picture(), "recording")
         self.assertEqual("Recording", row["name"])
         self.assertEqual("working", row["chip"])
         # The backup named is the one the last combine actually read: the 00:10
@@ -395,14 +415,14 @@ class TheDropFeedTests(HealthBase):
         # The board's line, word for word, from the night it was written: the
         # newest drop was the previous morning and the line said "none today".
         self.write_archive({"CHINO-DESKTOP": days_before(NOW, 1, 10, 27)}, fresh=True)
-        row = self.row(self.picture(), "recording")
+        row = self.row(self.old_picture(), "recording")
         self.assertEqual(f"Last drop yesterday 10:27 on CHINO-DESKTOP · "
                          f"from the {at(22, 10)} backup, combined {at(22, 40)}",
                          row["saying"])
 
     def test_a_drop_older_than_yesterday_names_the_day(self) -> None:
         self.write_archive({"CHINO-DESKTOP": days_before(NOW, 4, 22, 14)}, fresh=True)
-        said = self.row(self.picture(), "recording")["saying"]
+        said = self.row(self.old_picture(), "recording")["saying"]
         older = _dt.datetime.fromisoformat(days_before(NOW, 4, 22, 14))
         self.assertTrue(said.startswith(f"Last drop on {older.day} {older:%B} 22:14 on CHINO-DESKTOP"),
                         said)
@@ -413,7 +433,7 @@ class TheDropFeedTests(HealthBase):
         # drop of the two names.
         self.write_archive({"GAMING-PC": days_before(NOW, 30, 2, 38),
                             "CHINO-DESKTOP": days_before(NOW, 1, 10, 27)}, fresh=True)
-        said = self.row(self.picture(), "recording")["saying"]
+        said = self.row(self.old_picture(), "recording")["saying"]
         self.assertEqual(f"Last drop yesterday 10:27 on CHINO-DESKTOP · "
                          f"from the {at(22, 10)} backup, combined {at(22, 40)}", said)
         self.assertEqual(1, said.count("CHINO-DESKTOP"))
@@ -448,7 +468,7 @@ class TheDropFeedTests(HealthBase):
         conn.execute("INSERT INTO events VALUES ('CHINO-DESKTOP', NULL)")
         conn.commit()
         conn.close()
-        said = self.row(self.picture(), "recording")["saying"]
+        said = self.row(self.old_picture(), "recording")["saying"]
         self.assertTrue(said.startswith("no drops recorded yet on CHINO-DESKTOP"), said)
 
     def test_an_empty_archive_says_no_drops_recorded_yet(self) -> None:
@@ -457,7 +477,7 @@ class TheDropFeedTests(HealthBase):
         conn.execute("CREATE TABLE IF NOT EXISTS events (machine TEXT, occurred_at TEXT)")
         conn.commit()
         conn.close()
-        row = self.row(self.picture(), "recording")
+        row = self.row(self.old_picture(), "recording")
         self.assertEqual("no drops recorded yet", row["saying"])
         self.assertFalse(row["problem"])
 
@@ -470,7 +490,7 @@ class TheDropFeedTests(HealthBase):
                                           "result": "0", "failed": False, "trouble": ""}
         self.tasks[health.COMBINE_TASK] = {"last_run": stamp(5, 40, day=13), "next_run": stamp(8, 40, day=13),
                                            "result": "0", "failed": False, "trouble": ""}
-        said = self.row(self.picture(), "recording")["saying"]
+        said = self.row(self.old_picture(), "recording")["saying"]
         self.assertIn(f"from the {at(4, 10, day=13)} backup, combined {at(5, 40, day=13)}", said)
         self.assertNotIn(f"from the {at(6, 10, day=13)} backup", said,
                          "a backup made after the combine has not reached this computer yet")
@@ -479,18 +499,18 @@ class TheDropFeedTests(HealthBase):
         # A computer that was off has one old copy on the NAS, and that is the
         # copy the combine read, whenever it ran.
         self.write_nas({"CHINO-DESKTOP": _dt.datetime(2026, 9, 10, 6, 10, tzinfo=_dt.timezone.utc)})
-        said = self.row(self.picture(), "recording")["saying"]
+        said = self.row(self.old_picture(), "recording")["saying"]
         self.assertIn(f"from the {at(6, 10, day=10)} backup", said)
 
     def test_it_says_what_it_knows_when_the_combine_cannot_be_asked(self) -> None:
         self.tasks[health.COMBINE_TASK] = {"trouble": "Task Scheduler could not be asked (OSError)"}
-        said = self.row(self.picture(), "recording")["saying"]
+        said = self.row(self.old_picture(), "recording")["saying"]
         # With no combine to place it against, the newest backup is all there is.
         self.assertIn(f"from the {at(0, 10, day=13)} backup", said)
         self.assertNotIn("combined", said)
 
     def test_the_backups_and_the_combine(self) -> None:
-        p = self.picture()
+        p = self.old_picture()
         backup = self.row(p, "backup")
         self.assertEqual("Backed up to the NAS", backup["name"])
         self.assertEqual("ok", backup["chip"])
@@ -504,7 +524,7 @@ class TheDropFeedTests(HealthBase):
         # and must never turn a line red.
         self.write_nas({"DEDICATED-PC": _dt.datetime(2026, 9, 13, 0, 10, tzinfo=_dt.timezone.utc),
                         "CHINO-DESKTOP": _dt.datetime(2026, 9, 9, 20, 10, tzinfo=_dt.timezone.utc)})
-        row = self.row(self.picture(), "backup")
+        row = self.row(self.old_picture(), "backup")
         self.assertEqual("ok", row["chip"])
         self.assertFalse(row["problem"])
         self.assertIn("CHINO-DESKTOP 3 days ago", row["saying"])
@@ -512,7 +532,7 @@ class TheDropFeedTests(HealthBase):
     def test_a_backup_that_ran_and_failed_is_red(self) -> None:
         self.tasks[health.BACKUP_TASK] = {"last_run": stamp(22, 10), "next_run": stamp(0, 10, day=13),
                                           "result": "1", "failed": True, "trouble": ""}
-        row = self.row(self.picture(), "backup")
+        row = self.row(self.old_picture(), "backup")
         self.assertEqual("failed", row["chip"])
         self.assertTrue(row["problem"])
         self.assertEqual(f"Could not reach the NAS at {at(22, 10)} · next try {at(0, 10, day=13)}", row["saying"])
@@ -521,13 +541,13 @@ class TheDropFeedTests(HealthBase):
     def test_a_nas_folder_that_cannot_be_listed_is_red(self) -> None:
         import shutil
         shutil.rmtree(self.nas)
-        row = self.row(self.picture(), "backup")
+        row = self.row(self.old_picture(), "backup")
         self.assertTrue(row["problem"])
         self.assertIn("could not be listed", row["saying"])
 
     def test_an_archive_that_cannot_be_read_says_so(self) -> None:
         self.archive.write_text("not a database", encoding="utf-8")
-        row = self.row(self.picture(), "recording")
+        row = self.row(self.old_picture(), "recording")
         self.assertTrue(row["problem"])
         self.assertIn("could not be read", row["saying"])
 
@@ -549,7 +569,7 @@ class OneArchiveForTheWholeOfCompassTests(HealthBase):
         self.assertTrue(said.endswith(str(Path(*health.ARCHIVE_PARTS))), said)
 
     def test_the_recording_row_names_the_file_it_read(self) -> None:
-        row = self.row(self.picture(), "recording")
+        row = self.row(self.old_picture(), "recording")
         self.assertEqual([f"read from {self.archive}"], row["notes"])
 
     def test_the_window_and_the_drops_tab_name_the_same_newest_drop(self) -> None:

@@ -1099,6 +1099,166 @@ def _recording_row(now: _dt.datetime, backups: Mapping[str, _dt.datetime] | None
     return Row("recording", "Recording", Chip("working", "busy"), " · ".join(parts), notes)
 
 
+# ------------------------------------------ the drop live feed's three cards --
+# Block 17, section 9 (his yes of 23 September 20:5x): once Compass listens to
+# DRF itself, the section says whether it is listening, the last drop it heard,
+# and what Black Box's archive - the past, read-only - holds.  Black Box's two
+# scheduled jobs (backup and combine) have nothing left to do after the switch,
+# so their cards are no longer drawn.
+
+LISTENING_TITLE = "Listening to DRF"
+LAST_DROP_TITLE = "Last drop"
+OLD_ARCHIVE_TITLE = "The old archive"
+WORKING, NOT_LISTENING_CHIP, UNREACHABLE_CHIP = "working", "not listening", "unreachable"
+LISTENING_WORDS = "since {since} · {messages} today, the last at {last}"
+LISTENING_QUIET = "since {since} · no messages today"
+UNREACHABLE_WORDS = "since {since}, trying again"
+RAW_NOTE = "every message kept as it arrived in {path}"
+LAST_DROP_WORDS = "{at}{where}, seen by {seen} · {events:,} today"
+BOTH_PCS = "both PCs"
+OLD_ARCHIVE_WORDS = "Black Box's {count:,} drops up to {day}, read-only {where}"
+ON_THE_NAS, ON_THIS_PC = "on the NAS", "on this PC"
+
+
+def _clock_words(stamp: Any, now: _dt.datetime, *, seconds: bool = False) -> str:
+    """"19:23" today, "yesterday 19:23", "22 September 19:23" before that."""
+    at = parse_time(str(stamp)) if stamp else None
+    if at is None:
+        return "?"
+    local, today = at.astimezone(), now.astimezone().date()
+    clock = f"{local:%H:%M:%S}" if seconds else f"{local:%H:%M}"
+    if local.date() == today:
+        return clock
+    if local.date() == today - _dt.timedelta(days=1):
+        return f"yesterday {clock}"
+    return f"{local.day} {local:%B} {clock}"
+
+
+def _drf_part(settings: Settings) -> tuple[Mapping[str, Any] | None, str]:
+    """The recorder's health file's "drf" part, and why there is none."""
+    from .everywhere import NO_DRF_PART
+
+    health, trouble = _read_json(_producers_state(settings) / "market" / "market-health.json")
+    if health is None:
+        return None, trouble
+    part = health.get("drf")
+    return (part, "") if isinstance(part, Mapping) else (None, NO_DRF_PART)
+
+
+def _listening_row(settings: Settings, now: _dt.datetime, part: Mapping[str, Any] | None = None,
+                   trouble: str = "") -> Row:
+    """"Listening to DRF": WORKING with since when, the day's messages and the
+    last one's time; NOT LISTENING with why; UNREACHABLE since when."""
+    from .drf import LISTENING, NO_TOKEN, UNREACHABLE
+
+    if part is None and not trouble:
+        part, trouble = _drf_part(settings)
+    if part is None:
+        return Row("drf", LISTENING_TITLE, Chip("cannot say", "bad"), trouble, [], problem=True)
+    state, since = str(part.get("state") or ""), _clock_words(part.get("since"), now)
+    notes = [RAW_NOTE.format(path=part["raw_path"])] if part.get("raw_path") else []
+    if state == LISTENING:
+        count = int(part.get("messages_today") or 0)
+        if count and part.get("last_message_at"):
+            messages = f"{count:,} message" + ("" if count == 1 else "s")
+            saying = LISTENING_WORDS.format(since=since, messages=messages,
+                                            last=_clock_words(part.get("last_message_at"), now, seconds=True))
+        else:
+            saying = LISTENING_QUIET.format(since=since)
+        return Row("drf", LISTENING_TITLE, Chip(WORKING, "busy"), saying, notes)
+    if state == UNREACHABLE:
+        return Row("drf", LISTENING_TITLE, Chip(UNREACHABLE_CHIP, "warn"), UNREACHABLE_WORDS.format(since=since),
+                   notes, problem=True)
+    reason = str(part.get("reason") or "")
+    return Row("drf", LISTENING_TITLE, Chip(NOT_LISTENING_CHIP, "bad"), NO_TOKEN if reason == NO_TOKEN else reason,
+               notes, problem=True)
+
+
+def _record_today(path: Path, now: _dt.datetime) -> list[dict[str, Any]]:
+    """Today's lines of Compass's drop record and the newest line, read from the
+    end of the file backwards: the record grows by thousands of lines a day and
+    this window is drawn every few seconds."""
+    if not path.is_file():
+        return []
+    start = now.astimezone().replace(hour=0, minute=0, second=0, microsecond=0) - _dt.timedelta(hours=1)
+    lines: list[dict[str, Any]] = []
+    with path.open("rb") as handle:
+        handle.seek(0, os.SEEK_END)
+        where, rest, older = handle.tell(), b"", 0
+        while where > 0 and older < 200:
+            step = min(65536, where)
+            where -= step
+            handle.seek(where)
+            parts = (handle.read(step) + rest).split(b"\n")
+            rest = parts.pop(0) if where > 0 else b""
+            for raw in reversed(parts):
+                try:
+                    row = json.loads(raw)
+                except ValueError:
+                    continue
+                if not isinstance(row, dict) or row.get("kind") != "drop":
+                    continue
+                at = parse_time(str(row.get("at") or ""))
+                if at is not None and at < start and lines:
+                    older += 1
+                    continue
+                lines.append(row)
+    lines.reverse()
+    return lines
+
+
+def _last_drop_row(settings: Settings, now: _dt.datetime, recorder_machine: str = "") -> Row:
+    """"Last drop": the newest drop of Compass's own record, which PCs heard it,
+    and the day's count of events; the NOT KNOWN words when there is no record."""
+    from .droprecord import fold, lines_on, record_path
+    from .everywhere import NO_DROP_HEARD
+
+    try:
+        lines = _record_today(record_path(settings.storage.state_directory), now)
+    except OSError as exc:
+        return Row("lastdrop", LAST_DROP_TITLE, Chip("cannot say", "bad"),
+                   f"Compass's drop record could not be read ({exc.__class__.__name__})", [], problem=True)
+    drops = fold(lines)
+    if not drops:
+        return Row("lastdrop", LAST_DROP_TITLE, Chip("not known", "warn"), NO_DROP_HEARD, [])
+    newest = drops[-1]
+    seen = [str(m).upper() for m in (newest.get("seen_by") or [newest.get("machine") or ""]) if m]
+    playing = [m for m in seen if m != recorder_machine.upper()] if recorder_machine else []
+    today = now.astimezone().date().isoformat()
+    events = sum(len(d.get("items") or ()) + len(d.get("currencies") or ()) for d in fold(lines_on(lines, today)))
+    saying = LAST_DROP_WORDS.format(at=_clock_words(newest.get("at"), now, seconds=True),
+                                    where=f" on {playing[0]}" if len(playing) == 1 else "",
+                                    seen=BOTH_PCS if len(seen) >= 2 else (seen[0] if seen else "?"),
+                                    events=events)
+    return Row("lastdrop", LAST_DROP_TITLE, Chip("ok"), saying, [])
+
+
+def _old_archive_row(settings: Settings | None, now: _dt.datetime) -> Row:
+    """"The old archive": how many drops Black Box's archive holds and its last
+    day, measured off the file itself, read-only."""
+    from . import nas
+
+    path = archive_path(settings)
+    per_machine, trouble = newest_drop_per_machine(path)
+    if trouble:
+        return Row("oldarchive", OLD_ARCHIVE_TITLE, Chip("cannot say", "bad"), trouble, [], problem=True)
+    count = sum(int(held.get("drops") or 0) for held in per_machine.values())
+    newest = max((held.get("newest") for held in per_machine.values() if held.get("newest")),
+                 key=_at_or_never, default="")
+    saying = OLD_ARCHIVE_WORDS.format(count=count, day=day_and_month(newest) if newest else "no day",
+                                      where=ON_THE_NAS if nas.is_remote(path) else ON_THIS_PC)
+    return Row("oldarchive", OLD_ARCHIVE_TITLE, Chip("ok"), saying, [f"read from {path}"])
+
+
+def drop_cards(settings: Settings, now: _dt.datetime) -> list[Row]:
+    """The drop live feed's three cards, in his order."""
+    part, trouble = _drf_part(settings)
+    recorder = str((part or {}).get("machine") or "")
+    return [_listening_row(settings, now, part, trouble),
+            _last_drop_row(settings, now, recorder),
+            _old_archive_row(settings, now)]
+
+
 def backups_folder(settings: Settings | None = None) -> str:
     """Where Black Box backs each computer's archive up: the setting, never a constant.
 
@@ -1548,10 +1708,6 @@ def _build(settings: Settings, now: _dt.datetime) -> dict[str, Any]:
         cells.insert(0, _reading_cell(settings, now))
         if copy:
             cells.insert(1, _local_copy_cell(settings))
-    # One look at the NAS folder and one question to Task Scheduler, shared
-    # by the three rows that need them.
-    from . import nas
-
     held_drops = (_LAST.get("viewer_picture") or {}).get("drops") if nas_down else None
     if held_drops:
         # A viewer reading its copy while the NAS does not answer: Black Box's rows as
@@ -1560,12 +1716,7 @@ def _build(settings: Settings, now: _dt.datetime) -> dict[str, Any]:
                      str(r.get("saying") or ""), list(r.get("notes") or []), bool(r.get("problem")))
                  for r in held_drops]
     else:
-        root = backups_folder(settings)
-        backups, nas_trouble = nas_backups(root)
-        backup_task, combine_task = _black_box_tasks(settings, now, backups)
-        drops = [_recording_row(now, backups, combine_task, backup_task, settings),
-                 _backup_row(now, backups, nas_trouble, backup_task),
-                 _combine_row(now, combine_task, nas_down=nas.words(root))]
+        drops = drop_cards(settings, now)
     problems = [r.key for r in programs + drops if r.problem] + [c.key for c in cells if c.problem]
     header = "everything running" if not problems else (
         "1 problem" if len(problems) == 1 else f"{len(problems)} problems")
@@ -1588,6 +1739,6 @@ def _build(settings: Settings, now: _dt.datetime) -> dict[str, Any]:
     return built
 
 
-__all__ = ["picture", "newest_drop_per_machine", "nas_backups", "task_info", "archive_path",
+__all__ = ["picture", "drop_cards", "newest_drop_per_machine", "nas_backups", "task_info", "archive_path",
            "fold_renames", "real_name", "Row", "Cell", "Chip", "FOOTER", "HEARTBEAT_ALLOWANCE",
            "backups_folder", "BACKUP_TASK", "COMBINE_TASK", "RENAMED_MACHINES"]

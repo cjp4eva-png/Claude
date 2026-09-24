@@ -146,6 +146,11 @@ NO_MAP_HEARD = "heard while the window on the PC that plays was closed: nothing 
 #: A Drops row whose magic find nothing recorded - a trade, or a row with no
 #: number - in the "magic find" column (block 17, section 8; his words).
 NO_MAGIC_FIND = "not recorded"
+#: The health window's drop cards (block 17, section 9) when there is nothing to
+#: read: the recorder's health file has no "drf" part (a recorder from before
+#: block 17), and Compass's own record has no line yet.
+NO_DRF_PART = "the recorder's health file says nothing about DRF yet"
+NO_DROP_HEARD = "no drop heard yet"
 #: The difference log of the two meta schedules, when one of them is not loaded.
 NO_SCHEDULE = "one of the two schedules is not on record yet"
 #: A timed thing no schedule on disk gives a time to (block 14, section 6b).
