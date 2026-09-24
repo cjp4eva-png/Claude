@@ -273,6 +273,16 @@ class AppState:
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
         self._jobs: dict[tuple[int, int], dict[str, Any]] = {}
+        #: Drops heard at once (block 17, section 6): today's lines as they were
+        #: heard, their verdicts, the burst the next one belongs to, the alerts
+        #: that sounded, and a counter the page waits on.
+        self._heard_cond = threading.Condition()
+        self._heard: dict[str, tuple[dict[str, Any], list[Any]]] = {}
+        self._heard_day = ""
+        self._heard_seq = 0
+        self._heard_sounded: list[Any] = []
+        self._burst: Any = None
+        self._newest_holdings: tuple[tuple[str, ...], Any] | None = None
         self._jobs_running: set[tuple[int, int]] = set()
         self._jobs_lock = threading.Lock()
         self._engine_lock = threading.Lock()
@@ -1696,6 +1706,36 @@ class AppState:
         self.reader().look()
         return found
 
+    def _record_pairs(self, day: str) -> list[tuple[Any, Any]]:
+        """Compass's own drop record for one day, as rows with their verdicts
+        (block 17): the drops heard on this PC today, judged the moment they
+        landed."""
+        from .blackbox import today as _today
+
+        pairs: list[tuple[Any, Any]] = []
+        if day == _today():
+            for _, found in self.heard_today():
+                pairs.extend(found)
+        return pairs
+
+    def _with_the_record(self, day: str, verdicts: list[tuple[Any, Any]]) -> list[tuple[Any, Any]]:
+        """Black Box's rows and Compass's own for one day, one row per drop: where
+        both hold the same drop (the days both listen) it is one row, Compass's,
+        joined on who, when to the seventh digit, which thing and how many."""
+        from .droprecord import event_key
+
+        ours = self._record_pairs(day)
+        if not ours:
+            return verdicts
+        mine = {event_key(e.character, e.occurred_at, e.entity_kind, int(e.entity_id or 0), e.quantity)
+                for e, _ in ours}
+        kept = [(e, v) for e, v in verdicts
+                if event_key(e.character, e.occurred_at, e.entity_kind, int(e.entity_id or 0), e.quantity)
+                not in mine]
+        joined = kept + ours
+        joined.sort(key=lambda pair: str(pair[0].occurred_at), reverse=True)
+        return joined
+
     def drops_since(self, *, day: str = "", after: str = "", which: str = "",
                     search: str = "", at_least: int = 0) -> dict[str, Any]:
         """The rows of one day that landed after ``after``, for the page's own poll.
@@ -1714,11 +1754,14 @@ class AppState:
         day = day or _today()
         which = which or screen.ALL
         found = reader.newer_than(after, day=day) if after else []
-        if not found:
+        # ...or a drop heard on this PC since (block 17, section 6).
+        heard = [e for e, _ in self._record_pairs(day) if not after or str(e.occurred_at) > str(after)]
+        if not found and not heard:
             return {"day": day, "rows": [], "live": reader.live_here, "newest": after,
                     "read_at": _clock(_utc(utc_now()))}
         fresh = self._day_verdicts(day)
-        whole = [screen.row_of(event, verdict) for event, verdict in fresh["verdicts"]]
+        whole = [screen.row_of(event, verdict)
+                 for event, verdict in self._with_the_record(day, list(fresh["verdicts"]))]
         ours = [dict(row) for row in self._trade_rows() if str(row.get("day") or "") == day]
         rows = [row for row in whole if str(row.get("at") or "") >= str(after)]
         kept = [row for row in rows
@@ -2210,7 +2253,8 @@ class AppState:
             except Exception:                        # noqa: BLE001 - a day that will not count
                 continue
         days = {day: self._day_verdicts(day, now_counted.get(day)) for day in wanted}
-        feed = [(day, said["verdicts"]) for day, said in days.items()]
+        # Compass's own record beside Black Box's archive (block 17).
+        feed = [(day, self._with_the_record(day, list(said["verdicts"]))) for day, said in days.items()]
         recorded = {day: said["counted"] for day, said in days.items() if said.get("counted") is not None}
         read_at = {day: _clock(said["read_at"]) for day, said in days.items() if said.get("read_at")}
         reader.look(day=until)
@@ -2364,7 +2408,15 @@ class AppState:
         """The alert band for every screen, unless he has dismissed this one."""
         from .screens.settings import band
 
-        said = band(self.judge_today())
+        judged = list(self.judge_today())
+        # ...and the drops heard at once on this PC today (block 17, section 6),
+        # each once: a drop both heard here and in Black Box's archive is one.
+        with self._heard_cond:
+            heard = list(self._heard_sounded)
+        seen = {f"{one.at}|{one.item_id}" for one in judged}
+        judged += [one for one in heard if f"{one.at}|{one.item_id}" not in seen]
+        judged.sort(key=lambda one: str(one.at))
+        said = band(judged)
         if said is None:
             return None
         with self.lock:
@@ -3620,6 +3672,13 @@ class AppState:
                     self.start_listening_to_drf()
                 except Exception as exc:  # noqa: BLE001 - never why a window does not open
                     self.log.warning("could not start listening to DRF: %s", exc)
+            else:
+                # ...and the window on DEDICATED-PC shows and sounds from what the
+                # recorder there hears, the moment it is written (section 6).
+                try:
+                    self.follow_the_record()
+                except Exception as exc:  # noqa: BLE001 - never why a window does not open
+                    self.log.warning("could not follow the drop record: %s", exc)
             if self.viewer:
                 from . import records
 
@@ -3772,7 +3831,148 @@ class AppState:
         line = self.drop_builder.build(message, hearing)
         if line is None:
             return
+        # The verdict and the sound first, in memory, then the record's write,
+        # then the alerts' log: nothing here waits on a disk (section 4d).
+        fired = self.heard_at_once(line)
         self.drop_writer.put(line)
+        self._write_the_alerts_log(fired)
+
+    # -- heard at once (block 17, section 6) ------------------------------------
+
+    #: How long the page's question "anything heard?" is held open for.
+    HEARD_WAIT_SECONDS = 25.0
+
+    def heard_at_once(self, line: Mapping[str, Any]) -> list[Any]:
+        """One heard drop, judged the moment it lands (block 17, section 6): its
+        rows named and priced, the verdict taken on them exactly as today's rules
+        take it - a thing he held none of is a drop at once, one he already held
+        waits for the recorder's next read - and the alerts decided, one sound per
+        burst, a louder one interrupting.  The band and the Drops tab's live feed
+        on this PC are told at once; nothing here waits on a file."""
+        from .alerts import Burst, at_once
+        from .blackbox import today as _today
+        from .drops import classify_all
+        from .droprecord import to_events
+
+        graph = self.graph
+        events = to_events(line, graph)
+        if not events:
+            return []
+        items = graph.reference.items if graph is not None else {}
+        types = {int(e.entity_id): items[int(e.entity_id)].type for e in events
+                 if e.entity_kind == "item" and e.entity_id is not None and int(e.entity_id) in items}
+        pairs = classify_all(events, holdings=self._holdings_now(), item_types=types, now=utc_now())
+        with self._heard_cond:
+            if self._burst is None:
+                self._burst = Burst()
+            burst = self._burst
+        fired = at_once(pairs, self.alerts(), burst, have_sound=self._have_sound)
+        day = _today()
+        with self._heard_cond:
+            if day != self._heard_day:
+                self._heard_day, self._heard, self._heard_sounded = day, {}, []
+            self._heard[str(line.get("key"))] = (dict(line), pairs)
+            self._heard_sounded.extend(one for one in fired if one.sounded)
+            self._heard_seq += 1
+            self._heard_cond.notify_all()
+        with self.lock:
+            known = set(getattr(self, "_judged_keys", set()))
+            self._judged_keys = known | {f"{one.at}|{one.item_id}" for one in fired}
+        return fired
+
+    def _write_the_alerts_log(self, fired: list[Any]) -> None:
+        if not fired:
+            return
+        from .alerts import write_log
+
+        try:
+            write_log(self.settings.storage.state_directory, fired)
+        except OSError as exc:
+            self.log.warning("the alerts' log could not be written: %s", exc)
+
+    def _holdings_now(self) -> Any:
+        """The account's newest read, kept until the recorder lands a newer one."""
+        from .drops import Holdings
+
+        root = self.settings.storage.directory
+        try:
+            files = Holdings.newest_files(root)
+        except OSError:
+            return Holdings()
+        kept = self._newest_holdings
+        if kept is not None and kept[0] == files:
+            return kept[1]
+        found = Holdings.newest(root)
+        self._newest_holdings = (files, found)
+        return found
+
+    def heard_today(self) -> list[tuple[dict[str, Any], list[Any]]]:
+        """Today's drops heard on this PC, as they were heard, oldest first."""
+        from .blackbox import today as _today
+
+        with self._heard_cond:
+            if self._heard_day != _today():
+                return []
+            return list(self._heard.values())
+
+    def heard_since(self, after: int, wait: float | None = None) -> dict[str, Any]:
+        """The page's question, held open until something is heard or the wait ends
+        (block 17, section 6): the counter, and the band when something landed."""
+        wait = self.HEARD_WAIT_SECONDS if wait is None else max(0.0, min(float(wait), 60.0))
+        ends = time.monotonic() + wait
+        with self._heard_cond:
+            while self._heard_seq <= after and not self._stop.is_set():
+                left = ends - time.monotonic()
+                if left <= 0:
+                    break
+                self._heard_cond.wait(left)
+            seq = self._heard_seq
+        landed = seq > after
+        return {"seq": seq, "landed": landed, "band": self.band() if landed else None}
+
+    def follow_the_record(self) -> None:
+        """The window on DEDICATED-PC shows and sounds from the recorder's own
+        hearing (block 17, section 6): it follows the drop record the recorder
+        writes on this PC, from where the file ends when the window opens, and
+        judges each new line the moment it is there - no NAS between them."""
+        from .droprecord import record_path
+
+        path = record_path(self.settings.storage.state_directory)
+
+        def run() -> None:
+            where = path.stat().st_size if path.is_file() else 0
+            rest = b""
+            while not self._stop.wait(0.25):
+                try:
+                    size = path.stat().st_size if path.is_file() else 0
+                    if size < where:
+                        where = 0                       # a new file: from its start
+                    if size == where:
+                        continue
+                    with path.open("rb") as handle:
+                        handle.seek(where)
+                        chunk = rest + handle.read(size - where)
+                    where = size
+                except OSError:
+                    continue
+                lines = chunk.split(b"\n")
+                rest = lines.pop()
+                for raw in lines:
+                    try:
+                        line = json.loads(raw)
+                    except ValueError:
+                        continue
+                    if not isinstance(line, dict) or line.get("kind") != "drop":
+                        continue
+                    with self._heard_cond:
+                        if str(line.get("key")) in self._heard:
+                            continue
+                    try:
+                        self._write_the_alerts_log(self.heard_at_once(line))
+                    except Exception as exc:  # noqa: BLE001 - one line never stops the following
+                        self.log.warning("a heard drop could not be judged: %s", exc)
+
+        threading.Thread(target=run, name="compass-follow-drops", daemon=True).start()
 
     def _drop_where(self, character: str, heard_at: _dt.datetime) -> Any:
         """Where he was: this window's own reading of the game, the packet it sent
@@ -5052,6 +5252,10 @@ class CompassHandler(BaseHTTPRequestHandler):
                 self._json(state.stamped("settings", lambda: state.settings_screen()))
             elif path == "/api/band":
                 self._json({"band": state.band()})
+            elif path == "/api/heard":
+                # Held open until a drop is heard on this PC (block 17, section 6).
+                self._json(state.heard_since(int((query.get("after") or ["0"])[0] or 0),
+                                             float((query.get("wait") or ["25"])[0] or 25)))
             elif path.startswith("/api/alert-sound/"):
                 self._alert_sound(state, path[len("/api/alert-sound/"):])
             elif path == "/api/drops/since":

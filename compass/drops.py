@@ -154,6 +154,44 @@ class Holdings:
         gear_times, gear_totals = _read(gear_files, only, gear=True)
         return cls(times, totals, gear_times, gear_totals)
 
+    @classmethod
+    def newest(cls, archive_dir: str | Path) -> "Holdings":
+        """Only the newest read, of every item: what a drop heard a moment ago is
+        judged against (block 17, section 6).  A day's reads take seconds to
+        read; one snapshot a fraction of that, and it serves every drop until
+        the recorder lands the next one."""
+        files: list[Path] = []
+        gear: list[Path] = []
+        for name, into in (("holdings", files), ("account", gear)):
+            root = Path(archive_dir) / "market" / name
+            if not root.is_dir():
+                continue
+            folders = sorted(p for p in root.iterdir() if p.is_dir())
+            for folder in reversed(folders):
+                found = whole_files(folder, recurse=False)
+                if found:
+                    into.append(found[-1])
+                    break
+        times, totals = _read(files, None, gear=False)
+        gear_times, gear_totals = _read(gear, None, gear=True)
+        return cls(times, totals, gear_times, gear_totals)
+
+    @staticmethod
+    def newest_files(archive_dir: str | Path) -> tuple[str, ...]:
+        """Which snapshots ``newest`` would read: what tells a kept one is still the newest."""
+        said = []
+        for name in ("holdings", "account"):
+            root = Path(archive_dir) / "market" / name
+            if not root.is_dir():
+                continue
+            folders = sorted(p for p in root.iterdir() if p.is_dir())
+            for folder in reversed(folders):
+                found = whole_files(folder, recurse=False)
+                if found:
+                    said.append(str(found[-1]))
+                    break
+        return tuple(said)
+
     @staticmethod
     def _files_under(root: Path, asked: Sequence[str]) -> list[Path]:
         """The snapshots of those days, and the last one of the day before."""

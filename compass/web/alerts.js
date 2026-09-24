@@ -6,7 +6,7 @@
 (function () {
   "use strict";
   var $ = function (id) { return document.getElementById(id); };
-  var state = { data: null, band: null, played: "", timer: null, open: false };
+  var state = { data: null, band: null, played: "", timer: null, open: false, seq: -1, audio: null };
 
   function api(path) {
     return fetch(path, { cache: "no-store" }).then(function (r) { return r.json(); });
@@ -64,8 +64,12 @@
     // of him, not the noise repeating.
     if (b.sound && state.played !== b.key) {
       state.played = b.key;
+      // A louder one interrupts (block 17, section 6): the sound still playing
+      // for this burst stops, and the new one plays.
+      if (state.audio) { try { state.audio.pause(); } catch (e) { /* already done */ } }
       try {
         var audio = new Audio("/api/alert-sound/" + encodeURIComponent(b.sound));
+        state.audio = audio;
         audio.play().catch(function () { /* a window with no sound is not a fault */ });
       } catch (e) { /* likewise */ }
     }
@@ -90,6 +94,30 @@
 
   function checkBand() {
     return api("/api/band").then(function (r) { renderBand(r.band); }, function () { /* later */ });
+  }
+
+  // Heard at once (block 17, section 6): the window holds this question open
+  // until a drop lands on this PC, and then the band and the Drops tab's live
+  // feed are told at once - no NAS between.  A quiet 25 seconds only asks again.
+  function waitForHeard() {
+    var asked = Date.now();
+    fetch("/api/heard?after=" + state.seq, { cache: "no-store" })
+      .then(function (r) { return r.json(); })
+      .then(function (r) {
+        // An answer without the counter is no answer: ask again in a while,
+        // never at once, so the page can never spin on it.
+        if (!r || typeof r.seq !== "number") { window.setTimeout(waitForHeard, 30000); return; }
+        var first = state.seq < 0;
+        state.seq = r.seq;
+        if (r.landed && !first) {
+          renderBand(r.band);
+          if (window.compassDrops && window.compassDrops.landedNow) window.compassDrops.landedNow();
+        }
+        // The window holds a quiet question open for its 25 seconds; one that
+        // came back at once with nothing is asked again after a pause.
+        var quick = !r.landed && (Date.now() - asked) < 1000;
+        window.setTimeout(waitForHeard, quick && !first ? 5000 : 0);
+      }, function () { window.setTimeout(waitForHeard, 5000); });
   }
 
   // ----------------------------------------------------------- the settings --
@@ -202,5 +230,6 @@
   // goes back to the archive on its own clock, so this is cheap.
   checkBand();
   state.timer = setInterval(checkBand, 60000);
+  waitForHeard();
   window.compassAlerts = { open: open, shown: shown, band: checkBand };
 })();

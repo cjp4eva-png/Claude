@@ -317,9 +317,17 @@
     else if (state.ticking) { window.clearTimeout(state.ticking); state.ticking = 0; }
   }
 
+  // A drop heard on this PC (block 17, section 6): told by the band's held-open
+  // question the moment it lands, the page asks for what landed at once -
+  // whether or not Black Box writes on this PC.
+  function landedNow() {
+    if (!state.open || !state.data) return;
+    appendWhatLanded();
+  }
+
   $("nav-drops").addEventListener("click", open);
   window.compassDrops = { open: open, shown: shown, reload: load,
                           // Named so a test can drive the poll without waiting
                           // on a clock it does not own.
-                          askNow: askForWhatLanded };
+                          askNow: askForWhatLanded, landedNow: landedNow };
 })();

@@ -405,6 +405,56 @@ def events_of(drop: Mapping[str, Any]) -> list[dict[str, Any]]:
     return out
 
 
+#: What a drop's worth is from: Compass's price, what buyers pay (the best buy
+#: order), worked out at the screen - never one seller's listing, never stamped.
+PRICE_BASIS = "what buyers pay"
+
+
+def to_events(drop: Mapping[str, Any], graph: Any = None) -> list[Any]:
+    """One archive-shaped Event per delta of a (folded) drop, named from the game's
+    own data and priced by what buyers pay today; a thing that cannot be sold is
+    never priced (block 17, sections 6 and 7).  The key is Black Box's own shape
+    for a live row: the hearing's key, then i or c and the id."""
+    from .blackbox import Event
+
+    reference = getattr(graph, "reference", None)
+    items = getattr(reference, "items", None) or {}
+    currencies = getattr(reference, "currencies", None) or {}
+    icons = getattr(reference, "currency_icons", None) or {}
+    prices = getattr(getattr(graph, "market", None), "prices", None) or {}
+    container = drop.get("container")
+    holder = items.get(int(container)) if container is not None else None
+    seen_by = " + ".join(drop.get("seen_by") or [str(drop.get("machine") or "")])
+    out = []
+    for kind, rows in (("item", drop.get("items") or ()), ("currency", drop.get("currencies") or ())):
+        for entity, delta in rows:
+            entity, delta = int(entity), int(delta)
+            name, rarity, icon, tradable, unit = "", "", "", None, None
+            if kind == "item":
+                item = items.get(entity)
+                if item is not None:
+                    name, rarity, icon = item.name, item.rarity, item.icon
+                    try:
+                        tradable = bool(graph.tradable(item)[0])
+                    except Exception:  # noqa: BLE001 - a question that cannot be asked prices nothing
+                        tradable = None
+                    price = prices.get(entity) if tradable else None
+                    buy = getattr(price, "buy_price", None) if price is not None else None
+                    unit = int(buy) if buy else None
+            else:
+                name, icon = str(currencies.get(entity) or ""), str(icons.get(entity) or "")
+            out.append(Event(
+                id=0, dedup_key=f"{drop.get('key')}:{'c' if kind == 'currency' else 'i'}:{entity}",
+                occurred_at=str(drop.get("at") or ""), machine=seen_by,
+                character=str(drop.get("character") or ""), entity_kind=kind, entity_id=entity, quantity=delta,
+                map_id=drop.get("map_id"), map_name=str(drop.get("map_name") or ""), name=name, rarity=rarity,
+                icon_url=icon, tradable=tradable, unit_price_copper=unit,
+                price_basis=PRICE_BASIS if unit is not None else "",
+                source_entity_id=int(container) if container is not None and delta > 0 else None,
+                source_name=holder.name if holder is not None and delta > 0 else ""))
+    return out
+
+
 # ------------------------------------------------------------ coin ----------
 
 def explain_coin(drop: Mapping[str, Any], trades: Iterable[Mapping[str, Any]]) -> Mapping[str, Any] | None:

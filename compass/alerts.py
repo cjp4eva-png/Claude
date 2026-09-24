@@ -254,6 +254,40 @@ def evaluate(events: Sequence[tuple[Event, Verdict]], alerts: Alerts, *,
     return out
 
 
+@dataclass
+class Burst:
+    """The burst a drop heard at once belongs to (block 17, section 6): when it
+    began, and the worth of the loudest that sounded in it so far."""
+
+    started: _dt.datetime | None = None
+    loudest: int = -1
+
+
+def at_once(events: Sequence[tuple[Event, Verdict]], alerts: Alerts, burst: Burst, *,
+            have_sound: Any = None) -> list[Fired]:
+    """What the alerts do about drops the moment they are heard (block 17, section 6).
+
+    Each row is judged exactly as ``evaluate`` judges it, every silence with its
+    reason.  One sound per burst, decided as they arrive rather than after the
+    burst: the first to clear a threshold sounds at once, and a later one of the
+    same burst sounds only when it is worth more - a louder one interrupts; the
+    rest are silent, "a louder one was already sounding for this burst"."""
+    out = []
+    for event, verdict in sorted(events, key=lambda pair: (-(pair[0].worth or 0), pair[0].occurred_at)):
+        fired = _judge(event, verdict, alerts, have_sound=have_sound)
+        if fired.sounded:
+            at = event.at()
+            if at is not None and (burst.started is None or (at - burst.started) > BURST):
+                burst.started, burst.loudest = at, -1
+            worth = int(fired.worth or 0)
+            if worth <= burst.loudest:
+                fired = Fired(**{**fired.to_dict_kwargs(), "rule": None, "sound": "", "silent_because": LOUDER})
+            else:
+                burst.loudest = worth
+        out.append(fired)
+    return sorted(out, key=lambda one: (one.at, -(one.worth or 0)))
+
+
 #: Why a thing that is not an item never sounds.  "Not a drop: it is not a drop"
 #: told him nothing, and it was what Astral Acclaim, Volatile Magic and Unbound
 #: Magic all read.  Every other reason on that list says something; so does this.
@@ -374,7 +408,7 @@ def read_log(state_dir: str | Path, *, limit: int = 200,
     return out
 
 
-__all__ = ["Alerts", "Rule", "Fired", "evaluate", "write_log", "write_watch_met", "read_log",
+__all__ = ["Alerts", "Rule", "Fired", "evaluate", "at_once", "Burst", "write_log", "write_watch_met", "read_log",
            "KIND_DROP", "KIND_WATCH", "HOW_MANY", "BURST",
            "OFF", "UNDER", "NO_PRICE", "NOT_TRADABLE", "LOUDER", "NO_SOUND", "NOT_A_DROP",
            "NOT_YET", "DIRNAME", "FILENAME", "LOG", "SOUNDS", "WHAT",
