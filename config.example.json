@@ -173,6 +173,7 @@
     "prices_interval_minutes": 5,
     "listings_interval_minutes": 60,
     "watchlist_interval_minutes": 5,
+    "book_levels": 200,
     "holdings_interval_minutes": 10,
     "account_interval_minutes": 30,
     "transactions_interval_minutes": 6,

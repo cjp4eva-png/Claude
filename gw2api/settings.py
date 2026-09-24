@@ -66,6 +66,14 @@ DEFAULT_REFERENCE_DIR = f"{DEFAULT_DATA_ROOT}/reference"
 DEFAULT_TILES_DIR = f"{DEFAULT_REFERENCE_DIR}/tiles"
 DEFAULT_CONFIG_DIR = f"{DEFAULT_DATA_ROOT}/config"
 DEFAULT_WATCHLIST_FILE = f"{DEFAULT_CONFIG_DIR}/watchlist.json"
+#: How many levels of each side of a book are recorded (block 18, sections 1 and
+#: 2): twice the deepest walk Compass's own readers make on his data, rounded up
+#: to the next ten, never under 20 and never over 200.  Measured by
+#: tools/measure_book_walk.py; its words say when and what set it.
+DEFAULT_BOOK_LEVELS = 200
+BOOK_LEVELS_MEASURED = ("Measured 2026-09-24 on his own books with tools/measure_book_walk.py: the deepest walk "
+                        "was 265 levels, buying 935 Reclaimed Torch for Astralaria; twice that is 530, past the "
+                        "cap of 200 - so 200.")
 #: Where the hand-obtained files (Mystic Crafting DB, wardrobe JSON, event
 #: schedule) live.  The operator keeps them on the NAS; note the space.
 DEFAULT_LOCAL_FILES_DIR = "N:/GW2 Compass"
@@ -555,6 +563,12 @@ OPTIONS: tuple[Option, ...] = (
            "How often to snapshot the full order book for the fast lane: the watchlist "
            "plus everything the account currently holds. These go first whenever the "
            "rate-limit budget is contested."),
+    Option("market.book_levels", WHOLE_OR_NULL, DEFAULT_BOOK_LEVELS,
+           "How many price levels of each side of an order book are recorded, best price "
+           "first (both lanes, the hourly full book and the five-minute one). What lies deeper "
+           "is kept as a count - how many more levels and how many units - and a screen whose "
+           "walk reaches that edge says so. Empty (or 0) keeps every level, as before. "
+           + BOOK_LEVELS_MEASURED),
     Option("market.holdings_interval_minutes", NUMBER, 10,
            "How often to read what the account holds - material storage, the bank, the "
            "shared slots, every character's bags - and the wallet, in minutes. These move "
@@ -902,6 +916,8 @@ class MarketSettings:
     prices_interval_minutes: float = 5.0
     listings_interval_minutes: float = 60.0
     watchlist_interval_minutes: float = 5.0
+    #: The levels of each side of a book that are recorded; None keeps them all.
+    book_levels: int | None = DEFAULT_BOOK_LEVELS
     holdings_interval_minutes: float = 10.0
     account_interval_minutes: float = 30.0
     transactions_interval_minutes: float = 6.0
@@ -1165,6 +1181,7 @@ def settings_from_values(
             prices_interval_minutes=float(values["market.prices_interval_minutes"]),
             listings_interval_minutes=float(values["market.listings_interval_minutes"]),
             watchlist_interval_minutes=float(values["market.watchlist_interval_minutes"]),
+            book_levels=(int(values["market.book_levels"]) or None) if values["market.book_levels"] is not None else None,
             holdings_interval_minutes=float(values["market.holdings_interval_minutes"]),
             account_interval_minutes=float(values["market.account_interval_minutes"]),
             record_holdings=bool(values["market.record_holdings"]),
