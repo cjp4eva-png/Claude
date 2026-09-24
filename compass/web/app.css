@@ -628,7 +628,7 @@ dialog .err{color:var(--down);font-size:12px}
 /* The forge question is a question: its words wrap in their column, never cut,
    and the band grows down over the page, never pushing it. */
 .bandstrip > .ask{white-space:normal;overflow:visible;align-self:flex-start;min-height:100%;
-  position:relative;z-index:31;box-shadow:0 6px 16px rgba(0,0,0,.45)}
+  position:relative;z-index:31;box-shadow:0 6px 18px var(--shadow)}
 .bandstrip .bandmore{position:absolute;top:100%;left:0;right:0;z-index:30;margin-top:4px;padding:6px 14px;
   background:var(--t5);border:1px solid var(--t5-line);border-radius:6px;white-space:normal}
 .bandrow{display:flex;align-items:center;gap:12px;padding:3px 0;font-size:13px}
