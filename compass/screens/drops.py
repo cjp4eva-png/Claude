@@ -198,6 +198,10 @@ SEARCH_LABEL = "search the feed: an item's name"
 WORTH_LABEL = "worth at least"
 #: What a search does to the range when he has not set one himself.
 SEARCH_EVERY_DAY = "every recorded day"
+#: The words beside the search box: what the last Enter found (block 19, 6).
+ROWS_MATCH = "{n} rows match"
+ONE_MATCHES = "1 row matches"
+MATCH_NOTHING = "nothing matches"
 
 #: What marks a row as ours rather than Black Box's.
 COMPASS_RECORD = "Compass's record"
@@ -506,6 +510,7 @@ def build(feed: Sequence[tuple[str, Sequence[tuple[Event, Verdict]]]] = (), *,
         "search": search, "search_label": SEARCH_LABEL,
         "at_least": at_least, "worth_label": WORTH_LABEL,
         "searched": SEARCH_EVERY_DAY if searched_every_day else "",
+        "rows_match": ROWS_MATCH, "one_matches": ONE_MATCHES, "nothing_matches": MATCH_NOTHING,
         "which": which,
         "range_words": _range_words(since, until, now),
         "count": (COUNT.format(rows=shown_total, when=_range_words(since, until, now),

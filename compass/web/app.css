@@ -612,6 +612,25 @@ dialog .err{color:var(--down);font-size:12px}
 .alertband .coin{font-variant-numeric:tabular-nums}
 .alertband .spacer{flex:1}
 .bandmore{flex:1 1 100%;border-top:1px solid var(--t5-line);margin-top:6px;padding-top:6px}
+/* The one strip every band lives in (block 19, section 6).  It keeps its height
+   with no band showing, so the page under it never moves.  54 px: the tallest
+   of the bands that draw on one line, measured at 2000 px - the alert band 54,
+   the game-update and waiting bands 41.5.  The forge question is taller (123 px
+   for a five-item question, more for his longest on record), and a strip that
+   tall would stand empty on every screen: it opens downward OVER the page, as
+   the alert band's "more" does, and the page still never moves.  Two bands at
+   once sit side by side; a one-line band's longer words end in an ellipsis. */
+.bandstrip{display:flex;gap:12px;align-items:stretch;height:54px;margin-bottom:14px;position:relative}
+.bandstrip > [hidden]{display:none !important}
+.bandstrip > .updateband, .bandstrip > .alertband, .bandstrip > .ask{flex:1 1 0;min-width:0;margin:0;
+  box-sizing:border-box;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;display:flex;align-items:center}
+.bandstrip > .alertband{flex-wrap:nowrap;overflow:visible;position:relative}
+/* The forge question is a question: its words wrap in their column, never cut,
+   and the band grows down over the page, never pushing it. */
+.bandstrip > .ask{white-space:normal;overflow:visible;align-self:flex-start;min-height:100%;
+  position:relative;z-index:31;box-shadow:0 6px 16px rgba(0,0,0,.45)}
+.bandstrip .bandmore{position:absolute;top:100%;left:0;right:0;z-index:30;margin-top:4px;padding:6px 14px;
+  background:var(--t5);border:1px solid var(--t5-line);border-radius:6px;white-space:normal}
 .bandrow{display:flex;align-items:center;gap:12px;padding:3px 0;font-size:13px}
 
 /* Drop alerts, in Settings: five rows, each its own rule. */
@@ -737,6 +756,11 @@ dialog .err{color:var(--down);font-size:12px}
 .logoncmd{font-family:Consolas,monospace;font-size:12px;color:var(--muted);padding:4px 8px 2px 30px;word-break:break-all}
 /* The key and the token (block 18, section 5): the coinbox's look, wider. */
 .alertrow.keyrow .lbl{flex:0 0 70px}
+/* The Drop alerts box's state line, and what the alerts did (block 19, 6). */
+.alertstate{padding-left:8px}
+.alertrow-judged{display:flex;align-items:center;gap:8px}
+.alertrow-judged .d-what{flex:0 1 auto}
+.alertfold{display:flex;align-items:center;gap:4px}
 .keybox{width:420px;max-width:100%;background:var(--surface-2);border:1px solid var(--line);border-radius:5px;
         padding:4px 8px;color:var(--text);font:inherit;font-size:13px;color-scheme:dark}
 .keystate{padding-left:86px}

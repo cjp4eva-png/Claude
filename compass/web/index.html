@@ -26,6 +26,10 @@
 </nav>
 
 <main class="page">
+  <!-- Every band above the page lives in this one strip, which keeps its height
+       whether a band shows or not: nothing under it ever moves (block 19,
+       section 6; his words: "its fucking annoying"). -->
+  <div id="band-strip" class="bandstrip">
   <div id="game-update" class="updateband" hidden></div>
   <!-- On a PC that only views: the NAS that does not answer, with the time of what
        is shown, and once, that a change he made stays on this PC. -->
@@ -39,6 +43,7 @@
        knows whether that was a forge.  On every screen, never a pop-up, and it
        stays until he answers. -->
   <div id="forge-ask" class="ask" hidden></div>
+  </div>
   <div id="loading"><div class="big">Loading your data</div><div id="stage">starting</div></div>
 
   <!-- The Command Center: what to do next, on the left; the map's reserved

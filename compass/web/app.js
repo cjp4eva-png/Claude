@@ -1405,7 +1405,9 @@ window.compassMarks = (function () {
     band.appendChild(yes);
     band.appendChild(no);
     band.appendChild(later);
-    if (q.what_they_do) band.appendChild(node("div", "sub", q.what_they_do));
+    // What the three buttons do, under the question in its own column: beside
+    // the buttons it pushed them off the band's one strip (block 19, section 6).
+    if (q.what_they_do) text.appendChild(node("div", "sub", q.what_they_do));
   }
 
   // The recipe form, under the band, filled in with the forge Compass saw.

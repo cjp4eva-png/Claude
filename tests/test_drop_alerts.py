@@ -227,7 +227,10 @@ class WhatTheSettingsSectionSaysTests(unittest.TestCase):
         said = screen.build(Alerts(), log=[{"at": "2026-09-14T06:00:00+00:00", "name": "A Thing",
                                             "worth": 100, "rule": None,
                                             "silent_because": UNDER}])
-        row = said["silence"]["rows"][0]
+        # Since block 19 (section 6) a silent one is folded under the ones that
+        # sounded, with its reason, for "show".
+        self.assertEqual([], said["silence"]["rows"])
+        row = said["silence"]["silent"][0]
         from gw2api.clock import drop_clock
 
         # His own clock, off the row's UTC stamp (block 15, section 1b).

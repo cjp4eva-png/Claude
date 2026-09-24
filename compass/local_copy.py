@@ -80,6 +80,14 @@ KEEP_SNAPSHOTS: dict[str, int | None] = {
 INDEXED_KINDS = ("listings", "listings-watch")
 #: Nothing is said about a change of his until it has waited this long (decided).
 WAITING_SECONDS = 120.0
+#: The record kinds that are his own edits - the only changes "waiting for
+#: DEDICATED-PC" is ever about (block 19, section 6; his words: "why do i even
+#: need to see this though?").  His projects, his own list and dismissals on the
+#: Command Center, his watch conditions, what he holds back, his alert settings,
+#: his answers to the forge question, the recipes he told Compass, his trails and
+#: his gem store stars.  The routine kinds the window writes by itself - the drops
+#: it hears, the game's sessions, what he earned by playing - never count.
+HIS_OWN_KINDS = ("projects", "mine", "watch", "holdbacks", "alerts", "questions", "recipes", "trails", "stars")
 
 
 class CopyRefused(RuntimeError):
@@ -344,7 +352,8 @@ def waiting_words(settings: Any, *, now: _dt.datetime | None = None) -> str:
 
         return said(held, _machine(record))
     waiting = [row for row in (record.get("waiting") or [])
-               if isinstance(row, Mapping) and _parse(row.get("changed_at")) is not None
+               if isinstance(row, Mapping) and row.get("kind") in HIS_OWN_KINDS
+               and _parse(row.get("changed_at")) is not None
                and (now - _parse(row.get("changed_at"))).total_seconds() >= WAITING_SECONDS]
     if not waiting:
         return ""
@@ -755,7 +764,8 @@ class LocalCopy:
         self.record["journal_seq"] = records.last_seq(path)
         self.record["journal_merged_seq"] = merged
         waiting = [line for line in records.read_journal(path, after=merged)]
-        self.record["waiting"] = [{"seq": line.get("seq"), "changed_at": line.get("changed_at")}
+        self.record["waiting"] = [{"seq": line.get("seq"), "changed_at": line.get("changed_at"),
+                                   "kind": line.get("kind")}
                                   for line in waiting]
         return len(waiting)
 
@@ -1073,6 +1083,6 @@ class CopyKeeper:
 
 
 __all__ = ["LocalCopy", "CopyKeeper", "CopyPart", "CopyRefused", "CannotWrite", "PARTS", "LOAD_PARTS",
-           "waiting_words", "WAITING_SECONDS",
+           "waiting_words", "WAITING_SECONDS", "HIS_OWN_KINDS",
            "KEEP_SNAPSHOTS", "reads_copy", "copy_root", "read_record", "copy_ready", "copy_time", "copy_bytes",
            "band_words", "nas_down_words", "no_copy_words", "health_words", "REFRESH_SECONDS"]

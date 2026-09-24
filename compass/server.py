@@ -2238,6 +2238,13 @@ class AppState:
             has_rows = [day for day, _ in reader.archive.days(limit=self.DAYS_BACK)]
         except Exception:                            # noqa: BLE001 - an archive that will not list
             has_rows = []
+        # ...and the days only Compass's own record holds: since the switch every
+        # day is one of them, and a search of "every recorded day" left them all
+        # out (found in block 19, section 2).
+        from gw2api.clock import local_day
+
+        record_days = {local_day(line.get("at")) for line in self._record_lines() if line.get("at")}
+        has_rows = sorted(set(has_rows) | {day for day in record_days if day}, reverse=True)
         # A date the boxes cannot produce, but a hand-made address can: it used
         # to be printed back as though it were a date ("today to banana").
         bad_date = ""
@@ -2634,8 +2641,14 @@ class AppState:
             logon = self.logon_task().state()
         except Exception as exc:  # noqa: BLE001 - a switch that cannot be asked is said, never a crash
             logon = {"problem": str(exc)}
+        path = Alerts.file(self.settings.storage.state_directory)
+        try:
+            saved_at = _dt.datetime.fromtimestamp(path.stat().st_mtime, tz=_dt.timezone.utc).isoformat()
+        except OSError:
+            saved_at = None
         built = screen.build(alerts, sounds=sounds,
-                             log=read_log(self.settings.storage.state_directory, limit=40), logon=logon)
+                             log=read_log(self.settings.storage.state_directory, limit=20000), logon=logon,
+                             saved_at=saved_at)
         built["keys"] = self.keys_panel()
         return built
 

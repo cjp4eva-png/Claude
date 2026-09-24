@@ -6,7 +6,8 @@
 (function () {
   "use strict";
   var $ = function (id) { return document.getElementById(id); };
-  var state = { data: null, band: null, played: "", timer: null, open: false, seq: -1, audio: null };
+  var state = { data: null, band: null, played: "", timer: null, open: false, seq: -1, audio: null,
+                refused: "", showSilent: false };
 
   function api(path) {
     return fetch(path, { cache: "no-store" }).then(function (r) { return r.json(); });
@@ -197,17 +198,25 @@
       onoff.checked = rule.on;
       onoff.setAttribute("aria-label", rule.label + " on");
       onoff.addEventListener("change", function () {
-        post("/api/alerts", { number: rule.number, on: onoff.checked }).then(load);
+        saved(post("/api/alerts", { number: rule.number, on: onoff.checked }), d);
       });
       row.appendChild(onoff);
       row.appendChild(el("span", "muted", d.alerts.threshold_label));
       // The one money control every screen uses (block 12, section 3b).
       var boxes = window.compassMoney.make({ copper: rule.threshold, label: rule.label });
       row.appendChild(boxes);
-      row.appendChild(clicky("btnish", "save", function () {
+      // Quiet until something changes (block 19, section 6: "the button does
+      // nothing. I dont know if it saved or not").
+      var save = clicky("btnish", "save", function () {
         var total = window.compassMoney.read(boxes) || 0;
-        post("/api/alerts", { number: rule.number, threshold: total }).then(load);
-      }, "keep this threshold"));
+        save.disabled = true;
+        saved(post("/api/alerts", { number: rule.number, threshold: total }), d);
+      }, "keep this threshold");
+      save.disabled = true;
+      Array.prototype.forEach.call(boxes.querySelectorAll("input"), function (box) {
+        box.addEventListener("input", function () { save.disabled = false; });
+      });
+      row.appendChild(save);
       row.appendChild(el("span", "spacer"));
       row.appendChild(el("span", rule.sound_missing ? "unconf" : "muted",
                          rule.sound_missing ? rule.sound_text + " · the file is missing"
@@ -226,28 +235,67 @@
       row.appendChild(pick);
       body.appendChild(row);
     });
+    // What is saved, in the key rows' style: from the page's load, and after
+    // every save; a refused save says why in the same line.
+    var line = el("div", "logoncmd keystate alertstate", state.refused || d.alerts.state);
+    line.id = "set-alerts-state";
+    body.appendChild(line);
 
     $("set-silence-title").textContent = d.silence.title;
     $("set-silence-sub").textContent = d.silence.subline;
     var log = $("set-silence");
     log.innerHTML = "";
-    if (!d.silence.rows.length) {
-      log.appendChild(el("div", "empty", "nothing judged yet"));
-      return;
+    // The alerts that sounded, newest first, at most ten (block 19, section 6).
+    if (d.silence.none) log.appendChild(el("div", "empty", d.silence.none));
+    d.silence.rows.forEach(function (r) { log.appendChild(judged(r, true)); });
+    // ...and one line folding what they stayed silent about; "show" opens the
+    // whole judged list in place, each with its reason.
+    if (d.silence.folded) {
+      var fold = el("div", "check alertfold");
+      fold.appendChild(el("span", "muted", d.silence.folded + " · "));
+      var list = el("div", "alertsilent");
+      list.hidden = !state.showSilent;
+      fold.appendChild(clicky("linkish", d.silence.show, function () {
+        state.showSilent = !state.showSilent;
+        list.hidden = !state.showSilent;
+        if (state.showSilent && !list.childNodes.length) {
+          d.silence.silent.forEach(function (r) { list.appendChild(judged(r, false)); });
+          window.compassMoney.coinsIn(list);
+        }
+      }, "every drop judged, each with its reason"));
+      log.appendChild(fold);
+      if (state.showSilent) d.silence.silent.forEach(function (r) { list.appendChild(judged(r, false)); });
+      log.appendChild(list);
     }
-    d.silence.rows.forEach(function (r) {
-      var line = el("div", "check");
-      line.appendChild(el("span", "name", r.name));
-      line.appendChild(el("span", "state " + (r.sounded ? "ok" : "notyet"), r.at));
-      // A wallet currency has no worth to price: the Drops tab's words stand
-      // where the coins would (block 15, section 1b).
-      var detail = r.worth_words ? el("span", "detail") : worth(r.worth, "detail");
-      if (r.worth_words) detail.appendChild(el("span", "muted", r.worth_words));
-      detail.appendChild(window.compassMoney.sentence(" · " + r.said));
-      line.appendChild(detail);
-      log.appendChild(line);
-    });
     window.compassMoney.coinsIn($("settings"));
+  }
+
+  // One judged drop: the Drops tab's own item chip (the same function), its time,
+  // its worth, and the alert that sounded or the reason none did.
+  function judged(r, sounded) {
+    var line = el("div", "check alertrow-judged");
+    var chip = window.compassDrops && window.compassDrops.itemChip
+      ? window.compassDrops.itemChip(r) : { icon: el("span", "nopic"), what: el("span", "name", r.name) };
+    line.appendChild(chip.icon);
+    line.appendChild(chip.what);
+    line.appendChild(el("span", "state " + (sounded ? "ok" : "notyet"), r.at));
+    // A wallet currency has no worth to price: the Drops tab's words stand
+    // where the coins would (block 15, section 1b).
+    var detail = r.worth_words ? el("span", "detail") : worth(r.worth, "detail");
+    if (r.worth_words) detail.appendChild(el("span", "muted", r.worth_words));
+    detail.appendChild(window.compassMoney.sentence(" · " + r.said));
+    line.appendChild(detail);
+    return line;
+  }
+
+  function saved(asked, d) {
+    return asked.then(function (r) {
+      state.refused = (r && r.error) ? d.alerts.not_saved.replace("{why}", r.error) : "";
+      return load();
+    }, function (e) {
+      state.refused = d.alerts.not_saved.replace("{why}", String(e && e.message || e));
+      return load();
+    });
   }
 
   function load() {

@@ -12,7 +12,7 @@
   "use strict";
   var $ = function (id) { return document.getElementById(id); };
   var state = { data: null, since: "", until: "", filter: "", search: "", worth: 0,
-                datesSet: false, typing: null, open: false,
+                datesSet: false, typing: null, open: false, controls: null, searchedFor: "",
                 // Which days he has opened out past the newest fifty; forgotten
                 // whenever a new answer arrives, like every other fold.
                 showAllDays: {},
@@ -192,55 +192,88 @@
     window.compassMoney.coinsIn($("drops"));
   }
 
+  // The filter row - the two dates, the search box, the worth boxes - is drawn
+  // ONCE and kept: a load and the stamp's refresh redraw only the rows under
+  // it, so the box keeps his text and its caret (block 19, section 6, his words:
+  // "something is deleting what im typing").  The search box never takes a value
+  // from the server; it runs when he presses Enter ("it should just wait for me
+  // to press enter"), and its own clear cross means no search, at once.  The
+  // worth boxes already wait: they answer on "change" (Enter or leaving a box),
+  // never on a keystroke.
   function renderControls(d) {
     var box = $("drops-controls");
     if (!box) return;
-    box.innerHTML = "";
-
-    [["since", d.from_label], ["until", d.to_label]].forEach(function (pair) {
-      box.appendChild(el("span", "muted", pair[1]));
-      var picker = el("input", "datebox");
-      picker.type = "date";
-      picker.value = d[pair[0]] || "";
-      picker.setAttribute("aria-label", pair[1]);
-      picker.addEventListener("change", function () {
-        state[pair[0]] = picker.value;
-        // Once he has set a date himself, a search stays inside it.
-        state.datesSet = true;
-        load();
+    if (!state.controls || !box.contains(state.controls.find)) {
+      box.innerHTML = "";
+      var pickers = [];
+      [["since", d.from_label], ["until", d.to_label]].forEach(function (pair) {
+        box.appendChild(el("span", "muted", pair[1]));
+        var picker = el("input", "datebox");
+        picker.type = "date";
+        picker.setAttribute("aria-label", pair[1]);
+        picker.addEventListener("change", function () {
+          state[pair[0]] = picker.value;
+          // Once he has set a date himself, a search stays inside it.
+          state.datesSet = true;
+          load();
+        });
+        box.appendChild(picker);
+        pickers.push({ key: pair[0], el: picker });
       });
-      box.appendChild(picker);
-    });
 
-    var find = el("input", "searchbox");
-    find.type = "search";
-    find.placeholder = d.search_label;
-    find.value = d.search || "";
-    find.setAttribute("aria-label", d.search_label);
-    find.addEventListener("input", function () {
-      later(function () { state.search = find.value.trim(); load(); });
-    });
-    box.appendChild(find);
-    if (d.searched) box.appendChild(el("span", "muted", d.searched));
+      var find = el("input", "searchbox");
+      find.type = "search";
+      find.placeholder = d.search_label;
+      find.value = state.search || "";
+      find.setAttribute("aria-label", d.search_label);
+      // "search" is what the box itself fires on Enter and on its clear cross.
+      find.addEventListener("search", function () { searchNow(find.value); });
+      find.addEventListener("keydown", function (e) {
+        if (e.key === "Enter") { e.preventDefault(); searchNow(find.value); }
+      });
+      box.appendChild(find);
+      var matched = el("span", "muted matchwords", "");
+      box.appendChild(matched);
 
-    box.appendChild(el("span", "spacer"));
-    box.appendChild(el("span", "muted", d.worth_label));
-    // Money is typed in three boxes, by the one control every screen uses
-    // (block 12, section 3b).  Empty is no floor at all.
-    box.appendChild(window.compassMoney.make({
-      copper: d.at_least, label: d.worth_label,
-      onChange: function (copper) { state.worth = copper || 0; load(); }
-    }));
+      box.appendChild(el("span", "spacer"));
+      box.appendChild(el("span", "muted", d.worth_label));
+      // Money is typed in three boxes, by the one control every screen uses
+      // (block 12, section 3b).  Empty is no floor at all.
+      box.appendChild(window.compassMoney.make({
+        copper: d.at_least, label: d.worth_label,
+        onChange: function (copper) { state.worth = copper || 0; load(); }
+      }));
+      state.controls = { pickers: pickers, find: find, matched: matched };
+    }
+    var c = state.controls;
+    c.pickers.forEach(function (p) {
+      if (document.activeElement !== p.el) p.el.value = d[p.key] || "";
+    });
+    c.matched.textContent = state.searchedFor ? matchWords(d) : "";
   }
 
-  function rowOf(d, r) {
-    // A move is greyed and says so.  It is in the feed, it is not a drop, and
-    // hiding it would be Compass deciding what he may see.
-    var row = el("div", "drow" + (r.moved ? " moved" : ""));
-    var time = el("span", "d-time", r.time);
-    // The whole stamp, with its fraction and in UTC (block 16, section 2).
-    if (r.time_full) time.title = r.time_full;
-    row.appendChild(time);
+  // What the last Enter found: "12 rows match", "1 row matches", "nothing matches".
+  function matchWords(d) {
+    var n = 0;
+    (d.days || []).forEach(function (one) { n += one.rows.length; });
+    if (!n) return d.nothing_matches || "nothing matches";
+    return n === 1 ? (d.one_matches || "1 row matches")
+                   : (d.rows_match || "{n} rows match").replace("{n}", n.toLocaleString("en-US"));
+  }
+
+  function searchNow(value) {
+    var said = String(value || "").trim();
+    if (!said && !state.search) return;     // nothing to clear
+    state.search = said;
+    state.searchedFor = said;
+    if (!said && !state.datesSet) { state.since = ""; state.until = ""; }
+    load();
+  }
+
+  // The item chip: the 26 px icon with its rarity border, and the name in the
+  // rarity's colour that opens the item.  One function - the Drops tab's rows
+  // and "What the alerts did" on Settings both draw with it (block 19, 6).
+  function itemChip(r) {
     // The one shared control, the same piece every other screen uses now
     // (block 11, section 11).  A row with no picture on record keeps its
     // column: the feed's rows are a grid, and a missing square would shift
@@ -251,7 +284,6 @@
             // No picture on record draws no square - and the feed is a grid, so
             // its column is held open by something that draws nothing at all.
             || el("span", "nopic");
-    row.appendChild(icon);
     var what = el("span", "d-what");
     // Which thing this row names, so the promise can be counted (block 11,
     // section 11).
@@ -266,6 +298,20 @@
     } else {
       what.appendChild(name);
     }
+    return { icon: icon, what: what };
+  }
+
+  function rowOf(d, r) {
+    // A move is greyed and says so.  It is in the feed, it is not a drop, and
+    // hiding it would be Compass deciding what he may see.
+    var row = el("div", "drow" + (r.moved ? " moved" : ""));
+    var time = el("span", "d-time", r.time);
+    // The whole stamp, with its fraction and in UTC (block 16, section 2).
+    if (r.time_full) time.title = r.time_full;
+    row.appendChild(time);
+    var chip = itemChip(r);
+    row.appendChild(chip.icon);
+    var what = chip.what;
     // Right after the name, the shared chip reading "copy": it puts the name
     // on the clipboard and says "copied" for two seconds.  Its own click never
     // reaches the row's, which opens the item (block 17, section 8).
@@ -349,7 +395,7 @@
   }
 
   $("nav-drops").addEventListener("click", open);
-  window.compassDrops = { open: open, shown: shown, reload: load,
+  window.compassDrops = { open: open, shown: shown, reload: load, itemChip: itemChip,
                           // Named so a test can drive the poll without waiting
                           // on a clock it does not own.
                           askNow: askForWhatLanded, landedNow: landedNow };
