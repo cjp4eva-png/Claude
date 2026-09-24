@@ -197,6 +197,27 @@ def _dump(data: Any, style: Mapping[str, Any]) -> str:
     return text + (style["newline"] if style["ends"] else "")
 
 
+def own_copies(path: Path) -> list[Path]:
+    """The safety copies this writer made of the file, oldest first by their stamp.
+
+    Only ``<name>.before-<8 digits>-<6 digits>``, exactly: a copy he or another
+    tool made by hand (``config.local.json.before-minis``) is never counted and
+    never removed.  Until block 19 every ``.before-*`` was sorted by name, so a
+    letter-named copy sorted after the stamped ones and the fresh stamped copy
+    was the one removed (found at the install, 24 September)."""
+    stamped = re.compile(re.escape(path.name + BEFORE) + r"(\d{8}-\d{6})")
+    found = []
+    try:
+        names = list(path.parent.iterdir())
+    except OSError:
+        return []
+    for candidate in names:
+        match = stamped.fullmatch(candidate.name)
+        if match and candidate.is_file():
+            found.append((match.group(1), candidate))
+    return [copy for _, copy in sorted(found)]
+
+
 def write_value(config_path: str | os.PathLike[str] | None, which: str, value: str | None, *,
                 now: _dt.datetime | None = None) -> Path:
     """Set (or, for an empty value, clear) one value in the settings file the
@@ -242,7 +263,7 @@ def write_value(config_path: str | os.PathLike[str] | None, which: str, value: s
     when = (now or _dt.datetime.now()).strftime("%Y%m%d-%H%M%S")
     before = path.with_name(f"{path.name}{BEFORE}{when}")
     before.write_bytes(raw)
-    for old in sorted(path.parent.glob(f"{path.name}{BEFORE}*"))[:-BEFORE_KEPT]:
+    for old in own_copies(path)[:-BEFORE_KEPT]:
         try:
             old.unlink()
         except OSError:
@@ -272,4 +293,4 @@ def read_value(config_path: str | os.PathLike[str] | None, which: str) -> str | 
 __all__ = ["TITLE", "SUBLINE", "KEY_LABEL", "TOKEN_LABEL", "KEY_PLACEHOLDER", "TOKEN_PLACEHOLDER", "SAVE",
            "KEY_SET", "KEY_SET_RECORDER", "KEY_NOT_SET", "TOKEN_LISTENING", "TOKEN_NOT_LISTENING",
            "TOKEN_NOT_SET", "API_SAYS", "API_NOT_ASKED", "CANNOT_READ", "Refused", "key_state", "token_state",
-           "panel", "check_key", "small_client", "write_value", "read_value", "BURST", "PER_SECOND"]
+           "panel", "check_key", "small_client", "write_value", "read_value", "own_copies", "BURST", "PER_SECOND"]
