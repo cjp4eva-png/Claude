@@ -212,7 +212,7 @@ class HoldingsAndWatchlistTests(MarketBase):
         self.assertFalse(bank["observed"], "the failed area is recorded as not observed - never as empty")
         self.assertIn("500", bank["error"])
 
-    def test_the_fast_lane_is_manual_plus_holdings_restricted_to_tradable(self) -> None:
+    def test_the_fast_lane_is_what_he_watches_restricted_to_tradable(self) -> None:
         self.watchlist.add(3, name="Three")
         self.watchlist.add(99999, name="Not tradable")
         recorder = self.recorder()
@@ -267,7 +267,10 @@ class HoldingsAndWatchlistTests(MarketBase):
         self.assertTrue(read.hero_points_usable, "this world's API answers with real hero points")
         self.assertEqual({"0-1", "0-2"}, read.hero_points_taken("Bearington"))
         self.assertEqual([], run.problems)
-        self.assertEqual([2, 3, 5, 9], recorder.watch_ids(), "19721 and 99999 are not in the tradable index")
+        # Since block 18 (section 3) what he holds rides the hourly full book;
+        # the five-minute lane is his list, his conditions, the flips list and
+        # his open orders - here his manual list alone.
+        self.assertEqual([3], recorder.watch_ids(), "held items are no longer on the five-minute lane")
         # The two cycles wrote the account snapshot the graph reads.
         from compass.account import AccountState
         state = AccountState.load(self.settings.storage.directory)
@@ -291,10 +294,10 @@ class HoldingsAndWatchlistTests(MarketBase):
         self.assertEqual(2, len(self.transport.calls_to("/v2/characters?ids=")),
                          "once per cycle: the fast one for the plan's fields, the slow one whole")
         run = recorder.run_job(recorder.jobs["listings-watch"])
-        self.assertEqual(4, run.records)
+        self.assertEqual(1, run.records)
         header, rows, _ = read_snapshot(self.snapshots("listings-watch")[0])
         self.assertEqual("watch", header["scope"])
-        self.assertEqual([2, 3, 5, 9], sorted(r["id"] for r in rows))
+        self.assertEqual([3], sorted(r["id"] for r in rows))
 
     def test_a_fast_cycle_does_not_erase_what_the_slow_one_read(self) -> None:
         """The plan reads achievements; most snapshots no longer carry any.
@@ -325,7 +328,8 @@ class HoldingsAndWatchlistTests(MarketBase):
         recorder = self.recorder()
         recorder.run_job(recorder.jobs["holdings"])
         again = self.recorder()
-        self.assertEqual([2, 5, 9], again.watch_ids())
+        self.assertEqual({2, 5, 9, 19721, 99999} & set(self.tradable), again._holdings_ids & set(self.tradable))
+        self.assertEqual([], again.watch_ids(), "held, not watched: the hourly full book reads them (block 18)")
 
     def test_a_key_without_inventory_permission_disables_holdings_plainly(self) -> None:
         self.transport.replace("/v2/tokeninfo", [Stub(body={"id": "x", "name": "k", "permissions": ["account"]})] * 5)
@@ -367,7 +371,9 @@ class ScheduleTests(MarketBase):
         self.assertEqual(["holdings", "account", "transactions", "listings-watch", "prices", "listings"], first,
                          "everything is due on the first pass; holdings feeds the watch sweep, "
                          "and ACCOUNT_SYNC jobs go before MARKET_SWEEP")
-        self.assertEqual(3, runs[3].records, "the first watch sweep already covers what the account holds")
+        # Since block 18 (section 3) the watch sweep reads the items he watches, the
+        # flips list and his open orders - nothing here yet - not what he holds.
+        self.assertEqual(0, runs[3].records, "nothing watched yet: what he holds rides the hourly full book")
         self.assertIn("cannot read trading-post transactions", runs[2].error or "",
                       "this key lacks tradingpost: the job says so and records nothing")
         self.clock.advance(5 * 60 + 1)

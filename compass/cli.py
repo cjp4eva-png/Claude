@@ -883,7 +883,15 @@ def cmd_market_status(args: argparse.Namespace) -> int:
         print(f"  requests made          {health.get('requests_made', 0):,}"
               f"   rate limited {counted(limiter.get('rate_limit_hits', 0), 'time')}")
         wl = health.get("watchlist") or {}
-        line = f"  fast lane              {wl.get('manual', 0)} manual + {wl.get('holdings', 0)} held"
+        # The five-minute lane since block 18 (section 3): the items he watches,
+        # the flips list and his open orders; what he holds rides the hourly book.
+        if "lane" in wl:
+            line = (f"  fast lane              {counted(wl.get('lane', 0), 'item')}: {wl.get('manual', 0)} manual, "
+                    f"{wl.get('conditions', 0)} watched, {wl.get('flips', 0)} flips, {wl.get('orders', 0)} open orders")
+            if wl.get("lane_stale"):
+                line += f"   ({wl['lane_stale']})"
+        else:
+            line = f"  fast lane              {wl.get('manual', 0)} manual + {wl.get('holdings', 0)} held"
         if wl.get("holdings_reason"):
             line += f"   ({wl['holdings_reason']})"
         print(line)
@@ -989,13 +997,15 @@ def cmd_watch_list(args: argparse.Namespace) -> int:
     entries = watchlist.entries()
     print(f"Watchlist file: {watchlist.path}")
     if not entries:
-        print(f"{INFO} No manual items. Everything the account holds is watched automatically; "
+        print(f"{INFO} No manual items. The five-minute lane also takes your watch conditions, the flips list "
+              f"and your open orders and listings; what you hold rides the hourly full book; "
               f"add more with:  python -m compass watch add \"Item Name\"")
         return 0
     for item_id, entry in entries:
         note = f"   {entry['note']}" if entry.get("note") else ""
         print(f"  {item_id:>7}  {entry.get('name') or '(name unknown)'}{note}")
-    print(f"{OK} {counted(len(entries), 'manual item')}, plus everything the account holds.")
+    print(f"{OK} {counted(len(entries), 'manual item')}, plus your watch conditions, the flips list "
+          f"and your open orders and listings.")
     return 0
 
 
@@ -2813,7 +2823,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--qty", type=int, default=1, help="how many (default 1)")
     p.set_defaults(func=cmd_cost)
 
-    watch = sub.add_parser("watch", help="the manual watchlist (holdings are watched automatically)").add_subparsers(dest="watch_command")
+    watch = sub.add_parser("watch", help="the manual watchlist (the five-minute lane adds your watch conditions, the flips list and your open orders)").add_subparsers(dest="watch_command")
     p = watch.add_parser("list", help="show the manual watchlist")
     p.set_defaults(func=cmd_watch_list)
     p = watch.add_parser("add", help="add an item by id or exact name")

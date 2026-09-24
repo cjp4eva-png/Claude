@@ -39,7 +39,7 @@ class Watchlist:
 
     def save(self) -> Path:
         return write_json_atomically(self.path, {
-            "note": "Items to snapshot every few minutes, on top of everything the account holds. "
+            "note": "Items to snapshot every few minutes, on top of your watch conditions, the flips list and your open orders and listings. "
                     "Edit with 'python -m compass watch add / remove'.",
             "items": {str(k): v for k, v in sorted(self.items.items())},
         })

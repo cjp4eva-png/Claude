@@ -35,7 +35,7 @@ import threading
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Mapping, Sequence
+from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from gw2api.client import GW2Client, chunked
 from gw2api.clock import Clock, SystemClock
@@ -48,7 +48,7 @@ from gw2api.storage import TROUBLES, SweepState, StateStore, fingerprint, why_no
 
 from . import shared
 from .account import FAST_AREAS, SLOW_AREAS, fetch_account_rows, fetch_characters
-from .archive import SnapshotWriter, growth_report
+from .archive import SnapshotWriter, growth_report, iter_snapshot
 from .maps import position as position_feed
 from .maps.places import map_names
 from .maps.position import Listener as PositionListener
@@ -57,6 +57,7 @@ from .watchlist import Watchlist
 from .moves import MovesFolder, MovesStore
 from .series import SeriesStore
 from .transactions import TRANSACTION_FEATURES, current_fingerprint, fetch_transactions, prune_known
+from .manifest import parse_time
 from .wholefile import UNREADABLE
 
 
@@ -95,6 +96,14 @@ EXCHANGE_COIN_LADDER = (100_000, 1_000_000, 10_000_000, 100_000_000)      # 10g,
 EXCHANGE_GEM_LADDER = (100, 1_000, 10_000)
 
 HEALTH_FILENAME = "market-health.json"
+#: The five-minute lane (block 18, section 3): its file, a plain file of this PC
+#: (never merged, never published), what its job says it reads, and when the
+#: flips list on it counts as old.
+LANE_FILENAME = "five-minute-lane.json"
+LANE_WORDS = "order-book depth for the items you watch, the flips list and your open orders and listings"
+LANE_STALE_HOURS = 3
+LANE_STALE_WORDS = "the flips list on the five-minute lane was worked out at {when}, more than {hours} hours ago"
+LANE_NO_FLIPS_YET = "the flips list has not been worked out for the five-minute lane yet"
 SCHEDULE_FILENAME = "market-schedule.json"
 KNOWN_TRANSACTIONS_FILENAME = "transactions-known.json"
 #: How long the list of tradable item ids is reused before being re-fetched.
@@ -205,7 +214,7 @@ class MarketRecorder:
                 "your own trading-post buys, sells, open orders and delivery box (feeds the cost basis)"),
             Job("listings-watch", "listings-watch", "commerce/listings", "watch",
                 market.watchlist_interval_minutes, Priority.ACCOUNT_SYNC,
-                "order-book depth for the watchlist and everything held"),
+                LANE_WORDS),
             Job("prices", "prices", "commerce/prices", "full",
                 market.prices_interval_minutes, Priority.MARKET_SWEEP,
                 "best buy and sell for every tradable item"),
@@ -230,7 +239,8 @@ class MarketRecorder:
         self.moves = MovesStore(self.state_dir / "series", log=self.log)
         self.moves_folder = MovesFolder(self.moves, self.archive_root / "listings", log=self.log,
                                         on_folded=lambda: self._publish("series"),
-                                        cut=getattr(settings.market, "book_levels", None))
+                                        cut=getattr(settings.market, "book_levels", None),
+                                        after_fold=self.work_out_the_lane)
         # Raw books and prices more than seven days old move to the NAS, hourly,
         # between sweeps.  Nothing is removed from this PC without a checked copy.
         from .archive_move import ArchiveMover
@@ -272,6 +282,12 @@ class MarketRecorder:
         self.cycles = 0
         self._tradable: tuple[list[int], float] | None = None
         self._holdings_ids: set[int] = set(self.schedule.get("_holdings", {}).get("ids", []))
+        #: The five-minute lane's file is written by the fold's thread (the flips
+        #: list, hourly) and by the lane's own run (the rest): one at a time.
+        self._lane_lock = threading.Lock()
+        #: His open orders as last read: the snapshot they came from (its name,
+        #: size and time) and the items, so an unchanged snapshot is not read again.
+        self._orders_seen: tuple[Any, set[int]] = (None, set())
         #: The rows of the last sweep for the items he is watching, kept as they
         #: went past so his conditions can be decided without re-reading a file.
         self._watched_rows: dict[str, dict[int, dict[str, Any]]] = {}
@@ -300,15 +316,117 @@ class MarketRecorder:
         return ids
 
     def watch_ids(self) -> list[int]:
-        """Manual watchlist, current holdings and everything he is watching for.
+        """The five-minute lane: exactly the ids of the lane's file.
 
-        A watch condition about depth is a question about the order book, and
-        the order book is only read for the fast lane: an item he asked to be
-        told about joins it for as long as he is asking.
+        Since block 18 (section 3) the lane is the items he watches - his manual
+        list and his watch conditions - the fast flips list and the items of his
+        open buy orders and sell listings, cut to what the trading post lists.
+        Everything else he holds rides the hourly full book.  The flips list is
+        worked out by this recorder after every hourly book (``work_out_the_lane``);
+        until the first one, the lane is the other three.
         """
-        tradable = set(self.tradable_ids())
-        return sorted((self.watchlist.ids() | self._holdings_ids | self.condition_ids())
-                      & tradable)
+        return list(self.lane_now()["ids"])
+
+    @property
+    def lane_path(self) -> Path:
+        return self.state_dir / LANE_FILENAME
+
+    def read_lane(self) -> dict[str, Any]:
+        """The lane's file as written, or nothing: a plain file of this PC."""
+        from .wholefile import read_whole
+
+        found = read_whole(self.lane_path, what="the five-minute lane", log=self.log)
+        return dict(found.data) if isinstance(found.data, dict) else {}
+
+    def open_order_ids(self) -> set[int]:
+        """The items of his open buy orders and sell listings, off the newest
+        finished transactions snapshot on this PC that read them - what is open
+        is that snapshot's alone, as the ledger has it.  Only the newest files
+        are opened (newest first, until one answers), never his whole history."""
+        from .shared import whole_files
+        from .transactions import CURRENT_AREAS
+
+        try:
+            for path in reversed(whole_files(self.archive_root / "transactions")):
+                stat = path.stat()
+                stamp = (str(path), stat.st_size, stat.st_mtime_ns)
+                if stamp == self._orders_seen[0]:
+                    return set(self._orders_seen[1])
+                _, rows, trailer = iter_snapshot(path)
+                ids: set[int] = set()
+                answered = False
+                for row in rows:
+                    kind = row.get("kind")
+                    if kind in CURRENT_AREAS:
+                        answered = True
+                        ids.add(int(row["item_id"]))
+                    elif kind == "area" and str(row.get("area")) in CURRENT_AREAS and row.get("observed"):
+                        answered = True
+                if trailer.get("complete", False) and answered:
+                    self._orders_seen = (stamp, ids)
+                    return set(ids)
+        except Exception as exc:                     # noqa: BLE001 - never a reason the lane stops
+            self.log.warning("open orders could not be read for the lane: %s", exc)
+        return set(self._orders_seen[1])
+
+    def lane_now(self, *, flips: Iterable[int] | None = None, at: str | None = None) -> dict[str, Any]:
+        """The lane as it stands, written to its file when it changed: his manual
+        list, his conditions and his open orders read now, the flips list from
+        the last time it was worked out (or ``flips`` when it just was)."""
+        with self._lane_lock:
+            held = self.read_lane()
+            tradable = set(self.tradable_ids())
+            manual = sorted(int(i) for i in self.watchlist.ids() if int(i) in tradable)
+            conditions = sorted(int(i) for i in self.condition_ids() if int(i) in tradable)
+            orders = sorted(int(i) for i in self.open_order_ids() if int(i) in tradable)
+            if flips is not None:
+                listed, flips_at = sorted({int(i) for i in flips if int(i) in tradable}), at
+            else:
+                listed, flips_at = [int(i) for i in held.get("flips") or ()], held.get("at")
+            lane = {"at": flips_at, "manual": manual, "conditions": conditions, "flips": listed,
+                    "orders": orders, "ids": sorted(set(manual) | set(conditions) | set(listed) | set(orders))}
+            if {k: held.get(k) for k in lane} != lane:
+                from .wholefile import save_whole
+
+                try:
+                    save_whole(self.lane_path, lane, log=self.log)
+                except OSError as exc:
+                    self.log.warning("the five-minute lane could not be written: %s", exc)
+            return lane
+
+    def work_out_the_lane(self) -> None:
+        """The fast flips list, worked out here after the fold (block 18, section
+        3), onto the lane.  While the fold cannot answer yet the lane keeps the
+        list it had; the window's own flips box is not touched."""
+        from .flips import find
+
+        try:
+            rows, looked = find(archive_dir=self.archive_root, moves=self.moves,
+                                reference_dir=self.settings.reference.directory, items={}, now=self.clock.now())
+        except Exception as exc:                     # noqa: BLE001 - the lane keeps what it had
+            self.log.warning("the flips list could not be worked out for the lane: %s", exc)
+            return
+        if looked.get("counting"):
+            self.log.info("flips list for the lane waits %s", fields(why=looked["counting"]))
+            return
+        lane = self.lane_now(flips=[f.item_id for f in rows], at=self.clock.now().isoformat())
+        self.log.info("five-minute lane %s", fields(flips=len(lane["flips"]), lane=len(lane["ids"])))
+
+    def lane_health(self) -> dict[str, Any]:
+        """The lane's counts for the health file, and whether its flips list is stale."""
+        lane = self.read_lane()
+        said = {part: len(lane.get(part) or ()) for part in ("manual", "conditions", "flips", "orders")}
+        said["lane"] = len(lane.get("ids") or ())
+        said["lane_at"] = lane.get("at")
+        stale = ""
+        if lane.get("at"):
+            at = parse_time(str(lane["at"]))
+            if at is not None and (self.clock.now() - at).total_seconds() > LANE_STALE_HOURS * 3600:
+                stale = LANE_STALE_WORDS.format(when=at.astimezone().strftime("%H:%M"), hours=LANE_STALE_HOURS)
+        elif lane:
+            stale = LANE_NO_FLIPS_YET
+        said["lane_stale"] = stale
+        return said
 
     def condition_ids(self) -> set[int]:
         """The items on his Market watch list.  Read, never written."""
@@ -1595,7 +1713,9 @@ class MarketRecorder:
             "api_key_words": self.key_words(),
             "game_build": self.client.cache.game_build,
             "watchlist": {
-                "manual": len(self.watchlist.ids()),
+                # The five-minute lane (block 18, section 3): each part and the
+                # lane; "holdings" stays for the holdings job.
+                **self._lane_health_safely(),
                 "holdings": len(self._holdings_ids),
                 "holdings_available": holdings_ok,
                 "holdings_reason": holdings_reason,
@@ -1656,6 +1776,12 @@ class MarketRecorder:
             # messages today, the last one's time and the raw file's path.
             "drf": self._drf_health(),
         }
+
+    def _lane_health_safely(self) -> dict[str, Any]:
+        try:
+            return self.lane_health()
+        except Exception:                        # noqa: BLE001 - a line of the health file is never what fails
+            return {"manual": len(self.watchlist.ids())}
 
     def _drf_health(self) -> dict[str, Any]:
         try:

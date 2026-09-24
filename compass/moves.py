@@ -430,8 +430,12 @@ class MovesFolder:
 
     def __init__(self, store: MovesStore, listings_dir: str | Path, *, log: Any = None,
                  on_folded: Callable[[], None] | None = None,
-                 clock: Callable[[], float] = time.monotonic, cut: int | None = None) -> None:
+                 clock: Callable[[], float] = time.monotonic, cut: int | None = None,
+                 after_fold: Callable[[], None] | None = None) -> None:
         self.store = store
+        #: Run on the fold's own thread right after each fold: the recorder works
+        #: the five-minute lane's flips list out here (block 18, section 3).
+        self.after_fold = after_fold
         #: Both books of a pair are cut to this many levels a side before they are
         #: compared (block 18, section 2): the recorder keeps only the top of each
         #: book now, and the pair that spans that change - a whole book before, a
@@ -558,6 +562,12 @@ class MovesFolder:
                 self.log.warning("moves fold stopped: %s", exc)
         finally:
             self.doing = ""
+        if self.after_fold is not None and not self._stop.is_set():
+            try:
+                self.after_fold()
+            except Exception as exc:                 # noqa: BLE001 - never the fold's problem
+                if self.log is not None:
+                    self.log.warning("after the fold: %s", exc)
 
     def health(self) -> dict[str, Any]:
         said = self.store.health()
