@@ -187,6 +187,355 @@ def store_dates_unknown(asked: Iterable[str]) -> str:
     return NO_STORE_DATES
 
 
+# -- what is in a box (block 17, section 1a) ----------------------------------
+#
+# A box of lasting things - Braham's Heavy Armor Skin, a mini three-pack, a
+# backpack set - read "used up, nothing to own" on the gem store, because the
+# rule took the API's Container type as used up (76 rows on 23 September).  A
+# box is answered through what is in it, the way the catalogue's bundles are,
+# and what is in it is asked of every place that lists it, in this order.
+
+#: A gem store box no source on disk lists the contents of.  His words, 23 Sep.
+NO_BOX_CONTENTS = "not known: no source lists what is in this box"
+#: Every place that can list what is in a box, in the order they are asked.  The
+#: API's own item never lists a container's contents today; it is asked all the
+#: same, so the day it does, it answers.
+BOX_CONTENT_SOURCES: tuple[str, ...] = ("the store's own list", "the game's API", "the wiki's facts", "gw2.app")
+#: How a part comes out of its box: all of them, one he chooses, or one at random.
+GUARANTEED, CHOICE, CHANCE = "guaranteed", "choice", "chance"
+
+
+def box_contents_unknown(asked: Iterable[str]) -> str:
+    """NO_BOX_CONTENTS - said only once every place that lists a box's contents was asked."""
+    missing = [one for one in BOX_CONTENT_SOURCES if one not in set(asked)]
+    if missing:
+        raise ValueError("not every place that lists a box's contents was asked: " + ", ".join(missing))
+    return NO_BOX_CONTENTS
+
+
+@dataclass(frozen=True)
+class BoxPart:
+    """One thing that comes out of a box: its name, its API item where one is
+    joined, and how it comes out (GUARANTEED, CHOICE or CHANCE)."""
+
+    name: str
+    item_id: int | None
+    chance: str = GUARANTEED
+    #: A currency of his wallet (Trade Contract), which is spent, never owned.
+    currency: bool = False
+
+
+@dataclass(frozen=True)
+class Box:
+    """What is in one box, and who said so."""
+
+    parts: tuple[BoxPart, ...] = ()
+    #: The place that listed the parts (one of BOX_CONTENT_SOURCES), "" when none did.
+    listed_by: str = ""
+    #: Every place asked, in order - all of them when none listed anything.
+    asked: tuple[str, ...] = ()
+
+    @property
+    def random(self) -> bool:
+        """One part at random: a dye kit, a mini egg, a mystery box."""
+        return any(part.chance == CHANCE for part in self.parts)
+
+    @property
+    def choice(self) -> bool:
+        """One part of his choosing: a voucher, a selection box."""
+        return any(part.chance == CHOICE for part in self.parts)
+
+    @property
+    def whole(self) -> bool:
+        """Every part comes out of it: a box of things."""
+        return bool(self.parts) and not self.random and not self.choice
+
+    @property
+    def unknown(self) -> str:
+        """NO_BOX_CONTENTS when no place listed anything, else ""."""
+        return box_contents_unknown(self.asked) if not self.parts else ""
+
+
+def _chance_of(said: Any) -> str:
+    text = str(said or "").strip().lower()
+    if text in ("", "guaranteed"):
+        return GUARANTEED
+    return CHOICE if text == "choice" else CHANCE
+
+
+class _WikiBoxes:
+    """The wiki's "Contains item" facts turned round - a box's page to what is in
+    it - and its "Has game id" facts both ways, read from the facts file once per
+    change of it.  Only those two properties' lines are parsed: the file is a
+    quarter of a gigabyte and the rest of it is not needed here."""
+
+    def __init__(self, path: Path) -> None:
+        self.contains: dict[str, list[tuple[str, str, bool]]] = {}
+        self.ids_of_page: dict[str, list[int]] = {}
+        self.pages_of_id: dict[int, list[str]] = {}
+        if not path.is_file():
+            return
+        with path.open(encoding="utf-8") as handle:
+            for line in handle:
+                if '"property": "Contains item",' in line:
+                    kind = "contains"
+                elif '"property": "Has game id",' in line:
+                    kind = "id"
+                else:
+                    continue
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                page = str(row.get("key") or row.get("page") or "")
+                if not page:
+                    continue
+                extra = row.get("extra") or {}
+                if kind == "id":
+                    value = str(row.get("value") or "")
+                    if value.isdigit():
+                        self.ids_of_page.setdefault(page, []).append(int(value))
+                        self.pages_of_id.setdefault(int(value), []).append(page)
+                    continue
+                chance = (extra.get("Has contained item chance") or [""])[0]
+                closed = str((extra.get("Has availability") or [""])[0]).strip().lower() not in ("", "current")
+                for box in extra.get("Contained in") or ():
+                    self.contains.setdefault(str(box), []).append((page, _chance_of(chance), closed))
+
+
+class _ItemLines:
+    """Every API item on disk, found by id or by name without holding them all:
+    where each one's line starts in the items file, read once per change of the
+    file (half a second for 74,000 items), and the line itself read when asked."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self.at: dict[int, int] = {}
+        self.named: dict[str, list[int]] = {}
+        self._kept: dict[int, dict[str, Any] | None] = {}
+        if not path.is_file():
+            return
+        with path.open("rb") as handle:
+            where = 0
+            for line in handle:
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    row = None
+                if isinstance(row, Mapping):
+                    row = row.get("data", row) if isinstance(row.get("data"), Mapping) else row
+                    if row.get("id") is not None and "_compass" not in row:
+                        self.at[int(row["id"])] = where
+                        self.named.setdefault(str(row.get("name") or ""), []).append(int(row["id"]))
+                where += len(line)
+
+    def get(self, item_id: int) -> dict[str, Any] | None:
+        if item_id in self._kept:
+            return self._kept[item_id]
+        found = None
+        where = self.at.get(int(item_id))
+        if where is not None:
+            try:
+                with self.path.open("rb") as handle:
+                    handle.seek(where)
+                    row = json.loads(handle.readline())
+                found = dict(row.get("data", row) if isinstance(row.get("data"), Mapping) else row)
+            except (OSError, ValueError):
+                found = None
+        self._kept[item_id] = found
+        return found
+
+
+_ITEM_LINES: dict[str, tuple[Any, _ItemLines]] = {}
+
+
+def _item_lines(reference_dir: Path) -> _ItemLines:
+    path = Path(reference_dir) / "api-items" / "items.jsonl"
+    try:
+        stamp: Any = path.stat().st_mtime_ns
+    except OSError:
+        stamp = None
+    kept = _ITEM_LINES.get(str(path))
+    if kept is not None and kept[0] == stamp:
+        return kept[1]
+    found = _ItemLines(path)
+    _ITEM_LINES.clear()
+    _ITEM_LINES[str(path)] = (stamp, found)
+    return found
+
+
+_WIKI_BOXES: dict[str, tuple[Any, _WikiBoxes]] = {}
+
+
+def _wiki_boxes(reference_dir: Path) -> _WikiBoxes:
+    path = Path(reference_dir) / "wiki-requirements" / "requirements.jsonl"
+    try:
+        stamp: Any = path.stat().st_mtime_ns
+    except OSError:
+        stamp = None
+    kept = _WIKI_BOXES.get(str(path))
+    if kept is not None and kept[0] == stamp:
+        return kept[1]
+    found = _WikiBoxes(path)
+    _WIKI_BOXES.clear()
+    _WIKI_BOXES[str(path)] = (stamp, found)
+    return found
+
+
+class BoxContents:
+    """What is in a box, asked of every place that lists it (block 17, 1a).
+
+    The store's own list first (a catalogue bundle's contents, handed in by the
+    caller, who holds the catalogue), then the API's item, then the wiki's
+    "Contains item" facts (the box's page by its game id, else by its name),
+    then gw2.app's page for the box.  The first place that lists anything
+    answers; the parts are joined to API items by the wiki's own game id, else
+    by the one item of exactly that name, else left as a name."""
+
+    def __init__(self, *, reference_dir: str | Path, items_by_id: Mapping[int, Mapping[str, Any]],
+                 items_by_name: Mapping[str, Sequence[Mapping[str, Any]]], gw2app: Any = None) -> None:
+        self.reference_dir = Path(reference_dir)
+        self.items_by_id = items_by_id
+        self.items_by_name = items_by_name
+        self.gw2app = gw2app
+        self._wiki: _WikiBoxes | None = None
+        self._lines: _ItemLines | None = None
+        self._asked: dict[tuple[Any, ...], Box] = {}
+
+    @property
+    def wiki(self) -> _WikiBoxes:
+        if self._wiki is None:
+            self._wiki = _wiki_boxes(self.reference_dir)
+        return self._wiki
+
+    @property
+    def lines(self) -> _ItemLines:
+        if self._lines is None:
+            self._lines = _item_lines(self.reference_dir)
+        return self._lines
+
+    @property
+    def currencies(self) -> set[str]:
+        """The wallet's currencies by name, lower case: a part that is one is spent."""
+        if getattr(self, "_currencies", None) is None:
+            names: set[str] = set()
+            path = self.reference_dir / "api-currencies" / "currencies.jsonl"
+            try:
+                with path.open(encoding="utf-8") as handle:
+                    for line in handle:
+                        try:
+                            row = json.loads(line)
+                        except ValueError:
+                            continue
+                        row = row.get("data", row) if isinstance(row.get("data"), Mapping) else row
+                        if row.get("name"):
+                            names.add(str(row["name"]).strip().lower())
+            except OSError:
+                pass
+            self._currencies: set[str] | None = names
+        return self._currencies or set()
+
+    def item(self, item_id: int | None) -> Mapping[str, Any] | None:
+        """The API's own record of any item - a part is rarely a thing of the store."""
+        if item_id is None:
+            return None
+        return self.items_by_id.get(int(item_id)) or self.lines.get(int(item_id))
+
+    def of(self, item_id: int | None, names: Sequence[str] = (),
+           catalogue: Sequence[tuple[str, int | None]] = ()) -> Box:
+        """What is in the box with this item id (and these names): a Box."""
+        key = (item_id, tuple(names), tuple(catalogue))
+        kept = self._asked.get(key)
+        if kept is None:
+            kept = self._asked[key] = self._ask(item_id, names, catalogue)
+        return kept
+
+    def _ask(self, item_id: int | None, names: Sequence[str],
+             catalogue: Sequence[tuple[str, int | None]]) -> Box:
+        asked: list[str] = []
+        for source in BOX_CONTENT_SOURCES:
+            asked.append(source)
+            if source == "the store's own list":
+                parts: tuple[BoxPart, ...] = tuple(BoxPart(name=str(n), item_id=i) for n, i in catalogue)
+            elif source == "the game's API":
+                parts = self._from_the_api(item_id)
+            elif source == "the wiki's facts":
+                parts = self._from_the_wiki(item_id, names)
+            else:
+                parts = self._from_gw2app(item_id)
+            parts = tuple(p for p in parts if item_id is None or p.item_id != int(item_id))
+            if parts:
+                return Box(parts=parts, listed_by=source, asked=tuple(asked))
+        return Box(parts=(), listed_by="", asked=tuple(asked))
+
+    def _from_the_api(self, item_id: int | None) -> tuple[BoxPart, ...]:
+        item = self.item(item_id)
+        listed = ((item or {}).get("details") or {}).get("contents") or ()
+        out = []
+        for one in listed if isinstance(listed, list) else ():
+            found = self.item(int(one.get("id") or 0)) if isinstance(one, Mapping) else None
+            if found is not None:
+                out.append(BoxPart(name=str(found.get("name") or ""), item_id=int(found["id"])))
+        return tuple(out)
+
+    def _from_the_wiki(self, item_id: int | None, names: Sequence[str]) -> tuple[BoxPart, ...]:
+        wiki = self.wiki
+        pages = list(wiki.pages_of_id.get(int(item_id), ())) if item_id is not None else []
+        pages += [str(n) for n in names if n]
+        for page in dict.fromkeys(pages):
+            facts = wiki.contains.get(page) or []
+            current = [f for f in facts if not f[2]] or facts
+            parts = []
+            for name, chance, _closed in current:
+                joined = self._item_of_page(name)
+                parts.append(BoxPart(name=name, item_id=joined, chance=chance,
+                                     currency=joined is None and name.strip().lower() in self.currencies))
+            parts = [p for p in parts if item_id is None or p.item_id != int(item_id)]
+            if parts:
+                return tuple(parts)
+        return ()
+
+    def _item_of_page(self, page: str) -> int | None:
+        """The API item a wiki page is: its own game id (the one of that name where
+        it carries several), else the one item of exactly that name."""
+        ids = [i for i in dict.fromkeys(self.wiki.ids_of_page.get(page, ())) if i in self.lines.at]
+        if len(ids) == 1:
+            return ids[0]
+        plain = re.sub(r"\s*\([^)]*\)\s*$", "", page).strip()
+        named = [i for i in ids if str((self.item(i) or {}).get("name") or "") in (page, plain)]
+        if named:
+            return min(named)
+        if ids:
+            return min(ids)
+        for name in (page, plain):
+            found = self.lines.named.get(name) or ()
+            if len(found) == 1:
+                return int(found[0])
+        return None
+
+    def _from_gw2app(self, item_id: int | None) -> tuple[BoxPart, ...]:
+        if item_id is None or self.gw2app is None:
+            return ()
+        try:
+            page = self.gw2app.page(int(item_id)) or {}
+        except Exception:                                # noqa: BLE001 - no page is no answer
+            return ()
+        data = page.get("data", page) if isinstance(page, Mapping) else {}
+        out = []
+        for entry in (data or {}).get("usedIn") or ():
+            body = entry.get("containeritem") if isinstance(entry, Mapping) else None
+            if not isinstance(body, Mapping):
+                continue
+            holder = body.get("container") or {}
+            if int(holder.get("item_id") or 0) != int(item_id):
+                continue
+            made = body.get("output_item") or {}
+            out.append(BoxPart(name=str(made.get("name") or ""),
+                               item_id=int(body.get("output_item_id") or 0) or None,
+                               chance=_chance_of(body.get("chance_kind"))))
+        return tuple(out)
+
+
 #: What a row's "kind" column reads for each way this lookup can find.
 CRAFT, FORGE, COMBINE, BUY, OPEN, EARN, VISIT, SALVAGE, GET = (
     "craft", "forge", "combine", "buy", "open", "earn", "visit", "salvage", "get")
@@ -1215,4 +1564,6 @@ __all__ = ["Everywhere", "Way", "Ingredient", "SENTENCES", "NOT_KNOWN_ROW", "NOT
            "NOT_KNOWN_UNLOCK", "CANNOT_TELL", "NO_TIME", "NO_TIMER", "no_time", "NO_STORE_PRICE",
            "NO_STORE_DATES", "NO_DISCOUNT", "STORE_PRICE_SOURCES",
            "STORE_DATE_SOURCES", "store_price_unknown", "store_dates_unknown",
+           "NO_BOX_CONTENTS", "BOX_CONTENT_SOURCES", "box_contents_unknown", "BoxContents", "Box", "BoxPart",
+           "GUARANTEED", "CHOICE", "CHANCE",
            "CRAFT", "FORGE", "COMBINE", "BUY", "OPEN", "EARN", "VISIT", "SALVAGE", "GET"]

@@ -251,6 +251,17 @@ class Sources:
     unlocks: Any = None
     #: The one lookup the hover's "other ways to get it" asks, made when first asked.
     _look: Any = field(default=None, repr=False)
+    #: What is in a box, asked of every place that lists it (block 17, 1a); made when first asked.
+    _boxes: Any = field(default=None, repr=False)
+
+    def boxes(self) -> Any:
+        """The one lookup of what is in a box (compass.everywhere.BoxContents)."""
+        if self._boxes is None:
+            from .everywhere import BoxContents
+
+            self._boxes = BoxContents(reference_dir=self.reference_dir, items_by_id=self.items_by_id,
+                                      items_by_name=self.items_by_name, gw2app=self.gw2app)
+        return self._boxes
 
     def gw2app_price(self, item_id: int | None) -> tuple[int, int] | None:
         """gw2.app's "Gem Store" seller for this item: (gems, how many), the smallest offer."""
@@ -697,6 +708,20 @@ def one_per_thing(found: list[Thing]) -> list[Thing]:
         if len({found[n].code for n in ones if found[n].code}) <= 1:
             for n in ones[1:]:
                 join(ones[0], n)
+    # One row per API item (block 17, section 1c).  Week 1 Black Lion Stolen
+    # Goods had three rows and the Customer Appreciation Package and the Dye
+    # Pack two each: their listings carry chat codes the API does not know
+    # (100988, 100990, 101006; 67278) or none, so each fell back to the API item
+    # of the same name, and the two joins above keep listings with different
+    # codes apart.  The item a row stands for is what he sees; two rows of one
+    # item are one thing.
+    by_item: dict[int, list[int]] = {}
+    for n, thing in enumerate(found):
+        if thing.item_id is not None:
+            by_item.setdefault(thing.item_id, []).append(n)
+    for ones in by_item.values():
+        for n in ones[1:]:
+            join(ones[0], n)
     groups: dict[int, list[Thing]] = {}
     for n, thing in enumerate(found):
         groups.setdefault(root(n), []).append(thing)

@@ -67,15 +67,36 @@ UNLOCK_DETAIL_TYPES = frozenset({"Unlock", "Transmutation", "MountRandomUnlock",
 #: The API's item types that are things held and kept.
 DURABLE_TYPES = frozenset({"Armor", "Weapon", "Back", "Trinket", "Gathering", "Bag", "UpgradeComponent"})
 
-#: The description says it unlocks something, or gives access to it, for good.
+#: The description says it unlocks something, or gives access to it, for good -
+#: an account upgrade ("all characters on your account") or a node, rack or board
+#: in his home instance, a supply drop requisition that signs his account up for
+#: weekly drops (block 17, section 1).
 _UNLOCK_WORDS = re.compile(r"\bunlock(s|ed|ing)?\b|\b(give|gives|grant|grants)\s+(you\s+)?(permanent\s+)?access\s+to\b"
-                           r"|\bfor your account\b|\bto your account\b", re.I)
-#: ...except a key that "will unlock one Black Lion Chest": that is used up.
-_KEY_WORDS = re.compile(r"\bkey\b.*\bunlock\b.*\bchest\b|\bunlock\b.*\bchest\b", re.I)
+                           r"|\bfor your account\b|\bto your account\b|\bon your account\b"
+                           r"|\b(in|to|within) your home instance\b|\bsign your account up\b", re.I)
+#: ...except a key that "will unlock one Black Lion Chest" ("Unlocks a Black Lion
+#: Chest", "use bandit skeleton keys to unlock the chests"): that is used up.
+_KEY_WORDS = re.compile(r"\bkey\b.*\bunlocks?\b.*\bchests?\b|\bunlocks?\b.*\bchests?\b", re.I)
+#: ...and a pass or a tool that runs out ("Expires two weeks after first use",
+#: "Single-use item."): used up, whatever access it grants meanwhile.
+_SPENT_WORDS = re.compile(r"\bexpires?\b|\bsingle-use\b", re.I)
+#: A gizmo that takes other things in trade: "trade candy corn for ...".
+_TRADES_FOR = re.compile(r"\btrade\b.+\bfor\b", re.I)
 #: The description says it is kept: never runs out.
 _DURABLE_WORDS = re.compile(r"\bunlimited\b|\binfinite\b|\bpermanent(ly)?\b|\bnever (runs out|breaks)\b", re.I)
 _TOME = re.compile(r"\bEmote Tome\b", re.I)
 _TAGS = re.compile(r"<[^>]+>")
+#: The API's details.type of a random unlock: a mount licence, a random wardrobe unlock.
+RANDOM_UNLOCK_TYPES = frozenset({"MountRandomUnlock", "RandomUnlock", "RandomUlock"})
+#: A box that says it gives one thing at random ("gives one random item", "identify
+#: a Common, Uncommon or Rare Dye").
+_RANDOM_WORDS = re.compile(r"\brandom(ly)?\b|\bidentify\b", re.I)
+#: A box whose effect runs out ("increases karma gained by 50% for one hour").
+_TIMED_WORDS = re.compile(r"\bfor (one|an?|\d+) (hour|minute|day|week)s?\b", re.I)
+#: The hover of a box answered through its parts names who listed them.
+FROM_PARTS = "{sources} · what is in it: {listed_by}"
+#: How deep a box inside a box is followed.
+BOX_DEPTH = 3
 
 
 @dataclass(frozen=True)
@@ -127,7 +148,12 @@ def what_it_is(thing: Any, sources: Any) -> tuple[str, str]:
         return UNLOCK, "the store's category " + sorted(cats & UNLOCK_CATEGORIES)[0]
     if detail in UNLOCK_DETAIL_TYPES or kind == "MiniPet" or details.get("unlock_type") or details.get("skins"):
         return UNLOCK, "the API's type " + "/".join(p for p in (kind, detail) if p)
-    if words and not is_key and _UNLOCK_WORDS.search(words):
+    # A box's description alone never makes it an unlock (block 17, section 1b):
+    # "Dyes can be unlocked for unlimited use" is written on kits that give one
+    # random dye.  What is in a box answers for a box.
+    if words and not is_key and kind != "Container" and _UNLOCK_WORDS.search(words):
+        if _SPENT_WORDS.search(words):
+            return CONSUMED, "it runs out"
         return UNLOCK, "its description"
     if not item and kind_of(thing, item) == STORY:
         return UNLOCK, "story and expansions"
@@ -145,6 +171,12 @@ def what_it_is(thing: Any, sources: Any) -> tuple[str, str]:
             return DURABLE, "a salvage-o-matic, fed by coin"
         if _DURABLE_WORDS.search(words) or _DURABLE_WORDS.search(thing.name or ""):
             return DURABLE, "it says it never runs out"
+        # A gizmo that opens a vendor and takes other things in trade is kept
+        # and used again: the gobblers ("Double-click to trade candy corn for a
+        # random Halloween transformation").  A claim ticket or a statuette also
+        # opens a vendor, but is itself what is exchanged: used up.
+        if kind == "Gizmo" and details.get("vendor_ids") and _TRADES_FOR.search(words):
+            return DURABLE, "a gizmo that takes things in trade"
     if cats & USED_UP_CATEGORIES:
         return CONSUMED, "the store's category " + sorted(cats & USED_UP_CATEGORIES)[0]
     if kind in ("Consumable", "Container", "Gizmo", "Tool", "Trophy", "CraftingMaterial"):
@@ -221,8 +253,8 @@ def _used_up() -> Yours:
 
 
 def yours_of(thing: Any, account: Any, sources: Any, by_guid: Mapping[str, Any] | None,
-             seen: Mapping[int, Seen], now: _dt.datetime | None = None) -> Yours:
-    """One row's "yours?", asked in block 16's order."""
+             seen: Mapping[int, Seen], now: _dt.datetime | None = None, depth: int = 0) -> Yours:
+    """One row's "yours?", asked in block 16's order, with block 17's boxes."""
     from . import gemstore
 
     answer = gemstore.yours_of(thing, account, sources, by_guid)
@@ -230,10 +262,25 @@ def yours_of(thing: Any, account: Any, sources: Any, by_guid: Mapping[str, Any] 
         return Yours(answer.words, bool(answer.owned), API, FROM_API)
     if thing.contents and thing.item is None:
         return _bundle(thing, account, sources, by_guid or {}, seen, now)
-    what, _ = what_it_is(thing, sources)
+    what, why = what_it_is(thing, sources)
+    item = thing.item or {}
+    kind, detail = str(item.get("type") or ""), str((item.get("details") or {}).get("type") or "")
+    if what == UNLOCK and _TOME.search(thing.name or ""):
+        return _unlock(thing, seen, now)
+    # A random unlock - a mount licence, a random dye kit - gives one thing he
+    # did not have and is gone: nothing to own (block 17, section 1b; his rule).
+    # So is a key, even one the API files as a box (Golden Black Lion Chest Key).
+    if detail in RANDOM_UNLOCK_TYPES or why == "a key":
+        return _used_up()
+    # A box is answered by what is in it - only a box: a consumable's wiki page
+    # can "contain" its own currency (Transmutation Charge), which is no box.
+    box = _box_of(thing, sources, by_guid) if kind == "Container" else None
+    if box is not None:
+        said = _a_box(thing, box, account, sources, seen, now, depth)
+        if said is not None:
+            return said
     if what == UNLOCK:
-        found = seen.get(int(thing.item_id)) if thing.item_id is not None else None
-        return _from_seen(found, now) if found is not None else _not_known()
+        return _unlock(thing, seen, now)
     if what == DURABLE:
         return _held(thing, account) or _not_known()
     if what == CONSUMED:
@@ -241,15 +288,76 @@ def yours_of(thing: Any, account: Any, sources: Any, by_guid: Mapping[str, Any] 
     return _not_known()
 
 
-def _bundle(thing: Any, account: Any, sources: Any, by_guid: Mapping[str, Any], seen: Mapping[int, Seen],
-            now: _dt.datetime | None) -> Yours:
-    """A bundle the API could not answer, through its parts: what is used up
-    leaves nothing to own; everything else must be answered, or nothing is."""
+def _unlock(thing: Any, seen: Mapping[int, Seen], now: _dt.datetime | None) -> Yours:
+    found = seen.get(int(thing.item_id)) if thing.item_id is not None else None
+    return _from_seen(found, now) if found is not None else _not_known()
+
+
+def _random_listing(thing: Any) -> bool:
+    """The store's own catalogue marks the thing as giving one at random."""
+    return any("random" in (one.entry.get("flags") or ()) for one in getattr(thing, "every", ()) or ())
+
+
+def _box_of(thing: Any, sources: Any, by_guid: Mapping[str, Any] | None) -> Any:
+    """What is in this thing, asked of every place that lists it; None where the
+    sources hold no lookup of boxes (a screen built without the reference)."""
+    look = getattr(sources, "boxes", None)
+    if look is None:
+        return None
+    catalogue = []
+    for guid in thing.contents:
+        part = (by_guid or {}).get(str(guid))
+        if part is not None and part is not thing:
+            catalogue.append((part.name, part.item_id))
+    names = [n for n in dict.fromkeys([thing.name, getattr(thing, "page", ""), *getattr(thing, "list_names", ()),
+                                       getattr(thing, "renamed_to", "")]) if n]
+    return look().of(thing.item_id, names, catalogue=catalogue)
+
+
+def _a_box(thing: Any, box: Any, account: Any, sources: Any, seen: Mapping[int, Seen],
+           now: _dt.datetime | None, depth: int) -> Yours | None:
+    """A box (block 17, section 1): one of all its parts is answered through them,
+    the way a bundle is; one at random or of his choosing is used up; a box whose
+    parts no place lists is NOT KNOWN - unless it says it gives one at random or
+    runs out, which is used up.  None: not a box after all."""
+    words = description_of(thing)
+    if box.random or box.choice:
+        return _used_up()
+    if box.whole:
+        if depth >= BOX_DEPTH:
+            return _not_known()
+        answers = []
+        for part in box.parts:
+            if part.currency:
+                answers.append(_used_up())
+                continue
+            item = sources.boxes().item(part.item_id) if part.item_id else None
+            if item is None:
+                answers.append(_not_known())
+                continue
+            answers.append(yours_of(_part(item), account, sources, None, seen, now, depth + 1))
+        said = _of_parts(answers)
+        return Yours(said.words, said.owned, said.state,
+                     FROM_PARTS.format(sources=said.source, listed_by=box.listed_by))
+    if str((thing.item or {}).get("type") or "") != "Container":
+        return None
+    if _random_listing(thing) or _RANDOM_WORDS.search(words) or _TIMED_WORDS.search(words):
+        return _used_up()
+    return Yours(box.unknown, None, UNKNOWN, FROM_NOTHING + ": asked " + ", ".join(box.asked))
+
+
+def _part(item: Mapping[str, Any]) -> Any:
+    """One API item out of a box, as a thing of the store with no listing."""
+    from .gemstore import Thing
+
+    return Thing(key=f"item:{item.get('id')}", name=str(item.get("name") or ""), item=dict(item))
+
+
+def _of_parts(answers: list[Yours]) -> Yours:
+    """What a bundle row reads, from its parts' answers: what is used up leaves
+    nothing to own; everything else must be answered, or nothing is."""
     from .unlocks import NOT_UNLOCKED, YOU_OWN_IT
 
-    parts = [by_guid.get(str(guid)) for guid in thing.contents]
-    answers = [yours_of(part, account, sources, None, seen, now) for part in parts
-               if part is not None and part is not thing and not part.contents]
     kept = [a for a in answers if a.state != NOTHING_TO_OWN]
     if not answers or not kept:
         return _used_up() if answers else _not_known()
@@ -257,22 +365,46 @@ def _bundle(thing: Any, account: Any, sources: Any, by_guid: Mapping[str, Any], 
         return _not_known()
     have = sum(1 for a in kept if a.owned)
     words = YOU_OWN_IT if have == len(kept) else NOT_UNLOCKED if have == 0 else f"{have} of {len(kept)} unlocked"
-    state = BLACKBOX if any(a.state == BLACKBOX for a in kept) else HOLDINGS
+    state = (BLACKBOX if any(a.state == BLACKBOX for a in kept)
+             else API if all(a.state == API for a in kept) else HOLDINGS)
     source = "; ".join(dict.fromkeys(a.source for a in kept))
     return Yours(words, have == len(kept), state, source)
 
 
+def _bundle(thing: Any, account: Any, sources: Any, by_guid: Mapping[str, Any], seen: Mapping[int, Seen],
+            now: _dt.datetime | None) -> Yours:
+    """A bundle the API could not answer, through its parts: what is used up
+    leaves nothing to own; everything else must be answered, or nothing is."""
+    parts = [by_guid.get(str(guid)) for guid in thing.contents]
+    answers = [yours_of(part, account, sources, None, seen, now) for part in parts
+               if part is not None and part is not thing and not part.contents]
+    return _of_parts(answers)
+
+
 def unlock_ids(things: Iterable[Any], sources: Any) -> set[int]:
     """The item ids worth asking Black Box about: every unlock with an item,
-    the parts of bundles included."""
+    the parts of bundles and of boxes included."""
     out: set[int] = set()
     for thing in things:
-        if thing.item_id is not None and what_it_is(thing, sources)[0] == UNLOCK:
-            out.add(int(thing.item_id))
+        _unlock_ids_of(thing, sources, out, 0)
     return out
+
+
+def _unlock_ids_of(thing: Any, sources: Any, out: set[int], depth: int) -> None:
+    if thing.item_id is not None and what_it_is(thing, sources)[0] == UNLOCK:
+        out.add(int(thing.item_id))
+    if depth >= BOX_DEPTH or str((thing.item or {}).get("type") or "") != "Container":
+        return
+    box = _box_of(thing, sources, None)
+    if box is None or not box.whole:
+        return
+    for part in box.parts:
+        item = sources.boxes().item(part.item_id) if part.item_id else None
+        if item is not None:
+            _unlock_ids_of(_part(item), sources, out, depth + 1)
 
 
 __all__ = ["Yours", "Seen", "yours_of", "what_it_is", "seen_in_archive", "short_day", "unlock_ids",
            "categories_of", "description_of", "USED", "IN_BAGS", "NOT_KNOWN", "USED_UP", "FROM_API",
-           "FROM_BLACKBOX", "FROM_NOTHING", "API", "HOLDINGS", "BLACKBOX", "UNKNOWN", "NOTHING_TO_OWN",
-           "UNLOCK", "DURABLE", "CONSUMED", "UNTOLD"]
+           "FROM_BLACKBOX", "FROM_NOTHING", "FROM_PARTS", "API", "HOLDINGS", "BLACKBOX", "UNKNOWN",
+           "NOTHING_TO_OWN", "UNLOCK", "DURABLE", "CONSUMED", "UNTOLD", "RANDOM_UNLOCK_TYPES"]
