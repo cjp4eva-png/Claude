@@ -517,6 +517,17 @@
     "wiki-gemstore-history"
    ],
    "note": "Every thing's own page carries its dated history (block 13, section 2b). The Bag Slot Expansion's first row, 2012-08-25 to live, is what says it is always in the store even when the schedule has no row for it. 48 periods on 2026-09-20."
+  },
+  {
+   "id": "a-listing-fee-names-no-container",
+   "asks": "A Trebuchet Blueprint went down in the same DRF message as 40 copper: is the blueprint what the coin came out of?",
+   "answer": "no: coin going down never names a container",
+   "source": "GW2 Black Box's notes (DECISIONS.md) and the drop record's own rule",
+   "needs": [
+    "drops-record"
+   ],
+   "after_adoption": false,
+   "note": "Black Box once recorded that 40 copper came out of a Trebuchet Blueprint: the listing fee, read as a container opening. The drop record Compass writes from block 17 on names a container only when one item went down by one while others came up, and never on coin going down; this asks the rule and every line the record holds."
   }
  ]
 }

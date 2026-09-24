@@ -1,0 +1,23 @@
+{
+  "dataset": "drops-record",
+  "what": "The drops Compass heard from DRF itself (block 17, section 5): one line per DRF data message per PC that heard it, only ever added, never edited. It is empty until the switch day, and a line is counted as the events it holds - one per item or currency that moved - not as one. check counts its events and its lines and shows them; three things must hold of every line, and each is counted as 1 while it holds: every line carries every field; no line was written twice under one id (an edit); and no line names a container on a coin going down (the listing fee that once read as coming out of a Trebuchet Blueprint).",
+  "unit": "event",
+  "measured_at": "2026-09-24",
+  "requires": [
+    {
+      "name": "every line whole",
+      "minimum": 1,
+      "note": "1 while every line carries every field of compass.droprecord.FIELDS."
+    },
+    {
+      "name": "no line edited",
+      "minimum": 1,
+      "note": "1 while no id appears twice: the file is appended and never rewritten."
+    },
+    {
+      "name": "no container on a coin going down",
+      "minimum": 1,
+      "note": "1 while no line with coin going down names a container: coin going down never gets one."
+    }
+  ]
+}

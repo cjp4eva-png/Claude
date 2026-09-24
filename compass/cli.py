@@ -2133,6 +2133,10 @@ def cmd_check(args: argparse.Namespace) -> int:
             if problem:
                 line = f"contract NOT satisfied - {problem}"
         mark, line = contract_verdict(name, counts, line, settings.reference.directory)
+        if name == "drops-record" and counts:
+            # Counted as events, not lines (block 17, section 5).
+            line = (f"{line} · {int(counts.get('events', 0)):,} events in "
+                    f"{int(counts.get('lines', 0)):,} lines")
         bad += 0 if mark is OK else 1
         print(f"{mark} {name}: {line}")
     print()

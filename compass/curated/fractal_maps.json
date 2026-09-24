@@ -1,0 +1,33 @@
+{
+  "_note": "Every fractal map by its own name. The game's API calls all of these maps \"Fractals of the Mists\"; the wiki names each one, and its map id is the join (block 17, section 5). Taken once from the wiki's own facts - every page whose \"Has location type\" is Fractal, with its \"Has map id\" - on 2026-09-24 with the ask query below; 25 fractals and the Mistlock Observatory. A new fractal is added here when the game adds one; until then its map reads the name ArenaNet's own continent data gives its sector.",
+  "source": "https://wiki.guildwars2.com/api.php?action=ask&query=[[Has location type::Fractal]]|?Has map id",
+  "taken_at": "2026-09-24",
+  "maps": {
+    "872": "Mistlock Observatory",
+    "947": "Uncategorized Fractal",
+    "948": "Snowblind Fractal",
+    "949": "Swampland Fractal",
+    "950": "Urban Battleground Fractal",
+    "951": "Aquatic Ruins Fractal",
+    "952": "Cliffside Fractal",
+    "953": "Underground Facility Fractal",
+    "954": "Volcanic Fractal",
+    "955": "Molten Furnace Fractal",
+    "956": "Aetherblade Fractal",
+    "957": "Thaumanova Reactor Fractal",
+    "958": "Solid Ocean Fractal",
+    "959": "Molten Boss Fractal",
+    "960": "Captain Mai Trin Boss Fractal",
+    "1164": "Chaos Fractal",
+    "1177": "Nightmare Fractal",
+    "1205": "Shattered Observatory Fractal",
+    "1267": "Twilight Oasis Fractal",
+    "1290": "Deepstone Fractal",
+    "1309": "Siren's Reef Fractal",
+    "1384": "Sunqua Peak Fractal",
+    "1500": "Silent Surf Fractal",
+    "1538": "Lonely Tower Fractal",
+    "1584": "Kinfall Fractal",
+    "1636": "Solitary Throne Fractal"
+  }
+}

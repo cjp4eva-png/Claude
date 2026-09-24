@@ -1381,6 +1381,8 @@ class MarketRecorder:
         self.compass_positions.stop()
         if self.drf is not None:
             self.drf.stop()
+        if getattr(self, "drop_writer", None) is not None:
+            self.drop_writer.stop()                 # every line heard, written before it goes
         self.moves_folder.stop()
         if self.publishing is not None:
             self.publishing.stop()
@@ -1393,9 +1395,12 @@ class MarketRecorder:
         a thread of its own, with his token read from the settings file each time
         it looks, so a token he adds is heard without a restart.  What it hears is
         handed on by ``_heard_from_drf``."""
-        from . import drf
+        from . import drf, droprecord
 
         try:
+            self.drop_builder = droprecord.Builder(machine=self.machine, where=self._drop_where,
+                                                   map_name=droprecord.map_namer(self.settings.reference.directory))
+            self.drop_writer = droprecord.Writer(self.settings, log=self.log, machine=self.machine)
             self.drf = drf.Listener(state_dir=self.settings.storage.state_directory, machine=self.machine,
                                     token=drf.token_reader(self.settings), on_frame=self._heard_from_drf,
                                     log=self.log)
@@ -1405,7 +1410,38 @@ class MarketRecorder:
             self.drf = None
 
     def _heard_from_drf(self, payload: bytes, hearing: Any) -> None:
-        """A frame the recorder heard, after its raw line is written."""
+        """A frame the recorder heard, after its raw line is written: a data
+        message becomes a line of the drop record (block 17, section 5), built in
+        memory here and written by the writer's own thread."""
+        from . import drf
+
+        message = drf.parse(payload)
+        if message is None or message.kind != drf.KIND_DATA:
+            return
+        line = self.drop_builder.build(message, hearing)
+        if line is not None:
+            self.drop_writer.put(line)
+
+    def _drop_where(self, character: str, heard_at: _dt.datetime) -> Any:
+        """Where the character was: the last position packet from that character's
+        machine within one second of the drop being heard here, else not known
+        (block 17, section 5)."""
+        from .droprecord import FROM_A_PACKET, PACKET_SECONDS, Where
+
+        best = None
+        for ear in (self.compass_positions, self.positions):
+            found = ear.latest_of(character) if ear is not None else None
+            if found is None:
+                continue
+            position, arrived = found
+            age = (heard_at - arrived).total_seconds()
+            if abs(age) <= PACKET_SECONDS and (best is None or arrived > best[1]):
+                best = (position, arrived, age)
+        if best is None:
+            return None
+        position, _, age = best
+        return Where(map_id=position.map_id, x=position.x, y=position.y, z=position.z,
+                     said=FROM_A_PACKET.format(age=max(0.0, age), machine=position.machine))
 
     def _start_merging(self) -> None:
         """What the other PCs wrote down is folded into his files here, once a minute."""

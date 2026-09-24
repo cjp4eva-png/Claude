@@ -45,6 +45,12 @@ def measure(contract: Contract, *, rows: Mapping[str, Mapping[str, Any]],
         return _gw2app(reference_dir)
     if contract.dataset == "blackbox-archive":
         return _blackbox(archive_path)
+    if contract.dataset == "drops-record":
+        # The drops Compass heard itself (block 17, section 5): a record of his,
+        # counted from the file, in events.
+        from ..droprecord import measure as measure_drops
+
+        return measure_drops(state_dir) if state_dir else {}
 
     row = rows.get(contract.dataset)
     return dict((row or {}).get("record_counts") or {})

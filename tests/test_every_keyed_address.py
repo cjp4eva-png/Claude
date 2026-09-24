@@ -84,12 +84,14 @@ class TheTableItselfTests(unittest.TestCase):
         # since are block 13's "stars" (section 5, his gem store watch list) and
         # block 16's "game-sessions" (section 6, the game opening, closing and
         # changing character on the PC he plays on), whose restart order - the
-        # recorder first - their reports give.
+        # recorder first - their reports give; and block 17's "drops" (section
+        # 5, the drops Compass heard from DRF itself), the one new kind of that
+        # block, whose report gives the same order.
         from compass import records
 
         self.assertEqual(
             ("projects", "earned", "mine", "watch", "holdbacks", "alerts", "questions",
-             "recipes", "trails", "stars", "game-sessions"),
+             "recipes", "trails", "stars", "game-sessions", "drops"),
             tuple(records.KINDS),
             "a new record kind of his needs both PCs restarting, the recorder first; say so in the report")
 

@@ -98,6 +98,10 @@ class RecordFile:
     jsonl: bool = False
     #: What the file is called in a sentence.
     what: str = ""
+    #: A line file that grows all day (the drops Compass hears, block 17, section
+    #: 5): a line already there is told by an index kept in memory, rebuilt only
+    #: when another program wrote to the file, never by reading it all again.
+    fast: bool = False
 
     def path(self, state_dir: str | os.PathLike[str]) -> Path:
         return Path(state_dir).joinpath(*self.parts)
@@ -145,6 +149,15 @@ KINDS: dict[str, RecordFile] = {
     "game-sessions": RecordFile("game-sessions", ("positions", "game-sessions.jsonl"), ("lines",), jsonl=True,
                                 named_by=lambda row: f"{row.get('kind')}:{row.get('machine')}:{row.get('at')}",
                                 what="the game's sessions on each PC"),
+    # Every drop DRF told Compass (block 17, section 5): one line per data message
+    # per PC that heard it, written by that PC's own listener and never by
+    # another, appended and never rewritten, travelling line by line as the
+    # game sessions do.  A line is known by the hearing's own key - the
+    # connection and its frame, the way Black Box keys its live rows - so two
+    # identical drops in one second are two lines, as they are two drops.
+    "drops": RecordFile("drops", ("drops", "drops.jsonl"), ("lines",), jsonl=True, fast=True,
+                        named_by=lambda row: f"drop:{row.get('key')}",
+                        what="the drops Compass heard"),
 }
 
 
@@ -566,6 +579,9 @@ def append_records(path: str | os.PathLike[str], rows: Iterable[Mapping[str, Any
     machine = machine or machine_now()
     at = (now or _now)()                   # read here, never a default fixed when this module loaded
     result = Merged(path=path, payload={})
+    if described.fast:
+        return _append_fast(path, rows, kind, described, result, settings=settings, log=log, at=at,
+                            machine=machine, journal=journal, heading=heading)
     with FileLock(path):
         disk = read_payload(path, kind)
         there = records_in(disk, kind)
@@ -588,6 +604,79 @@ def append_records(path: str | os.PathLike[str], rows: Iterable[Mapping[str, Any
         result.payload = {"what": disk.get("what") or heading,
                           "lines": [dict(row) for row in there.values()] + add}
     note_loaded(path, result.payload, kind)
+    if log is not None and add:
+        log.debug("%s: %d line(s) added", path.name, len(add))
+    return result
+
+
+#: For a fast line file: (size, mtime) when last seen, and the ids and names in it.
+_FAST_KNOWN: dict[str, tuple[tuple[int, int], set[str], set[str]]] = {}
+_FAST_LOCK = threading.Lock()
+
+
+def _fast_index(path: Path, described: "RecordFile") -> tuple[set[str], set[str]]:
+    """The ids and names already in a fast line file: from memory while nothing
+    else has written to it, else read once and kept."""
+    try:
+        stat = path.stat()
+        stamp = (stat.st_size, stat.st_mtime_ns)
+    except OSError:
+        stamp = (0, 0)
+    with _FAST_LOCK:
+        kept = _FAST_KNOWN.get(str(path))
+        if kept is not None and kept[0] == stamp:
+            return kept[1], kept[2]
+    ids: set[str] = set()
+    names: set[str] = set()
+    if stamp[0]:
+        with path.open(encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(row, dict) or "what" in row and len(row) == 1:
+                    continue
+                if row.get("id"):
+                    ids.add(str(row["id"]))
+                names.add(described.named_by(row))
+    with _FAST_LOCK:
+        _FAST_KNOWN[str(path)] = (stamp, ids, names)
+    return ids, names
+
+
+def _append_fast(path: Path, rows: Iterable[Mapping[str, Any]], kind: str, described: "RecordFile",
+                 result: "Merged", *, settings: Any, log: Any, at: _dt.datetime, machine: str,
+                 journal: bool, heading: str) -> "Merged":
+    """append_records for a file that grows all day: the same rule - union by id,
+    nothing rewritten, a viewer's lines journalled - without reading the file again
+    on every line (block 17, section 5)."""
+    with FileLock(path):
+        ids, names = _fast_index(path, described)
+        add: list[dict[str, Any]] = []
+        for row in rows:
+            row = {k: v for k, v in dict(row).items() if k != "__list__"}
+            name = described.named_by(row)
+            if str(row.get("id") or "") in ids or name in names:
+                continue
+            row.setdefault("id", new_id())
+            row.setdefault("changed_at", at.isoformat())
+            row.setdefault("changed_on", machine)
+            add.append(row)
+            ids.add(str(row["id"]))
+            names.add(name)
+        if add:
+            _append_lines(path, add, heading or described.what)
+            result.changed.extend(add)
+            if journal:
+                _journal(settings, kind, path, result, at, machine, log=log)
+        try:
+            stat = path.stat()
+            with _FAST_LOCK:
+                _FAST_KNOWN[str(path)] = ((stat.st_size, stat.st_mtime_ns), ids, names)
+        except OSError:
+            pass
+        result.payload = {"what": heading or described.what, "lines": list(add)}
     if log is not None and add:
         log.debug("%s: %d line(s) added", path.name, len(add))
     return result

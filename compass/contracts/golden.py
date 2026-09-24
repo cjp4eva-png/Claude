@@ -846,6 +846,33 @@ def _a_moved_infusion_is_not_a_drop(ctx: Mapping[str, Any]) -> tuple[bool, str]:
                   f"{first['name']} on {str(first['occurred_at'])[:10]}, \"{first['reason']}\"")
 
 
+def _a_listing_fee_names_no_container(ctx: Mapping[str, Any]) -> tuple[bool, str]:
+    """A Trebuchet Blueprint went down in the same message as 40 copper: is the
+    blueprint what the coin came out of?
+
+    No: coin going down never names a container (Black Box's own finding - the
+    listing fee read "came from a Trebuchet Blueprint").  Asked of the rule the
+    drop record is built by (block 17, section 5), and of every line the record
+    already holds.
+    """
+    from ..droprecord import container_of, measure
+
+    blueprint = 44432
+    said = container_of([[blueprint, -1]], [[1, -40]])
+    if said is not None:
+        return False, f"the rule names item {said} as the coin's container"
+    opened = container_of([[blueprint, -1], [19721, 3]], [])
+    if opened != blueprint:
+        return False, "the rule no longer names the one thing that went down when others came up"
+    settings = ctx.get("settings")
+    state = getattr(getattr(settings, "storage", None), "state_directory", "") if settings is not None else ""
+    counts = measure(state) if state else {}
+    if counts and not counts.get("no container on a coin going down"):
+        return False, "a line of the drop record names a container on a coin going down"
+    held = f"; the record's {counts.get('lines', 0):,} line(s) agree" if counts else ""
+    return True, "no: coin going down never names a container" + held
+
+
 def _a_parking_spot_gives_something(ctx: Mapping[str, Any]) -> tuple[bool, str]:
     """What a parking spot gives, and where he stands to get it.
 
@@ -1345,6 +1372,7 @@ ASKERS: dict[str, Callable[[Mapping[str, Any]], tuple[bool, str]]] = {
     "a-bounty-starts-at-a-bounty-board": _bounty_starts_at_a_board,
     "a-parking-spot-gives-something": _a_parking_spot_gives_something,
     "a-moved-infusion-is-not-a-drop": _a_moved_infusion_is_not_a_drop,
+    "a-listing-fee-names-no-container": _a_listing_fee_names_no_container,
     "no-developer-text-on-any-line": _no_developer_text,
     "item-data-knows-an-ectoplasm": _the_item_data_knows_an_ectoplasm,
     "gw2app-knows-where-an-ectoplasm-comes-from": _gw2app_knows_where_an_ectoplasm_comes_from,

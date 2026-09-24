@@ -3718,7 +3718,9 @@ class AppState:
         return found
 
     def _own_position(self, packet: Mapping[str, Any], block: Any) -> None:
-        """Each packet the window sends is also a row of this PC's own track."""
+        """Each packet the window sends is also a row of this PC's own track - and
+        the position a drop heard this second is given (block 17, section 5)."""
+        self._last_own = (dict(packet), utc_now())
         self._own_record().packet(packet, block)
 
     def _game_quiet(self, now: _dt.datetime) -> None:
@@ -3734,6 +3736,8 @@ class AppState:
             self._listener.stop()
         if getattr(self, "drf", None) is not None:
             self.drf.stop()
+        if getattr(self, "drop_writer", None) is not None:
+            self.drop_writer.stop()                 # every line heard, written before it goes
         if self.copy_keeper is not None:
             self.copy_keeper.stop()
 
@@ -3742,18 +3746,50 @@ class AppState:
         on his token, beside the recorder's on DEDICATED-PC, for as long as the
         window is open.  Its raw file is state/drf/raw/<MACHINE>/ on this PC, and
         the copy keeper appends it to the NAS."""
-        from . import drf
+        from . import drf, droprecord
         from .processes import machine_name
 
         if getattr(self, "drf", None) is not None:
             return
+        self.drop_builder = droprecord.Builder(machine=machine_name(), where=self._drop_where,
+                                               map_name=droprecord.map_namer(self.settings.reference.directory))
+        self.drop_writer = droprecord.Writer(self.settings, log=self.log, machine=machine_name())
         self.drf = drf.Listener(state_dir=self.settings.storage.state_directory, machine=machine_name(),
                                 token=drf.token_reader(self.settings), on_frame=self._heard_from_drf,
                                 log=self.log)
         self.drf.start()
 
     def _heard_from_drf(self, payload: bytes, hearing: Any) -> None:
-        """A frame this window heard, after its raw line is written."""
+        """A frame this window heard, after its raw line is written: a data message
+        becomes a line of the drop record (block 17, section 5), built in memory
+        here and written by the writer's own thread, which journals it for
+        DEDICATED-PC."""
+        from . import drf
+
+        message = drf.parse(payload)
+        if message is None or message.kind != drf.KIND_DATA:
+            return
+        line = self.drop_builder.build(message, hearing)
+        if line is None:
+            return
+        self.drop_writer.put(line)
+
+    def _drop_where(self, character: str, heard_at: _dt.datetime) -> Any:
+        """Where he was: this window's own reading of the game, the packet it sent
+        this second (block 17, section 5) - the character's own, no older than two
+        seconds; else not known."""
+        from .droprecord import FROM_THE_GAME, OWN_READING_SECONDS, Where
+
+        kept = getattr(self, "_last_own", None)
+        if kept is None:
+            return None
+        packet, at = kept
+        if abs((heard_at - at).total_seconds()) > OWN_READING_SECONDS:
+            return None
+        if character and str(packet.get("character") or "").casefold() != character.casefold():
+            return None
+        return Where(map_id=packet.get("map_id"), x=packet.get("x"), y=packet.get("y"), z=packet.get("z"),
+                     said=FROM_THE_GAME)
 
     def drf_status(self) -> dict[str, Any] | None:
         listener = getattr(self, "drf", None)

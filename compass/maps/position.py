@@ -570,6 +570,8 @@ class Listener:
         self._sock: socket.socket | None = None
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
+        #: character (case folded) -> (the newest kept packet, when it arrived).
+        self.latest_by_character: dict[str, tuple[Position, _dt.datetime]] = {}
 
     # -- what is wrong, said once and cleared by itself ----------------------
 
@@ -676,7 +678,16 @@ class Listener:
         if self.problem and not self.port_held:
             self._heal()                     # the write that works takes the sentence away
         self.kept += 1
+        # The newest packet of each character, for the drop record on this PC
+        # (block 17, section 5): the position of a drop heard here is the last
+        # packet from that character's machine within one second.
+        if position.character:
+            self.latest_by_character[position.character.casefold()] = (position, arrived)
         return position
+
+    def latest_of(self, character: str) -> tuple[Position, _dt.datetime] | None:
+        """The newest packet this ear kept for this character, and when it arrived."""
+        return self.latest_by_character.get(str(character or "").casefold())
 
     @property
     def listening(self) -> bool:
