@@ -428,6 +428,12 @@ which line to look at and why.
 | `position_send_to` | `255.255.255.255` | Where the window sends the game's position: the home network's broadcast address, as Black Box does, or the recording PC's name or address. |
 | `port` | `0` | The port the local server listens on, on this computer only (127.0.0.1). 0 lets Windows pick a free one each time; set a number if you want the address to stay the same. |
 
+#### `drf` — DRF's live feed: the token that lets Compass listen to your drops
+
+| Setting | Default | What it does |
+|---|---|---|
+| `token` | _empty_ | Your DRF token (drf.rs, the page that shows your own live feed). With it, the recorder and the window on the PC you play on listen to your drops themselves (block 17). Leave it empty and Compass does not listen: the health window says so, and looks again every 30 seconds. Never logged, never printed. |
+
 #### `viewer` — a PC that only views what another PC publishes: the copy it keeps on its own disk
 
 | Setting | Default | What it does |

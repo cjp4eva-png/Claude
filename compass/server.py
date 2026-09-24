@@ -224,6 +224,8 @@ class AppState:
     reads_copy = False
     copy_keeper: Any = None
     _listener: Any = None
+    #: This window's own DRF listener, on the PC he plays on (block 17, section 4).
+    drf: Any = None
     #: Opened by the logon task of "Start Compass when Windows starts": the
     #: Command Center's "since you last looked" mark waits for his first click or
     #: key in the window (block 16, section 7).  A window he opens himself does not wait.
@@ -3611,6 +3613,13 @@ class AppState:
                 self.start_sending()
             except Exception as exc:  # noqa: BLE001 - a position is never why a window does not open
                 self.log.warning("could not start sending the position: %s", exc)
+            if self.viewer or self.reads_copy:
+                # The window on the PC he plays on listens to DRF itself while it
+                # is open (block 17, section 4b); on DEDICATED-PC the recorder does.
+                try:
+                    self.start_listening_to_drf()
+                except Exception as exc:  # noqa: BLE001 - never why a window does not open
+                    self.log.warning("could not start listening to DRF: %s", exc)
             if self.viewer:
                 from . import records
 
@@ -3723,8 +3732,32 @@ class AppState:
             self._sender.stop()
         if self._listener is not None:
             self._listener.stop()
+        if getattr(self, "drf", None) is not None:
+            self.drf.stop()
         if self.copy_keeper is not None:
             self.copy_keeper.stop()
+
+    def start_listening_to_drf(self) -> None:
+        """This window's own ears on DRF (block 17, section 4b): its own connection
+        on his token, beside the recorder's on DEDICATED-PC, for as long as the
+        window is open.  Its raw file is state/drf/raw/<MACHINE>/ on this PC, and
+        the copy keeper appends it to the NAS."""
+        from . import drf
+        from .processes import machine_name
+
+        if getattr(self, "drf", None) is not None:
+            return
+        self.drf = drf.Listener(state_dir=self.settings.storage.state_directory, machine=machine_name(),
+                                token=drf.token_reader(self.settings), on_frame=self._heard_from_drf,
+                                log=self.log)
+        self.drf.start()
+
+    def _heard_from_drf(self, payload: bytes, hearing: Any) -> None:
+        """A frame this window heard, after its raw line is written."""
+
+    def drf_status(self) -> dict[str, Any] | None:
+        listener = getattr(self, "drf", None)
+        return listener.status() if listener is not None else None
 
     def beat(self) -> None:
         """The window's heartbeat under its own state, for a health window on the same
@@ -3749,9 +3782,14 @@ class AppState:
             except (OSError, ValueError):
                 pass
             path.parent.mkdir(parents=True, exist_ok=True)
-            write_json_atomically(path, {"written_at": utc_now().isoformat(), "machine": machine_name().upper(),
-                                         "loaded_at": _utc(self.loaded_at),
-                                         "read_mirror_at": read or previous.get("read_mirror_at")})
+            said = {"written_at": utc_now().isoformat(), "machine": machine_name().upper(),
+                    "loaded_at": _utc(self.loaded_at),
+                    "read_mirror_at": read or previous.get("read_mirror_at")}
+            # This window's own DRF listener, where it has one (block 17, 4e).
+            status = self.drf_status()
+            if status is not None:
+                said["drf"] = status
+            write_json_atomically(path, said)
         except OSError:
             pass
 

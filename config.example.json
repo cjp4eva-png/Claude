@@ -187,6 +187,9 @@
     "position_send_to": "255.255.255.255",
     "port": 0
   },
+  "drf": {
+    "token": null
+  },
   "viewer": {
     "local_copy_directory": "%UserProfile%/GW2Compass/copy"
   },

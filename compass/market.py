@@ -244,6 +244,9 @@ class MarketRecorder:
         self.publishing: Any = None
         #: The merge job: what the other PCs wrote down, folded into his files (block 3).
         self.merging: Any = None
+        #: DRF's live feed, heard by the recorder itself (block 17, section 4).
+        #: Started in run_forever: making a recorder listens to nothing.
+        self.drf: Any = None
         #: Ids a sweep that stopped still owes its snapshot, by job: how many, and since when.
         self.owed: dict[str, dict[str, Any]] = {}
         # The recorder is the one program that is always on, so the recorder is
@@ -1352,6 +1355,7 @@ class MarketRecorder:
         self._stop_event = stop
         self._start_publishing()
         self._start_merging()
+        self._start_listening_to_drf()
         # Every pair of full books still on this PC that is not folded yet - at
         # the first start with this code, about seven days of them - oldest first.
         self.moves_folder.wake()
@@ -1375,12 +1379,33 @@ class MarketRecorder:
                 break
         self.positions.stop()
         self.compass_positions.stop()
+        if self.drf is not None:
+            self.drf.stop()
         self.moves_folder.stop()
         if self.publishing is not None:
             self.publishing.stop()
         self.write_health()
         self.log.info("market recorder stopped after %d cycle(s)", self.cycles)
         return self.cycles
+
+    def _start_listening_to_drf(self) -> None:
+        """The recorder listens to DRF from its start, always (block 17, section 4b):
+        a thread of its own, with his token read from the settings file each time
+        it looks, so a token he adds is heard without a restart.  What it hears is
+        handed on by ``_heard_from_drf``."""
+        from . import drf
+
+        try:
+            self.drf = drf.Listener(state_dir=self.settings.storage.state_directory, machine=self.machine,
+                                    token=drf.token_reader(self.settings), on_frame=self._heard_from_drf,
+                                    log=self.log)
+            self.drf.start()
+        except Exception as exc:  # noqa: BLE001 - listening is never why the recorder does not start
+            self.log.warning("could not start listening to DRF: %s", exc)
+            self.drf = None
+
+    def _heard_from_drf(self, payload: bytes, hearing: Any) -> None:
+        """A frame the recorder heard, after its raw line is written."""
 
     def _start_merging(self) -> None:
         """What the other PCs wrote down is folded into his files here, once a minute."""
@@ -1566,7 +1591,21 @@ class MarketRecorder:
             # What the other PCs wrote down and this one folded in - and what it
             # could not, because their Compass is newer than this one (block 9, 1).
             "merging": self._merging_health(),
+            # DRF's live feed as this recorder hears it (block 17, section 4e):
+            # listening since / not listening and why / unreachable since, the
+            # messages today, the last one's time and the raw file's path.
+            "drf": self._drf_health(),
         }
+
+    def _drf_health(self) -> dict[str, Any]:
+        try:
+            if self.drf is not None:
+                return self.drf.status()
+        except Exception:                        # noqa: BLE001 - a line of the health file is never what fails
+            pass
+        return {"state": "not listening", "reason": "the recorder has not started listening yet",
+                "messages_today": 0, "last_message_at": None, "since": None, "raw_path": None,
+                "machine": self.machine}
 
     def _moves_health(self) -> dict[str, Any] | None:
         try:

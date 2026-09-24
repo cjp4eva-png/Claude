@@ -572,6 +572,13 @@ class LocalCopy:
                 # The track is never why his copy stops: the next pass sends
                 # what this one could not (block 16, section 6).
                 self.log.warning("the track could not be published %s", fields(error=str(exc)))
+            try:
+                said["drf_raw"] = self._publish_the_raw_drf()
+            except nas.NasNotAnswering:
+                raise
+            except OSError as exc:
+                # Nor is the raw DRF file (block 17, section 4c).
+                self.log.warning("the raw DRF file could not be published %s", fields(error=str(exc)))
         except nas.NasNotAnswering as exc:
             self._nas_down(exc)
             said["problem"] = nas_down_words(self.record)
@@ -796,6 +803,45 @@ class LocalCopy:
             sent += int(nas.look(target_dir, put, seconds=LIST_SECONDS, again=True) or 0)
         self._forget_the_old_track(target_dir)
         self.record["track_sent"] = int(self.record.get("track_sent") or 0) + sent
+        return sent
+
+    def _publish_the_raw_drf(self) -> int:
+        """What this PC's window heard of DRF, as it came (block 17, section 4c), to
+        peers/<MACHINE>/drf/raw/<day>.log on the NAS - the track's road, appended
+        byte for byte, whole lines only, a cut pass finished by the next.  Kept
+        there for ever: nobody merges it and no screen reads it.
+
+        Returns how many lines were sent."""
+        from . import drf, records
+        from .publish import PEERS_DIRNAME
+
+        machine = records.machine_now()
+        folder = drf.raw_folder(self.settings.storage.state_directory, machine)
+        if not folder.is_dir():
+            return 0
+        target_dir = self.mirror / PEERS_DIRNAME / machine / drf.DIRNAME / drf.RAW_DIRNAME
+        sent = 0
+        for day in sorted(folder.glob("????-??-??.log"))[-2:]:
+            target = target_dir / day.name
+
+            def put(_: str, day: Path = day, target: Path = target) -> int:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                there = target.stat().st_size if target.is_file() else 0
+                size = day.stat().st_size
+                if there >= size:
+                    return 0
+                with day.open("rb") as source:
+                    source.seek(there)
+                    chunk = source.read(size - there)
+                whole = chunk[:chunk.rfind(b"\n") + 1]
+                if not whole:
+                    return 0
+                with target.open("ab") as out:
+                    out.write(whole)
+                return whole.count(b"\n")
+
+            sent += int(nas.look(target_dir, put, seconds=LIST_SECONDS, again=True) or 0)
+        self.record["drf_raw_sent"] = int(self.record.get("drf_raw_sent") or 0) + sent
         return sent
 
     def _forget_the_old_track(self, target_dir: Path) -> None:

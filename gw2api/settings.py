@@ -476,6 +476,11 @@ OPTIONS: tuple[Option, ...] = (
            "The port the local server listens on, on this computer only (127.0.0.1). 0 lets "
            "Windows pick a free one each time; set a number if you want the address to stay "
            "the same."),
+    Option("drf.token", TEXT_OR_NULL, None,
+           "Your DRF token (drf.rs, the page that shows your own live feed). With it, the "
+           "recorder and the window on the PC you play on listen to your drops themselves "
+           "(block 17). Leave it empty and Compass does not listen: the health window says "
+           "so, and looks again every 30 seconds. Never logged, never printed."),
     Option("viewer.local_copy_directory", TEXT_OR_NULL, DEFAULT_LOCAL_COPY_DIR,
            "On a PC that only views what another PC publishes (storage.published_directory and "
            "reference.directory point at the mirror): a copy, on this PC's own disk, of exactly what "
@@ -855,6 +860,14 @@ class DropsSettings:
 
 
 @dataclass(frozen=True)
+class DrfSettings:
+    """DRF's live feed (block 17, section 4).  The token is his alone: never in a
+    printout of the settings, a log line or an error."""
+
+    token: str | None = field(default=None, repr=False)
+
+
+@dataclass(frozen=True)
 class ReferenceSettings:
     """The reference store: where curated datasets live and how they refresh."""
 
@@ -960,6 +973,7 @@ class Settings:
     sweep: SweepSettings = field(default_factory=SweepSettings)
     reference: ReferenceSettings = field(default_factory=ReferenceSettings)
     drops: DropsSettings = field(default_factory=DropsSettings)
+    drf: DrfSettings = field(default_factory=DrfSettings)
     market: MarketSettings = field(default_factory=MarketSettings)
     graph: GraphSettings = field(default_factory=GraphSettings)
     window: WindowSettings = field(default_factory=WindowSettings)
@@ -1125,6 +1139,7 @@ def settings_from_values(
             live_archive_path=expand_path(str(values["drops.live_archive_path"]), env),
             backups_directory=expand_path(str(values["drops.backups_directory"]), env),
         ),
+        drf=DrfSettings(token=str(values["drf.token"]).strip() or None if values["drf.token"] else None),
         reference=ReferenceSettings(
             directory=reference_dir,
             # Never folded into the copy the way reference.directory is: the tiles
