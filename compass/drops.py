@@ -100,8 +100,23 @@ KIND_FOLDED = "folded"
 #: coin message must be to its fill.
 PICKUP_LOOKS_BACK = _dt.timedelta(minutes=30)
 FILL_NEAR = _dt.timedelta(seconds=60)
+PICKUP_SKEW = _dt.timedelta(seconds=5)
 #: How near a thing leaving the bags must be to a listing's creation.
 LISTING_NEAR = _dt.timedelta(seconds=90)
+#: A thing alone in its message - nothing left the bags, the feed names no source -
+#: is his own purchase the moment it lands when Compass can already tell (block 20,
+#: section 1b): a coin-only message in the minute before it took about what that
+#: many cost, within a tenth, at any price Compass knows of the thing...
+SPEND_BEFORE = _dt.timedelta(seconds=60)
+SPEND_NEAR = 0.10
+#: ...and of 10 silver or more: a waypoint's fee is a coin-only message too, and
+#: every coin-only message under it that the rule took for a purchase from 8 to 24
+#: September was one (7 of them, 1s 24c to 3s 81c, before a Piece of Unidentified
+#: Gear, an Egg; none a purchase the ledger knew of).
+SPEND_AT_LEAST = 1_000
+#: ...and when the fills are not on record yet, its words come from the coin, or
+#: from his own order's price.
+ON_TP_UNSETTLED = "{quantity:,} on the trading post · {each} each · {paid} paid"
 #: The rows that are not drops and say so after their name, with no worth.
 NOT_A_DROP_KINDS = (KIND_SWAPPED, KIND_TAKEN_OUT, KIND_FORGED)
 #: What the worth column says for them: they are not a gain, so no amount.
@@ -455,6 +470,63 @@ class Fill:
     created: _dt.datetime | None = None
 
 
+def _key(event: Event) -> tuple[Any, ...]:
+    """One row, as the trading post remembers it: every row of Compass's own record
+    carries id 0, so the key and the rest say which."""
+    return (event.id, event.dedup_key, event.occurred_at, event.entity_kind, event.entity_id, event.quantity)
+
+
+def _alone(event: Event, siblings: Sequence[Event]) -> bool:
+    """A thing that arrived with nothing leaving the bags in its message and no
+    source named: the only shape a pickup out of the delivery box has (block 20,
+    section 1a - a pickup only ever adds)."""
+    if event.entity_kind != "item" or event.entity_id is None or event.quantity <= 0:
+        return False
+    if event.source_entity_id is not None or event.source_name:
+        return False
+    return not any(s.quantity < 0 for s in one_message(event, siblings) if not same_row(s, event))
+
+
+_FILL_HISTORY: dict[tuple[Any, ...], dict[int, list[tuple[_dt.datetime, int]]]] = {}
+
+
+def _fill_history(roots: Sequence[Path]) -> dict[int, list[tuple[_dt.datetime, int]]]:
+    """Every fill of his on record, by item: (when, price each), read once for as
+    long as no new read of the ledger lands (his whole ledger is 181 small files)."""
+    listing: list[tuple[str, int, float]] = []
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for folder in sorted(p for p in root.iterdir() if p.is_dir()):
+            files = whole_files(folder, recurse=False)
+            newest = max((p.stat().st_mtime for p in files), default=0.0)
+            listing.append((str(folder), len(files), newest))
+    signature = tuple(listing)
+    if signature in _FILL_HISTORY:
+        return _FILL_HISTORY[signature]
+    found: dict[int, dict[str, tuple[_dt.datetime, int]]] = {}
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for folder in sorted(p for p in root.iterdir() if p.is_dir()):
+            for path in whole_files(folder, recurse=False):
+                try:
+                    _, rows, _ = iter_snapshot(path)
+                    for row in rows:
+                        if row.get("kind") != "history_buy":
+                            continue
+                        at = parse_time(row.get("purchased")) or parse_time(row.get("created"))
+                        if at is None:
+                            continue
+                        found.setdefault(int(row["item_id"]), {})[str(row.get("id") or at)] = (at, int(row["price"]))
+                except (OSError, ValueError, KeyError, TypeError):
+                    continue
+    history = {item: sorted(fills.values()) for item, fills in found.items()}
+    _FILL_HISTORY.clear()
+    _FILL_HISTORY[signature] = history
+    return history
+
+
 def _gross_net(gross: int) -> int:
     """What a sale leaves in the delivery box: the gross less the 10% exchange fee,
     rounded up in the game's favour (the 5% listing fee was paid at listing)."""
@@ -478,16 +550,40 @@ class TradingPost:
 
     def __init__(self, buys: Iterable[Fill] = (), sells: Iterable[Fill] = (), listings: Iterable[Fill] = (),
                  deliveries: Iterable[tuple[_dt.datetime, Mapping[int, int], int]] = (),
-                 asked_at: _dt.datetime | None = None) -> None:
+                 asked_at: _dt.datetime | None = None, *,
+                 orders: Iterable[tuple[_dt.datetime, Mapping[int, int]]] = (),
+                 history: Mapping[int, Sequence[tuple[_dt.datetime, int]]] | None = None,
+                 prices: Mapping[int, Any] | None = None,
+                 heard: Iterable[Event] = ()) -> None:
         self.buys = sorted(buys, key=lambda f: f.at)
         self.sells = sorted(sells, key=lambda f: f.at)
         self.listings = list(listings)
         self.deliveries = sorted(deliveries, key=lambda d: d[0])
         self.asked_at = asked_at
+        #: His open buy orders at each read that asked for them: item -> price
+        #: (the snapshots' "current_buy" rows; block 20, section 1b).
+        self.orders = sorted(orders, key=lambda o: o[0])
+        #: Every fill of his on record, by item, oldest first: (when, price each).
+        self.history = {int(k): sorted(v) for k, v in (history or {}).items()}
+        #: The last prices read: item -> an object with buy_price and sell_price.
+        self.prices = prices or {}
+        #: The rows heard on this PC today beyond the ones being judged: the coin
+        #: a purchase paid, heard a minute before the thing it bought.
+        self.heard = list(heard)
+        #: The fills already folded into a row of the day, never matched again
+        #: (block 20, section 1d), and what each thing alone in its message was
+        #: found to be.
+        self.taken: set[str] = set()
+        self.matched: dict[tuple[Any, ...], tuple[str, Any]] = {}
+        self.coin_matched: set[tuple[Any, ...]] = set()
+        self.settled: set[tuple[Any, ...]] = set()
+        #: His buy orders as placed: (when, what the order took from the wallet).
+        self.orders_placed: list[tuple[_dt.datetime, int]] = []
 
     @classmethod
     def over(cls, archive_dir: str | Path, days: Iterable[str], *, own: str | Path | None = None,
-             asked_at: _dt.datetime | None = None) -> "TradingPost":
+             asked_at: _dt.datetime | None = None, prices: Mapping[int, Any] | None = None,
+             heard: Iterable[Event] = ()) -> "TradingPost":
         asked = utc_folders(days)
         if asked:
             first = _dt.date.fromisoformat(asked[0]) - _dt.timedelta(days=1)
@@ -499,6 +595,8 @@ class TradingPost:
         sells: dict[str, Fill] = {}
         listings: dict[str, Fill] = {}
         deliveries = []
+        orders = []
+        orders_placed: set[tuple[_dt.datetime, int]] = set()
         newest = asked_at
         for root in roots:
             for day in asked:
@@ -509,6 +607,8 @@ class TradingPost:
                         continue
                     when = parse_time(header.get("started_at"))
                     held: dict[int, int] = {}
+                    open_orders: dict[int, int] = {}
+                    asked_orders = False
                     coins = None
                     for row in rows:
                         kind = row.get("kind")
@@ -524,6 +624,13 @@ class TradingPost:
                                 into[fill.key or f"{kind}:{len(into)}"] = fill
                                 if kind == "history_sell":
                                     listings.setdefault(f"listed:{fill.key}", fill)
+                            elif kind == "current_buy":
+                                open_orders[int(row["item_id"])] = int(row["price"])
+                                placed = parse_time(row.get("created"))
+                                if placed is not None:
+                                    orders_placed.add((placed, int(row["price"]) * int(row.get("quantity") or 0)))
+                            elif kind == "area" and row.get("area") == "current_buy" and row.get("observed"):
+                                asked_orders = True
                             elif kind == "delivery":
                                 held[int(row["item_id"])] = held.get(int(row["item_id"]), 0) + int(row.get("quantity") or 0)
                             elif kind == "delivery_coins":
@@ -533,8 +640,13 @@ class TradingPost:
                     if when is not None:
                         if coins is not None or held:
                             deliveries.append((when, held, int(coins or 0)))
+                        if asked_orders or open_orders:
+                            orders.append((when, open_orders))
                         newest = when if newest is None or when > newest else newest
-        return cls(buys.values(), sells.values(), listings.values(), deliveries, newest)
+        post = cls(buys.values(), sells.values(), listings.values(), deliveries, newest,
+                   orders=orders, history=_fill_history(roots), prices=prices, heard=heard)
+        post.orders_placed = sorted(orders_placed)
+        return post
 
     def asked_after(self, at: _dt.datetime) -> bool:
         """Whether the ledger was read after this moment: until then a thing that
@@ -552,7 +664,12 @@ class TradingPost:
         """The fills a +N of this item picked up out of the delivery box: those of
         the 30 minutes before it when they add up to N, or - when the last read of
         the delivery box held N or more of it - the newest fills that do."""
-        mine = [f for f in self.buys if f.item_id == int(item_id) and f.at <= at + FILL_NEAR]
+        # A thing is bought before it is picked up: the fills at or before the pickup,
+        # a few seconds' leeway between the ledger's clock and the feed's.  A minute
+        # after it took the next pickup's fills too: three pickups of Unstable Rift
+        # Motivation 8 and 17 seconds apart on 16 September each summed all three.
+        mine = [f for f in self.buys if f.item_id == int(item_id) and f.at <= at + PICKUP_SKEW
+                and f.key not in self.taken]
         recent = [f for f in mine if f.at >= at - PICKUP_LOOKS_BACK]
         if recent and sum(f.quantity for f in recent) == quantity:
             return recent
@@ -567,6 +684,110 @@ class TradingPost:
                 if total > quantity:
                     break
         return None
+
+    def _placed(self, coin: int, at: _dt.datetime) -> bool:
+        """Whether a coin-only payment is a buy order being placed: an order of his
+        created within a minute of it that took exactly that much."""
+        return any(abs(when - at) <= FILL_NEAR and taken == coin for when, taken in self.orders_placed)
+
+    def _orders_before(self, at: _dt.datetime) -> Mapping[int, int]:
+        """His open buy orders at the newest read before this moment that asked."""
+        found: Mapping[int, int] = {}
+        for when, held in self.orders:
+            if when <= at:
+                found = held
+        return found
+
+    def known_prices(self, item_id: int, at: _dt.datetime) -> list[int]:
+        """Every price Compass knows of the thing at this moment: his open order's,
+        his newest fill's, and the best sell and buy of the last prices read.  An
+        instant buy pays the lowest listing and a filled order its own price, so a
+        purchase is about one of them (block 20, section 1b - measured on his
+        twelve pickups of 24 September: the best sell price within 2.2 % of every
+        one, his fills of 14 September 15 to 35 % off eight of them)."""
+        found: list[int] = []
+        order = self._orders_before(at).get(int(item_id))
+        if order:
+            found.append(int(order))
+        fills = [price for when, price in self.history.get(int(item_id), ()) if when <= at]
+        if fills:
+            found.append(int(fills[-1]))
+        price = self.prices.get(int(item_id))
+        for name in ("sell_price", "buy_price"):
+            value = getattr(price, name, None) if price is not None else None
+            if value:
+                found.append(int(value))
+        return found
+
+    def settle(self, events: Sequence[Event]) -> None:
+        """What each thing alone in its message is - a +N with nothing leaving the
+        bags in its message and no source named - decided in the order they landed
+        (block 20, section 1): the fills of the ledger when they explain it (block
+        19's pickup; a fill once folded is never folded again), else what Compass
+        can tell at that moment without waiting - a coin-only message of about its
+        price in the minute before it, his open buy order for it, or it lying in the
+        delivery box at the newest read before it.  Anything else is judged as a drop
+        at once; a later read of the ledger settles it when it was a purchase."""
+        rows = [e for e in events if _key(e) not in self.settled]
+        if not rows:
+            return
+        by_second: dict[str, list[Event]] = {}
+        for event in [*rows, *self.heard]:
+            by_second.setdefault(event.occurred_at, []).append(event)
+        spends: list[tuple[_dt.datetime, int, list[Event]]] = []
+        seen_spends: set[tuple[Any, ...]] = set()
+        for event in [*rows, *self.heard]:
+            if not (event.is_coin and event.quantity < 0) or _key(event) in seen_spends:
+                continue
+            message = one_message(event, by_second.get(event.occurred_at, [event]))
+            if any(not (s.is_coin and s.quantity < 0) for s in message):
+                continue
+            at = event.at()
+            if at is None:
+                continue
+            seen_spends.update(_key(s) for s in message)
+            if -sum(s.quantity for s in message) >= SPEND_AT_LEAST:
+                spends.append((at, -sum(s.quantity for s in message), message))
+        # A coin message already matched pays for nothing else: to a thing alone, to
+        # the fills it paid for (the ledger's own match), or to a buy order placed
+        # that second (the coin goes when the order is made).
+        used = {i for i, (when, paid, message) in enumerate(spends)
+                if any(_key(s) in self.coin_matched for s in message) or self.paid_by(paid, when)
+                or self._placed(paid, when)}
+        alone = sorted((e for e in rows if _alone(e, by_second.get(e.occurred_at, [e]))),
+                       key=lambda e: (e.occurred_at, e.dedup_key))
+        for event in alone:
+            at = event.at()
+            if at is None:
+                continue
+            item, quantity = int(event.entity_id or 0), int(event.quantity)
+            fills = self.pickup(item, quantity, at)
+            if fills:
+                self.taken.update(f.key for f in fills)
+                self.matched[_key(event)] = ("fills", fills)
+                continue
+            prices = self.known_prices(item, at)
+            best = None
+            for number, (when, paid, message) in enumerate(spends):
+                if number in used or not (at - SPEND_BEFORE <= when <= at):
+                    continue
+                off = min((abs(paid - quantity * p) / (quantity * p) for p in prices if p), default=None)
+                if off is not None and off <= SPEND_NEAR and (best is None or off < best[0]):
+                    best = (off, number)
+            if best is not None:
+                when, paid, message = spends[best[1]]
+                used.add(best[1])
+                self.coin_matched.update(_key(s) for s in message)
+                self.matched[_key(event)] = ("coin", paid)
+                continue
+            order = self._orders_before(at).get(item)
+            if order:
+                self.matched[_key(event)] = ("order", int(order))
+                continue
+            box = self._delivery_before(at)
+            if box is not None and box[1].get(item, 0) >= quantity and prices:
+                self.matched[_key(event)] = ("box", prices[0])
+        self.settled.update(_key(e) for e in rows)
 
     def paid_by(self, coin: int, at: _dt.datetime) -> list[Fill] | None:
         """The fills a coin-only payment of this many copper paid for: the fills of
@@ -612,11 +833,17 @@ def trading_post_verdict(event: Event, siblings: Sequence[Event], trading_post: 
         return None
     from .graph.model import format_gold
 
+    # What each thing alone in its message is, decided once for the rows judged
+    # together (block 20, section 1): a row judged by itself settles with its own.
+    trading_post.settle(siblings if any(same_row(s, event) for s in siblings) else [*siblings, event])
     items_in_message = [s for s in one_message(event, siblings) if s.entity_kind == "item"]
     if event.is_coin and event.quantity < 0 and not items_in_message:
         fills = trading_post.paid_by(-event.quantity, at)
         if fills:
             return Verdict(KIND_FOLDED, says="", confirmed=False, folds=tuple(f.key for f in fills))
+        if _key(event) in trading_post.coin_matched:
+            # The coin a purchase paid, heard before the thing it bought.
+            return Verdict(KIND_FOLDED, says="", confirmed=False)
         return None
     if event.is_coin and event.quantity > 0 and not items_in_message:
         sales = trading_post.collected(event.quantity, at)
@@ -628,13 +855,24 @@ def trading_post_verdict(event: Event, siblings: Sequence[Event], trading_post: 
     if event.entity_kind != "item" or event.entity_id is None:
         return None
     if event.quantity > 0:
-        fills = trading_post.pickup(int(event.entity_id), event.quantity, at)
-        if fills:
-            paid = sum(f.price * f.quantity for f in fills)
-            return Verdict(KIND_PURCHASE, says=BOUGHT_ON_TP.format(quantity=event.quantity, each=_each(fills),
+        # Only a thing alone in its message is ever a pickup: an opening, a salvage,
+        # a forge and a craft all take something out of the bags (block 20, 1a).
+        found = trading_post.matched.get(_key(event))
+        if found is None:
+            return None
+        how, what = found
+        if how == "fills":
+            paid = sum(f.price * f.quantity for f in what)
+            return Verdict(KIND_PURCHASE, says=BOUGHT_ON_TP.format(quantity=event.quantity, each=_each(what),
                                                                    paid=format_gold(paid)),
-                           confirmed=False, worth=paid, folds=tuple(f.key for f in fills))
-        return None
+                           confirmed=False, worth=paid, folds=tuple(f.key for f in what))
+        # The fills are not on record yet: the coin it paid, or his order's price
+        # (the delivery box's thing: the first price Compass knows of it).
+        paid = int(what) if how == "coin" else int(what) * event.quantity
+        each = paid // max(1, event.quantity)
+        return Verdict(KIND_PURCHASE, says=ON_TP_UNSETTLED.format(quantity=event.quantity, each=format_gold(each),
+                                                                  paid=format_gold(paid)),
+                       confirmed=False, worth=paid)
     listing = trading_post.listed(int(event.entity_id), -event.quantity, at)
     if listing is not None:
         return Verdict(KIND_USED, says=LISTED_ON_TP)
@@ -998,11 +1236,10 @@ def _arrived(event: Event, siblings: Sequence[Event], holdings: Holdings | None,
                        waiting=TAKEN_OUT_VERDICT.format(piece=piece))
     says = _how_it_arrived(event, item_types)
     at = event.at()
-    if trading_post is not None and at is not None and not trading_post.asked_after(at) \
-            and event.source_entity_id is None:
-        # It may be a pickup out of the delivery box the ledger has not been asked
-        # about yet: it waits, and the alert with it (block 19, section 5d).
-        return Verdict(KIND_DROP, says=says, confirmed=False, waiting=NOT_YET)
+    # No wait for the ledger (block 20, section 1c; his "I absolutely cannot accept
+    # that" of 24 September): what Compass could tell was a purchase already said
+    # so above; anything else is judged now, and a later read of the ledger that
+    # shows it was bought settles its row - the alert has sounded by then.
     if holdings is None or at is None or holdings.reads == 0:
         # Nothing to check it against.  Not a yes and not a no: the reads are
         # what says so, and there are none.
@@ -1054,6 +1291,10 @@ def classify_all(events: Sequence[Event], *, holdings: Holdings | None = None,
     for event in events:
         by_second.setdefault(event.occurred_at, []).append(event)
         by_thing.setdefault((event.entity_kind, event.entity_id), []).append(event)
+    if trading_post is not None:
+        # The purchases among the day's rows, in the order they landed, before any
+        # row is judged: a fill folds into one row only (block 20, section 1d).
+        trading_post.settle(events)
     out = []
     for event in events:
         verdict = classify(event, siblings=by_second[event.occurred_at], holdings=holdings,
@@ -1173,7 +1414,8 @@ def read_day(archive: Any, archive_dir: str | Path, day: str = "",
              counts: dict[str, int] | None = None,
              own: str | Path | None = None,
              trades_asked_at: _dt.datetime | None = None,
-             trading_post: bool = False) -> tuple[list[tuple[Event, Verdict]], Holdings]:
+             trading_post: bool = False,
+             prices: Mapping[int, Any] | None = None) -> tuple[list[tuple[Event, Verdict]], Holdings]:
     """One local day of the feed, classified, with the reads it was judged by.
 
     Everything the Drops tab, the alerts and a plan line need comes out of this
@@ -1208,7 +1450,8 @@ def read_day(archive: Any, archive_dir: str | Path, day: str = "",
     for item_id, kind in (types or {}).items():
         found.setdefault(int(item_id), kind)
     # The ledger's word on the day, when the caller asks for it (block 19, 5).
-    post = TradingPost.over(archive_dir, [day], own=own, asked_at=trades_asked_at) if trading_post else None
+    post = (TradingPost.over(archive_dir, [day], own=own, asked_at=trades_asked_at, prices=prices)
+            if trading_post else None)
     judged = classify_all(feed, holdings=holdings, item_types=found, now=now, trading_post=post)
     if cannot_sell is not None:
         judged = [(unpriced_if(event, cannot_sell), verdict) for event, verdict in judged]

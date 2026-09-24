@@ -104,16 +104,44 @@ def now_stamp(seconds: float = 0.0) -> str:
     return at.strftime("%Y-%m-%dT%H:%M:%S.") + f"{at.microsecond:06d}0Z"
 
 
-class NothingSoundsBeforeTheLedgerIsAskedTests(unittest.TestCase):
-    """Block 19, section 5d: a thing heard this second may be a pickup out of the
-    delivery box the ledger has not been asked about yet - it waits, silent."""
+class NothingWaitsForTheLedgerTests(unittest.TestCase):
+    """Block 20, section 1 (his "I absolutely cannot accept that" of 24 September;
+    block 19's section 5d made it wait): a drop heard before the trades were read
+    sounds the moment it lands, and a purchase Compass can tell at that moment -
+    the coin it paid a moment before - never sounds."""
 
-    def test_heard_before_the_trades_were_read_it_waits_then_sounds(self) -> None:
+    def test_heard_before_the_trades_were_read_it_sounds_at_once(self) -> None:
         app = a_window(ledger_read=False)
         a_ledger_read(app, seconds_from_now=-60)
         fired = app.heard_at_once(a_line(message(now_stamp(), {DAGGER: 1})))
+        self.assertEqual([(2, "gong.wav")], [(one.rule, one.sound) for one in fired if one.sounded])
+
+    def test_the_coin_a_purchase_paid_a_moment_before_keeps_it_silent(self) -> None:
+        app = a_window(ledger_read=False)
+        a_ledger_read(app, seconds_from_now=-60)
+        app.graph.market.prices[DAGGER] = SimpleNamespace(buy_price=83452000, sell_price=90000000)
+        app.heard_at_once(a_line(message(now_stamp(-20), {}, {1: -90000000}), ordinal=1))
+        fired = app.heard_at_once(a_line(message(now_stamp(), {DAGGER: 1}), ordinal=2))
         self.assertEqual([], [one for one in fired if one.sounded])
-        self.assertEqual([NOT_YET], [one.silent_because for one in fired])
+        self.assertEqual(["not a drop: 1 on the trading post · 9,000g 00s 00c each · 9,000g 00s 00c paid"],
+                         [one.silent_because for one in fired])
+
+    def test_a_coin_two_minutes_before_is_not_its_price(self) -> None:
+        app = a_window(ledger_read=False)
+        a_ledger_read(app, seconds_from_now=-60)
+        app.graph.market.prices[DAGGER] = SimpleNamespace(buy_price=83452000, sell_price=90000000)
+        app.heard_at_once(a_line(message(now_stamp(-120), {}, {1: -90000000}), ordinal=1))
+        fired = app.heard_at_once(a_line(message(now_stamp(), {DAGGER: 1}), ordinal=2))
+        self.assertEqual([2], [one.rule for one in fired if one.sounded])
+
+    def test_a_box_opened_sounds_at_once_even_with_a_coin_of_its_price_just_before(self) -> None:
+        # Something left the bags in its message: never a pickup (block 20, 1a).
+        app = a_window(ledger_read=False)
+        a_ledger_read(app, seconds_from_now=-60)
+        app.graph.market.prices[DAGGER] = SimpleNamespace(buy_price=83452000, sell_price=90000000)
+        app.heard_at_once(a_line(message(now_stamp(-20), {}, {1: -90000000}), ordinal=1))
+        fired = app.heard_at_once(a_line(message(now_stamp(), {BOX: -1, DAGGER: 1}), ordinal=2))
+        self.assertEqual([2], [one.rule for one in fired if one.sounded])
 
 
 class AboveAThresholdTests(unittest.TestCase):

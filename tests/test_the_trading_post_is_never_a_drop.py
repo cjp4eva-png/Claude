@@ -13,10 +13,10 @@ from __future__ import annotations
 import datetime as _dt
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 from compass.alerts import Alerts, Rule, evaluate
-from compass.drops import (KIND_DROP, KIND_FOLDED, KIND_PURCHASE, KIND_SALE, NOT_YET, TradingPost,
-                           classify_all)
+from compass.drops import KIND_DROP, KIND_FOLDED, KIND_PURCHASE, KIND_SALE, TradingPost, classify_all
 from compass.screens import drops as screen
 from compass.transactions import Transaction
 
@@ -114,13 +114,19 @@ class APickupTests(Base):
                          have_sound=lambda rule: True)
         self.assertTrue(all(one.rule is None for one in fired))
 
-    def test_before_the_ledger_is_asked_it_waits_silent(self) -> None:
-        # At the moment it was heard: the last read of the trades was before it.
-        post = TradingPost(asked_at=when(at(18, 28, 6)))
-        verdict = {e.dedup_key: v for e, v in classify_all([self.coin, self.coin2, self.ripper],
-                                                           trading_post=post)}[self.ripper.dedup_key]
-        self.assertEqual((KIND_DROP, False, NOT_YET), (verdict.kind, verdict.confirmed, verdict.waiting))
+    def test_before_the_fills_are_on_record_the_coin_tells_it_at_once(self) -> None:
+        # Block 20, section 1b (it waited in block 19): at the moment it was heard the
+        # last read of the trades was before it and holds no fill - the coin paid 46
+        # seconds before it, 22,785 = 7 x 3,255 (the best sell price), tells it.
+        post = TradingPost(asked_at=when(at(18, 28, 6)),
+                           prices={RIPPER: SimpleNamespace(sell_price=3255, buy_price=2962)})
+        judged = {e.dedup_key: v for e, v in classify_all([self.coin, self.coin2, self.ripper], trading_post=post)}
+        verdict = judged[self.ripper.dedup_key]
+        self.assertEqual((KIND_PURCHASE, "7 on the trading post · 32s 55c each · 2g 27s 85c paid", 22785),
+                         (verdict.kind, verdict.says, verdict.worth))
         self.assertFalse(verdict.sounds)
+        self.assertEqual(KIND_FOLDED, judged[self.coin.dedup_key].kind, "the coin it paid folds into it")
+        self.assertNotEqual(KIND_FOLDED, judged[self.coin2.dedup_key].kind, "the other coin is not its price")
 
 
 class ASaleTests(Base):

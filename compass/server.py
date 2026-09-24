@@ -2372,7 +2372,8 @@ class AppState:
             verdicts, _ = read_day(reader.archive, self.settings.storage.directory, day=day,
                                    record=record, types=self._item_types_of(record),
                                    cannot_sell=self._cannot_sell, counts=joined,
-                                   own=self.own_reads_root(), trades_asked_at=asked, trading_post=True)
+                                   own=self.own_reads_root(), trades_asked_at=asked, trading_post=True,
+                                   prices=self._market_prices())
         except Exception:                            # noqa: BLE001 - a day that will not read
             verdicts = []
         try:
@@ -2581,7 +2582,7 @@ class AppState:
         verdicts, _ = read_day(reader.archive, self.settings.storage.directory, day=day,
                                record=record, types=self._item_types_of(record),
                                cannot_sell=self._cannot_sell, own=self.own_reads_root(),
-                               trades_asked_at=asked, trading_post=True)
+                               trades_asked_at=asked, trading_post=True, prices=self._market_prices())
         self._judged_mark = mark
         alerts = self.alerts()
         fired = evaluate(verdicts, alerts, have_sound=self._have_sound)
@@ -2724,6 +2725,37 @@ class AppState:
             self._client = None
 
     # -- this PC's own reads of the account (block 18, section 5 (c)) --------------
+
+    def _market_prices(self) -> Mapping[int, Any]:
+        """The last prices read, by item (each with buy_price and sell_price), or none
+        before the market has loaded."""
+        market = getattr(getattr(self, "graph", None), "market", None)
+        return getattr(market, "prices", None) or {}
+
+    def _trading_post_now(self) -> Any:
+        """The trading post as this moment knows it (block 20, section 1e): the
+        ledger's last read - his open buy orders, the delivery box, his fills - read
+        once per read of the ledger and kept, so a fill or a coin message matched to
+        one thing heard is never matched to another; and the rows heard on this PC
+        today, among them the coin a purchase paid a minute before the thing."""
+        from .blackbox import today as _today
+        from .drops import TradingPost
+
+        mark = (_today(), self.trades_asked_at())
+        with self._heard_cond:
+            heard = [event for _, pairs in self._heard.values() for event, _ in pairs]
+        with self.lock:
+            kept = getattr(self, "_post_now", None)
+        if kept is None or kept[0] != mark:
+            post = TradingPost.over(self.settings.storage.directory, [mark[0]], own=self.own_reads_root(),
+                                    asked_at=mark[1], prices=self._market_prices())
+            kept = (mark, post)
+            with self.lock:
+                self._post_now = kept
+        post = kept[1]
+        post.prices = self._market_prices()
+        post.heard = heard
+        return post
 
     def trades_asked_at(self) -> _dt.datetime | None:
         """When the ledger of his trades was last asked (block 19, section 5): the
@@ -4209,13 +4241,12 @@ class AppState:
         items = graph.reference.items if graph is not None else {}
         types = {int(e.entity_id): items[int(e.entity_id)].type for e in events
                  if e.entity_kind == "item" and e.entity_id is not None and int(e.entity_id) in items}
-        from .drops import TradingPost
-
-        # The ledger has not been asked about a thing heard this second: it waits,
-        # and so does its alert, until a read of the trades says it was no pickup
-        # (block 19, section 5d).
+        # Nothing waits for the ledger (block 20, section 1): the trading post this
+        # moment holds - his open orders, the delivery box and the fills of the last
+        # read, and the coin heard on this PC today - tells a purchase at once, and
+        # anything else is a drop judged now.
         pairs = classify_all(events, holdings=self._holdings_now(), item_types=types, now=utc_now(),
-                             trading_post=TradingPost(asked_at=self.trades_asked_at()))
+                             trading_post=self._trading_post_now())
         with self._heard_cond:
             if self._burst is None:
                 self._burst = Burst()
