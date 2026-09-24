@@ -266,6 +266,14 @@
     } else {
       what.appendChild(name);
     }
+    // Right after the name, the shared chip reading "copy": it puts the name
+    // on the clipboard and says "copied" for two seconds.  Its own click never
+    // reaches the row's, which opens the item (block 17, section 8).
+    if (r.item_id && window.compassChip) {
+      what.appendChild(window.compassChip.make(r.name, { label: d.copy_chip || "copy",
+                                                          title: d.copy_chip_title || "",
+                                                          className: "namecopy" }));
+    }
     if (r.moved) what.appendChild(el("span", "muted", " · " + d.moved_says));
     if (r.waiting) what.appendChild(el("span", "unconf", " · " + r.waiting));
     // Ours, not Black Box's: the one thing that says whose record a row is.
@@ -287,6 +295,10 @@
       who.appendChild(box);
     }
     row.appendChild(who);
+    // Magic find at the moment of the drop, or "not recorded" (block 17,
+    // section 8): shown, and never used to explain anything.
+    row.appendChild(el("span", "d-mf" + (r.magic_find === null || r.magic_find === undefined ? " muted" : ""),
+                       r.magic_find_text || ""));
     return row;
   }
 

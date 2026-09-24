@@ -99,7 +99,8 @@ class WhatItSaysTests(unittest.TestCase):
                          [f["key"] for f in self.said["filters"]])
 
     def test_the_columns_are_the_boards(self) -> None:
-        self.assertEqual(["time", "", "what", "how many", "worth", "from", "who, where"],
+        # ...and, since block 17 (section 8), "magic find" last.
+        self.assertEqual(["time", "", "what", "how many", "worth", "from", "who, where", "magic find"],
                          [c["label"] for c in self.said["columns"]])
 
     def test_a_row_says_who_and_where(self) -> None:

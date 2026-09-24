@@ -111,6 +111,10 @@ class Event:
     #: "compass" for a row of Compass's own drop record (block 17), "" for
     #: Black Box's archive.
     source: str = ""
+    #: The account's magic find at the moment of the drop, as DRF said it: the
+    #: archive's own field, and the record's (block 17, section 8).  Shown, and
+    #: never used as the explanation of anything.  None when nothing recorded it.
+    magic_find: int | None = None
 
     @property
     def is_move(self) -> bool:
@@ -165,6 +169,7 @@ class Event:
 _SELECT = """
 SELECT e.id, e.dedup_key, e.occurred_at, e.machine, e.character, e.entity_kind, e.entity_id,
        e.quantity, e.map_id, e.activity, e.unit_price_copper, e.price_basis, e.source_entity_id,
+       e.magic_find,
        i.name AS item_name, i.rarity AS item_rarity, i.icon_url AS item_icon, i.tradable,
        c.name AS currency_name, c.icon_url AS currency_icon,
        s.name AS source_name, m.name AS map_name,
@@ -193,7 +198,8 @@ def _event(row: sqlite3.Row) -> Event:
         unit_price_copper=row["unit_price_copper"], price_basis=str(row["price_basis"] or ""),
         source_entity_id=row["source_entity_id"], source_name=str(row["source_name"] or ""),
         activity=str(row["activity"] or ""),
-        classed=str(row["classed"] or ""), class_reason=str(row["class_reason"] or ""))
+        classed=str(row["classed"] or ""), class_reason=str(row["class_reason"] or ""),
+        magic_find=int(row["magic_find"]) if row["magic_find"] is not None else None)
 
 
 class Archive:

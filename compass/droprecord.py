@@ -451,7 +451,8 @@ def to_events(drop: Mapping[str, Any], graph: Any = None) -> list[Any]:
                 icon_url=icon, tradable=tradable, unit_price_copper=unit,
                 price_basis=PRICE_BASIS if unit is not None else "",
                 source_entity_id=int(container) if container is not None and delta > 0 else None,
-                source_name=holder.name if holder is not None and delta > 0 else "", source=COMPASS))
+                source_name=holder.name if holder is not None and delta > 0 else "", source=COMPASS,
+                magic_find=int(drop["magic_find"]) if drop.get("magic_find") is not None else None))
     return out
 
 

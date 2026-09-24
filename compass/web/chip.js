@@ -19,8 +19,10 @@
   var REFUSED_MS = 2500;
 
   function say(el, words, ms) {
-    var was = el.dataset.code || el.textContent;
-    el.dataset.code = was;
+    // A chip with a label of its own - "copy" after a name on the Drops tab
+    // (block 17, section 8) - goes back to its label, never to what it copied.
+    var was = el.dataset.label || el.dataset.code || el.textContent;
+    if (!el.dataset.label) el.dataset.code = was;
     el.textContent = words;
     el.classList.add("copied");
     if (el._chipTimer) clearTimeout(el._chipTimer);
@@ -63,13 +65,16 @@
     write(code, function (ok) { say(el, ok ? SAID : REFUSED, ok ? FOR_MS : REFUSED_MS); });
   }
 
-  /* One chip element: the code, clickable, with its own listener. */
+  /* One chip element: the code, clickable, with its own listener.  With
+     ``label`` it shows the label and copies the code - the Drops tab's "copy"
+     after an item's name, which copies the name. */
   function make(code, options) {
     var settings = options || {};
     var el = document.createElement("button");
     el.type = "button";
     el.className = "wp" + (settings.className ? " " + settings.className : "");
-    el.textContent = String(code || "");
+    el.textContent = String(settings.label || code || "");
+    if (settings.label) el.dataset.label = String(settings.label);
     el.dataset.code = String(code || "");
     el.dataset.chip = "1";
     el.title = settings.title || "click to copy";

@@ -30,7 +30,7 @@ from ..blackbox import (KIND_COIN, KIND_CURRENCY, KIND_DROP, KIND_MOVE, KIND_PUR
 from ..blackbox import LIVE_EVERY_SECONDS
 from gw2api.clock import full_stamp
 from ..drops import MOVED, Verdict, map_not_known
-from ..everywhere import NO_MAP, NO_MAP_HEARD
+from ..everywhere import NO_MAGIC_FIND, NO_MAP, NO_MAP_HEARD
 from ..graph.model import format_gold
 from ..graph.valuation import net_of_a_sale
 
@@ -99,7 +99,14 @@ UNDER: Mapping[str, tuple[str, ...]] = {
 
 COLUMNS: tuple[tuple[str, str], ...] = (
     ("time", "time"), ("icon", ""), ("what", "what"), ("qty", "how many"),
-    ("worth", "worth"), ("from", "from"), ("who", "who, where"))
+    ("worth", "worth"), ("from", "from"), ("who", "who, where"),
+    # The number at the moment of the drop, last, and never the explanation of
+    # anything (block 17, section 8; his decision of 23 September 20:38).
+    ("mf", "magic find"))
+#: The copy chip after an item's name on a row: it puts the name on the
+#: clipboard, and says "copied" for two seconds (the shared chip).
+COPY_CHIP = "copy"
+COPY_CHIP_TITLE = "click to copy the name"
 
 NOT_PRICED = "not priced"
 #: A wallet currency other than coin - karma, Volatile Magic - has no price by
@@ -251,6 +258,11 @@ def row_of(event: Event, verdict: Verdict) -> dict[str, Any]:
         # was closed: its map in the NOT KNOWN box (block 17, section 7).
         "map_not_known": NO_MAP if map_not_known(event) else "",
         "map_not_known_why": NO_MAP_HEARD if map_not_known(event) else "",
+        # Magic find at the moment of the drop: the archive's field for its rows,
+        # the record's for Compass's own (block 17, section 8).
+        "magic_find": getattr(event, "magic_find", None),
+        "magic_find_text": (f"{int(event.magic_find):,}" if getattr(event, "magic_find", None) is not None
+                            else NO_MAGIC_FIND),
         "kind": verdict.kind,
         "moved": verdict.kind == KIND_MOVE,
         "waiting": "" if verdict.confirmed or verdict.kind != KIND_DROP else verdict.waiting,
@@ -337,6 +349,9 @@ def trade_row(trade: Any, item: Any = None) -> dict[str, Any]:
         # The one thing that says whose record this row is.
         "record": COMPASS_RECORD,
         "at": at.isoformat() if at is not None else "",
+        # A trade has no magic find: the column says so rather than a blank.
+        "magic_find": None,
+        "magic_find_text": NO_MAGIC_FIND,
     }
 
 
@@ -489,6 +504,7 @@ def build(feed: Sequence[tuple[str, Sequence[tuple[Event, Verdict]]]] = (), *,
         # the range rather than the days it falls into.
         "rows": [row for one in days for row in one["rows"]],
         "record_mark": COMPASS_RECORD, "moved_says": MOVED,
+        "copy_chip": COPY_CHIP, "copy_chip_title": COPY_CHIP_TITLE,
         # Nothing to show at all is a different thing from one record missing:
         # with Black Box unreachable the rows Compass has are still shown, under
         # the sentence that says which half is gone.  And an empty range says
@@ -505,7 +521,7 @@ def build(feed: Sequence[tuple[str, Sequence[tuple[Event, Verdict]]]] = (), *,
     }
 
 
-__all__ = ["SUBLINE_LIVE", "SUBLINE_SWITCH", "day_heading", "build", "row_of", "trade_row", "sale_words", "under", "matches", "subline",
+__all__ = ["SUBLINE_LIVE", "SUBLINE_SWITCH", "COPY_CHIP", "COPY_CHIP_TITLE", "day_heading", "build", "row_of", "trade_row", "sale_words", "under", "matches", "subline",
            "source_words", "TITLE", "SUBLINE", "SUBLINE_WHAT", "SUBLINE_WHERE", "ON_THE_NAS",
            "ON_THIS_PC", "MISSING", "nothing_between", "NOTHING_BETWEEN", "BLACK_BOX_BEGINS",
            "OUR_TRADES_BEGIN", "AFTER_TODAY", "NOT_A_DATE", "WRONG_WAY_ROUND",

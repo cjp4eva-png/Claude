@@ -164,13 +164,14 @@ class TheArchiveIsNeverHeldOpenTests(unittest.TestCase):
         conn.executescript(
             "CREATE TABLE events (id INTEGER PRIMARY KEY, dedup_key TEXT, occurred_at TEXT, machine TEXT, "
             "character TEXT, entity_kind TEXT, entity_id INTEGER, quantity INTEGER, map_id INTEGER, "
-            "activity TEXT, unit_price_copper INTEGER, price_basis TEXT, source_entity_id INTEGER);"
+            "activity TEXT, unit_price_copper INTEGER, price_basis TEXT, source_entity_id INTEGER, "
+            "magic_find INTEGER);"
             "CREATE TABLE items (id INTEGER, name TEXT, rarity TEXT, icon_url TEXT, tradable INTEGER);"
             "CREATE TABLE currencies (id INTEGER, name TEXT, icon_url TEXT);"
             "CREATE TABLE maps (id INTEGER, name TEXT);"
             "CREATE TABLE event_class (dedup_key TEXT, class TEXT, reason TEXT);"
             "INSERT INTO events VALUES (1, 'a', '2026-09-16T01:33:00+00:00', 'CHINO-DESKTOP', 'Babyrasta', "
-            "'item', 19721, 1, 1206, 'drop', NULL, '', NULL);")
+            "'item', 19721, 1, 1206, 'drop', NULL, '', NULL, 312);")
         conn.commit()
         conn.close()
         replacement = root / "archive.new.db"

@@ -143,6 +143,9 @@ NO_MAP_NAME = "not on record"
 #: plays: nothing said where he stood, so its map goes in the NOT KNOWN box
 #: (block 17, section 7), with this said on the box's hover.
 NO_MAP_HEARD = "heard while the window on the PC that plays was closed: nothing said where you stood"
+#: A Drops row whose magic find nothing recorded - a trade, or a row with no
+#: number - in the "magic find" column (block 17, section 8; his words).
+NO_MAGIC_FIND = "not recorded"
 #: The difference log of the two meta schedules, when one of them is not loaded.
 NO_SCHEDULE = "one of the two schedules is not on record yet"
 #: A timed thing no schedule on disk gives a time to (block 14, section 6b).

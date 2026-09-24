@@ -564,6 +564,10 @@ dialog .err{color:var(--down);font-size:12px}
 .drow .d-worth{flex:0 0 110px;text-align:right;font-variant-numeric:tabular-nums}
 .drow .d-from{flex:1 1 240px;min-width:0}
 .drow .d-who{flex:0 0 230px}
+/* The magic find column, last (block 17, section 8), and the "copy" chip after
+   a name: the shared chip, smaller, so the name stays the thing on the row. */
+.drow .d-mf{flex:0 0 96px;text-align:right;font-variant-numeric:tabular-nums}
+.wp.namecopy{font-size:11px;padding:0 6px;margin-left:6px;vertical-align:1px}
 .drow .day{color:var(--muted);padding:6px 8px}
 /* One day inside the range, with its own counts above its own rows. */
 .dayhead{color:var(--muted);font-size:12px;padding:10px 8px 4px;border-top:1px solid var(--line)}
