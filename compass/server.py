@@ -2338,11 +2338,16 @@ class AppState:
             heard_here = set(self._heard)
         elsewhere = sum(1 for e in record if e.dedup_key.rsplit(":", 2)[0] not in heard_here)
         own_seq = getattr(self, "_own_reads_seq", 0)
+        asked = self.trades_asked_at()
         if held is not None:
+            # A new read of the ledger: judged again (block 19, section 5).
+            if held.get("trades_asked") != asked:
+                held = dict(held)
+                held["moved_by_the_ledger"] = True
             moved = counted is not None and held.get("archive_counted", held.get("counted")) != counted
             moved = moved or held.get("record") != elsewhere
             # A read of this PC's own landed: judged again at once (block 18, 5 (d)).
-            moved = moved or held.get("own_reads", 0) != own_seq
+            moved = moved or held.get("own_reads", 0) != own_seq or bool(held.get("moved_by_the_ledger"))
             if not reader.due() and not moved:
                 return held
             since = (now - held["read_at"]).total_seconds() if held.get("read_at") else None
@@ -2360,7 +2365,7 @@ class AppState:
             verdicts, _ = read_day(reader.archive, self.settings.storage.directory, day=day,
                                    record=record, types=self._item_types_of(record),
                                    cannot_sell=self._cannot_sell, counts=joined,
-                                   own=self.own_reads_root())
+                                   own=self.own_reads_root(), trades_asked_at=asked, trading_post=True)
         except Exception:                            # noqa: BLE001 - a day that will not read
             verdicts = []
         try:
@@ -2374,7 +2379,7 @@ class AppState:
         # ones both hold (block 17): never "2,584 of 2,578 recorded".
         ours_only = max(0, joined.get("record", 0) - joined.get("shared", 0))
         fresh = {"verdicts": verdicts, "read_at": now, "record": elsewhere, "archive_counted": counted_now,
-                 "own_reads": own_seq,
+                 "own_reads": own_seq, "trades_asked": asked,
                  "counted": (counted_now + ours_only) if counted_now is not None else (ours_only or None)}
         kept[day] = fresh
         with self.lock:
@@ -2558,15 +2563,19 @@ class AppState:
 
         day = _today()
         reader = self.reader()
+        asked = self.trades_asked_at()
+        mark = (day, asked, getattr(self, "_own_reads_seq", 0))
         with self.lock:
             cached = getattr(self, "_judged", None)
-        if cached is not None and cached[0] == day and not reader.due():
+        if cached is not None and cached[0] == day and not reader.due() and getattr(self, "_judged_mark", None) == mark:
             return cached[1]
         # Compass's own drop record beside the archive (block 17, section 7).
         record = self._record_events(day)
         verdicts, _ = read_day(reader.archive, self.settings.storage.directory, day=day,
                                record=record, types=self._item_types_of(record),
-                               cannot_sell=self._cannot_sell, own=self.own_reads_root())
+                               cannot_sell=self._cannot_sell, own=self.own_reads_root(),
+                               trades_asked_at=asked, trading_post=True)
+        self._judged_mark = mark
         alerts = self.alerts()
         fired = evaluate(verdicts, alerts, have_sound=self._have_sound)
         with self.lock:
@@ -2707,6 +2716,33 @@ class AppState:
             self._client = None
 
     # -- this PC's own reads of the account (block 18, section 5 (c)) --------------
+
+    def trades_asked_at(self) -> _dt.datetime | None:
+        """When the ledger of his trades was last asked (block 19, section 5): the
+        recorder's transactions job (its health file - on a viewer the copy of it)
+        and, on the PC that plays, this window's own reads, which read the trades
+        too.  A thing that arrived after it waits: it may be a pickup."""
+        from .manifest import parse_time
+        from .own_reads import read_last
+        from .viewer import state_for_reading
+
+        found: list[_dt.datetime] = []
+        try:
+            said = json.loads(state_for_reading(self.settings, "market", "market-health.json")
+                              .read_text(encoding="utf-8"))
+            last = ((said.get("jobs") or {}).get("transactions") or {}).get("last") or {}
+            if not last.get("error"):
+                when = parse_time(last.get("started_at"))
+                if when is not None:
+                    found.append(when)
+        except (OSError, ValueError, AttributeError):
+            pass
+        mine = read_last(self.own_reads_root())
+        if mine.get("ok") and mine.get("trades"):
+            when = parse_time(mine.get("at"))
+            if when is not None:
+                found.append(when)
+        return max(found) if found else None
 
     def own_reads_root(self) -> Path:
         from .own_reads import own_root
@@ -4165,7 +4201,13 @@ class AppState:
         items = graph.reference.items if graph is not None else {}
         types = {int(e.entity_id): items[int(e.entity_id)].type for e in events
                  if e.entity_kind == "item" and e.entity_id is not None and int(e.entity_id) in items}
-        pairs = classify_all(events, holdings=self._holdings_now(), item_types=types, now=utc_now())
+        from .drops import TradingPost
+
+        # The ledger has not been asked about a thing heard this second: it waits,
+        # and so does its alert, until a read of the trades says it was no pickup
+        # (block 19, section 5d).
+        pairs = classify_all(events, holdings=self._holdings_now(), item_types=types, now=utc_now(),
+                             trading_post=TradingPost(asked_at=self.trades_asked_at()))
         with self._heard_cond:
             if self._burst is None:
                 self._burst = Burst()

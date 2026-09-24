@@ -62,11 +62,28 @@ def a_read(app: AppState, held: dict, *, minutes_ago: float = 5.0) -> None:
         out.write(json.dumps({"_compass_end": {"records": len(held), "problems": []}}) + chr(10))
 
 
-def a_window(rules=None) -> AppState:  # noqa: ANN001
+def a_ledger_read(app: AppState, *, seconds_from_now: float = 60.0) -> None:
+    """The recorder's read of his trades, as its health file says it (block 19,
+    section 5d): a thing that arrived before it is no pickup nobody knew of."""
+    from pathlib import Path
+
+    at = _dt.datetime.now(tz=UTC) + _dt.timedelta(seconds=seconds_from_now)
+    path = Path(app.settings.storage.state_directory) / "market" / "market-health.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"jobs": {"transactions": {"last": {"started_at": at.isoformat(), "error": None}}}}),
+                    encoding="utf-8")
+
+
+def a_window(rules=None, *, ledger_read: bool = True) -> AppState:  # noqa: ANN001
     root = temp_root()
     app = AppState(make_settings(root))
     app.graph = a_graph()
     a_read(app, {DUST: 5})                   # he held dust already, and no dagger
+    if ledger_read:
+        # Since block 19 (section 5d) nothing sounds before the ledger has been
+        # asked: these tests of the sound's mechanics judge a line the trades
+        # were read after.  The wait itself has its own test below.
+        a_ledger_read(app)
     Alerts(rules or [Rule(1, True, 1000000, sound="bell.wav"), Rule(2, True, 5000000, sound="gong.wav")],
            path=Alerts.file(app.settings.storage.state_directory)).save()
     sounds = Alerts.sounds_dir(app.settings.storage.state_directory)
@@ -85,6 +102,18 @@ def a_line(frame: bytes, ordinal: int = 1) -> dict:
 def now_stamp(seconds: float = 0.0) -> str:
     at = _dt.datetime.now(tz=UTC) + _dt.timedelta(seconds=seconds)
     return at.strftime("%Y-%m-%dT%H:%M:%S.") + f"{at.microsecond:06d}0Z"
+
+
+class NothingSoundsBeforeTheLedgerIsAskedTests(unittest.TestCase):
+    """Block 19, section 5d: a thing heard this second may be a pickup out of the
+    delivery box the ledger has not been asked about yet - it waits, silent."""
+
+    def test_heard_before_the_trades_were_read_it_waits_then_sounds(self) -> None:
+        app = a_window(ledger_read=False)
+        a_ledger_read(app, seconds_from_now=-60)
+        fired = app.heard_at_once(a_line(message(now_stamp(), {DAGGER: 1})))
+        self.assertEqual([], [one for one in fired if one.sounded])
+        self.assertEqual([NOT_YET], [one.silent_because for one in fired])
 
 
 class AboveAThresholdTests(unittest.TestCase):

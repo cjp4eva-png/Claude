@@ -29,7 +29,7 @@ from ..blackbox import (KIND_COIN, KIND_CURRENCY, KIND_DROP, KIND_MOVE, KIND_PUR
                         KIND_SALE, KIND_SPENT, Event, today)
 from ..blackbox import LIVE_EVERY_SECONDS
 from gw2api.clock import full_stamp
-from ..drops import MOVED, NO_WORTH_NOT_A_DROP, NOT_A_DROP_KINDS, Verdict, map_not_known
+from ..drops import KIND_FOLDED, MOVED, NO_WORTH_NOT_A_DROP, NOT_A_DROP_KINDS, Verdict, map_not_known
 from ..everywhere import NO_MAGIC_FIND, NO_MAP, NO_MAP_HEARD
 from ..graph.model import format_gold
 from ..graph.valuation import net_of_a_sale
@@ -252,8 +252,11 @@ def row_of(event: Event, verdict: Verdict) -> dict[str, Any]:
         # (block 14, section 3e).
         # A row that is not a drop - swapped, taken out of a piece - is not a
         # gain: no amount in the worth column (block 19, section 2).
-        "worth": None if verdict.kind in NOT_A_DROP_KINDS else _worth(event),
-        "worth_text": NO_WORTH_NOT_A_DROP if verdict.kind in NOT_A_DROP_KINDS else _worth_text(event),
+        # A thing bought on the trading post shows what was paid (block 19, 5).
+        "worth": (verdict.worth if verdict.worth is not None
+                  else None if verdict.kind in NOT_A_DROP_KINDS else _worth(event)),
+        "worth_text": ("" if verdict.worth is not None
+                       else NO_WORTH_NOT_A_DROP if verdict.kind in NOT_A_DROP_KINDS else _worth_text(event)),
         "from": verdict.says or "",
         "who": " · ".join(p for p in (event.character, event.map_name) if p),
         # A drop of Compass's own record heard while the window where he plays
@@ -354,6 +357,8 @@ def trade_row(trade: Any, item: Any = None) -> dict[str, Any]:
         # The one thing that says whose record this row is.
         "record": COMPASS_RECORD,
         "at": at.isoformat() if at is not None else "",
+        # Which fill this is, so a pickup that stands for it can fold it away.
+        "fill": str(getattr(trade, "key", "") or ""),
         # A trade has no magic find: the column says so rather than a blank.
         "magic_find": None,
         "magic_find_text": NO_MAGIC_FIND,
@@ -447,8 +452,14 @@ def build(feed: Sequence[tuple[str, Sequence[tuple[Event, Verdict]]]] = (), *,
 
     days: list[dict[str, Any]] = []
     shown_total = drops_total = 0
+    # The ledger's trade rows a pickup or a collected sale stands for, and the
+    # coin rows a fill cost, are not shown again (block 19, section 5).
+    folded = {key for _, verdicts in feed for _, verdict in verdicts for key in verdict.folds}
+    for day in list(ours):
+        ours[day] = [row for row in ours[day] if not (row.get("fill") and row["fill"] in folded)]
     for day, verdicts in feed:
-        rows = [row_of(event, verdict) for event, verdict in verdicts]
+        rows = [row_of(event, verdict) for event, verdict in verdicts if verdict.kind != KIND_FOLDED]
+        folded_here = sum(1 for _, verdict in verdicts if verdict.kind == KIND_FOLDED)
         mine = ours.pop(day, [])
         rows.extend(mine)
         rows.sort(key=lambda r: str(r.get("at") or ""), reverse=True)
@@ -458,7 +469,7 @@ def build(feed: Sequence[tuple[str, Sequence[tuple[Event, Verdict]]]] = (), *,
         drops = sum(1 for r in kept if r["kind"] == KIND_DROP)
         # What the day holds is both records together: counting only Black Box's
         # would put "719 of 706 recorded" on a day nothing was filtered out of.
-        recorded = int(counted.get(day, len(rows))) + len(mine)
+        recorded = (int(counted[day]) - folded_here if day in counted else len(rows)) + len(mine)
         shown_total += len(kept)
         drops_total += drops
         words = _day_words(day, now)

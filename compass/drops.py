@@ -88,6 +88,20 @@ YOUR_GEAR = "gear"
 KIND_FORGED = "forged"
 FORGED_FROM = "forged from {names}"
 FORGED_VERDICT = "not a drop · forged"
+#: Bought and sold on the trading post (block 19, section 5; his "keep it"): a
+#: thing picked up out of the delivery box that the ledger's fills explain is
+#: one row, never a drop; the coin that paid for it folds into it.
+BOUGHT_ON_TP = "bought {quantity:,} on the trading post · {each} each · {paid} paid · from the delivery box"
+SOLD_ON_TP = "sold {quantity:,} on the trading post · {each} each · {net} after fees"
+LISTED_ON_TP = "listed on the trading post"
+#: A row folded into another: the coin a fill cost, shown in the purchase's row.
+KIND_FOLDED = "folded"
+#: How far back a pickup looks for the fills it is made of, and how close a
+#: coin message must be to its fill.
+PICKUP_LOOKS_BACK = _dt.timedelta(minutes=30)
+FILL_NEAR = _dt.timedelta(seconds=60)
+#: How near a thing leaving the bags must be to a listing's creation.
+LISTING_NEAR = _dt.timedelta(seconds=90)
 #: The rows that are not drops and say so after their name, with no worth.
 NOT_A_DROP_KINDS = (KIND_SWAPPED, KIND_TAKEN_OUT, KIND_FORGED)
 #: What the worth column says for them: they are not a gain, so no amount.
@@ -118,6 +132,12 @@ class Verdict:
     confirmed: bool = True
     #: Why it is not confirmed, when it is not.
     waiting: str = ""
+    #: What the worth column shows when it is not the row's own market worth: what
+    #: was paid for a thing bought on the trading post (block 19, section 5).
+    worth: int | None = None
+    #: The ledger's trade rows this row stands for (their transaction ids): they
+    #: are not shown again beside it (block 19, section 5).
+    folds: tuple[str, ...] = ()
 
     @property
     def is_drop(self) -> bool:
@@ -423,6 +443,204 @@ def _newest_read(archive_dir: str | Path, own: str | Path | None, name: str) -> 
     return max(found, key=lambda p: (p.parent.name, p.name.split("-", 1)[0]))
 
 
+@dataclass(frozen=True)
+class Fill:
+    """One fill of his on the trading post, as the ledger's history holds it."""
+
+    item_id: int
+    quantity: int
+    price: int
+    at: _dt.datetime
+    key: str
+    created: _dt.datetime | None = None
+
+
+def _gross_net(gross: int) -> int:
+    """What a sale leaves in the delivery box: the gross less the 10% exchange fee,
+    rounded up in the game's favour (the 5% listing fee was paid at listing)."""
+    return gross + (-gross // 10)
+
+
+def _each(fills: Sequence[Fill]) -> str:
+    from .graph.model import format_gold
+
+    prices = sorted({f.price for f in fills})
+    if len(prices) == 1:
+        return format_gold(prices[0])
+    return f"{format_gold(prices[0])} to {format_gold(prices[-1])}"
+
+
+class TradingPost:
+    """What the ledger says of the trading post around a day (block 19, section 5):
+    his fills, his sales, his listings, what the delivery box held at each read,
+    and when the ledger was last asked.  Read from the transactions snapshots of
+    the archive and, on the PC that plays, of this window's own reads."""
+
+    def __init__(self, buys: Iterable[Fill] = (), sells: Iterable[Fill] = (), listings: Iterable[Fill] = (),
+                 deliveries: Iterable[tuple[_dt.datetime, Mapping[int, int], int]] = (),
+                 asked_at: _dt.datetime | None = None) -> None:
+        self.buys = sorted(buys, key=lambda f: f.at)
+        self.sells = sorted(sells, key=lambda f: f.at)
+        self.listings = list(listings)
+        self.deliveries = sorted(deliveries, key=lambda d: d[0])
+        self.asked_at = asked_at
+
+    @classmethod
+    def over(cls, archive_dir: str | Path, days: Iterable[str], *, own: str | Path | None = None,
+             asked_at: _dt.datetime | None = None) -> "TradingPost":
+        asked = utc_folders(days)
+        if asked:
+            first = _dt.date.fromisoformat(asked[0]) - _dt.timedelta(days=1)
+            asked = [first.isoformat(), *asked]
+        roots = [Path(archive_dir) / "market" / "transactions"]
+        if own is not None:
+            roots.append(Path(own) / "transactions")
+        buys: dict[str, Fill] = {}
+        sells: dict[str, Fill] = {}
+        listings: dict[str, Fill] = {}
+        deliveries = []
+        newest = asked_at
+        for root in roots:
+            for day in asked:
+                for path in whole_files(root / day, recurse=False):
+                    try:
+                        header, rows, _ = iter_snapshot(path)
+                    except (OSError, ValueError):
+                        continue
+                    when = parse_time(header.get("started_at"))
+                    held: dict[int, int] = {}
+                    coins = None
+                    for row in rows:
+                        kind = row.get("kind")
+                        try:
+                            if kind in ("history_buy", "history_sell", "current_sell"):
+                                created = parse_time(row.get("created"))
+                                at = parse_time(row.get("purchased")) or created
+                                if at is None:
+                                    continue
+                                fill = Fill(int(row["item_id"]), int(row["quantity"]), int(row["price"]), at,
+                                            str(row.get("id") or ""), created)
+                                into = buys if kind == "history_buy" else sells if kind == "history_sell" else listings
+                                into[fill.key or f"{kind}:{len(into)}"] = fill
+                                if kind == "history_sell":
+                                    listings.setdefault(f"listed:{fill.key}", fill)
+                            elif kind == "delivery":
+                                held[int(row["item_id"])] = held.get(int(row["item_id"]), 0) + int(row.get("quantity") or 0)
+                            elif kind == "delivery_coins":
+                                coins = int(row.get("coins") or 0)
+                        except (KeyError, TypeError, ValueError):
+                            continue
+                    if when is not None:
+                        if coins is not None or held:
+                            deliveries.append((when, held, int(coins or 0)))
+                        newest = when if newest is None or when > newest else newest
+        return cls(buys.values(), sells.values(), listings.values(), deliveries, newest)
+
+    def asked_after(self, at: _dt.datetime) -> bool:
+        """Whether the ledger was read after this moment: until then a thing that
+        arrived may be a pickup nobody has told Compass of yet."""
+        return self.asked_at is not None and self.asked_at > at
+
+    def _delivery_before(self, at: _dt.datetime) -> tuple[_dt.datetime, Mapping[int, int], int] | None:
+        found = None
+        for one in self.deliveries:
+            if one[0] <= at:
+                found = one
+        return found
+
+    def pickup(self, item_id: int, quantity: int, at: _dt.datetime) -> list[Fill] | None:
+        """The fills a +N of this item picked up out of the delivery box: those of
+        the 30 minutes before it when they add up to N, or - when the last read of
+        the delivery box held N or more of it - the newest fills that do."""
+        mine = [f for f in self.buys if f.item_id == int(item_id) and f.at <= at + FILL_NEAR]
+        recent = [f for f in mine if f.at >= at - PICKUP_LOOKS_BACK]
+        if recent and sum(f.quantity for f in recent) == quantity:
+            return recent
+        box = self._delivery_before(at)
+        if box is not None and box[1].get(int(item_id), 0) >= quantity:
+            taken: list[Fill] = []
+            for fill in reversed(mine):
+                taken.append(fill)
+                total = sum(f.quantity for f in taken)
+                if total == quantity:
+                    return list(reversed(taken))
+                if total > quantity:
+                    break
+        return None
+
+    def paid_by(self, coin: int, at: _dt.datetime) -> list[Fill] | None:
+        """The fills a coin-only payment of this many copper paid for: the fills of
+        one second, within a minute of it, whose price times quantity add up to it."""
+        seconds: dict[_dt.datetime, list[Fill]] = {}
+        for fill in self.buys:
+            if abs(fill.at - at) <= FILL_NEAR:
+                seconds.setdefault(fill.at, []).append(fill)
+        for fills in sorted(seconds.values(), key=lambda fs: abs(fs[0].at - at)):
+            if sum(f.price * f.quantity for f in fills) == coin:
+                return fills
+        return None
+
+    def collected(self, coin: int, at: _dt.datetime) -> list[Fill] | None:
+        """The sales a coin-only arrival of this many copper collected out of the
+        delivery box: the newest sales before it whose takings add up to it."""
+        taken: list[Fill] = []
+        for fill in reversed([f for f in self.sells if f.at <= at]):
+            taken.append(fill)
+            total = sum(_gross_net(f.price * f.quantity) for f in taken)
+            if total == coin:
+                return list(reversed(taken))
+            if total > coin:
+                return None
+        return None
+
+    def listed(self, item_id: int, quantity: int, at: _dt.datetime) -> Fill | None:
+        """The listing a -N of this item went to: one of the same item and quantity
+        created within a minute and a half of it."""
+        for fill in self.listings:
+            if fill.item_id == int(item_id) and fill.quantity == quantity and fill.created is not None \
+                    and abs(fill.created - at) <= LISTING_NEAR:
+                return fill
+        return None
+
+
+def trading_post_verdict(event: Event, siblings: Sequence[Event], trading_post: "TradingPost | None") -> Verdict | None:
+    """What the trading post makes of this row, or None when it has nothing to say."""
+    if trading_post is None:
+        return None
+    at = event.at()
+    if at is None:
+        return None
+    from .graph.model import format_gold
+
+    items_in_message = [s for s in one_message(event, siblings) if s.entity_kind == "item"]
+    if event.is_coin and event.quantity < 0 and not items_in_message:
+        fills = trading_post.paid_by(-event.quantity, at)
+        if fills:
+            return Verdict(KIND_FOLDED, says="", confirmed=False, folds=tuple(f.key for f in fills))
+        return None
+    if event.is_coin and event.quantity > 0 and not items_in_message:
+        sales = trading_post.collected(event.quantity, at)
+        if sales:
+            return Verdict(KIND_SALE, says=SOLD_ON_TP.format(quantity=sum(f.quantity for f in sales), each=_each(sales),
+                                                             net=format_gold(event.quantity)),
+                           worth=event.quantity, folds=tuple(f.key for f in sales))
+        return None
+    if event.entity_kind != "item" or event.entity_id is None:
+        return None
+    if event.quantity > 0:
+        fills = trading_post.pickup(int(event.entity_id), event.quantity, at)
+        if fills:
+            paid = sum(f.price * f.quantity for f in fills)
+            return Verdict(KIND_PURCHASE, says=BOUGHT_ON_TP.format(quantity=event.quantity, each=_each(fills),
+                                                                   paid=format_gold(paid)),
+                           confirmed=False, worth=paid, folds=tuple(f.key for f in fills))
+        return None
+    listing = trading_post.listed(int(event.entity_id), -event.quantity, at)
+    if listing is not None:
+        return Verdict(KIND_USED, says=LISTED_ON_TP)
+    return None
+
+
 def _read(files: Sequence[Path], only: set[int] | None,
           *, gear: bool, bound_into: dict[int, list[int]] | None = None,
           where_into: list[dict[int, str]] | None = None,
@@ -521,7 +739,8 @@ def _came_out_of_it(event: Event, siblings: Sequence[Event]) -> list[Event]:
 
 def classify(event: Event, *, siblings: Sequence[Event] = (), holdings: Holdings | None = None,
              item_types: Mapping[int, str] | None = None,
-             now: _dt.datetime | None = None, same_item: Sequence[Event] | None = None) -> Verdict:
+             now: _dt.datetime | None = None, same_item: Sequence[Event] | None = None,
+             trading_post: "TradingPost | None" = None) -> Verdict:
     """What this row is.  Never a guess: where the rows do not say, it says so.
 
     ``siblings`` are the rows around it (at least those of its own second);
@@ -532,6 +751,12 @@ def classify(event: Event, *, siblings: Sequence[Event] = (), holdings: Holdings
         return Verdict(KIND_MOVE, says=MOVED, confirmed=False,
                        waiting=event.class_reason or "Black Box classed it as a move")
 
+    # The trading post before anything else: a pickup, a fill's coin, a sale
+    # collected, a listing (block 19, section 5).
+    traded = trading_post_verdict(event, siblings, trading_post)
+    if traded is not None:
+        return traded
+
     if event.entity_kind == "currency":
         return _currency(event, siblings)
 
@@ -541,7 +766,7 @@ def classify(event: Event, *, siblings: Sequence[Event] = (), holdings: Holdings
             return Verdict(KIND_USED, says=PUT_INTO.format(piece=piece))
         return _left(event, siblings, item_types or {})
 
-    return _arrived(event, siblings, holdings, now, item_types, day_rows)
+    return _arrived(event, siblings, holdings, now, item_types, day_rows, trading_post)
 
 
 def _currency(event: Event, siblings: Sequence[Event]) -> Verdict:
@@ -756,7 +981,7 @@ def is_a_swap(event: Event, siblings: Sequence[Event], item_types: Mapping[int, 
 
 def _arrived(event: Event, siblings: Sequence[Event], holdings: Holdings | None,
              now: _dt.datetime | None, item_types: Mapping[int, str] | None = None,
-             day_rows: Sequence[Event] | None = None) -> Verdict:
+             day_rows: Sequence[Event] | None = None, trading_post: "TradingPost | None" = None) -> Verdict:
     """A thing that arrived: a drop, once the account's own reads agree."""
     went_in = forged_from(event, siblings)
     if went_in is not None:
@@ -773,6 +998,11 @@ def _arrived(event: Event, siblings: Sequence[Event], holdings: Holdings | None,
                        waiting=TAKEN_OUT_VERDICT.format(piece=piece))
     says = _how_it_arrived(event, item_types)
     at = event.at()
+    if trading_post is not None and at is not None and not trading_post.asked_after(at) \
+            and event.source_entity_id is None:
+        # It may be a pickup out of the delivery box the ledger has not been asked
+        # about yet: it waits, and the alert with it (block 19, section 5d).
+        return Verdict(KIND_DROP, says=says, confirmed=False, waiting=NOT_YET)
     if holdings is None or at is None or holdings.reads == 0:
         # Nothing to check it against.  Not a yes and not a no: the reads are
         # what says so, and there are none.
@@ -808,7 +1038,8 @@ def item_types_for(archive: Any, item_ids: Iterable[int]) -> dict[int, str]:
 
 def classify_all(events: Sequence[Event], *, holdings: Holdings | None = None,
                  item_types: Mapping[int, str] | None = None,
-                 now: _dt.datetime | None = None) -> list[tuple[Event, Verdict]]:
+                 now: _dt.datetime | None = None,
+                 trading_post: "TradingPost | None" = None) -> list[tuple[Event, Verdict]]:
     """Every row of a feed, with what it is.  Siblings are the feed itself.
 
     A thing the account's reads say arrived bound is handed on as not tradable
@@ -827,7 +1058,7 @@ def classify_all(events: Sequence[Event], *, holdings: Holdings | None = None,
     for event in events:
         verdict = classify(event, siblings=by_second[event.occurred_at], holdings=holdings,
                            item_types=item_types, now=now,
-                           same_item=by_thing[(event.entity_kind, event.entity_id)])
+                           same_item=by_thing[(event.entity_kind, event.entity_id)], trading_post=trading_post)
         if holdings is not None and _arrived_bound(event, holdings):
             event = replace(event, tradable=False, unit_price_copper=None, price_basis="")
         out.append((event, verdict))
@@ -940,7 +1171,9 @@ def read_day(archive: Any, archive_dir: str | Path, day: str = "",
              types: Mapping[int, str] | None = None,
              cannot_sell: Any = None,
              counts: dict[str, int] | None = None,
-             own: str | Path | None = None) -> tuple[list[tuple[Event, Verdict]], Holdings]:
+             own: str | Path | None = None,
+             trades_asked_at: _dt.datetime | None = None,
+             trading_post: bool = False) -> tuple[list[tuple[Event, Verdict]], Holdings]:
     """One local day of the feed, classified, with the reads it was judged by.
 
     Everything the Drops tab, the alerts and a plan line need comes out of this
@@ -974,7 +1207,9 @@ def read_day(archive: Any, archive_dir: str | Path, day: str = "",
         found = {}
     for item_id, kind in (types or {}).items():
         found.setdefault(int(item_id), kind)
-    judged = classify_all(feed, holdings=holdings, item_types=found, now=now)
+    # The ledger's word on the day, when the caller asks for it (block 19, 5).
+    post = TradingPost.over(archive_dir, [day], own=own, asked_at=trades_asked_at) if trading_post else None
+    judged = classify_all(feed, holdings=holdings, item_types=found, now=now, trading_post=post)
     if cannot_sell is not None:
         judged = [(unpriced_if(event, cannot_sell), verdict) for event, verdict in judged]
     return judged, holdings
@@ -1066,5 +1301,7 @@ __all__ = ["Verdict", "Holdings", "Seen", "seen_lately", "seen_today", "read_day
            "KIND_SWAPPED", "SWAPPED", "SWAPPED_VERDICT", "is_a_swap",
            "KIND_TAKEN_OUT", "TAKEN_OUT", "TAKEN_OUT_VERDICT", "PUT_INTO", "YOUR_GEAR", "NOT_A_DROP_KINDS",
            "KIND_FORGED", "FORGED_FROM", "FORGED_VERDICT", "forged_from", "one_message", "DAY_ROWS", "same_row",
+           "BOUGHT_ON_TP", "SOLD_ON_TP", "LISTED_ON_TP", "KIND_FOLDED", "Fill", "TradingPost",
+           "trading_post_verdict",
            "NO_WORTH_NOT_A_DROP", "taken_out_of", "put_into", "piece_words",
            "SEEN_IN_GAME", "CONFIRMED_BY_THE_API", "OPENED_FROM", "SALVAGED_FROM"]

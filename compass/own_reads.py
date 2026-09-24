@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 OWN_DIRNAME = "own-reads"
-KINDS = ("holdings", "account")
+KINDS = ("holdings", "account", "transactions")
 LAST_READ = "last-read.json"
 #: A read every five minutes while the game runs here...
 EVERY_SECONDS = 300.0
@@ -104,6 +104,9 @@ class OwnReads:
         #: The first drop heard since the last read.
         self.drop_at: _dt.datetime | None = None
         self.reads = 0
+        #: The trades this window has read, by kind and id, so the next read asks
+        #: only for what is new (the recorder keeps its own the same way).
+        self._known_trades: dict[str, dict[str, str]] = {}
         last = read_last(self.root)
         try:
             self.last_at = _dt.datetime.fromisoformat(str(last["at"])) if last.get("at") else None
@@ -178,12 +181,17 @@ class OwnReads:
         rows, problems = fetch_holdings(client, characters=characters)
         account_rows, more = fetch_account_rows(client, characters=characters, areas=FAST_AREAS)
         problems = list(problems) + list(more)
+        # ...and his trades: the history of fills and sales and the delivery box,
+        # so a thing picked up out of the delivery box settles within a minute on
+        # the PC he plays on (block 19, section 5d).
+        trades, trade_problems = self._read_trades(client, run_id)
+        problems += trade_problems
         if not rows:
             return self._said(now, ok=False, reason="; ".join(problems) or "the read came back empty", why=why)
         header = {"tool": "compass", "kind": "holdings", "scope": "holdings", "request_id": run_id,
                   "started_at": now.isoformat(), "machine": self.machine,
                   "asked_by": f"the window on {self.machine}, {why}"}
-        for kind, written in (("holdings", rows), ("account", account_rows)):
+        for kind, written in (("holdings", rows), ("account", account_rows), ("transactions", trades)):
             writer = SnapshotWriter.start(self.root, kind, run_id, now.astimezone(_dt.timezone.utc),
                                           compress=True)
             writer.write_header({**header, "kind": kind})
@@ -191,7 +199,8 @@ class OwnReads:
             writer.finish({"records": len(written), "problems": problems,
                            "finished_at": utc_now().isoformat()})
         self.reads += 1
-        said = self._said(now, ok=True, reason="; ".join(problems), why=why)
+        said = self._said(now, ok=True, reason="; ".join(problems), why=why,
+                          trades=bool(trades) and not trade_problems)
         self.clear_old_days(now)
         if self.on_read is not None:
             try:
@@ -201,10 +210,23 @@ class OwnReads:
                     self.log.warning("after this PC's own read: %s", exc)
         return said
 
-    def _said(self, now: _dt.datetime, *, ok: bool, reason: str, why: str) -> dict[str, Any]:
+    def _read_trades(self, client: Any, run_id: str) -> tuple[list[dict[str, Any]], list[str]]:
+        """The trades as the recorder's transactions job reads them - only what is
+        new since this window's last read, and the open orders and delivery box."""
+        from .transactions import fetch_transactions
+
+        try:
+            rows, newly, problems = fetch_transactions(client, known=self._known_trades, request_id=run_id)
+        except Exception as exc:                     # noqa: BLE001 - the rest of the read stands
+            return [], [f"trades: {exc}"]
+        for kind, seen in newly.items():
+            self._known_trades.setdefault(kind, {}).update(seen)
+        return rows, list(problems)
+
+    def _said(self, now: _dt.datetime, *, ok: bool, reason: str, why: str, trades: bool = False) -> dict[str, Any]:
         from gw2api.storage import write_json_atomically
 
-        said = {"at": now.isoformat(), "ok": ok, "reason": reason, "why": why}
+        said = {"at": now.isoformat(), "ok": ok, "reason": reason, "why": why, "trades": trades}
         try:
             self.root.mkdir(parents=True, exist_ok=True)
             write_json_atomically(self.root / LAST_READ, said)

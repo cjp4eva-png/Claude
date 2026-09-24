@@ -83,6 +83,13 @@ class ScratchApi(BaseHTTPRequestHandler):
             return self.answer(200, [])
         if path == "/v2/account/wallet":
             return self.answer(200, [{"id": 1, "value": 5000}])
+        if path == "/v2/commerce/transactions/history/buys":
+            return self.answer(200, [{"id": 8315451818, "item_id": 46281, "price": 3255, "quantity": 7,
+                                      "created": "2026-09-24T17:23:03+00:00", "purchased": "2026-09-24T18:32:09+00:00"}])
+        if path.startswith("/v2/commerce/transactions/"):
+            return self.answer(200, [])
+        if path == "/v2/commerce/delivery":
+            return self.answer(200, {"coins": 0, "items": [{"id": 46281, "count": 7}]})
         return self.answer(404, {"text": "no such endpoint"})
 
 
@@ -388,7 +395,15 @@ class TheWindowsOwnReadsTests(Base):
         root = Path(self.settings.storage.state_directory) / "own-reads" / "CHINO-DESKTOP"
         self.assertEqual(1, len(list((root / "holdings" / "2026-09-24").glob("*.jsonl.gz"))))
         self.assertEqual(1, len(list((root / "account" / "2026-09-24").glob("*.jsonl.gz"))))
-        self.assertEqual({"at", "ok", "reason", "why"}, set(json.loads((root / "last-read.json").read_text())))
+        # ...and his trades, so a pickup settles within a minute here (block 19, section 5d).
+        trades = list((root / "transactions" / "2026-09-24").glob("*.jsonl.gz"))
+        self.assertEqual(1, len(trades))
+        from compass.drops import TradingPost
+
+        post = TradingPost.over(Path(self.settings.storage.directory), ["2026-09-24"], own=root)
+        self.assertEqual([(46281, 7, 3255)], [(f.item_id, f.quantity, f.price) for f in post.buys])
+        self.assertTrue(json.loads((root / "last-read.json").read_text())["trades"])
+        self.assertEqual({"at", "ok", "reason", "why", "trades"}, set(json.loads((root / "last-read.json").read_text())))
         self.assertEqual(before, sorted((str(p), p.stat().st_mtime_ns) for p in archive.rglob("*")))
         self.assertTrue(own_reads.words(own_reads.read_last(root)).startswith(
             " · this PC reads your account itself, last at "))
