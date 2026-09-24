@@ -869,7 +869,7 @@ def _a_listing_fee_names_no_container(ctx: Mapping[str, Any]) -> tuple[bool, str
     counts = measure(state) if state else {}
     if counts and not counts.get("no container on a coin going down"):
         return False, "a line of the drop record names a container on a coin going down"
-    held = f"; the record's {counts.get('lines', 0):,} line(s) agree" if counts else ""
+    held = f"; the record's {counted(counts.get('lines', 0), 'line')} agree" if counts else ""
     return True, "no: coin going down never names a container" + held
 
 

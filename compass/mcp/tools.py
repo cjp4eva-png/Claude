@@ -944,7 +944,8 @@ def gate_words(plan: Any) -> str:
         # What it waits on that cannot simply be done now: a step that is
         # itself waiting, or open-ended earning and collecting.  A step that
         # only waits on something ready to do is a queue, not a gate.
-        behind = [by_step[n] for n in waiting.needs + waiting.waits_on if n in by_step and by_step[n].state != DONE]
+        behind = [by_step[n] for n in list(waiting.needs) + list(getattr(waiting, "waits_on", ()) or ())
+                  if n in by_step and by_step[n].state != DONE]
         stuck = next((b for b in behind if b.state != READY or b.kind in ("collect", "earn")), None)
         if stuck is not None:
             what = f"the collection {stuck.step}" if stuck.kind == "collect" else stuck.step
