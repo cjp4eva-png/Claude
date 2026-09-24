@@ -146,6 +146,8 @@ PARTS: tuple[CopyPart, ...] = (
     # only the small daily feeds (the Vault, the rifts, the dailies), never a page.
     CopyPart("gw2app", folders=("reference/gw2app/feeds",)),
     CopyPart("series", folders=("state/market/series",)),
+    # The merged drop record (block 18, section 6): the window reads it beside its own.
+    CopyPart("drops", files=("state/drops/drops.jsonl",)),
 )
 PARTS_BY_NAME = {part.name: part for part in PARTS}
 #: What the window loads from: it opens once each of these has landed at least once.

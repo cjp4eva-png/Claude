@@ -2383,12 +2383,41 @@ class AppState:
 
     def _record_lines(self) -> list[dict[str, Any]]:
         """Every line of Compass's drop record on this PC, read as the file grows:
-        only the bytes written since the last read are read (block 17)."""
+        only the bytes written since the last read are read (block 17).
+
+        On a PC that only views, the merged record DEDICATED-PC publishes is read
+        beside it (block 18, section 6): a drop only the recorder heard - this
+        window closed - is on this PC's Drops tab too.  A line in both (the same
+        "drop:<key>": this PC's own line, merged there) is one line, this PC's
+        own; the two hearings of one message are folded after, as ever."""
         from .droprecord import record_path
 
-        path = record_path(self.settings.storage.state_directory)
+        own = self._grow_read(record_path(self.settings.storage.state_directory), "_record_kept")
+        published = self.published_record_path()
+        if published is None:
+            return own
+        theirs = self._grow_read(published, "_published_record_kept")
+        if not theirs:
+            return own
+        keys = {str(line.get("key")) for line in own}
+        return own + [line for line in theirs if str(line.get("key")) not in keys]
+
+    def published_record_path(self) -> Path | None:
+        """The merged drop record as this PC reads it: its copy's, or the mirror's
+        on a viewer without a copy; None on the PC that records."""
+        if not (self.viewer or self.reads_copy):
+            return None
+        from .local_copy import copy_root
+        from .published_parts import DROPS_PUBLISHED
+        from .publish import published_root
+
+        root = copy_root(self.settings) or published_root(self.settings)
+        return Path(root) / DROPS_PUBLISHED if root is not None else None
+
+    def _grow_read(self, path: Path, cache: str) -> list[dict[str, Any]]:
+        """One drop record's lines, read as the file grows (block 17)."""
         with self.lock:
-            kept = getattr(self, "_record_kept", None) or (0, [], b"", None)
+            kept = getattr(self, cache, None) or (0, [], b"", None)
         where, lines, rest, ident = kept
         try:
             stat = path.stat() if path.is_file() else None
@@ -2422,7 +2451,7 @@ class AppState:
         except OSError:
             return list(lines)
         with self.lock:
-            self._record_kept = (where, lines, rest, ident)
+            setattr(self, cache, (where, lines, rest, ident))
         return list(lines)
 
     def _record_events(self, day: str) -> list[Any]:

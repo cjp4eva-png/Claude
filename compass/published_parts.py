@@ -36,6 +36,9 @@ OWNER_SKIPPED = ("log.jsonl", "watch.jsonl")
 REFERENCE_SKIPPED_DIRS = ("gw2app", "tiles", "webview2", "wvw", "staging")
 #: The refresh marker: who is refreshing this folder right now, on this PC.
 REFERENCE_SKIPPED_FILES = ("refresh-job.json",)
+#: The drop record under the state folder, and its name in the mirror (block 18).
+DROPS_RECORD = ("drops", "drops.jsonl")
+DROPS_PUBLISHED = "state/drops/drops.jsonl"
 
 
 def _today() -> _dt.date:
@@ -83,6 +86,12 @@ def recorder_parts(settings: Any, *, today: Callable[[], _dt.date] = _today) -> 
         Part("recorder-health", lambda: one(state / "market" / "market-health.json", "state/market/market-health.json"),
              yields=False, every=60.0),
         Part("owner", lambda: _owner_files(state), prune=("owner/",), every=60.0),
+        # The merged drop record (block 18, section 6): published whole, a minute
+        # at a time when it changed, so a drop only the recorder heard - his window
+        # closed - shows on every PC's Drops tab.  About 4,000 lines on the
+        # busiest day; not a new record kind, the one block 17 made.
+        Part("drops", lambda: one(state / DROPS_RECORD[0] / DROPS_RECORD[1], DROPS_PUBLISHED),
+             yields=False, every=60.0),
     ]
 
 
