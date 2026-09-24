@@ -50,6 +50,12 @@ from .manifest import parse_time
 NOT_YET = "seen in game, not yet confirmed"
 #: ...and when two reads have gone by without confirming it.
 NOT_IN_THE_READS = "seen in game {when}, not in the API's reads"
+#: How many of a day's rows the Drops tab reads (block 19, section 4): every day
+#: since Black Box's first week is read whole (the busiest, 18 September, holds
+#: 11,421 on his clock); the import days of 11 to 14 August (up to a million
+#: rows) are read to their newest 20,000, and the day's heading says so.  Until
+#: this block it was the newest 5,000, so an older swap of the day was never read.
+DAY_ROWS = 20_000
 #: How many reads a drop waits for before it is called unconfirmed rather than
 #: merely new...
 READS_BEFORE_GIVING_UP = 2
@@ -491,8 +497,20 @@ def _read(files: Sequence[Path], only: set[int] | None,
 
 # ------------------------------------------------------------- the classifier --
 
+def same_row(a: Event, b: Event) -> bool:
+    """Whether two rows are one: the same object, or the same id AND the same key.
+    Every row of Compass's own record carries id 0 (droprecord.to_events), so an
+    id alone says nothing there; a key alone says nothing where two rows share
+    one and differ in id."""
+    return a is b or (a.id == b.id and a.dedup_key == b.dedup_key)
+
+
 def _same_second(event: Event, siblings: Sequence[Event]) -> list[Event]:
-    return [s for s in siblings if s.occurred_at == event.occurred_at and s.id != event.id]
+    # The other rows by their own key: every row of Compass's own record carries
+    # id 0, and "s.id != event.id" left out every other row of the record - a
+    # box opened, a thing sold to a vendor, a purchase for coin all read blind
+    # since the switch (found settling the swapped count, block 19, section 4).
+    return [s for s in siblings if s.occurred_at == event.occurred_at and not same_row(s, event)]
 
 
 def _came_out_of_it(event: Event, siblings: Sequence[Event]) -> list[Event]:
@@ -503,8 +521,13 @@ def _came_out_of_it(event: Event, siblings: Sequence[Event]) -> list[Event]:
 
 def classify(event: Event, *, siblings: Sequence[Event] = (), holdings: Holdings | None = None,
              item_types: Mapping[int, str] | None = None,
-             now: _dt.datetime | None = None) -> Verdict:
-    """What this row is.  Never a guess: where the rows do not say, it says so."""
+             now: _dt.datetime | None = None, same_item: Sequence[Event] | None = None) -> Verdict:
+    """What this row is.  Never a guess: where the rows do not say, it says so.
+
+    ``siblings`` are the rows around it (at least those of its own second);
+    ``same_item`` the day's rows of the same thing, for a slot change's other
+    half - the siblings when not given."""
+    day_rows = siblings if same_item is None else same_item
     if event.is_move:
         return Verdict(KIND_MOVE, says=MOVED, confirmed=False,
                        waiting=event.class_reason or "Black Box classed it as a move")
@@ -513,12 +536,12 @@ def classify(event: Event, *, siblings: Sequence[Event] = (), holdings: Holdings
         return _currency(event, siblings)
 
     if event.quantity < 0:
-        piece = put_into(event, siblings, holdings)
+        piece = put_into(event, day_rows, holdings)
         if piece is not None:
             return Verdict(KIND_USED, says=PUT_INTO.format(piece=piece))
         return _left(event, siblings, item_types or {})
 
-    return _arrived(event, siblings, holdings, now, item_types)
+    return _arrived(event, siblings, holdings, now, item_types, day_rows)
 
 
 def _currency(event: Event, siblings: Sequence[Event]) -> Verdict:
@@ -526,7 +549,12 @@ def _currency(event: Event, siblings: Sequence[Event]) -> Verdict:
     if event.quantity < 0:
         bought = [s for s in _same_second(event, siblings)
                   if s.quantity > 0 and s.entity_kind == "item"]
-        if bought:
+        # Coin paid in a second in which a thing also left the bags is a fee - the
+        # copper-fed salvage kit's 3 copper for the axe it salvaged - never a
+        # purchase of what came out of it (block 19, section 4: once the record's
+        # rows saw each other, 59 of his salvages read "bought ... for 3 Coin").
+        used_up = [s for s in _same_second(event, siblings) if s.quantity < 0 and s.entity_kind == "item"]
+        if bought and not used_up:
             what = ", ".join(f"{s.name}" for s in bought[:2])
             return Verdict(KIND_PURCHASE,
                            says=f"bought {what} for {abs(event.quantity):,} {event.name}")
@@ -609,7 +637,7 @@ def _opposite_between(event: Event, siblings: Sequence[Event], since: _dt.dateti
     for other in siblings:
         # By the row's own key, not its id: every row of Compass's own record
         # carries id 0 (droprecord.to_events), so an id says nothing there.
-        if other is event or other.dedup_key == event.dedup_key:
+        if same_row(other, event):
             continue
         if other.entity_kind != "item" or other.entity_id != event.entity_id:
             continue
@@ -690,7 +718,7 @@ def one_message(event: Event, siblings: Sequence[Event]) -> list[Event]:
     same = [s for s in siblings if s.occurred_at == event.occurred_at
             and (not hearing or not _hearing(s) or _hearing(s) == hearing)
             and (not event.character or not s.character or s.character == event.character)]
-    if not any(s is event or s.dedup_key == event.dedup_key for s in same):
+    if not any(same_row(s, event) for s in same):
         same.append(event)
     return same
 
@@ -727,7 +755,8 @@ def is_a_swap(event: Event, siblings: Sequence[Event], item_types: Mapping[int, 
 
 
 def _arrived(event: Event, siblings: Sequence[Event], holdings: Holdings | None,
-             now: _dt.datetime | None, item_types: Mapping[int, str] | None = None) -> Verdict:
+             now: _dt.datetime | None, item_types: Mapping[int, str] | None = None,
+             day_rows: Sequence[Event] | None = None) -> Verdict:
     """A thing that arrived: a drop, once the account's own reads agree."""
     went_in = forged_from(event, siblings)
     if went_in is not None:
@@ -738,7 +767,7 @@ def _arrived(event: Event, siblings: Sequence[Event], holdings: Holdings | None,
         # It never sounds and never counts; the reader classifies, the records
         # are never edited - Black Box's old rows read the same.
         return Verdict(KIND_SWAPPED, says=SWAPPED, confirmed=False, waiting=SWAPPED_VERDICT)
-    piece = taken_out_of(event, siblings, holdings)
+    piece = taken_out_of(event, siblings if day_rows is None else day_rows, holdings)
     if piece is not None:
         return Verdict(KIND_TAKEN_OUT, says=TAKEN_OUT.format(piece=piece), confirmed=False,
                        waiting=TAKEN_OUT_VERDICT.format(piece=piece))
@@ -786,9 +815,19 @@ def classify_all(events: Sequence[Event], *, holdings: Holdings | None = None,
     and unpriced, whatever its item's id is worth on the market: the row, the
     alerts and "Where you got it" all read its worth off the row (block 17,
     section 7)."""
+    # Every rule looks at the rows of the row's own second, and the slot change
+    # at the day's rows of the same thing: each is handed only those, so a day of
+    # 11,421 rows is one pass rather than 11,421 times 11,421 (block 19, section 4).
+    by_second: dict[str, list[Event]] = {}
+    by_thing: dict[tuple[str, Any], list[Event]] = {}
+    for event in events:
+        by_second.setdefault(event.occurred_at, []).append(event)
+        by_thing.setdefault((event.entity_kind, event.entity_id), []).append(event)
     out = []
     for event in events:
-        verdict = classify(event, siblings=events, holdings=holdings, item_types=item_types, now=now)
+        verdict = classify(event, siblings=by_second[event.occurred_at], holdings=holdings,
+                           item_types=item_types, now=now,
+                           same_item=by_thing[(event.entity_kind, event.entity_id)])
         if holdings is not None and _arrived_bound(event, holdings):
             event = replace(event, tradable=False, unit_price_copper=None, price_basis="")
         out.append((event, verdict))
@@ -918,7 +957,7 @@ def read_day(archive: Any, archive_dir: str | Path, day: str = "",
 
     day = day or _today(now)
     try:
-        feed = archive.feed(day=day, limit=5000)
+        feed = archive.feed(day=day, limit=DAY_ROWS)
     except Exception:                                # noqa: BLE001 - an unreadable archive is no feed
         feed = []
         if not record:
@@ -1026,6 +1065,6 @@ __all__ = ["Verdict", "Holdings", "Seen", "seen_lately", "seen_today", "read_day
            "NOT_YET", "NOT_IN_THE_READS", "MOVED", "READS_BEFORE_GIVING_UP", "GIVE_UP_AFTER_SECONDS", "CONTAINER",
            "KIND_SWAPPED", "SWAPPED", "SWAPPED_VERDICT", "is_a_swap",
            "KIND_TAKEN_OUT", "TAKEN_OUT", "TAKEN_OUT_VERDICT", "PUT_INTO", "YOUR_GEAR", "NOT_A_DROP_KINDS",
-           "KIND_FORGED", "FORGED_FROM", "FORGED_VERDICT", "forged_from", "one_message",
+           "KIND_FORGED", "FORGED_FROM", "FORGED_VERDICT", "forged_from", "one_message", "DAY_ROWS", "same_row",
            "NO_WORTH_NOT_A_DROP", "taken_out_of", "put_into", "piece_words",
            "SEEN_IN_GAME", "CONFIRMED_BY_THE_API", "OPENED_FROM", "SALVAGED_FROM"]
