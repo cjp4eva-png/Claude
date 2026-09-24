@@ -29,16 +29,21 @@ from ..blackbox import (KIND_COIN, KIND_CURRENCY, KIND_DROP, KIND_MOVE, KIND_PUR
                         KIND_SALE, KIND_SPENT, Event, today)
 from ..blackbox import LIVE_EVERY_SECONDS
 from gw2api.clock import full_stamp
-from ..drops import MOVED, Verdict
+from ..drops import MOVED, Verdict, map_not_known
+from ..everywhere import NO_MAP, NO_MAP_HEARD
 from ..graph.model import format_gold
 from ..graph.valuation import net_of_a_sale
 
 TITLE = "Drops"
-#: The subline, in two halves: what the tab is, and where Black Box's half of it
-#: is read from.  The second half used to be a constant saying "its copy on this
-#: PC" whatever path was configured, which was simply untrue on his machine.
-SUBLINE_WHAT = ("everything Black Box recorded, plus your trading-post trades from Compass's own "
-                "record, newest first: drops, what you sold, what you spent")
+#: The subline, in two halves, his words of 23 September 20:4x (block 17,
+#: section 7): what the tab is, and where its rows come from now that Compass
+#: hears DRF itself and Black Box's archive holds everything from before the switch.
+SUBLINE_WHAT = ("everything you picked up and your trading-post trades, newest first: drops, what you sold, "
+                "what you spent")
+SUBLINE_SWITCH = ("Compass hears your drops the moment they land · everything from before the switch is "
+                  "Black Box's archive, kept for ever")
+#: What the second half said before block 17, by the copy Black Box's rows were
+#: read from; kept for the words it built, which nothing shows any more.
 SUBLINE_WHERE = ("Black Box's rows from {source}, up to a few hours behind until Compass runs "
                  "where you play")
 #: ...and what it says when Compass IS running where he plays: the second half
@@ -69,7 +74,9 @@ def source_words(archive_path: Any = "", live: bool = False) -> str:
 
 
 def subline(archive_path: Any = "", live: bool = False) -> str:
-    return f"{SUBLINE_WHAT} · {source_words(archive_path, live)}"
+    """The tab's subline, letter for letter (block 17, section 7), whichever copy
+    of Black Box's archive is read."""
+    return f"{SUBLINE_WHAT} · {SUBLINE_SWITCH}"
 
 
 #: What the tab said before any path was known.  Kept so a caller that names no
@@ -240,6 +247,10 @@ def row_of(event: Event, verdict: Verdict) -> dict[str, Any]:
         "worth_text": _worth_text(event),
         "from": verdict.says or "",
         "who": " · ".join(p for p in (event.character, event.map_name) if p),
+        # A drop of Compass's own record heard while the window where he plays
+        # was closed: its map in the NOT KNOWN box (block 17, section 7).
+        "map_not_known": NO_MAP if map_not_known(event) else "",
+        "map_not_known_why": NO_MAP_HEARD if map_not_known(event) else "",
         "kind": verdict.kind,
         "moved": verdict.kind == KIND_MOVE,
         "waiting": "" if verdict.confirmed or verdict.kind != KIND_DROP else verdict.waiting,
@@ -494,7 +505,7 @@ def build(feed: Sequence[tuple[str, Sequence[tuple[Event, Verdict]]]] = (), *,
     }
 
 
-__all__ = ["SUBLINE_LIVE", "day_heading", "build", "row_of", "trade_row", "sale_words", "under", "matches", "subline",
+__all__ = ["SUBLINE_LIVE", "SUBLINE_SWITCH", "day_heading", "build", "row_of", "trade_row", "sale_words", "under", "matches", "subline",
            "source_words", "TITLE", "SUBLINE", "SUBLINE_WHAT", "SUBLINE_WHERE", "ON_THE_NAS",
            "ON_THIS_PC", "MISSING", "nothing_between", "NOTHING_BETWEEN", "BLACK_BOX_BEGINS",
            "OUR_TRADES_BEGIN", "AFTER_TODAY", "NOT_A_DATE", "WRONG_WAY_ROUND",

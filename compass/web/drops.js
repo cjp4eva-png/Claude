@@ -276,7 +276,17 @@
     worth.appendChild(window.compassMoney.coins(r.worth, { none: r.worth_text }));
     row.appendChild(worth);
     row.appendChild(el("span", "d-from muted", r["from"]));
-    row.appendChild(el("span", "d-who muted", r.who));
+    var who = el("span", "d-who muted", r.who);
+    // A drop heard while the window where he plays was closed: nothing said
+    // where he stood, and the map is Compass's own ignorance, in its own box
+    // (block 17, section 7).
+    if (r.map_not_known) {
+      if (r.who) who.appendChild(document.createTextNode(" · "));
+      var box = el("span", "notknown", r.map_not_known);
+      if (r.map_not_known_why) box.title = r.map_not_known_why;
+      who.appendChild(box);
+    }
+    row.appendChild(who);
     return row;
   }
 

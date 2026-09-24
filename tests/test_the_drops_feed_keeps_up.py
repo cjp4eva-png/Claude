@@ -214,18 +214,16 @@ class ARealWriterWhileTheWindowReadsTests(unittest.TestCase):
 
 
 class TheSublineFollowsTheSourceTests(unittest.TestCase):
-    def test_live_says_live(self) -> None:
+    def test_live_and_not_live_say_the_same_words(self) -> None:
+        """Block 17, section 7: Compass hears the drops itself, so the subline no
+        longer says how far behind Black Box's copy can be."""
         from compass.screens import drops as screen
 
-        said = screen.subline(r"\\\\192.168.1.88\\NAZ\\x\\archive.db", live=True)
-        self.assertIn("from the archive on this PC, live as they land", said)
-        self.assertNotIn("up to a few hours behind", said)
-
-    def test_the_nas_copy_still_says_how_far_behind_it_can_be(self) -> None:
-        from compass.screens import drops as screen
-
-        said = screen.subline(r"\\\\192.168.1.88\\NAZ\\x\\archive.db", live=False)
-        self.assertIn("up to a few hours behind", said)
+        live = screen.subline(r"\\\\192.168.1.88\\NAZ\\x\\archive.db", live=True)
+        nas = screen.subline(r"\\\\192.168.1.88\\NAZ\\x\\archive.db", live=False)
+        self.assertEqual(live, nas)
+        self.assertIn("Compass hears your drops the moment they land", live)
+        self.assertNotIn("up to a few hours behind", live)
 
     def test_the_payload_tells_the_page_whether_to_keep_asking(self) -> None:
         from compass.screens import drops as screen
@@ -279,7 +277,7 @@ class WhatTheServerAnswersThePollTests(unittest.TestCase):
         self.write(1, seconds=120)
         said = self.get(f"/api/drops?from={self.day}&to={self.day}")
         self.assertTrue(said["live"])
-        self.assertIn("live as they land", said["subline"])
+        self.assertIn("Compass hears your drops the moment they land", said["subline"])
         self.assertEqual(blackbox.LIVE_EVERY_SECONDS, said["every_seconds"])
 
     def test_a_poll_with_nothing_new_answers_no_rows(self) -> None:
@@ -498,7 +496,7 @@ class ThePageKeepsUpByItselfTests(unittest.TestCase):
         first = self.step("the tab, with the day it had")
         self.assertEqual("drops", first["screen"])
         self.assertEqual(1, len(first["rows"]))
-        self.assertIn("live as they land", first["subline"])
+        self.assertIn("Compass hears your drops the moment they land", first["subline"])
 
     def test_a_row_that_lands_goes_on_top_by_itself(self) -> None:
         after = self.step("one landed while he was reading")

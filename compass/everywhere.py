@@ -139,6 +139,10 @@ NOT_WHICH_KIND = "one of three kinds, which is not recorded - not priced"
 NO_SPOT_PAGE = "not on record yet"
 #: A drop whose map Black Box's archive does not name.
 NO_MAP_NAME = "not on record"
+#: ...and a drop of Compass's own record heard while no window listened where he
+#: plays: nothing said where he stood, so its map goes in the NOT KNOWN box
+#: (block 17, section 7), with this said on the box's hover.
+NO_MAP_HEARD = "heard while the window on the PC that plays was closed: nothing said where you stood"
 #: The difference log of the two meta schedules, when one of them is not loaded.
 NO_SCHEDULE = "one of the two schedules is not on record yet"
 #: A timed thing no schedule on disk gives a time to (block 14, section 6b).

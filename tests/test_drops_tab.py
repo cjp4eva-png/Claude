@@ -78,20 +78,21 @@ class WhatItSaysTests(unittest.TestCase):
         self.said = screen.build(one_day(), since=DAY, until=DAY, recorded_by_day={DAY: 6})
 
     def test_the_subline_is_the_owners_own(self) -> None:
+        """His words of 23 September 20:4x, letter for letter (block 17, section 7)."""
         self.assertEqual(
-            "everything Black Box recorded, plus your trading-post trades from Compass's own "
-            "record, newest first: drops, what you sold, what you spent · Black Box's rows from "
-            "the archive on this PC, up to a few hours behind until Compass runs where you play",
+            "everything you picked up and your trading-post trades, newest first: drops, what you "
+            "sold, what you spent · Compass hears your drops the moment they land · everything "
+            "from before the switch is Black Box's archive, kept for ever",
             self.said["subline"])
 
-    def test_the_subline_names_the_source_actually_in_use(self) -> None:
-        """It was a constant saying "its copy on this PC" whatever path was
-        configured, which was untrue on his machine: his is the NAS copy."""
-        nas = screen.build(one_day(), since=DAY, until=DAY,
-                           archive_path=NAS_COPY)
-        self.assertIn("the NAS copy of the combined archive", nas["subline"])
-        here = screen.build(one_day(), since=DAY, until=DAY, archive_path=LOCAL_COPY)
-        self.assertIn("the archive on this PC", here["subline"])
+    def test_the_subline_is_the_same_whichever_copy_is_read(self) -> None:
+        """Before block 17 the second half named the copy Black Box's rows came
+        from; now Compass hears the drops itself and the archive is the past, so
+        the words are one sentence whatever path is configured, live or not."""
+        nas = screen.build(one_day(), since=DAY, until=DAY, archive_path=NAS_COPY)
+        here = screen.build(one_day(), since=DAY, until=DAY, archive_path=LOCAL_COPY, live=True)
+        self.assertEqual(self.said["subline"], nas["subline"])
+        self.assertEqual(self.said["subline"], here["subline"])
 
     def test_the_filters_are_the_four_he_chose_in_his_order(self) -> None:
         self.assertEqual(["all", "drops", "sales and purchases", "coins and currencies"],

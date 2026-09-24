@@ -124,7 +124,7 @@ class OneRead(unittest.TestCase):
     def test_nothing_else_on_the_tab_changed(self) -> None:
         said = self.state.drops_screen(since=TODAY, until=TODAY)
         self.assertEqual("Drops", said["title"])
-        self.assertIn("everything Black Box recorded", said["subline"])
+        self.assertIn("everything you picked up", said["subline"])
         self.assertIn("12 shown", said["count"])
         self.assertIn("drops among them", said["count"])
         self.assertEqual(12, len(said["rows"]))

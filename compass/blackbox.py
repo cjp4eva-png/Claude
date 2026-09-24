@@ -108,6 +108,9 @@ class Event:
     #: What Black Box classed it as, when it classed it: "move" or "drop".
     classed: str = ""
     class_reason: str = ""
+    #: "compass" for a row of Compass's own drop record (block 17), "" for
+    #: Black Box's archive.
+    source: str = ""
 
     @property
     def is_move(self) -> bool:

@@ -451,7 +451,24 @@ def to_events(drop: Mapping[str, Any], graph: Any = None) -> list[Any]:
                 icon_url=icon, tradable=tradable, unit_price_copper=unit,
                 price_basis=PRICE_BASIS if unit is not None else "",
                 source_entity_id=int(container) if container is not None and delta > 0 else None,
-                source_name=holder.name if holder is not None and delta > 0 else ""))
+                source_name=holder.name if holder is not None and delta > 0 else "", source=COMPASS))
+    return out
+
+
+#: What an Event of Compass's own record says it is.
+COMPASS = "compass"
+
+
+def lines_on(lines: Iterable[Mapping[str, Any]], day: str) -> list[Mapping[str, Any]]:
+    """The lines of one local day (his clock), by DRF's own time."""
+    out = []
+    for line in lines:
+        try:
+            at = _dt.datetime.fromisoformat(str(line.get("at") or "").replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if at.astimezone().date().isoformat() == day:
+            out.append(line)
     return out
 
 

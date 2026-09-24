@@ -33,10 +33,10 @@ Where the rows do not say, nothing here decides.
 
 from __future__ import annotations
 
-from .everywhere import NO_MAP_NAME  # the words live in the one lookup (block 14, 4d)
+from .everywhere import NO_MAP, NO_MAP_HEARD, NO_MAP_NAME  # the words live in the one lookup (block 14, 4d)
 
 import datetime as _dt
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
@@ -96,6 +96,25 @@ class Verdict:
 
 # --------------------------------------------------------- the account's reads --
 
+def utc_folders(days: Iterable[str]) -> list[str]:
+    """The UTC dates the recorder's snapshot folders are named by that his own
+    days asked for cover: on his clock (UTC-4) a day is two of them."""
+    out: set[str] = set()
+    for day in days:
+        try:
+            start = _dt.datetime.strptime(str(day), "%Y-%m-%d")
+        except ValueError:
+            out.add(str(day))
+            continue
+        first = start.astimezone(_dt.timezone.utc)
+        last = (start + _dt.timedelta(days=1)).astimezone(_dt.timezone.utc) - _dt.timedelta(microseconds=1)
+        on = first.date()
+        while on <= last.date():
+            out.add(on.isoformat())
+            on += _dt.timedelta(days=1)
+    return sorted(out)
+
+
 class Holdings:
     """What the account held, read by read, over the days asked for.
 
@@ -108,9 +127,14 @@ class Holdings:
     def __init__(self, times: Sequence[_dt.datetime] = (),
                  totals: Mapping[int, Sequence[int]] | None = None,
                  gear_times: Sequence[_dt.datetime] = (),
-                 gear_totals: Mapping[int, Sequence[int]] | None = None) -> None:
+                 gear_totals: Mapping[int, Sequence[int]] | None = None,
+                 bound_totals: Mapping[int, Sequence[int]] | None = None) -> None:
         self.times: list[_dt.datetime] = list(times)
         self.totals: dict[int, list[int]] = {int(k): list(v) for k, v in (totals or {}).items()}
+        #: ...and, of each read's totals, how many were bound to the account or a
+        #: character: what says a thing that arrived under a tradable item's id
+        #: arrived bound (block 17, section 7).
+        self.bound_totals: dict[int, list[int]] = {int(k): list(v) for k, v in (bound_totals or {}).items()}
         #: Gear is read into the account snapshots, not the holdings ones, so it
         #: keeps its own readings and is added in at the moment asked about.
         #: Without it an infusion socketed in a ring is nowhere, and a drop of
@@ -134,7 +158,12 @@ class Holdings:
         root = Path(archive_dir) / "market" / "holdings"
         if not root.is_dir():
             return cls()
-        asked = sorted({str(d) for d in days})
+        # The days asked are his own days; the recorder files its reads under
+        # the UTC date.  Until block 17 the one folder of the same name was read,
+        # which on his clock ends at eight in the evening: every read after it
+        # was left out, and a drop of a thing he already held waited for ever
+        # through the hours he plays (found proving section 7).
+        asked = utc_folders(days)
         folders = sorted(p for p in root.iterdir() if p.is_dir())
         keep: list[Path] = []
         for folder in folders:
@@ -149,10 +178,11 @@ class Holdings:
         for folder in keep:
             files += whole_files(folder, recurse=False)
         only = {int(i) for i in wanted} if wanted is not None else None
-        times, totals = _read(files, only, gear=False)
+        bound: dict[int, list[int]] = {}
+        times, totals = _read(files, only, gear=False, bound_into=bound)
         gear_files = cls._files_under(Path(archive_dir) / "market" / "account", asked)
         gear_times, gear_totals = _read(gear_files, only, gear=True)
-        return cls(times, totals, gear_times, gear_totals)
+        return cls(times, totals, gear_times, gear_totals, bound)
 
     @classmethod
     def newest(cls, archive_dir: str | Path) -> "Holdings":
@@ -239,30 +269,87 @@ class Holdings:
         return held + self._gear_at(item_id, at)
 
     def after(self, item_id: int, at: _dt.datetime) -> int | None:
-        """The highest the first reads after this moment saw, or None when none has come."""
+        """The highest the first reads after this moment saw, or None when none has come.
+
+        Bags and worn are added up at the same moment, both read after it.  Until
+        block 17 the worn count was the one from BEFORE the moment, on both sides:
+        a ring taken off arrived in the bags, was counted there and still counted
+        as worn, and the total went up by one - Black Box's old defect of a slot
+        change counted as a drop, alive in Compass's own rule (block 17, section
+        7, proven on the new record).  A thing worn before the moment now waits
+        for a read of what is worn after it; a thing nobody wore needs none.
+        """
         index = self._at(at)
         held = self.totals.get(int(item_id), [0] * len(self.times))
-        rest = held[index:]
+        rest = list(zip(self.times[index:], held[index:]))
         if not rest:
             return None
-        # Gear at the moment asked about, not at the moment read: a ring taken
-        # off between two reads is not what this question is about.
-        return max(rest) + self._gear_at(item_id, at)
+        worn = self._gear_at(item_id, at)
+        best: int | None = None
+        for when, count in rest:
+            gear = self._gear_since(item_id, at, when)
+            if gear is None:
+                if worn:
+                    # Worn before it and no read of what is worn since: the one
+                    # in the bags may be the one taken off.
+                    continue
+                gear = 0
+            best = count + gear if best is None else max(best, count + gear)
+        return best
+
+    #: A read of what is worn counts with a read of the bags taken this long
+    #: before it: the recorder takes the two a second or so apart.
+    PAIR_SECONDS = 60
+
+    def _gear_since(self, item_id: int, at: _dt.datetime, until: _dt.datetime) -> int | None:
+        """What the last read of what is worn after ``at`` said, taken no later
+        than just after ``until``; None when no such read has come."""
+        late = until + _dt.timedelta(seconds=self.PAIR_SECONDS)
+        found = None
+        for number, when in enumerate(self.gear_times):
+            if at < when <= late:
+                found = number
+            elif when > late:
+                break
+        if found is None:
+            return None
+        held = self.gear_totals.get(int(item_id))
+        return held[found] if held else 0
 
     def reads_after(self, at: _dt.datetime) -> int:
         return len(self.times) - self._at(at)
 
+    def arrived_bound(self, item_id: int, at: _dt.datetime, quantity: int) -> bool:
+        """Whether the copies that arrived at this moment arrived bound: the first
+        read after it holds at least that many more bound copies than the last
+        read before it.  The game gives some bound things under a tradable
+        item's id - the fifteen-slot Leather Bags of a level-80 boost, which
+        Black Box valued at a troll listing, 5,893g for four (block 17, section
+        7) - and only the account's own read says which copies are bound.  No
+        read after it yet is not a yes."""
+        index = self._at(at)
+        if index == 0 or index >= len(self.times) or int(quantity) <= 0:
+            return False
+        held = self.bound_totals.get(int(item_id))
+        if not held:
+            return False
+        return held[index] - held[index - 1] >= int(quantity)
+
 
 def _read(files: Sequence[Path], only: set[int] | None,
-          *, gear: bool) -> tuple[list[_dt.datetime], dict[int, list[int]]]:
+          *, gear: bool, bound_into: dict[int, list[int]] | None = None,
+          ) -> tuple[list[_dt.datetime], dict[int, list[int]]]:
     """Every snapshot in turn, as one timeline of totals by item.
 
     ``gear`` reads the account snapshots' worn and socketed rows instead of the
     holdings' own; a piece the Legendary Armory backs is left out, because it is
     one item account-wide and the armory read has already counted it.
+    ``bound_into``, when given, is filled with the same timeline of the copies
+    each read says are bound to the account or a character (block 17).
     """
     times: list[_dt.datetime] = []
     totals: dict[int, list[int]] = {}
+    bound = bound_into if bound_into is not None else {}
     for path in files:
         try:
             header, rows, _ = iter_snapshot(path)
@@ -272,6 +359,7 @@ def _read(files: Sequence[Path], only: set[int] | None,
         if when is None:
             continue
         here: dict[int, int] = {}
+        tied: dict[int, int] = {}
         seen_any = False
         for row in rows:
             if gear:
@@ -289,16 +377,20 @@ def _read(files: Sequence[Path], only: set[int] | None,
             if only is not None and item_id not in only:
                 continue
             here[item_id] = here.get(item_id, 0) + count
+            if row.get("binding"):
+                tied[item_id] = tied.get(item_id, 0) + count
         if gear and not seen_any:
             continue                    # a snapshot that never asked about gear
         index = len(times)
         times.append(when)
-        for item_id, count in here.items():
-            held = totals.setdefault(item_id, [])
-            held.extend([0] * (index - len(held)))
-            held.append(count)
-    for held in totals.values():
-        held.extend([0] * (len(times) - len(held)))
+        for into, counted in ((totals, here), (bound, tied)):
+            for item_id, count in counted.items():
+                held = into.setdefault(item_id, [])
+                held.extend([0] * (index - len(held)))
+                held.append(count)
+    for into in (totals, bound):
+        for held in into.values():
+            held.extend([0] * (len(times) - len(held)))
     return times, totals
 
 
@@ -434,10 +526,28 @@ def item_types_for(archive: Any, item_ids: Iterable[int]) -> dict[int, str]:
 def classify_all(events: Sequence[Event], *, holdings: Holdings | None = None,
                  item_types: Mapping[int, str] | None = None,
                  now: _dt.datetime | None = None) -> list[tuple[Event, Verdict]]:
-    """Every row of a feed, with what it is.  Siblings are the feed itself."""
-    return [(event, classify(event, siblings=events, holdings=holdings,
-                             item_types=item_types, now=now))
-            for event in events]
+    """Every row of a feed, with what it is.  Siblings are the feed itself.
+
+    A thing the account's reads say arrived bound is handed on as not tradable
+    and unpriced, whatever its item's id is worth on the market: the row, the
+    alerts and "Where you got it" all read its worth off the row (block 17,
+    section 7)."""
+    out = []
+    for event in events:
+        verdict = classify(event, siblings=events, holdings=holdings, item_types=item_types, now=now)
+        if holdings is not None and _arrived_bound(event, holdings):
+            event = replace(event, tradable=False, unit_price_copper=None, price_basis="")
+        out.append((event, verdict))
+    return out
+
+
+def _arrived_bound(event: Event, holdings: "Holdings") -> bool:
+    if event.entity_kind != "item" or event.entity_id is None or event.quantity <= 0:
+        return False
+    if event.unit_price_copper is None and event.tradable is False:
+        return False
+    at = event.at()
+    return at is not None and holdings.arrived_bound(int(event.entity_id), at, int(event.quantity))
 
 
 @dataclass(frozen=True)
@@ -490,13 +600,64 @@ def seen_lately(verdicts: Sequence[tuple[Event, Verdict]],
     return found
 
 
+def event_key_of(event: Event) -> str:
+    """Who, when to the seventh digit, which thing and how many: the key an
+    archive row and a line of Compass's drop record share (block 17, section 5)."""
+    from .droprecord import event_key
+
+    return event_key(event.character, event.occurred_at, event.entity_kind, int(event.entity_id or 0),
+                     int(event.quantity))
+
+
+def map_not_known(event: Event) -> bool:
+    """A row of Compass's own record that no position placed: heard while the
+    window on the PC that plays was closed, so its map is Compass's own
+    ignorance and goes in the NOT KNOWN box (block 17, section 7).  Black Box's
+    rows without a map say "not on record" as before."""
+    return getattr(event, "source", "") == "compass" and event.map_id is None and not event.map_name
+
+
+def joined_with_the_record(feed: Sequence[Event], record: Sequence[Event]) -> list[Event]:
+    """Black Box's rows and Compass's own, one row per drop (block 17, section 7).
+
+    The archive holds everything before the switch and Compass's record everything
+    from it; on the days both listen, a drop both hold is one row - Compass's.  A
+    key two identical drops share is counted: the archive's rows beyond as many as
+    the record holds stay, so two drops in one second remain two."""
+    if not record:
+        return list(feed)
+    held: dict[str, int] = {}
+    for event in record:
+        key = event_key_of(event)
+        held[key] = held.get(key, 0) + 1
+    seen: dict[str, int] = {}
+    kept = []
+    for event in feed:
+        key = event_key_of(event)
+        seen[key] = seen.get(key, 0) + 1
+        if seen[key] > held.get(key, 0):
+            kept.append(event)
+    joined = kept + list(record)
+    joined.sort(key=lambda e: (str(e.occurred_at), e.id), reverse=True)
+    return joined
+
+
 def read_day(archive: Any, archive_dir: str | Path, day: str = "",
-             now: _dt.datetime | None = None) -> tuple[list[tuple[Event, Verdict]], Holdings]:
+             now: _dt.datetime | None = None, *, record: Sequence[Event] = (),
+             types: Mapping[int, str] | None = None,
+             cannot_sell: Any = None,
+             counts: dict[str, int] | None = None) -> tuple[list[tuple[Event, Verdict]], Holdings]:
     """One local day of the feed, classified, with the reads it was judged by.
 
     Everything the Drops tab, the alerts and a plan line need comes out of this
     one pass: the archive is read once, the account's reads once, and the
-    classification once.
+    classification once.  ``record`` is Compass's own drop record for the day
+    (block 17): joined with the archive's rows first, one row per drop, and
+    judged by the same reads; ``types`` names what the archive's item table
+    does not.  ``cannot_sell`` says, of an item id, that Compass knows it cannot
+    be sold: Black Box's own rows of it lose the price Black Box gave them.
+    ``counts``, when given, is told how many rows each side gave and how many
+    they shared, so a day's "recorded" can count the record's own rows too.
     """
     from .blackbox import today as _today
 
@@ -504,14 +665,41 @@ def read_day(archive: Any, archive_dir: str | Path, day: str = "",
     try:
         feed = archive.feed(day=day, limit=5000)
     except Exception:                                # noqa: BLE001 - an unreadable archive is no feed
-        return [], Holdings()
+        feed = []
+        if not record:
+            return [], Holdings()
+    read = len(feed)
+    feed = joined_with_the_record(feed, record)
+    if counts is not None:
+        counts.update({"archive": read, "record": len(record), "shared": read + len(record) - len(feed)})
     wanted = {e.entity_id for e in feed if e.entity_id is not None}
     holdings = Holdings.over(archive_dir, [day], wanted)
     try:
-        types = item_types_for(archive, wanted)
+        found = dict(item_types_for(archive, wanted))
     except Exception:                                # noqa: BLE001
-        types = {}
-    return classify_all(feed, holdings=holdings, item_types=types, now=now), holdings
+        found = {}
+    for item_id, kind in (types or {}).items():
+        found.setdefault(int(item_id), kind)
+    judged = classify_all(feed, holdings=holdings, item_types=found, now=now)
+    if cannot_sell is not None:
+        judged = [(unpriced_if(event, cannot_sell), verdict) for event, verdict in judged]
+    return judged, holdings
+
+
+def unpriced_if(event: Event, cannot_sell: Any) -> Event:
+    """Black Box's row of a thing Compass knows cannot be sold - bound, or on the
+    list of things the API offers for sale that nobody can sell - without the
+    price Black Box put on it: the fifteen-slot Leather Bags of a level-80 boost
+    read 5,893g on its rows (block 17, section 7).  The tab then reads what it
+    reads for anything that cannot be sold."""
+    if event.entity_kind != "item" or event.entity_id is None or event.unit_price_copper is None:
+        return event
+    try:
+        if not cannot_sell(int(event.entity_id)):
+            return event
+    except Exception:                                # noqa: BLE001 - a question that cannot be asked changes nothing
+        return event
+    return replace(event, tradable=False, unit_price_copper=None, price_basis="")
 
 
 def seen_today(archive: Any, archive_dir: str | Path,
@@ -527,7 +715,8 @@ WHERE_SUB = "every time this dropped on your account, newest first"
 NEVER_SEEN = "never seen dropping on your account since Black Box began recording, {since}"
 
 
-def where_you_got_it(archive: Any, item_id: int, *, limit: int = 50) -> dict[str, Any]:
+def where_you_got_it(archive: Any, item_id: int, *, limit: int = 50,
+                     record: Sequence[Event] = ()) -> dict[str, Any]:
     """Every time this thing dropped: when, who, where, out of what, how many.
 
     Moves are left out by the reader itself - a ring moved between characters is
@@ -537,10 +726,18 @@ def where_you_got_it(archive: Any, item_id: int, *, limit: int = 50) -> dict[str
     """
     from .blackbox import today as _today
 
+    # Compass's own drop record for this thing, beside the archive (block 17):
+    # the times it arrived, one row per drop where both hold it.
+    ours = [e for e in record if e.entity_kind == "item" and e.entity_id is not None
+            and int(e.entity_id) == int(item_id) and e.quantity > 0]
     try:
         found = archive.history_for(int(item_id), limit=limit)
         since = archive.first_day()
     except Exception:                                # noqa: BLE001 - no archive is no history
+        found, since = None, ""
+    if found is not None or ours:
+        found = joined_with_the_record(found or [], ours)[:limit]
+    if found is None:
         unreachable = getattr(archive, "unreachable", "")
         return {"title": WHERE_YOU_GOT_IT, "subline": WHERE_SUB, "rows": [],
                 # "never seen dropping" is a claim about his account; a NAS that
@@ -548,11 +745,16 @@ def where_you_got_it(archive: Any, item_id: int, *, limit: int = 50) -> dict[str
                 "none": (unreachable[0].upper() + unreachable[1:] if unreachable
                          else NEVER_SEEN.format(since="the archive could not be read")),
                 "since": ""}
-    types = item_types_for(archive, {e.source_entity_id for e in found
-                                     if e.source_entity_id}) if found else {}
+    try:
+        types = item_types_for(archive, {e.source_entity_id for e in found
+                                         if e.source_entity_id}) if found else {}
+    except Exception:                                # noqa: BLE001 - an archive that will not say
+        types = {}
     rows = [{"when": f"{e.at().astimezone():%Y-%m-%d %H:%M:%S}" if e.at() else e.occurred_at[:19],
              "day": e.local_day(), "time": e.local_time(), "time_full": e.full_time(),
-             "character": e.character, "map": e.map_name or NO_MAP_NAME,
+             "character": e.character,
+             "map": e.map_name or (NO_MAP if map_not_known(e) else NO_MAP_NAME),
+             "map_not_known": NO_MAP_HEARD if map_not_known(e) else "",
              "from": _how_it_arrived(e, types), "quantity": e.quantity,
              "worth": e.worth}
             for e in found]
@@ -562,6 +764,7 @@ def where_you_got_it(archive: Any, item_id: int, *, limit: int = 50) -> dict[str
 
 
 __all__ = ["Verdict", "Holdings", "Seen", "seen_lately", "seen_today", "read_day",
+           "joined_with_the_record", "event_key_of", "map_not_known", "unpriced_if", "utc_folders",
            "where_you_got_it", "WHERE_YOU_GOT_IT", "NEVER_SEEN",
            "classify", "classify_all",
            "item_types_for",

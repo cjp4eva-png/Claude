@@ -498,7 +498,12 @@ window.compassMarks = (function () {
     var html = w.rows.map(function (r) {
       return "<tr><td" + (r.time_full ? ' title="' + String(r.time_full).replace(/"/g, "&quot;") + '"' : "") + ">" +
         r.when + "</td><td>" + (r.quantity > 0 ? "+" : "") + r.quantity.toLocaleString() +
-        "</td><td>" + r.character + "</td><td>" + r.map + '</td><td class="muted">' + r["from"] + "</td></tr>";
+        "</td><td>" + r.character + "</td><td>" +
+        // A drop heard while the window where he plays was closed: its map in
+        // the NOT KNOWN box (block 17, section 7).
+        (r.map_not_known ? '<span class="notknown" title="' + String(r.map_not_known).replace(/"/g, "&quot;") +
+                           '">' + r.map + "</span>" : r.map) +
+        '</td><td class="muted">' + r["from"] + "</td></tr>";
     });
     fold(body, html, GOT_CAP, function (n) { return n.toLocaleString() + " more"; }, 5);
   }

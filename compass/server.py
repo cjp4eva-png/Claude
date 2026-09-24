@@ -727,6 +727,17 @@ class AppState:
                 found = None
             with self.lock:
                 self._drop = found
+        # ...or Compass's own record, when it holds a newer drop with a map (block 17).
+        from .maps.showing import LastDrop
+
+        ours = None
+        for line in reversed(self._record_lines()):
+            if line.get("map_id") is not None:
+                ours = LastDrop(map_id=int(line["map_id"]), at=str(line.get("at") or ""),
+                                character=str(line.get("character") or ""), machine=str(line.get("machine") or ""))
+                break
+        if ours is not None and (found is None or str(ours.at) > str(found.at)):
+            return ours
         return found
 
     def position(self) -> Any:
@@ -1722,17 +1733,22 @@ class AppState:
         """Black Box's rows and Compass's own for one day, one row per drop: where
         both hold the same drop (the days both listen) it is one row, Compass's,
         joined on who, when to the seventh digit, which thing and how many."""
-        from .droprecord import event_key
+        from .drops import event_key_of
 
         ours = self._record_pairs(day)
         if not ours:
             return verdicts
-        mine = {event_key(e.character, e.occurred_at, e.entity_kind, int(e.entity_id or 0), e.quantity)
-                for e, _ in ours}
-        kept = [(e, v) for e, v in verdicts
-                if event_key(e.character, e.occurred_at, e.entity_kind, int(e.entity_id or 0), e.quantity)
-                not in mine]
-        joined = kept + ours
+        # The day's rows already hold the archive and the record file joined, and
+        # judged by the day's reads; a drop heard here since is added with the
+        # verdict it was given the moment it landed.  An Archive row of the same
+        # drop gives way to it: one row, Compass's.
+        record_keys = {event_key_of(e) for e, _ in verdicts if getattr(e, "source", "") == "compass"}
+        fresh = [(e, v) for e, v in ours if event_key_of(e) not in record_keys]
+        if not fresh:
+            return verdicts
+        mine = {event_key_of(e) for e, _ in fresh}
+        kept = [(e, v) for e, v in verdicts if event_key_of(e) not in mine]
+        joined = kept + fresh
         joined.sort(key=lambda pair: str(pair[0].occurred_at), reverse=True)
         return joined
 
@@ -1772,7 +1788,9 @@ class AppState:
         together = whole + ours
         on_screen = [row for row in together
                      if screen.matches(row, which=which, search=search, at_least=at_least)]
-        recorded = int(fresh.get("counted") or len(whole)) + len(ours)
+        heard_since = max(0, len(whole) - len(fresh["verdicts"]))
+        counted = fresh.get("counted")
+        recorded = (int(counted) + heard_since if counted else len(whole)) + len(ours)
         read_at = _clock(_utc(fresh.get("read_at"))) if fresh.get("read_at") else ""
         return {"day": day, "rows": kept, "live": reader.live_here,
                 "newest": max((str(r.get("at") or "") for r in whole), default=after),
@@ -2255,7 +2273,9 @@ class AppState:
         days = {day: self._day_verdicts(day, now_counted.get(day)) for day in wanted}
         # Compass's own record beside Black Box's archive (block 17).
         feed = [(day, self._with_the_record(day, list(said["verdicts"]))) for day, said in days.items()]
-        recorded = {day: said["counted"] for day, said in days.items() if said.get("counted") is not None}
+        # ...and a drop heard here since the day was read counts as recorded too.
+        recorded = {day: days[day]["counted"] + max(0, len(rows) - len(days[day]["verdicts"]))
+                    for day, rows in feed if days[day].get("counted") is not None}
         read_at = {day: _clock(said["read_at"]) for day, said in days.items() if said.get("read_at")}
         reader.look(day=until)
         # Since when each record begins, read off the records themselves, so an
@@ -2299,8 +2319,16 @@ class AppState:
             kept = dict(getattr(self, "_drops_days", {}))
         held = kept.get(day)
         now = utc_now()
+        # Compass's own drop record for the day, beside the archive (block 17).
+        # A line heard here is on the screen already (the heard layer); only the
+        # lines heard elsewhere make the day worth reading again.
+        record = self._record_events(day)
+        with self._heard_cond:
+            heard_here = set(self._heard)
+        elsewhere = sum(1 for e in record if e.dedup_key.rsplit(":", 2)[0] not in heard_here)
         if held is not None:
-            moved = counted is not None and held.get("counted") != counted
+            moved = counted is not None and held.get("archive_counted", held.get("counted")) != counted
+            moved = moved or held.get("record") != elsewhere
             if not reader.due() and not moved:
                 return held
             since = (now - held["read_at"]).total_seconds() if held.get("read_at") else None
@@ -2309,12 +2337,15 @@ class AppState:
             # screen within a few seconds of landing (block 10, section 9).
             if not reader.live_here and since is not None and since < self.DAY_AGAIN_SECONDS:
                 return held                          # read again, but never twice in a minute
-        if not reader.archive.present and reader.archive.unreachable:
+        if not reader.archive.present and reader.archive.unreachable and not record:
             # The NAS is not answering: the rows read before it stopped stay on
             # the screen, never "nothing to show yet" beside 920 of them.
             return held or {"verdicts": [], "counted": None, "read_at": None}
+        joined: dict[str, int] = {}
         try:
-            verdicts, _ = read_day(reader.archive, self.settings.storage.directory, day=day)
+            verdicts, _ = read_day(reader.archive, self.settings.storage.directory, day=day,
+                                   record=record, types=self._item_types_of(record),
+                                   cannot_sell=self._cannot_sell, counts=joined)
         except Exception:                            # noqa: BLE001 - a day that will not read
             verdicts = []
         try:
@@ -2324,11 +2355,110 @@ class AppState:
             counted_now = reader.archive.count(day)
         except Exception:                            # noqa: BLE001 - a day that will not count
             counted_now = counted
-        fresh = {"verdicts": verdicts, "counted": counted_now, "read_at": now}
+        # What the day holds is Black Box's rows and the record's own beyond the
+        # ones both hold (block 17): never "2,584 of 2,578 recorded".
+        ours_only = max(0, joined.get("record", 0) - joined.get("shared", 0))
+        fresh = {"verdicts": verdicts, "read_at": now, "record": elsewhere, "archive_counted": counted_now,
+                 "counted": (counted_now + ours_only) if counted_now is not None else (ours_only or None)}
         kept[day] = fresh
         with self.lock:
             self._drops_days = kept
         return fresh
+
+    def _record_lines(self) -> list[dict[str, Any]]:
+        """Every line of Compass's drop record on this PC, read as the file grows:
+        only the bytes written since the last read are read (block 17)."""
+        from .droprecord import record_path
+
+        path = record_path(self.settings.storage.state_directory)
+        with self.lock:
+            kept = getattr(self, "_record_kept", None) or (0, [], b"", None)
+        where, lines, rest, ident = kept
+        try:
+            stat = path.stat() if path.is_file() else None
+            size = stat.st_size if stat is not None else 0
+            # A file written again rather than grown - a merge that rewrote it, a
+            # new file in its place - is read again from its start: which file it
+            # is and its first bytes say so, whatever its size.
+            head = b""
+            if stat is not None:
+                with path.open("rb") as handle:
+                    head = handle.read(256)
+            now = (stat.st_ino if stat is not None else 0, head[:min(len(head), where or 256)])
+            if size < where or (ident is not None and now != ident):
+                where, lines, rest = 0, [], b""
+            ident = (now[0], head)
+            if size > where:
+                with path.open("rb") as handle:
+                    handle.seek(where)
+                    chunk = rest + handle.read(size - where)
+                where = size
+                parts = chunk.split(b"\n")
+                rest = parts.pop()
+                lines = list(lines)
+                for raw in parts:
+                    try:
+                        row = json.loads(raw)
+                    except ValueError:
+                        continue
+                    if isinstance(row, dict) and row.get("kind") == "drop":
+                        lines.append(row)
+        except OSError:
+            return list(lines)
+        with self.lock:
+            self._record_kept = (where, lines, rest, ident)
+        return list(lines)
+
+    def _record_events(self, day: str) -> list[Any]:
+        """Compass's own drop record for one local day as archive-shaped rows: the
+        file's lines and the drops heard here and not yet in it, the two hearings
+        of one message folded into one drop, named and priced by what buyers pay."""
+        from .droprecord import fold, lines_on, to_events
+
+        lines = lines_on(self._record_lines(), day)
+        keys = {str(line.get("key")) for line in lines}
+        for line, _ in self.heard_today():
+            if str(line.get("key")) not in keys and lines_on([line], day):
+                lines.append(line)
+        graph = self.graph
+        out: list[Any] = []
+        for drop in fold(lines):
+            out.extend(to_events(drop, graph))
+        return out
+
+    def record_events_for(self, item_id: int) -> list[Any]:
+        """Every time Compass's own record saw this thing arrive, any day (block
+        17): for the item screen's "Where you got it"."""
+        from .droprecord import fold, to_events
+
+        lines = [line for line in self._record_lines()
+                 if any(int(i) == int(item_id) and int(d) > 0 for i, d in (line.get("items") or ()))]
+        keys = {str(line.get("key")) for line in lines}
+        for line, _ in self.heard_today():
+            if str(line.get("key")) not in keys and any(int(i) == int(item_id) for i, _ in (line.get("items") or ())):
+                lines.append(line)
+        out: list[Any] = []
+        for drop in fold(lines):
+            out.extend(to_events(drop, self.graph))
+        return out
+
+    def _cannot_sell(self, item_id: int) -> bool:
+        """Compass knows this thing cannot be sold: bound by its own flags, or on
+        the list of things the API offers that nobody can sell (block 17).  Not
+        "no market read yet": that is not knowing, and changes no price."""
+        graph = self.graph
+        item = graph.reference.items.get(int(item_id)) if graph is not None else None
+        if item is None:
+            return False
+        return bool(item.bound) or int(item_id) in getattr(graph.reference, "blacklist", ())
+
+    def _item_types_of(self, events: Iterable[Any]) -> dict[int, str]:
+        """The game's own type of each item on these rows: what tells a box opened
+        from a thing sold, where the archive's item table has not got the item."""
+        graph = self.graph
+        items = graph.reference.items if graph is not None else {}
+        return {int(e.entity_id): items[int(e.entity_id)].type for e in events
+                if e.entity_kind == "item" and e.entity_id is not None and int(e.entity_id) in items}
 
     def _trade_rows(self) -> list[dict[str, Any]]:
         """Our own trades as feed rows, newest first.
@@ -2387,7 +2517,11 @@ class AppState:
             cached = getattr(self, "_judged", None)
         if cached is not None and cached[0] == day and not reader.due():
             return cached[1]
-        verdicts, _ = read_day(reader.archive, self.settings.storage.directory, day=day)
+        # Compass's own drop record beside the archive (block 17, section 7).
+        record = self._record_events(day)
+        verdicts, _ = read_day(reader.archive, self.settings.storage.directory, day=day,
+                               record=record, types=self._item_types_of(record),
+                               cannot_sell=self._cannot_sell)
         alerts = self.alerts()
         fired = evaluate(verdicts, alerts, have_sound=self._have_sound)
         with self.lock:
@@ -2413,6 +2547,11 @@ class AppState:
         # each once: a drop both heard here and in Black Box's archive is one.
         with self._heard_cond:
             heard = list(self._heard_sounded)
+        # A drop that sounded the moment it landed stays sounded on the band: the
+        # day's judge, which reads the record too since section 7, may not have
+        # the read that agrees yet - the sound has played all the same.
+        loud = {f"{one.at}|{one.item_id}" for one in heard}
+        judged = [one for one in judged if one.sounded or f"{one.at}|{one.item_id}" not in loud]
         seen = {f"{one.at}|{one.item_id}" for one in judged}
         judged += [one for one in heard if f"{one.at}|{one.item_id}" not in seen]
         judged.sort(key=lambda one: str(one.at))
@@ -4790,8 +4929,10 @@ def item_payload(graph: Graph, ledger: Ledger, series: SeriesStore, item: Item, 
                  material_ids: set[int] | None = None, reservations: Any = None,
                  reserved_older: bool = False,
                  archive: Any = None, checked: Any = None,
-                 plans_reading: bool = False) -> dict[str, Any]:
+                 plans_reading: bool = False, record: Iterable[Any] = ()) -> dict[str, Any]:
     from .drops import where_you_got_it
+
+    record = list(record)
 
     now = now or _dt.datetime.now(tz=_dt.timezone.utc)
     ok, reason = graph.tradable(item)
@@ -4869,7 +5010,7 @@ def item_payload(graph: Graph, ledger: Ledger, series: SeriesStore, item: Item, 
         "basis_notes": basis.notes,
         # Where he got it: the only record of a thing arriving, which the API
         # has never been able to answer.
-        "where_you_got_it": (where_you_got_it(archive, item.id) if archive is not None
+        "where_you_got_it": (where_you_got_it(archive, item.id, record=record) if archive is not None
                              else {"title": "Where you got it", "rows": [],
                                    "none": "the drop archive is not being read on this computer",
                                    "subline": "", "since": ""}),
@@ -5346,7 +5487,8 @@ class CompassHandler(BaseHTTPRequestHandler):
                                             material_ids=state.material_ids,
                                             reservations=state.reservations_or_the_last()[0],
                                             reserved_older=state.reservations_or_the_last()[1],
-                                            archive=state.reader().archive)
+                                            archive=state.reader().archive,
+                                            record=state.record_events_for(item.id))
                     # The projects there are, by name, read off the store as it is
                     # now - it is one small file.  The purple "you came here from
                     # the plan" band names a project, and a band naming one that
