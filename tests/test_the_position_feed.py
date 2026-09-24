@@ -244,8 +244,8 @@ class TheThreeAgesTests(unittest.TestCase):
     def test_and_every_line_says_where_the_fact_came_from(self) -> None:
         for card in (screen.position_card(None, self.map, NOW),
                      screen.position_card(self.at(1), self.map, NOW)):
-            self.assertEqual("from Black Box on the PC that plays, once a second over the home "
-                             "network; the game only tells the PC it runs on", card["source"])
+            # His words since block 17, section 3a.
+            self.assertEqual("from the PC that plays", card["source"])
 
 
 class ThreePacketsThroughTheServerTests(unittest.TestCase):

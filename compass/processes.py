@@ -123,11 +123,25 @@ MACHINE_NAME_ENV = "COMPASS_MACHINE_NAME"
 
 
 def machine_name() -> str:
-    """This computer's name, as Windows knows it - never typed anywhere."""
+    """This computer's name, as Windows knows it - never typed anywhere - in UPPER,
+    the way he says them: DEDICATED-PC, CHINO-DESKTOP (block 17, section 3b).
+
+    Windows calls his playing PC "Chino-Desktop", Black Box's packets say
+    "CHINO-DESKTOP", and the window wrote the first spelling into its track
+    folder, its game-session rows and its packets while the health file wrote the
+    second: two spellings of one PC in his files.  Every writer takes the name
+    from here; every reader folds case, so rows written the old way are still
+    the same PC."""
     import os
     import platform
 
-    return os.environ.get(MACHINE_NAME_ENV) or platform.node() or "this computer"
+    name = os.environ.get(MACHINE_NAME_ENV) or platform.node()
+    return name.upper() if name else "this computer"
 
 
-__all__ = ["Running", "look_at", "pid_in", "machine_name", "PROCESS_QUERY_LIMITED_INFORMATION"]
+def same_machine(one: Any, other: Any) -> bool:
+    """Whether two spellings name one PC: "Chino-Desktop" is CHINO-DESKTOP."""
+    return str(one or "").strip().upper() == str(other or "").strip().upper()
+
+
+__all__ = ["Running", "look_at", "pid_in", "machine_name", "same_machine", "PROCESS_QUERY_LIMITED_INFORMATION"]

@@ -181,7 +181,10 @@ class MarketRecorder:
         self.state_dir = Path(settings.storage.state_directory) / "market"
         self.state_dir.mkdir(parents=True, exist_ok=True)
         self.progress = StateStore(self.state_dir)
-        self.machine = platform.node()
+        # This PC's name in the one spelling every writer uses (block 17, 3b).
+        from .processes import machine_name
+
+        self.machine = machine_name()
         market = settings.market
         # Order matters when several jobs are due at once: holdings feeds the
         # watchlist, so it runs before the watch sweep; the fast lane runs

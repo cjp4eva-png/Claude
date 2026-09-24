@@ -38,8 +38,11 @@ PLACES_SOURCE = "from the game's own map data, refreshed with the build"
 #: underneath still said the window was listening for Black Box: right line,
 #: wrong note.  The note follows the line now.
 FROM_THE_GAME_SOURCE = "read from the game on this PC, once a second"
-POSITION_SOURCE = ("from Black Box on the PC that plays, once a second over the home network; "
-                   "the game only tells the PC it runs on")
+#: His words (block 17, section 3a).  Since block 16 the position comes from the
+#: Compass window on the PC he plays on as well as from Black Box, so the old
+#: sentence ("from Black Box on the PC that plays, once a second over the home
+#: network; ...") was out of date under a line that read "by Compass".
+POSITION_SOURCE = "from the PC that plays"
 TIMED_SOURCE = "the game's clock, from the Estreya schedule"
 WVW_SOURCE = "owner and last flip from the match feed, read once a minute while a WvW map is shown"
 PIN_SOURCE = "the waypoint chip you clicked on the Command Center"

@@ -901,7 +901,9 @@ def looks_alive(settings: Settings, now: _dt.datetime | None = None) -> bool:
     # job wrote no name; then this is the only answer there is, and the rule is
     # the one it has always been.
     said = str(health.get("machine") or "")
-    if said and said != machine_name():
+    # Case folded: a file an older job wrote says the name as Windows spells it,
+    # and machine_name() now says it in UPPER (block 17, section 3b).
+    if said and said.upper() != machine_name().upper():
         return False
     age = health_age_minutes(health, now)
     return age is not None and age < DEAD_AFTER_MINUTES

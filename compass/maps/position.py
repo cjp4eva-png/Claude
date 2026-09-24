@@ -168,7 +168,10 @@ class Position:
         except (IndexError, KeyError, TypeError, ValueError):
             here = None
         ui = payload.get("ui")
-        return cls(machine=machine.strip(), character=character.strip(), map_id=int(map_id),
+        # One spelling of one PC (block 17, section 3b): Black Box's packets say
+        # CHINO-DESKTOP and the window's said Chino-Desktop until this block, so
+        # the name is read in UPPER, whoever sent it.
+        return cls(machine=machine.strip().upper(), character=character.strip(), map_id=int(map_id),
                    x=x, y=y, z=z, facing=pair,
                    at=str(payload.get("at") or ""),
                    arrived_at=str(arrived_at or ""),

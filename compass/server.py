@@ -3684,7 +3684,15 @@ class AppState:
         from .maps.sender import Sender
 
         window = self.settings.window
-        self._sender = Sender(reader=mumble.Reader(), send_to=window.position_send_to,
+        reader = mumble.Reader()
+        # The game block's tick as this window starts (block 17, section 3c): a
+        # block still holding it is the last session's, and opens nothing.
+        try:
+            block = reader.block()
+            self._started_tick = int(block.ui_tick) if block is not None else None
+        except Exception:  # noqa: BLE001 - no block to read is no tick to remember
+            self._started_tick = None
+        self._sender = Sender(reader=reader, send_to=window.position_send_to,
                               port=window.position_port, logger=self.log,
                               on_packet=self._own_position, on_quiet=self._game_quiet)
         self._sender.start()
@@ -3696,7 +3704,8 @@ class AppState:
             from .maps.own import OwnRecord
             from .processes import machine_name
 
-            found = self._own = OwnRecord(self.settings, machine_name(), log=self.log)
+            found = self._own = OwnRecord(self.settings, machine_name(), log=self.log,
+                                          started_tick=getattr(self, "_started_tick", None))
         return found
 
     def _own_position(self, packet: Mapping[str, Any], block: Any) -> None:

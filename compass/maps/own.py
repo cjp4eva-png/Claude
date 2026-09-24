@@ -101,13 +101,18 @@ class OwnRecord:
 
     def __init__(self, settings: Any, machine: str, *, log: Any = None,
                  now: Callable[[], _dt.datetime] | None = None,
-                 process_alive: Callable[[int], bool] | None = None) -> None:
+                 process_alive: Callable[[int], bool] | None = None,
+                 started_tick: int | None = None) -> None:
         self.settings = settings
         self.state_dir = Path(settings.storage.state_directory)
-        self.machine = machine
+        self.machine = str(machine or "").upper()
         self.log = log
         self.now = now or (lambda: _dt.datetime.now(tz=_dt.timezone.utc))
         self.process_alive = process_alive or _alive
+        #: The game block's tick when the window started, as the window read it
+        #: (block 17, section 3c).  A block that still holds that tick is the
+        #: last session's, left in the shared memory while the game is shut.
+        self.started_tick = started_tick
         self._lock = threading.Lock()
         self.open = False
         self.character = ""
@@ -117,6 +122,23 @@ class OwnRecord:
         self.rows = 0
         self._last_second = ""
 
+    def _stale(self, block: Any) -> bool:
+        """A block that opens no session: its tick has not moved since the window
+        started, or the game's process it names is gone (block 17, section 3c).
+
+        On 23 September at 19:27:08 the window started while the game was shut;
+        the shared block still held the last session's values, and an "opened"
+        and a "closed: the game's process is gone" were written five seconds
+        apart.  Never again: "opened" needs the process alive AND the tick moved.
+        """
+        if block is None:
+            return False
+        tick = getattr(block, "ui_tick", None)
+        if self.started_tick is not None and tick is not None and int(tick) == int(self.started_tick):
+            return True
+        pid = int(getattr(block, "process_id", 0) or 0)
+        return bool(pid) and not self.process_alive(pid)
+
     # -- a second the game ticked ----------------------------------------------
 
     def packet(self, packet: Mapping[str, Any], block: Any = None, at: _dt.datetime | None = None) -> None:
@@ -125,6 +147,8 @@ class OwnRecord:
         if position is None:
             return
         with self._lock:
+            if not self.open and self._stale(block):
+                return                              # a stale block writes nothing at all
             second = _second(at)
             if second != self._last_second:
                 append_line(own_day_path(self.state_dir, self.machine, at), track_row(position))
@@ -231,7 +255,8 @@ def read_track(state_dir: str | Path, day: str) -> list[dict[str, Any]]:
 
     def key(row: Mapping[str, Any]) -> tuple[str, str]:
         second = str(row.get("position", {}).get("at") or row.get("arrived_at") or "")[:19]
-        return str(row.get("position", {}).get("machine") or ""), second
+        # One PC under either spelling (block 17, section 3b).
+        return str(row.get("position", {}).get("machine") or "").upper(), second
 
     own_root = folder_of(state_dir) / OWN_DIRNAME
     kept: dict[tuple[str, str], dict[str, Any]] = {}
@@ -249,18 +274,45 @@ RUNNING = "game running on {machine} since {clock}"
 LAST_SEEN = "game last seen on {machine} at {clock}"
 
 
+def _without_false_pairs(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """One machine's records, oldest first, without any "opened" that a "closed"
+    follows within CLOSED_AFTER_SECONDS - a game that never ticked is no session."""
+    out: list[dict[str, Any]] = []
+    skip: set[int] = set()
+    for n, row in enumerate(rows):
+        if row.get("kind") != OPENED or n + 1 >= len(rows) or rows[n + 1].get("kind") != CLOSED:
+            continue
+        opened, closed = _when(row.get("at")), _when(rows[n + 1].get("at"))
+        if opened is not None and closed is not None and \
+                0 <= (closed - opened).total_seconds() < CLOSED_AFTER_SECONDS:
+            skip |= {n, n + 1}
+    for n, row in enumerate(rows):
+        if n not in skip:
+            out.append(row)
+    return out
+
+
 def game_words(state_dir: str | Path) -> str:
     """"game running on CHINO-DESKTOP since 19:02" or "game last seen on
     CHINO-DESKTOP at 23:40", from the newest record of each machine; "" with none."""
     from gw2api.clock import local_clock
 
+    # One PC under either spelling (block 17, section 3b), and an "opened"
+    # followed by a "closed" within thirty seconds is no session (section 3c):
+    # the window that starts while the game is shut saw a stale block and wrote
+    # such a pair (23 Sep 19:27:08-19:27:13).  The records are never edited;
+    # the words step over the pair.
+    by_machine: dict[str, list[dict[str, Any]]] = {}
+    for row in read_sessions(state_dir):
+        by_machine.setdefault(str(row.get("machine") or "").upper(), []).append(row)
     newest: dict[str, dict[str, Any]] = {}
     opened_at: dict[str, str] = {}
-    for row in read_sessions(state_dir):
-        machine = str(row.get("machine") or "")
-        newest[machine] = row
-        if row.get("kind") == OPENED:
-            opened_at[machine] = str(row.get("at") or "")
+    for machine, rows in by_machine.items():
+        kept = _without_false_pairs(rows)
+        for row in kept:
+            newest[machine] = row
+            if row.get("kind") == OPENED:
+                opened_at[machine] = str(row.get("at") or "")
     said = []
     for machine, row in sorted(newest.items()):
         if row.get("kind") == CLOSED:
