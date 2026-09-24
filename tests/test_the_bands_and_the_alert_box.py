@@ -94,6 +94,26 @@ class TheAlertBoxAnswersTests(unittest.TestCase):
         self.assertEqual("alert 1 on at 0c with no sound · alert 3 on at 5s with gong.wav · alerts 2, 4 and 5 off",
                          screen.state_words(alerts))
 
+    def test_saved_is_the_newest_rule_stamp_not_the_file_time(self) -> None:
+        # The file's time moves with every merge between the PCs; a save stamps the rule.
+        state = temp_root() / "state"
+        self.assertIsNone(screen.saved_at_of(Alerts.file(state)), "no file, no time")
+        Alerts.load(state).set(1, on=True, threshold=10000, sound="levelup.wav")
+        first = screen.saved_at_of(Alerts.file(state))
+        rows = json.loads(Alerts.file(state).read_text(encoding="utf-8"))["rules"]
+        self.assertEqual(max(str(r["changed_at"]) for r in rows if r.get("changed_at")), first)
+        Alerts.load(state).set(3, on=True, threshold=500)
+        second = screen.saved_at_of(Alerts.file(state))
+        self.assertGreater(_dt.datetime.fromisoformat(second), _dt.datetime.fromisoformat(first))
+        rows = json.loads(Alerts.file(state).read_text(encoding="utf-8"))["rules"]
+        self.assertEqual(second, str(rows[2]["changed_at"]), "the rule the save changed")
+        # A file whose rules carry no stamp says the file's time.
+        bare = temp_root() / "bare" / "alerts.json"
+        bare.parent.mkdir(parents=True)
+        bare.write_text(json.dumps({"rules": [{"number": 1, "on": False}]}), encoding="utf-8")
+        self.assertEqual(_dt.datetime.fromtimestamp(bare.stat().st_mtime, tz=_dt.timezone.utc).isoformat(),
+                         screen.saved_at_of(bare))
+
     def test_the_page_keeps_the_button_quiet_until_something_changes(self) -> None:
         page = (WEB / "alerts.js").read_text(encoding="utf-8")
         self.assertIn("save.disabled = true;", page)

@@ -94,6 +94,28 @@ def _coin_short(copper: int) -> str:
     return f"{cop}c"
 
 
+def saved_at_of(path: Any) -> str | None:
+    """When he last saved his alerts: the newest rule's own stamp - every save stamps
+    the rule it changed, as his 14:29:24 of 24 September - because the file's time
+    moves with every merge between the PCs too.  The file's time only for a file
+    whose rules carry no stamp; None for no file."""
+    import json
+    from pathlib import Path
+
+    path = Path(path)
+    try:
+        rules = json.loads(path.read_text(encoding="utf-8")).get("rules") or []
+        stamps = [str(rule["changed_at"]) for rule in rules if isinstance(rule, dict) and rule.get("changed_at")]
+        if stamps:
+            return max(stamps, key=lambda at: _dt.datetime.fromisoformat(at.replace("Z", "+00:00")))
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
+    try:
+        return _dt.datetime.fromtimestamp(path.stat().st_mtime, tz=_dt.timezone.utc).isoformat()
+    except OSError:
+        return None
+
+
 def state_words(alerts: Alerts, saved_at: Any = None) -> str:
     """"saved 14:29:24 · alert 1 on at 1g with levelup.wav · alerts 2 to 5 off": the
     box's saved state, from the page's load and after every save; the amounts

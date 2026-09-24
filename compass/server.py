@@ -2641,14 +2641,9 @@ class AppState:
             logon = self.logon_task().state()
         except Exception as exc:  # noqa: BLE001 - a switch that cannot be asked is said, never a crash
             logon = {"problem": str(exc)}
-        path = Alerts.file(self.settings.storage.state_directory)
-        try:
-            saved_at = _dt.datetime.fromtimestamp(path.stat().st_mtime, tz=_dt.timezone.utc).isoformat()
-        except OSError:
-            saved_at = None
         built = screen.build(alerts, sounds=sounds,
                              log=read_log(self.settings.storage.state_directory, limit=20000), logon=logon,
-                             saved_at=saved_at)
+                             saved_at=screen.saved_at_of(Alerts.file(self.settings.storage.state_directory)))
         built["keys"] = self.keys_panel()
         return built
 
