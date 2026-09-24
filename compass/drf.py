@@ -534,7 +534,10 @@ class Listener:
         self.log = log
         self.now = now
         self._stop = threading.Event()
-        self.sleep = sleep or (lambda seconds: self._stop.wait(seconds))
+        #: Set when the token in the settings file changed (block 18, section 5): a
+        #: wait for the token, or between connections, ends at once.
+        self._wake = threading.Event()
+        self.sleep = sleep or self._wait
         self.connect = connect or (lambda url, stopped: WebSocket(url, stopped=stopped).open())
         self.raw = RawFile(self.state_dir, self.machine)
         self._thread: threading.Thread | None = None
@@ -563,6 +566,7 @@ class Listener:
 
     def stop(self, wait: float = 5.0) -> None:
         self._stop.set()
+        self._wake.set()
         sock = self._socket
         if sock is not None:
             try:
@@ -581,6 +585,32 @@ class Listener:
     @property
     def stopped(self) -> bool:
         return self._stop.is_set()
+
+    def _wait(self, seconds: float) -> bool:
+        """Wait, ending early when stopped or woken.  True when stopped."""
+        deadline = time.monotonic() + max(0.0, float(seconds))
+        while not self._stop.is_set():
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return False
+            if self._wake.wait(min(left, 0.5)):
+                self._wake.clear()
+                return self._stop.is_set()
+        return True
+
+    def token_changed(self) -> None:
+        """The token was saved (or removed) through the window's Settings screen
+        (block 18, section 5): it is taken at once rather than within the thirty
+        seconds - a connection on a token that is no longer the one saved ends,
+        and the next one starts on the new token without the backoff's wait."""
+        self.attempt = 0
+        sock, used = self._socket, getattr(self, "_token_in_use", None)
+        if sock is not None and used != self.token():
+            try:
+                sock.close()
+            except Exception:  # noqa: BLE001 - it ends either way
+                pass
+        self._wake.set()
 
     def run(self) -> None:
         try:
@@ -627,6 +657,7 @@ class Listener:
             self._unreachable(exc)
             return False
         self._socket = sock
+        self._token_in_use = token
         connection = uuid.uuid4().hex
         connected_at = self.now()
         ordinal = 0
@@ -659,6 +690,7 @@ class Listener:
             return False
         finally:
             self._socket = None
+            self._token_in_use = None
             try:
                 sock.close()
             except Exception:  # noqa: BLE001

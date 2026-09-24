@@ -2286,15 +2286,26 @@ class AppState:
             first_event = ""
         ours = self._trade_rows()
         trades_from = min((str(r.get("day") or "") for r in ours if r.get("day")), default="")
-        return screen.build(feed, since=since, until=until, which=which, search=search,
-                            at_least=at_least, trades=ours,
+        built = screen.build(feed, since=since, until=until, which=which, search=search,
+                             at_least=at_least, trades=ours,
                             recorded_by_day=recorded, read_at_by_day=read_at,
                             present=reader.archive.present,
                             unreachable=reader.archive.unreachable,
                             searched_every_day=searched_every_day,
                             archive_path=self.settings.drops.archive_path,
-                            black_box_from=first_event, trades_from=trades_from,
-                            swapped=swapped, bad_date=bad_date, live=reader.live_here)
+                             black_box_from=first_event, trades_from=trades_from,
+                             swapped=swapped, bad_date=bad_date, live=reader.live_here)
+        built["subline"] = str(built.get("subline") or "") + self.own_reads_words()
+        return built
+
+    def own_reads_words(self) -> str:
+        """" · this PC reads your account itself, last at 14:05:09", or why the last
+        read failed - on a PC that only views and has a key; "" everywhere else."""
+        if not self.reads_copy or not self.settings.api_key:
+            return ""
+        from .own_reads import read_last, words
+
+        return words(read_last(self.own_reads_root()))
 
     #: How often a day may be read again when the archive says it has moved.  The
     #: rows used to be kept for the reader's ten minutes while the count beside
@@ -2326,9 +2337,12 @@ class AppState:
         with self._heard_cond:
             heard_here = set(self._heard)
         elsewhere = sum(1 for e in record if e.dedup_key.rsplit(":", 2)[0] not in heard_here)
+        own_seq = getattr(self, "_own_reads_seq", 0)
         if held is not None:
             moved = counted is not None and held.get("archive_counted", held.get("counted")) != counted
             moved = moved or held.get("record") != elsewhere
+            # A read of this PC's own landed: judged again at once (block 18, 5 (d)).
+            moved = moved or held.get("own_reads", 0) != own_seq
             if not reader.due() and not moved:
                 return held
             since = (now - held["read_at"]).total_seconds() if held.get("read_at") else None
@@ -2345,7 +2359,8 @@ class AppState:
         try:
             verdicts, _ = read_day(reader.archive, self.settings.storage.directory, day=day,
                                    record=record, types=self._item_types_of(record),
-                                   cannot_sell=self._cannot_sell, counts=joined)
+                                   cannot_sell=self._cannot_sell, counts=joined,
+                                   own=self.own_reads_root())
         except Exception:                            # noqa: BLE001 - a day that will not read
             verdicts = []
         try:
@@ -2359,6 +2374,7 @@ class AppState:
         # ones both hold (block 17): never "2,584 of 2,578 recorded".
         ours_only = max(0, joined.get("record", 0) - joined.get("shared", 0))
         fresh = {"verdicts": verdicts, "read_at": now, "record": elsewhere, "archive_counted": counted_now,
+                 "own_reads": own_seq,
                  "counted": (counted_now + ours_only) if counted_now is not None else (ours_only or None)}
         kept[day] = fresh
         with self.lock:
@@ -2521,7 +2537,7 @@ class AppState:
         record = self._record_events(day)
         verdicts, _ = read_day(reader.archive, self.settings.storage.directory, day=day,
                                record=record, types=self._item_types_of(record),
-                               cannot_sell=self._cannot_sell)
+                               cannot_sell=self._cannot_sell, own=self.own_reads_root())
         alerts = self.alerts()
         fired = evaluate(verdicts, alerts, have_sound=self._have_sound)
         with self.lock:
@@ -2580,8 +2596,117 @@ class AppState:
             logon = self.logon_task().state()
         except Exception as exc:  # noqa: BLE001 - a switch that cannot be asked is said, never a crash
             logon = {"problem": str(exc)}
-        return screen.build(alerts, sounds=sounds,
-                            log=read_log(self.settings.storage.state_directory, limit=40), logon=logon)
+        built = screen.build(alerts, sounds=sounds,
+                             log=read_log(self.settings.storage.state_directory, limit=40), logon=logon)
+        built["keys"] = self.keys_panel()
+        return built
+
+    # -- the key and the token (block 18, section 5) ------------------------------
+
+    def runs_recorder(self) -> bool:
+        """Whether this is the PC whose recorder reads the same settings file."""
+        return not (self.viewer or self.reads_copy)
+
+    def _drf_part(self) -> dict[str, Any] | None:
+        """This PC's DRF listener as its own health says it: the window's own on a
+        PC that only views, the recorder's health file's part on DEDICATED-PC."""
+        status = self.drf_status()
+        if status is not None:
+            return status
+        try:
+            said = json.loads((Path(self.settings.storage.state_directory) / "market" / "market-health.json")
+                              .read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        part = said.get("drf") if isinstance(said, dict) else None
+        return part if isinstance(part, dict) else None
+
+    def keys_panel(self) -> dict[str, Any]:
+        from . import keyrows
+
+        return keyrows.panel(key=self.settings.api_key,
+                             token=keyrows.read_value(self.settings.config_path, "token")
+                             or getattr(getattr(self.settings, "drf", None), "token", None),
+                             runs_recorder=self.runs_recorder(), drf=self._drf_part())
+
+    def save_key(self, body: Mapping[str, Any]) -> dict[str, Any]:
+        """The key from the row: checked with the API first, then written into the
+        settings file this window read, and taken by the window at once.  The value
+        is in no answer and no log line."""
+        from . import keyrows
+
+        value = str(body.get("value") or "").strip()
+        if value:
+            problem = keyrows.check_key(self.settings, value)
+            if problem:
+                self.log.info("API key not saved: the API refused it")
+                return {"ok": False, "problem": problem}
+        try:
+            keyrows.write_value(self.settings.config_path, "key", value)
+        except keyrows.Refused as exc:
+            return {"ok": False, "problem": str(exc)}
+        self.reload_key()
+        self.log.info("API key %s in %s", "saved" if value else "removed", self.settings.config_path)
+        return {"ok": True, "state": keyrows.key_state(self.settings.api_key, runs_recorder=self.runs_recorder())}
+
+    def save_token(self, body: Mapping[str, Any]) -> dict[str, Any]:
+        """The token from the row: not checked here - the listener picks it up at
+        once and the state line says what happened."""
+        from . import keyrows
+
+        value = str(body.get("value") or "").strip()
+        try:
+            keyrows.write_value(self.settings.config_path, "token", value)
+        except keyrows.Refused as exc:
+            return {"ok": False, "problem": str(exc)}
+        listener = getattr(self, "drf", None)
+        if listener is not None:
+            listener.token_changed()
+        self.log.info("DRF token %s in %s", "saved" if value else "removed", self.settings.config_path)
+        return {"ok": True, "state": keyrows.token_state(value, self._drf_part())}
+
+    def reload_key(self) -> None:
+        """The key as the settings file now says it, taken without a restart: the
+        window's client is made again on it, and this PC's own reads use it."""
+        import dataclasses
+
+        from gw2api.settings import load_settings
+
+        fresh = load_settings(self.settings.config_path)
+        with self.lock:
+            self.settings = dataclasses.replace(self.settings, api_key=fresh.api_key)
+            self._client = None
+
+    # -- this PC's own reads of the account (block 18, section 5 (c)) --------------
+
+    def own_reads_root(self) -> Path:
+        from .own_reads import own_root
+        from .processes import machine_name
+
+        return own_root(self.settings.storage.state_directory, machine_name())
+
+    def start_own_reads(self) -> None:
+        """On a PC that only views: read the account itself while the game runs here."""
+        from .own_reads import OwnReads
+        from .processes import machine_name
+
+        if getattr(self, "own_reads", None) is not None:
+            return
+        self.own_reads = OwnReads(self.settings, machine_name(), key=lambda: self.settings.api_key,
+                                  game_running=self._game_runs_here, log=self.log,
+                                  on_read=self._own_read_landed)
+        self.own_reads.start()
+
+    def _game_runs_here(self) -> bool:
+        found = getattr(self, "_own", None)
+        return bool(found is not None and found.open)
+
+    def _own_read_landed(self) -> None:
+        """A read of this PC's own: the day's rows are judged again, as a new
+        recorder read has them judged, and a drop heard next is judged on it."""
+        with self.lock:
+            self._own_reads_seq = getattr(self, "_own_reads_seq", 0) + 1
+            self._newest_holdings = None
 
     def set_alert(self, body: Mapping[str, Any]) -> dict[str, Any]:
         alerts = self.alerts()
@@ -3828,6 +3953,12 @@ class AppState:
             if self.reads_copy:
                 # The owner's files are taken by the copy's refresher, with the rest.
                 self.start_copy_keeper()
+                # ...and with a key, this window reads the account itself while the
+                # game runs here (block 18, section 5 (c)).
+                try:
+                    self.start_own_reads()
+                except Exception as exc:  # noqa: BLE001 - never why a window does not open
+                    self.log.warning("could not start this PC's own reads: %s", exc)
                 try:
                     self.start_listening()
                 except Exception as exc:  # noqa: BLE001 - a position is never why a window does not open
@@ -3934,6 +4065,8 @@ class AppState:
             self._listener.stop()
         if getattr(self, "drf", None) is not None:
             self.drf.stop()
+        if getattr(self, "own_reads", None) is not None:
+            self.own_reads.stop()
         if getattr(self, "drop_writer", None) is not None:
             self.drop_writer.stop()                 # every line heard, written before it goes
         if self.copy_keeper is not None:
@@ -3975,6 +4108,9 @@ class AppState:
         fired = self.heard_at_once(line)
         self.drop_writer.put(line)
         self._write_the_alerts_log(fired)
+        reads = getattr(self, "own_reads", None)
+        if reads is not None:
+            reads.heard_a_drop()
 
     # -- heard at once (block 17, section 6) ------------------------------------
 
@@ -4034,14 +4170,15 @@ class AppState:
         from .drops import Holdings
 
         root = self.settings.storage.directory
+        own = self.own_reads_root()
         try:
-            files = Holdings.newest_files(root)
+            files = Holdings.newest_files(root, own=own)
         except OSError:
             return Holdings()
         kept = self._newest_holdings
         if kept is not None and kept[0] == files:
             return kept[1]
-        found = Holdings.newest(root)
+        found = Holdings.newest(root, own=own)
         self._newest_holdings = (files, found)
         return found
 
@@ -4164,6 +4301,11 @@ class AppState:
             status = self.drf_status()
             if status is not None:
                 said["drf"] = status
+            # ...and its own reads of the account, where it makes them (block 18, 5 (c)).
+            if self.reads_copy:
+                from .own_reads import read_last
+
+                said["own_reads"] = read_last(self.own_reads_root()) or None
             write_json_atomically(path, said)
         except OSError:
             pass
@@ -5639,6 +5781,16 @@ class CompassHandler(BaseHTTPRequestHandler):
             return {"ok": True, "open": project.name, "step": step, "chosen": project.chosen.get(step)}
         raise ValueError(f"not found: {path}")
 
+    def _from_this_window(self) -> bool:
+        """A request from this window's own page: JSON, and no other site's Origin."""
+        kind = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if kind != "application/json":
+            return False
+        origin = self.headers.get("Origin")
+        if origin and (urllib.parse.urlparse(origin).hostname or "") not in ("127.0.0.1", "localhost", "::1"):
+            return False
+        return True
+
     def do_POST(self) -> None:  # noqa: N802
         parsed = urllib.parse.urlparse(self.path)
         length = int(self.headers.get("Content-Length") or 0)
@@ -5745,6 +5897,19 @@ class CompassHandler(BaseHTTPRequestHandler):
         if parsed.path == "/api/logon":
             self._json(self.state.set_logon(body))
             return
+        if parsed.path in ("/api/key", "/api/token"):
+            # The one writer of config.local.json: only this window's own page may
+            # use it - a JSON body, and no page from anywhere else (block 18, 5).
+            if not self._from_this_window():
+                self._json({"ok": False, "problem": FROM_THIS_WINDOW_ONLY}, 403)
+                return
+            try:
+                self._json(self.state.save_key(body) if parsed.path == "/api/key" else self.state.save_token(body))
+            except Exception as exc:  # noqa: BLE001 - the row says what went wrong; never the value
+                self.state.log.warning("could not save the %s: %s", parsed.path.rsplit("/", 1)[-1],
+                                       exc.__class__.__name__)
+                self._json({"ok": False, "problem": f"it could not be saved ({exc.__class__.__name__})"})
+            return
         if parsed.path == "/api/forge-seen":
             try:
                 self._json(self.state.answer_forge_question(body))
@@ -5789,6 +5954,9 @@ class CompassHandler(BaseHTTPRequestHandler):
         except (KeyError, ValueError, TypeError) as exc:
             self._json({"error": str(exc)}, 400)
 
+
+#: What the key and token routes answer a request that is not this window's own page.
+FROM_THIS_WINDOW_ONLY = "only this window's own page may change the key or the token"
 
 #: What a browser dropping a connection looks like, whichever way it drops it.
 #: Windows raises 10054 when the peer resets and 10053 when it aborts; a pipe

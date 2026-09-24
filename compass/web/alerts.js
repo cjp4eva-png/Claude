@@ -145,9 +145,46 @@
     if (d.logon.problem) box.appendChild(el("div", "unconf", d.logon.problem));
   }
 
+  // Your API key and your DRF token (block 18, section 5): two rows in the
+  // panel's own shape.  The box empties on save; the value is never shown again -
+  // the state line names the key's last four characters and nothing of the token.
+  var keyProblems = {};
+  function renderKeys(d) {
+    var box = $("set-keys");
+    if (!box || !d.keys) return;
+    $("set-keys-title").textContent = d.keys.title;
+    $("set-keys-sub").textContent = d.keys.subline;
+    box.innerHTML = "";
+    d.keys.rows.forEach(function (row) {
+      var line = el("div", "alertrow keyrow");
+      line.appendChild(el("span", "lbl", row.label));
+      var input = el("input", "keybox");
+      input.type = "password";
+      input.autocomplete = "off";
+      input.spellcheck = false;
+      input.placeholder = row.placeholder;
+      input.setAttribute("aria-label", row.label);
+      line.appendChild(input);
+      var save = clicky("btnish", d.keys.save, function () {
+        var value = input.value;
+        input.value = "";
+        save.disabled = true;
+        post("/api/" + row.which, { value: value }).then(function (r) {
+          keyProblems[row.which] = (r && !r.ok && r.problem) ? r.problem : "";
+          return load();
+        }, function () { save.disabled = false; });
+      }, "keep it in this PC's config.local.json");
+      line.appendChild(save);
+      box.appendChild(line);
+      box.appendChild(el("div", "logoncmd keystate", row.state));
+      if (keyProblems[row.which]) box.appendChild(el("div", "unconf keystate", keyProblems[row.which]));
+    });
+  }
+
   function renderSettings(d) {
     state.data = d;
     renderLogon(d);
+    renderKeys(d);
     $("set-alerts-title").textContent = d.alerts.title;
     $("set-alerts-sub").textContent = d.alerts.subline;
     var body = $("set-alerts");

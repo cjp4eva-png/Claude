@@ -1,0 +1,286 @@
+"""The window reads the account itself, on the PC he plays on (block 18, section 5 (c)).
+
+His proposal of 24 September 06:27: the window on the PC he plays on holds the
+key.  Until now a drop heard on CHINO-DESKTOP waited for DEDICATED-PC's recorder
+to read the account - every ten minutes, then published, then copied - before it
+could be confirmed.  Now, on a PC that only views and has a key, while the game
+runs here, the window reads the account every five minutes, and once more a
+minute after the first drop heard since its last read (at most one such extra
+read in five minutes): the same reads the recorder's holdings run makes - the
+characters once, then the holdings and the fast half of the account - written in
+the same two file shapes under this PC's own state:
+
+    state/own-reads/<MACHINE>/holdings/<UTC date>/
+    state/own-reads/<MACHINE>/account/<UTC date>/
+
+Plain files of this PC: never under storage.directory (the mirror's copy), never
+merged, never published, and kept ``storage.raw_days`` days - the old day folders
+go through the archive diet's own guard (compass/archive_diet.py).  Its own
+client, with a small budget (a burst of 20, one a second): this PC shares the
+home network's one address with the recorder's 300.  What the last read did is
+state/own-reads/<MACHINE>/last-read.json (at, ok, reason).  The recorder on
+DEDICATED-PC stays the only one that writes the archive; on DEDICATED-PC the
+window reads nothing itself.
+"""
+
+from __future__ import annotations
+
+import datetime as _dt
+import json
+import threading
+from pathlib import Path
+from typing import Any, Callable
+
+OWN_DIRNAME = "own-reads"
+KINDS = ("holdings", "account")
+LAST_READ = "last-read.json"
+#: A read every five minutes while the game runs here...
+EVERY_SECONDS = 300.0
+#: ...and one a minute after the first drop heard since the last read.
+AFTER_A_DROP_SECONDS = 60.0
+#: How often the thread looks at the clock.
+LOOK_SECONDS = 5.0
+#: The Drops tab's subline, appended to its second half (section 5 (c)).
+READ_WORDS = " · this PC reads your account itself, last at {clock}"
+FAILED_WORDS = " · the account could not be read at {clock}: {words}"
+#: Why a read was taken, for the log and the file.
+EVERY_FIVE, AFTER_A_DROP = "every five minutes", "a minute after a drop"
+
+
+def utc_now() -> _dt.datetime:
+    return _dt.datetime.now(tz=_dt.timezone.utc)
+
+
+def own_root(state_dir: str | Path, machine: str) -> Path:
+    return Path(state_dir) / OWN_DIRNAME / str(machine).upper()
+
+
+def _clock(stamp: Any) -> str:
+    try:
+        at = _dt.datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+    except ValueError:
+        return ""
+    return at.astimezone().strftime("%H:%M:%S")
+
+
+def read_last(root: str | Path) -> dict[str, Any]:
+    try:
+        said = json.loads((Path(root) / LAST_READ).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return said if isinstance(said, dict) else {}
+
+
+def words(last: dict[str, Any]) -> str:
+    """The clause the Drops tab's subline carries, or "" before the first read."""
+    if not last.get("at"):
+        return ""
+    if last.get("ok"):
+        return READ_WORDS.format(clock=_clock(last["at"]))
+    return FAILED_WORDS.format(clock=_clock(last["at"]), words=str(last.get("reason") or "?"))
+
+
+class OwnReads:
+    """This PC's own reads of the account, on its own thread while the window is open."""
+
+    def __init__(self, settings: Any, machine: str, *, key: Callable[[], str | None],
+                 game_running: Callable[[], bool], now: Callable[[], _dt.datetime] = utc_now,
+                 log: Any = None, transport: Any = None, on_read: Callable[[], None] | None = None) -> None:
+        self.settings = settings
+        self.machine = str(machine).upper()
+        self.root = own_root(settings.storage.state_directory, self.machine)
+        self.key = key
+        self.game_running = game_running
+        self.now = now
+        self.log = log
+        self.transport = transport
+        self.on_read = on_read
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        #: When the last read was taken (whatever it found), and the last extra one.
+        self.last_at: _dt.datetime | None = None
+        self.last_extra_at: _dt.datetime | None = None
+        #: The first drop heard since the last read.
+        self.drop_at: _dt.datetime | None = None
+        self.reads = 0
+        last = read_last(self.root)
+        try:
+            self.last_at = _dt.datetime.fromisoformat(str(last["at"])) if last.get("at") else None
+        except ValueError:
+            self.last_at = None
+
+    # -- when -----------------------------------------------------------------------
+
+    def heard_a_drop(self, at: _dt.datetime | None = None) -> None:
+        with self._lock:
+            if self.drop_at is None:
+                self.drop_at = at or self.now()
+
+    def due(self, now: _dt.datetime | None = None) -> str:
+        """Why a read is due now, or "" - never without a key or with the game closed."""
+        now = now or self.now()
+        if not (self.key() or "").strip() or not self.game_running():
+            return ""
+        with self._lock:
+            last, extra, drop = self.last_at, self.last_extra_at, self.drop_at
+        if last is None or (now - last).total_seconds() >= EVERY_SECONDS:
+            return EVERY_FIVE
+        if drop is not None and (now - drop).total_seconds() >= AFTER_A_DROP_SECONDS \
+                and (extra is None or (now - extra).total_seconds() >= EVERY_SECONDS):
+            return AFTER_A_DROP
+        return ""
+
+    def tick(self, now: _dt.datetime | None = None) -> dict[str, Any] | None:
+        now = now or self.now()
+        why = self.due(now)
+        if not why:
+            return None
+        return self.read_now(why, now)
+
+    # -- the read --------------------------------------------------------------------
+
+    def refusal(self) -> str:
+        """Why this PC's own reads may not be written where they would go, or ""."""
+        from .archive_diet import _inside, places_never_touched
+
+        if _inside(self.root, self.settings.storage.directory):
+            return f"{self.root} is inside the archive this PC reads ({self.settings.storage.directory})"
+        for place, what in places_never_touched(self.settings):
+            if _inside(self.root, place):
+                return f"{self.root} is inside {what} ({place})"
+        return ""
+
+    def read_now(self, why: str = EVERY_FIVE, now: _dt.datetime | None = None) -> dict[str, Any]:
+        from gw2api.errors import GW2Error
+        from gw2api.provenance import new_request_id
+
+        from .account import FAST_AREAS, fetch_account_rows, fetch_characters
+        from .archive import SnapshotWriter
+        from .holdings import fetch_holdings
+        from .keyrows import _api_words, small_client
+
+        now = now or self.now()
+        with self._lock:
+            self.last_at = now
+            if why == AFTER_A_DROP:
+                self.last_extra_at = now
+            self.drop_at = None
+        refused = self.refusal()
+        if refused:
+            return self._said(now, ok=False, reason=refused, why=why)
+        client = small_client(self.settings, self.key(), transport=self.transport)
+        run_id = new_request_id()
+        try:
+            characters = fetch_characters(client)
+        except GW2Error as exc:
+            return self._said(now, ok=False, reason=_api_words(exc), why=why)
+        rows, problems = fetch_holdings(client, characters=characters)
+        account_rows, more = fetch_account_rows(client, characters=characters, areas=FAST_AREAS)
+        problems = list(problems) + list(more)
+        if not rows:
+            return self._said(now, ok=False, reason="; ".join(problems) or "the read came back empty", why=why)
+        header = {"tool": "compass", "kind": "holdings", "scope": "holdings", "request_id": run_id,
+                  "started_at": now.isoformat(), "machine": self.machine,
+                  "asked_by": f"the window on {self.machine}, {why}"}
+        for kind, written in (("holdings", rows), ("account", account_rows)):
+            writer = SnapshotWriter.start(self.root, kind, run_id, now.astimezone(_dt.timezone.utc),
+                                          compress=True)
+            writer.write_header({**header, "kind": kind})
+            writer.write_rows(written)
+            writer.finish({"records": len(written), "problems": problems,
+                           "finished_at": utc_now().isoformat()})
+        self.reads += 1
+        said = self._said(now, ok=True, reason="; ".join(problems), why=why)
+        self.clear_old_days(now)
+        if self.on_read is not None:
+            try:
+                self.on_read()
+            except Exception as exc:                 # noqa: BLE001 - never the read's problem
+                if self.log is not None:
+                    self.log.warning("after this PC's own read: %s", exc)
+        return said
+
+    def _said(self, now: _dt.datetime, *, ok: bool, reason: str, why: str) -> dict[str, Any]:
+        from gw2api.storage import write_json_atomically
+
+        said = {"at": now.isoformat(), "ok": ok, "reason": reason, "why": why}
+        try:
+            self.root.mkdir(parents=True, exist_ok=True)
+            write_json_atomically(self.root / LAST_READ, said)
+        except OSError as exc:
+            if self.log is not None:
+                self.log.warning("this PC's own read could not be written down: %s", exc)
+        if self.log is not None:
+            self.log.info("own read ok=%s why=%s%s", ok, why, f" reason={reason}" if reason and not ok else "")
+        return said
+
+    def last(self) -> dict[str, Any]:
+        return read_last(self.root)
+
+    def words(self) -> str:
+        return words(self.last())
+
+    # -- the old days ------------------------------------------------------------------
+
+    def clear_old_days(self, now: _dt.datetime | None = None) -> list[str]:
+        """Day folders older than storage.raw_days go, through the diet's own guard:
+        only under state/own-reads/<MACHINE>."""
+        from .archive_diet import _day, places_never_touched, refusal, remove_folder
+
+        keep = getattr(self.settings.storage, "raw_days", None)
+        if keep is None:
+            return []
+        today = (now or self.now()).astimezone(_dt.timezone.utc).date()
+        gone: list[str] = []
+        for kind in KINDS:
+            folder_of = self.root / kind
+            try:
+                days = sorted(p for p in folder_of.iterdir() if p.is_dir())
+            except OSError:
+                continue
+            for day in days:
+                parsed = _day(day.name)
+                if parsed is None or (today - parsed).days <= keep:
+                    continue
+                why = refusal(day, root=self.root, kinds=KINDS, today=today, keep_days=keep,
+                              never=[*places_never_touched(self.settings),
+                                     (str(self.settings.storage.directory), "the archive this PC reads")])
+                if why:
+                    if self.log is not None:
+                        self.log.warning("own reads refused to remove %s: %s", day, why)
+                    continue
+                try:
+                    remove_folder(day)
+                    gone.append(f"{kind}/{day.name}")
+                except OSError as exc:
+                    if self.log is not None:
+                        self.log.warning("own reads could not remove %s: %s", day, exc)
+        return gone
+
+    # -- the thread ----------------------------------------------------------------------
+
+    def start(self) -> None:
+        if self._thread is not None:
+            return
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._run, name="compass-own-reads", daemon=True)
+        self._thread.start()
+
+    def stop(self, wait: float = 5.0) -> None:
+        self._stop.set()
+        thread, self._thread = self._thread, None
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(wait)
+
+    def _run(self) -> None:
+        while not self._stop.wait(LOOK_SECONDS):
+            try:
+                self.tick()
+            except Exception as exc:                 # noqa: BLE001 - the window stays open
+                if self.log is not None:
+                    self.log.warning("this PC's own read failed: %s", exc)
+
+
+__all__ = ["OwnReads", "own_root", "read_last", "words", "OWN_DIRNAME", "KINDS", "LAST_READ",
+           "EVERY_SECONDS", "AFTER_A_DROP_SECONDS", "READ_WORDS", "FAILED_WORDS", "EVERY_FIVE", "AFTER_A_DROP"]

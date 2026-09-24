@@ -735,6 +735,12 @@ dialog .err{color:var(--down);font-size:12px}
 .logonrow{cursor:pointer;border-top:0}
 .alertrow.logonrow .lbl{flex:0 0 auto}
 .logoncmd{font-family:Consolas,monospace;font-size:12px;color:var(--muted);padding:4px 8px 2px 30px;word-break:break-all}
+/* The key and the token (block 18, section 5): the coinbox's look, wider. */
+.alertrow.keyrow .lbl{flex:0 0 70px}
+.keybox{width:420px;max-width:100%;background:var(--surface-2);border:1px solid var(--line);border-radius:5px;
+        padding:4px 8px;color:var(--text);font:inherit;font-size:13px;color-scheme:dark}
+.keystate{padding-left:86px}
+.unconf.keystate{font-size:12px;padding:2px 8px 4px 86px}
 .gsnotknown{display:inline-block;background:var(--t6);border:1px dashed var(--t6-line);color:var(--t6-label);
   border-radius:4px;padding:2px 6px;font-size:11.5px;line-height:1.3}
 /* The same box anywhere else a row's one fact is Compass's own ignorance: a drop's

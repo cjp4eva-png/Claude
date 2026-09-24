@@ -50,9 +50,13 @@ from .manifest import parse_time
 NOT_YET = "seen in game, not yet confirmed"
 #: ...and when two reads have gone by without confirming it.
 NOT_IN_THE_READS = "seen in game {when}, not in the API's reads"
-#: How many recorder reads a drop waits for before it is called unconfirmed
-#: rather than merely new.
+#: How many reads a drop waits for before it is called unconfirmed rather than
+#: merely new...
 READS_BEFORE_GIVING_UP = 2
+#: ...each taken this long after the drop or more (block 18, section 5 (d)): the
+#: API refreshes account data within about five minutes, so a read a minute after
+#: a drop - the window's own, on the PC he plays on - can confirm, never condemn.
+GIVE_UP_AFTER_SECONDS = 300
 
 #: What a move's row says, in the owner's own framing: it is not a drop, and the
 #: reason is that it went somewhere and came back.
@@ -149,11 +153,15 @@ class Holdings:
 
     @classmethod
     def over(cls, archive_dir: str | Path, days: Iterable[str],
-             wanted: Iterable[int] | None = None) -> "Holdings":
+             wanted: Iterable[int] | None = None, *, own: str | Path | None = None) -> "Holdings":
         """Every holdings read of those days, and the day before the first.
 
         The day before matters: the first event of a morning is measured
         against the last read of the night, not against nothing.
+
+        ``own`` is this PC's own reads (state/own-reads/<MACHINE>, block 18,
+        section 5): read beside the archive's, merged by time - each read is a
+        point in time, and nothing wins over anything.
         """
         root = Path(archive_dir) / "market" / "holdings"
         if not root.is_dir():
@@ -177,49 +185,42 @@ class Holdings:
             files += before[-1:]
         for folder in keep:
             files += whole_files(folder, recurse=False)
+        if own is not None:
+            files += cls._files_under(Path(own) / "holdings", asked)
         only = {int(i) for i in wanted} if wanted is not None else None
         bound: dict[int, list[int]] = {}
         times, totals = _read(files, only, gear=False, bound_into=bound)
         gear_files = cls._files_under(Path(archive_dir) / "market" / "account", asked)
+        if own is not None:
+            gear_files += cls._files_under(Path(own) / "account", asked)
         gear_times, gear_totals = _read(gear_files, only, gear=True)
         return cls(times, totals, gear_times, gear_totals, bound)
 
     @classmethod
-    def newest(cls, archive_dir: str | Path) -> "Holdings":
+    def newest(cls, archive_dir: str | Path, *, own: str | Path | None = None) -> "Holdings":
         """Only the newest read, of every item: what a drop heard a moment ago is
         judged against (block 17, section 6).  A day's reads take seconds to
         read; one snapshot a fraction of that, and it serves every drop until
-        the recorder lands the next one."""
+        the recorder lands the next one.  With ``own``, the newer of the
+        archive's newest read and this PC's own (block 18, section 5)."""
         files: list[Path] = []
         gear: list[Path] = []
         for name, into in (("holdings", files), ("account", gear)):
-            root = Path(archive_dir) / "market" / name
-            if not root.is_dir():
-                continue
-            folders = sorted(p for p in root.iterdir() if p.is_dir())
-            for folder in reversed(folders):
-                found = whole_files(folder, recurse=False)
-                if found:
-                    into.append(found[-1])
-                    break
+            found = _newest_read(archive_dir, own, name)
+            if found is not None:
+                into.append(found)
         times, totals = _read(files, None, gear=False)
         gear_times, gear_totals = _read(gear, None, gear=True)
         return cls(times, totals, gear_times, gear_totals)
 
     @staticmethod
-    def newest_files(archive_dir: str | Path) -> tuple[str, ...]:
+    def newest_files(archive_dir: str | Path, *, own: str | Path | None = None) -> tuple[str, ...]:
         """Which snapshots ``newest`` would read: what tells a kept one is still the newest."""
         said = []
         for name in ("holdings", "account"):
-            root = Path(archive_dir) / "market" / name
-            if not root.is_dir():
-                continue
-            folders = sorted(p for p in root.iterdir() if p.is_dir())
-            for folder in reversed(folders):
-                found = whole_files(folder, recurse=False)
-                if found:
-                    said.append(str(found[-1]))
-                    break
+            found = _newest_read(archive_dir, own, name)
+            if found is not None:
+                said.append(str(found))
         return tuple(said)
 
     @staticmethod
@@ -316,8 +317,13 @@ class Holdings:
         held = self.gear_totals.get(int(item_id))
         return held[found] if held else 0
 
-    def reads_after(self, at: _dt.datetime) -> int:
-        return len(self.times) - self._at(at)
+    def reads_after(self, at: _dt.datetime, *, at_least: float = 0.0) -> int:
+        """How many reads came after this moment - of them, with ``at_least``,
+        only those taken that many seconds after it or more."""
+        if not at_least:
+            return len(self.times) - self._at(at)
+        late = at + _dt.timedelta(seconds=at_least)
+        return sum(1 for when in self.times if when >= late)
 
     def arrived_bound(self, item_id: int, at: _dt.datetime, quantity: int) -> bool:
         """Whether the copies that arrived at this moment arrived bound: the first
@@ -336,6 +342,25 @@ class Holdings:
         return held[index] - held[index - 1] >= int(quantity)
 
 
+def _newest_in(root: Path) -> Path | None:
+    if not root.is_dir():
+        return None
+    for folder in sorted((p for p in root.iterdir() if p.is_dir()), reverse=True):
+        found = whole_files(folder, recurse=False)
+        if found:
+            return found[-1]
+    return None
+
+
+def _newest_read(archive_dir: str | Path, own: str | Path | None, name: str) -> Path | None:
+    """The newest read of one kind by either road: the day, then the second it was taken."""
+    found = [p for p in (_newest_in(Path(archive_dir) / "market" / name),
+                         _newest_in(Path(own) / name) if own is not None else None) if p is not None]
+    if not found:
+        return None
+    return max(found, key=lambda p: (p.parent.name, p.name.split("-", 1)[0]))
+
+
 def _read(files: Sequence[Path], only: set[int] | None,
           *, gear: bool, bound_into: dict[int, list[int]] | None = None,
           ) -> tuple[list[_dt.datetime], dict[int, list[int]]]:
@@ -350,7 +375,10 @@ def _read(files: Sequence[Path], only: set[int] | None,
     times: list[_dt.datetime] = []
     totals: dict[int, list[int]] = {}
     bound = bound_into if bound_into is not None else {}
-    for path in files:
+    # Each read is a point in time: whichever road it came by (the archive's, or
+    # this PC's own since block 18), the timeline is in the order they were taken.
+    taken: list[tuple[_dt.datetime, int, dict[int, int], dict[int, int]]] = []
+    for number, path in enumerate(files):
         try:
             header, rows, _ = iter_snapshot(path)
         except (OSError, ValueError):
@@ -381,6 +409,9 @@ def _read(files: Sequence[Path], only: set[int] | None,
                 tied[item_id] = tied.get(item_id, 0) + count
         if gear and not seen_any:
             continue                    # a snapshot that never asked about gear
+        taken.append((when, number, here, tied))
+    taken.sort(key=lambda one: (one[0], one[1]))
+    for when, _, here, tied in taken:
         index = len(times)
         times.append(when)
         for into, counted in ((totals, here), (bound, tied)):
@@ -507,7 +538,9 @@ def _arrived(event: Event, siblings: Sequence[Event], holdings: Holdings | None,
     after = holdings.after(int(event.entity_id or 0), at)
     if after is not None and after > before:
         return Verdict(KIND_DROP, says=says, confirmed=True)
-    waited = holdings.reads_after(at)
+    # Time, not reads (block 18, section 5 (d)): two reads five minutes or more
+    # after the drop, however many younger ones came between.
+    waited = holdings.reads_after(at, at_least=GIVE_UP_AFTER_SECONDS)
     if waited >= READS_BEFORE_GIVING_UP:
         return Verdict(KIND_DROP, says=says, confirmed=False,
                        waiting=NOT_IN_THE_READS.format(when=event.local_time()))
@@ -646,7 +679,8 @@ def read_day(archive: Any, archive_dir: str | Path, day: str = "",
              now: _dt.datetime | None = None, *, record: Sequence[Event] = (),
              types: Mapping[int, str] | None = None,
              cannot_sell: Any = None,
-             counts: dict[str, int] | None = None) -> tuple[list[tuple[Event, Verdict]], Holdings]:
+             counts: dict[str, int] | None = None,
+             own: str | Path | None = None) -> tuple[list[tuple[Event, Verdict]], Holdings]:
     """One local day of the feed, classified, with the reads it was judged by.
 
     Everything the Drops tab, the alerts and a plan line need comes out of this
@@ -673,7 +707,7 @@ def read_day(archive: Any, archive_dir: str | Path, day: str = "",
     if counts is not None:
         counts.update({"archive": read, "record": len(record), "shared": read + len(record) - len(feed)})
     wanted = {e.entity_id for e in feed if e.entity_id is not None}
-    holdings = Holdings.over(archive_dir, [day], wanted)
+    holdings = Holdings.over(archive_dir, [day], wanted, own=own)
     try:
         found = dict(item_types_for(archive, wanted))
     except Exception:                                # noqa: BLE001
@@ -768,5 +802,5 @@ __all__ = ["Verdict", "Holdings", "Seen", "seen_lately", "seen_today", "read_day
            "where_you_got_it", "WHERE_YOU_GOT_IT", "NEVER_SEEN",
            "classify", "classify_all",
            "item_types_for",
-           "NOT_YET", "NOT_IN_THE_READS", "MOVED", "READS_BEFORE_GIVING_UP", "CONTAINER",
+           "NOT_YET", "NOT_IN_THE_READS", "MOVED", "READS_BEFORE_GIVING_UP", "GIVE_UP_AFTER_SECONDS", "CONTAINER",
            "SEEN_IN_GAME", "CONFIRMED_BY_THE_API", "OPENED_FROM", "SALVAGED_FROM"]
