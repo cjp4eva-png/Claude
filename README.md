@@ -710,6 +710,24 @@ before it can land.
 python -m compass health
 ```
 
+**The Compass Recorder** (block 23) - on the PC that records, `health` opens the
+Compass Recorder: one program that keeps the market recorder, the gw2.app puller
+and the refresh job running (it starts one that is not running, at once and every
+30 seconds, and replaces one that has frozen) and shows their health. Double-click
+`Compass Recorder.pyw` to start it. Closing its window hides it and the recording
+goes on; double-clicking it again brings the same window back. "Stop recording" and
+"Start recording" are in the menu at the top right of its page. Its one logon task,
+"GW2 Compass Recorder", replaces the three tasks the jobs had:
+
+```
+python -m compass recorder-task --install
+python -m compass recorder-task --remove
+```
+
+`--install` registers "GW2 Compass Recorder" and then removes "GW2 Compass Market
+Recorder", "GW2 Compass gw2app Puller" and "GW2 Compass Health Window"; `--remove`
+removes "GW2 Compass Recorder" only. "GW2 Compass Window" is never touched.
+
 **What the other PC changed, folded in** - the market recorder does this once a
 minute on its own; this runs the same pass by hand and prints what it merged. A
 window on another PC never writes your files: it writes down what you changed

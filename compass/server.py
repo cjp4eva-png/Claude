@@ -4026,7 +4026,7 @@ class AppState:
             "drops": "|".join((mtime(Path(self.settings.drops.archive_path)),
                                str(getattr(market, "transactions_at", "") or ""), mtime(state / "ledger" / "holdbacks.json"),
                                # today's kept rows: a drop heard, a day judged again (block 23, 1)
-                               str(self._today_seq))),
+                               str(getattr(self, "_today_seq", 0)))),
             "settings": "|".join((mtime(state / "alerts" / "alerts.json"), mtime(state / "alerts" / "log.jsonl"))),
             "map": "|".join((mtime(state / "trails" / "trails.json"), mtime(pin_path(state)), on_map, chosen)),
         }
