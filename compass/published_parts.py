@@ -13,10 +13,21 @@ import threading
 from pathlib import Path
 from typing import Any, Callable
 
-from .publish import Part, Publisher, PublishWorker, one, published_root, recent_days, tree
+from .publish import SNAPSHOT_DAYS, Part, Publisher, PublishWorker, one, published_root, recent_days, tree
 
-#: The archive's kinds that the mirror keeps for the last two days.
+#: The archive's kinds that the mirror keeps for their last days, today included...
 RECENT_KINDS = ("prices", "listings", "listings-watch", "holdings", "account", "exchange")
+#: ...two days of each (SNAPSHOT_DAYS), and 30 of what he holds and his account
+#: (block 22, section 6; list item 122; his "lets do 30 days for the handover" of
+#: 25 September).  On CHINO-DESKTOP a day older than two was judged without his gear
+#: reads of that day: the Gray infusion of 18 September 19:26:15 read "dropped" there
+#: and "taken out of your ring" on DEDICATED-PC.  About 7.9 MB and 335 files a day.
+KIND_DAYS: dict[str, int] = {"holdings": 30, "account": 30}
+
+
+def days_of(kind: str) -> int:
+    """How many days of this kind the mirror keeps, today included."""
+    return KIND_DAYS.get(kind, SNAPSHOT_DAYS)
 #: ...and the one it keeps whole: the trade history is folded from every
 #: transactions snapshot, so two days of them would give another PC other numbers.
 WHOLE_KINDS = ("transactions",)
@@ -69,14 +80,18 @@ def recorder_parts(settings: Any, *, today: Callable[[], _dt.date] = _today) -> 
         found: list[tuple[Path, str]] = []
         now = today()
         for kind in RECENT_KINDS:
-            for day in recent_days(archive / kind, now):
+            for day in recent_days(archive / kind, now, days_of(kind)):
                 found += tree(day, f"archive/market/{kind}/{day.name}")
         for kind in WHOLE_KINDS:
             found += tree(archive / kind, f"archive/market/{kind}")
         return found
 
     return [
-        Part("archive", snapshots, prune=("archive/market/",), every=300.0),
+        # On a lane of its own (block 22, section 6): the first pass after the window
+        # grew to 30 days copies about 9,400 files, some 20 minutes at the NAS's pace,
+        # and the series, the index and his own files must not wait behind it.  It
+        # still waits while a sweep runs, as it always has.
+        Part("archive", snapshots, prune=("archive/market/",), every=300.0, lane="archive"),
         Part("series", lambda: tree(state / "market" / "series", "state/market/series"),
              prune=("state/market/series/",), every=300.0),
         Part("index", lambda: tree(state / "market" / "index", "state/market/index"),
@@ -199,4 +214,5 @@ def publishing_health(worker: PublishWorker | None) -> dict[str, Any] | None:
 
 
 __all__ = ["recorder_parts", "refresh_parts", "puller_parts", "WrittenPages", "start_publishing",
-           "publishing_health", "OWNER_FOLDERS", "OWNER_FILES", "OWNER_ELSEWHERE", "RECENT_KINDS", "WHOLE_KINDS"]
+           "publishing_health", "OWNER_FOLDERS", "OWNER_FILES", "OWNER_ELSEWHERE", "RECENT_KINDS", "WHOLE_KINDS",
+           "KIND_DAYS", "days_of"]

@@ -509,5 +509,23 @@ class CheckOnACopyTests(ACopyFixture):
         bundled.assert_called_once()
 
 
+class ThirtyDaysOfWhatHeHoldsTests(ACopyFixture):
+    """Block 22, section 6: the copy on the PC he plays on takes every holdings and
+    account day the mirror keeps - 30 of them now - with no change of its own."""
+
+    def test_the_copy_holds_the_thirty_days_the_mirror_keeps(self) -> None:
+        days = [(_dt.date(2026, 9, 17) - _dt.timedelta(days=n)).isoformat() for n in range(30)]
+        for day in days:
+            for kind in ("holdings", "account"):
+                put(self.mirror, f"archive/market/{kind}/{day}/010000-{kind[0]}.jsonl.gz", kind)
+        self.assertIsNone(local_copy.KEEP_SNAPSHOTS["holdings"])
+        self.assertIsNone(local_copy.KEEP_SNAPSHOTS["account"])
+        said = self.refresh()
+        self.assertTrue(said["landed"], said)
+        for kind in ("holdings", "account"):
+            held = sorted(p.name for p in (self.copy / "archive" / "market" / kind).iterdir())
+            self.assertEqual(sorted(days), held, kind)
+
+
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()

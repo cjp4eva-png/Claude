@@ -279,7 +279,10 @@ class TheRecorderPublishesBesideItsSweepsTests(unittest.TestCase):
         worker = recorder.publishing
         self.assertIsNotNone(worker)
         worker.publisher.stop.clear()                      # stopped with the recorder; one more pass by hand
-        worker.run_once()                                  # whatever the thread had not reached yet
+        # Of every part: since block 22 (section 6) the archive has a lane of its own, so
+        # the series is reached before the stop and cut off part-way, not left untouched.
+        worker.dirty(*worker.parts)
+        worker.run_once()                                  # whatever the threads had not finished
         self.assertTrue(list((mirror / "archive/market/prices").rglob("*.jsonl.gz")))
         self.assertTrue((mirror / "state/market/series/folded.json").is_file())
         said = recorder.health_payload()["publishing"]
@@ -349,6 +352,93 @@ class TheHealthWindowLineTests(unittest.TestCase):
                           "waiting_since": "2026-09-16T14:12:00+00:00", "last_published": "2026-09-16T14:02:00+00:00"})
         self.assertEqual(("publishing: waiting for the NAS since 10:12; last published 10:02", True),
                          (cell["value"], cell["problem"]))
+
+
+class ThirtyDaysOfWhatHeHoldsTests(Base):
+    """Block 22, section 6 (list item 122; his "lets do 30 days for the handover"): the
+    mirror keeps 30 days of the holdings and account readings, today included; two of
+    the prices, listings, listings-watch and exchange, as before; the trades whole."""
+
+    DAYS = [(_dt.date(2026, 9, 25) - _dt.timedelta(days=n)).isoformat() for n in range(40)]
+
+    def a_forty_day_archive(self):  # noqa: ANN201
+        settings = make_settings(self.root)
+        archive = Path(settings.storage.directory) / "market"
+        for kind in ("prices", "listings", "listings-watch", "exchange", "transactions", "holdings", "account"):
+            for day in self.DAYS:
+                write(archive / kind / day / f"010000-{kind}.jsonl.gz", day)
+        return settings
+
+    def days_in_the_mirror(self, kind: str) -> list[str]:
+        folder = self.mirror / "archive" / "market" / kind
+        return sorted(p.name for p in folder.iterdir() if any(p.iterdir())) if folder.is_dir() else []
+
+    def test_thirty_days_of_holdings_and_account_two_of_the_rest_every_trade_day(self) -> None:
+        from compass.published_parts import days_of
+
+        settings = self.a_forty_day_archive()
+        today = {"d": _dt.date(2026, 9, 25)}
+        parts = {p.name: p for p in recorder_parts(settings, today=lambda: today["d"])}
+        Publisher(self.mirror, self.root / "state", program="recorder", log=self.heard,
+                  machine="X").publish(parts["archive"])
+        for kind in ("holdings", "account"):
+            self.assertEqual(30, days_of(kind))
+            self.assertEqual(sorted(self.DAYS[:30]), self.days_in_the_mirror(kind), kind)
+        for kind in ("prices", "listings", "listings-watch", "exchange"):
+            self.assertEqual(2, days_of(kind))
+            self.assertEqual(["2026-09-24", "2026-09-25"], self.days_in_the_mirror(kind), kind)
+        self.assertEqual(sorted(self.DAYS), self.days_in_the_mirror("transactions"))
+
+    def test_a_day_rolling_past_thirty_leaves_the_mirror_on_the_next_pass(self) -> None:
+        settings = self.a_forty_day_archive()
+        today = {"d": _dt.date(2026, 9, 25)}
+        parts = {p.name: p for p in recorder_parts(settings, today=lambda: today["d"])}
+        publisher = Publisher(self.mirror, self.root / "state", program="recorder", log=self.heard, machine="X")
+        publisher.publish(parts["archive"])
+        oldest = self.mirror / "archive/market/holdings/2026-08-27/010000-holdings.jsonl.gz"
+        self.assertTrue(oldest.is_file())
+        today["d"] = _dt.date(2026, 9, 26)
+        state = publisher.publish(parts["archive"])
+        self.assertFalse(oldest.exists(), "the 31st day back is gone")
+        self.assertFalse((self.mirror / "archive/market/account/2026-08-27/010000-account.jsonl.gz").exists())
+        self.assertTrue((self.mirror / "archive/market/holdings/2026-08-28/010000-holdings.jsonl.gz").is_file())
+        # holdings and account one day each, and prices, listings, listings-watch and exchange one each.
+        self.assertEqual(6, state.removed)
+
+    def test_the_archive_s_first_copy_holds_up_no_other_part(self) -> None:
+        settings = self.a_forty_day_archive()
+        state = Path(settings.storage.state_directory)
+        write(state / "market" / "series" / "folded.json", "{}")
+        write(state / "market" / "index" / "listings" / "010000-l.index.json", "{}")
+        write(state / "projects" / "projects.json", '{"projects": []}')
+        publisher = Publisher(self.mirror, self.root / "state", program="recorder", log=self.heard, machine="X")
+        copying, let_go = threading.Event(), threading.Event()
+        real = publisher._copy
+
+        def slow(source, rel):  # noqa: ANN001
+            if rel.startswith("archive/"):
+                copying.set()
+                let_go.wait(10)
+            real(source, rel)
+
+        publisher._copy = slow  # type: ignore[method-assign]
+        parts = recorder_parts(settings, today=lambda: _dt.date(2026, 9, 25))
+        self.assertEqual("archive", {p.name: p for p in parts}["archive"].lane_name)
+        worker = PublishWorker(publisher, parts, log=self.heard)
+        worker.start()
+        try:
+            self.assertTrue(copying.wait(5))
+            wanted = [self.mirror / "state/market/series/folded.json",
+                      self.mirror / "state/market/index/listings/010000-l.index.json",
+                      self.mirror / "owner/projects/projects.json"]
+            deadline = time.monotonic() + 10
+            while not all(p.is_file() for p in wanted) and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertEqual([True] * 3, [p.is_file() for p in wanted],
+                             "the series, the index and his files did not wait for the archive's copy")
+        finally:
+            let_go.set()
+            worker.stop()
 
 
 if __name__ == "__main__":  # pragma: no cover
