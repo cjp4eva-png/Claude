@@ -721,12 +721,33 @@
         state.stamp = d.stamp || "";
         state.open = d.open || "";
         show(d);
+        if (d.rebuilding) askAgainSoon();
       })
       .catch(function () {
         working(false);
         $("proj-working").hidden = false;
         $("proj-working").textContent = "The local server did not answer.  Is Compass still running?";
       });
+  }
+
+  // The kept plans are on the screen while they are worked out again behind it
+  // (block 22, section 3d): every 3 seconds the one light read says whether the
+  // plans' counter moved, and the screen is drawn once when it has - then it
+  // stops asking.  Only while this screen is showing; coming back to it asks the
+  // same read anyway.
+  function counter(stamp) { return String(stamp || "").split("|")[0]; }
+
+  function askAgainSoon() {
+    if (state.again) window.clearTimeout(state.again);
+    state.again = window.setTimeout(function () {
+      state.again = 0;
+      if (!state.data || !state.data.rebuilding || window.compassScreens.showing() !== "projects") return;
+      api("/api/stamps?showing=projects").then(function (said) {
+        var stamp = ((said || {}).stamps || {}).projects || "";
+        if (counter(stamp) !== counter(state.stamp)) reload();
+        else askAgainSoon();
+      }).catch(function () { askAgainSoon(); });
+    }, 3000);
   }
 
   function show(d) {

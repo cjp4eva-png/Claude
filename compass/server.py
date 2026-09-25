@@ -292,6 +292,11 @@ class AppState:
         self._plan_done = threading.Event()
         self._plans: dict[str, Any] | None = None
         self._plans_mark: tuple[Any, ...] | None = None
+        #: How many times data a plan rests on has landed, and at which of those the
+        #: kept plans were worked out, and when (block 22, section 3).
+        self._plans_wanted = 0
+        self._plans_for = 0
+        self._plans_at: str | None = None
         #: The last claims worked out, kept past a rebuild (section 4).
         self._last_reservations: Any = None
         self._account_lock = threading.Lock()        # one on-demand read at a time
@@ -310,8 +315,7 @@ class AppState:
 
     def save_projects(self, store: ProjectStore) -> None:
         store.save(self.settings.storage.state_directory)
-        with self.lock:
-            self._plans = None                       # the plans are now out of date
+        self.plans_are_stale()                       # worked out again behind the screen
 
     def achievements(self) -> dict[int, dict[str, Any]]:
         """Collections and achievements, for naming a goal.  Read once."""
@@ -996,7 +1000,7 @@ class AppState:
         rather than showing a zero that would make a sale look safe.
         """
         with self.lock:
-            built = self._plans
+            built = self._plans if self._plans_fresh() else None
         return (built or {}).get("reservations")
 
     def reservations_or_the_last(self) -> tuple[Any, bool]:
@@ -1011,7 +1015,7 @@ class AppState:
         unreserved one (block 7, section 4).
         """
         with self.lock:
-            built, last = self._plans, self._last_reservations
+            built, last = (self._plans if self._plans_fresh() else None), self._last_reservations
         found = (built or {}).get("reservations")
         if found is not None:
             return found, False
@@ -1026,7 +1030,7 @@ class AppState:
         graph, _ = self.snapshot()
         store = self.project_store()
         with self.lock:
-            if self._plans is not None and self._plans_mark == self._mark_of(graph, store):
+            if self._plans_fresh(self._mark_of(graph, store)):
                 return {**self._plans, "store": store}
         return None
 
@@ -1116,51 +1120,105 @@ class AppState:
         with self.lock:
             return bool(getattr(self, "_building_plans", False)), str(getattr(self, "_building_now", ""))
 
-    def build_plans_later(self) -> None:
-        """Start working the plans out behind the screen, once at a time."""
+    def build_plans_later(self, *, again: bool = False) -> None:
+        """Start working the plans out behind the screen, once at a time.
+
+        ``again``: data a plan rests on has landed.  While a build runs, exactly one
+        more follows it, however many sweeps land meanwhile - never a second build
+        beside it (block 22, section 3a)."""
         with self.lock:
             if getattr(self, "_building_plans", False):
+                if again:
+                    self._plans_again = True
                 return
             self._building_plans = True
+            self._plans_again = False
         threading.Thread(target=self._run_plan_build, name="compass-plans", daemon=True).start()
 
     def _run_plan_build(self) -> None:
-        started = time.monotonic()
-
         def reading(name: str) -> None:
             with self.lock:
                 self._building_now = str(name)
 
         try:
-            self.plans(on_project=reading)
-            self._remember_plan_seconds(time.monotonic() - started)
-        except Exception as exc:                     # noqa: BLE001 - the screen says it, not a crash
-            self.log.warning("the plans could not be worked out: %s", exc, exc_info=True)
+            while not self._stop.is_set():
+                started = time.monotonic()
+                try:
+                    _, built = self._build_plans(on_project=reading)
+                    if built:
+                        self._remember_plan_seconds(time.monotonic() - started)
+                except Exception as exc:                 # noqa: BLE001 - the screen says it, not a crash
+                    self.log.warning("the plans could not be worked out: %s", exc, exc_info=True)
+                    return
+                with self.lock:
+                    if not getattr(self, "_plans_again", False):
+                        # Under the lock a landing asks for one more under: none is lost.
+                        self._building_plans = False
+                        return
+                    self._plans_again = False
         finally:
             with self.lock:
                 self._building_plans = False
                 self._building_now = ""
 
+    def _plans_fresh(self, mark: tuple[Any, ...] | None = None) -> bool:
+        """Under ``self.lock``: the kept plans were worked out on this mark and on
+        everything that has landed since (block 22, section 3)."""
+        return (self._plans is not None and (mark is None or self._plans_mark == mark)
+                and int(getattr(self, "_plans_for", 0)) == int(getattr(self, "_plans_wanted", 0)))
+
+    def plans_are_stale(self) -> None:
+        """Data a plan rests on landed - prices, what he holds, a recipe, his projects,
+        rates worked out (block 22, section 3a).  The kept plans are not thrown away:
+        they are served with their time until the new ones land, and one build starts
+        behind the screen, or one more after the one running."""
+        with self.lock:
+            self._plans_wanted = int(getattr(self, "_plans_wanted", 0)) + 1
+            wanted = self._plans is not None or bool(getattr(self, "_building_plans", False))
+        if wanted:
+            self.build_plans_later(again=True)
+
     def plans(self, on_project: Any = None) -> dict[str, Any]:
         """Every project's plan, worked out once and kept until something changes.
 
         A plan walks the cost tree, which takes seconds, so it is not rebuilt for
-        every request.  It is thrown away when the projects file changes or the
-        resident data reloads, and never otherwise.
+        every request.  When something a plan rests on lands, the kept plans are
+        not thrown away (block 22, section 3): they are answered at once, with
+        "again" saying when they were worked out, while one build behind the screen
+        works them out again.  Only with none kept - or a project they do not hold,
+        which would read "not one of your projects" - is the plan built at the ask.
         """
         graph, _ = self.snapshot()
         store = self.project_store()
         mark = self._mark_of(graph, store)
         with self.lock:
-            if self._plans is not None and self._plans_mark == mark:
-                return {**self._plans, "store": store}
-        earned = EarnedTable.load(self.settings.storage.state_directory)
-        already_done = {p.name for p in store.finished}
+            kept = self._plans
+            if self._plans_fresh(mark):
+                return {**kept, "store": store}
+            at = getattr(self, "_plans_at", None)
+        if kept is not None and all(p.name in (kept.get("plans") or {}) for p in store.active):
+            self.build_plans_later()
+            return {**kept, "store": store, "again": at}
+        return self._build_plans(on_project)[0]
+
+    def _build_plans(self, on_project: Any = None) -> tuple[dict[str, Any], bool]:
+        """Work the plans out, and whether this call did: an ask that waited on the
+        engine for a build in progress takes that build's plans instead of starting
+        its own (block 22, section 3c; two tabs, or a tab and a retry, each built)."""
         # Say a plan build is waiting before asking for the engine, so a currency
         # pricing walk that holds it steps aside at its next currency.  On 16
         # September a fresh window's Projects tab waited 200 and 300 seconds
         # behind that walk against 26 to 46 otherwise.
         with self._engine_for_a_plan():
+            graph, _ = self.snapshot()
+            store = self.project_store()
+            mark = self._mark_of(graph, store)
+            with self.lock:
+                wanted = int(getattr(self, "_plans_wanted", 0))
+                if self._plans_fresh(mark):
+                    return {**self._plans, "store": store}, False
+            earned = EarnedTable.load(self.settings.storage.state_directory)
+            already_done = {p.name for p in store.finished}
             plans, reservations = plan_all(store, graph=graph, earned=earned,
                                            everywhere=self.everywhere(graph),
                                            forged=forged_at(self.settings.storage.state_directory),
@@ -1192,6 +1250,8 @@ class AppState:
         built = {"plans": plans, "reservations": reservations, "overlaps": shared}
         with self.lock:
             self._plans, self._plans_mark = built, mark
+            # What they were worked out on, and when: a landing since makes them stale.
+            self._plans_for, self._plans_at = wanted, utc_now().isoformat()
             self._plans_built = int(getattr(self, "_plans_built", 0)) + 1
             # Kept past the next drop: while the plans are being worked out again,
             # these are what his projects had claimed, and a safe-to-sell count
@@ -1201,7 +1261,7 @@ class AppState:
         # of it: the plan is shown with the rates it has and their age, and when
         # fresher ones land the cache is dropped so the next ask rebuilds on them.
         self._price_the_plans_later(graph, list(plans.values()))
-        return {**built, "store": store}
+        return {**built, "store": store}, True
 
     def prices_behind_the_plans(self, graph: Graph, plans: Mapping[str, Any]) -> str:
         """When the oldest price behind these plans' money was taken.
@@ -1277,10 +1337,9 @@ class AppState:
                 names = ", ".join(sorted(graph.reference.currencies.get(c, str(c)) for c in worked))
                 self.log.info("plan currency rates worked out currencies=%d (%s) seconds=%.1f",
                               len(worked), names[:300], time.monotonic() - started)
-                # The plans were built on the old rates, so they are dropped
-                # rather than corrected: the next ask builds them on the new ones.
-                with self.lock:
-                    self._plans = self._plans_mark = None
+                # The plans were built on the old rates: worked out again on the
+                # new ones behind the screen, the kept ones served meanwhile.
+                self.plans_are_stale()
         except Exception as exc:                     # noqa: BLE001 - an old rate beats none
             self.log.warning("plan currency rates could not be worked out: %s", exc)
         finally:
@@ -3902,8 +3961,7 @@ class AppState:
                 graph.disagreements = Disagreements.load(self.settings.storage.state_directory)
                 graph._cost_memo.clear()
                 graph._value_memo.clear()
-            self._plans = None
-            self._plans_mark = None
+            self.plans_are_stale()
             # The one lookup names his own recipes among the ways to make a thing.
             self._everywhere = None
             if self._marks is not None:
@@ -3977,9 +4035,9 @@ class AppState:
         return seconds
 
     def forget_the_plans(self) -> None:
-        """The plans are out of date, whatever else is not."""
-        with self.lock:
-            self._plans = self._plans_mark = None
+        """The plans are out of date, whatever else is not: worked out again behind
+        the screen, the kept ones served meanwhile (block 22, section 3a)."""
+        self.plans_are_stale()
 
     def _reload_prices(self) -> None:
         """A newer prices sweep: the prices, the gem exchange, and everything
@@ -3998,7 +4056,7 @@ class AppState:
             fresh._book_loaded_for, fresh._scanned = was._book_loaded_for, was._scanned
             fresh.listings_at, fresh.watch_at = was.listings_at, was.watch_at
             self.graph = graph.again_with(market=fresh)
-            self._plans = self._plans_mark = None
+        self.plans_are_stale()
         with self._jobs_lock:
             self._jobs.clear()                       # every Get more answer was priced from the old sweep
 
@@ -4044,7 +4102,7 @@ class AppState:
             if graph is None:
                 return
             self.graph = graph.again_with(account=account)
-            self._plans = self._plans_mark = None
+        self.plans_are_stale()
 
     def refresh_if_changed(self) -> bool:
         if self.viewer and not self.reads_copy:
@@ -5786,14 +5844,21 @@ class CompassHandler(BaseHTTPRequestHandler):
                 stamp_before = state.stamps()["stamps"].get("projects", "")
                 built = state.plans()
                 graph, _ = state.snapshot()
+                # Served while they are worked out again behind the screen (block 22,
+                # section 3b): their time where the page says how old their money is.
+                as_of = _clock(built["again"]) if built.get("again") else ""
                 view = projects_screen.build(built["store"], built["plans"], built["reservations"],
                                              built["overlaps"], open_name=(query.get("open") or [""])[0],
                                              data=state.requirements(), account=graph.account,
                                              currencies=graph.reference.currencies,
                                              prices_from=state.prices_behind_the_plans(
                                                  graph, built["plans"]), now=now,
-                                             pricing=state.pricing_now())
+                                             pricing=state.pricing_now(), again_as_of=as_of)
                 payload = view.to_dict()
+                if built.get("again"):
+                    # ...and the page asks the stamps until the new ones land (3d).
+                    payload["rebuilding"] = {"as_of": as_of,
+                                             "says": projects_screen.AS_OF_AGAIN.format(clock=as_of)}
                 plan = built["plans"].get(view.open_project)
                 payload["subtitle"] = projects_screen.subtitle(plan) if plan else ""
                 # A projects file that did not read, and the copy being used

@@ -35,6 +35,10 @@ PLAN_SUBTITLE = ("every requirement resolved to a step you can do; what to start
 PLAN_FOOTNOTE = ("Blocked steps say what unblocks them.  Time gates count days across the whole "
                  "plan.")
 
+#: Where the plans' money says how old it is, while the kept plans are served and
+#: worked out again behind the screen (block 22, section 3b).
+AS_OF_AGAIN = "as of {clock}, being worked out again"
+
 #: Beside the Refresh control in the plan panel's title row: how fresh the
 #: answer can be, whoever asks.  Pressing Refresh twice in a minute reads the
 #: same bags twice.
@@ -119,7 +123,7 @@ def _tab(project: Project, plan: Plan | None, *, open_name: str) -> dict[str, An
 
 
 def _summary_boxes(plan: Plan, prices_from: str = "", now: Any = None,
-                   working: bool = False) -> list[dict[str, Any]]:
+                   working: bool = False, again_as_of: str = "") -> list[dict[str, Any]]:
     """The four boxes, in the design's order, each with what sets its number.
 
     Every one of them says where its number comes from, and says "not known"
@@ -133,7 +137,9 @@ def _summary_boxes(plan: Plan, prices_from: str = "", now: Any = None,
         spend_sub += f"; {_steps(summary.left_to_spend_unknown)} could not be priced"
     # How old the money is.  Gold prices and currency rates together, the oldest
     # of the two, because a figure is only as fresh as the oldest thing under it.
-    spend_sub += f" · {price_age(prices_from, now, working)}"
+    # While these plans are being worked out again, when they were (block 22, 3b).
+    spend_sub += " · " + (AS_OF_AGAIN.format(clock=again_as_of) if again_as_of
+                          else price_age(prices_from, now, working))
 
     if summary.days_left and summary.days_set_by:
         time_sub = f"waiting set by {summary.days_set_by}"
@@ -233,7 +239,7 @@ def build(store: ProjectStore, plans: Mapping[str, Plan], reservations: Reservat
           data: Any = None, account: Any = None,
           currencies: Mapping[int, Any] | None = None,
           prices_from: str = "", now: Any = None,
-          pricing: bool = False) -> ProjectsView:
+          pricing: bool = False, again_as_of: str = "") -> ProjectsView:
     """The whole screen for one open project."""
     view = ProjectsView()
     active = store.active
@@ -273,7 +279,7 @@ def build(store: ProjectStore, plans: Mapping[str, Plan], reservations: Reservat
                        "buying_gold": plan.comparison.buying_gold,
                        "only_buying": plan.comparison.only_buying,
                        "only_making": plan.comparison.only_making}
-    view.summary = _summary_boxes(plan, prices_from, now, pricing)
+    view.summary = _summary_boxes(plan, prices_from, now, pricing, again_as_of)
     view.columns = [{"key": c.key, "label": c.label, "width": c.width, "numeric": c.numeric}
                     for c in COLUMNS]
     view.lines = [_line_row(l, _ways_of(l)) for l in plan.lines]
