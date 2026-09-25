@@ -117,6 +117,12 @@ SALVAGED_IT_GAVE = "salvaged: it gave {what}"
 USED_IT_SALVAGED = "used: it salvaged {names}"
 WENT_INTO = "used: it went into {what}"
 WENT_INTO_THE_FORGE = "used: it went into the Mystic Forge"
+#: The key that left in the message a box was opened in: what opened the Black Lion
+#: Chest (block 21, section 2), where it read "the feed does not say where it went".
+#: The game names the key by the box: "Black Lion Chest Key" ("This key will unlock
+#: one Black Lion Chest", its own description).
+USED_IT_OPENED = "used: it opened {name}"
+KEY_OF = "{name} Key"
 #: A salvage-o-matic never leaves the bags: its fee does, in the salvage's message
 #: - 3, 30 or 60 copper a piece (Copper-Fed, Runecrafter's, Silver-Fed).
 SALVAGE_FEE = "salvage fee"
@@ -151,8 +157,8 @@ SPEND_NEAR = 0.10
 #: Gear, an Egg; none a purchase the ledger knew of).
 SPEND_AT_LEAST = 1_000
 #: ...and when the fills are not on record yet, its words come from the coin, or
-#: from his own order's price.
-ON_TP_UNSETTLED = "{quantity:,} on the trading post · {each} each · {paid} paid"
+#: from his own order's price - bought, as the settled sentence says (block 21, 2).
+ON_TP_UNSETTLED = "bought {quantity:,} on the trading post · {each} each · {paid} paid"
 #: The rows that are not drops and say so after their name, with no worth.
 NOT_A_DROP_KINDS = (KIND_SWAPPED, KIND_TAKEN_OUT, KIND_FORGED, KIND_CRAFTED, KIND_MADE)
 #: What the worth column says for them: they are not a gain, so no amount.
@@ -1312,6 +1318,15 @@ def _left(event: Event, siblings: Sequence[Event], item_types: Mapping[int, str]
         what = ", ".join(s.name for s in out_of_it[:2])
         more = f" and {len(out_of_it) - 2:,} more" if len(out_of_it) > 2 else ""
         return Verdict(KIND_USED, says=f"used: it gave {what}{more}")
+    if made is not None and made.how == "opened" and made.container is not None and made.container.name \
+            and str(item_types.get(int(event.entity_id or 0), "")) != CONTAINER \
+            and (event.name or "") == KEY_OF.format(name=made.container.name):
+        # The key that opened the box, left in the box's message and giving nothing
+        # itself (block 21, section 2).  By its name, the box's own and "Key": the
+        # other things that left beside a box opened - gloves salvaged, a Sip of
+        # Liquid Karma drunk, Quartz Crystals - opened nothing (256 rows of 11 August
+        # to 14 September read "used: it opened" by the rule as the block wrote it).
+        return Verdict(KIND_USED, says=USED_IT_OPENED.format(name=made.container.name))
     paid = [s for s in _same_second(event, siblings)
             if s.entity_kind == "currency" and s.quantity > 0]
     if paid:
@@ -1819,6 +1834,7 @@ __all__ = ["Verdict", "Holdings", "Seen", "seen_lately", "seen_today", "read_day
            "KIND_FORGED", "FORGED_FROM", "FORGED_VERDICT", "one_message", "DAY_ROWS", "same_row",
            "KIND_CRAFTED", "CRAFTED_FROM", "CRAFTED_VERDICT", "KIND_MADE", "MADE_FROM", "MADE_VERDICT",
            "SALVAGED_OUT_OF", "SALVAGED_IT_GAVE", "USED_IT_SALVAGED", "WENT_INTO", "WENT_INTO_THE_FORGE",
+           "USED_IT_OPENED", "KEY_OF", "ON_TP_UNSETTLED",
            "SALVAGE_FEE", "SALVAGE_FEES", "SALVAGE_KIT", "SALVAGED_GEAR", "Makers", "Made", "made_by",
            "BOUGHT_ON_TP", "SOLD_ON_TP", "LISTED_ON_TP", "KIND_FOLDED", "Fill", "TradingPost",
            "trading_post_verdict",

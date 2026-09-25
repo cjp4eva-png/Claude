@@ -122,7 +122,7 @@ class APickupTests(Base):
                            prices={RIPPER: SimpleNamespace(sell_price=3255, buy_price=2962)})
         judged = {e.dedup_key: v for e, v in classify_all([self.coin, self.coin2, self.ripper], trading_post=post)}
         verdict = judged[self.ripper.dedup_key]
-        self.assertEqual((KIND_PURCHASE, "7 on the trading post · 32s 55c each · 2g 27s 85c paid", 22785),
+        self.assertEqual((KIND_PURCHASE, "bought 7 on the trading post · 32s 55c each · 2g 27s 85c paid", 22785),
                          (verdict.kind, verdict.says, verdict.worth))
         self.assertFalse(verdict.sounds)
         self.assertEqual(KIND_FOLDED, judged[self.coin.dedup_key].kind, "the coin it paid folds into it")

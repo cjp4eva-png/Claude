@@ -123,7 +123,7 @@ class NothingWaitsForTheLedgerTests(unittest.TestCase):
         app.heard_at_once(a_line(message(now_stamp(-20), {}, {1: -90000000}), ordinal=1))
         fired = app.heard_at_once(a_line(message(now_stamp(), {DAGGER: 1}), ordinal=2))
         self.assertEqual([], [one for one in fired if one.sounded])
-        self.assertEqual(["not a drop: 1 on the trading post · 9,000g 00s 00c each · 9,000g 00s 00c paid"],
+        self.assertEqual(["not a drop: bought 1 on the trading post · 9,000g 00s 00c each · 9,000g 00s 00c paid"],
                          [one.silent_because for one in fired])
 
     def test_a_coin_two_minutes_before_is_not_its_price(self) -> None:

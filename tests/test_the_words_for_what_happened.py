@@ -181,5 +181,50 @@ class TheSalvagedExcellenceSoundsTests(unittest.TestCase):
         self.assertEqual("salvaged from Mark of the Tethyos Houses", says[EXCELLENCE])
 
 
+class TheTwoWordsOfBlock21Tests(unittest.TestCase):
+    """Block 21, section 2: "bought" in the sentence of a pickup told before its fills
+    are on record, and the key that opened a Black Lion Chest."""
+
+    def test_the_key_reads_used_it_opened_the_chest(self) -> None:
+        # 16 September 18:52:03 his time: it read "left your bags; the feed does not say where it went".
+        rows = [a_row(KEY, -1, "Black Lion Chest Key"), a_row(CHEST, -1, "Black Lion Chest"),
+                a_row(PRIMER, 1, "Utility Primer"), a_row(STATUETTE, 1, "Black Lion Statuette"),
+                a_row(CUCKOO, 1, "Mini Blue Cuckoo Hatchling"), a_row(CRAFTING_BAG, 2, "Large Crafting Bag")]
+        said = judged(rows)
+        self.assertEqual((KIND_USED, "used: it opened Black Lion Chest"), (said[(KEY, -1)].kind, said[(KEY, -1)].says))
+        self.assertEqual("used: it gave Utility Primer, Black Lion Statuette and 2 more", said[(CHEST, -1)].says)
+
+    def test_other_things_that_left_beside_a_box_opened_nothing(self) -> None:
+        # 11 August 16:54:13 his time: -248 Quartz Crystal and -2 Zephyrite Supply Box, +1
+        # Thin Leather Section and 5,000 coin.  The quartz opened nothing: no key's words.
+        quartz = 43773
+        rows = [a_row(LEATHER, 1, "Thin Leather Section"), a_row(quartz, -248, "Quartz Crystal"),
+                a_row(CHEST, -2, "Zephyrite Supply Box"), a_row(1, 5000, "Coin", kind="currency")]
+        said = judged(rows)
+        self.assertEqual((KIND_DROP, "opened: Zephyrite Supply Box"), (said[(LEATHER, 1)].kind, said[(LEATHER, 1)].says))
+        self.assertEqual("sold to a vendor for 5,000 copper", said[(quartz, -248)].says)
+
+    def test_a_salvage_kit_keeps_its_words(self) -> None:
+        said = judged(the_excellence())
+        self.assertEqual("used: it salvaged Mark of the Tethyos Houses", said[(KIT, -1)].says)
+
+    def test_a_thing_that_left_alone_keeps_the_fallback(self) -> None:
+        said = judged([a_row(KEY, -1, "Black Lion Chest Key")])
+        self.assertEqual("left your bags; the feed does not say where it went", said[(KEY, -1)].says)
+
+    def test_bought_before_the_fills_are_on_record(self) -> None:
+        from compass.drops import KIND_PURCHASE, TradingPost
+
+        coin = an_event(id=0, dedup_key="drflive:ab:1:c:1", occurred_at="2026-09-24T18:32:53+00:00",
+                        entity_kind="currency", entity_id=1, quantity=-19285, name="Coin")
+        shell = an_event(id=0, dedup_key="drflive:ab:2:i:15394", occurred_at="2026-09-24T18:32:55+00:00",
+                         entity_id=15394, quantity=7, name="Valkyrie Krait Shell", unit_price_copper=2440, tradable=True)
+        post = TradingPost(asked_at=_dt.datetime.fromisoformat("2026-09-24T18:28:06+00:00"),
+                           prices={15394: SimpleNamespace(sell_price=2755, buy_price=2440)})
+        verdict = dict((e.dedup_key, v) for e, v in classify_all([coin, shell], trading_post=post))[shell.dedup_key]
+        self.assertEqual((KIND_PURCHASE, "bought 7 on the trading post · 27s 55c each · 1g 92s 85c paid"),
+                         (verdict.kind, verdict.says))
+
+
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()

@@ -117,7 +117,7 @@ class TheCoinTellsItTests(Base):
 
     def test_his_valkyrie_krait_shells_of_14_32_55(self) -> None:
         coin, shell = self.judged(19285, 2)
-        self.assertEqual((KIND_PURCHASE, "7 on the trading post · 27s 55c each · 1g 92s 85c paid", 19285),
+        self.assertEqual((KIND_PURCHASE, "bought 7 on the trading post · 27s 55c each · 1g 92s 85c paid", 19285),
                          (shell.kind, shell.says, shell.worth))
         self.assertEqual(KIND_FOLDED, coin.kind)
 
@@ -143,7 +143,7 @@ class TheLedgerTellsItTests(Base):
                                     {"kind": "current_buy", "id": 9, "item_id": SHELL, "price": 2600, "quantity": 7,
                                      "created": at(10, 0)}])
         verdict = classify_all([a_row(1, SHELL, 7, at(18, 32, 55))], trading_post=self.post(at(18, 28, 6)))[0][1]
-        self.assertEqual((KIND_PURCHASE, "7 on the trading post · 26s 00c each · 1g 82s 00c paid"),
+        self.assertEqual((KIND_PURCHASE, "bought 7 on the trading post · 26s 00c each · 1g 82s 00c paid"),
                          (verdict.kind, verdict.says))
 
     def test_it_lying_in_the_delivery_box(self) -> None:
