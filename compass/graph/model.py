@@ -57,6 +57,9 @@ class Item:
     flags: frozenset[str]
     icon: str = ""
     chat_link: str = ""
+    #: An upgrade component's details.infusion_upgrade_flags - "Infusion",
+    #: "Enrichment" - what says it sits in a gear slot's infusion socket (block 21).
+    infusion_flags: frozenset[str] = frozenset()
 
     @property
     def bound(self) -> bool:
@@ -68,6 +71,7 @@ class Item:
 
     @classmethod
     def from_payload(cls, row: Mapping[str, Any]) -> "Item":
+        details = row.get("details")
         return cls(
             id=int(row["id"]),
             name=str(row.get("name") or f"item {row['id']}"),
@@ -78,6 +82,8 @@ class Item:
             flags=frozenset(str(f) for f in (row.get("flags") or ())),
             icon=str(row.get("icon") or ""),
             chat_link=str(row.get("chat_link") or ""),
+            infusion_flags=frozenset(str(f) for f in (details.get("infusion_upgrade_flags") or ()))
+            if isinstance(details, Mapping) else frozenset(),
         )
 
 

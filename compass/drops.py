@@ -82,6 +82,19 @@ TAKEN_OUT = "taken out of your {piece}"
 TAKEN_OUT_VERDICT = "not a drop · taken out of your {piece}"
 PUT_INTO = "put into your {piece}"
 YOUR_GEAR = "gear"
+#: An infusion swapped in a gear slot (block 21, section 1; list item 119; his "they
+#: were different infusions of different color, separate items"): an infusion put
+#: into a slot that held one pops the one that was there back into the bags, and the
+#: feed names the one that went in as the source of the one that came out.  Never a
+#: drop, never sounds.  The piece is named when the gear reads show it (block 19's
+#: reader); "gear" when they do not - never a guess.
+SLOT_SWAP_OUT = "taken out of your {piece} when {name} went in"
+SLOT_SWAP_IN = "put into your {piece} in place of {name}"
+#: ...and what the alert log says of the one that came out.
+SLOT_SWAP_REASON = "taken out of your {piece}"
+#: What sits in an infusion socket: the reference's item type and its infusion flags.
+SLOTTED_TYPE = "UpgradeComponent"
+SLOTTED_FLAGS = frozenset({"Infusion", "Enrichment"})
 #: A forge (block 19, section 3; his "Forged should be the word"): one item came
 #: out and two or more different items went in, in one message - the Mystic
 #: Forge takes four, an attunement a ring and three materials.  Not a drop.
@@ -176,6 +189,9 @@ class Verdict:
     #: The ledger's trade rows this row stands for (their transaction ids): they
     #: are not shown again beside it (block 19, section 5).
     folds: tuple[str, ...] = ()
+    #: What the alert log says of it, where that is not its words: an infusion swapped
+    #: out of a slot is "taken out of your gear" there (block 21, section 1).
+    reason: str = ""
 
     @property
     def is_drop(self) -> bool:
@@ -910,7 +926,8 @@ def _read(files: Sequence[Path], only: set[int] | None,
 
     ``gear`` reads the account snapshots' worn and socketed rows instead of the
     holdings' own; a piece the Legendary Armory backs is left out, because it is
-    one item account-wide and the armory read has already counted it.
+    one item account-wide and the armory read has already counted it - but not the
+    infusions in it, which the armory never counts (block 21).
     ``bound_into``, when given, is filled with the same timeline of the copies
     each read says are bound to the account or a character (block 17).
     """
@@ -936,11 +953,15 @@ def _read(files: Sequence[Path], only: set[int] | None,
             if gear:
                 if row.get("kind") not in ("equipped", "socketed"):
                     continue
-                if str(row.get("location") or "") in ("LegendaryArmory",
-                                                      "EquippedFromLegendaryArmory"):
-                    seen_any = True
-                    continue
                 seen_any = True
+                # An infusion or an enrichment in an armory piece is a thing of its own
+                # that the armory read never counts (block 21, section 1): until now it
+                # was nowhere, and the Gray infusion of 18 September 19:26:15 taken out
+                # of Roba Vieja's ring read "dropped".  The piece, and a legendary rune
+                # or sigil in it, stay the armory's.
+                if str(row.get("location") or "") in ("LegendaryArmory", "EquippedFromLegendaryArmory") and not (
+                        row.get("kind") == "socketed" and row.get("what") == "infusion"):
+                    continue
             try:
                 item_id, count = int(row["item_id"]), int(row.get("count") or 0)
             except (KeyError, TypeError, ValueError):
@@ -953,7 +974,13 @@ def _read(files: Sequence[Path], only: set[int] | None,
             if gear:
                 # A socketed thing sits in the piece of that slot; a piece worn in
                 # its own slot sits in nothing but the slot (block 19, section 2).
-                sat.setdefault(item_id, str(row.get("slot") or "") if row.get("kind") == "socketed" else "")
+                # Two kinds of piece holding it: the read names none, never the first
+                # it met (block 21, section 1).
+                said = str(row.get("slot") or "") if row.get("kind") == "socketed" else ""
+                if item_id not in sat:
+                    sat[item_id] = said
+                elif piece_words(sat[item_id]) != piece_words(said):
+                    sat[item_id] = ""
         if gear and not seen_any:
             continue                    # a snapshot that never asked about gear
         taken.append((when, number, here, tied, sat))
@@ -983,12 +1010,22 @@ class Makers:
     the Mystic Forge recipes of the add-on database (reference/mysticcrafting/
     mysticcrafting-data.db: Recipe.Id, Name, IsMysticForgeRecipe = 1; Ingredient.
     RecipeId, ItemId, Quantity).  A message matches one when what left is k times
-    its ingredients - and, for a craft, what arrived k times its output."""
+    its ingredients - and, for a craft, what arrived k times its output.
+
+    Beside them, what the reference says sits in an infusion socket (block 21,
+    section 1): the upgrade components flagged Infusion or Enrichment, the two
+    halves of a slot swap."""
 
     def __init__(self, crafting: Mapping[int, Sequence[tuple[str, int, Mapping[int, int]]]] | None = None,
-                 forge: Mapping[frozenset, Sequence[tuple[str, Mapping[int, int]]]] | None = None) -> None:
+                 forge: Mapping[frozenset, Sequence[tuple[str, Mapping[int, int]]]] | None = None,
+                 slotted: Iterable[int] = ()) -> None:
         self.crafting = crafting or {}
         self.forge = forge or {}
+        self.slotted = frozenset(int(i) for i in slotted)
+
+    def slots_in(self, item_id: int | None) -> bool:
+        """Whether this thing sits in a gear slot's infusion socket."""
+        return item_id is not None and int(item_id) in self.slotted
 
     @classmethod
     def from_graph(cls, graph: Any, reference_dir: str | Path | None = None) -> "Makers":
@@ -1022,7 +1059,10 @@ class Makers:
             for recipe_id, (name, wanted) in by_recipe.items():
                 if wanted and 0 not in wanted:
                     forge.setdefault(frozenset(wanted), []).append((f"{name} (forge recipe {recipe_id})", wanted))
-        return cls(crafting, forge)
+        items = getattr(getattr(graph, "reference", None), "items", None) or {}
+        slotted = [item_id for item_id, item in items.items() if getattr(item, "type", "") == SLOTTED_TYPE
+                   and getattr(item, "infusion_flags", frozenset()) & SLOTTED_FLAGS]
+        return cls(crafting, forge, slotted)
 
     @staticmethod
     def _times(left: Mapping[int, int], wanted: Mapping[int, int]) -> int | None:
@@ -1059,7 +1099,7 @@ class Made:
     """How the things of one message that arrived were got, read from what left in
     the same message (block 20, section 2)."""
 
-    how: str                                  # opened | salvaged | crafted | forged | made
+    how: str                                  # slotted | opened | salvaged | crafted | forged | made
     arrivals: tuple[Event, ...]
     left: tuple[Event, ...]
     container: Event | None = None
@@ -1089,11 +1129,13 @@ def _a_salvage_fee(message: Sequence[Event], gear: Sequence[Event]) -> int:
 def made_by(event: Event, siblings: Sequence[Event], item_types: Mapping[int, str] | None,
             makers: "Makers | None") -> Made | None:
     """What the message of this row was, when things both arrived and left in it, in
-    this order (block 20, section 2): OPENED (a container left, or the feed names a
-    source), SALVAGED (a salvage kit left, or gear left with a salvage-o-matic's fee),
-    CRAFTED (a crafting recipe, k times), FORGED (a Mystic Forge recipe, k times,
-    whatever came out), MADE (one thing arrived, two or more left, no recipe on
-    either list).  None for anything else: it reads as it always has."""
+    this order (block 20, section 2): SLOTTED (block 21: one infusion in, the one it
+    replaced out, the feed naming the one that went in as the source), OPENED (a
+    container left, or the feed names a source), SALVAGED (a salvage kit left, or gear
+    left with a salvage-o-matic's fee), CRAFTED (a crafting recipe, k times), FORGED (a
+    Mystic Forge recipe, k times, whatever came out), MADE (one thing arrived, two or
+    more left, no recipe on either list).  None for anything else: it reads as it
+    always has."""
     message = one_message(event, siblings)
     up = [s for s in message if s.entity_kind == "item" and s.quantity > 0 and s.entity_id is not None]
     down = [s for s in message if s.entity_kind == "item" and s.quantity < 0 and s.entity_id is not None]
@@ -1103,6 +1145,11 @@ def made_by(event: Event, siblings: Sequence[Event], item_types: Mapping[int, st
     def kind_of(row: Event) -> str:
         return str((item_types or {}).get(int(row.entity_id or 0), ""))
 
+    # Before "opened": this message names a source too (block 21, section 1).
+    if (makers is not None and len(up) == 1 and len(down) == 1 and up[0].quantity == 1 and down[0].quantity == -1
+            and up[0].source_entity_id is not None and int(up[0].source_entity_id) == int(down[0].entity_id)
+            and makers.slots_in(up[0].entity_id) and makers.slots_in(down[0].entity_id)):
+        return Made("slotted", tuple(up), tuple(down))
     containers = [s for s in down if kind_of(s) == CONTAINER]
     if containers or any(s.source_name or s.source_entity_id is not None for s in up):
         return Made("opened", tuple(up), tuple(down), container=containers[0] if containers else None)
@@ -1185,10 +1232,16 @@ def classify(event: Event, *, siblings: Sequence[Event] = (), holdings: Holdings
         return _currency(event, siblings, item_types or {})
 
     if event.quantity < 0:
+        made = made_by(event, siblings, item_types, recipes)
+        if made is not None and made.how == "slotted":
+            # Put into a slot in place of another infusion (block 21, section 1).
+            arrival = made.arrivals[0]
+            return Verdict(KIND_USED, says=SLOT_SWAP_IN.format(piece=put_into(event, day_rows, holdings) or YOUR_GEAR,
+                                                               name=arrival.name or f"item {arrival.entity_id}"))
         piece = put_into(event, day_rows, holdings)
         if piece is not None:
             return Verdict(KIND_USED, says=PUT_INTO.format(piece=piece))
-        return _left(event, siblings, item_types or {}, recipes)
+        return _left(event, siblings, item_types or {}, recipes, made)
 
     return _arrived(event, siblings, holdings, now, item_types, day_rows, trading_post, recipes)
 
@@ -1227,9 +1280,10 @@ def _currency(event: Event, siblings: Sequence[Event], item_types: Mapping[int, 
 
 
 def _left(event: Event, siblings: Sequence[Event], item_types: Mapping[int, str],
-          recipes: "Makers | None" = None) -> Verdict:
+          recipes: "Makers | None" = None, made: "Made | None" = None) -> Verdict:
     """A thing that left the account: used up, or sold."""
-    made = made_by(event, siblings, item_types, recipes)
+    if made is None:
+        made = made_by(event, siblings, item_types, recipes)
     if made is not None and made.how != "opened":
         # What it went into (block 20, section 2).
         if made.how == "salvaged":
@@ -1414,6 +1468,14 @@ def _arrived(event: Event, siblings: Sequence[Event], holdings: Holdings | None,
              recipes: "Makers | None" = None) -> Verdict:
     """A thing that arrived: a drop, once the account's own reads agree."""
     made = made_by(event, siblings, item_types, recipes)
+    if made is not None and made.how == "slotted":
+        # Taken out of a slot when another infusion went in (block 21, section 1):
+        # never a drop, never sounds; the gear reads name the piece when they show it.
+        piece = taken_out_of(event, siblings if day_rows is None else day_rows, holdings) or YOUR_GEAR
+        went_in = made.left[0]
+        return Verdict(KIND_SWAPPED, says=SLOT_SWAP_OUT.format(piece=piece,
+                                                               name=went_in.name or f"item {went_in.entity_id}"),
+                       confirmed=False, waiting=SWAPPED_VERDICT, reason=SLOT_SWAP_REASON.format(piece=piece))
     if made is not None and made.how in ("crafted", "forged", "made"):
         # One out of two or more in, read by the recipe lists (block 20, section 2),
         # where block 19's "forged" stood - before the swap, as it did.
@@ -1752,6 +1814,7 @@ __all__ = ["Verdict", "Holdings", "Seen", "seen_lately", "seen_today", "read_day
            "item_types_for",
            "NOT_YET", "NOT_IN_THE_READS", "MOVED", "READS_BEFORE_GIVING_UP", "GIVE_UP_AFTER_SECONDS", "CONTAINER",
            "KIND_SWAPPED", "SWAPPED", "SWAPPED_VERDICT", "is_a_swap",
+           "SLOT_SWAP_OUT", "SLOT_SWAP_IN", "SLOT_SWAP_REASON", "SLOTTED_TYPE", "SLOTTED_FLAGS",
            "KIND_TAKEN_OUT", "TAKEN_OUT", "TAKEN_OUT_VERDICT", "PUT_INTO", "YOUR_GEAR", "NOT_A_DROP_KINDS",
            "KIND_FORGED", "FORGED_FROM", "FORGED_VERDICT", "one_message", "DAY_ROWS", "same_row",
            "KIND_CRAFTED", "CRAFTED_FROM", "CRAFTED_VERDICT", "KIND_MADE", "MADE_FROM", "MADE_VERDICT",

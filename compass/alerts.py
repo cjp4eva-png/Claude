@@ -313,7 +313,9 @@ def _judge(event: Event, verdict: Verdict, alerts: Alerts, *, have_sound: Any = 
                 quantity=event.quantity, worth=event.worth, character=event.character,
                 map_name=event.map_name, rarity=event.rarity, icon=event.icon_url)
     if not verdict.is_drop:
-        why = verdict.says or verdict.waiting or _what_it_is(event)
+        # An infusion swapped out of a slot says "taken out of your gear" here, not
+        # the whole of its words (block 21, section 1).
+        why = getattr(verdict, "reason", "") or verdict.says or verdict.waiting or _what_it_is(event)
         return Fired(**base, silent_because=NOT_A_DROP.format(why=why))
     if not verdict.confirmed:
         return Fired(**base, silent_because=NOT_YET)
