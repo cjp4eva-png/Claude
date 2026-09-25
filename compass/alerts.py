@@ -17,6 +17,13 @@ every evaluation is written down, the silent ones with their reason.
 **One sound per burst.**  Sixteen things land in one second when a chest opens.
 That is one sound, for the most valuable of them, and the rest are in the fold
 under the band.
+
+**One item, never a stack.**  A drop is judged by what ONE of it is worth - the
+unit of the one pricing of a drop (droprecord.drop_price) - so six Globs of
+Ectoplasm at 17s 06c each never clear a 1g threshold together (block 24, section
+2; his words of 25 September: "it should work for any item that runs into this
+same issue").  The band and the log still say how many came and what the row is
+worth.
 """
 
 from __future__ import annotations
@@ -195,7 +202,8 @@ class Alerts:
     def which(self, worth: int | None, *, have_sound: Any = None) -> tuple[Rule | None, str]:
         """The rule a drop of this worth clears, or why none did.
 
-        The highest threshold it clears is the one that sounds.  "Highest" is
+        ``worth`` is what ONE item of the drop is worth, never the stack's total
+        (block 24, section 2).  The highest threshold it clears is the one that sounds.  "Highest" is
         about the numbers he typed and says nothing about which alert matters:
         they are five separate rules, and their numbers are labels.
         """
@@ -226,14 +234,14 @@ def evaluate(events: Sequence[tuple[Event, Verdict]], alerts: Alerts, *,
 
     # One sound per burst.  Which one it is cannot be decided as they arrive:
     # the best of a burst may be its last.  So the burst is gathered first, and
-    # then all but its most valuable are silenced.
+    # then all but its most valuable - by one item's worth - are silenced.
     burst: list[int] = []
     started: _dt.datetime | None = None
 
     def settle(group: list[int]) -> None:
         if len(group) < 2:
             return
-        best = max(group, key=lambda i: (out[i].worth or 0, i))
+        best = max(group, key=lambda i: (one_item(ordered[i][0]) or 0, i))
         for index in group:
             if index != best:
                 out[index] = Fired(**{**out[index].to_dict_kwargs(), "rule": None, "sound": "",
@@ -257,7 +265,7 @@ def evaluate(events: Sequence[tuple[Event, Verdict]], alerts: Alerts, *,
 @dataclass
 class Burst:
     """The burst a drop heard at once belongs to (block 17, section 6): when it
-    began, and the worth of the loudest that sounded in it so far."""
+    began, and what one item of the loudest that sounded in it so far is worth."""
 
     started: _dt.datetime | None = None
     loudest: int = -1
@@ -270,16 +278,16 @@ def at_once(events: Sequence[tuple[Event, Verdict]], alerts: Alerts, burst: Burs
     Each row is judged exactly as ``evaluate`` judges it, every silence with its
     reason.  One sound per burst, decided as they arrive rather than after the
     burst: the first to clear a threshold sounds at once, and a later one of the
-    same burst sounds only when it is worth more - a louder one interrupts; the
-    rest are silent, "a louder one was already sounding for this burst"."""
+    same burst sounds only when one of it is worth more - a louder one interrupts;
+    the rest are silent, "a louder one was already sounding for this burst"."""
     out = []
-    for event, verdict in sorted(events, key=lambda pair: (-(pair[0].worth or 0), pair[0].occurred_at)):
+    for event, verdict in sorted(events, key=lambda pair: (-(one_item(pair[0]) or 0), pair[0].occurred_at)):
         fired = _judge(event, verdict, alerts, have_sound=have_sound)
         if fired.sounded:
             at = event.at()
             if at is not None and (burst.started is None or (at - burst.started) > BURST):
                 burst.started, burst.loudest = at, -1
-            worth = int(fired.worth or 0)
+            worth = int(one_item(event) or 0)
             if worth <= burst.loudest:
                 fired = Fired(**{**fired.to_dict_kwargs(), "rule": None, "sound": "", "silent_because": LOUDER})
             else:
@@ -308,6 +316,14 @@ def _what_it_is(event: Event) -> str:
     return NOT_AN_ITEM
 
 
+def one_item(event: Event) -> int | None:
+    """What ONE item of a drop is worth - the unit the one pricing gave it - which is
+    what every threshold and every "louder" compares (block 24, section 2).  None
+    where nothing priced it."""
+    unit = event.unit_price_copper
+    return int(unit) if unit is not None else None
+
+
 def _judge(event: Event, verdict: Verdict, alerts: Alerts, *, have_sound: Any = None) -> Fired:
     base = dict(at=event.occurred_at, item_id=event.entity_id, name=event.name,
                 quantity=event.quantity, worth=event.worth, character=event.character,
@@ -321,7 +337,8 @@ def _judge(event: Event, verdict: Verdict, alerts: Alerts, *, have_sound: Any = 
         return Fired(**base, silent_because=NOT_YET)
     if event.tradable is False and event.worth is None:
         return Fired(**base, silent_because=NOT_TRADABLE)
-    rule, why = alerts.which(event.worth, have_sound=have_sound)
+    # The row's worth stays on what is written down; the rules judge one item.
+    rule, why = alerts.which(one_item(event), have_sound=have_sound)
     if rule is None:
         return Fired(**base, silent_because=why)
     return Fired(**base, rule=rule.number, sound=rule.sound)
@@ -410,7 +427,7 @@ def read_log(state_dir: str | Path, *, limit: int = 200,
     return out
 
 
-__all__ = ["Alerts", "Rule", "Fired", "evaluate", "at_once", "Burst", "write_log", "write_watch_met", "read_log",
+__all__ = ["Alerts", "Rule", "Fired", "evaluate", "at_once", "Burst", "one_item", "write_log", "write_watch_met", "read_log",
            "KIND_DROP", "KIND_WATCH", "HOW_MANY", "BURST",
            "OFF", "UNDER", "NO_PRICE", "NOT_TRADABLE", "LOUDER", "NO_SOUND", "NOT_A_DROP",
            "NOT_YET", "DIRNAME", "FILENAME", "LOG", "SOUNDS", "WHAT",
