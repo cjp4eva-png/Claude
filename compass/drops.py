@@ -159,6 +159,13 @@ SPEND_AT_LEAST = 1_000
 #: ...and when the fills are not on record yet, its words come from the coin, or
 #: from his own order's price - bought, as the settled sentence says (block 21, 2).
 ON_TP_UNSETTLED = "bought {quantity:,} on the trading post · {each} each · {paid} paid"
+#: A thing bought from a vendor for a currency (block 22, section 1; list item 120;
+#: his decision of 25 September): never a drop, never sounds.  What was paid as the
+#: currency's own row of that second says it; coin as money.
+BOUGHT_FOR = "bought for {paid}"
+#: ...never a key of the wallet: the game describes each as "Used to open" or "Used
+#: to loot" a chest in the world, and what arrives beside one came out of that chest.
+KEY_CURRENCY = ("Used to open", "Used to loot")
 #: The rows that are not drops and say so after their name, with no worth.
 NOT_A_DROP_KINDS = (KIND_SWAPPED, KIND_TAKEN_OUT, KIND_FORGED, KIND_CRAFTED, KIND_MADE)
 #: What the worth column says for them: they are not a gain, so no amount.
@@ -1020,14 +1027,17 @@ class Makers:
 
     Beside them, what the reference says sits in an infusion socket (block 21,
     section 1): the upgrade components flagged Infusion or Enrichment, the two
-    halves of a slot swap."""
+    halves of a slot swap; and the wallet's keys (block 22, section 1), the
+    currencies the game describes as opening a chest."""
 
     def __init__(self, crafting: Mapping[int, Sequence[tuple[str, int, Mapping[int, int]]]] | None = None,
                  forge: Mapping[frozenset, Sequence[tuple[str, Mapping[int, int]]]] | None = None,
-                 slotted: Iterable[int] = ()) -> None:
+                 slotted: Iterable[int] = (), keys: Iterable[int] = ()) -> None:
         self.crafting = crafting or {}
         self.forge = forge or {}
         self.slotted = frozenset(int(i) for i in slotted)
+        #: The wallet currencies that open a chest in the world (block 22, section 1).
+        self.keys = frozenset(int(i) for i in keys)
 
     def slots_in(self, item_id: int | None) -> bool:
         """Whether this thing sits in a gear slot's infusion socket."""
@@ -1068,7 +1078,7 @@ class Makers:
         items = getattr(getattr(graph, "reference", None), "items", None) or {}
         slotted = [item_id for item_id, item in items.items() if getattr(item, "type", "") == SLOTTED_TYPE
                    and getattr(item, "infusion_flags", frozenset()) & SLOTTED_FLAGS]
-        return cls(crafting, forge, slotted)
+        return cls(crafting, forge, slotted, keys=key_currencies(reference_dir))
 
     @staticmethod
     def _times(left: Mapping[int, int], wanted: Mapping[int, int]) -> int | None:
@@ -1235,7 +1245,7 @@ def classify(event: Event, *, siblings: Sequence[Event] = (), holdings: Holdings
         return traded
 
     if event.entity_kind == "currency":
-        return _currency(event, siblings, item_types or {})
+        return _currency(event, siblings, item_types or {}, recipes)
 
     if event.quantity < 0:
         made = made_by(event, siblings, item_types, recipes)
@@ -1252,7 +1262,68 @@ def classify(event: Event, *, siblings: Sequence[Event] = (), holdings: Holdings
     return _arrived(event, siblings, holdings, now, item_types, day_rows, trading_post, recipes)
 
 
-def _currency(event: Event, siblings: Sequence[Event], item_types: Mapping[int, str] | None = None) -> Verdict:
+def key_currencies(reference_dir: str | Path | None) -> frozenset[int]:
+    """The wallet currencies that open a chest in the world rather than pay a
+    vendor, by the game's own description of them (reference/api-currencies):
+    "Used to open lost bandit chests in the Silverwastes", "Used to loot cache
+    chests around Drizzlewood Coast" (block 22, section 1)."""
+    import json
+
+    path = Path(reference_dir) / "api-currencies" / "currencies.jsonl" if reference_dir else None
+    found: set[int] = set()
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines() if path is not None and path.is_file() else []
+    except OSError:
+        lines = []
+    for line in lines:
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        said = str(row.get("description") or "") if isinstance(row, dict) else ""
+        if row.get("id") is not None and any(part.strip().startswith(KEY_CURRENCY) for part in said.splitlines()):
+            found.add(int(row["id"]))
+    return frozenset(found)
+
+
+def vendor_purchase(event: Event, siblings: Sequence[Event],
+                    keys: frozenset[int] = frozenset()) -> tuple[list[Event], list[Event]] | None:
+    """A purchase from a vendor in this row's second: the currencies paid and the
+    things bought, or None (block 22, section 1; list item 120).
+
+    A currency or coin left the account and a thing arrived, and no thing left.
+    Coin paid in a second in which a thing also left the bags is a fee - the
+    copper-fed salvage kit's 3 copper for the axe it salvaged - never a purchase
+    of what came out of it (block 19, section 4: once the record's rows saw each
+    other, 59 of his salvages read "bought ... for 3 Coin").  A currency that
+    arrived beside a thing (a chest giving karma and an item) bought nothing, and
+    neither did a key of the wallet (``keys``): what arrived beside a Bandit
+    Skeleton Key came out of the chest it opened, and is judged as any drop.
+    Both rows of a purchase read this one shape, so the currency's "bought X for
+    N" and the thing's "bought for N" can never disagree."""
+    second = [s for s in siblings if s.occurred_at == event.occurred_at]
+    if not any(same_row(s, event) for s in second):
+        second.append(event)
+    paid = [s for s in second if s.entity_kind == "currency" and s.quantity < 0]
+    bought = [s for s in second if s.entity_kind == "item" and s.quantity > 0]
+    if not paid or not bought or any(s.entity_kind == "item" and s.quantity < 0 for s in second):
+        return None
+    if any(s.entity_id is not None and int(s.entity_id) in keys for s in paid):
+        return None
+    return paid, bought
+
+
+def paid_words(paid: Sequence[Event]) -> str:
+    """What was paid, as each currency's row says it: "4,998 Karma", "25 Fractal
+    Relic"; coin as money ("6g 40s 00c"), by the one money display."""
+    from .graph.model import format_gold
+
+    return " and ".join(format_gold(abs(s.quantity)) if s.is_coin else f"{abs(s.quantity):,} {s.name}"
+                        for s in paid)
+
+
+def _currency(event: Event, siblings: Sequence[Event], item_types: Mapping[int, str] | None = None,
+              recipes: "Makers | None" = None) -> Verdict:
     kind = KIND_COIN if event.is_coin else KIND_CURRENCY
     if event.is_coin and event.quantity < 0:
         # A salvage-o-matic's fee for the gear salvaged in this message: folded under
@@ -1263,19 +1334,17 @@ def _currency(event: Event, siblings: Sequence[Event], item_types: Mapping[int, 
         if gear and any(s.entity_kind == "item" and s.quantity > 0 for s in message) and _a_salvage_fee(message, gear):
             return Verdict(KIND_FOLDED, says=SALVAGE_FEE, confirmed=False)
     if event.quantity < 0:
-        bought = [s for s in _same_second(event, siblings)
-                  if s.quantity > 0 and s.entity_kind == "item"]
-        # Coin paid in a second in which a thing also left the bags is a fee - the
-        # copper-fed salvage kit's 3 copper for the axe it salvaged - never a
-        # purchase of what came out of it (block 19, section 4: once the record's
-        # rows saw each other, 59 of his salvages read "bought ... for 3 Coin").
-        used_up = [s for s in _same_second(event, siblings) if s.quantity < 0 and s.entity_kind == "item"]
-        if bought and not used_up:
-            what = ", ".join(f"{s.name}" for s in bought[:2])
+        keys = recipes.keys if recipes is not None else frozenset()
+        purchase = vendor_purchase(event, siblings, keys)
+        if purchase is not None:
+            what = ", ".join(f"{s.name}" for s in purchase[1][:2])
             return Verdict(KIND_PURCHASE,
                            says=f"bought {what} for {abs(event.quantity):,} {event.name}")
+        # A key of the wallet opened a chest, which gave what arrived beside it: "spent",
+        # as the 64 keys whose chest gave its things a second later read (block 22, 1).
         swapped = [s for s in _same_second(event, siblings)
-                   if s.quantity > 0 and s.entity_kind == "currency"]
+                   if s.quantity > 0 and s.entity_kind == "currency"
+                   and not (event.entity_id is not None and int(event.entity_id) in keys)]
         if swapped:
             return Verdict(KIND_SPENT,
                            says=f"exchanged for {swapped[0].quantity:,} {swapped[0].name}")
@@ -1512,6 +1581,11 @@ def _arrived(event: Event, siblings: Sequence[Event], holdings: Holdings | None,
     if piece is not None:
         return Verdict(KIND_TAKEN_OUT, says=TAKEN_OUT.format(piece=piece), confirmed=False,
                        waiting=TAKEN_OUT_VERDICT.format(piece=piece))
+    purchase = vendor_purchase(event, siblings, recipes.keys if recipes is not None else frozenset())
+    if purchase is not None:
+        # Bought from a vendor for a currency, in the second the currency left
+        # (block 22, section 1): the shape its currency row reads "bought" by.
+        return Verdict(KIND_PURCHASE, says=BOUGHT_FOR.format(paid=paid_words(purchase[0])), confirmed=False)
     says = ""
     if made is not None and made.how == "salvaged":
         # A salvage's result is a drop, judged like any (his decision of 24 September).
