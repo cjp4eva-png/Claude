@@ -88,6 +88,29 @@ YOUR_GEAR = "gear"
 KIND_FORGED = "forged"
 FORGED_FROM = "forged from {names}"
 FORGED_VERDICT = "not a drop · forged"
+#: What else one-out-of-two-or-more-in is (block 20, section 2; his "yes, those are
+#: good ideas" of 24 September): crafted at a station, made by a recipe neither list
+#: holds - never a drop - and what a salvage gives, which IS a drop (his "there is a
+#: chance of getting a very rare item when you salvage").
+KIND_CRAFTED = "crafted"
+CRAFTED_FROM = "crafted from {names}"
+CRAFTED_VERDICT = "not a drop · crafted"
+KIND_MADE = "made"
+MADE_FROM = "made from {names}"
+MADE_VERDICT = "not a drop · made"
+SALVAGED_OUT_OF = "salvaged from {names}"
+#: ...and what the things that went in read.
+SALVAGED_IT_GAVE = "salvaged: it gave {what}"
+USED_IT_SALVAGED = "used: it salvaged {names}"
+WENT_INTO = "used: it went into {what}"
+WENT_INTO_THE_FORGE = "used: it went into the Mystic Forge"
+#: A salvage-o-matic never leaves the bags: its fee does, in the salvage's message
+#: - 3, 30 or 60 copper a piece (Copper-Fed, Runecrafter's, Silver-Fed).
+SALVAGE_FEE = "salvage fee"
+SALVAGE_FEES = (3, 30, 60)
+#: The archive's and the API's type of a salvage kit, and of what is salvaged.
+SALVAGE_KIT = "Tool"
+SALVAGED_GEAR = ("Weapon", "Armor", "Trinket", "Back")
 #: Bought and sold on the trading post (block 19, section 5; his "keep it"): a
 #: thing picked up out of the delivery box that the ledger's fills explain is
 #: one row, never a drop; the coin that paid for it folds into it.
@@ -118,7 +141,7 @@ SPEND_AT_LEAST = 1_000
 #: from his own order's price.
 ON_TP_UNSETTLED = "{quantity:,} on the trading post · {each} each · {paid} paid"
 #: The rows that are not drops and say so after their name, with no worth.
-NOT_A_DROP_KINDS = (KIND_SWAPPED, KIND_TAKEN_OUT, KIND_FORGED)
+NOT_A_DROP_KINDS = (KIND_SWAPPED, KIND_TAKEN_OUT, KIND_FORGED, KIND_CRAFTED, KIND_MADE)
 #: What the worth column says for them: they are not a gain, so no amount.
 NO_WORTH_NOT_A_DROP = "not a drop"
 
@@ -951,6 +974,169 @@ def _read(files: Sequence[Path], only: set[int] | None,
     return times, totals
 
 
+# ------------------------------------------------ what made a thing that arrived --
+
+class Makers:
+    """The two recipe lists Compass holds (block 20, section 2): the crafting
+    recipes of the API (reference/api-recipes/recipes.jsonl: output_item_id,
+    output_item_count, ingredients of type Item with id and count, disciplines) and
+    the Mystic Forge recipes of the add-on database (reference/mysticcrafting/
+    mysticcrafting-data.db: Recipe.Id, Name, IsMysticForgeRecipe = 1; Ingredient.
+    RecipeId, ItemId, Quantity).  A message matches one when what left is k times
+    its ingredients - and, for a craft, what arrived k times its output."""
+
+    def __init__(self, crafting: Mapping[int, Sequence[tuple[str, int, Mapping[int, int]]]] | None = None,
+                 forge: Mapping[frozenset, Sequence[tuple[str, Mapping[int, int]]]] | None = None) -> None:
+        self.crafting = crafting or {}
+        self.forge = forge or {}
+
+    @classmethod
+    def from_graph(cls, graph: Any, reference_dir: str | Path | None = None) -> "Makers":
+        crafting: dict[int, list[tuple[str, int, dict[int, int]]]] = {}
+        by_output = getattr(getattr(graph, "reference", None), "recipes_by_output", None) or {}
+        for output, recipes in by_output.items():
+            for recipe in recipes:
+                wanted: dict[int, int] = {}
+                for ingredient in recipe.ingredients:
+                    if ingredient.kind == "Item":
+                        wanted[int(ingredient.id)] = wanted.get(int(ingredient.id), 0) + int(ingredient.count)
+                if wanted:
+                    crafting.setdefault(int(output), []).append(
+                        (f"recipe {recipe.id} ({', '.join(recipe.disciplines) or 'no discipline'})",
+                         int(recipe.output_count or 1), wanted))
+        forge: dict[frozenset, list[tuple[str, dict[int, int]]]] = {}
+        db = Path(reference_dir) / "mysticcrafting" / "mysticcrafting-data.db" if reference_dir else None
+        if db is not None and db.is_file():
+            from .sources.mysticcrafting import open_readonly
+
+            conn = open_readonly(db)
+            try:
+                rows = conn.execute("SELECT r.Id, r.Name, i.ItemId, i.Quantity FROM Recipe r "
+                                    "JOIN Ingredient i ON i.RecipeId = r.Id WHERE r.IsMysticForgeRecipe = 1").fetchall()
+            finally:
+                conn.close()
+            by_recipe: dict[int, tuple[str, dict[int, int]]] = {}
+            for recipe_id, name, item_id, quantity in rows:
+                held = by_recipe.setdefault(int(recipe_id), (str(name or ""), {}))[1]
+                held[int(item_id or 0)] = held.get(int(item_id or 0), 0) + int(quantity or 0)
+            for recipe_id, (name, wanted) in by_recipe.items():
+                if wanted and 0 not in wanted:
+                    forge.setdefault(frozenset(wanted), []).append((f"{name} (forge recipe {recipe_id})", wanted))
+        return cls(crafting, forge)
+
+    @staticmethod
+    def _times(left: Mapping[int, int], wanted: Mapping[int, int]) -> int | None:
+        """k when what left is k times the recipe's ingredients, else None."""
+        if set(left) != set(wanted):
+            return None
+        k = None
+        for item_id, count in wanted.items():
+            if count <= 0 or left[item_id] % count:
+                return None
+            times = left[item_id] // count
+            if k is None:
+                k = times
+            elif times != k:
+                return None
+        return k or None
+
+    def crafted(self, output: int, quantity: int, left: Mapping[int, int]) -> str | None:
+        for name, count, wanted in self.crafting.get(int(output), ()):
+            k = self._times(left, wanted)
+            if k and quantity == k * count:
+                return name
+        return None
+
+    def forged(self, left: Mapping[int, int]) -> str | None:
+        for name, wanted in self.forge.get(frozenset(left), ()):
+            if self._times(left, wanted):
+                return name
+        return None
+
+
+@dataclass(frozen=True)
+class Made:
+    """How the things of one message that arrived were got, read from what left in
+    the same message (block 20, section 2)."""
+
+    how: str                                  # opened | salvaged | crafted | forged | made
+    arrivals: tuple[Event, ...]
+    left: tuple[Event, ...]
+    container: Event | None = None
+    kits: tuple[Event, ...] = ()
+    salvaged: tuple[Event, ...] = ()
+    recipe: str = ""
+
+
+def _names(rows: Sequence[Event]) -> list[str]:
+    """Each thing's name once, in the message's order."""
+    names: list[str] = []
+    seen: set[int] = set()
+    for row in rows:
+        if row.entity_id is not None and int(row.entity_id) not in seen:
+            seen.add(int(row.entity_id))
+            names.append(row.name or f"item {row.entity_id}")
+    return names
+
+
+def _a_salvage_fee(message: Sequence[Event], gear: Sequence[Event]) -> int:
+    """The coin a salvage-o-matic took for the gear of this message, or 0."""
+    paid = -sum(s.quantity for s in message if s.is_coin and s.quantity < 0)
+    pieces = -sum(g.quantity for g in gear)
+    return paid if paid > 0 and pieces > 0 and any(paid == pieces * fee for fee in SALVAGE_FEES) else 0
+
+
+def made_by(event: Event, siblings: Sequence[Event], item_types: Mapping[int, str] | None,
+            makers: "Makers | None") -> Made | None:
+    """What the message of this row was, when things both arrived and left in it, in
+    this order (block 20, section 2): OPENED (a container left, or the feed names a
+    source), SALVAGED (a salvage kit left, or gear left with a salvage-o-matic's fee),
+    CRAFTED (a crafting recipe, k times), FORGED (a Mystic Forge recipe, k times,
+    whatever came out), MADE (one thing arrived, two or more left, no recipe on
+    either list).  None for anything else: it reads as it always has."""
+    message = one_message(event, siblings)
+    up = [s for s in message if s.entity_kind == "item" and s.quantity > 0 and s.entity_id is not None]
+    down = [s for s in message if s.entity_kind == "item" and s.quantity < 0 and s.entity_id is not None]
+    if not up or not down:
+        return None
+
+    def kind_of(row: Event) -> str:
+        return str((item_types or {}).get(int(row.entity_id or 0), ""))
+
+    containers = [s for s in down if kind_of(s) == CONTAINER]
+    if containers or any(s.source_name or s.source_entity_id is not None for s in up):
+        return Made("opened", tuple(up), tuple(down), container=containers[0] if containers else None)
+    kits = [s for s in down if kind_of(s) == SALVAGE_KIT]
+    gear = [s for s in down if kind_of(s) in SALVAGED_GEAR]
+    if kits or (gear and _a_salvage_fee(message, gear)):
+        salvaged = tuple(s for s in down if not any(same_row(s, k) for k in kits))
+        if salvaged:
+            return Made("salvaged", tuple(up), tuple(down), kits=tuple(kits), salvaged=salvaged)
+    left: dict[int, int] = {}
+    for row in down:
+        left[int(row.entity_id)] = left.get(int(row.entity_id), 0) - int(row.quantity)
+    kinds_up = {int(s.entity_id) for s in up}
+    if makers is not None:
+        if len(kinds_up) == 1:
+            recipe = makers.crafted(next(iter(kinds_up)), sum(int(s.quantity) for s in up), left)
+            if recipe:
+                return Made("crafted", tuple(up), tuple(down), recipe=recipe)
+        recipe = makers.forged(left)
+        if recipe:
+            return Made("forged", tuple(up), tuple(down), recipe=recipe)
+    if len(kinds_up) == 1 and len(left) >= 2:
+        return Made("made", tuple(up), tuple(down))
+    return None
+
+
+def _what_arrived(rows: Sequence[Event]) -> str:
+    """"Salvaged Excellence, 2 Stabilizing Matrix" - the quantities in front, the
+    first two and how many more, as "used: it gave" says it."""
+    said = [(f"{r.quantity:,} " if r.quantity > 1 else "") + (r.name or f"item {r.entity_id}") for r in rows[:2]]
+    more = f" and {len(rows) - 2:,} more" if len(rows) > 2 else ""
+    return ", ".join(said) + more
+
+
 # ------------------------------------------------------------- the classifier --
 
 def same_row(a: Event, b: Event) -> bool:
@@ -978,7 +1164,7 @@ def _came_out_of_it(event: Event, siblings: Sequence[Event]) -> list[Event]:
 def classify(event: Event, *, siblings: Sequence[Event] = (), holdings: Holdings | None = None,
              item_types: Mapping[int, str] | None = None,
              now: _dt.datetime | None = None, same_item: Sequence[Event] | None = None,
-             trading_post: "TradingPost | None" = None) -> Verdict:
+             trading_post: "TradingPost | None" = None, recipes: "Makers | None" = None) -> Verdict:
     """What this row is.  Never a guess: where the rows do not say, it says so.
 
     ``siblings`` are the rows around it (at least those of its own second);
@@ -996,19 +1182,27 @@ def classify(event: Event, *, siblings: Sequence[Event] = (), holdings: Holdings
         return traded
 
     if event.entity_kind == "currency":
-        return _currency(event, siblings)
+        return _currency(event, siblings, item_types or {})
 
     if event.quantity < 0:
         piece = put_into(event, day_rows, holdings)
         if piece is not None:
             return Verdict(KIND_USED, says=PUT_INTO.format(piece=piece))
-        return _left(event, siblings, item_types or {})
+        return _left(event, siblings, item_types or {}, recipes)
 
-    return _arrived(event, siblings, holdings, now, item_types, day_rows, trading_post)
+    return _arrived(event, siblings, holdings, now, item_types, day_rows, trading_post, recipes)
 
 
-def _currency(event: Event, siblings: Sequence[Event]) -> Verdict:
+def _currency(event: Event, siblings: Sequence[Event], item_types: Mapping[int, str] | None = None) -> Verdict:
     kind = KIND_COIN if event.is_coin else KIND_CURRENCY
+    if event.is_coin and event.quantity < 0:
+        # A salvage-o-matic's fee for the gear salvaged in this message: folded under
+        # the salvage, as a fill's coin folds under a purchase (block 20, section 2b).
+        message = one_message(event, siblings)
+        gear = [s for s in message if s.entity_kind == "item" and s.quantity < 0 and s.entity_id is not None
+                and str((item_types or {}).get(int(s.entity_id), "")) in SALVAGED_GEAR]
+        if gear and any(s.entity_kind == "item" and s.quantity > 0 for s in message) and _a_salvage_fee(message, gear):
+            return Verdict(KIND_FOLDED, says=SALVAGE_FEE, confirmed=False)
     if event.quantity < 0:
         bought = [s for s in _same_second(event, siblings)
                   if s.quantity > 0 and s.entity_kind == "item"]
@@ -1032,9 +1226,25 @@ def _currency(event: Event, siblings: Sequence[Event]) -> Verdict:
     return Verdict(kind, says="")
 
 
-def _left(event: Event, siblings: Sequence[Event], item_types: Mapping[int, str]) -> Verdict:
+def _left(event: Event, siblings: Sequence[Event], item_types: Mapping[int, str],
+          recipes: "Makers | None" = None) -> Verdict:
     """A thing that left the account: used up, or sold."""
+    made = made_by(event, siblings, item_types, recipes)
+    if made is not None and made.how != "opened":
+        # What it went into (block 20, section 2).
+        if made.how == "salvaged":
+            if any(same_row(event, kit) for kit in made.kits):
+                return Verdict(KIND_USED, says=USED_IT_SALVAGED.format(names=", ".join(_names(made.salvaged))))
+            return Verdict(KIND_USED, says=SALVAGED_IT_GAVE.format(what=_what_arrived(made.arrivals)))
+        if made.how == "forged":
+            return Verdict(KIND_USED, says=WENT_INTO_THE_FORGE)
+        return Verdict(KIND_USED, says=WENT_INTO.format(what=", ".join(_names(made.arrivals))))
     out_of_it = _came_out_of_it(event, siblings)
+    if not out_of_it and made is not None and made.container is not None and same_row(event, made.container) \
+            and not any(s.source_entity_id is not None for s in made.arrivals):
+        # A box whose things the feed names no source for (a Black Lion Chest): what
+        # came out with it in its message is what it gave.
+        out_of_it = list(made.arrivals)
     coin = [s for s in out_of_it if s.is_coin]
     # Coin arriving out of a thing is a sale when the thing is not something to
     # open.  A coin purse and a trophy look identical in the feed - both are one
@@ -1186,25 +1396,6 @@ def one_message(event: Event, siblings: Sequence[Event]) -> list[Event]:
     return same
 
 
-def forged_from(event: Event, siblings: Sequence[Event]) -> list[str] | None:
-    """The names of what went in, when this row is the one item that came out of
-    a message in which two or more different items went in (block 19, section 3);
-    None otherwise."""
-    if event.quantity <= 0 or event.entity_kind != "item":
-        return None
-    same = one_message(event, siblings)
-    up = [s for s in same if s.entity_kind == "item" and s.quantity > 0]
-    if len(up) != 1:
-        return None
-    names: list[str] = []
-    ids: set[int] = set()
-    for s in same:
-        if s.entity_kind == "item" and s.quantity < 0 and s.entity_id is not None and int(s.entity_id) not in ids:
-            ids.add(int(s.entity_id))
-            names.append(s.name or f"item {s.entity_id}")
-    return names if len(ids) >= 2 else None
-
-
 def is_a_swap(event: Event, siblings: Sequence[Event], item_types: Mapping[int, str] | None = None) -> bool:
     """One piece of gear came up and one went down in one message - the same
     second, the same hearing, the same character where the rows say one - and
@@ -1219,13 +1410,23 @@ def is_a_swap(event: Event, siblings: Sequence[Event], item_types: Mapping[int, 
 
 def _arrived(event: Event, siblings: Sequence[Event], holdings: Holdings | None,
              now: _dt.datetime | None, item_types: Mapping[int, str] | None = None,
-             day_rows: Sequence[Event] | None = None, trading_post: "TradingPost | None" = None) -> Verdict:
+             day_rows: Sequence[Event] | None = None, trading_post: "TradingPost | None" = None,
+             recipes: "Makers | None" = None) -> Verdict:
     """A thing that arrived: a drop, once the account's own reads agree."""
-    went_in = forged_from(event, siblings)
-    if went_in is not None:
-        # One out of two or more in: a forge, never a drop (block 19, section 3).
-        return Verdict(KIND_FORGED, says=FORGED_FROM.format(names=", ".join(went_in)), confirmed=False,
-                       waiting=FORGED_VERDICT)
+    made = made_by(event, siblings, item_types, recipes)
+    if made is not None and made.how in ("crafted", "forged", "made"):
+        # One out of two or more in, read by the recipe lists (block 20, section 2),
+        # where block 19's "forged" stood - before the swap, as it did.
+        names = ", ".join(_names(made.left))
+        if made.how == "crafted":
+            return Verdict(KIND_CRAFTED, says=CRAFTED_FROM.format(names=names), confirmed=False,
+                           waiting=CRAFTED_VERDICT)
+        if made.how == "forged":
+            return Verdict(KIND_FORGED, says=FORGED_FROM.format(names=names), confirmed=False,
+                           waiting=FORGED_VERDICT)
+        return Verdict(KIND_MADE, says=MADE_FROM.format(names=names), confirmed=False, waiting=MADE_VERDICT)
+    # "swapped" and "taken out of" stay as they are (blocks 18 and 19): a piece of
+    # gear for another reads swapped even where the feed names the one that left.
     if is_a_swap(event, siblings, item_types):
         # It never sounds and never counts; the reader classifies, the records
         # are never edited - Black Box's old rows read the same.
@@ -1234,7 +1435,13 @@ def _arrived(event: Event, siblings: Sequence[Event], holdings: Holdings | None,
     if piece is not None:
         return Verdict(KIND_TAKEN_OUT, says=TAKEN_OUT.format(piece=piece), confirmed=False,
                        waiting=TAKEN_OUT_VERDICT.format(piece=piece))
-    says = _how_it_arrived(event, item_types)
+    says = ""
+    if made is not None and made.how == "salvaged":
+        # A salvage's result is a drop, judged like any (his decision of 24 September).
+        says = SALVAGED_OUT_OF.format(names=", ".join(_names(made.salvaged)))
+    elif made is not None and made.how == "opened" and made.container is not None and not event.source_name:
+        says = f"opened: {made.container.name or f'item {made.container.entity_id}'}"
+    says = says or _how_it_arrived(event, item_types)
     at = event.at()
     # No wait for the ledger (block 20, section 1c; his "I absolutely cannot accept
     # that" of 24 September): what Compass could tell was a purchase already said
@@ -1276,7 +1483,8 @@ def item_types_for(archive: Any, item_ids: Iterable[int]) -> dict[int, str]:
 def classify_all(events: Sequence[Event], *, holdings: Holdings | None = None,
                  item_types: Mapping[int, str] | None = None,
                  now: _dt.datetime | None = None,
-                 trading_post: "TradingPost | None" = None) -> list[tuple[Event, Verdict]]:
+                 trading_post: "TradingPost | None" = None,
+                 recipes: "Makers | None" = None) -> list[tuple[Event, Verdict]]:
     """Every row of a feed, with what it is.  Siblings are the feed itself.
 
     A thing the account's reads say arrived bound is handed on as not tradable
@@ -1299,7 +1507,8 @@ def classify_all(events: Sequence[Event], *, holdings: Holdings | None = None,
     for event in events:
         verdict = classify(event, siblings=by_second[event.occurred_at], holdings=holdings,
                            item_types=item_types, now=now,
-                           same_item=by_thing[(event.entity_kind, event.entity_id)], trading_post=trading_post)
+                           same_item=by_thing[(event.entity_kind, event.entity_id)], trading_post=trading_post,
+                           recipes=recipes)
         if holdings is not None and _arrived_bound(event, holdings):
             event = replace(event, tradable=False, unit_price_copper=None, price_basis="")
         out.append((event, verdict))
@@ -1415,7 +1624,8 @@ def read_day(archive: Any, archive_dir: str | Path, day: str = "",
              own: str | Path | None = None,
              trades_asked_at: _dt.datetime | None = None,
              trading_post: bool = False,
-             prices: Mapping[int, Any] | None = None) -> tuple[list[tuple[Event, Verdict]], Holdings]:
+             prices: Mapping[int, Any] | None = None,
+             recipes: "Makers | None" = None) -> tuple[list[tuple[Event, Verdict]], Holdings]:
     """One local day of the feed, classified, with the reads it was judged by.
 
     Everything the Drops tab, the alerts and a plan line need comes out of this
@@ -1452,7 +1662,7 @@ def read_day(archive: Any, archive_dir: str | Path, day: str = "",
     # The ledger's word on the day, when the caller asks for it (block 19, 5).
     post = (TradingPost.over(archive_dir, [day], own=own, asked_at=trades_asked_at, prices=prices)
             if trading_post else None)
-    judged = classify_all(feed, holdings=holdings, item_types=found, now=now, trading_post=post)
+    judged = classify_all(feed, holdings=holdings, item_types=found, now=now, trading_post=post, recipes=recipes)
     if cannot_sell is not None:
         judged = [(unpriced_if(event, cannot_sell), verdict) for event, verdict in judged]
     return judged, holdings
@@ -1543,7 +1753,10 @@ __all__ = ["Verdict", "Holdings", "Seen", "seen_lately", "seen_today", "read_day
            "NOT_YET", "NOT_IN_THE_READS", "MOVED", "READS_BEFORE_GIVING_UP", "GIVE_UP_AFTER_SECONDS", "CONTAINER",
            "KIND_SWAPPED", "SWAPPED", "SWAPPED_VERDICT", "is_a_swap",
            "KIND_TAKEN_OUT", "TAKEN_OUT", "TAKEN_OUT_VERDICT", "PUT_INTO", "YOUR_GEAR", "NOT_A_DROP_KINDS",
-           "KIND_FORGED", "FORGED_FROM", "FORGED_VERDICT", "forged_from", "one_message", "DAY_ROWS", "same_row",
+           "KIND_FORGED", "FORGED_FROM", "FORGED_VERDICT", "one_message", "DAY_ROWS", "same_row",
+           "KIND_CRAFTED", "CRAFTED_FROM", "CRAFTED_VERDICT", "KIND_MADE", "MADE_FROM", "MADE_VERDICT",
+           "SALVAGED_OUT_OF", "SALVAGED_IT_GAVE", "USED_IT_SALVAGED", "WENT_INTO", "WENT_INTO_THE_FORGE",
+           "SALVAGE_FEE", "SALVAGE_FEES", "SALVAGE_KIT", "SALVAGED_GEAR", "Makers", "Made", "made_by",
            "BOUGHT_ON_TP", "SOLD_ON_TP", "LISTED_ON_TP", "KIND_FOLDED", "Fill", "TradingPost",
            "trading_post_verdict",
            "NO_WORTH_NOT_A_DROP", "taken_out_of", "put_into", "piece_words",

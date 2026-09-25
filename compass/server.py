@@ -1621,7 +1621,10 @@ class AppState:
                                          # when the store is read again.
                                          "_everywhere",
                                          # The gem store's states and the tab's payload (block 13).
-                                         "_store_view", "_store_payload")
+                                         "_store_view", "_store_payload",
+                                         # The crafting and Mystic Forge recipes the Drops tab
+                                         # reads a message's words by (block 20, section 2).
+                                         "_makers_kept")
 
     def forget_what_the_reference_data_fed(self) -> None:
         """Drop every answer that was read off the reference store, so the next
@@ -2373,7 +2376,7 @@ class AppState:
                                    record=record, types=self._item_types_of(record),
                                    cannot_sell=self._cannot_sell, counts=joined,
                                    own=self.own_reads_root(), trades_asked_at=asked, trading_post=True,
-                                   prices=self._market_prices())
+                                   prices=self._market_prices(), recipes=self._makers())
         except Exception:                            # noqa: BLE001 - a day that will not read
             verdicts = []
         try:
@@ -2515,8 +2518,21 @@ class AppState:
         from a thing sold, where the archive's item table has not got the item."""
         graph = self.graph
         items = graph.reference.items if graph is not None else {}
-        return {int(e.entity_id): items[int(e.entity_id)].type for e in events
-                if e.entity_kind == "item" and e.entity_id is not None and int(e.entity_id) in items}
+        return {int(i): items[int(i)].type for e in events if e.entity_kind == "item"
+                for i in (e.entity_id, e.source_entity_id) if i is not None and int(i) in items}
+
+    def _makers(self) -> Any:
+        """The crafting and Mystic Forge recipes, read once per graph (block 20, 2)."""
+        from .drops import Makers
+
+        graph = getattr(self, "graph", None)
+        if graph is None:
+            return None
+        kept = getattr(self, "_makers_kept", None)
+        if kept is None or kept[0] is not graph:
+            kept = (graph, Makers.from_graph(graph, self.settings.reference.directory))
+            self._makers_kept = kept
+        return kept[1]
 
     def _trade_rows(self) -> list[dict[str, Any]]:
         """Our own trades as feed rows, newest first.
@@ -2582,7 +2598,8 @@ class AppState:
         verdicts, _ = read_day(reader.archive, self.settings.storage.directory, day=day,
                                record=record, types=self._item_types_of(record),
                                cannot_sell=self._cannot_sell, own=self.own_reads_root(),
-                               trades_asked_at=asked, trading_post=True, prices=self._market_prices())
+                               trades_asked_at=asked, trading_post=True, prices=self._market_prices(),
+                               recipes=self._makers())
         self._judged_mark = mark
         alerts = self.alerts()
         fired = evaluate(verdicts, alerts, have_sound=self._have_sound)
@@ -4246,7 +4263,7 @@ class AppState:
         # read, and the coin heard on this PC today - tells a purchase at once, and
         # anything else is a drop judged now.
         pairs = classify_all(events, holdings=self._holdings_now(), item_types=types, now=utc_now(),
-                             trading_post=self._trading_post_now())
+                             trading_post=self._trading_post_now(), recipes=self._makers())
         with self._heard_cond:
             if self._burst is None:
                 self._burst = Burst()

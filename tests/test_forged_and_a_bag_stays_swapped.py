@@ -15,7 +15,7 @@ import dataclasses
 import unittest
 
 from compass.alerts import Alerts, Rule, evaluate
-from compass.drops import KIND_FORGED, KIND_SWAPPED, classify_all
+from compass.drops import KIND_FORGED, KIND_SWAPPED, Makers, classify_all
 from compass.screens import drops as screen
 
 from tests.test_drops_what_it_is import an_event
@@ -26,6 +26,14 @@ GOSSAMER, LEATHER = 9574, 8932
 TYPES = {SOLARIA: "Trinket", ATTUNED: "Trinket", ESSENCE: "CraftingMaterial", AGONY: "UpgradeComponent",
          STONE: "Trophy", GOSSAMER: "Bag", LEATHER: "Bag", 1: "Weapon", 2: "Weapon", 3: "Weapon", 4: "Weapon",
          5: "Weapon"}
+
+
+#: Since block 20 (section 2) "forged" is said only where the Mystic Forge's own list
+#: holds the recipe; without one the same message reads "made from".
+FORGE = Makers(forge={frozenset({ESSENCE, AGONY, SOLARIA, STONE}): [
+                   ("Attuned Solaria, Circle of the Sun (forge recipe 7997801)",
+                    {ESSENCE: 1, AGONY: 1, SOLARIA: 1, STONE: 1})],
+                      frozenset({1, 2, 3, 4}): [("Exotic (random) (forge recipe 1)", {1: 1, 2: 1, 3: 1, 4: 1})]})
 
 
 def a_row(n: int, item: int, quantity: int, name: str, *, hearing: str = "drflive:aa:9"):  # noqa: ANN201
@@ -43,7 +51,7 @@ class ForgedTests(unittest.TestCase):
 
     def test_an_attunement_reads_forged_with_what_went_in(self) -> None:
         rows = self.attunement()
-        judged = dict((e.id, v) for e, v in classify_all(rows, item_types=TYPES))
+        judged = dict((e.id, v) for e, v in classify_all(rows, item_types=TYPES, recipes=FORGE))
         self.assertEqual(KIND_FORGED, judged[1].kind)
         self.assertEqual("forged from Agonized Essence, +1 Agony Infusion, Solaria, Circle of the Sun, "
                          "Philosopher's Stone", judged[1].says)
@@ -55,7 +63,7 @@ class ForgedTests(unittest.TestCase):
 
     def test_the_mystic_forge_four_in_one_out(self) -> None:
         rows = [a_row(n, n, -1, f"Rare {n}") for n in (1, 2, 3, 4)] + [a_row(9, 5, 1, "Exotic")]
-        judged = dict((e.id, v) for e, v in classify_all(rows, item_types=TYPES))
+        judged = dict((e.id, v) for e, v in classify_all(rows, item_types=TYPES, recipes=FORGE))
         self.assertEqual(("forged", "forged from Rare 1, Rare 2, Rare 3, Rare 4"), (judged[9].kind, judged[9].says))
 
     def test_one_kind_of_item_going_in_is_not_a_forge(self) -> None:
@@ -65,7 +73,7 @@ class ForgedTests(unittest.TestCase):
 
     def test_as_compass_s_own_record_gives_them_every_id_is_0(self) -> None:
         rows = [dataclasses.replace(r, id=0) for r in self.attunement()]
-        judged = classify_all(rows, item_types=TYPES)
+        judged = classify_all(rows, item_types=TYPES, recipes=FORGE)
         self.assertEqual(KIND_FORGED, judged[0][1].kind)
 
     def test_it_never_sounds(self) -> None:
