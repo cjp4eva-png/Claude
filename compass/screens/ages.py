@@ -12,6 +12,9 @@ from __future__ import annotations
 import datetime as _dt
 from typing import Any
 
+#: A kept answer served while it is worked out again behind the screen: the plans'
+#: money (block 22, section 3b) and the Market's flips (block 23, section 2).
+AS_OF_AGAIN = "as of {clock}, being worked out again"
 #: What a money line says while a currency it spends is still being worked out.
 #: Never a blank and never nought: nought is a price, and this is an absence.
 BEING_WORKED_OUT = "currency values being worked out"
@@ -99,4 +102,5 @@ def when(stamp: str, now: _dt.datetime | None = None, working: bool = False) -> 
     return FROM.format(clock=f"{taken.astimezone():%H:%M}", age=age_words(minutes))
 
 
-__all__ = ["age_words", "clock", "when", "ahead_words", "NO_PRICES", "FROM", "BEING_WORKED_OUT", "AHEAD"]
+__all__ = ["age_words", "clock", "when", "ahead_words", "NO_PRICES", "FROM", "BEING_WORKED_OUT", "AHEAD",
+           "AS_OF_AGAIN"]

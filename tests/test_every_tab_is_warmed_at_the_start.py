@@ -163,7 +163,9 @@ class TheWarmUpWarmsEveryPart(AWorld):
             self.assertEqual(1, sum(1 for line in warmed if line.startswith(f"warmed {part} in ")), part)
         self.assertEqual([], [line for line in self.said.lines if line.startswith("could not warm")])
         self.assertIsNotNone(self.state.plans_ready(), "the plans are ready before the first visit")
-        self.assertEqual(self.state.flips_key(), self.state._flips[0], "the flips are ready too")
+        # The fast list and the slow walk, each stored under its own key (block 23, section 2).
+        self.assertEqual(self.state.flips_key(), self.state._flips_fast[0], "the flips are ready too")
+        self.assertEqual(self.state.flips_key(), self.state._flips_slow[0], "and the slow option")
         self.assertIsNotNone(getattr(self.state, "_store_payload", None))
         self.assertIsNotNone(self.state._mumble, "the position reader was built")
         self.assertIsNotNone(getattr(self.state, "_judged", None), "today's alerts were judged")

@@ -19,7 +19,7 @@ from __future__ import annotations
 import datetime as _dt
 from typing import Any, Sequence
 
-from .ages import age_words, clock
+from .ages import AS_OF_AGAIN, age_words, clock
 
 TITLE = "Market"
 
@@ -322,8 +322,18 @@ def slow_row(flip: Any, now: _dt.datetime | None = None) -> dict[str, Any]:
     return row
 
 
+def _again(box: dict[str, Any], again: str) -> dict[str, Any]:
+    """A kept list served while it is worked out again behind the screen (block 23,
+    section 2): its time, in the words the plans use since block 22, after the
+    subline - and the page asks again until the new list is in."""
+    if again:
+        box["subline"] = f"{box['subline']} · {AS_OF_AGAIN.format(clock=again)}"
+        box["again"] = True
+    return box
+
+
 def slow_box(rows: Sequence[dict[str, Any]], looked: Any = None,
-             shown: int = SHOWN, working: bool = False) -> dict[str, Any]:
+             shown: int = SHOWN, working: bool = False, again: str = "") -> dict[str, Any]:
     """The slow option's rows for the same table: ten shown, the rest folded, its
     own line and footnote (block 15, section 3b and 3c)."""
     looked = dict(looked or {})
@@ -340,18 +350,18 @@ def slow_box(rows: Sequence[dict[str, Any]], looked: Any = None,
     elif not rows:
         empty = SLOW_EMPTY if looked.get("priced") else FLIPS_NO_READS
     more = max(0, len(rows) - shown)
-    return {"key": "slow", "title": FLIPS_TITLE, "subline": FLIPS_SUB,
-            "columns": [{"key": k, "label": l, "money": k in ("buy", "sell", "each", "tied")}
-                        for k, l in SLOW_COLUMNS],
-            "rows": list(rows), "shown": shown, "empty": empty, "note": note, "more": more,
-            "more_words": FLIPS_MORE.format(count=more) if more else "", "working": False,
-            "controls": dict(FLIPS_CONTROLS),
-            "measured_since": str(looked.get("since") or ""),
-            "measured_until": str(looked.get("until") or "")}
+    return _again({"key": "slow", "title": FLIPS_TITLE, "subline": FLIPS_SUB,
+                   "columns": [{"key": k, "label": l, "money": k in ("buy", "sell", "each", "tied")}
+                               for k, l in SLOW_COLUMNS],
+                   "rows": list(rows), "shown": shown, "empty": empty, "note": note, "more": more,
+                   "more_words": FLIPS_MORE.format(count=more) if more else "", "working": False,
+                   "controls": dict(FLIPS_CONTROLS),
+                   "measured_since": str(looked.get("since") or ""),
+                   "measured_until": str(looked.get("until") or "")}, again)
 
 
 def flips_box(rows: Sequence[dict[str, Any]], looked: Any = None,
-              shown: int = SHOWN, working: bool = False) -> dict[str, Any]:
+              shown: int = SHOWN, working: bool = False, again: str = "") -> dict[str, Any]:
     """What is worth flipping now: ten rows, the rest folded, and what was looked at."""
     looked = dict(looked or {})
     if working:
@@ -370,16 +380,16 @@ def flips_box(rows: Sequence[dict[str, Any]], looked: Any = None,
     elif not rows:
         empty = FLIPS_EMPTY if looked.get("priced") else FLIPS_NO_READS
     more = max(0, len(rows) - shown)
-    return {"key": "flips", "title": FLIPS_TITLE, "subline": FLIPS_SUB,
-            "columns": [{"key": k, "label": l, "money": k in ("buy", "sell", "each", "tied")}
-                        for k, l in FLIP_COLUMNS],
-            "rows": list(rows), "shown": shown, "empty": empty, "note": note, "more": more,
-            "more_words": FLIPS_MORE.format(count=more) if more else "", "working": False,
-            "controls": dict(FLIPS_CONTROLS),
-            # The window the movement figures were measured over, so anybody
-            # checking them by hand can measure the same day.
-            "measured_since": str(looked.get("since") or ""),
-            "measured_until": str(looked.get("until") or "")}
+    return _again({"key": "flips", "title": FLIPS_TITLE, "subline": FLIPS_SUB,
+                   "columns": [{"key": k, "label": l, "money": k in ("buy", "sell", "each", "tied")}
+                               for k, l in FLIP_COLUMNS],
+                   "rows": list(rows), "shown": shown, "empty": empty, "note": note, "more": more,
+                   "more_words": FLIPS_MORE.format(count=more) if more else "", "working": False,
+                   "controls": dict(FLIPS_CONTROLS),
+                   # The window the movement figures were measured over, so anybody
+                   # checking them by hand can measure the same day.
+                   "measured_since": str(looked.get("since") or ""),
+                   "measured_until": str(looked.get("until") or "")}, again)
 
 
 __all__ = ["TITLE", "INTRO", "INTRO_NO_READS", "WATCH_TITLE", "WATCH_SUB", "WATCH_EMPTY",

@@ -36,8 +36,9 @@ PLAN_FOOTNOTE = ("Blocked steps say what unblocks them.  Time gates count days a
                  "plan.")
 
 #: Where the plans' money says how old it is, while the kept plans are served and
-#: worked out again behind the screen (block 22, section 3b).
-AS_OF_AGAIN = "as of {clock}, being worked out again"
+#: worked out again behind the screen (block 22, section 3b).  One sentence, kept
+#: with the other time words: the Market's flips say it too (block 23, section 2).
+from .ages import AS_OF_AGAIN  # noqa: E402
 
 #: Beside the Refresh control in the plan panel's title row: how fresh the
 #: answer can be, whoever asks.  Pressing Refresh twice in a minute reads the

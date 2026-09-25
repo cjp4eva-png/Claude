@@ -498,7 +498,8 @@
     panel.id = "market-" + box.key;
     var head = el("div", "panel-head");
     head.appendChild(el("h2", null, box.title));
-    head.appendChild(el("div", "subline", box.subline));
+    var sub = el("div", "subline", box.subline);
+    head.appendChild(sub);
     panel.appendChild(head);
     if (box.key === "flips" && box.columns && box.columns.length && box.controls) {
       // The slow option in the same table (block 15, section 3): its rows come
@@ -513,6 +514,9 @@
           return panel;
         }
         box = slow;
+        // The slow list's own line: its "as of 14:05, being worked out again"
+        // while its walk runs again, whatever the fast list says (block 23, 2).
+        sub.textContent = box.subline;
       }
       var host = el("div", "fliptable");
       panel.appendChild(flipsControls(box, function () { flipsTable(box, host); }));
@@ -562,9 +566,12 @@
   // The slow rows for this pair of sweeps, or null while they are being asked
   // for (once); the panel is drawn again when they arrive.
   function slowBoxFor(stamp) {
-    if (state.slow && state.slow.stamp === stamp && state.slow.box) return state.slow.box;
-    if (state.slow && state.slow.stamp === stamp && state.slow.asking) return null;
-    state.slow = { stamp: stamp, asking: true, box: null };
+    var held = state.slow && state.slow.stamp === stamp ? state.slow : null;
+    // A list kept while its walk runs again is shown, and asked for again until
+    // the new one is in (block 23, section 2).
+    if (held && held.box && !held.box.again) return held.box;
+    if (held && held.asking) return held.box || null;
+    state.slow = { stamp: stamp, asking: true, box: held ? held.box : null };
     fetch("/api/market/slow").then(function (r) { return r.json(); }).then(function (box) {
       if (!state.slow || state.slow.stamp !== stamp) return;
       if (box.working) {
@@ -574,9 +581,10 @@
         return;
       }
       state.slow = { stamp: stamp, asking: false, box: box };
+      if (box.again && state.open) askAgainSoon();
       if (state.open && state.flips.option === "slow") render(state.data);
     }).catch(function () { if (state.slow) state.slow.asking = false; });
-    return null;
+    return held ? held.box : null;
   }
 
   function render(data) {
@@ -591,7 +599,9 @@
 
   // While a box is still being worked out the screen comes back at once with
   // the boxes that are ready and asks again in a moment.  It never sits on a
-  // blank: the flips gate is a few seconds after each sweep.
+  // blank: the flips gate is a few seconds after each sweep.  A box served from
+  // its kept list while that list is worked out again ("again") is asked for
+  // too, until the new one is in; with both lists in, nothing asks (block 23, 2).
   function askAgainSoon() {
     if (state.timer) window.clearTimeout(state.timer);
     state.timer = window.setTimeout(function () { state.timer = 0; load(); }, 2000);
@@ -602,7 +612,7 @@
       if (!state.open) return;
       if (j.error) { $("market-intro").textContent = j.error; return; }
       render(j);
-      if ((j.boxes || []).some(function (b) { return b.working; })) askAgainSoon();
+      if ((j.boxes || []).some(function (b) { return b.working || b.again; })) askAgainSoon();
     }).catch(function () {});
   }
 

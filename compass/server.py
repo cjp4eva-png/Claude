@@ -1812,10 +1812,10 @@ class AppState:
         would start, waited for here."""
         key = self.flips_key()
         with self.lock:
-            found = getattr(self, "_flips", None)
-        if found is not None and found[0] == key:
+            fast, slow = getattr(self, "_flips_fast", None), getattr(self, "_flips_slow", None)
+        if fast is not None and slow is not None and fast[0] == slow[0] == key:
             return "already worked out"
-        self._start_flips(key, utc_now())
+        self._start_flips(key)
         while bool(getattr(self, "_flips_running", False)) and not self._stop.wait(0.2):
             pass
         return ""
@@ -2408,45 +2408,58 @@ class AppState:
         on when he opens the screen, and pointless to repeat until a new sweep
         lands.  So: worked out once per pair of sweeps, on a thread, and the
         screen says what it is doing while it happens.
+
+        The fast list is stored the moment it is done, apart from the slow walk
+        that follows it (block 23, section 2), and a sweep landing starts both
+        behind the screen: while they are worked out again the kept list is
+        served with its time, "as of 14:05, being worked out again"; the box is
+        "working" only when no list has been worked out at all.
         """
         from .screens import market as screen
 
         key = self.flips_key()
         with self.lock:
-            found = getattr(self, "_flips", None)
-            if found is not None and found[0] == key:
-                keep = found
-            else:
-                keep = None
-        if keep is not None:
-            return screen.flips_box([self._flip_row(f, now) for f in keep[1]], keep[2])
-        self._start_flips(key, now)
+            kept = getattr(self, "_flips_fast", None)
+        if kept is not None and kept[0] == key:
+            return screen.flips_box([self._flip_row(f, now) for f in kept[1]], kept[2])
+        self._start_flips(key)
+        if kept is not None:
+            return screen.flips_box([self._flip_row(f, now) for f in kept[1]], kept[2], again=_clock(kept[3]))
         return screen.flips_box([], {}, working=True)
 
     def slow_box(self, now: _dt.datetime) -> dict[str, Any]:
         """The slow option's rows for the same table (block 15, section 3), on
         demand: about 12,000 rows, asked for only when he chooses "slow flips",
-        worked out on the same thread as the fast list right after it."""
+        worked out on the same thread as the fast list right after it - and
+        stored on its own when its walk is done (block 23, section 2)."""
         from .screens import market as screen
 
         key = self.flips_key()
         with self.lock:
-            found = getattr(self, "_flips", None)
-            keep = found if found is not None and found[0] == key and len(found) > 4 else None
-        if keep is not None:
-            return screen.slow_box([self._flip_row(f, now) for f in keep[3]], keep[4])
-        self._start_flips(key, now)
+            kept = getattr(self, "_flips_slow", None)
+        if kept is not None and kept[0] == key:
+            return screen.slow_box([self._flip_row(f, now) for f in kept[1]], kept[2])
+        self._start_flips(key)
+        if kept is not None:
+            return screen.slow_box([self._flip_row(f, now) for f in kept[1]], kept[2], again=_clock(kept[3]))
         return screen.slow_box([], {}, working=True)
 
-    def _start_flips(self, key: str, now: _dt.datetime) -> None:
+    def flips_are_stale(self) -> None:
+        """A sweep landed (block 23, section 2): the fast list and then the slow walk
+        are worked out again behind the screen at once, so the next Market visit
+        finds both ready; the kept ones are served meanwhile."""
+        self._start_flips(self.flips_key())
+
+    def _start_flips(self, key: str, now: _dt.datetime | None = None) -> None:
+        """One walk at a time: a newer pair of sweeps asked for while one runs is
+        worked out right after it, exactly once, however many landed meanwhile."""
         with self.lock:
-            running = bool(getattr(self, "_flips_running", False))
-            start = not running
-            if start:
-                self._flips_running = True
-        if start:
-            threading.Thread(target=self._run_flips, args=(key, now), name="compass-flips",
-                             daemon=True).start()
+            if getattr(self, "_flips_running", False):
+                if key != getattr(self, "_flips_running_key", None):
+                    self._flips_again = True
+                return
+            self._flips_running, self._flips_running_key, self._flips_again = True, key, False
+        threading.Thread(target=self._run_flips, args=(key,), name="compass-flips", daemon=True).start()
 
     def _flip_row(self, flip: Any, now: _dt.datetime) -> dict[str, Any]:
         """One row, worked out again if he pressed check now on it - a slow row
@@ -2462,38 +2475,64 @@ class AppState:
         row["checked"] = True
         return row
 
-    def _run_flips(self, key: str, now: _dt.datetime) -> None:
+    def _run_flips(self, key: str) -> None:
+        """The fast list, stored the moment it is done, then the slow walk, stored
+        when it is; then once more if a newer pair of sweeps landed meanwhile.  The
+        flag is cleared under the lock a landing sets it under: none is lost."""
+        cleared = False
+        try:
+            while not self._stop.is_set():
+                self._work_the_flips_out(key)
+                with self.lock:
+                    fresh = self.flips_key() if getattr(self, "_flips_again", False) else key
+                    if fresh == key:
+                        self._flips_running, cleared = False, True
+                        return
+                    key, self._flips_running_key, self._flips_again = fresh, fresh, False
+        finally:
+            if not cleared:
+                with self.lock:
+                    self._flips_running = False
+
+    def _work_the_flips_out(self, key: str) -> None:
         from .flips import find, find_slow
 
+        now = utc_now()
         started = time.monotonic()
         rows: list[Any] = []
         looked: dict[str, Any] = {}
-        slow_rows: list[Any] = []
-        slow_looked: dict[str, Any] = {}
+        graph = None
+        archive = Path(self.settings.storage.directory) / "market"
         try:
             graph, _ = self.snapshot()
-            archive = Path(self.settings.storage.directory) / "market"
             rows, looked = find(archive_dir=archive, moves=self.moves,
                                 reference_dir=self.settings.reference.directory,
                                 items=graph.reference.items, now=now)
             self.log.info("worth flipping %s", fields(
                 passed=looked.get("passed"), priced=looked.get("priced"),
                 seconds=round(time.monotonic() - started, 1)))
-            # The slow option: what the fast list leaves out, over the week.
-            at = time.monotonic()
-            slow_rows, slow_looked = find_slow(archive_dir=archive, moves=self.moves,
-                                               reference_dir=self.settings.reference.directory,
-                                               items=graph.reference.items, now=now,
-                                               fast_ids=[f.item_id for f in rows])
-            self.log.info("slow flips %s", fields(
-                slow=slow_looked.get("slow"), with_gain=slow_looked.get("with_gain"),
-                priced=slow_looked.get("priced"), seconds=round(time.monotonic() - at, 1)))
         except Exception as exc:                 # noqa: BLE001 - one box, never the screen
             self.log.warning("could not work out what is worth flipping: %s", exc, exc_info=True)
-        finally:
-            with self.lock:
-                self._flips = (key, rows, looked, slow_rows, slow_looked)
-                self._flips_running = False
+        with self.lock:
+            # Stored at once: the flips box waits for this list alone, never for the walk.
+            self._flips_fast = (key, rows, looked, utc_now())
+        slow_rows: list[Any] = []
+        slow_looked: dict[str, Any] = {}
+        try:
+            if graph is not None:
+                # The slow option: what the fast list leaves out, over the week.
+                at = time.monotonic()
+                slow_rows, slow_looked = find_slow(archive_dir=archive, moves=self.moves,
+                                                   reference_dir=self.settings.reference.directory,
+                                                   items=graph.reference.items, now=now,
+                                                   fast_ids=[f.item_id for f in rows])
+                self.log.info("slow flips %s", fields(
+                    slow=slow_looked.get("slow"), with_gain=slow_looked.get("with_gain"),
+                    priced=slow_looked.get("priced"), seconds=round(time.monotonic() - at, 1)))
+        except Exception as exc:                 # noqa: BLE001 - one box, never the screen
+            self.log.warning("could not work out the slow flips: %s", exc, exc_info=True)
+        with self.lock:
+            self._flips_slow = (key, slow_rows, slow_looked, utc_now())
 
     # ------------------------------------------------------- his watch list --
 
@@ -4376,6 +4415,8 @@ class AppState:
             fresh.listings_at, fresh.watch_at = was.listings_at, was.watch_at
             self.graph = graph.again_with(market=fresh)
         self.plans_are_stale()
+        # ...and the flips, fast list then slow walk, behind the screen (block 23, 2).
+        self.flips_are_stale()
         with self._jobs_lock:
             self._jobs.clear()                       # every Get more answer was priced from the old sweep
 
@@ -4394,6 +4435,8 @@ class AppState:
         with self.lock:
             if self.graph is not None:
                 self.graph = self.graph.again_with(market=fresh)
+        # A new book sweep is the other half of the pair the flips rest on (block 23, 2).
+        self.flips_are_stale()
 
     def _reload_exchange(self) -> None:
         """A newer reading of the gem exchange: the gem store's box, and nothing else.
