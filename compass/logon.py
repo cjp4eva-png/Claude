@@ -102,11 +102,29 @@ def this_user() -> str:
     return f"{domain}\\{user}" if domain and user else user
 
 
+#: How often the Compass Recorder's task starts it again while he is logged on
+#: (block 24, section 3; his words of 25 September: "just leave it at 5
+#: minutes").  With one copy at a time, Windows skips the repeat while the
+#: program runs and starts it again within five minutes of its dying.
+RECORDER_REPEAT = "PT5M"
+
+
 def definition(command: Command, user: str, *,
-               description: str = f"{SWITCH} - the switch in the Compass window's settings on this PC.") -> str:
+               description: str = f"{SWITCH} - the switch in the Compass window's settings on this PC.",
+               repeat: str = "") -> str:
     """The task, as Task Scheduler reads it: his logon only, his own rights, the
-    folder the program lives in, no time limit, no restart, one copy at a time."""
+    folder the program lives in, no time limit, one copy at a time; started again
+    every ``repeat`` (an ISO duration) while he is logged on, when one is given -
+    the Compass Recorder's - and never otherwise (the window's task)."""
     who = escape(user)
+    # The schema's order inside a trigger: Enabled, then Repetition, then the
+    # logon trigger's own UserId (Windows' own export of the old recorder task
+    # has StartBoundary before Repetition, as the schema orders them).
+    again = (f"""
+      <Repetition>
+        <Interval>{escape(repeat)}</Interval>
+        <StopAtDurationEnd>false</StopAtDurationEnd>
+      </Repetition>""" if repeat else "")
     return f"""<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
@@ -114,7 +132,7 @@ def definition(command: Command, user: str, *,
   </RegistrationInfo>
   <Triggers>
     <LogonTrigger>
-      <Enabled>true</Enabled>
+      <Enabled>true</Enabled>{again}
       <UserId>{who}</UserId>
     </LogonTrigger>
   </Triggers>
@@ -282,7 +300,7 @@ class RecorderTask(LogonTask):
         return Path(self.settings.storage.state_directory) / "recorder-program" / RECORDER_DEFINITION
 
     def definition(self) -> str:
-        return definition(self.command, self.user, description=RECORDER_DESCRIPTION)
+        return definition(self.command, self.user, description=RECORDER_DESCRIPTION, repeat=RECORDER_REPEAT)
 
     def _delete(self, name: str) -> dict[str, Any]:
         code, said = self._schtasks("/delete", "/tn", name, "/f")
@@ -323,4 +341,5 @@ class RecorderTask(LogonTask):
 
 __all__ = ["SWITCH", "TASK_NAME", "AT_LOGON", "Command", "command_for", "definition", "command_in",
            "LogonTask", "this_user", "SCRATCH_REFUSES", "RECORDER_TASK", "OLD_RECORDER_TASKS", "RecorderTask",
+           "RECORDER_REPEAT",
            "recorder_command"]

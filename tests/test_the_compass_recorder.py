@@ -107,7 +107,8 @@ class KeeperTests(unittest.TestCase):
                          (last["job"], last["did"], last["words"], last["pid"]))
 
     def test_a_frozen_job_is_ended_and_started_again(self) -> None:
-        self.program.look()
+        for job in rp.START_ORDER:                     # found running: no grace (block 24, 3)
+            self.jobs.start(job)
         job = next(j for j in rp.JOBS if j.key == "recorder")
         self.jobs.healthy(job, minutes_ago=6)
         did = self.program.look()
@@ -153,6 +154,123 @@ class KeeperTests(unittest.TestCase):
 
     def test_the_keeper_looks_every_30_seconds(self) -> None:
         self.assertEqual(30.0, rp.KEEPER_SECONDS)
+
+
+class Clock:
+    """The keeper's clock, moved by hand."""
+
+    def __init__(self) -> None:
+        self.at = _dt.datetime(2026, 9, 25, 23, 0, tzinfo=UTC)
+
+    def __call__(self) -> _dt.datetime:
+        return self.at
+
+    def forward(self, seconds: float) -> None:
+        self.at += _dt.timedelta(seconds=seconds)
+
+
+class TheGraceTests(unittest.TestCase):
+    """A job the program has just started gets 5 minutes before it can be judged
+    frozen; one it found already running gets none (block 24, section 3; items 131
+    and 132, his "Yes")."""
+
+    def setUp(self) -> None:
+        self.root = temp_root()
+        self.settings = make_settings(self.root)
+        self.state = Path(self.settings.storage.state_directory)
+        self.jobs = Jobs(self.state)
+        self.addCleanup(self.jobs.release_all)
+        self.clock = Clock()
+        self.quiet: set[str] = set()
+        self.started_clock = self.clock.at
+        self.program = rp.RecorderProgram(self.settings, start=self.start, end=self.jobs.end,
+                                          alive=self.jobs.alive, now=self.clock)
+
+    def start(self, job: rp.Job) -> int:
+        pid = self.jobs.start(job)
+        if job.key in self.quiet:                    # a slow first stamp: the old one stays
+            self.stamp(job, minutes_ago=6, of=self.started_clock)
+        else:
+            self.stamp(job)
+        return pid
+
+    def stamp(self, job: rp.Job, *, minutes_ago: float = 0.0, of: _dt.datetime | None = None) -> None:
+        at = (of or self.clock.at) - _dt.timedelta(minutes=minutes_ago)
+        job.health_path(self.state).write_text(json.dumps({job.stamp: at.isoformat()}), encoding="utf-8")
+
+    def the(self, key: str) -> rp.Job:
+        return next(j for j in rp.JOBS if j.key == key)
+
+    def test_a_job_started_here_that_writes_no_stamp_is_left_alone_for_5_minutes(self) -> None:
+        """Started at 0 s over a stamp 6 minutes old (a long stop): the looks at 30 s to
+        4 min 30 s end nothing; the look at 5 minutes ends it, in the frozen words."""
+        self.quiet, self.started_clock = {"recorder"}, self.clock.at
+        self.assertEqual(3, len(self.program.look()), "the three started at 0 s")
+        looks = 0
+        for _ in range(9):                             # 30 s ... 4 min 30 s
+            self.clock.forward(rp.KEEPER_SECONDS)
+            self.stamp(self.the("puller"))
+            self.stamp(self.the("refresh"))
+            self.assertEqual([], self.program.look())
+            looks += 1
+        self.assertEqual((9, []), (looks, self.jobs.ended))
+        self.clock.forward(rp.KEEPER_SECONDS)          # 5 min
+        self.stamp(self.the("puller"))
+        self.stamp(self.the("refresh"))
+        self.quiet = set()
+        did = self.program.look()
+        self.assertEqual([9001], self.jobs.ended)
+        self.assertEqual([rp.FROZEN_ENDED.format(name="recorder", heard=rp._clock(self.started_clock.isoformat()),
+                                                 pid=9001)], did)
+
+    def test_a_job_started_here_with_no_health_file_at_all_counts_from_its_start(self) -> None:
+        def no_file(job: rp.Job) -> int:
+            pid = self.jobs.start(job)
+            job.health_path(self.state).unlink()
+            return pid
+
+        self.program._start = no_file
+        self.program.look()
+        self.clock.forward(270)
+        self.assertEqual([], self.program.look())
+        self.clock.forward(30)
+        self.program._start = self.start
+        did = self.program.look()
+        self.assertEqual([9001, 9002, 9003], self.jobs.ended)
+        heard = rp._clock(self.started_clock.isoformat())
+        self.assertTrue(all(f" frozen, nothing heard since {heard}; ended pid " in d for d in did), did)
+
+    def test_a_job_found_running_with_a_stamp_6_minutes_old_is_ended_at_the_first_look(self) -> None:
+        for job in rp.START_ORDER:
+            self.jobs.start(job)
+            self.stamp(job)
+        self.stamp(self.the("recorder"), minutes_ago=6)
+        did = self.program.look()
+        self.assertEqual([9001], self.jobs.ended)
+        heard = rp._clock((self.clock.at - _dt.timedelta(minutes=6)).isoformat())
+        self.assertEqual([f"recorder frozen, nothing heard since {heard}; ended pid 9001 and started again"], did)
+
+    def test_a_job_found_running_with_no_health_file_is_left_alone_as_before(self) -> None:
+        for job in rp.START_ORDER:
+            self.jobs.start(job)
+            job.health_path(self.state).unlink()
+        self.clock.forward(3600)
+        self.assertEqual([], self.program.look())
+        self.assertEqual([], self.jobs.ended)
+
+    def test_start_recordings_starts_get_the_grace_too(self) -> None:
+        self.program.look()
+        self.program.stop_recording()
+        self.clock.forward(360)                        # stopped for 6 minutes
+        self.quiet, self.started_clock = {"recorder", "puller", "refresh"}, self.clock.at
+        self.program.start_recording()
+        for _ in range(9):
+            self.clock.forward(rp.KEEPER_SECONDS)
+            self.assertEqual([], self.program.look())
+        self.assertEqual([9003, 9002, 9001], self.jobs.ended, "only the three Stop recording ended")
+
+    def test_the_grace_is_5_minutes(self) -> None:
+        self.assertEqual(300.0, rp.GRACE_SECONDS)
 
 
 class ThePageTests(unittest.TestCase):
@@ -354,12 +472,34 @@ class TheLogonTaskTests(unittest.TestCase):
         self.assertNotIn("GW2 Compass Window", [c[3] for c in self.fake.calls if len(c) > 3])
         xml = self.task.definition_path().read_text(encoding="utf-16")
         for piece in ("<LogonTrigger>", "<UserId>DEDICATED-PC\\Alvar</UserId>", "<LogonType>InteractiveToken</LogonType>",
+                      # Started again every 5 minutes while he is logged on (block 24, section 3).
+                      "<Repetition>", "<Interval>PT5M</Interval>", "<StopAtDurationEnd>false</StopAtDurationEnd>",
                       "<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>",
                       "<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>",
                       "<Command>C:\\Python312\\pythonw.exe</Command>",
                       "<Arguments>\"C:\\Projects\\Claude\\Compass Recorder.pyw\"</Arguments>",
                       "<WorkingDirectory>C:\\Projects\\Claude</WorkingDirectory>"):
             self.assertIn(piece, xml)
+
+    def test_the_repeat_sits_inside_the_logon_trigger_in_the_schemas_order(self) -> None:
+        import re
+
+        with mock.patch.object(logon, "_only_under", return_value=""):
+            self.task.install()
+        xml = self.task.definition_path().read_text(encoding="utf-16")
+        trigger = re.search(r"<LogonTrigger>(.*?)</LogonTrigger>", xml, re.S).group(1)
+        order = re.findall(r"<(Enabled|Repetition|UserId)>", trigger)
+        self.assertEqual(["Enabled", "Repetition", "UserId"], order)
+        self.assertEqual(1, xml.count("<Repetition>"), "one repeat, on the one trigger")
+
+    def test_the_windows_own_task_holds_no_repeat(self) -> None:
+        """The Compass window's task, "GW2 Compass Window", is what it was: no repeat."""
+        command = logon.Command(program="C:\\Python312\\pythonw.exe",
+                                arguments='"C:\\Projects\\Claude\\Compass Window.pyw"',
+                                start_in="C:\\Projects\\Claude")
+        xml = logon.definition(command, "DEDICATED-PC\\Alvar")
+        self.assertNotIn("Repetition", xml)
+        self.assertNotIn("Interval", xml)
 
     def test_the_old_three_are_kept_when_windows_refuses_the_new_one(self) -> None:
         def refuses(argv, **kw):  # noqa: ANN001, ANN003, ANN202

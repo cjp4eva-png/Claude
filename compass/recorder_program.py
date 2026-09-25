@@ -9,6 +9,9 @@ It is the health window grown into the launcher.  Double-click it and:
 * one that has died is started again, and one that is alive but has said nothing for
   as long as the refresh job's keeper allows (``cli.REFRESH_FROZEN_MINUTES``) is ended
   and started again;
+* a job this program has just started gets GRACE_SECONDS (5 minutes) before it can
+  be judged frozen - its first stamp may be slow after a long stop or a logon after a
+  long shutdown (block 24, section 3); one it found already running gets none;
 * their health is shown, the same rows the health window showed;
 * closing the window hides it: the program and the jobs run on, and double-clicking
   Compass Recorder again brings the same window back to the front;
@@ -51,6 +54,9 @@ FOOTER = ("Closing this window hides it; the recording goes on. Double-click Com
           "back.")
 #: How often the keeper asks each job's lock.
 KEEPER_SECONDS = 30.0
+#: How long a job this program started is never judged frozen, missing stamp or old
+#: (block 24, section 3; his "Yes" of 25 September).  Kept in the program, not on disk.
+GRACE_SECONDS = 300.0
 #: Where this program keeps its own files, in the state folder.
 STATE_DIRNAME = "recorder-program"
 LOCK_FILENAME = "program.lock"
@@ -224,6 +230,9 @@ class RecorderProgram:
         self.lock_: Any = None
         self.port: int | None = None
         self.started_at = self.now()
+        #: When THIS program started each job - the keeper's starts and "Start
+        #: recording"'s - for the grace (block 24, section 3).
+        self.started_jobs: dict[str, _dt.datetime] = {}
         self.events: list[dict[str, Any]] = []
         self._stop = threading.Event()
         self._busy = threading.Lock()
@@ -294,7 +303,10 @@ class RecorderProgram:
 
     def look(self) -> list[str]:
         """One look at the three: start one not running, replace one frozen.  Nothing
-        while he has stopped the recording.  Returns what it did, in its own words."""
+        while he has stopped the recording.  A job this program started less than
+        GRACE_SECONDS ago is never judged frozen, and one it started that has written no
+        stamp since counts from its start; one it found running is judged by its stamp
+        alone, as before.  Returns what it did, in its own words."""
         from .cli import REFRESH_FROZEN_MINUTES
 
         did: list[str] = []
@@ -306,7 +318,12 @@ class RecorderProgram:
                 if not is_running(job, self.state):
                     did.append(self._start_one(job, NOT_RUNNING.format(name=job.name)))
                     continue
+                began = self.started_jobs.get(job.key)
+                if began is not None and (self.now() - began).total_seconds() < GRACE_SECONDS:
+                    continue
                 heard = _health_stamp(job, self.state)
+                if began is not None and (heard is None or heard < began):
+                    heard = began
                 if heard is None or (self.now() - heard).total_seconds() < REFRESH_FROZEN_MINUTES * 60:
                     continue
                 pid = job_pid(job, self.state)
@@ -352,6 +369,7 @@ class RecorderProgram:
             said = COULD_NOT_START.format(name=job.name, why=why)
             self._said(job, "could not start", said, warn=True)
             return said
+        self.started_jobs[job.key] = self.now()
         self._said(job, "started", words, pid=pid)
         return words
 
@@ -445,6 +463,6 @@ def allow_to_the_front(pid: int) -> None:
         pass
 
 
-__all__ = ["PROGRAM", "HEADING", "LAUNCHER", "FOOTER", "KEEPER_SECONDS", "JOBS", "Job", "RecorderProgram",
+__all__ = ["PROGRAM", "HEADING", "LAUNCHER", "FOOTER", "KEEPER_SECONDS", "GRACE_SECONDS", "JOBS", "Job", "RecorderProgram",
            "AlreadyOpen", "stopped", "stopped_words", "menu", "is_running", "job_pid", "STOP", "START", "STOPPED_CHIP",
            "STOPPED_BY_YOU", "NOTHING_RECORDED", "NOT_RUNNING", "MENU_BUTTON"]
