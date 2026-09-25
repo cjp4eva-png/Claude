@@ -25,7 +25,8 @@
     top.appendChild(el("div", "hname", r.name));
     top.appendChild(el("div", "hchip hchip-" + r.tone, r.chip));
     box.appendChild(top);
-    if (r.saying) box.appendChild(el("div", "hsaying" + (r.problem ? " bad" : ""), r.saying));
+    if (r.saying) box.appendChild(el("div", "hsaying" + (r.problem ? " bad" : "") + (r.muted ? " muted" : ""),
+                                     r.saying));
     (r.notes || []).forEach(function (note) {
       box.appendChild(el("div", "hnote", note));
     });
@@ -46,9 +47,40 @@
     rows.forEach(function (r) { into.appendChild(make(r)); });
   }
 
+  // The Compass Recorder's menu: one small button, and under it the two items;
+  // the one that does not apply now is greyed.  A click asks the program, and the
+  // page is read again with its answer (block 23, section 3d).
+  var menuOpen = false;
+  function menuFor(m) {
+    var host = $("h-menu");
+    host.hidden = !m;
+    host.innerHTML = "";
+    if (!m) return;
+    var button = el("button", "hmenubtn", m.button);
+    button.type = "button";
+    button.title = m.title || "";
+    button.addEventListener("click", function () { menuOpen = !menuOpen; menuFor(m); });
+    host.appendChild(button);
+    if (!menuOpen) return;
+    var list = el("div", "hmenulist");
+    (m.items || []).forEach(function (item) {
+      var b = el("button", "hmenuitem", item.label);
+      b.type = "button";
+      b.disabled = !item.enabled;
+      b.dataset.key = item.key;
+      b.addEventListener("click", function () {
+        menuOpen = false;
+        fetch("/api/recorder/" + item.key, { method: "POST", body: "{}" })
+          .then(function () { load(); }).catch(function () { load(); });
+      });
+      list.appendChild(b);
+    });
+    host.appendChild(list);
+  }
+
   function show(d) {
-    document.title = "Compass on " + d.machine;
-    $("h-title").textContent = "Compass on " + d.machine;
+    document.title = d.title;
+    $("h-title").textContent = d.title;
     $("h-state").textContent = d.header;
     $("h-state").className = "hstate " + (d.problems.length ? "bad" : "ok");
     $("h-clock").textContent = d.clock;
@@ -58,6 +90,7 @@
     fill("h-data", d.data, cell);
     fill("h-drops", d.drops, row);
     $("h-footer").textContent = d.footer;
+    menuFor(d.menu || null);
 
     // The taskbar flashes once for each NEW problem, and never again for one
     // that is already on the screen: a window that flashes every minute is a

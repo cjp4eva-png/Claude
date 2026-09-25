@@ -1,0 +1,447 @@
+"""The Compass Recorder: ONE program on DEDICATED-PC that keeps the recording going
+(block 23, section 3; list item 123, his decision of 25 September 09:2x: "Compass" is
+the window with the tabs on every PC, "Compass Recorder" is this).
+
+It is the health window grown into the launcher.  Double-click it and:
+
+* the three background jobs - the market recorder, the gw2.app puller and the refresh
+  job - are started if they are not running, at once and every 30 seconds after;
+* one that has died is started again, and one that is alive but has said nothing for
+  as long as the refresh job's keeper allows (``cli.REFRESH_FROZEN_MINUTES``) is ended
+  and started again;
+* their health is shown, the same rows the health window showed;
+* closing the window hides it: the program and the jobs run on, and double-clicking
+  Compass Recorder again brings the same window back to the front;
+* "Stop recording", behind the page's menu, ends the three and keeps them ended until
+  "Start recording" - the only way to stop them, and never the window's close button.
+
+The three jobs stay what they are: their own processes, their own locks, logs and
+health files.  This program only asks each one's lock whether it runs, starts one the
+way ``python -m compass market start`` does (its windowless launcher, detached), and
+ends one with the same ``end_process`` the refresh job's keeper uses.  The puller's
+own keeper of the refresh job stays: two keepers meet at the lock, and a second copy
+exits at once, as it always has.
+
+Every start, end and reason is one line in the log and one line in this program's own
+health file (``state/recorder-program/health.json``).
+"""
+
+from __future__ import annotations
+
+import datetime as _dt
+import json
+import os
+import threading
+import urllib.request
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Callable
+
+from gw2api.clock import utc_now
+from gw2api.observability import get_logger
+
+#: The program's name, as the window's title bar and taskbar say it.
+PROGRAM = "Compass Recorder"
+#: The page's heading: the program and the machine it runs on, the name never typed in.
+HEADING = "Compass Recorder on {machine}"
+#: What double-clicking starts, beside the other launchers in the program's folder.
+LAUNCHER = "Compass Recorder.pyw"
+#: The page's footer sentence, his expected behaviour word for word (block 23, 3f).
+FOOTER = ("Closing this window hides it; the recording goes on. Double-click Compass Recorder to bring it "
+          "back.")
+#: How often the keeper asks each job's lock.
+KEEPER_SECONDS = 30.0
+#: Where this program keeps its own files, in the state folder.
+STATE_DIRNAME = "recorder-program"
+LOCK_FILENAME = "program.lock"
+#: The first copy's pid and port, beside its lock: what a second copy asks.
+OPEN_FILENAME = "program.json"
+HEALTH_FILENAME = "health.json"
+#: The flag "Stop recording" writes, so the keeper starts nothing until "Start recording".
+STOPPED_FILENAME = "stopped.json"
+#: How many of the latest starts and ends the health file keeps.
+EVENTS_KEPT = 50
+
+#: The menu, in the page's words (block 23, section 3d): one small button, two items.
+MENU_BUTTON = "..."
+MENU_TITLE = "recording"
+STOP = "Stop recording"
+START = "Start recording"
+#: The rows while he has stopped the recording: muted, never red - red is for a
+#: fault he did not ask for.
+STOPPED_CHIP = "stopped"
+STOPPED_BY_YOU = "stopped by you at {clock}"
+NOTHING_RECORDED = "nothing is recorded until you start it again"
+
+#: What the log and the health file say, one line each.
+NOT_RUNNING = "{name} not running; started"
+FROZEN_ENDED = "{name} frozen, nothing heard since {heard}; ended pid {pid} and started again"
+ENDED_BY_YOU = "{name} ended: you stopped recording"
+STARTED_BY_YOU = "{name} started: you started recording"
+COULD_NOT_START = "{name} not running; could not start it: {why}"
+COULD_NOT_END = "{name} could not be ended (pid {pid})"
+
+
+@dataclass(frozen=True)
+class Job:
+    """One of the three background jobs, as this program sees it: its lock and pid
+    file, its health file and the stamp in it that says it is alive, and the
+    launcher that starts it."""
+
+    key: str
+    name: str
+    launcher: str                 # cli.LAUNCHERS key: market, gw2app, refresh
+    folder: str                   # under the state folder
+    lock: str
+    health: str
+    stamp: str                    # the health file's "I am alive" time
+
+    def lock_path(self, state: Path) -> Path:
+        return state / self.folder / self.lock
+
+    def pid_path(self, state: Path) -> Path:
+        return self.lock_path(state).with_suffix(".pid")
+
+    def health_path(self, state: Path) -> Path:
+        return state / self.folder / self.health
+
+
+#: In the order "Stop recording" ends them: the refresh job, the puller, the recorder.
+JOBS: tuple[Job, ...] = (
+    Job("refresh", "refresh job", "refresh", "refresh", "refresh.lock", "health.json", "written_at"),
+    Job("puller", "puller", "gw2app", "gw2app", "puller.lock", "health.json", "written_at"),
+    Job("recorder", "recorder", "market", "market", "recorder.lock", "market-health.json", "checked_at"),
+)
+#: ...and the order they are started in.
+START_ORDER: tuple[Job, ...] = tuple(reversed(JOBS))
+
+
+class AlreadyOpen(Exception):
+    """A Compass Recorder already runs on this PC."""
+
+
+def state_dir(settings: Any) -> Path:
+    return Path(settings.storage.state_directory)
+
+
+def program_dir(settings: Any) -> Path:
+    return state_dir(settings) / STATE_DIRNAME
+
+
+def stopped(settings: Any) -> dict[str, Any] | None:
+    """When he stopped the recording, or None while it runs."""
+    try:
+        said = json.loads((program_dir(settings) / STOPPED_FILENAME).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return said if isinstance(said, dict) else {}
+
+
+def _clock(stamp: Any) -> str:
+    try:
+        at = _dt.datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+    except ValueError:
+        return "?"
+    return at.astimezone().strftime("%H:%M")
+
+
+def stopped_words(settings: Any) -> str:
+    """"stopped by you at 15:42", or "" while the recording runs."""
+    said = stopped(settings)
+    return "" if said is None else STOPPED_BY_YOU.format(clock=_clock(said.get("at")))
+
+
+def menu(settings: Any) -> dict[str, Any]:
+    """The page's menu: the button and its two items, the one that applies enabled."""
+    recording = stopped(settings) is None
+    return {"button": MENU_BUTTON, "title": MENU_TITLE,
+            "items": [{"key": "stop", "label": STOP, "enabled": recording},
+                      {"key": "start", "label": START, "enabled": not recording}]}
+
+
+def is_running(job: Job, state: Path) -> bool:
+    """Whether the job holds its lock right now - the exact question, asked of the
+    operating system, as the puller's keeper asks it of the refresh job."""
+    from .market import InstanceLock, RecorderAlreadyRunning
+
+    try:
+        lock = InstanceLock(job.lock_path(state)).acquire(note="checking")
+    except RecorderAlreadyRunning:
+        return True
+    except OSError:
+        return False
+    lock.release()
+    return False
+
+
+def _health_stamp(job: Job, state: Path) -> _dt.datetime | None:
+    try:
+        said = json.loads(job.health_path(state).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    raw = str((said or {}).get(job.stamp) or "") if isinstance(said, dict) else ""
+    try:
+        at = _dt.datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return at if at.tzinfo else at.replace(tzinfo=_dt.timezone.utc)
+
+
+def job_pid(job: Job, state: Path) -> int | None:
+    """The job's own pid, from its lock's sidecar - never one a check wrote there."""
+    from .processes import pid_in
+
+    path = job.pid_path(state)
+    try:
+        if "checking" in path.read_text(encoding="utf-8"):
+            return None
+    except OSError:
+        return None
+    pid = pid_in(path)
+    return None if pid in (None, os.getpid()) else pid
+
+
+class RecorderProgram:
+    """The keeper, the stop and start, and the one-copy rule of the Compass Recorder.
+
+    ``start`` and ``end`` are how a job is started and ended; a test hands in its own.
+    """
+
+    def __init__(self, settings: Any, *, config: str | None = None, log: Any = None,
+                 start: Callable[[Job], int | None] | None = None,
+                 end: Callable[[int], bool] | None = None,
+                 alive: Callable[[int], bool] | None = None,
+                 now: Callable[[], _dt.datetime] | None = None) -> None:
+        self.settings = settings
+        self.config = config
+        self.log = log or get_logger("recorder-program")
+        self.state = state_dir(settings)
+        self.folder = program_dir(settings)
+        self._start = start or self._start_detached
+        self._end = end
+        self._alive = alive
+        self.now = now or utc_now
+        self.lock_: Any = None
+        self.port: int | None = None
+        self.started_at = self.now()
+        self.events: list[dict[str, Any]] = []
+        self._stop = threading.Event()
+        self._busy = threading.Lock()
+        #: The window's own "show yourself" and "are you shown", set once it exists.
+        self.show_window: Callable[[], Any] | None = None
+        self.window_visible: Callable[[], bool] | None = None
+
+    # -- one copy -----------------------------------------------------------------
+
+    def claim(self) -> None:
+        """Hold the program's lock, or raise AlreadyOpen when a first copy holds it."""
+        from .market import InstanceLock, RecorderAlreadyRunning
+
+        try:
+            self.lock_ = InstanceLock(self.folder / LOCK_FILENAME).acquire(note="run")
+        except RecorderAlreadyRunning as exc:
+            raise AlreadyOpen(str(exc)) from None
+
+    def opened_on(self, port: int) -> None:
+        """The window's port is known: written beside the pid, and the keeper starts."""
+        self.port = int(port)
+        self._write_open()
+        self.write_health()
+        threading.Thread(target=self.keep, name="compass-recorder-keeper", daemon=True).start()
+
+    def _write_open(self) -> None:
+        from .processes import machine_name
+
+        said = {"pid": os.getpid(), "port": self.port, "started_at": self.started_at.isoformat(),
+                "machine": machine_name().upper()}
+        path = self.folder / OPEN_FILENAME
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(said), encoding="utf-8")
+
+    def ask_the_first_to_show(self, *, timeout: float = 3.0) -> bool:
+        """A second copy: let the first come to the front, ask it to show itself on its
+        own port, and say whether it answered.  The second copy exits after this."""
+        try:
+            said = json.loads((self.folder / OPEN_FILENAME).read_text(encoding="utf-8"))
+            pid, port = int(said["pid"]), int(said["port"])
+        except (OSError, ValueError, KeyError, TypeError):
+            return False
+        allow_to_the_front(pid)
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/show", timeout=timeout) as answer:
+                return answer.status == 200
+        except OSError:
+            return False
+
+    def show(self) -> bool:
+        """Asked by a second copy: the window shown and brought to the front."""
+        if self.show_window is None:
+            return False
+        self.show_window()
+        return True
+
+    # -- the keeper ------------------------------------------------------------------
+
+    def keep(self) -> None:
+        """At start and every KEEPER_SECONDS until the program ends."""
+        while not self._stop.is_set():
+            try:
+                self.look()
+            except Exception as exc:  # noqa: BLE001 - the keeper keeps going; the next look tries again
+                self.log.warning("the keeper could not look at the jobs: %s", exc, exc_info=True)
+            if self._stop.wait(KEEPER_SECONDS):
+                return
+
+    def look(self) -> list[str]:
+        """One look at the three: start one not running, replace one frozen.  Nothing
+        while he has stopped the recording.  Returns what it did, in its own words."""
+        from .cli import REFRESH_FROZEN_MINUTES
+
+        did: list[str] = []
+        with self._busy:
+            if stopped(self.settings) is not None:
+                self.write_health()
+                return did
+            for job in START_ORDER:
+                if not is_running(job, self.state):
+                    did.append(self._start_one(job, NOT_RUNNING.format(name=job.name)))
+                    continue
+                heard = _health_stamp(job, self.state)
+                if heard is None or (self.now() - heard).total_seconds() < REFRESH_FROZEN_MINUTES * 60:
+                    continue
+                pid = job_pid(job, self.state)
+                if pid is None or not self._is_alive(pid):
+                    continue
+                if not self._end_one(job, pid):
+                    continue
+                did.append(self._start_one(job, FROZEN_ENDED.format(name=job.name, heard=_clock(heard.isoformat()),
+                                                                    pid=pid)))
+            self.write_health()
+        return did
+
+    def _is_alive(self, pid: int) -> bool:
+        if self._alive is not None:
+            return bool(self._alive(pid))
+        from .processes import look_at
+
+        return look_at(pid) is not None
+
+    def _end_one(self, job: Job, pid: int) -> bool:
+        import time
+
+        from .cli import end_process
+
+        ended = (self._end or end_process)(int(pid))
+        if not ended:
+            self._said(job, "could not end", COULD_NOT_END.format(name=job.name, pid=pid), warn=True)
+            return False
+        for _ in range(50):                               # the lock goes with the process
+            if not is_running(job, self.state):
+                break
+            time.sleep(0.2)
+        return True
+
+    def _start_one(self, job: Job, words: str) -> str:
+        try:
+            pid = self._start(job)
+        except Exception as exc:  # noqa: BLE001 - said, and tried again at the next look
+            pid, why = None, f"{exc.__class__.__name__}: {exc}"
+        else:
+            why = "" if pid else "the launcher did not start"
+        if not pid:
+            said = COULD_NOT_START.format(name=job.name, why=why)
+            self._said(job, "could not start", said, warn=True)
+            return said
+        self._said(job, "started", words, pid=pid)
+        return words
+
+    def _start_detached(self, job: Job) -> int | None:
+        from .cli import start_job
+
+        return start_job(job.launcher, config=self.config)
+
+    def _said(self, job: Job, did: str, words: str, *, pid: int | None = None, warn: bool = False) -> None:
+        (self.log.warning if warn else self.log.info)("%s%s", words, f" (pid {pid})" if pid else "")
+        self.events.append({"at": self.now().isoformat(), "job": job.key, "did": did, "words": words,
+                            **({"pid": pid} if pid else {})})
+        del self.events[:-EVENTS_KEPT]
+
+    # -- stop and start -----------------------------------------------------------------
+
+    def stop_recording(self) -> dict[str, Any]:
+        """"Stop recording": the flag first, so the keeper starts nothing, then the three
+        ended - the refresh job, the puller, the recorder - and ended again for up to ten
+        seconds if one comes back (the puller's keeper may start the refresh job in the
+        instant before the puller itself goes)."""
+        import time
+
+        with self._busy:
+            self.folder.mkdir(parents=True, exist_ok=True)
+            (self.folder / STOPPED_FILENAME).write_text(
+                json.dumps({"at": self.now().isoformat(), "by": "you"}), encoding="utf-8")
+            ends = time.monotonic() + 10.0
+            while True:
+                left = [job for job in JOBS if is_running(job, self.state)]
+                for job in left:
+                    pid = job_pid(job, self.state)
+                    if pid is not None and self._end_one(job, pid):
+                        self._said(job, "ended", ENDED_BY_YOU.format(name=job.name), pid=pid)
+                if not left or time.monotonic() > ends:
+                    break
+                time.sleep(0.2)
+            self.write_health()
+        return self.status()
+
+    def start_recording(self) -> dict[str, Any]:
+        """"Start recording": the flag gone, and the three started at once."""
+        with self._busy:
+            try:
+                (self.folder / STOPPED_FILENAME).unlink()
+            except FileNotFoundError:
+                pass
+            for job in START_ORDER:
+                if not is_running(job, self.state):
+                    self._start_one(job, STARTED_BY_YOU.format(name=job.name))
+            self.write_health()
+        return self.status()
+
+    def status(self) -> dict[str, Any]:
+        return {"ok": True, "recording": stopped(self.settings) is None, "menu": menu(self.settings),
+                "stopped": stopped_words(self.settings)}
+
+    # -- its own health file -------------------------------------------------------------
+
+    def write_health(self) -> None:
+        from .processes import machine_name
+
+        said = {"written_at": self.now().isoformat(), "machine": machine_name().upper(), "pid": os.getpid(),
+                "port": self.port, "started_at": self.started_at.isoformat(),
+                "recording": stopped(self.settings) is None, "stopped": stopped(self.settings),
+                "events": list(self.events)}
+        path = self.folder / HEALTH_FILENAME
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            part = path.with_name(path.name + ".part")
+            part.write_text(json.dumps(said, indent=1), encoding="utf-8")
+            part.replace(path)
+        except OSError as exc:
+            self.log.warning("the Compass Recorder's health file could not be written: %s", exc)
+
+    def close(self) -> None:
+        self._stop.set()
+
+
+def allow_to_the_front(pid: int) -> None:
+    """Let the first copy bring its window to the front: Windows lets only the program
+    he just double-clicked do that, and hands the right on when asked."""
+    try:
+        import ctypes
+
+        ctypes.windll.user32.AllowSetForegroundWindow(int(pid))
+    except (AttributeError, OSError):
+        pass
+
+
+__all__ = ["PROGRAM", "HEADING", "LAUNCHER", "FOOTER", "KEEPER_SECONDS", "JOBS", "Job", "RecorderProgram",
+           "AlreadyOpen", "stopped", "stopped_words", "menu", "is_running", "job_pid", "STOP", "START", "STOPPED_CHIP",
+           "STOPPED_BY_YOU", "NOTHING_RECORDED", "NOT_RUNNING", "MENU_BUTTON"]

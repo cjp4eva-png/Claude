@@ -27,6 +27,13 @@ No VBS, no wscript, no hidden launcher: Defender flags them.
 
 A scratch run (compass.publish.ONLY_UNDER_ENV set: every test, every served
 scratch window) never registers or deletes a task: it says so and stops.
+
+The Compass Recorder has one task of its own (block 23, section 3e):
+"GW2 Compass Recorder", at his logon, running "Compass Recorder.pyw" in the
+program's folder with pythonw, built the same way.  Registering it removes the
+three tasks it replaces - "GW2 Compass Market Recorder", "GW2 Compass gw2app
+Puller" and "GW2 Compass Health Window" - which nothing in the repository ever
+registered: they were made by hand.  "GW2 Compass Window" is never touched by it.
 """
 
 from __future__ import annotations
@@ -95,14 +102,15 @@ def this_user() -> str:
     return f"{domain}\\{user}" if domain and user else user
 
 
-def definition(command: Command, user: str) -> str:
+def definition(command: Command, user: str, *,
+               description: str = f"{SWITCH} - the switch in the Compass window's settings on this PC.") -> str:
     """The task, as Task Scheduler reads it: his logon only, his own rights, the
     folder the program lives in, no time limit, no restart, one copy at a time."""
     who = escape(user)
     return f"""<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
-    <Description>{escape(SWITCH)} - the switch in the Compass window's settings on this PC.</Description>
+    <Description>{escape(description)}</Description>
   </RegistrationInfo>
   <Triggers>
     <LogonTrigger>
@@ -234,5 +242,85 @@ class LogonTask:
         return {"ok": code == 0, "problem": problem, **self.state()}
 
 
+# -- the Compass Recorder's task (block 23, section 3e) --------------------------------
+
+RECORDER_TASK = "GW2 Compass Recorder"
+#: The three it replaces, removed when it is registered - never before.
+OLD_RECORDER_TASKS = ("GW2 Compass Market Recorder", "GW2 Compass gw2app Puller", "GW2 Compass Health Window")
+RECORDER_DESCRIPTION = ("Compass Recorder - keeps the market recorder, the gw2.app puller and the refresh job "
+                        "running on this PC.")
+RECORDER_DEFINITION = "recorder-task.xml"
+REGISTERED = "\"{name}\" registered: at your logon, {command}"
+REMOVED = "\"{name}\" removed"
+NOT_THERE = "\"{name}\" was not there"
+KEPT_THE_OLD = "the three old tasks were kept, because \"{name}\" could not be registered"
+
+
+def recorder_command(*, executable: str | None = None,
+                     program_folder: str | os.PathLike[str] | None = None) -> Command:
+    """pythonw "Compass Recorder.pyw", started in the program's folder: the program
+    reads the settings file the launchers always read."""
+    from .recorder_program import LAUNCHER
+
+    runtime = Path(executable or sys.executable)
+    windowless = runtime.with_name("pythonw.exe")
+    program = windowless if windowless.is_file() else runtime
+    folder = Path(program_folder) if program_folder is not None else Path(__file__).resolve().parent.parent
+    return Command(program=str(program), arguments=f'"{folder / LAUNCHER}"', start_in=str(folder))
+
+
+class RecorderTask(LogonTask):
+    """"GW2 Compass Recorder": registered, the old three removed after it; or removed.
+
+    ``run`` is subprocess.run; a test hands in a fake schtasks that records the calls."""
+
+    def __init__(self, settings: Any, *, run: Callable[..., Any] | None = None, log: Any = None,
+                 user: str | None = None, command: Command | None = None) -> None:
+        super().__init__(settings, run=run, log=log, user=user, command=command or recorder_command())
+
+    def definition_path(self) -> Path:
+        return Path(self.settings.storage.state_directory) / "recorder-program" / RECORDER_DEFINITION
+
+    def definition(self) -> str:
+        return definition(self.command, self.user, description=RECORDER_DESCRIPTION)
+
+    def _delete(self, name: str) -> dict[str, Any]:
+        code, said = self._schtasks("/delete", "/tn", name, "/f")
+        if code == 0:
+            return {"ok": True, "words": REMOVED.format(name=name)}
+        held, _ = self._schtasks("/query", "/tn", name)
+        if held != 0:
+            return {"ok": True, "words": NOT_THERE.format(name=name)}
+        return {"ok": False, "words": f"{name}: " + WINDOWS_SAID.format(said=said or f"exit code {code}")}
+
+    def install(self) -> dict[str, Any]:
+        """Register the one task, then remove the three it replaces."""
+        if _only_under():
+            return {"ok": False, "lines": [{"ok": False, "words": SCRATCH_REFUSES}]}
+        path = self.definition_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # Task Scheduler reads a definition written as UTF-16, as it writes its own.
+        path.write_text(self.definition(), encoding="utf-16")
+        code, said = self._schtasks("/create", "/tn", RECORDER_TASK, "/xml", str(path), "/f")
+        if code != 0:
+            lines = [{"ok": False, "words": f"{RECORDER_TASK}: " + WINDOWS_SAID.format(said=said or f"exit code {code}")},
+                     {"ok": True, "words": KEPT_THE_OLD.format(name=RECORDER_TASK)}]
+            return {"ok": False, "lines": lines}
+        lines = [{"ok": True, "words": REGISTERED.format(name=RECORDER_TASK, command=self.command.words())}]
+        lines += [self._delete(name) for name in OLD_RECORDER_TASKS]
+        if self.log is not None:
+            for line in lines:
+                self.log.info("recorder task: %s", line["words"])
+        return {"ok": all(line["ok"] for line in lines), "lines": lines}
+
+    def remove(self) -> dict[str, Any]:
+        """Remove the one task; the old three are not put back."""
+        if _only_under():
+            return {"ok": False, "lines": [{"ok": False, "words": SCRATCH_REFUSES}]}
+        line = self._delete(RECORDER_TASK)
+        return {"ok": line["ok"], "lines": [line]}
+
+
 __all__ = ["SWITCH", "TASK_NAME", "AT_LOGON", "Command", "command_for", "definition", "command_in",
-           "LogonTask", "this_user", "SCRATCH_REFUSES"]
+           "LogonTask", "this_user", "SCRATCH_REFUSES", "RECORDER_TASK", "OLD_RECORDER_TASKS", "RecorderTask",
+           "recorder_command"]

@@ -6192,7 +6192,15 @@ class CompassHandler(BaseHTTPRequestHandler):
                 self._file(WEB_DIR / "health.html")
             elif path == "/api/health":
                 from .health import picture
-                self._json(picture(state.settings))
+                program = getattr(state, "recorder_program", None)
+                self._json(picture(state.settings, recorder=program is not None))
+            elif path == "/show" and getattr(state, "recorder_program", None) is not None:
+                # A second Compass Recorder asks the first to show itself (block 23, 3c).
+                self._json({"ok": state.recorder_program.show()})
+            elif path == "/api/recorder" and getattr(state, "recorder_program", None) is not None:
+                program = state.recorder_program
+                seen = getattr(program, "window_visible", None)
+                self._json({**program.status(), "window_visible": bool(seen()) if seen else None})
             elif path.startswith("/map-picture/"):
                 # The wiki's own picture of a map the tile service has none of.
                 self._map_picture(state, path[len("/map-picture/"):])
@@ -6547,6 +6555,14 @@ class CompassHandler(BaseHTTPRequestHandler):
             body = json.loads(raw.decode("utf-8")) if raw else {}
         except (UnicodeDecodeError, json.JSONDecodeError):
             self._json({"error": "the request was not JSON"}, 400)
+            return
+        if parsed.path in ("/api/recorder/stop", "/api/recorder/start"):
+            # The Compass Recorder's menu (block 23, section 3d): only its own page asks.
+            program = getattr(self.state, "recorder_program", None)
+            if program is None:
+                self._json({"error": "not found"}, 404)
+                return
+            self._json(program.stop_recording() if parsed.path.endswith("/stop") else program.start_recording())
             return
         if parsed.path == "/api/health/flash":
             # The page asks the window to flash its taskbar button once, for a

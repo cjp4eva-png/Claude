@@ -501,6 +501,41 @@ LAUNCHERS = {"market": "Market Recorder (no window).pyw", "gw2app": "gw2app Pull
              "refresh": "Refresh Job (no window).pyw"}
 
 
+def start_job(which: str, *, config: str | None = None) -> tuple[int | None, bool, str]:
+    """Start one background job through its windowless launcher, detached: its pid,
+    whether it left the launching program's process group, and why not, if it did not
+    start.  ``config`` names the settings file it reads (the Compass Recorder hands on
+    its own, block 23, section 3); the launcher itself is unchanged - the settings take
+    the file from GW2_CONFIG when no --config is given."""
+    import subprocess
+
+    from gw2api.settings import CONFIG_PATH_ENV
+
+    launcher = Path(__file__).resolve().parent.parent / LAUNCHERS[which]
+    if not launcher.is_file():
+        return None, False, f"Cannot find {launcher.name} beside the program."
+    runtime = Path(sys.executable)
+    pythonw = runtime.with_name("pythonw.exe")
+    if not pythonw.is_file():
+        pythonw = runtime                      # no windowless runtime here: the console one still works
+    env = dict(os.environ)
+    if config:
+        env[CONFIG_PATH_ENV] = str(Path(config).resolve())
+    flags = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB
+    command = [str(pythonw), str(launcher)]
+    for attempt_flags in (flags, flags & ~CREATE_BREAKAWAY_FROM_JOB):
+        try:
+            process = subprocess.Popen(command, creationflags=attempt_flags, close_fds=True,
+                                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                       cwd=str(launcher.parent), env=env)
+        except OSError as exc:
+            if attempt_flags is flags:
+                continue                       # this job forbids breakaway; take what we can get
+            return None, False, f"Could not start it: {exc}"
+        return process.pid, bool(attempt_flags & CREATE_BREAKAWAY_FROM_JOB), ""
+    return None, False, "Could not start it."
+
+
 def _start_detached(which: str) -> int:
     """Start a background process so that nothing about who asked can reach it.
 
@@ -510,35 +545,15 @@ def _start_detached(which: str) -> int:
     because pythonw.exe is a windowed program with no message loop and cannot
     answer a shutdown request.  Started this way it is in no one's tree.
     """
-    import subprocess
-
-    launcher = Path(__file__).resolve().parent.parent / LAUNCHERS[which]
-    if not launcher.is_file():
-        print(f"{BAD} Cannot find {launcher.name} beside the program.")
+    pid, broke_away, problem = start_job(which)
+    if pid is None:
+        print(f"{BAD} {problem}")
         return 1
-    runtime = Path(sys.executable)
-    pythonw = runtime.with_name("pythonw.exe")
-    if not pythonw.is_file():
-        pythonw = runtime                      # no windowless runtime here: the console one still works
-    flags = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB
-    command = [str(pythonw), str(launcher)]
-    for attempt_flags in (flags, flags & ~CREATE_BREAKAWAY_FROM_JOB):
-        try:
-            process = subprocess.Popen(command, creationflags=attempt_flags, close_fds=True,
-                                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                       cwd=str(launcher.parent))
-        except OSError as exc:
-            if attempt_flags is flags:
-                continue                       # this job forbids breakaway; take what we can get
-            print(f"{BAD} Could not start it: {exc}")
-            return 1
-        broke_away = attempt_flags & CREATE_BREAKAWAY_FROM_JOB
-        print(f"{OK} Started, no window, pid {process.pid}."
-              + ("" if broke_away else "  (It could not leave the launching program's process group,"
-                                       " so close that program's window rather than ending it abruptly.)"))
-        print("       It writes to the log; a second copy would exit at once, so this is safe to repeat.")
-        return 0
-    return 1
+    print(f"{OK} Started, no window, pid {pid}."
+          + ("" if broke_away else "  (It could not leave the launching program's process group,"
+                                   " so close that program's window rather than ending it abruptly.)"))
+    print("       It writes to the log; a second copy would exit at once, so this is safe to repeat.")
+    return 0
 
 
 def cmd_market_start(args: argparse.Namespace) -> int:
@@ -2471,13 +2486,20 @@ def cmd_health(args: argparse.Namespace) -> int:
     own taskbar button and starts on its own at logon.  It reads the health
     files, the process list, the reference manifest, the NAS folder, the drop
     archive and Task Scheduler, and writes nothing anywhere.
+
+    On the PC that records it is the Compass Recorder (block 23, section 3): it
+    also keeps the three background jobs running, and closing it hides it.  On a
+    PC that only views it is the health window it always was.
     """
     from .processes import machine_name
+    from .viewer import is_viewer
 
     settings = load_settings(args.config)
     configure_logging(replace(settings.logging, console=not getattr(args, "quiet", False)),
                       secrets=[settings.api_key] if settings.api_key else [],
                       filename=log_file_for(role="health"))
+    if not is_viewer(settings):
+        return _the_compass_recorder(args, settings)
     title = f"Compass on {machine_name().upper()}"
     print(f"{OK} Opening {title}. Close the window to stop.")
     error = run_window(settings, path="/health", title=title, load_data=False,
@@ -2488,6 +2510,59 @@ def cmd_health(args: argparse.Namespace) -> int:
         return 1
     print(f"{OK} Window closed.")
     return 0
+
+
+def _the_compass_recorder(args: argparse.Namespace, settings: Settings) -> int:
+    """The Compass Recorder: one copy on this PC.  A second one asks the first to
+    show itself and exits at once."""
+    from .recorder_program import PROGRAM, AlreadyOpen, RecorderProgram
+
+    program = RecorderProgram(settings, config=args.config)
+    try:
+        program.claim()
+    except AlreadyOpen:
+        shown = program.ask_the_first_to_show()
+        program.log.info("a second %s was opened; %s", PROGRAM,
+                         "the first one was brought to the front" if shown else "the first one did not answer")
+        print(f"{INFO} {PROGRAM} is already running on this computer; "
+              + ("its window was brought to the front." if shown else "it did not answer."))
+        return 0
+    program.log.info("%s started (pid %s)", PROGRAM, os.getpid())
+    print(f"{OK} Opening {PROGRAM}. Closing its window hides it; the recording goes on.")
+
+    def opened(port: int) -> None:
+        print(f"{OK} The page is at http://127.0.0.1:{port}/health")
+        program.opened_on(port)
+
+    try:
+        error = run_window(settings, path="/health", title=PROGRAM, load_data=False,
+                           placement="health-placement.json", on_port=opened, hide_on_close=True,
+                           recorder_program=program)
+    finally:
+        program.close()
+    if error:
+        print(f"{BAD} {error}")
+        return 1
+    print(f"{OK} {PROGRAM} ended with the Windows session.")
+    return 0
+
+
+def cmd_recorder_task(args: argparse.Namespace) -> int:
+    """The one logon task of the Compass Recorder (block 23, section 3e).
+
+    --install: "GW2 Compass Recorder" registered, then the three tasks it replaces
+    removed - "GW2 Compass Market Recorder", "GW2 Compass gw2app Puller" and "GW2
+    Compass Health Window" - each said.  --remove: "GW2 Compass Recorder" removed; the
+    three old tasks are not put back.  The Compass window's own task, "GW2 Compass
+    Window", is never touched here."""
+    from .logon import RecorderTask
+
+    settings = load_settings(args.config)
+    task = RecorderTask(settings)
+    said = task.install() if args.install else task.remove()
+    for line in said["lines"]:
+        print(f"{OK if line['ok'] else BAD} {line['words']}")
+    return 0 if said["ok"] else 1
 
 
 def cmd_mcp(args: argparse.Namespace) -> int:
@@ -2757,9 +2832,16 @@ def build_parser() -> argparse.ArgumentParser:
                    help="opened by the logon task of the switch Start Compass when Windows starts: "
                         "minimised, and nothing counted as looked at until the first click or key")
     p.set_defaults(func=cmd_window)
-    p = sub.add_parser("health", help="the health window: is everything running, and is the data current")
+    p = sub.add_parser("health", help="the health window: is everything running, and is the data current "
+                                      "(on the PC that records: the Compass Recorder)")
     p.add_argument("--quiet", action="store_true", help="log to the file only")
     p.set_defaults(func=cmd_health)
+    p = sub.add_parser("recorder-task", help="the Compass Recorder's logon task: --install registers it and removes "
+                                             "the three it replaces; --remove removes it")
+    which = p.add_mutually_exclusive_group(required=True)
+    which.add_argument("--install", action="store_true", help="register GW2 Compass Recorder, remove the old three")
+    which.add_argument("--remove", action="store_true", help="remove GW2 Compass Recorder")
+    p.set_defaults(func=cmd_recorder_task)
     p = sub.add_parser("map", help="the live map in its own window: where you are, and what is on this map")
     p.add_argument("--quiet", action="store_true", help="log to the file only")
     p.set_defaults(func=cmd_map)

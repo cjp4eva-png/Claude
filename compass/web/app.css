@@ -372,6 +372,21 @@ dialog .err{color:var(--down);font-size:12px}
 .hchip-bad{color:var(--down);border-color:var(--down)}
 .hsaying{font-size:13px;line-height:1.45}
 .hsaying.bad{color:var(--down)}
+/* A job he stopped himself: muted, never red (block 23, section 3d). */
+.hsaying.muted{color:var(--muted)}
+.hchip-muted{color:var(--muted);border-color:var(--line)}
+/* The Compass Recorder's menu: a small button at the top right, its two items
+   under it, in the page's own tokens. */
+.hmenu{position:relative;margin-left:4px}
+.hmenubtn{background:var(--surface);color:var(--text);border:1px solid var(--line);border-radius:4px;
+  font-size:13px;line-height:1;padding:3px 8px;cursor:pointer}
+.hmenubtn:hover{background:var(--surface-2)}
+.hmenulist{position:absolute;right:0;top:calc(100% + 4px);z-index:5;background:var(--surface);
+  border:1px solid var(--line);border-radius:6px;padding:4px;display:flex;flex-direction:column;min-width:150px}
+.hmenuitem{background:none;border:0;color:var(--text);text-align:left;font-size:13px;padding:6px 9px;
+  border-radius:4px;cursor:pointer}
+.hmenuitem:hover:not(:disabled){background:var(--surface-2)}
+.hmenuitem:disabled{color:var(--muted);cursor:default}
 .hnote{font-size:12px;color:var(--muted);line-height:1.45;margin-top:2px}
 .hcells{display:grid;grid-template-columns:1fr 1fr;gap:7px}
 .hcell{border:1px solid var(--line);border-radius:6px;padding:8px 10px}

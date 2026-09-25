@@ -65,6 +65,10 @@ WM_SIZE, WM_MOVE, WM_CLOSE, WM_DESTROY = 0x0005, 0x0003, 0x0010, 0x0002
 SW_SHOW = 5
 #: Minimised to the taskbar, without taking the focus from what he is doing.
 SW_SHOWMINNOACTIVE = 7
+#: The Compass Recorder's window hidden by its close button, and shown again
+#: (block 23, section 3c): WM_APP + 1 is the window's own "show yourself".
+SW_HIDE, SW_RESTORE = 0, 9
+WM_SHOW_AGAIN = 0x8000 + 1
 MONITOR_DEFAULTTONULL = 0
 
 
@@ -189,7 +193,7 @@ class WebViewWindow:
 
     def __init__(self, *, loader: Path, user_data_dir: Path, placement_file: Path | None = None,
                  title: str = "GW2 Compass", on_ready: Callable[[], None] | None = None,
-                 minimised: bool = False) -> None:
+                 minimised: bool = False, hide_on_close: bool = False) -> None:
         if sys.platform != "win32":
             raise RuntimeError("the Compass window needs Windows")
         self.loader = loader
@@ -199,6 +203,10 @@ class WebViewWindow:
         self.on_ready = on_ready
         #: Opened by the logon task: on the taskbar, not in front of him (block 16, section 7).
         self.minimised = minimised
+        #: The Compass Recorder's window (block 23, section 3c): the close button hides
+        #: it - its taskbar button goes with it - and the program runs on; ``show``
+        #: brings it back.  The process ends with the Windows session.
+        self.hide_on_close = hide_on_close
         self.hwnd = 0
         self.controller: int | None = None
         self.webview: int | None = None
@@ -286,6 +294,15 @@ class WebViewWindow:
         if message == WM_MOVE and self.controller:
             _method(self.controller, CTRL_NOTIFY_PARENT_MOVED)(self.controller)
             return 0
+        if message == WM_CLOSE and self.hide_on_close:
+            self._save_placement()
+            _user32().ShowWindow(hwnd, SW_HIDE)
+            return 0
+        if message == WM_SHOW_AGAIN:
+            user32 = _user32()
+            user32.ShowWindow(hwnd, SW_RESTORE if user32.IsIconic(hwnd) else SW_SHOW)
+            user32.SetForegroundWindow(hwnd)
+            return 0
         if message == WM_CLOSE:
             self._save_placement()
             if self.controller:
@@ -316,6 +333,17 @@ class WebViewWindow:
         """Ask the window to close from any thread."""
         if self.hwnd:
             _user32().PostMessageW(self.hwnd, WM_CLOSE, 0, 0)
+
+    def show(self) -> bool:
+        """Show the window and bring it to the front, from any thread: the window's
+        own thread does it, when its message comes round."""
+        if not self.hwnd:
+            return False
+        return bool(_user32().PostMessageW(self.hwnd, WM_SHOW_AGAIN, 0, 0))
+
+    def visible(self) -> bool:
+        """Whether Windows shows the window now (IsWindowVisible)."""
+        return bool(self.hwnd and _user32().IsWindowVisible(self.hwnd))
 
     def run(self, url: str) -> str | None:
         """Open the window on ``url`` and pump messages until it closes.  Returns an

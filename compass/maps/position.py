@@ -27,6 +27,7 @@ from __future__ import annotations
 import datetime as _dt
 import errno
 import json
+import os
 import math
 import socket
 import threading
@@ -555,6 +556,14 @@ class Listener:
         #: recorder on the same PC, or the two would split its packets.
         self.share_port = share_port
         self.port = int(port)
+        # While the tests' guard names a folder (every test, every scratch recorder
+        # the Compass Recorder's checks start), the real feed ports are never bound:
+        # shared with his running recorder they would split its packets.  A free
+        # port stands in (block 23, section 3).
+        from gw2api.settings import PATHS_ONLY_UNDER_ENV
+
+        if self.port in (PORT, COMPASS_PORT) and os.environ.get(PATHS_ONLY_UNDER_ENV):
+            self.port = 0
         self.log = logger
         self.now = now or (lambda: _dt.datetime.now(tz=_dt.timezone.utc))
         self.retry_seconds = float(retry_seconds)

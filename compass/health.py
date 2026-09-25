@@ -99,10 +99,13 @@ class Row:
     saying: str = ""                       # the white line
     notes: list[str] = field(default_factory=list)     # the grey lines
     problem: bool = False
+    #: The white line in the muted colour: a program he stopped himself (block 23, 3d).
+    muted: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {"key": self.key, "name": self.name, "chip": self.chip.word, "tone": self.chip.tone,
-                "saying": self.saying, "notes": list(self.notes), "problem": self.problem}
+                "saying": self.saying, "notes": list(self.notes), "problem": self.problem,
+                "muted": self.muted}
 
 
 @dataclass
@@ -1440,11 +1443,14 @@ _LAST: dict[str, Any] = {}
 _LOCK = threading.Lock()
 
 
-def picture(settings: Settings, *, now: _dt.datetime | None = None, fresh: bool = False) -> dict[str, Any]:
+def picture(settings: Settings, *, now: _dt.datetime | None = None, fresh: bool = False,
+            recorder: bool = False) -> dict[str, Any]:
     """Everything on the page, in one read.
 
     Held for a few seconds so the page and the watcher that flashes the taskbar
-    share one look at the archive rather than taking two.
+    share one look at the archive rather than taking two.  ``recorder``: the page is
+    the Compass Recorder's (block 23, section 3) - its heading, its menu, its footer
+    and the rows of the jobs he stopped.
     """
     if now is None:
         # Ages on the API's clock: this window asks the API nothing itself, so it
@@ -1463,12 +1469,53 @@ def picture(settings: Settings, *, now: _dt.datetime | None = None, fresh: bool 
     with _LOCK:
         held = _LAST.get("picture")
         at = _LAST.get("at")
-        if held is not None and at is not None and not fresh and (now - at).total_seconds() < CACHE_SECONDS:
+        if held is not None and at is not None and not fresh and (now - at).total_seconds() < CACHE_SECONDS \
+                and _LAST.get("recorder") == recorder and _LAST.get("stopped") == _stopped_mark(settings):
             return held
     built = _build(settings, now)
+    if recorder and not built.get("viewer"):
+        built = _as_the_recorder(settings, built, now)
     with _LOCK:
         _LAST["picture"], _LAST["at"] = built, now
+        _LAST["recorder"], _LAST["stopped"] = recorder, _stopped_mark(settings)
     return built
+
+
+def _stopped_mark(settings: Settings) -> str:
+    from .recorder_program import stopped_words
+
+    return stopped_words(settings)
+
+
+def _as_the_recorder(settings: Settings, built: dict[str, Any], now: _dt.datetime) -> dict[str, Any]:
+    """The Compass Recorder's page (block 23, section 3): its heading with this PC's
+    name, the menu, its footer sentence, and - while he has stopped the recording -
+    each stopped job's row saying so in the muted colour, never red."""
+    from .recorder_program import FOOTER as RECORDER_FOOTER, HEADING, JOBS, NOTHING_RECORDED, STOPPED_CHIP, job_pid, \
+        menu, stopped_words
+
+    out = {**built, "title": HEADING.format(machine=built["machine"]), "footer": RECORDER_FOOTER,
+           "menu": menu(settings)}
+    words = stopped_words(settings)
+    if not words:
+        return out
+    state = _producers_state(settings)
+    jobs = {job.key: job for job in JOBS}
+    programs = []
+    for row in built["programs"]:
+        job = jobs.get(row.get("key"))
+        # A pid file a lock check wrote ("checking") is no job's: the job is not running.
+        if job is not None and look_at(job_pid(job, state)) is None:
+            row = Row(job.key, row["name"], Chip(STOPPED_CHIP, "muted"), words,
+                      [NOTHING_RECORDED] if job.key == "recorder" else [], muted=True).to_dict()
+        programs.append(row)
+    out["programs"] = programs
+    problems = [r["key"] for r in programs + list(built.get("drops") or []) if r.get("problem")] + \
+        [c["key"] for c in built.get("data") or [] if c.get("problem")]
+    out["problems"] = problems
+    out["header"] = "everything running" if not problems else (
+        "1 problem" if len(problems) == 1 else f"{len(problems)} problems")
+    return out
 
 
 #: How old DEDICATED-PC's newest published health may be before a viewer says it stopped.
@@ -1680,7 +1727,8 @@ def _build(settings: Settings, now: _dt.datetime) -> dict[str, Any]:
         cells.insert(0, _reading_cell(settings, now).to_dict())
         programs = [_own_window_row(settings, now).to_dict()] + [
             r for r in held.get("programs") or [] if r.get("key") != "window"]
-        return {**held, "machine": machine_name().upper(), "at": now.isoformat(),
+        return {**held, "machine": machine_name().upper(), "title": f"Compass on {machine_name().upper()}",
+                "viewer": True, "at": now.isoformat(),
                 "clock": now.astimezone().strftime("%H:%M"), "header": "1 problem",
                 "problems": ["reading"], "band": down, "programs": programs, "data": cells,
                 "drops": held.get("drops") or [], "footer": held.get("footer") or FOOTER}
@@ -1726,6 +1774,10 @@ def _build(settings: Settings, now: _dt.datetime) -> dict[str, Any]:
         "1 problem" if len(problems) == 1 else f"{len(problems)} problems")
     built = {
         "machine": machine_name().upper(),
+        # The heading, in the server's words: the health window's on a PC that only
+        # views; the Compass Recorder's page puts its own (block 23, section 3).
+        "title": f"Compass on {machine_name().upper()}",
+        "viewer": viewer,
         "at": now.isoformat(),
         "clock": now.astimezone().strftime("%H:%M"),
         "header": header,

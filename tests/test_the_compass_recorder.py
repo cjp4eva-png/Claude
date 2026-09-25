@@ -1,0 +1,388 @@
+"""Block 23, section 3: the Compass Recorder (list item 123; his decision of 25 September
+09:2x - "Compass" is the window with the tabs, "Compass Recorder" is ONE program on
+DEDICATED-PC: the health window grown into the launcher).
+
+It starts the three background jobs if they are not running and every 30 s after,
+restarts one that dies, replaces one that is frozen, hides its window when it is closed,
+brings the same window back when it is double-clicked again, stops the recording only
+from its menu, and has one logon task.  No test here starts a real job, registers a real
+task or binds a real port: the jobs are held locks, schtasks is a fake, and the window's
+calls to Windows are recorded.
+"""
+
+from __future__ import annotations
+
+import datetime as _dt
+import json
+import os
+import threading
+import time
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+from compass import logon, recorder_program as rp
+from compass.market import InstanceLock
+from tests.compass_support import make_settings, temp_root
+from tests.test_start_compass_when_windows_starts import FakeSchtasks
+
+ROOT = Path(__file__).resolve().parent.parent
+UTC = _dt.timezone.utc
+
+
+class Jobs:
+    """Stand-ins for the three processes: a job "runs" while this holds its lock."""
+
+    def __init__(self, state: Path) -> None:
+        self.state = state
+        self.held: dict[str, InstanceLock] = {}
+        self.started: list[str] = []
+        self.ended: list[int] = []
+        self.pids = {"recorder": 9001, "puller": 9002, "refresh": 9003}
+
+    def start(self, job: rp.Job) -> int:
+        lock = InstanceLock(job.lock_path(self.state)).acquire(note="run")
+        job.pid_path(self.state).write_text(f"TEST pid={self.pids[job.key]} run\n", encoding="utf-8")
+        self.held[job.key] = lock
+        self.started.append(job.key)
+        self.healthy(job)
+        return self.pids[job.key]
+
+    def healthy(self, job: rp.Job, *, minutes_ago: float = 0.0) -> None:
+        at = _dt.datetime.now(tz=UTC) - _dt.timedelta(minutes=minutes_ago)
+        job.health_path(self.state).write_text(json.dumps({job.stamp: at.isoformat()}), encoding="utf-8")
+
+    def die(self, key: str) -> None:
+        self.held.pop(key).release()
+
+    def end(self, pid: int) -> bool:
+        self.ended.append(pid)
+        key = next(k for k, p in self.pids.items() if p == pid)
+        if key in self.held:
+            self.die(key)
+        return True
+
+    def alive(self, pid: int) -> bool:
+        return any(self.pids[k] == pid for k in self.held)
+
+    def release_all(self) -> None:
+        for key in list(self.held):
+            self.die(key)
+
+
+class KeeperTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.root = temp_root()
+        self.settings = make_settings(self.root)
+        self.state = Path(self.settings.storage.state_directory)
+        self.jobs = Jobs(self.state)
+        self.addCleanup(self.jobs.release_all)
+        import logging
+
+        self.log = logging.getLogger("test-the-compass-recorder")
+        self.program = rp.RecorderProgram(self.settings, start=self.jobs.start, end=self.jobs.end,
+                                          alive=self.jobs.alive, log=self.log)
+
+    def health(self) -> dict:
+        return json.loads((self.state / "recorder-program" / "health.json").read_text(encoding="utf-8"))
+
+    def test_nothing_running_the_three_are_started_recorder_first(self) -> None:
+        did = self.program.look()
+        self.assertEqual(["recorder", "puller", "refresh"], self.jobs.started)
+        self.assertEqual(["recorder not running; started", "puller not running; started",
+                          "refresh job not running; started"], did)
+        self.assertEqual(3, len(self.health()["events"]))
+        self.assertEqual([], self.program.look(), "all three hold their locks: nothing to do")
+
+    def test_a_job_that_died_is_started_again_with_one_line(self) -> None:
+        self.program.look()
+        self.jobs.die("puller")
+        with self.assertLogs(self.log, level="INFO") as said:
+            did = self.program.look()
+        self.assertEqual(["puller not running; started"], did)
+        self.assertEqual(["INFO:test-the-compass-recorder:puller not running; started (pid 9002)"], said.output)
+        last = self.health()["events"][-1]
+        self.assertEqual(("puller", "started", "puller not running; started", 9002),
+                         (last["job"], last["did"], last["words"], last["pid"]))
+
+    def test_a_frozen_job_is_ended_and_started_again(self) -> None:
+        self.program.look()
+        job = next(j for j in rp.JOBS if j.key == "recorder")
+        self.jobs.healthy(job, minutes_ago=6)
+        did = self.program.look()
+        self.assertEqual([9001], self.jobs.ended)
+        self.assertEqual(1, len(did))
+        self.assertRegex(did[0], r"^recorder frozen, nothing heard since \d\d:\d\d; ended pid 9001 and started again$")
+
+    def test_a_job_quiet_for_less_than_the_freeze_rule_is_left_alone(self) -> None:
+        self.program.look()
+        job = next(j for j in rp.JOBS if j.key == "refresh")
+        self.jobs.healthy(job, minutes_ago=4)
+        self.assertEqual([], self.program.look())
+        self.assertEqual([], self.jobs.ended)
+
+    def test_the_keeper_never_ends_itself(self) -> None:
+        self.program.look()
+        job = next(j for j in rp.JOBS if j.key == "puller")
+        job.pid_path(self.state).write_text(f"TEST pid={os.getpid()} run\n", encoding="utf-8")
+        self.jobs.healthy(job, minutes_ago=30)
+        self.assertEqual([], self.program.look())
+        self.assertEqual([], self.jobs.ended)
+
+    def test_stop_recording_ends_the_three_in_order_and_starts_nothing_after(self) -> None:
+        self.program.look()
+        said = self.program.stop_recording()
+        self.assertEqual([9003, 9002, 9001], self.jobs.ended, "the refresh job, the puller, the recorder")
+        self.assertFalse(said["recording"])
+        self.assertRegex(said["stopped"], r"^stopped by you at \d\d:\d\d$")
+        self.jobs.started.clear()
+        self.assertEqual([], self.program.look())
+        self.assertEqual([], self.jobs.started, "the keeper starts nothing while he has stopped it")
+        items = {i["key"]: i["enabled"] for i in said["menu"]["items"]}
+        self.assertEqual({"stop": False, "start": True}, items)
+
+    def test_start_recording_starts_the_three_at_once(self) -> None:
+        self.program.look()
+        self.program.stop_recording()
+        self.jobs.started.clear()
+        said = self.program.start_recording()
+        self.assertTrue(said["recording"])
+        self.assertEqual(["recorder", "puller", "refresh"], self.jobs.started)
+        self.assertIsNone(rp.stopped(self.settings))
+
+    def test_the_keeper_looks_every_30_seconds(self) -> None:
+        self.assertEqual(30.0, rp.KEEPER_SECONDS)
+
+
+class ThePageTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.root = temp_root()
+        self.settings = make_settings(self.root)
+
+    def test_the_heading_the_footer_and_the_menu(self) -> None:
+        from compass.health import picture
+        from compass.processes import machine_name
+
+        said = picture(self.settings, fresh=True, recorder=True)
+        self.assertEqual(f"Compass Recorder on {machine_name().upper()}", said["title"])
+        self.assertEqual("Closing this window hides it; the recording goes on. Double-click Compass Recorder "
+                         "to bring it back.", said["footer"])
+        self.assertEqual("...", said["menu"]["button"])
+        self.assertEqual([("stop", "Stop recording", True), ("start", "Start recording", False)],
+                         [(i["key"], i["label"], i["enabled"]) for i in said["menu"]["items"]])
+        plain = picture(self.settings, fresh=True)
+        self.assertNotIn("menu", plain)
+        self.assertEqual(f"Compass on {machine_name().upper()}", plain["title"])
+
+    def test_stopped_rows_are_muted_never_red(self) -> None:
+        from compass.health import picture
+
+        program = rp.RecorderProgram(self.settings, start=lambda job: None, end=lambda pid: True)
+        program.stop_recording()
+        said = picture(self.settings, fresh=True, recorder=True)
+        rows = {r["key"]: r for r in said["programs"]}
+        for key in ("recorder", "puller", "refresh"):
+            self.assertRegex(rows[key]["saying"], r"^stopped by you at \d\d:\d\d$", key)
+            self.assertEqual(("stopped", "muted", True, False),
+                             (rows[key]["chip"], rows[key]["tone"], rows[key]["muted"], rows[key]["problem"]))
+        self.assertEqual(["nothing is recorded until you start it again"], rows["recorder"]["notes"])
+        self.assertEqual([], rows["puller"]["notes"])
+
+    def test_the_page_draws_the_menu_and_the_muted_line_from_the_server(self) -> None:
+        page = (ROOT / "compass" / "web" / "health.js").read_text(encoding="utf-8")
+        self.assertIn("$(\"h-title\").textContent = d.title;", page)
+        self.assertIn("menuFor(d.menu || null);", page)
+        self.assertIn('fetch("/api/recorder/" + item.key, { method: "POST", body: "{}" })', page)
+        self.assertIn('(r.muted ? " muted" : "")', page)
+        css = (ROOT / "compass" / "web" / "app.css").read_text(encoding="utf-8")
+        menu_css = css[css.index(".hsaying.muted"):css.index(".hmenuitem:disabled")]
+        self.assertNotRegex(menu_css, r"#[0-9a-fA-F]{3,6}", "no new colour: the tokens only")
+
+
+class OneCopyTests(unittest.TestCase):
+    def test_a_second_copy_asks_the_first_to_show_itself_and_goes(self) -> None:
+        from compass.server import AppState, make_server
+
+        settings = make_settings(temp_root())
+        first = rp.RecorderProgram(settings, start=lambda job: None)
+        first.claim()
+        self.addCleanup(first.lock_.release)
+        shown = []
+        first.show_window = lambda: shown.append(True)
+        state = AppState(settings)
+        state.recorder_program = first
+        server = make_server(settings, state, port=0)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        with mock.patch.object(threading.Thread, "start"):
+            first.opened_on(server.server_address[1])            # the keeper's thread is not started here
+        second = rp.RecorderProgram(settings)
+        with self.assertRaises(rp.AlreadyOpen):
+            second.claim()
+        started = time.monotonic()
+        self.assertTrue(second.ask_the_first_to_show())
+        self.assertLess(time.monotonic() - started, 5.0)
+        self.assertEqual([True], shown)
+
+    def test_the_recorder_routes_answer_only_the_recorders_page(self) -> None:
+        import urllib.error
+        import urllib.request
+
+        from compass.server import AppState, make_server
+
+        settings = make_settings(temp_root())
+        server = make_server(settings, AppState(settings), port=0)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        request = urllib.request.Request(f"http://127.0.0.1:{server.server_address[1]}/api/recorder/stop",
+                                         data=b"{}", method="POST")
+        with self.assertRaises(urllib.error.HTTPError) as said:
+            urllib.request.urlopen(request, timeout=10)
+        self.assertEqual(404, said.exception.code)
+
+
+class TheWindowTests(unittest.TestCase):
+    def window(self, hide: bool):  # noqa: ANN201
+        from compass import webview
+
+        window = webview.WebViewWindow.__new__(webview.WebViewWindow)
+        window.hide_on_close, window.controller, window.placement_file, window.hwnd = hide, None, None, 77
+        return window
+
+    def test_closing_hides_it_and_the_program_runs_on(self) -> None:
+        from compass import webview
+
+        user32 = mock.MagicMock()
+        with mock.patch.object(webview, "_user32", return_value=user32):
+            self.window(True)._wndproc(77, webview.WM_CLOSE, 0, 0)
+        user32.ShowWindow.assert_called_once_with(77, webview.SW_HIDE)
+        user32.DestroyWindow.assert_not_called()
+        user32.PostQuitMessage.assert_not_called()
+
+    def test_the_compass_window_still_closes(self) -> None:
+        from compass import webview
+
+        user32 = mock.MagicMock()
+        with mock.patch.object(webview, "_user32", return_value=user32):
+            self.window(False)._wndproc(77, webview.WM_CLOSE, 0, 0)
+        user32.DestroyWindow.assert_called_once_with(77)
+
+    def test_shown_again_and_brought_to_the_front(self) -> None:
+        from compass import webview
+
+        user32 = mock.MagicMock()
+        user32.IsIconic.return_value = 0
+        with mock.patch.object(webview, "_user32", return_value=user32):
+            window = self.window(True)
+            self.assertTrue(window.show())
+            user32.PostMessageW.assert_called_once_with(77, webview.WM_SHOW_AGAIN, 0, 0)
+            window._wndproc(77, webview.WM_SHOW_AGAIN, 0, 0)
+        user32.ShowWindow.assert_called_once_with(77, webview.SW_SHOW)
+        user32.SetForegroundWindow.assert_called_once_with(77)
+
+    def test_the_title_bar_says_compass_recorder(self) -> None:
+        source = (ROOT / "compass" / "cli.py").read_text(encoding="utf-8")
+        body = source[source.index("def _the_compass_recorder"):source.index("def cmd_recorder_task")]
+        self.assertIn('run_window(settings, path="/health", title=PROGRAM, load_data=False,', body)
+        self.assertIn("hide_on_close=True", body)
+        self.assertEqual("Compass Recorder", rp.PROGRAM)
+
+
+class TheLaunchersTests(unittest.TestCase):
+    def test_compass_recorder_pyw_opens_the_program(self) -> None:
+        said = (ROOT / "Compass Recorder.pyw").read_text(encoding="utf-8")
+        self.assertIn('code = main(["health", "--quiet"], from_launcher=True)', said)
+
+    def test_the_old_health_window_pyw_starts_the_same_thing_in_two_lines(self) -> None:
+        said = (ROOT / "Health Window.pyw").read_text(encoding="utf-8")
+        code = [line for line in said.splitlines() if line.strip() and not line.startswith('"""')]
+        self.assertEqual(2, len(code), code)
+        self.assertIn('"Compass Recorder.pyw"', code[-1])
+
+    def test_a_job_is_started_on_the_programs_settings_file(self) -> None:
+        from compass import cli
+
+        seen = {}
+
+        def popen(command, **kw):  # noqa: ANN001, ANN003, ANN202
+            seen.update(command=command, env=kw.get("env"), cwd=kw.get("cwd"))
+            return SimpleNamespace(pid=4242)
+
+        config = str(temp_root() / "scratch.json")
+        with mock.patch("subprocess.Popen", popen):
+            pid, _, problem = cli.start_job("gw2app", config=config)
+        self.assertEqual((4242, ""), (pid, problem))
+        self.assertTrue(seen["command"][-1].endswith("gw2app Puller (no window).pyw"))
+        self.assertEqual(str(Path(config).resolve()), seen["env"]["GW2_CONFIG"])
+
+
+class TheLogonTaskTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.settings = make_settings(temp_root())
+        self.fake = FakeSchtasks()
+        command = logon.Command(program="C:\\Python312\\pythonw.exe",
+                                arguments='"C:\\Projects\\Claude\\Compass Recorder.pyw"',
+                                start_in="C:\\Projects\\Claude")
+        self.task = logon.RecorderTask(self.settings, run=self.fake, user="DEDICATED-PC\\Alvar", command=command)
+
+    def test_install_registers_one_task_and_removes_the_three_it_replaces(self) -> None:
+        with mock.patch.object(logon, "_only_under", return_value=""):
+            said = self.task.install()
+        self.assertTrue(said["ok"], said)
+        created = [c for c in self.fake.calls if c[1] == "/create"]
+        self.assertEqual([["schtasks", "/create", "/tn", "GW2 Compass Recorder", "/xml",
+                           str(self.task.definition_path()), "/f"]], created)
+        deleted = [c[3] for c in self.fake.calls if c[1] == "/delete"]
+        self.assertEqual(["GW2 Compass Market Recorder", "GW2 Compass gw2app Puller", "GW2 Compass Health Window"],
+                         deleted)
+        self.assertNotIn("GW2 Compass Window", [c[3] for c in self.fake.calls if len(c) > 3])
+        xml = self.task.definition_path().read_text(encoding="utf-16")
+        for piece in ("<LogonTrigger>", "<UserId>DEDICATED-PC\\Alvar</UserId>", "<LogonType>InteractiveToken</LogonType>",
+                      "<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>",
+                      "<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>",
+                      "<Command>C:\\Python312\\pythonw.exe</Command>",
+                      "<Arguments>\"C:\\Projects\\Claude\\Compass Recorder.pyw\"</Arguments>",
+                      "<WorkingDirectory>C:\\Projects\\Claude</WorkingDirectory>"):
+            self.assertIn(piece, xml)
+
+    def test_the_old_three_are_kept_when_windows_refuses_the_new_one(self) -> None:
+        def refuses(argv, **kw):  # noqa: ANN001, ANN003, ANN202
+            self.fake.calls.append(list(argv))
+            return SimpleNamespace(returncode=1, stdout="", stderr="ERROR: Access is denied.")
+
+        task = logon.RecorderTask(self.settings, run=refuses, user="DEDICATED-PC\\Alvar", command=self.task.command)
+        with mock.patch.object(logon, "_only_under", return_value=""):
+            said = task.install()
+        self.assertFalse(said["ok"])
+        self.assertEqual(["/create"], [c[1] for c in self.fake.calls])
+
+    def test_remove_removes_only_the_recorders_task(self) -> None:
+        with mock.patch.object(logon, "_only_under", return_value=""):
+            said = self.task.remove()
+        self.assertEqual([["schtasks", "/delete", "/tn", "GW2 Compass Recorder", "/f"]], self.fake.calls)
+        self.assertTrue(said["ok"])
+
+    def test_a_scratch_run_never_touches_a_task(self) -> None:
+        said = self.task.install()
+        self.assertFalse(said["ok"])
+        self.assertEqual([], self.fake.calls)
+        self.assertEqual(logon.SCRATCH_REFUSES, said["lines"][0]["words"])
+
+
+class TheRealPortsTests(unittest.TestCase):
+    def test_a_scratch_recorder_never_binds_the_real_position_ports(self) -> None:
+        from compass.maps import position
+
+        self.assertTrue(os.environ.get("COMPASS_PATHS_ONLY_UNDER"))
+        for port in (position.PORT, position.COMPASS_PORT):
+            self.assertEqual(0, position.Listener(temp_root(), port=port).port)
+        self.assertEqual(45678, position.Listener(temp_root(), port=45678).port)
+        with mock.patch.dict(os.environ, {"COMPASS_PATHS_ONLY_UNDER": ""}):
+            self.assertEqual(position.PORT, position.Listener(temp_root()).port, "his own recorder: as ever")
+
+
+if __name__ == "__main__":  # pragma: no cover
+    unittest.main()
