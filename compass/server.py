@@ -2603,9 +2603,7 @@ class AppState:
         self._judged_mark = mark
         alerts = self.alerts()
         fired = evaluate(verdicts, alerts, have_sound=self._have_sound)
-        with self.lock:
-            known = set(getattr(self, "_judged_keys", set()))
-        fresh = [one for one in fired if f"{one.at}|{one.item_id}" not in known]
+        fresh = self._judgements_to_write(fired)
         if fresh:
             try:
                 write_log(self.settings.storage.state_directory, fresh)
@@ -2613,9 +2611,55 @@ class AppState:
                 pass
         with self.lock:
             self._judged = (day, fired)
-            self._judged_keys = known | {f"{one.at}|{one.item_id}" for one in fired}
         reader.look(day=day)
         return fired
+
+    def _judgements_to_write(self, fired: Iterable[Any]) -> list[Any]:
+        """The judgements the alerts' log does not hold yet (block 20, section 3):
+        each drop is written once, and again only when its reading changes - a wait
+        that settles, a purchase recognised at the next ledger read - with its new
+        reason, which is the newest the Settings box shows.  What today's log already
+        holds is read once at the window's start, so a start writes nothing it holds;
+        a new day starts empty.  The day's judge and the drops heard at once share it."""
+        from gw2api.clock import local_day
+
+        from .blackbox import today as _today
+
+        day = _today()
+        with self.lock:
+            said = getattr(self, "_judged_said", None)
+            if said is None or getattr(self, "_judged_said_day", None) != day:
+                said = self._judged_in_the_log(day, local_day)
+                self._judged_said, self._judged_said_day = said, day
+            out = []
+            for one in fired:
+                key, reading = f"{one.at}|{one.item_id}", f"{one.rule}|{one.silent_because or ''}"
+                if said.get(key) != reading:
+                    said[key] = reading
+                    out.append(one)
+            return out
+
+    def _judged_in_the_log(self, day: str, local_day: Callable[[Any], str]) -> dict[str, str]:
+        """Today's judgements already in state/alerts/log.jsonl, the newest of each."""
+        from .alerts import KIND_DROP, Alerts
+
+        said: dict[str, str] = {}
+        try:
+            lines = Alerts.log_file(self.settings.storage.state_directory).read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return said
+        for line in lines:
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(row, dict) or str(row.get("kind") or KIND_DROP) != KIND_DROP:
+                continue
+            at = str(row.get("at") or "")
+            if local_day(at) != day:
+                continue
+            said[f"{at}|{row.get('item_id')}"] = f"{row.get('rule')}|{row.get('silent_because') or ''}"
+        return said
 
     def band(self) -> dict[str, Any] | None:
         """The alert band for every screen, unless he has dismissed this one."""
@@ -4277,12 +4321,12 @@ class AppState:
             self._heard_sounded.extend(one for one in fired if one.sounded)
             self._heard_seq += 1
             self._heard_cond.notify_all()
-        with self.lock:
-            known = set(getattr(self, "_judged_keys", set()))
-            self._judged_keys = known | {f"{one.at}|{one.item_id}" for one in fired}
         return fired
 
     def _write_the_alerts_log(self, fired: list[Any]) -> None:
+        # Only what the log does not hold yet (block 20, section 3): a drop heard
+        # here and judged again by the day's judge is one line.
+        fired = self._judgements_to_write(fired)
         if not fired:
             return
         from .alerts import write_log
