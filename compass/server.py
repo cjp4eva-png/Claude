@@ -1050,9 +1050,12 @@ class AppState:
     def everywhere(self, graph: Any = None) -> Any:
         """The one lookup over every source on disk (block 11, section 1).
 
-        Built once per resident graph and thrown away with it: the sources it
-        reads are the same files the graph was built from, and a new graph means
-        a new reference folder to ask.
+        Built once per read of the reference and kept until the reference is read
+        again (forget_what_the_reference_data_fed) or his own recipes change: it
+        asks only the reference, its places and curated tables - which a prices or
+        account reload hands the new graph unchanged - and his recipes.  Until block
+        22 (section 2b) it went with every graph, so each prices sweep, every five
+        minutes, sent the next plan back to the item pages it had read.
         """
         from .everywhere import Everywhere
 
@@ -1060,7 +1063,9 @@ class AppState:
             graph, _ = self.snapshot()
         with self.lock:
             found = getattr(self, "_everywhere", None)
-            if found is not None and found.graph is graph:
+            reference = getattr(graph, "reference", None)
+            if found is not None and (found.graph is graph or (
+                    reference is not None and getattr(found.graph, "reference", None) is reference)):
                 return found
         made = Everywhere(reference_dir=self.settings.reference.directory,
                           state_dir=self.settings.storage.state_directory, graph=graph,
@@ -1605,6 +1610,122 @@ class AppState:
         if waiting:
             self.log.info("waiting for %d dataset(s) the manifest names: %s",
                           len(waiting), ", ".join(waiting))
+        if self.warms_up:
+            self.warm_up()
+
+    # -- the warm-up (block 22, section 2) ------------------------------------
+
+    #: Set by the running window (start_background): every load - its first, and a
+    #: reference reload - is followed by the warm-up.  A stand-in the tests build
+    #: loads without one unless it asks.
+    warms_up = False
+
+    def warm_up(self) -> None:
+        """Work out behind the screen, once the data is ready, what each tab's first
+        visit used to pay at the click (list item 117): 34 s for Projects, 17 s for
+        the Gem store, 7.5 s for the Command Center, 5 s for Drops on 24 September.
+        One thread, one part after another, each under the lock it takes today and
+        none holding a request: a click that comes first is answered as it always
+        was.  A load while it runs warms again once it has finished - a reference
+        reload drops what the reference fed."""
+        with self.lock:
+            self._warm_ups = int(getattr(self, "_warm_ups", 0)) + 1
+            if getattr(self, "_warming", ""):
+                self._warm_again = True
+                return
+            self._warming = "starting"
+        threading.Thread(target=self._warm, name="compass-warm-up", daemon=True).start()
+
+    def warming(self) -> str:
+        """The part the warm-up is on, or "" when it is done."""
+        with self.lock:
+            return str(getattr(self, "_warming", "") or "")
+
+    def _warm(self) -> None:
+        parts = (("the first reads", self._warm_the_first_reads),
+                 ("the plans' reference data", self._warm_the_plan_loaders),
+                 ("the plans", self._warm_the_plans),
+                 ("the gem store", lambda: self.gemstore_screen()),
+                 ("the Drops tab", lambda: self.drops_screen()),
+                 ("the flips", self._warm_the_flips))
+        try:
+            while True:
+                for name, work in parts:
+                    if self._stop.is_set():
+                        return
+                    with self.lock:
+                        self._warming = name
+                    started = time.monotonic()
+                    try:
+                        said = work()
+                    except Exception as exc:  # noqa: BLE001 - a part not warmed is paid at its click, as before
+                        self.log.warning("could not warm %s: %s", name, exc, exc_info=True)
+                        continue
+                    self.log.info("warmed %s in %.1f s%s", name, time.monotonic() - started,
+                                  f" ({said})" if isinstance(said, str) and said else "")
+                with self.lock:
+                    again, self._warm_again = bool(getattr(self, "_warm_again", False)), False
+                if not again:
+                    return
+        finally:
+            with self.lock:
+                self._warming = ""
+
+    def _warm_the_first_reads(self) -> str:
+        """What the page's first three reads stalled on at boot (block 22, 2a): the
+        position (the MumbleLink reader, built on first use), the band and the
+        heard poll (both judge today's drops), and the Command Center's stamps (its
+        quiet line counts the gem store's changes, which works out the store's
+        states).  The quiet line itself is not asked: asking it marks "looked"."""
+        said = []
+        for name, work in (("position", self.position), ("today's alerts", self.judge_today),
+                           ("the gem store's states", self.store_view)):
+            started = time.monotonic()
+            work()
+            said.append(f"{name} {time.monotonic() - started:.1f} s")
+        return ", ".join(said)
+
+    def _warm_the_plan_loaders(self) -> None:
+        """Everything plans() reads before it plans, each kept once read."""
+        graph, _ = self.snapshot()
+        self.requirements()
+        self.achievements()
+        self.masteries()
+        self.acquisition_text()
+        self.events()
+        self.event_facts()
+        self.project_index(EarnedTable.load(self.settings.storage.state_directory))
+        self.everywhere(graph)
+        self.seen_today()
+
+    def _warm_the_plans(self) -> str:
+        """The plans, built by the one build behind the screen (build_plans_later),
+        and the currencies they pay in priced after them: rates worked out for the
+        first time drop the plans built on the old ones, so they are built once more."""
+        if self.plans_ready() is not None:
+            return "already worked out"
+        builds = 0
+        while builds < 2 and not self._stop.is_set():
+            self.build_plans_later()
+            builds += 1
+            while (self.building_plans()[0] or self.pricing_now()) and not self._stop.wait(0.2):
+                pass
+            if self.plans_ready() is not None:
+                break
+        return "built twice: the currency rates landed after the first" if builds > 1 else ""
+
+    def _warm_the_flips(self) -> str:
+        """The Market's flips list and its slow option, on the thread its first visit
+        would start, waited for here."""
+        key = self.flips_key()
+        with self.lock:
+            found = getattr(self, "_flips", None)
+        if found is not None and found[0] == key:
+            return "already worked out"
+        self._start_flips(key, utc_now())
+        while bool(getattr(self, "_flips_running", False)) and not self._stop.wait(0.2):
+            pass
+        return ""
 
     #: Everything that is read once off the reference store and kept beside the
     #: resident data.  All of it is dropped when the reference data is read
@@ -3783,6 +3904,8 @@ class AppState:
                 graph._value_memo.clear()
             self._plans = None
             self._plans_mark = None
+            # The one lookup names his own recipes among the ways to make a thing.
+            self._everywhere = None
             if self._marks is not None:
                 fresh = self.marks()
                 self._marks["recipes"] = fresh["recipes"]
@@ -4089,6 +4212,9 @@ class AppState:
         return True
 
     def start_background(self) -> None:
+        # Every load of the running window is followed by the warm-up (block 22, 2).
+        self.warms_up = True
+
         def run() -> None:
             self.remove_leftovers()
             try:
@@ -5692,6 +5818,10 @@ class CompassHandler(BaseHTTPRequestHandler):
                 with state.lock:
                     payload = {"loaded": state.loaded, "stage": state.stage, "error": state.error,
                                "loaded_at": _utc(state.loaded_at), "load_seconds": state.load_seconds}
+                # The part the warm-up is on, until it is done (block 22, section 2).
+                warming = state.warming()
+                if warming:
+                    payload["warming"] = warming
                 # "The game updated on Tuesday. Loading what's new: items done,
                 # maps done, achievements 3 of 5" - on the page, never a pop-up.
                 if state.viewer:
