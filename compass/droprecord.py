@@ -31,8 +31,9 @@ lay-out:
   character's machine within one second; else not known.  A fractal is named
   by its own name, from the wiki's map id (compass/curated/fractal_maps.json):
   the API calls all 25 "Fractals of the Mists".
-* Every line says which PC heard it.  What it was worth is Compass's price by
-  what buyers pay, worked out at the screen, never stamped into the record.
+* Every line says which PC heard it.  What it was worth is Compass's price - the
+  higher of what buyers pay and what the vendor pays (``drop_price``, block 24)
+  - worked out at the screen, never stamped into the record.
 
 Nothing here waits on the next frame (section 4d): ``Builder.build`` works in
 memory on the listener's thread, and ``Writer`` appends the lines on a thread
@@ -405,16 +406,78 @@ def events_of(drop: Mapping[str, Any]) -> list[dict[str, Any]]:
     return out
 
 
-#: What a drop's worth is from: Compass's price, what buyers pay (the best buy
-#: order), worked out at the screen - never one seller's listing, never stamped.
+#: What a drop's worth is from: Compass's price, worked out at the screen - never
+#: one seller's listing, never stamped.  What buyers pay (the best buy order)...
 PRICE_BASIS = "what buyers pay"
+#: ...or what the vendor pays, where that is higher or stands alone (block 24,
+#: section 1, his words of 25 September: the higher of the two, "but it would
+#: need to say that the price is from a vendor").
+VENDOR_BASIS = "what the vendor pays"
+#: A thing that can be sold, with no buy order up that minute and nothing the
+#: vendor pays: no worth, and the row says what sellers ask instead.
+NO_BUYER_BASIS = "no buyer waiting"
+
+
+@dataclass(frozen=True)
+class DropPrice:
+    """One item's price for the drops: the unit (None when nothing prices it), the
+    basis words, what sellers ask (a no-buyer row only) and what the vendor pays."""
+
+    unit: int | None
+    basis: str = ""
+    sell: int | None = None
+    vendor: int | None = None
+
+
+def vendor_pays(item: Any) -> int | None:
+    """What the vendor pays for one of this thing, or None where it buys nothing:
+    a NoSell flag, or no vendor value (the +1 Agony Infusion's 330 is NoSell)."""
+    if item is None or bool(getattr(item, "no_sell", False)):
+        return None
+    value = int(getattr(item, "vendor_value", 0) or 0)
+    return value if value > 0 else None
+
+
+def drop_price(*, tradable: Any, buy: Any = None, sell: Any = None, vendor: Any = None) -> DropPrice:
+    """THE pricing of one item of a drop (block 24, section 1) - the Drops tab, its
+    "worth at least" box, the alerts and "Where you got it" all read what this
+    gives, and nothing else prices a drop.
+
+    The buy order counts only for a thing that can be sold; the vendor's price
+    for anything the vendor buys, tradable or not.  The unit is the higher of the
+    two where both exist (a tie is the buy order's), the one that exists
+    otherwise.  A thing that can be sold with neither, but a sell listing up, is
+    "no buyer waiting" and carries what sellers ask; anything else is not priced."""
+    buy = int(buy) if tradable and buy else None
+    vendor = int(vendor) if vendor and int(vendor) > 0 else None
+    if buy is not None and (vendor is None or buy >= vendor):
+        return DropPrice(buy, PRICE_BASIS, vendor=vendor)
+    if vendor is not None:
+        return DropPrice(vendor, VENDOR_BASIS, vendor=vendor)
+    if tradable and sell:
+        return DropPrice(None, NO_BUYER_BASIS, sell=int(sell))
+    return DropPrice(None)
+
+
+def as_unsellable(event: Any) -> Any:
+    """A row of a thing that cannot be sold - it arrived bound, or Compass knows it
+    can never be listed - priced as one, by the same function: what the vendor
+    pays, or nothing (block 17, section 7; block 24, section 1).  Black Box's own
+    rows carry no vendor price, so they lose the archive's price as before."""
+    from dataclasses import replace
+
+    priced = drop_price(tradable=False, vendor=getattr(event, "vendor_copper", None))
+    return replace(event, tradable=False, unit_price_copper=priced.unit, price_basis=priced.basis,
+                   sell_copper=priced.sell)
 
 
 def to_events(drop: Mapping[str, Any], graph: Any = None) -> list[Any]:
     """One archive-shaped Event per delta of a (folded) drop, named from the game's
-    own data and priced by what buyers pay today; a thing that cannot be sold is
-    never priced (block 17, sections 6 and 7).  The key is Black Box's own shape
-    for a live row: the hearing's key, then i or c and the id."""
+    own data and priced by ``drop_price`` with today's prices: the higher of what
+    buyers pay and what the vendor pays; a thing that cannot be sold carries only
+    what the vendor pays (block 17, sections 6 and 7; block 24, section 1).  The
+    key is Black Box's own shape for a live row: the hearing's key, then i or c
+    and the id."""
     from .blackbox import Event
 
     reference = getattr(graph, "reference", None)
@@ -429,18 +492,18 @@ def to_events(drop: Mapping[str, Any], graph: Any = None) -> list[Any]:
     for kind, rows in (("item", drop.get("items") or ()), ("currency", drop.get("currencies") or ())):
         for entity, delta in rows:
             entity, delta = int(entity), int(delta)
-            name, rarity, icon, tradable, unit = "", "", "", None, None
+            name, rarity, icon, tradable, priced = "", "", "", None, DropPrice(None)
             if kind == "item":
                 item = items.get(entity)
                 if item is not None:
                     name, rarity, icon = item.name, item.rarity, item.icon
                     try:
                         tradable = bool(graph.tradable(item)[0])
-                    except Exception:  # noqa: BLE001 - a question that cannot be asked prices nothing
+                    except Exception:  # noqa: BLE001 - a question that cannot be asked counts no market price
                         tradable = None
                     price = prices.get(entity) if tradable else None
-                    buy = getattr(price, "buy_price", None) if price is not None else None
-                    unit = int(buy) if buy else None
+                    priced = drop_price(tradable=tradable, buy=getattr(price, "buy_price", None),
+                                        sell=getattr(price, "sell_price", None), vendor=vendor_pays(item))
             else:
                 name, icon = str(currencies.get(entity) or ""), str(icons.get(entity) or "")
             out.append(Event(
@@ -448,8 +511,8 @@ def to_events(drop: Mapping[str, Any], graph: Any = None) -> list[Any]:
                 occurred_at=str(drop.get("at") or ""), machine=seen_by,
                 character=str(drop.get("character") or ""), entity_kind=kind, entity_id=entity, quantity=delta,
                 map_id=drop.get("map_id"), map_name=str(drop.get("map_name") or ""), name=name, rarity=rarity,
-                icon_url=icon, tradable=tradable, unit_price_copper=unit,
-                price_basis=PRICE_BASIS if unit is not None else "",
+                icon_url=icon, tradable=tradable, unit_price_copper=priced.unit, price_basis=priced.basis,
+                sell_copper=priced.sell, vendor_copper=priced.vendor,
                 source_entity_id=int(container) if container is not None and delta > 0 else None,
                 source_name=holder.name if holder is not None and delta > 0 else "", source=COMPASS,
                 magic_find=int(drop["magic_find"]) if drop.get("magic_find") is not None else None))

@@ -313,12 +313,23 @@ class AWorthNeverComesFromOneListingTests(unittest.TestCase):
         self.assertEqual(droprecord.PRICE_BASIS, dust.price_basis)
         self.assertEqual("what buyers pay", dust.price_basis)
 
-    def test_a_thing_nobody_bids_on_is_not_priced_never_a_listing(self) -> None:
+    def test_a_thing_nobody_bids_on_is_worth_what_the_vendor_pays_never_a_listing(self) -> None:
+        """Block 24, section 1: with no buy order up the vendor's 8c is the worth,
+        said on the row; never the one listing at 999g 99s 99c."""
         graph = a_graph()
         graph.market.prices[DUST] = SimpleNamespace(buy_price=0, sell_price=9999999)
         dust = events_of([a_line(f"{DAY}T16:00:01.1234567Z", {DUST: 3})], graph)[0]
-        self.assertIsNone(dust.worth)
-        self.assertEqual(screen.NOT_PRICED, screen.row_of(dust, classify(dust))["worth_text"])
+        self.assertEqual((3 * 8, droprecord.VENDOR_BASIS), (dust.worth, dust.price_basis))
+        self.assertEqual(screen.BASIS_VENDOR, screen.row_of(dust, classify(dust))["basis"])
+
+    def test_with_nothing_the_vendor_pays_it_says_no_buyer_never_prices_the_listing(self) -> None:
+        graph = a_graph()
+        graph.market.prices[VIAL] = SimpleNamespace(buy_price=None, sell_price=9999999)
+        vial = events_of([a_line(f"{DAY}T16:00:01.1234567Z", {VIAL: 3})], graph)[0]
+        self.assertIsNone(vial.worth)
+        row = screen.row_of(vial, classify(vial))
+        self.assertEqual((None, screen.BASIS_NO_BUYER, 9999999), (row["worth"], row["basis"], row["sell"]))
+        self.assertEqual("no buyer waiting · sellers ask 999g 99s 99c", row["worth_text"])
 
 
 class ABoundThingIsNeverTradableTests(unittest.TestCase):

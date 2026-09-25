@@ -30,6 +30,7 @@ from ..blackbox import (KIND_COIN, KIND_CURRENCY, KIND_DROP, KIND_MOVE, KIND_PUR
 from ..blackbox import LIVE_EVERY_SECONDS
 from gw2api.clock import full_stamp
 from ..drops import KIND_FOLDED, MOVED, NO_WORTH_NOT_A_DROP, NOT_A_DROP_KINDS, Verdict, map_not_known
+from ..droprecord import NO_BUYER_BASIS, VENDOR_BASIS
 from ..everywhere import NO_MAGIC_FIND, NO_MAP, NO_MAP_HEARD
 from ..graph.model import format_gold
 from ..graph.valuation import net_of_a_sale
@@ -109,6 +110,17 @@ COPY_CHIP = "copy"
 COPY_CHIP_TITLE = "click to copy the name"
 
 NOT_PRICED = "not priced"
+#: Where a row's worth came from, for the worth column (block 24, section 1; the
+#: picture's page 3): "buy order" draws the coins as ever - what buyers pay, and
+#: every worth that is not a price (what was paid, a Coin row's own amount);
+#: "vendor" draws the coins then VENDOR_MARK in the muted colour; "no buyer"
+#: draws NO_BUYER in the muted colour where the coins would be; "not priced"
+#: draws the row's words ("not priced", "a wallet currency", ...).
+BASIS_BUY_ORDER, BASIS_VENDOR, BASIS_NO_BUYER, BASIS_NOT_PRICED = "buy order", "vendor", "no buyer", "not priced"
+VENDOR_MARK = "vendor"
+#: A thing that can be sold, with no buy order up that minute and nothing the
+#: vendor pays: no worth, and what sellers ask for one.
+NO_BUYER = "no buyer waiting · sellers ask {sell}"
 #: A wallet currency other than coin - karma, Volatile Magic - has no price by
 #: nature, which is not the same as nothing having priced it (block 14, section
 #: 3e; list item 80).  "not priced" stays for an ITEM nothing prices.
@@ -261,6 +273,11 @@ def row_of(event: Event, verdict: Verdict) -> dict[str, Any]:
                   else None if verdict.kind in NOT_A_DROP_KINDS else _worth(event)),
         "worth_text": ("" if verdict.worth is not None
                        else NO_WORTH_NOT_A_DROP if verdict.kind in NOT_A_DROP_KINDS else _worth_text(event)),
+        # The one pricing's basis, said on the row (block 24, section 1): "vendor"
+        # after the coins, or no buyer waiting and what sellers ask.
+        "basis": _basis(event, verdict),
+        "sell": (event.sell_copper if verdict.worth is None and verdict.kind not in NOT_A_DROP_KINDS
+                 and event.price_basis == NO_BUYER_BASIS else None),
         "from": verdict.says or "",
         "who": " · ".join(p for p in (event.character, event.map_name) if p),
         # A drop of Compass's own record heard while the window where he plays
@@ -300,7 +317,24 @@ def _worth_text(event: Any) -> str:
         return ""
     if event.entity_kind == "currency":
         return A_WALLET_CURRENCY
+    if event.worth is None and event.price_basis == NO_BUYER_BASIS and event.sell_copper:
+        return NO_BUYER.format(sell=format_gold(int(event.sell_copper)))
     return NOT_PRICED if event.worth is None else ""
+
+
+def _basis(event: Any, verdict: Verdict) -> str:
+    """Which of the four ways the worth cell is drawn (block 24, section 1)."""
+    if verdict.worth is not None:
+        return BASIS_BUY_ORDER                       # what was paid: the coins, as ever
+    if verdict.kind in NOT_A_DROP_KINDS:
+        return BASIS_NOT_PRICED
+    if event.is_coin:
+        return BASIS_BUY_ORDER                       # a Coin row is worth its own amount
+    if event.entity_kind == "item" and event.worth is not None:
+        return BASIS_VENDOR if event.price_basis == VENDOR_BASIS else BASIS_BUY_ORDER
+    if event.entity_kind == "item" and event.price_basis == NO_BUYER_BASIS and event.sell_copper:
+        return BASIS_NO_BUYER
+    return BASIS_NOT_PRICED
 
 
 def sale_words(quantity: int, unit_price: int) -> str:
@@ -353,6 +387,8 @@ def trade_row(trade: Any, item: Any = None) -> dict[str, Any]:
         "quantity": quantity,
         "worth": worth,
         "worth_text": NOT_PRICED if worth is None else "",
+        # What was paid or got: the coins, as a buy order's are drawn (block 24, 1).
+        "basis": BASIS_NOT_PRICED if worth is None else BASIS_BUY_ORDER, "sell": None,
         "from": says,
         "who": THE_TRADING_POST if getattr(trade, "source", "") == "api" else BY_HAND,
         "kind": kind,
@@ -539,7 +575,7 @@ def build(feed: Sequence[tuple[str, Sequence[tuple[Event, Verdict]]]] = (), *,
         # The same rows again, flat and newest first, for anything that wants
         # the range rather than the days it falls into.
         "rows": [row for one in days for row in one["rows"]],
-        "record_mark": COMPASS_RECORD, "moved_says": MOVED,
+        "record_mark": COMPASS_RECORD, "moved_says": MOVED, "vendor_mark": VENDOR_MARK,
         "copy_chip": COPY_CHIP, "copy_chip_title": COPY_CHIP_TITLE,
         # Nothing to show at all is a different thing from one record missing:
         # with Black Box unreachable the rows Compass has are still shown, under
@@ -562,6 +598,7 @@ __all__ = ["SUBLINE_LIVE", "SUBLINE_SWITCH", "COPY_CHIP", "COPY_CHIP_TITLE", "da
            "ON_THIS_PC", "MISSING", "nothing_between", "NOTHING_BETWEEN", "BLACK_BOX_BEGINS",
            "OUR_TRADES_BEGIN", "AFTER_TODAY", "NOT_A_DATE", "WRONG_WAY_ROUND",
            "FILTERS", "COLUMNS", "UNDER", "ALL", "DROPS", "SALES", "COINS", "NOT_PRICED",
+           "BASIS_BUY_ORDER", "BASIS_VENDOR", "BASIS_NO_BUYER", "BASIS_NOT_PRICED", "VENDOR_MARK", "NO_BUYER",
            "COUNT", "DAY_ALL", "DAY_SOME", "DAY_CAPPED", "READ_AT", "NO_ARCHIVE", "NOTHING_MATCHES", "COMPASS_RECORD",
            "THE_TRADING_POST", "BY_HAND", "FROM_LABEL", "TO_LABEL", "SEARCH_LABEL",
            "WORTH_LABEL", "SEARCH_EVERY_DAY", "SOLD", "BOUGHT", "ARRIVED", "LEFT"]

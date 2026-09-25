@@ -36,7 +36,7 @@ from __future__ import annotations
 from .everywhere import NO_MAP, NO_MAP_HEARD, NO_MAP_NAME  # the words live in the one lookup (block 14, 4d)
 
 import datetime as _dt
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
@@ -45,6 +45,7 @@ from .shared import whole_files
 from .blackbox import (COIN_ID, KIND_COIN, KIND_CURRENCY, KIND_DROP, KIND_MOVE, KIND_PURCHASE,
                        KIND_SALE, KIND_SPENT, KIND_USED, Event)
 from .manifest import parse_time
+from .droprecord import VENDOR_BASIS, as_unsellable
 
 #: What a row says when the feed has seen it and the account has not confirmed it.
 NOT_YET = "seen in game, not yet confirmed"
@@ -1638,10 +1639,12 @@ def classify_all(events: Sequence[Event], *, holdings: Holdings | None = None,
                  recipes: "Makers | None" = None) -> list[tuple[Event, Verdict]]:
     """Every row of a feed, with what it is.  Siblings are the feed itself.
 
-    A thing the account's reads say arrived bound is handed on as not tradable
-    and unpriced, whatever its item's id is worth on the market: the row, the
+    A thing the account's reads say arrived bound is handed on as not tradable,
+    whatever its item's id is worth on the market - priced only by what the
+    vendor pays, or not at all (``droprecord.as_unsellable``): the row, the
     alerts and "Where you got it" all read its worth off the row (block 17,
-    section 7)."""
+    section 7; block 24, section 1)."""
+
     # Every rule looks at the rows of the row's own second, and the slot change
     # at the day's rows of the same thing: each is handed only those, so a day of
     # 11,421 rows is one pass rather than 11,421 times 11,421 (block 19, section 4).
@@ -1661,7 +1664,7 @@ def classify_all(events: Sequence[Event], *, holdings: Holdings | None = None,
                            same_item=by_thing[(event.entity_kind, event.entity_id)], trading_post=trading_post,
                            recipes=recipes)
         if holdings is not None and _arrived_bound(event, holdings):
-            event = replace(event, tradable=False, unit_price_copper=None, price_basis="")
+            event = as_unsellable(event)
         out.append((event, verdict))
     return out
 
@@ -1669,8 +1672,8 @@ def classify_all(events: Sequence[Event], *, holdings: Holdings | None = None,
 def _arrived_bound(event: Event, holdings: "Holdings") -> bool:
     if event.entity_kind != "item" or event.entity_id is None or event.quantity <= 0:
         return False
-    if event.unit_price_copper is None and event.tradable is False:
-        return False
+    if event.tradable is False and (event.unit_price_copper is None or event.price_basis == VENDOR_BASIS):
+        return False                                 # already priced as a thing that cannot be sold
     at = event.at()
     return at is not None and holdings.arrived_bound(int(event.entity_id), at, int(event.quantity))
 
@@ -1824,15 +1827,18 @@ def unpriced_if(event: Event, cannot_sell: Any) -> Event:
     list of things the API offers for sale that nobody can sell - without the
     price Black Box put on it: the fifteen-slot Leather Bags of a level-80 boost
     read 5,893g on its rows (block 17, section 7).  The tab then reads what it
-    reads for anything that cannot be sold."""
+    reads for anything that cannot be sold: what the vendor pays, where the row
+    carries it (Compass's own), else not priced (block 24, section 1)."""
     if event.entity_kind != "item" or event.entity_id is None or event.unit_price_copper is None:
         return event
+    if event.tradable is False and event.price_basis == VENDOR_BASIS:
+        return event                                 # already priced as a thing that cannot be sold
     try:
         if not cannot_sell(int(event.entity_id)):
             return event
     except Exception:                                # noqa: BLE001 - a question that cannot be asked changes nothing
         return event
-    return replace(event, tradable=False, unit_price_copper=None, price_basis="")
+    return as_unsellable(event)
 
 
 def seen_today(archive: Any, archive_dir: str | Path,

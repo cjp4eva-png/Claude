@@ -115,6 +115,12 @@ class Event:
     #: archive's own field, and the record's (block 17, section 8).  Shown, and
     #: never used as the explanation of anything.  None when nothing recorded it.
     magic_find: int | None = None
+    #: Beside the unit, from the one pricing of a drop (droprecord.drop_price;
+    #: block 24, section 1): what sellers ask for one, on a row no buyer is
+    #: waiting for, and what the vendor pays for one where it buys it.  None on
+    #: Black Box's rows: the archive's price is its own.
+    sell_copper: int | None = None
+    vendor_copper: int | None = None
 
     @property
     def is_move(self) -> bool:
@@ -130,7 +136,8 @@ class Event:
 
     @property
     def worth(self) -> int | None:
-        """What the archive priced this at, or None when it priced nothing.
+        """What the row is worth - one item's price times how many came - or None
+        when nothing priced it.
 
         Never nought for unknown: a thing nobody could price is not a thing
         worth nothing.

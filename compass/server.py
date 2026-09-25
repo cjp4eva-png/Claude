@@ -3017,7 +3017,8 @@ class AppState:
     def _record_events(self, day: str) -> list[Any]:
         """Compass's own drop record for one local day as archive-shaped rows: the
         file's lines and the drops heard here and not yet in it, the two hearings
-        of one message folded into one drop, named and priced by what buyers pay."""
+        of one message folded into one drop, named and priced by ``droprecord.drop_price``
+        (the higher of what buyers pay and what the vendor pays; block 24)."""
         from .droprecord import fold, lines_on, to_events
 
         lines = lines_on(self._record_lines(), day)

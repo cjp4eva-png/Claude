@@ -577,6 +577,9 @@ dialog .err{color:var(--down);font-size:12px}
 .drow .d-what{flex:1 1 280px;min-width:0}
 .drow .d-qty{flex:0 0 74px;text-align:right;font-variant-numeric:tabular-nums}
 .drow .d-worth{flex:0 0 110px;text-align:right;font-variant-numeric:tabular-nums}
+/* The words in the worth column - "vendor" after the coins, "not priced" - in
+   the muted colour, a size down (block 24, section 1; the picture's page 3). */
+.drow .d-worth .muted{font-size:12px}
 .drow .d-from{flex:1 1 240px;min-width:0}
 .drow .d-who{flex:0 0 230px}
 /* The magic find column, last (block 17, section 8), and the "copy" chip after

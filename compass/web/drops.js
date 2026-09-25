@@ -334,9 +334,7 @@
     if (r.record) what.appendChild(el("span", "ours", " · " + r.record));
     row.appendChild(what);
     row.appendChild(el("span", "d-qty", (r.quantity > 0 ? "+" : "") + r.quantity.toLocaleString()));
-    var worth = el("span", "d-worth" + (r.worth === null ? " muted" : ""));
-    worth.appendChild(window.compassMoney.coins(r.worth, { none: r.worth_text }));
-    row.appendChild(worth);
+    row.appendChild(worthCell(d, r));
     row.appendChild(el("span", "d-from muted", r["from"]));
     var who = el("span", "d-who muted", r.who);
     // A drop heard while the window where he plays was closed: nothing said
@@ -354,6 +352,22 @@
     row.appendChild(el("span", "d-mf" + (r.magic_find === null || r.magic_find === undefined ? " muted" : ""),
                        r.magic_find_text || ""));
     return row;
+  }
+
+  // The worth, drawn as its basis says (block 24, section 1; the picture's page
+  // 3): the coins for a buy order; the coins then "vendor" in the muted colour
+  // where the vendor's price is the worth; the server's sentence "no buyer
+  // waiting · sellers ask ..." in the muted colour where nobody bids; the row's
+  // own words where nothing prices it.
+  function worthCell(d, r) {
+    var worth = el("span", "d-worth" + (r.worth === null ? " muted" : ""));
+    if (r.basis === "no buyer") {
+      worth.appendChild(window.compassMoney.sentence(r.worth_text));
+      return worth;
+    }
+    worth.appendChild(window.compassMoney.coins(r.worth, { none: r.worth_text }));
+    if (r.basis === "vendor" && r.worth !== null) worth.appendChild(el("span", "muted", " " + d.vendor_mark));
+    return worth;
   }
 
   function open() {
