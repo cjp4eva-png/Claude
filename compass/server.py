@@ -46,7 +46,7 @@ import urllib.parse
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Callable, Iterable, Mapping
+from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from gw2api.clock import utc_now
 from gw2api.client import GW2Client
@@ -212,6 +212,29 @@ def _a_number(raw: Any) -> float:
         return 0.0
 
 
+def _join_heard(verdicts: Sequence[tuple[Any, Any]], heard: Sequence[tuple[Any, Any]], *,
+                record_keys: Any = None) -> tuple[list[tuple[Any, Any]], list[tuple[Any, Any]]]:
+    """A day's judged rows with drops heard here since added, and which were added.
+
+    The day's rows already hold the archive and the record file joined, and judged
+    by the day's reads; a drop heard here since is added with the verdict it was
+    given the moment it landed.  A drop the day's rows hold from the record is the
+    day's, judged by its reads; an Archive row of the same drop gives way to the
+    heard one: one row, Compass's."""
+    from .drops import event_key_of
+
+    if record_keys is None:
+        record_keys = {event_key_of(e) for e, _ in verdicts if getattr(e, "source", "") == "compass"}
+    fresh = [(e, v) for e, v in heard if event_key_of(e) not in record_keys]
+    if not fresh:
+        return list(verdicts), []
+    mine = {event_key_of(e) for e, _ in fresh}
+    kept = [(e, v) for e, v in verdicts if event_key_of(e) not in mine]
+    joined = kept + fresh
+    joined.sort(key=lambda pair: str(pair[0].occurred_at), reverse=True)
+    return joined, fresh
+
+
 # ------------------------------------------------------------------ state --
 
 class AppState:
@@ -282,6 +305,17 @@ class AppState:
         self._heard_seq = 0
         self._heard_sounded: list[Any] = []
         self._burst: Any = None
+        #: Today's Drops rows, kept assembled (block 23, section 1): judged when the
+        #: day is first read, added to as each drop is heard - with the verdict it
+        #: was given the moment it landed - and judged again only behind the screen
+        #: when a read lands.  ``_today_seq`` moves with every change of them, the
+        #: stamp the page's return visit looks at.
+        self._today: dict[str, Any] | None = None
+        self._today_done = threading.Condition(threading.RLock())
+        self._today_building = False
+        self._today_again = False
+        self._today_seq = 0
+        self._today_builds = 0
         self._newest_holdings: tuple[tuple[str, ...], Any] | None = None
         self._jobs_running: set[tuple[int, int]] = set()
         self._jobs_lock = threading.Lock()
@@ -1916,24 +1950,223 @@ class AppState:
         """Black Box's rows and Compass's own for one day, one row per drop: where
         both hold the same drop (the days both listen) it is one row, Compass's,
         joined on who, when to the seventh digit, which thing and how many."""
-        from .drops import event_key_of
-
         ours = self._record_pairs(day)
         if not ours:
             return verdicts
-        # The day's rows already hold the archive and the record file joined, and
-        # judged by the day's reads; a drop heard here since is added with the
-        # verdict it was given the moment it landed.  An Archive row of the same
-        # drop gives way to it: one row, Compass's.
-        record_keys = {event_key_of(e) for e, _ in verdicts if getattr(e, "source", "") == "compass"}
-        fresh = [(e, v) for e, v in ours if event_key_of(e) not in record_keys]
-        if not fresh:
-            return verdicts
-        mine = {event_key_of(e) for e, _ in fresh}
-        kept = [(e, v) for e, v in verdicts if event_key_of(e) not in mine]
-        joined = kept + fresh
-        joined.sort(key=lambda pair: str(pair[0].occurred_at), reverse=True)
-        return joined
+        return _join_heard(verdicts, ours)[0]
+
+    # -- today's rows, kept (block 23, section 1) --------------------------------
+
+    def today_kept(self) -> dict[str, Any]:
+        """Today's rows as the Drops tab, the band and the alerts read them.
+
+        Judged once and kept: a drop heard here is added with the verdict it was
+        given the moment it landed (``heard_at_once``), and the whole day is judged
+        again only behind the screen, when a read lands that can change a verdict
+        (``drops_today_stale``) - never on a visit.  Only with nothing kept for today
+        (the window's first ask, the first after midnight) is the day judged at the
+        ask; an ask while that build runs waits for it and takes its rows."""
+        from .blackbox import today as _today
+
+        day = _today()
+        with self._today_done:
+            while True:
+                kept = self._today
+                if kept is not None and kept["day"] == day:
+                    return kept
+                if not self._today_building:
+                    self._today_building, self._today_again = True, False
+                    break
+                self._today_done.wait(0.5)
+        self._run_today_build(once=True)
+        with self._today_done:
+            return self._today or self._today_empty(day)
+
+    @staticmethod
+    def _today_empty(day: str) -> dict[str, Any]:
+        return {"day": day, "verdicts": [], "rows": [], "keys": frozenset(), "record_keys": frozenset(),
+                "counted": None, "read_at": None, "built": 0, "seq": 0, "folded": 0}
+
+    def drops_today_stale(self, why: str = "") -> None:
+        """A read landed that can change a verdict of today's - the account or what he
+        holds, the ledger, this PC's own read, a drop heard elsewhere, a row in Black
+        Box's archive, midnight (block 23, section 1).  The kept rows are served while
+        one build works them out again behind the screen; a landing during a build
+        queues exactly one more after it, never a second beside it."""
+        with self._today_done:
+            if self._today is None and not self._today_building:
+                return                               # nothing kept: the first ask judges the day
+            if self._today_building:
+                self._today_again = True
+                return
+            self._today_building, self._today_again = True, False
+        if why:
+            self.log.info("today's drops are judged again behind the screen: %s", why)
+        threading.Thread(target=self._run_today_build, name="compass-drops-today", daemon=True).start()
+
+    def _run_today_build(self, once: bool = False) -> None:
+        """One build of today's rows, and the one more a landing asked for meanwhile.
+        ``once``: the ask that found nothing kept builds in its own thread and hands
+        any build asked for meanwhile to one behind the screen."""
+        cleared = False
+        try:
+            while not self._stop.is_set():
+                try:
+                    self._build_today()
+                except Exception as exc:  # noqa: BLE001 - the kept rows stay; the next landing tries again
+                    self.log.warning("today's drops could not be judged: %s", exc, exc_info=True)
+                with self._today_done:
+                    self._today_done.notify_all()
+                    if not self._today_again:
+                        # Under the lock a landing asks for one more under: none is lost.
+                        self._today_building, cleared = False, True
+                        return
+                    self._today_again = False
+                    if once:
+                        # The one more goes behind the screen; the flag passes to it.
+                        cleared = True
+                        threading.Thread(target=self._run_today_build, name="compass-drops-today",
+                                         daemon=True).start()
+                        return
+        finally:
+            if not cleared:
+                with self._today_done:
+                    self._today_building = False
+                    self._today_done.notify_all()
+
+    def _build_today(self) -> None:
+        """Today judged whole - Black Box's rows, the record's and the reads, exactly
+        as a past day is - then the drops heard since the read began joined in, and
+        stored under the lock the heard ones are added under, so none is lost."""
+        from .blackbox import today as _today
+        from .drops import KIND_FOLDED, event_key_of
+        from .screens import drops as screen
+
+        day = _today()
+        reader = self.reader()
+        record = self._record_events(day)
+        elsewhere = self._heard_elsewhere(record)
+        own_seq = getattr(self, "_own_reads_seq", 0)
+        asked = self.trades_asked_at()
+        with self._today_done:
+            held = self._today if self._today is not None and self._today["day"] == day else None
+        if not reader.archive.present and reader.archive.unreachable and not record:
+            if held is not None:
+                return                               # the NAS is not answering: the rows read before it stay
+            said = {"verdicts": [], "counted": None, "read_at": None}
+        else:
+            said = self._read_the_day(day, record=record, elsewhere=elsewhere, own_seq=own_seq, asked=asked)
+        with self._today_done:
+            verdicts = self._with_the_record(day, list(said["verdicts"]))
+            heard_since = max(0, len(verdicts) - len(said["verdicts"]))
+            counted = said.get("counted")
+            self._today_builds += 1
+            self._today_seq += 1
+            self._today = {
+                **said, "day": day, "verdicts": verdicts,
+                "rows": [screen.row_of(e, v) for e, v in verdicts if v.kind != KIND_FOLDED],
+                "keys": frozenset(event_key_of(e) for e, _ in verdicts),
+                "record_keys": frozenset(event_key_of(e) for e, _ in verdicts
+                                         if getattr(e, "source", "") == "compass"),
+                "counted": (int(counted) + heard_since) if counted is not None else None,
+                "folded": sum(1 for _, v in verdicts if v.kind == KIND_FOLDED),
+                "built": self._today_builds, "seq": self._today_seq}
+
+    def _today_heard(self, pairs: Sequence[tuple[Any, Any]]) -> None:
+        """A drop heard here, added to today's kept rows with the verdict it was just
+        given - never judged a second time for the Drops tab (block 23, section 1)."""
+        from .blackbox import today as _today
+        from .drops import KIND_FOLDED, event_key_of
+        from .screens import drops as screen
+
+        if not pairs:
+            return
+        with self._today_done:
+            kept = self._today
+            if kept is None or kept["day"] != _today():
+                return                               # the day's first build takes it from what was heard
+            joined, fresh = _join_heard(kept["verdicts"], pairs, record_keys=kept["record_keys"])
+            if not fresh:
+                return
+            fresh_keys = {event_key_of(e) for e, _ in fresh}
+            added = [screen.row_of(e, v) for e, v in fresh if v.kind != KIND_FOLDED]
+            if fresh_keys & kept["keys"]:
+                # A row of Black Box's of the same drop gave way: the rows again.
+                rows = [screen.row_of(e, v) for e, v in joined if v.kind != KIND_FOLDED]
+            else:
+                rows = added + kept["rows"]
+                rows.sort(key=lambda r: str(r.get("at") or ""), reverse=True)
+            grown = len(joined) - len(kept["verdicts"])
+            self._today_seq += 1
+            self._today = {
+                **kept, "verdicts": joined, "rows": rows,
+                "keys": kept["keys"] | fresh_keys, "record_keys": kept["record_keys"] | fresh_keys,
+                "counted": (int(kept["counted"]) + grown) if kept.get("counted") is not None else None,
+                "folded": int(kept.get("folded") or 0) + sum(1 for _, v in fresh if v.kind == KIND_FOLDED),
+                "seq": self._today_seq}
+
+    def _heard_elsewhere(self, record: Sequence[Any]) -> int:
+        """How many of the day's record rows were not heard by this window: the lines
+        another PC's hearing wrote (the published record), which only a read of the
+        day judges."""
+        with self._heard_cond:
+            heard_here = set(self._heard)
+        return sum(1 for e in record if e.dedup_key.rsplit(":", 2)[0] not in heard_here)
+
+    def check_today(self) -> None:
+        """With every refresh (REFRESH_SECONDS): whether something landed that no read
+        announces and that today's kept rows do not hold yet - a drop heard elsewhere,
+        a row in Black Box's archive, a new read of the ledger, this PC's own read,
+        midnight - and if so, one build behind the screen (block 23, section 1).  The
+        questions the Drops tab asked on every visit, asked here instead."""
+        from .blackbox import today as _today
+
+        with self._today_done:
+            kept = self._today
+        if kept is None:
+            return
+        day = _today()
+        if kept["day"] != day:
+            self.drops_today_stale("a new day")
+            return
+        why = []
+        if self._heard_elsewhere(self._record_events(day)) != kept.get("record"):
+            why.append("a drop heard elsewhere")
+        try:
+            counted = self.reader().archive.count(day)
+        except Exception:                            # noqa: BLE001 - a day that will not count
+            counted = kept.get("archive_counted")
+        if counted != kept.get("archive_counted"):
+            why.append("Black Box's archive moved")
+        if self.trades_asked_at() != kept.get("trades_asked"):
+            why.append("a new read of the ledger")
+        if getattr(self, "_own_reads_seq", 0) != kept.get("own_reads", 0):
+            why.append("this PC's own read")
+        if why:
+            self.drops_today_stale(", ".join(why))
+
+    def _today_payload_for_since(self, day: str, after: str, which: str, search: str,
+                                 at_least: int) -> dict[str, Any]:
+        """/api/drops/since for today: the kept rows that landed after ``after`` and
+        the day's heading, worked out by the same build the whole tab uses."""
+        from .screens import drops as screen
+
+        reader = self.reader()
+        kept = self.today_kept()
+        rows = [row for row in kept["rows"] if not after or str(row.get("at") or "") > str(after)]
+        rows = [row for row in rows if screen.matches(row, which=which, search=search, at_least=at_least)]
+        read_at = _clock(kept["read_at"]) if kept.get("read_at") else ""
+        mark = ("kept", kept["built"], kept["seq"])
+        built = screen.build([(day, kept["verdicts"])], since=day, until=day, which=which, search=search,
+                             at_least=at_least, trades=self._trade_rows(),
+                             assembled={day: (mark, kept["rows"])}, built_from={day: mark},
+                             recorded_by_day={day: kept["counted"]} if kept.get("counted") is not None else {},
+                             read_at_by_day={day: read_at} if read_at else {})
+        heading = (built.get("days") or [{}])[0].get("heading", "")
+        return {"day": day, "rows": rows, "live": reader.live_here,
+                "newest": max((str(r.get("at") or "") for r in kept["rows"]), default=after),
+                "counted": kept.get("counted"), "read_at": read_at, "heading": heading,
+                "today_judged": kept["built"]}
 
     def drops_since(self, *, day: str = "", after: str = "", which: str = "",
                     search: str = "", at_least: int = 0) -> dict[str, Any]:
@@ -1945,6 +2178,9 @@ class AppState:
         landed, the day is read again properly - the same classification the
         whole tab is built from, never a shortcut - and only the rows newer than
         what the page holds come back, through the filters it has set.
+
+        Today is the kept day (block 23, section 1): what landed is already in it,
+        judged the moment it was heard, so nothing is read here at all.
         """
         from .blackbox import today as _today
         from .screens import drops as screen
@@ -1952,13 +2188,15 @@ class AppState:
         reader = self.reader()
         day = day or _today()
         which = which or screen.ALL
+        if day == _today():
+            return self._today_payload_for_since(day, after, which, search, at_least)
         found = reader.newer_than(after, day=day) if after else []
         # ...or a drop heard on this PC since (block 17, section 6).
         heard = [e for e, _ in self._record_pairs(day) if not after or str(e.occurred_at) > str(after)]
         if not found and not heard:
             return {"day": day, "rows": [], "live": reader.live_here, "newest": after,
                     "read_at": _clock(_utc(utc_now()))}
-        fresh = self._day_verdicts(day)
+        fresh = self._day_verdicts(day, landed=bool(found))
         whole = [screen.row_of(event, verdict)
                  for event, verdict in self._with_the_record(day, list(fresh["verdicts"]))]
         ours = [dict(row) for row in self._trade_rows() if str(row.get("day") or "") == day]
@@ -2454,33 +2692,38 @@ class AppState:
         # would be split across two headings if that were the number shown.
         # This count is the question "has the day moved since the rows were
         # read"; what the screen shows is the count taken with the rows.
+        # Today is the kept day (block 23, section 1): nothing of it is read or
+        # counted here - a visit never judges, and never waits on the NAS for today.
+        today = _today()
         now_counted: dict[str, int] = {}
         for day in wanted:
+            if day == today:
+                continue
             try:
                 now_counted[day] = reader.archive.count(day)
             except Exception:                        # noqa: BLE001 - a day that will not count
                 continue
-        days = {day: self._day_verdicts(day, now_counted.get(day)) for day in wanted}
-        # Compass's own record beside Black Box's archive (block 17).
-        feed = [(day, self._with_the_record(day, list(said["verdicts"]))) for day, said in days.items()]
+        days = {day: (self.today_kept() if day == today else self._day_verdicts(day, now_counted.get(day)))
+                for day in wanted}
+        # Compass's own record beside Black Box's archive (block 17); today's kept
+        # rows hold the drops heard here already.
+        feed = [(day, said["verdicts"] if day == today else self._with_the_record(day, list(said["verdicts"])))
+                for day, said in days.items()]
         # ...and a drop heard here since the day was read counts as recorded too.
         recorded = {day: days[day]["counted"] + max(0, len(rows) - len(days[day]["verdicts"]))
                     for day, rows in feed if days[day].get("counted") is not None}
         read_at = {day: _clock(said["read_at"]) for day, said in days.items() if said.get("read_at")}
-        reader.look(day=until)
+        if until != today:
+            reader.look(day=until)
         # Since when each record begins, read off the records themselves, so an
         # empty range can say what is not there rather than only that it is.
-        try:
-            first_event = reader.archive.first_day() or ""
-        except Exception:                            # noqa: BLE001 - an unread archive says nothing
-            first_event = ""
+        first_event = self._first_day(reader)
         ours = self._trade_rows()
         trades_from = min((str(r.get("day") or "") for r in ours if r.get("day")), default="")
         # A past day's rows, assembled once per reading of it (block 22, section 4):
         # what they were built from is the day's read (its verdicts and when), the
         # archive's count taken with them and the record's rows heard elsewhere.
-        # Today is assembled on every call: a drop heard here joins it at once.
-        today = _today()
+        # Today's are the kept rows, added to as drops are heard (block 23, section 1).
         built_from = {day: (id(said["verdicts"]), said.get("read_at"), said.get("counted"), said.get("record"),
                             said.get("trades_asked"), said.get("own_reads"))
                       for day, said in days.items() if day != today}
@@ -2488,6 +2731,10 @@ class AppState:
             assembled = getattr(self, "_drops_assembled", None)
             if assembled is None:
                 assembled = self._drops_assembled = {}
+            if today in days:
+                kept = days[today]
+                built_from[today] = ("kept", kept["built"], kept["seq"])
+                assembled[today] = (built_from[today], kept["rows"])
         built = screen.build(feed, since=since, until=until, which=which, search=search,
                              at_least=at_least, trades=ours, assembled=assembled, built_from=built_from,
                             recorded_by_day=recorded, read_at_by_day=read_at,
@@ -2498,18 +2745,43 @@ class AppState:
                              black_box_from=first_event, trades_from=trades_from,
                              swapped=swapped, bad_date=bad_date, live=reader.live_here)
         built["subline"] = str(built.get("subline") or "") + self.own_reads_words()
+        # Which judging of today's rows these are: when it has moved, the page takes
+        # the whole kept day again rather than appending to rows judged before.
+        built["today_judged"] = days[today]["built"] if today in days else 0
         return built
 
-    def _days_with_rows(self, reader: Any) -> list[str]:
-        """The days the archive holds rows of, asked again only when one of its files
-        has been written since (block 22, section 4): the question groups every row of
-        the 930 MB archive, 0.74 s on each call of the tab, today's included."""
+    def _archive_marks(self) -> list[str]:
+        """The write times of Black Box's two files: what says the archive moved."""
         marks = []
         for path in (self.settings.drops.archive_path, self.settings.drops.live_archive_path):
             try:
                 marks.append(str(Path(path).stat().st_mtime_ns) if path else "-")
             except OSError:
                 marks.append("-")
+        return marks
+
+    def _first_day(self, reader: Any) -> str:
+        """The day Black Box's recording begins, asked again only when one of its files
+        has been written since (block 23, section 1): a question to the NAS on every
+        visit of the tab, for a date that has not moved since June."""
+        marks = self._archive_marks()
+        with self.lock:
+            kept = getattr(self, "_first_day_kept", None)
+        if kept is not None and kept[0] == marks:
+            return kept[1]
+        try:
+            found = reader.archive.first_day() or ""
+        except Exception:                            # noqa: BLE001 - an unread archive says nothing
+            return ""
+        with self.lock:
+            self._first_day_kept = (marks, found)
+        return found
+
+    def _days_with_rows(self, reader: Any) -> list[str]:
+        """The days the archive holds rows of, asked again only when one of its files
+        has been written since (block 22, section 4): the question groups every row of
+        the 930 MB archive, 0.74 s on each call of the tab, today's included."""
+        marks = self._archive_marks()
         with self.lock:
             kept = getattr(self, "_days_kept", None)
         if kept is not None and kept[0] == marks:
@@ -2535,7 +2807,7 @@ class AppState:
     #: on 18 September (block 7, section 3).
     DAY_AGAIN_SECONDS = 60.0
 
-    def _day_verdicts(self, day: str, counted: int | None = None) -> dict[str, Any]:
+    def _day_verdicts(self, day: str, counted: int | None = None, *, landed: bool = False) -> dict[str, Any]:
         """One day of Black Box's rows, the archive's count of that day taken with
         them, and when the two were read.
 
@@ -2544,7 +2816,7 @@ class AppState:
         busy day cannot make every request a read.  The count that goes on the
         screen is the one taken with the rows, never a newer one.
         """
-        from .drops import read_day
+        from .blackbox import today as _today
 
         reader = self.reader()
         with self.lock:
@@ -2555,9 +2827,7 @@ class AppState:
         # A line heard here is on the screen already (the heard layer); only the
         # lines heard elsewhere make the day worth reading again.
         record = self._record_events(day)
-        with self._heard_cond:
-            heard_here = set(self._heard)
-        elsewhere = sum(1 for e in record if e.dedup_key.rsplit(":", 2)[0] not in heard_here)
+        elsewhere = self._heard_elsewhere(record)
         own_seq = getattr(self, "_own_reads_seq", 0)
         asked = self.trades_asked_at()
         if held is not None:
@@ -2569,18 +2839,43 @@ class AppState:
             moved = moved or held.get("record") != elsewhere
             # A read of this PC's own landed: judged again at once (block 18, 5 (d)).
             moved = moved or held.get("own_reads", 0) != own_seq or bool(held.get("moved_by_the_ledger"))
-            if not reader.due() and not moved:
-                return held
+            # ...and rows the live file says landed on it since (the page's poll).
+            moved = moved or landed
             since = (now - held["read_at"]).total_seconds() if held.get("read_at") else None
+            # A past day is never live: Black Box's file on this PC adds nothing to
+            # it, and DEDICATED-PC keeps an old one at the default path - which made
+            # every past day a whole read on every visit, 8.6 s for 17 September
+            # (block 23, section 1).  It is read again on the reader's own interval.
+            live = reader.live_here and (day == _today() or landed)
+            due = reader.due() if not reader.live_here else (
+                live or since is None or since >= reader.every.total_seconds())
+            if not due and not moved:
+                return held
             # A live source is never held for the minute: the file is on this
             # disk and the whole point of reading it is that a drop is on the
             # screen within a few seconds of landing (block 10, section 9).
-            if not reader.live_here and since is not None and since < self.DAY_AGAIN_SECONDS:
+            if not live and since is not None and since < self.DAY_AGAIN_SECONDS:
                 return held                          # read again, but never twice in a minute
         if not reader.archive.present and reader.archive.unreachable and not record:
             # The NAS is not answering: the rows read before it stopped stay on
             # the screen, never "nothing to show yet" beside 920 of them.
             return held or {"verdicts": [], "counted": None, "read_at": None}
+        fresh = self._read_the_day(day, record=record, elsewhere=elsewhere, own_seq=own_seq, asked=asked,
+                                   counted=counted, now=now)
+        kept[day] = fresh
+        with self.lock:
+            self._drops_days = kept
+        return fresh
+
+    def _read_the_day(self, day: str, *, record: Sequence[Any], elsewhere: int, own_seq: int, asked: Any,
+                      counted: int | None = None, now: _dt.datetime | None = None) -> dict[str, Any]:
+        """One day read and judged whole: Black Box's rows and the record's, by the
+        day's reads, with the archive's count of the day taken with them - one pass,
+        the same for a past day and for today's kept rows (block 23, section 1)."""
+        from .drops import read_day
+
+        reader = self.reader()
+        now = now or utc_now()
         joined: dict[str, int] = {}
         try:
             verdicts, _ = read_day(reader.archive, self.settings.storage.directory, day=day,
@@ -2600,13 +2895,9 @@ class AppState:
         # What the day holds is Black Box's rows and the record's own beyond the
         # ones both hold (block 17): never "2,584 of 2,578 recorded".
         ours_only = max(0, joined.get("record", 0) - joined.get("shared", 0))
-        fresh = {"verdicts": verdicts, "read_at": now, "record": elsewhere, "archive_counted": counted_now,
-                 "own_reads": own_seq, "trades_asked": asked,
-                 "counted": (counted_now + ours_only) if counted_now is not None else (ours_only or None)}
-        kept[day] = fresh
-        with self.lock:
-            self._drops_days = kept
-        return fresh
+        return {"verdicts": verdicts, "read_at": now, "record": elsewhere, "archive_counted": counted_now,
+                "own_reads": own_seq, "trades_asked": asked,
+                "counted": (counted_now + ours_only) if counted_now is not None else (ours_only or None)}
 
     def _record_lines(self) -> list[dict[str, Any]]:
         """Every line of Compass's drop record on this PC, read as the file grows:
@@ -2787,33 +3078,28 @@ class AppState:
     def judge_today(self) -> list:
         """What the alerts made of today's drops, written down as it goes.
 
-        Every drop is judged once.  What has already been judged is remembered
-        for as long as the reader's own clock says, so opening three screens in
-        a minute does not write the log three times or sound the same drop
-        again.
+        Every drop is judged once: the alerts read today's kept rows - the same
+        verdicts the Drops tab shows, judged when the day was read and when each
+        drop was heard (block 23, section 1) - and evaluate them again only when
+        those rows or his rules have moved, so opening three screens in a minute
+        does not write the log three times or sound the same drop again.
         """
-        from .alerts import evaluate, write_log
-        from .blackbox import today as _today
-        from .drops import read_day
+        from .alerts import Alerts, evaluate, write_log
 
-        day = _today()
-        reader = self.reader()
-        asked = self.trades_asked_at()
-        mark = (day, asked, getattr(self, "_own_reads_seq", 0))
+        kept = self.today_kept()
+        day = kept["day"]
+        try:
+            rules = Alerts.file(self.settings.storage.state_directory).stat().st_mtime_ns
+        except OSError:
+            rules = None
+        mark = (day, kept["built"], kept["seq"], rules)
         with self.lock:
             cached = getattr(self, "_judged", None)
-        if cached is not None and cached[0] == day and not reader.due() and getattr(self, "_judged_mark", None) == mark:
+        if cached is not None and cached[0] == day and getattr(self, "_judged_mark", None) == mark:
             return cached[1]
-        # Compass's own drop record beside the archive (block 17, section 7).
-        record = self._record_events(day)
-        verdicts, _ = read_day(reader.archive, self.settings.storage.directory, day=day,
-                               record=record, types=self._item_types_of(record),
-                               cannot_sell=self._cannot_sell, own=self.own_reads_root(),
-                               trades_asked_at=asked, trading_post=True, prices=self._market_prices(),
-                               recipes=self._makers())
         self._judged_mark = mark
         alerts = self.alerts()
-        fired = evaluate(verdicts, alerts, have_sound=self._have_sound)
+        fired = evaluate(kept["verdicts"], alerts, have_sound=self._have_sound)
         fresh = self._judgements_to_write(fired)
         if fresh:
             try:
@@ -2822,7 +3108,6 @@ class AppState:
                 pass
         with self.lock:
             self._judged = (day, fired)
-        reader.look(day=day)
         return fired
 
     def _judgements_to_write(self, fired: Iterable[Any]) -> list[Any]:
@@ -3084,6 +3369,7 @@ class AppState:
         with self.lock:
             self._own_reads_seq = getattr(self, "_own_reads_seq", 0) + 1
             self._newest_holdings = None
+        self.drops_today_stale("this PC's own read of the account")
 
     def set_alert(self, body: Mapping[str, Any]) -> dict[str, Any]:
         alerts = self.alerts()
@@ -3588,7 +3874,9 @@ class AppState:
             "projects": "|".join((plans, prices, holdings, mtime(state / "projects" / "projects.json"),
                                   mtime(state / "projects" / "earned-by-playing.json"))),
             "drops": "|".join((mtime(Path(self.settings.drops.archive_path)),
-                               str(getattr(market, "transactions_at", "") or ""), mtime(state / "ledger" / "holdbacks.json"))),
+                               str(getattr(market, "transactions_at", "") or ""), mtime(state / "ledger" / "holdbacks.json"),
+                               # today's kept rows: a drop heard, a day judged again (block 23, 1)
+                               str(self._today_seq))),
             "settings": "|".join((mtime(state / "alerts" / "alerts.json"), mtime(state / "alerts" / "log.jsonl"))),
             "map": "|".join((mtime(state / "trails" / "trails.json"), mtime(pin_path(state)), on_map, chosen)),
         }
@@ -4134,6 +4422,8 @@ class AppState:
                 return
             self.graph = graph.again_with(account=account)
         self.plans_are_stale()
+        # ...and every verdict of today's that waits on what he holds (block 23, section 1).
+        self.drops_today_stale("a new read of what he holds")
 
     def refresh_if_changed(self) -> bool:
         if self.viewer and not self.reads_copy:
@@ -4391,6 +4681,10 @@ class AppState:
                     self.refresh_if_changed()
                 except Exception as exc:  # noqa: BLE001
                     self.log.warning("window data refresh failed: %s", exc)
+                try:
+                    self.check_today()
+                except Exception as exc:  # noqa: BLE001 - the kept rows stay as they are
+                    self.log.warning("today's drops could not be checked: %s", exc)
                 self.beat()
         self._thread = threading.Thread(target=run, name="compass-window-data", daemon=True)
         self._thread.start()
@@ -4534,6 +4828,10 @@ class AppState:
                 self._heard_day, self._heard, self._heard_sounded = day, {}, []
             self._heard[str(line.get("key"))] = (dict(line), pairs)
             self._heard_sounded.extend(one for one in fired if one.sounded)
+        # ...and its rows join today's kept rows with this verdict, before the page
+        # is told: the Drops tab never judges it a second time (block 23, section 1).
+        self._today_heard(pairs)
+        with self._heard_cond:
             self._heard_seq += 1
             self._heard_cond.notify_all()
         return fired

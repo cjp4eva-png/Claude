@@ -111,6 +111,13 @@
   function landed(fresh) {
     var d = state.data;
     if (!d || !fresh || !fresh.rows) return;
+    // Today's rows were judged again behind the screen since this page drew them
+    // (a read landed: a row waiting may be confirmed now): the kept day is taken
+    // whole, as the window holds it - nothing is worked out for this (block 23, 1).
+    if (fresh.today_judged && d.today_judged && fresh.today_judged !== d.today_judged) {
+      load();
+      return;
+    }
     var mine = fresh.rows.filter(function (r) { return !r.key || !state.keys[r.key]; });
     if (fresh.newest && fresh.newest > state.newest) state.newest = fresh.newest;
     if (!mine.length) return;
