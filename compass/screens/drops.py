@@ -571,10 +571,10 @@ def build(feed: Sequence[tuple[str, Sequence[tuple[Event, Verdict]]]] = (), *,
                   # silence, so the answer was about a range he never asked for.
                   + (f" · {WRONG_WAY_ROUND}" if swapped else "")
                   + (f" · {NOT_A_DATE.format(said=bad_date)}" if bad_date else "")),
+        # Each row once, inside its day: the same rows again, flat, doubled the
+        # answer (10,037,630 bytes for his 6,313 rows of 25 September) and nothing
+        # read them (block 24, section 4).
         "days": days, "shown": shown_total, "drops": drops_total,
-        # The same rows again, flat and newest first, for anything that wants
-        # the range rather than the days it falls into.
-        "rows": [row for one in days for row in one["rows"]],
         "record_mark": COMPASS_RECORD, "moved_says": MOVED, "vendor_mark": VENDOR_MARK,
         "copy_chip": COPY_CHIP, "copy_chip_title": COPY_CHIP_TITLE,
         # Nothing to show at all is a different thing from one record missing:

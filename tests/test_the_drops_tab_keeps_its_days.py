@@ -19,7 +19,7 @@ from compass.droprecord import record_path
 from compass.screens import drops as screen
 from compass.server import AppState
 
-from tests.compass_support import make_settings, temp_root
+from tests.compass_support import make_settings, rows_of, temp_root
 from tests.test_graph import build_world
 from tests.test_the_drops_tab_joins_new_and_old import DUST, VIAL, a_line, an_archive
 
@@ -65,7 +65,7 @@ class AssembledDays(unittest.TestCase):
         self.made.clear()
         second = self.the_range()
         self.assertEqual({}, dict(self.made), "no past day put together again")
-        self.assertEqual(first["rows"], second["rows"])
+        self.assertEqual(rows_of(first), rows_of(second))
         self.assertEqual([d["heading"] for d in first["days"]], [d["heading"] for d in second["days"]])
 
     def test_the_filters_the_search_and_the_floor_still_work_on_the_kept_rows(self) -> None:
@@ -87,7 +87,7 @@ class AssembledDays(unittest.TestCase):
             out.write(json.dumps(a_line("2026-09-24T17:30:07.7654321Z", {VIAL: 2})) + "\n")
         said = self.the_range()
         self.assertEqual({"2026-09-24": 4}, dict(self.made), "that day again, with its new row; the others kept")
-        self.assertEqual(1, sum(1 for r in said["rows"] if r.get("item_id") == VIAL), "the tab shows it")
+        self.assertEqual(1, sum(1 for r in rows_of(said) if r.get("item_id") == VIAL), "the tab shows it")
 
     def test_the_day_list_is_asked_again_only_when_the_archive_is_written(self) -> None:
         reader = self.state.reader()

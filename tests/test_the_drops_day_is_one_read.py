@@ -17,7 +17,7 @@ from pathlib import Path
 
 from compass.server import AppState
 
-from tests.compass_support import make_settings, temp_root
+from tests.compass_support import make_settings, rows_of, temp_root
 from tests.test_graph import NOW, build_world
 
 #: The day these tests read, and the moment its events stand on - never the real
@@ -127,7 +127,7 @@ class OneRead(unittest.TestCase):
         self.assertIn("everything you picked up", said["subline"])
         self.assertIn("12 shown", said["count"])
         self.assertIn("drops among them", said["count"])
-        self.assertEqual(12, len(said["rows"]))
+        self.assertEqual(12, len(rows_of(said)))
 
 
 class WhenTheArchiveCannotBeRead(unittest.TestCase):
@@ -139,7 +139,7 @@ class WhenTheArchiveCannotBeRead(unittest.TestCase):
         add_events(archive, 4)
         state = AppState(make_settings(root, archive_path=str(archive)))
         state.load()
-        self.assertEqual(4, len(state.drops_screen(since=TODAY, until=TODAY)["rows"]))
+        self.assertEqual(4, len(rows_of(state.drops_screen(since=TODAY, until=TODAY))))
         held = state._drops_days[TODAY]["verdicts"]
         archive.unlink()                                       # the NAS stopped answering
         state._drops_days[TODAY]["read_at"] -= _dt.timedelta(seconds=90)

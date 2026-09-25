@@ -27,7 +27,7 @@ from compass.drops import (Holdings, classify, classify_all, joined_with_the_rec
 from compass.everywhere import NO_MAP, NO_MAP_HEARD
 from compass.graph.model import Item
 from compass.screens import drops as screen
-from tests.compass_support import make_settings, temp_root
+from tests.compass_support import make_settings, rows_of, temp_root
 from tests.test_blackbox_reader import SCHEMA
 from tests.test_the_drop_record import message
 
@@ -449,10 +449,10 @@ class TheWindowReadsTheRecordTests(unittest.TestCase):
         from compass.blackbox import today
 
         said = self.app.drops_screen(since=today(), until=today())
-        names = [row["name"] for row in said["rows"]]
+        names = [row["name"] for row in rows_of(said)]
         self.assertIn("Pile of Crystalline Dust", names)
         self.assertIn("Vial of Powerful Blood", names)
-        vial = [row for row in said["rows"] if row["name"] == "Vial of Powerful Blood"][0]
+        vial = [row for row in rows_of(said) if row["name"] == "Vial of Powerful Blood"][0]
         self.assertEqual(NO_MAP, vial["map_not_known"])
 
     def test_the_day_counts_the_records_rows_as_recorded(self) -> None:

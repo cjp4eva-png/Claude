@@ -142,9 +142,9 @@ echo.
 if defined WITH_HEALTH (
     echo 8. Asking Windows to open the health window when you log on.
     if defined DRY (
-        echo    would register the logon task "%HEALTH_TASK%" running "%PYW%" -m compass health-window
+        echo    would register the logon task "%HEALTH_TASK%" running "%PYW%" -m compass health
     ) else (
-        schtasks /Create /TN "%HEALTH_TASK%" /TR "\"%PYW%\" -m compass health-window" /SC ONLOGON /RL LIMITED /F >nul
+        schtasks /Create /TN "%HEALTH_TASK%" /TR "\"%PYW%\" -m compass health" /SC ONLOGON /RL LIMITED /F >nul
         if errorlevel 1 goto :health_failed
         echo    ok - "%HEALTH_TASK%"
     )

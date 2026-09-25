@@ -14,6 +14,7 @@ from compass.blackbox import (Event, KIND_COIN, KIND_CURRENCY, KIND_DROP, KIND_M
 from compass.drops import Verdict
 from compass.screens import drops as screen
 from compass.transactions import Transaction
+from tests.compass_support import rows_of
 
 DAY = "2026-09-14"
 AT = "2026-09-14T06:00:00+00:00"
@@ -104,12 +105,12 @@ class WhatItSaysTests(unittest.TestCase):
                          [c["label"] for c in self.said["columns"]])
 
     def test_a_row_says_who_and_where(self) -> None:
-        row = self.said["rows"][0]
+        row = rows_of(self.said)[0]
         self.assertEqual("Babyrasta · Bastion of the Penitent", row["who"])
         self.assertEqual("Exotic", row["rarity"])
 
     def test_a_currency_is_drawn_plain(self) -> None:
-        coin = next(r for r in self.said["rows"] if r["name"] == "Coin")
+        coin = next(r for r in rows_of(self.said) if r["name"] == "Coin")
         self.assertTrue(coin["currency"])
         self.assertEqual("", coin["rarity"], "a currency has no rarity and no border")
 
@@ -137,7 +138,7 @@ class OurOwnTradesTests(unittest.TestCase):
 
     def test_a_sale_reads_as_the_owner_wrote_it(self) -> None:
         said = self.rows()
-        sale = next(r for r in said["rows"] if r["name"] == "Mystic Coin")
+        sale = next(r for r in rows_of(said) if r["name"] == "Mystic Coin")
         self.assertEqual("sold 20 · 5s 22c each · 1g 04s 40c, 88s 74c after fees", sale["from"])
 
     def test_a_sales_net_is_its_gross_less_the_fixed_fees(self) -> None:
@@ -150,7 +151,7 @@ class OurOwnTradesTests(unittest.TestCase):
         self.assertEqual(8874, net_of_a_sale(522, 20))
 
     def test_a_purchase_says_what_was_paid(self) -> None:
-        bought = next(r for r in self.rows()["rows"] if r["name"] == "Glob of Ectoplasm")
+        bought = next(r for r in rows_of(self.rows()) if r["name"] == "Glob of Ectoplasm")
         self.assertEqual("bought 3 · 10s 00c each · 30s 00c paid", bought["from"])
 
     def test_a_delivery_box_pickup_reads_as_one(self) -> None:
@@ -164,10 +165,10 @@ class OurOwnTradesTests(unittest.TestCase):
     def test_every_row_of_ours_is_marked_and_none_of_black_boxs_is(self) -> None:
         said = screen.build(one_day(), since=DAY, until=DAY,
                             trades=[screen.trade_row(a_sale(), Named("Mystic Coin"))])
-        marked = [r for r in said["rows"] if r["record"]]
+        marked = [r for r in rows_of(said) if r["record"]]
         self.assertEqual(["Mystic Coin"], [r["name"] for r in marked])
         self.assertEqual("Compass's record", marked[0]["record"])
-        for row in said["rows"]:
+        for row in rows_of(said):
             if row["name"] != "Mystic Coin":
                 self.assertEqual("", row["record"], "Black Box's rows carry no mark")
 
@@ -175,13 +176,13 @@ class OurOwnTradesTests(unittest.TestCase):
         for which in (screen.ALL, screen.SALES):
             said = self.rows(which=which)
             self.assertEqual({"Mystic Coin", "Glob of Ectoplasm"},
-                             {r["name"] for r in said["rows"]}, which)
-        self.assertEqual([], self.rows(which=screen.DROPS)["rows"])
+                             {r["name"] for r in rows_of(said)}, which)
+        self.assertEqual([], rows_of(self.rows(which=screen.DROPS)))
 
     def test_a_trade_on_a_day_black_box_recorded_nothing_still_shows(self) -> None:
         said = screen.build([], since=DAY, until=DAY,
                             trades=[screen.trade_row(a_sale(), Named("Mystic Coin"))])
-        self.assertEqual(["Mystic Coin"], [r["name"] for r in said["rows"]])
+        self.assertEqual(["Mystic Coin"], [r["name"] for r in rows_of(said)])
 
 
 class TheFourControlsComposeTests(unittest.TestCase):
@@ -195,7 +196,7 @@ class TheFourControlsComposeTests(unittest.TestCase):
         for which in screen.FILTERS:
             said = screen.build(self.feed(), since="2026-09-13", until="2026-09-14", which=which)
             self.assertIn(f"{said['shown']:,} shown", said["count"])
-            self.assertEqual(said["shown"], len(said["rows"]), which)
+            self.assertEqual(said["shown"], len(rows_of(said)), which)
 
     def test_each_day_keeps_its_heading_and_its_counts(self) -> None:
         said = screen.build(self.feed(), since="2026-09-13", until="2026-09-14",
@@ -226,41 +227,41 @@ class TheFourControlsComposeTests(unittest.TestCase):
     def test_a_search_finds_an_item_across_the_range(self) -> None:
         said = screen.build(self.feed(), since="2026-09-13", until="2026-09-14",
                             search="chak infusion")
-        self.assertEqual(["Chak Infusion"], [r["name"] for r in said["rows"]])
+        self.assertEqual(["Chak Infusion"], [r["name"] for r in rows_of(said)])
 
     def test_a_searched_move_is_greyed_as_a_move_and_never_a_drop(self) -> None:
         """The one the owner asked for by name: 13 September's Chak Infusions
         moved between characters, and a search must not promote them."""
         said = screen.build(self.feed(), since="2026-09-13", until="2026-09-14",
                             search="Chak Infusion")
-        found = said["rows"][0]
+        found = rows_of(said)[0]
         self.assertTrue(found["moved"])
         self.assertEqual("not a drop · moved", found["from"])
         self.assertEqual(0, said["drops"])
         under_drops = screen.build(self.feed(), since="2026-09-13", until="2026-09-14",
                                    search="Chak Infusion", which=screen.DROPS)
-        self.assertEqual([], under_drops["rows"])
+        self.assertEqual([], rows_of(under_drops))
 
     def test_a_floor_on_worth_hides_what_is_under_it(self) -> None:
         # A row's worth is what the whole stack was worth: nine Spikes at
         # 8g 34s 52c each is 75g 10s 68c, and the dagger alone is 8g 34s 52c.
         said = screen.build(one_day(), since=DAY, until=DAY, at_least=100000)
-        self.assertEqual(["Spike"], [r["name"] for r in said["rows"]])
+        self.assertEqual(["Spike"], [r["name"] for r in rows_of(said)])
         said = screen.build(one_day(), since=DAY, until=DAY, at_least=80000)
         self.assertEqual({"Spike", "Viper's Abomination Dagger", "Half-Eaten Backpack",
-                          "Queen Bee Infusion"}, {r["name"] for r in said["rows"]})
-        self.assertEqual([], screen.build(one_day(), since=DAY, until=DAY,
-                                          at_least=99999999)["rows"])
+                          "Queen Bee Infusion"}, {r["name"] for r in rows_of(said)})
+        self.assertEqual([], rows_of(screen.build(one_day(), since=DAY, until=DAY,
+                                                  at_least=99999999)))
 
     def test_a_thing_nobody_priced_never_clears_a_floor(self) -> None:
         """It is not worth nothing, so it is not worth "at least" anything."""
         said = screen.build(one_day(), since=DAY, until=DAY, at_least=1)
-        self.assertNotIn("Karma", [r["name"] for r in said["rows"]])
+        self.assertNotIn("Karma", [r["name"] for r in rows_of(said)])
 
     def test_all_four_at_once(self) -> None:
         said = screen.build(self.feed(), since="2026-09-14", until="2026-09-14",
                             which=screen.DROPS, search="viper", at_least=80000)
-        self.assertEqual(["Viper's Abomination Dagger"], [r["name"] for r in said["rows"]])
+        self.assertEqual(["Viper's Abomination Dagger"], [r["name"] for r in rows_of(said)])
         self.assertIn("1 shown", said["count"])
 
     def test_nothing_matching_is_said_rather_than_shown_empty(self) -> None:
@@ -357,26 +358,26 @@ class AnEmptyAnswerSaysSinceWhenTests(unittest.TestCase):
 class WhatItNeverDoesTests(unittest.TestCase):
     def test_a_move_is_never_under_drops(self) -> None:
         said = screen.build(one_day(), since=DAY, until=DAY, which=screen.DROPS)
-        self.assertFalse(any(r["moved"] for r in said["rows"]))
-        self.assertFalse(any(r["name"] == "Queen Bee Infusion" for r in said["rows"]))
+        self.assertFalse(any(r["moved"] for r in rows_of(said)))
+        self.assertFalse(any(r["name"] == "Queen Bee Infusion" for r in rows_of(said)))
 
     def test_a_move_is_under_all_greyed_and_says_why(self) -> None:
         said = screen.build(one_day(), since=DAY, until=DAY, which=screen.ALL)
-        moved = next(r for r in said["rows"] if r["name"] == "Queen Bee Infusion")
+        moved = next(r for r in rows_of(said) if r["name"] == "Queen Bee Infusion")
         self.assertTrue(moved["moved"])
         self.assertEqual("not a drop · moved", said["moved_says"])
 
     def test_a_thing_nobody_priced_is_not_worth_nothing(self) -> None:
         said = screen.build(one_day(), since=DAY, until=DAY)
-        karma = next(r for r in said["rows"] if r["name"] == "Karma")
+        karma = next(r for r in rows_of(said) if r["name"] == "Karma")
         self.assertIsNone(karma["worth"])
         # A wallet currency has no price by nature, which is not "not priced"
         # (block 14, section 3e); "not priced" stays for an item nothing prices.
         self.assertEqual("a wallet currency", karma["worth_text"])
-        for row in said["rows"]:
+        for row in rows_of(said):
             if row["worth"] is None and not row["currency"]:
                 self.assertEqual("not priced", row["worth_text"], row["name"])
-        for row in said["rows"]:
+        for row in rows_of(said):
             if row["worth"] is not None:
                 self.assertNotEqual(0, row["worth"], "nought is a price, not an absence")
 
@@ -384,7 +385,7 @@ class WhatItNeverDoesTests(unittest.TestCase):
         """The container a drop came out of is the other half of that drop's own
         row; under "sales and purchases" it would be saying he sold it."""
         said = screen.build(one_day(), since=DAY, until=DAY, which=screen.SALES)
-        self.assertEqual({"Spike", "Karma"}, {r["name"] for r in said["rows"]})
+        self.assertEqual({"Spike", "Karma"}, {r["name"] for r in rows_of(said)})
 
     def test_with_no_archive_it_says_so_rather_than_showing_an_empty_list(self) -> None:
         said = screen.build([], since=DAY, until=DAY, present=False)
@@ -395,7 +396,7 @@ class WhatItNeverDoesTests(unittest.TestCase):
         trading-post rows and the screen threw all thirteen away."""
         said = screen.build([], since=DAY, until=DAY, present=False,
                             trades=[screen.trade_row(a_sale(), Named("Mystic Coin"))])
-        self.assertEqual(["Mystic Coin"], [r["name"] for r in said["rows"]])
+        self.assertEqual(["Mystic Coin"], [r["name"] for r in rows_of(said)])
         self.assertIn("not being read on this computer", said["none"])
         self.assertEqual("", said["empty"], "there is something to show")
 

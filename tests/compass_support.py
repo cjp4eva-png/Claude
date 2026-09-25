@@ -94,6 +94,13 @@ def make_settings(root: Path, *, archive_path: str = "", live_archive_path: str 
     return settings_from_values(_validate(raw, "(test)"), env={}, source="(test)")
 
 
+def rows_of(said: dict) -> list[dict]:
+    """Every row of a Drops tab answer, newest day first, each once - read through
+    its days, which is where the rows are (block 24, section 4: the flat second
+    copy of every row left the answer)."""
+    return [row for day in said.get("days") or () for row in day.get("rows") or ()]
+
+
 def temp_root() -> Path:
     return Path(tempfile.mkdtemp(prefix="compass-test-"))
 

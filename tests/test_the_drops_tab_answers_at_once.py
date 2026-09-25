@@ -20,6 +20,7 @@ from unittest import mock
 import compass.drops as drops_module
 from compass import droprecord
 from compass.blackbox import today
+from tests.compass_support import rows_of
 from tests.test_alerts_sound_at_once import DAGGER, DUST, a_line, a_read, a_window, message, now_stamp
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -47,7 +48,8 @@ class Counted:
 
 
 def names(said: dict) -> list[str]:
-    return [row["name"] for row in said.get("rows") or []]
+    """The names on a Drops tab answer (its days' rows) or on a since answer (its rows)."""
+    return [row["name"] for row in (rows_of(said) if "days" in said else said.get("rows") or [])]
 
 
 def settled(app, seconds: float = 10.0) -> None:  # noqa: ANN001
@@ -91,12 +93,12 @@ class TodayIsKeptTests(unittest.TestCase):
         self.assertEqual(["Viper's Abomination Dagger"], names(said))
         self.assertEqual(reads, self.count.reads, "and never again for the tab")
         self.assertEqual(judged + 1, self.count.judged)
-        self.assertEqual("", said["rows"][0]["waiting"], "he held none: a drop at once")
+        self.assertEqual("", rows_of(said)[0]["waiting"], "he held none: a drop at once")
 
     def test_since_returns_only_what_landed_after_the_stamp(self) -> None:
         self.app.heard_at_once(a_line(message(now_stamp(-2), {DAGGER: 1})))
         held = self.app.drops_screen()
-        newest = max(row["at"] for row in held["rows"])
+        newest = max(row["at"] for row in rows_of(held))
         self.assertEqual([], self.app.drops_since(day=today(), after=newest)["rows"])
         self.app.heard_at_once(a_line(message(now_stamp(), {DUST: 3}), ordinal=2))
         fresh = self.app.drops_since(day=today(), after=newest)
@@ -113,13 +115,13 @@ class TodayIsKeptTests(unittest.TestCase):
     def test_a_read_landing_confirms_a_waiting_row_behind_the_screen(self) -> None:
         self.app.heard_at_once(a_line(message(now_stamp(-60), {DUST: 3})))
         said = self.app.drops_screen()
-        self.assertTrue(said["rows"][0]["waiting"], "he held dust already: it waits for the next read")
+        self.assertTrue(rows_of(said)[0]["waiting"], "he held dust already: it waits for the next read")
         judged = said["today_judged"]
         a_read(self.app, {DUST: 8}, minutes_ago=0.1)           # the next read holds three more
         self.app.drops_today_stale("a new read of what he holds")
         settled(self.app)
         after = self.app.drops_screen()
-        self.assertEqual("", after["rows"][0]["waiting"], "confirmed without a visit asking for it")
+        self.assertEqual("", rows_of(after)[0]["waiting"], "confirmed without a visit asking for it")
         self.assertEqual(judged + 1, after["today_judged"])
         self.assertEqual(2, self.count.reads, "one build behind the screen")
 
@@ -225,7 +227,7 @@ class APastDayIsNeverLiveTests(unittest.TestCase):
             for _ in range(4):
                 said = app.drops_screen(since=DAY, until=DAY, dates_set=True)
         self.assertEqual(1, count.reads, "four visits of a past day, one read")
-        self.assertEqual(["Vial of Powerful Blood"], [row["name"] for row in said["rows"]])
+        self.assertEqual(["Vial of Powerful Blood"], [row["name"] for row in rows_of(said)])
 
 
 class ThePageTests(unittest.TestCase):

@@ -113,7 +113,10 @@ class TheInstallerSaysEveryStepTests(unittest.TestCase):
         self.assertNotIn('would register the logon task "GW2 Compass Health"', self.said)
         with_health = run(INSTALL, "health", "--dry-run", where=self.where)
         self.assertIn('would register the logon task "GW2 Compass Health"', with_health)
-        self.assertIn("-m compass health-window", with_health)
+        # The command is "health" (compass/cli.py), the word the installer says
+        # now; the one it said since 5835fe5 answered "invalid choice" (block 24, 4).
+        self.assertRegex(with_health, r"-m compass health\r?\n")
+        self.assertNotIn("-m compass health-", with_health)
 
     def test_the_dry_run_makes_nothing_at_all(self) -> None:
         for gone in ("app", "home", "desktop/GW2 Compass.lnk"):
