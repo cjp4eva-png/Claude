@@ -332,6 +332,17 @@ def nas_down_words(record: dict[str, Any]) -> str:
     return f"the NAS is not answering since {_hm(record['nas_down_since'])}; showing the copy from {_hm(copy_time(record))}"
 
 
+def his_edits_waiting(rows: Any, now: _dt.datetime) -> list[Mapping[str, Any]]:
+    """The lines that count as "changes waiting", for the Drops band and the health
+    window alike (block 19; block 23, section 5 - one rule in one place): his own edits
+    only, the kinds in HIS_OWN_KINDS, and only once one has waited two minutes.  The
+    routine kinds - the drops heard, the positions, this PC's own reads - never."""
+    return [row for row in rows
+            if isinstance(row, Mapping) and row.get("kind") in HIS_OWN_KINDS
+            and _parse(row.get("changed_at")) is not None
+            and (now - _parse(row.get("changed_at"))).total_seconds() >= WAITING_SECONDS]
+
+
 def waiting_words(settings: Any, *, now: _dt.datetime | None = None) -> str:
     """"1 change waiting for DEDICATED-PC since 14:31", or "" while nothing has waited
     two minutes (decided: nothing is said under two minutes).
@@ -351,10 +362,7 @@ def waiting_words(settings: Any, *, now: _dt.datetime | None = None) -> str:
         from .peers import waiting_words as said
 
         return said(held, _machine(record))
-    waiting = [row for row in (record.get("waiting") or [])
-               if isinstance(row, Mapping) and row.get("kind") in HIS_OWN_KINDS
-               and _parse(row.get("changed_at")) is not None
-               and (now - _parse(row.get("changed_at"))).total_seconds() >= WAITING_SECONDS]
+    waiting = his_edits_waiting(record.get("waiting") or [], now)
     if not waiting:
         return ""
     since = min(str(row.get("changed_at")) for row in waiting)
@@ -1083,6 +1091,6 @@ class CopyKeeper:
 
 
 __all__ = ["LocalCopy", "CopyKeeper", "CopyPart", "CopyRefused", "CannotWrite", "PARTS", "LOAD_PARTS",
-           "waiting_words", "WAITING_SECONDS", "HIS_OWN_KINDS",
+           "waiting_words", "WAITING_SECONDS", "HIS_OWN_KINDS", "his_edits_waiting",
            "KEEP_SNAPSHOTS", "reads_copy", "copy_root", "read_record", "copy_ready", "copy_time", "copy_bytes",
            "band_words", "nas_down_words", "no_copy_words", "health_words", "REFRESH_SECONDS"]

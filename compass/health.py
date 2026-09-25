@@ -1576,16 +1576,21 @@ def _peer_rows(settings: Settings, now: _dt.datetime) -> list[Row]:
 
 
 def _changes_waiting(settings: Settings, machine: str, now: _dt.datetime) -> str:
-    """" · 2 changes waiting": what that PC wrote down that this one has not merged."""
-    from .local_copy import WAITING_SECONDS
-    from .peers import waiting_for_this_pc
+    """" · 2 changes waiting": what that PC wrote down that this one has not merged -
+    counted by the Drops band's own rule (block 23, section 5): his own edits only,
+    waiting two minutes or more, never the routine lines.  A change that waits for a
+    newer Compass on this PC is said the way the band says it."""
+    from .local_copy import his_edits_waiting
+    from .peers import waiting_for_this_pc, waiting_here, waiting_words
 
     try:
+        held = waiting_here(settings).get(machine)
+        if held:
+            return " · " + waiting_words(held, machine_name().upper())
         lines = waiting_for_this_pc(settings, machine)
     except Exception:                                # noqa: BLE001 - a row is never what fails
         return ""
-    old = [line for line in lines
-           if (parse_time(str(line.get("changed_at") or "")) or now) <= now - _dt.timedelta(seconds=WAITING_SECONDS)]
+    old = his_edits_waiting(lines, now)
     if not old:
         return ""
     return f" · {len(old)} change{'s' if len(old) > 1 else ''} waiting"
