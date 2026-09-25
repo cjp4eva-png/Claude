@@ -2418,7 +2418,7 @@ class AppState:
         which = which or screen.ALL
         reader = self.reader()
         try:
-            has_rows = [day for day, _ in reader.archive.days(limit=self.DAYS_BACK)]
+            has_rows = self._days_with_rows(reader)
         except Exception:                            # noqa: BLE001 - an archive that will not list
             has_rows = []
         # ...and the days only Compass's own record holds: since the switch every
@@ -2476,8 +2476,20 @@ class AppState:
             first_event = ""
         ours = self._trade_rows()
         trades_from = min((str(r.get("day") or "") for r in ours if r.get("day")), default="")
+        # A past day's rows, assembled once per reading of it (block 22, section 4):
+        # what they were built from is the day's read (its verdicts and when), the
+        # archive's count taken with them and the record's rows heard elsewhere.
+        # Today is assembled on every call: a drop heard here joins it at once.
+        today = _today()
+        built_from = {day: (id(said["verdicts"]), said.get("read_at"), said.get("counted"), said.get("record"),
+                            said.get("trades_asked"), said.get("own_reads"))
+                      for day, said in days.items() if day != today}
+        with self.lock:
+            assembled = getattr(self, "_drops_assembled", None)
+            if assembled is None:
+                assembled = self._drops_assembled = {}
         built = screen.build(feed, since=since, until=until, which=which, search=search,
-                             at_least=at_least, trades=ours,
+                             at_least=at_least, trades=ours, assembled=assembled, built_from=built_from,
                             recorded_by_day=recorded, read_at_by_day=read_at,
                             present=reader.archive.present,
                             unreachable=reader.archive.unreachable,
@@ -2487,6 +2499,25 @@ class AppState:
                              swapped=swapped, bad_date=bad_date, live=reader.live_here)
         built["subline"] = str(built.get("subline") or "") + self.own_reads_words()
         return built
+
+    def _days_with_rows(self, reader: Any) -> list[str]:
+        """The days the archive holds rows of, asked again only when one of its files
+        has been written since (block 22, section 4): the question groups every row of
+        the 930 MB archive, 0.74 s on each call of the tab, today's included."""
+        marks = []
+        for path in (self.settings.drops.archive_path, self.settings.drops.live_archive_path):
+            try:
+                marks.append(str(Path(path).stat().st_mtime_ns) if path else "-")
+            except OSError:
+                marks.append("-")
+        with self.lock:
+            kept = getattr(self, "_days_kept", None)
+        if kept is not None and kept[0] == marks:
+            return list(kept[1])
+        found = [day for day, _ in reader.archive.days(limit=self.DAYS_BACK)]
+        with self.lock:
+            self._days_kept = (marks, found)
+        return list(found)
 
     def own_reads_words(self) -> str:
         """" · this PC reads your account itself, last at 14:05:09", or why the last

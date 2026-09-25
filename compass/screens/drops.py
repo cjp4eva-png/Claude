@@ -23,7 +23,7 @@ lying to him quietly.
 from __future__ import annotations
 
 import datetime as _dt
-from typing import Any, Mapping, Sequence
+from typing import Any, Mapping, MutableMapping, Sequence
 
 from ..blackbox import (KIND_COIN, KIND_CURRENCY, KIND_DROP, KIND_MOVE, KIND_PURCHASE,
                         KIND_SALE, KIND_SPENT, Event, today)
@@ -438,12 +438,20 @@ def build(feed: Sequence[tuple[str, Sequence[tuple[Event, Verdict]]]] = (), *,
           present: bool = True, searched_every_day: bool = False,
           archive_path: Any = "", black_box_from: str = "", trades_from: str = "",
           swapped: bool = False, bad_date: str = "", unreachable: str = "",
-          live: bool = False) -> dict[str, Any]:
+          live: bool = False, assembled: MutableMapping[str, tuple[Any, list[dict[str, Any]]]] | None = None,
+          built_from: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """The whole screen for a range of days and the four controls.
 
     ``feed`` is each day in the range with what Black Box recorded that day,
     newest day first.  ``trades`` are our own rows, already built, and each is
     folded into the day it happened on.
+
+    ``assembled`` holds a day's rows as they were put together, by what they were built
+    from (``built_from``, per day): a past day whose reading has not moved is
+    not assembled again (block 22, section 4) - 47,812 rows of 16 to 24
+    September took 1.7 s on every call - and the filters, the search and the
+    floor still run over every row.  A day ``built_from`` does not name (today)
+    is assembled every time.
     """
     since = since or today(now)
     until = until or since
@@ -462,7 +470,14 @@ def build(feed: Sequence[tuple[str, Sequence[tuple[Event, Verdict]]]] = (), *,
     for day in list(ours):
         ours[day] = [row for row in ours[day] if not (row.get("fill") and row["fill"] in folded)]
     for day, verdicts in feed:
-        rows = [row_of(event, verdict) for event, verdict in verdicts if verdict.kind != KIND_FOLDED]
+        mark = (built_from or {}).get(day)
+        held = assembled.get(day) if assembled is not None and mark is not None else None
+        if held is not None and held[0] == mark:
+            rows = list(held[1])
+        else:
+            rows = [row_of(event, verdict) for event, verdict in verdicts if verdict.kind != KIND_FOLDED]
+            if assembled is not None and mark is not None:
+                assembled[day] = (mark, list(rows))
         folded_here = sum(1 for _, verdict in verdicts if verdict.kind == KIND_FOLDED)
         mine = ours.pop(day, [])
         rows.extend(mine)
