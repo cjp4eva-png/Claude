@@ -319,6 +319,19 @@ class TheLaunchersTests(unittest.TestCase):
         self.assertEqual(str(Path(config).resolve()), seen["env"]["GW2_CONFIG"])
 
 
+class TheRealStartTests(unittest.TestCase):
+    def test_the_keepers_own_start_hands_back_the_pid_alone(self) -> None:
+        settings = make_settings(temp_root())
+        program = rp.RecorderProgram(settings, config="scratch.json")
+        job = rp.JOBS[0]
+        with mock.patch("compass.cli.start_job", return_value=(4242, True, "")) as start:
+            self.assertEqual(4242, program._start_detached(job))
+        start.assert_called_once_with(job.launcher, config="scratch.json")
+        with mock.patch("compass.cli.start_job", return_value=(None, False, "Cannot find it.")):
+            said = program._start_one(job, "refresh job not running; started")
+        self.assertEqual("refresh job not running; could not start it: RuntimeError: Cannot find it.", said)
+
+
 class TheLogonTaskTests(unittest.TestCase):
     def setUp(self) -> None:
         self.settings = make_settings(temp_root())

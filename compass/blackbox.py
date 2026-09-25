@@ -364,6 +364,18 @@ class Archive:
         with self.reading() as conn:
             return [_event(row) for row in conn.execute(sql, args)]
 
+    def of_the_second(self, stamp: str) -> list[Event]:
+        """Every row recorded in the second ``stamp`` falls in, oldest first: one
+        message, for judging a row the day's read does not hold (block 23, 4)."""
+        start = str(stamp)[:19]
+        try:
+            end = (_dt.datetime.fromisoformat(start) + _dt.timedelta(seconds=1)).isoformat()[:19]
+        except ValueError:
+            return []
+        sql = _SELECT + " WHERE e.occurred_at >= ? AND e.occurred_at < ? ORDER BY e.occurred_at, e.id LIMIT 500"
+        with self.reading() as conn:
+            return [_event(row) for row in conn.execute(sql, (start, end))]
+
     def history_for(self, item_id: int, *, limit: int = 200) -> list[Event]:
         """Every time this item arrived, newest first.  Moves are left out."""
         sql = (_SELECT + " WHERE e.entity_kind = 'item' AND e.entity_id = ? AND e.quantity > 0"
@@ -458,6 +470,10 @@ class Both:
     def history_for(self, item_id: int, *, limit: int = 200) -> list[Event]:
         mine, theirs = self._both("history_for", int(item_id), limit=limit)
         return _joined(mine or [], theirs or [])[:int(limit)]
+
+    def of_the_second(self, stamp: str) -> list[Event]:
+        mine, theirs = self._both("of_the_second", stamp)
+        return sorted(_joined(mine or [], theirs or []), key=lambda e: (e.occurred_at, e.id))
 
     def count(self, day: str = "") -> int:
         """How many rows that day holds across the two, counted without doubles."""

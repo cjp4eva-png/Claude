@@ -491,11 +491,24 @@ window.compassMarks = (function () {
   // the account holds now and has never been able to say where any of it came
   // from; this is Black Box's feed, and moves are already out of it.
   var GOT_CAP = 10;
+  var gotTimer = 0;
   function renderWhereYouGotIt(w) {
     if (!w) return;
+    if (gotTimer) { window.clearTimeout(gotTimer); gotTimer = 0; }
     $("p-got-head").textContent = w.title || "Where you got it";
     $("p-got-sub").textContent = w.subline || "";
     var body = $("p-got");
+    // The days its rows fall on are being judged behind the screen (block 23,
+    // section 4): the words say so, and the list is asked for again in a moment -
+    // for this item only, while it is still the one on screen.
+    if (w.working && w.item_id) {
+      gotTimer = window.setTimeout(function () {
+        gotTimer = 0;
+        var d = state.data;
+        if (!d || !d.item || String(d.item.id) !== String(w.item_id)) return;
+        api("/api/where-you-got-it?item=" + encodeURIComponent(w.item_id)).then(renderWhereYouGotIt);
+      }, 1500);
+    }
     if (!w.rows || !w.rows.length) {
       body.innerHTML = '<tr><td class="empty">' + (w.none || "") + "</td></tr>";
       return;

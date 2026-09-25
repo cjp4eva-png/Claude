@@ -2846,7 +2846,8 @@ class AppState:
     #: on 18 September (block 7, section 3).
     DAY_AGAIN_SECONDS = 60.0
 
-    def _day_verdicts(self, day: str, counted: int | None = None, *, landed: bool = False) -> dict[str, Any]:
+    def _day_verdicts(self, day: str, counted: int | None = None, *, landed: bool = False,
+                      held_as_read: bool = False) -> dict[str, Any]:
         """One day of Black Box's rows, the archive's count of that day taken with
         them, and when the two were read.
 
@@ -2865,6 +2866,8 @@ class AppState:
         # Compass's own drop record for the day, beside the archive (block 17).
         # A line heard here is on the screen already (the heard layer); only the
         # lines heard elsewhere make the day worth reading again.
+        if held is not None and held_as_read:
+            return held                              # the Item screen's question: as the day was read
         record = self._record_events(day)
         elsewhere = self._heard_elsewhere(record)
         own_seq = getattr(self, "_own_reads_seq", 0)
@@ -3043,6 +3046,114 @@ class AppState:
         for drop in fold(lines):
             out.extend(to_events(drop, self.graph))
         return out
+
+    def verdict_on_the_drops_tab(self) -> Callable[[Any], Any]:
+        """For the Item screen's "Where you got it" (block 23, section 4): a function
+        that gives a row the verdict the Drops tab gives it - the day's kept verdicts,
+        read once per day asked (today: the kept rows).  A row the day's read does not
+        hold - older than the newest 20,000 rows of an import day in August - is judged
+        on its own second, with the same reads and rules read_day uses."""
+        from .blackbox import today as _today
+        from .drops import event_key_of
+
+        days: dict[str, dict[Any, Any]] = {}
+
+        def verdict_of(event: Any) -> Any:
+            day = event.local_day()
+            index = days.get(day)
+            if index is None:
+                pairs = (self.today_kept()["verdicts"] if day == _today()
+                         else self._with_the_record(day, list(self._day_verdicts(day, held_as_read=True)["verdicts"])))
+                index = {}
+                for one, verdict in pairs:
+                    index.setdefault(("row", one.dedup_key), verdict)
+                    index.setdefault(("drop", event_key_of(one)), verdict)
+                days[day] = index
+            found = index.get(("row", event.dedup_key)) or index.get(("drop", event_key_of(event)))
+            return found if found is not None else self._verdict_of_its_second(event)
+
+        return verdict_of
+
+    def where_you_got_it(self, item_id: int) -> dict[str, Any]:
+        """The Item screen's "Where you got it" (block 23, section 4), never waited for:
+        answered at once when every day its rows fall on has been judged (the Drops tab's
+        own verdicts, kept); otherwise "being worked out" while those days are read behind
+        the screen, one at a time, and the page asks again."""
+        from .blackbox import today as _today
+        from .drops import WHERE_LOOKS_AT, WHERE_SUB, WHERE_YOU_GOT_IT, where_you_got_it
+        from .screens.drops import row_of
+
+        archive = self.reader().archive
+        record = self.record_events_for(item_id)
+        try:
+            candidates = list(archive.history_for(int(item_id), limit=WHERE_LOOKS_AT))
+        except Exception:                            # noqa: BLE001 - the list says why, as ever
+            candidates = []
+        days = {e.local_day() for e in candidates + list(record) if e.local_day()} - {_today()}
+        with self.lock:
+            held = set(getattr(self, "_drops_days", {}))
+        missing = sorted(days - held, reverse=True)
+        if missing:
+            self._read_days_later(missing)
+            return {"title": WHERE_YOU_GOT_IT, "subline": WHERE_SUB, "rows": [], "none": BEING_WORKED_OUT,
+                    "since": "", "working": True, "item_id": int(item_id)}
+        return {**where_you_got_it(archive, item_id, record=record, verdict_of=self.verdict_on_the_drops_tab(),
+                                   words=lambda event, verdict: row_of(event, verdict)["from"]),
+                "item_id": int(item_id)}
+
+    def _read_days_later(self, days: Sequence[str]) -> None:
+        """The days "Where you got it" needs, read behind the screen - one reader at a
+        time, each day once, the newest first."""
+        with self.lock:
+            queue = getattr(self, "_days_wanted", None)
+            if queue is None:
+                queue = self._days_wanted = []
+            for day in days:
+                if day not in queue:
+                    queue.append(day)
+            if getattr(self, "_days_reading", False):
+                return
+            self._days_reading = True
+
+        def run() -> None:
+            try:
+                while not self._stop.is_set():
+                    with self.lock:
+                        if not self._days_wanted:
+                            self._days_reading = False
+                            return
+                        day = self._days_wanted.pop(0)
+                    try:
+                        self._day_verdicts(day, held_as_read=True)
+                    except Exception as exc:  # noqa: BLE001 - that day stays unread; the list says so again
+                        self.log.warning("the day %s could not be read for Where you got it: %s", day, exc)
+            finally:
+                with self.lock:
+                    self._days_reading = False
+
+        threading.Thread(target=run, name="compass-where-you-got-it", daemon=True).start()
+
+    def _verdict_of_its_second(self, event: Any) -> Any:
+        from .drops import Holdings, classify_all
+
+        try:
+            rows = self.reader().archive.of_the_second(event.occurred_at)
+        except Exception:                            # noqa: BLE001 - a second that will not read says nothing
+            return None
+        if not any(one.dedup_key == event.dedup_key for one in rows):
+            return None
+        wanted = {one.entity_id for one in rows if one.entity_id is not None}
+        holdings = Holdings.over(self.settings.storage.directory, [event.local_day()], wanted,
+                                 own=self.own_reads_root())
+        try:
+            types = dict(self.reader().archive.item_types(wanted))
+        except Exception:                            # noqa: BLE001
+            types = {}
+        types.update({k: v for k, v in self._item_types_of(rows).items() if k not in types})
+        for one, verdict in classify_all(rows, holdings=holdings, item_types=types, recipes=self._makers()):
+            if one.dedup_key == event.dedup_key:
+                return verdict
+        return None
 
     def _cannot_sell(self, item_id: int) -> bool:
         """Compass knows this thing cannot be sold: bound by its own flags, or on
@@ -5818,7 +5929,8 @@ def item_payload(graph: Graph, ledger: Ledger, series: SeriesStore, item: Item, 
                  material_ids: set[int] | None = None, reservations: Any = None,
                  reserved_older: bool = False,
                  archive: Any = None, checked: Any = None,
-                 plans_reading: bool = False, record: Iterable[Any] = ()) -> dict[str, Any]:
+                 plans_reading: bool = False, record: Iterable[Any] = (),
+                 where: dict[str, Any] | None = None) -> dict[str, Any]:
     from .drops import where_you_got_it
 
     record = list(record)
@@ -5899,7 +6011,10 @@ def item_payload(graph: Graph, ledger: Ledger, series: SeriesStore, item: Item, 
         "basis_notes": basis.notes,
         # Where he got it: the only record of a thing arriving, which the API
         # has never been able to answer.
-        "where_you_got_it": (where_you_got_it(archive, item.id, record=record) if archive is not None
+        # Only the places he really got it, each in the Drops tab's own words, off
+        # its own verdicts (block 23, section 4): the window's answer, when it gives one.
+        "where_you_got_it": (where if where is not None
+                             else where_you_got_it(archive, item.id, record=record) if archive is not None
                              else {"title": "Where you got it", "rows": [],
                                    "none": "the drop archive is not being read on this computer",
                                    "subline": "", "since": ""}),
@@ -6307,6 +6422,9 @@ class CompassHandler(BaseHTTPRequestHandler):
                                              float((query.get("wait") or ["25"])[0] or 25)))
             elif path.startswith("/api/alert-sound/"):
                 self._alert_sound(state, path[len("/api/alert-sound/"):])
+            elif path == "/api/where-you-got-it":
+                # The Item screen asks again while its list is being worked out (block 23, 4).
+                self._json(state.where_you_got_it(_whole((query.get("item") or ["0"])[0])))
             elif path == "/api/drops/since":
                 self._json(state.drops_since(
                     day=(query.get("day") or [""])[0], after=(query.get("after") or [""])[0],
@@ -6396,7 +6514,7 @@ class CompassHandler(BaseHTTPRequestHandler):
                                             reservations=state.reservations_or_the_last()[0],
                                             reserved_older=state.reservations_or_the_last()[1],
                                             archive=state.reader().archive,
-                                            record=state.record_events_for(item.id))
+                                            where=state.where_you_got_it(item.id))
                     # The projects there are, by name, read off the store as it is
                     # now - it is one small file.  The purple "you came here from
                     # the plan" band names a project, and a band naming one that

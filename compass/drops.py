@@ -1846,16 +1846,35 @@ def seen_today(archive: Any, archive_dir: str | Path,
 WHERE_YOU_GOT_IT = "Where you got it"
 WHERE_SUB = "every time this dropped on your account, newest first"
 NEVER_SEEN = "never seen dropping on your account since Black Box began recording, {since}"
+#: What "Where you got it" lists (block 23, section 4; list item 121): the ways he
+#: really got a thing - dropped, opened, salvaged (the drop's own words say which),
+#: crafted, forged, made from.  Never a swap, a purchase, a thing taken out of gear, a
+#: move between bags or characters, or a trading-post delivery.
+ACQUIRED = (KIND_DROP, KIND_CRAFTED, KIND_FORGED, KIND_MADE)
+#: How many of the newest arrivals are looked at to find the newest real ones: an
+#: item bought fifty times since it last dropped still shows where it dropped.
+WHERE_LOOKS_AT = 200
+
+
+def is_an_acquisition(verdict: Verdict | None) -> bool:
+    """Whether a row's verdict is a place he really got the thing."""
+    return verdict is not None and verdict.kind in ACQUIRED
 
 
 def where_you_got_it(archive: Any, item_id: int, *, limit: int = 50,
-                     record: Sequence[Event] = ()) -> dict[str, Any]:
+                     record: Sequence[Event] = (), verdict_of: Any = None,
+                     words: Any = None) -> dict[str, Any]:
     """Every time this thing dropped: when, who, where, out of what, how many.
 
     Moves are left out by the reader itself - a ring moved between characters is
     not somewhere he got one.  Nothing here is confirmed against the account's
     reads: this is the history of what the feed saw, and it says so by being
     called what it is.
+
+    ``verdict_of`` (block 23, section 4): the verdict the Drops tab gives a row.  Then
+    only a row judged a real acquisition is listed (``is_an_acquisition``), newest
+    first, and ``words`` gives its "from" as the Drops tab says it - the swap pop-out,
+    the purchase and the thing taken out of a ring are no longer places he got it.
     """
     from .blackbox import today as _today
 
@@ -1864,12 +1883,25 @@ def where_you_got_it(archive: Any, item_id: int, *, limit: int = 50,
     ours = [e for e in record if e.entity_kind == "item" and e.entity_id is not None
             and int(e.entity_id) == int(item_id) and e.quantity > 0]
     try:
-        found = archive.history_for(int(item_id), limit=limit)
+        found = archive.history_for(int(item_id), limit=WHERE_LOOKS_AT if verdict_of is not None else limit)
         since = archive.first_day()
     except Exception:                                # noqa: BLE001 - no archive is no history
         found, since = None, ""
+    said: dict[int, str] = {}
     if found is not None or ours:
-        found = joined_with_the_record(found or [], ours)[:limit]
+        found = joined_with_the_record(found or [], ours)
+        if verdict_of is not None:
+            kept = []
+            for event in found:                      # newest first: the days are read as they are reached
+                verdict = verdict_of(event)
+                if is_an_acquisition(verdict):
+                    kept.append(event)
+                    said[id(event)] = words(event, verdict) if words is not None else verdict.says
+                    if len(kept) >= limit:
+                        break
+            found = kept
+        else:
+            found = found[:limit]
     if found is None:
         unreachable = getattr(archive, "unreachable", "")
         return {"title": WHERE_YOU_GOT_IT, "subline": WHERE_SUB, "rows": [],
@@ -1888,7 +1920,7 @@ def where_you_got_it(archive: Any, item_id: int, *, limit: int = 50,
              "character": e.character,
              "map": e.map_name or (NO_MAP if map_not_known(e) else NO_MAP_NAME),
              "map_not_known": NO_MAP_HEARD if map_not_known(e) else "",
-             "from": _how_it_arrived(e, types), "quantity": e.quantity,
+             "from": said[id(e)] if id(e) in said else _how_it_arrived(e, types), "quantity": e.quantity,
              "worth": e.worth}
             for e in found]
     said = f"which begins on {since}" if since else "and the archive says no date"
@@ -1898,7 +1930,7 @@ def where_you_got_it(archive: Any, item_id: int, *, limit: int = 50,
 
 __all__ = ["Verdict", "Holdings", "Seen", "seen_lately", "seen_today", "read_day",
            "joined_with_the_record", "event_key_of", "map_not_known", "unpriced_if", "utc_folders",
-           "where_you_got_it", "WHERE_YOU_GOT_IT", "NEVER_SEEN",
+           "where_you_got_it", "WHERE_YOU_GOT_IT", "NEVER_SEEN", "ACQUIRED", "is_an_acquisition",
            "classify", "classify_all",
            "item_types_for",
            "NOT_YET", "NOT_IN_THE_READS", "MOVED", "READS_BEFORE_GIVING_UP", "GIVE_UP_AFTER_SECONDS", "CONTAINER",

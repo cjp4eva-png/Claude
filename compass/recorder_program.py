@@ -358,7 +358,10 @@ class RecorderProgram:
     def _start_detached(self, job: Job) -> int | None:
         from .cli import start_job
 
-        return start_job(job.launcher, config=self.config)
+        pid, _, problem = start_job(job.launcher, config=self.config)
+        if pid is None:
+            raise RuntimeError(problem)
+        return pid
 
     def _said(self, job: Job, did: str, words: str, *, pid: int | None = None, warn: bool = False) -> None:
         (self.log.warning if warn else self.log.info)("%s%s", words, f" (pid {pid})" if pid else "")
