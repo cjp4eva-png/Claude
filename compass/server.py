@@ -513,7 +513,10 @@ class AppState:
     PACE_FROM_A_PACKET_MS = 1000
     #: What the light read answers, and nothing else - with the map's stamp, which is
     #: how the page knows to read the whole map again (block 26, section 3).
-    YOU_KEYS = ("map_id", "x", "y", "angle", "stale", "name", "from", "pace_ms", "stamp")
+    YOU_KEYS = ("map_id", "x", "y", "angle", "stale", "name", "from", "pace_ms", "stamp",
+                # ...and the fan: the game's field of view, how wide across the screen,
+                # and "aspect assumed 16:9" where the game's window was not found (26, 6).
+                "fov", "fan", "fan_note")
 
     def where_you_are(self, now: _dt.datetime | None = None) -> dict[str, Any]:
         """Where he is and which way he faces, for the map to move his mark alone.
@@ -552,6 +555,7 @@ class AppState:
                      if position is not None else ""),
             "pace_ms": self.PACE_FROM_THE_GAME_MS if from_here else self.PACE_FROM_A_PACKET_MS,
             "stamp": self.map_stamp(position),
+            "fov": dot.get("fov"), "fan": dot.get("fan"), "fan_note": dot.get("fan_note") or "",
         }
 
     def map_stamp(self, position: Any = None, now: _dt.datetime | None = None) -> str:

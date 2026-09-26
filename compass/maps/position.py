@@ -51,7 +51,7 @@ HEARD_WORDS = {COMPASS: "Compass", BLACKBOX: "Black Box"}
 PREFER_COMPASS_SECONDS = 5.0
 #: The fields block 16 added to every row, in the order a row carries them.
 NEW_FIELDS = ("map_type", "shard_id", "instance", "build_id", "ui", "mount", "camera_position",
-              "camera_front", "fov", "team_color_id", "ui_tick")
+              "camera_front", "fov", "team_color_id", "ui_tick", "width", "height")
 
 #: Under the state folder, beside everything else the recorder keeps.
 DIRNAME = "positions"
@@ -127,6 +127,11 @@ class Position:
     fov: float | None = None
     team_color_id: int | None = None
     ui_tick: int | None = None
+    #: The game's own window on the playing PC, its client area in pixels: the shape
+    #: of the screen the fan's width follows (block 26, section 6).  None where the
+    #: game's window was not found - the fan then assumes 16:9, and says so.
+    width: int | None = None
+    height: int | None = None
     #: Which feed brought it: "compass" (the window on the playing PC) or "blackbox".
     heard_from: str = ""
 
@@ -189,6 +194,8 @@ class Position:
                    fov=_number_or_none(payload.get("fov")),
                    team_color_id=_whole_or_none(payload.get("team_color_id")),
                    ui_tick=_whole_or_none(payload.get("ui_tick")),
+                   width=_whole_or_none(payload.get("width")),
+                   height=_whole_or_none(payload.get("height")),
                    heard_from=str(heard_from or payload.get("heard_from") or ""))
 
     def payload(self) -> dict[str, Any]:
@@ -248,6 +255,32 @@ def metres_on_the_map(x: float, z: float, found: Any) -> tuple[float, float]:
     """Mumble's ground metres as continent pixels on this map: the settled conversion."""
     across, down = inches_of(x, z)
     return to_continent(across, down, found.map_rect, found.continent_rect)
+
+
+#: The screen's shape the fan assumes where the game's window was not found.
+ASSUMED_ASPECT = 16 / 9
+#: ...and what the row says when it did (block 26, section 6).
+ASPECT_ASSUMED = "aspect assumed 16:9"
+
+
+def fan_degrees(position: "Position | None") -> tuple[float | None, str]:
+    """How wide the game shows him ahead, in degrees across the screen, and a note:
+    2 * atan(tan(fov / 2) * width / height), the game's own vertical field of view
+    (the identity's fov, radians - his camera setting) widened by the shape of the
+    game's window; 16:9 where that window was not found, said in the note.  None
+    where the game gave no fov (block 26, section 6; his words of 23 September: the
+    width is the game's own, never a fixed number)."""
+    import math
+
+    fov = getattr(position, "fov", None) if position is not None else None
+    if fov is None or not (0 < float(fov) < math.pi):
+        return None, ""
+    width, height = getattr(position, "width", None), getattr(position, "height", None)
+    if width and height and int(width) > 0 and int(height) > 0:
+        aspect, note = int(width) / int(height), ""
+    else:
+        aspect, note = ASSUMED_ASPECT, ASPECT_ASSUMED
+    return round(math.degrees(2 * math.atan(math.tan(float(fov) / 2) * aspect)), 1), note
 
 
 def facing_angle(position: "Position | None", found: Any) -> float | None:
@@ -780,6 +813,7 @@ def health_clause(position: Position | None, found_name: str, now: _dt.datetime,
 
 
 __all__ = ["PORT", "COMPASS_PORT", "COMPASS", "BLACKBOX", "HEARD_WORDS", "NEW_FIELDS", "Chooser", "track_row",
+           "fan_degrees", "ASSUMED_ASPECT", "ASPECT_ASSUMED",
            "keep_position", "DIRNAME", "LATEST", "INCHES_PER_METRE", "Z_SIGN", "STALE_SECONDS", "GONE_SECONDS",
            "NONE_YET", "Position", "Listener", "folder_of", "path_of", "day_path",
            "inches_of", "metres_on_the_map", "facing_angle",

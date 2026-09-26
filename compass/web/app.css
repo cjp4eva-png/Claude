@@ -1100,6 +1100,17 @@ dialog .err{color:var(--down);font-size:12px}
 /* A mark that has stopped moving must not look live: the ring stops with it,
    and the shape goes grey with it and keeps the last way he faced. */
 .mapyou.stale .tear .edge, .mapyou.stale .tear .body { fill: var(--map-you-stale); }
+/* The field-of-view fan (block 26, section 6): under the mark and its name, turned
+   and moved with the mark (map.js, Engine.fan); a wash in the mark's rim colour. */
+.mapfan {
+  position: absolute;
+  left: 0; top: 0;
+  overflow: visible;
+  pointer-events: none;
+  transition: transform 250ms linear;
+  z-index: 2;
+}
+.mapfan.stale { opacity: 0.5; }
 .mapyou.stale::after { animation: none; opacity: 0.25; }
 .mapyouname {
   position: absolute;

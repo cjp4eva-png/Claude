@@ -29,6 +29,12 @@
   /* A tile on its way is asked for again this often, this many times (block 26,
      section 1): the window fetches it in its tile lane and answers at once. */
   var TILE_AGAIN_MS = 3000, TILE_TRIES = 20;
+  /* The fan (block 26, section 6): how far ahead it reaches, as a share of the
+     width of the map on screen - the game's wedge fades out about 55 px from the
+     marker on its 385 px minimap - and how strong its wash is at the mark, in the
+     mark's own rim colour, fading to nothing at its edge. */
+  var FAN_REACH = 0.15, FAN_WASH = 0.55;
+  var fans = 0;
 
   function node(tag, cls, text) {
     var made = document.createElement(tag);
@@ -142,7 +148,7 @@
     // ...and the marks it kept to move rather than make again: they were this
     // map's (block 12, section 2).
     this.placeNodes = {};
-    this.youNode = this.youName = this.youTear = this.pinNode = null;
+    this.youNode = this.youName = this.youTear = this.youFan = this.pinNode = null;
     this.youAt = null;
     this.youLive = null;
     this.mapPicture = null;
@@ -207,7 +213,7 @@
       if (this.data.picture && this.data.picture.places === false) {
         this.marks.textContent = "";
         this.placeNodes = {};
-        this.youNode = this.youName = this.youTear = this.pinNode = null;
+        this.youNode = this.youName = this.youTear = this.youFan = this.pinNode = null;
         this.youAt = null;
         // A trail is in continent pixels, and a wiki picture is not to the grid:
         // a line drawn on it would be in the wrong place, for the same reason a
@@ -659,11 +665,15 @@
     if (!you || you.x === null || you.x === undefined) {
       if (this.youNode && this.youNode.parentNode) this.youNode.parentNode.removeChild(this.youNode);
       if (this.youName && this.youName.parentNode) this.youName.parentNode.removeChild(this.youName);
-      this.youNode = this.youName = this.youTear = null;
+      if (this.youFan && this.youFan.parentNode) this.youFan.parentNode.removeChild(this.youFan);
+      this.youNode = this.youName = this.youTear = this.youFan = null;
       this.youAt = null;
       return;
     }
     if (!this.youNode || this.youNode.parentNode !== this.marks) {
+      // The fan first, so it lies under the mark and under the name (block 26, 6).
+      this.youFan = this.fan();
+      this.marks.appendChild(this.youFan);
       this.youNode = node("div", "mapyou");
       this.youTear = this.tear();
       this.youNode.appendChild(this.youTear);
@@ -674,6 +684,72 @@
       this.youAngle = null;
     }
     this.placeYou(you, false);
+  };
+
+  /* The field-of-view fan (block 26, section 6; the approved picture's page 1): a
+     soft wash from the mark's centre along the way the CHARACTER faces (his words, 23
+     September: "it just makes it easier for me to see which way the character is
+     facing"), as wide as the game shows him - its own field of view, widened by the
+     shape of his screen - fading to nothing at FAN_REACH of the map's width, in the
+     mark's own rim colour.  Drawn with the mark, turned and moved with it. */
+  Engine.prototype.fan = function () {
+    var made = svg("svg", "mapfan");
+    made.setAttribute("width", "1");
+    made.setAttribute("height", "1");
+    made.setAttribute("aria-hidden", "true");
+    var id = "mapfanwash" + (++fans);
+    var defs = svg("defs");
+    var wash = svg("radialGradient");
+    wash.setAttribute("id", id);
+    wash.setAttribute("gradientUnits", "userSpaceOnUse");
+    wash.setAttribute("cx", "0");
+    wash.setAttribute("cy", "0");
+    [["0", FAN_WASH], ["1", 0]].forEach(function (stop) {
+      var s = svg("stop");
+      s.setAttribute("offset", stop[0]);
+      s.setAttribute("style", "stop-color: var(--map-you-rim); stop-opacity: " + stop[1]);
+      wash.appendChild(s);
+    });
+    defs.appendChild(wash);
+    made.appendChild(defs);
+    var path = svg("path");
+    path.setAttribute("fill", "url(#" + id + ")");
+    made.appendChild(path);
+    made.style.display = "none";
+    return made;
+  };
+
+  /* The wedge: from the mark's centre, ``degrees`` wide about straight up, ``reach``
+     pixels long. */
+  function wedge(degrees, reach) {
+    var half = (degrees / 2) * Math.PI / 180;
+    var x = reach * Math.sin(half), y = -reach * Math.cos(half);
+    return "M0,0 L" + (-x).toFixed(1) + "," + y.toFixed(1) + " A" + reach.toFixed(1) + "," + reach.toFixed(1) +
+           " 0 0,1 " + x.toFixed(1) + "," + y.toFixed(1) + " Z";
+  }
+
+  Engine.prototype.placeFan = function (you, at, turn, smooth) {
+    var fan = this.youFan;
+    if (!fan) return;
+    // No fan without a facing or without the game's field of view: the plain disc
+    // stays plain.
+    if (you.angle === null || you.angle === undefined || !you.fan) {
+      fan.style.display = "none";
+      fan.dataset.fan = "";
+      return;
+    }
+    var reach = Math.max(12, (this.host.getBoundingClientRect().width || 0) * FAN_REACH);
+    var path = fan.querySelector("path");
+    var d = wedge(you.fan, reach);
+    if (path.getAttribute("d") !== d) path.setAttribute("d", d);
+    var wash = fan.querySelector("radialGradient");
+    if (wash.getAttribute("r") !== reach.toFixed(1)) wash.setAttribute("r", reach.toFixed(1));
+    fan.style.display = "";
+    fan.dataset.fan = String(you.fan);
+    fan.classList.toggle("stale", !!you.stale);
+    fan.style.transform = at + " rotate(" + turn.toFixed(1) + "deg)";
+    if (you.fan_note) fan.setAttribute("data-note", you.fan_note);
+    else fan.removeAttribute("data-note");
   };
 
   Engine.prototype.mapId = function () {
@@ -698,7 +774,7 @@
     var x = (you.x - this.at.x) * this.scale, y = (you.y - this.at.y) * this.scale;
     var far = this.youAt ? Math.sqrt(Math.pow(x - this.youAt.x, 2) + Math.pow(y - this.youAt.y, 2)) : Infinity;
     var smooth = !!glide && far <= GLIDE_UP_TO_PX;
-    var parts = [this.youNode, this.youName, this.youTear];
+    var parts = [this.youNode, this.youName, this.youTear].concat(this.youFan ? [this.youFan] : []);
     parts.forEach(function (el) { el.style.transition = smooth ? "" : "none"; });
     var at = "translate(" + x.toFixed(1) + "px," + y.toFixed(1) + "px)";
     this.youNode.style.transform = at + " translate(-50%,-50%)";
@@ -720,6 +796,7 @@
       this.youAngle = was + turn;
       this.youTear.style.setProperty("--turn", this.youAngle.toFixed(1) + "deg");
     }
+    this.placeFan(you, at, this.youAngle || 0, smooth);
     if (!smooth) {
       void this.youNode.offsetWidth;                 // settled where it is, then glides again
       parts.forEach(function (el) { el.style.transition = ""; });

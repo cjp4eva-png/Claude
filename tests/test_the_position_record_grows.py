@@ -78,7 +78,7 @@ class ThePacketTests(unittest.TestCase):
         self.assertEqual(
             ["machine", "character", "map_id", "map_type", "shard_id", "instance", "build_id", "ui", "mount",
              "x", "y", "z", "facing", "camera_position", "camera_front", "fov", "team_color_id", "ui_tick",
-             "continent", "at"], list(packet))
+             "width", "height", "continent", "at"], list(packet))
         self.assertEqual(("CHINO-DESKTOP", "Babyrasta", 1206, 77, 9, 12, 5),
                          (packet["machine"], packet["character"], packet["map_id"], packet["instance"],
                           packet["team_color_id"], packet["ui_tick"], packet["mount"]))
@@ -119,6 +119,8 @@ class ASentPacketIsHeardAndWrittenTests(unittest.TestCase):
         self.assertEqual("compass", row["heard_from"])
         for name in position.NEW_FIELDS:
             self.assertIn(name, row["position"], name)
+            if name in ("width", "height"):
+                continue                     # the game's window: none on a test's PC (block 26, 6)
             self.assertIsNotNone(row["position"][name], name)
         self.assertEqual(0.873, round(row["position"]["fov"], 3))
         self.assertTrue(row["position"]["ui"]["in_combat"])

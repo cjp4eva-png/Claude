@@ -109,7 +109,8 @@ class TheScratchWindowWritesBothFiles(TwoPCs):
             self.assertEqual({"position", "arrived_at", "heard_from"}, set(row))
             self.assertEqual("compass", row["heard_from"])
             self.assertTrue(POSITION_FIELDS <= set(row["position"]), POSITION_FIELDS - set(row["position"]))
-            for name in POSITION_FIELDS - {"continent"}:
+            # The game's window's size is None where no game window is (block 26, 6).
+            for name in POSITION_FIELDS - {"continent", "width", "height"}:
                 self.assertIsNotNone(row["position"][name], name)
         self.assertEqual(14 * len(POSITION_FIELDS),
                          sum(len(POSITION_FIELDS & set(row["position"])) for row in track))

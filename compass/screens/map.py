@@ -201,8 +201,8 @@ def position_card(position: Any, found: Any, now: _dt.datetime, *,
     is on, never the one being looked at, because a line that says he is
     somewhere he is not is worse than a line that says nothing.
     """
-    from ..maps.position import (GONE_SECONDS, STALE_SECONDS, ago_words, facing_angle, from_words,
-                                 map_words)
+    from ..maps.position import (GONE_SECONDS, STALE_SECONDS, ago_words, facing_angle, fan_degrees,
+                                 from_words, map_words)
 
     if position is None:
         # A cut latest.json is not "no position received yet": that is what it
@@ -231,6 +231,13 @@ def position_card(position: Any, found: Any, now: _dt.datetime, *,
         angle = facing_angle(position, found)
         if angle is not None:
             dot["angle"] = angle
+            # ...and how wide the game shows him ahead: the fan (block 26, section 6),
+            # only with a facing, from the game's own field of view.
+            fan, note = fan_degrees(position)
+            if fan is not None:
+                dot["fov"] = position.fov
+                dot["fan"] = fan
+                dot["fan_note"] = note
     if ago is None:
         line = f"{who} on {where}"
     elif ago >= GONE_SECONDS:
