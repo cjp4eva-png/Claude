@@ -486,9 +486,16 @@ class AppState:
             payload["picture"] = self.map_picture_payload(found, without)
             return payload
         cache = self.tiles()
-        zoom = cache.closest_zoom(found.continent, found.floor,
-                                  probe=_probe_tiles_for(found), highest=self._highest_zoom(found))
+        # The closest zoom is probed behind the read, never in it (block 26, section 1):
+        # with the internet slow or away every ask of the map waited on the probe,
+        # and the page's asks held its connections to this window for minutes.
+        zoom = cache.zoom_or_start(found.continent, found.floor,
+                                   probe=_probe_tiles_for(found), highest=self._highest_zoom(found))
         payload["picture"] = None
+        if zoom is None:
+            payload["tiles"] = None
+            payload["this_map"] = {**payload["this_map"], "note": screen.PICTURE_ON_ITS_WAY}
+            return payload
         payload["tiles"] = Tiles(found.continent, found.floor,
                                  [list(found.continent_rect[0]), list(found.continent_rect[1])],
                                  zoom, zoom).payload()
@@ -6307,18 +6314,21 @@ class CompassHandler(BaseHTTPRequestHandler):
         """One map tile: from the folder, or fetched once and kept there.
 
         A tile nobody can fetch is answered 404 and the page draws its own dark
-        square with "no tile" in it - never a hole, never a crash.
+        square with "no tile" in it - never a hole, never a crash.  A tile that is
+        not on this PC yet is fetched by the tile lane, never in this handler
+        (block 26, section 1): the answer is at once, 404 "no tile yet", and the
+        page asks for that tile again in a few seconds.
         """
-        from .maps.tiles import Tile
+        from .maps.tiles import NO_TILE, NOT_YET, Tile
 
         found = self.A_TILE.match(address)
         if found is None:
             self._json({"error": "not a tile"}, 404)
             return
         tile = Tile(*(int(part) for part in found.groups()))
-        body = state.tiles().bytes_for(tile)
+        body, coming = state.tiles().bytes_or_coming(tile)
         if body is None:
-            self._json({"error": "no tile"}, 404)
+            self._json({"error": NOT_YET if coming else NO_TILE}, 404)
             return
         self.send_response(200)
         self.send_header("Content-Type", "image/jpeg")
@@ -6444,7 +6454,9 @@ class CompassHandler(BaseHTTPRequestHandler):
                 self._tile(state, path[len("/tiles/"):])
             elif path == "/" or path.startswith(PAGE_ADDRESSES):
                 # Every tab's own address is the one page, so a reload lands on
-                # the tab he was on (block 13, section 1d).
+                # the tab he was on (block 13, section 1d).  Said in the log: a
+                # reload is how he brings a page back (block 26, section 1).
+                state.log.info("the page was opened at %s", path)
                 self._file(WEB_DIR / "index.html")
             elif path == "/api/projects":
                 # The stamp before the plans are built (block 15, section 4a): a
@@ -6960,6 +6972,10 @@ class CompassServer(ThreadingHTTPServer):
     """
 
     log: Any = None
+    #: The listen backlog, set on purpose (block 26, section 1): the standard
+    #: library's is 5, and a connection past it is refused by Windows - the
+    #: page's 18 files, its tiles and its polls at one reload came to more.
+    request_queue_size = 128
 
     def handle_error(self, request: Any, client_address: Any) -> None:
         kind, value = sys.exc_info()[:2]

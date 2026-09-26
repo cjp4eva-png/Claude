@@ -186,7 +186,9 @@ class FetchedOnceAndKeptTests(unittest.TestCase):
         self.assertEqual(b"tile 1/1/7/144/45.jpg", self.cache.bytes_for(self.tile))
         kept = self.root / "reference" / "tiles" / "1" / "1" / "7" / "144" / "45.jpg"
         self.assertTrue(kept.is_file())
-        self.assertEqual({"asked": 1, "fetched": 1, "missing": 0}, self.cache.counts)
+        counts = self.cache.counts
+        self.assertEqual({"asked": 1, "fetched": 1, "missing": 0},
+                         {k: counts[k] for k in ("asked", "fetched", "missing")})
 
     def test_and_the_second_reads_it_off_the_disk(self) -> None:
         self.cache.bytes_for(self.tile)
@@ -295,8 +297,9 @@ class TheServerServesThemTests(unittest.TestCase):
         said = self.said()
         at = said.index("def _tile")
         body = said[at:said.index(chr(10) + "    def ", at + 10)]
-        self.assertIn("state.tiles().bytes_for(tile)", body)
-        self.assertIn('self._json({"error": "no tile"}, 404)', body)
+        # ...or on its way from the tile lane, never fetched in the handler (block 26, 1).
+        self.assertIn("state.tiles().bytes_or_coming(tile)", body)
+        self.assertIn('self._json({"error": NOT_YET if coming else NO_TILE}, 404)', body)
 
     def test_and_kept_by_the_browser_because_a_tile_never_changes(self) -> None:
         said = self.said()
@@ -309,7 +312,7 @@ class TheServerServesThemTests(unittest.TestCase):
         server's route is the only caller."""
         folder = Path(__file__).resolve().parent.parent / "compass"
         callers = sorted(p.name for p in folder.rglob("*.py")
-                         if "bytes_for(" in p.read_text(encoding="utf-8"))
+                         if "bytes_or_coming(" in p.read_text(encoding="utf-8"))
         self.assertEqual(["server.py", "tiles.py"], callers)
 
 

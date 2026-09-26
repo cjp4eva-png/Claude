@@ -21,8 +21,10 @@ disk costs nothing.
 
 from __future__ import annotations
 
+import collections
 import json
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, Iterator, Sequence
@@ -55,6 +57,19 @@ TRY_ZOOMS: tuple[int, ...] = (8, 7, 6, 5, 4, 3, 2, 1, 0)
 #: drawn for it - the map ground shows where the tile would have been - so this
 #: no longer travels in the payload the screen draws from (block 8, section 6).
 NO_TILE = "no tile"
+#: ...and what it answers for a tile it is fetching from the internet right now: the
+#: page asks again for that tile in a few seconds (block 26, section 1).
+NOT_YET = "no tile yet"
+#: The tile lane: how many tiles are fetched from the internet at once.  A fetch runs
+#: in one of these threads and never in the window server's own, so the server
+#: answers its page at once whatever the internet does (block 26, section 1: with
+#: every fetch failing slowly, a map's 210 tiles held the server's handler threads).
+LANE_THREADS = 3
+#: A tile the internet did not give (no answer, a server error) is not asked for
+#: again for this long: the page draws the map's ground there meanwhile.
+FAILED_AGAIN_SECONDS = 300.0
+#: A lane thread with nothing to fetch for this long ends; the next tile starts one.
+LANE_IDLE_SECONDS = 30.0
 
 
 def tile_size(zoom: int, closest: int) -> int:
@@ -132,6 +147,21 @@ class TileCache:
         self._zooms: dict[tuple[int, int], int] = self._load_zooms()
         #: Pairs nothing answered for, so they are not asked again this run.
         self._nothing_answered: dict[tuple[int, int], int] = {}
+        #: The tile lane (block 26, section 1): the tiles waiting to be fetched, the
+        #: ones on their way (waiting or being fetched), when each failed tile
+        #: failed, and how many lane threads there are.
+        self._lane = threading.Condition(threading.Lock())
+        self._waiting: collections.deque[Tile] = collections.deque()
+        self._coming: set[str] = set()
+        self._failed: dict[str, float] = {}
+        self._lane_threads = 0
+        #: One probe of a floor's closest zoom at a time: an ask of the map while
+        #: it runs waits for that probe's answer rather than starting its own - the
+        #: page asked for the map once a second, and every ask probed (block 26, 1).
+        self._probing: dict[tuple[int, int], threading.Lock] = {}
+        #: The probes started behind the map's read, and how many have finished.
+        self._started_probes: set[tuple[int, int]] = set()
+        self.learned = 0
 
     # -- where the bytes are -------------------------------------------------
 
@@ -144,7 +174,8 @@ class TileCache:
     @property
     def counts(self) -> dict[str, int]:
         """What this cache has done since it was made, for a test to quote."""
-        return {"asked": self._asked, "fetched": self._fetched, "missing": len(self._missing)}
+        return {"asked": self._asked, "fetched": self._fetched, "missing": len(self._missing),
+                "coming": len(self._coming), "failed": len(self._failed), "lane_threads": self._lane_threads}
 
     # -- the closest zoom ----------------------------------------------------
 
@@ -200,13 +231,58 @@ class TileCache:
         starting point where it is higher than the ladder's own first rung.
         """
         continent, floor = int(continent), int(floor)
+        known = self._known_zoom(continent, floor)
+        if known is not None:
+            return known
+        with self._lock:
+            one = self._probing.setdefault((continent, floor), threading.Lock())
+        with one:
+            # A probe that finished while this ask waited has written its answer down.
+            known = self._known_zoom(continent, floor)
+            if known is not None:
+                return known
+            return self._probe(continent, floor, probe, highest)
+
+    def zoom_or_start(self, continent: int, floor: int,
+                      probe: "tuple[int, int] | Sequence[tuple[int, int]]" = (0, 0),
+                      highest: int | None = None) -> int | None:
+        """The closest zoom when it is known; else the probe is started in a thread of
+        its own (one per floor) and the answer is None, at once: the window's map
+        read never waits on the internet (block 26, section 1).  ``learned`` counts
+        the probes that have finished, for the map's stamp."""
+        known = self._known_zoom(int(continent), int(floor))
+        if known is not None:
+            return known
+        key = (int(continent), int(floor))
+        with self._lock:
+            if key in self._started_probes:
+                return None
+            self._started_probes.add(key)
+
+        def run() -> None:
+            try:
+                self.closest_zoom(key[0], key[1], probe=probe, highest=highest)
+            except Exception as exc:  # noqa: BLE001 - a map is never a crash
+                self._say("the closest zoom could not be probed: %s", exc)
+            finally:
+                with self._lock:
+                    self._started_probes.discard(key)
+                    self.learned += 1
+
+        threading.Thread(target=run, name="compass-tile-probe", daemon=True).start()
+        return None
+
+    def _known_zoom(self, continent: int, floor: int) -> int | None:
+        """The zoom written down for this floor, or the probe's "nothing answered"."""
         with self._lock:
             known = self._zooms.get((continent, floor), self._continent_zooms.get(continent))
             if known is None and (continent, floor) in self._nothing_answered:
                 known = self._nothing_answered[(continent, floor)]
-                return known
-        if known is not None:
-            return known
+        return known
+
+    def _probe(self, continent: int, floor: int,
+               probe: "tuple[int, int] | Sequence[tuple[int, int]]", highest: int | None) -> int:
+        """The ladder, tried once for a floor (``closest_zoom`` makes sure of once)."""
         zooms = list(TRY_ZOOMS)
         if highest is not None and int(highest) > zooms[0]:
             zooms = [int(highest)] + zooms
@@ -263,6 +339,61 @@ class TileCache:
         if tile.url_path in self._missing:
             return None
         return self._fetch(tile)
+
+    def bytes_or_coming(self, tile: Tile) -> tuple[bytes | None, bool]:
+        """What the window's tile route answers, at once (block 26, section 1): the
+        tile's bytes when they are on disk; else the tile goes into the lane and the
+        answer is "on its way" (``(None, True)``), and the page asks again in a few
+        seconds; ``(None, False)`` for a tile the service has not got, or one the
+        internet did not give in the last FAILED_AGAIN_SECONDS.  Nothing here waits
+        on the internet."""
+        self._asked += 1
+        path = self.path_of(tile)
+        if path.is_file():
+            try:
+                return path.read_bytes(), False
+            except OSError as exc:
+                self._say("could not read a kept tile: %s", exc)
+        key = tile.url_path
+        if key in self._missing:
+            return None, False
+        with self._lane:
+            failed = self._failed.get(key)
+            if failed is not None and time.monotonic() - failed < FAILED_AGAIN_SECONDS:
+                return None, False
+            if key not in self._coming:
+                self._coming.add(key)
+                self._waiting.append(tile)
+                if self._lane_threads < LANE_THREADS:
+                    self._lane_threads += 1
+                    threading.Thread(target=self._lane_run, name="compass-tile-lane", daemon=True).start()
+                self._lane.notify()
+        return None, True
+
+    def _lane_run(self) -> None:
+        """One lane thread: the next waiting tile fetched, and the next, until none
+        has waited for LANE_IDLE_SECONDS."""
+        while True:
+            with self._lane:
+                if not self._waiting:
+                    self._lane.wait(LANE_IDLE_SECONDS)
+                if not self._waiting:
+                    self._lane_threads -= 1
+                    return
+                tile = self._waiting.popleft()
+            key = tile.url_path
+            got = None
+            try:
+                got = self._fetch(tile)
+            except Exception as exc:  # noqa: BLE001 - a map is never a crash, and the lane goes on
+                self._say("could not fetch a tile: %s", exc)
+            finally:
+                with self._lane:
+                    self._coming.discard(key)
+                    if got is None and key not in self._missing:
+                        self._failed[key] = time.monotonic()
+                    else:
+                        self._failed.pop(key, None)
 
     def _fetch(self, tile: Tile) -> bytes | None:
         host = self.hosts[(tile.x + tile.y) % len(self.hosts)]
@@ -337,6 +468,8 @@ class Tiles:
         return {
             "continent": self.continent, "floor": self.floor, "zoom": self.zoom,
             "closest_zoom": self.closest, "tile": TILE, "size": self.size,
+            # What the route answers for a tile on its way: the page asks for it again.
+            "not_yet": NOT_YET,
             "covered": {"left": left, "top": top, "right": right, "bottom": bottom},
             "rect": {"left": self.left, "top": self.top,
                      "right": self.right, "bottom": self.bottom},
@@ -350,4 +483,4 @@ class Tiles:
 
 
 __all__ = ["TileCache", "Tile", "Tiles", "tiles_for", "tile_size", "HOSTS", "TILE", "DIRNAME",
-           "ZOOM_FILENAME", "NO_TILE", "TRY_ZOOMS"]
+           "ZOOM_FILENAME", "NO_TILE", "NOT_YET", "TRY_ZOOMS", "LANE_THREADS", "FAILED_AGAIN_SECONDS"]

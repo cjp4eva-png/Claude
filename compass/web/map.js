@@ -26,6 +26,9 @@
   var CHEVRON_EVERY = 28, CHEVRON_EVERY_SMALL = 40;
   /* The chevron itself, and the marks at the two ends. */
   var CHEVRON = 4, START_RING = 4.5, END_DOT = 3.5, STOP_DISC = 8;
+  /* A tile on its way is asked for again this often, this many times (block 26,
+     section 1): the window fetches it in its tile lane and answers at once. */
+  var TILE_AGAIN_MS = 3000, TILE_TRIES = 20;
 
   function node(tag, cls, text) {
     var made = document.createElement(tag);
@@ -241,10 +244,28 @@
         img.alt = "";
         img.loading = "lazy";
         img.dataset.key = key;
+        var tries = 0;
         img.addEventListener("error", function () {
-          self.gone[key] = true;
-          img.remove();
-          delete self.tiles[key];
+          // A tile the window is still fetching from the internet answers "no
+          // tile yet" (block 26, section 1): asked for again in a few seconds,
+          // never given up on while it is on its way.  "no tile" is gone for good.
+          var notYet = (self.data && self.data.tiles && self.data.tiles.not_yet) || "";
+          fetch(tile.url, { cache: "no-store" }).then(function (r) {
+            if (r.ok) return "here";
+            return r.json().then(function (said) { return (said && said.error) || ""; });
+          }).catch(function () { return ""; }).then(function (said) {
+            if (self.tiles[key] !== img) return;         // the map moved on meanwhile
+            tries += 1;
+            if ((said === "here" || (notYet && said === notYet)) && tries <= TILE_TRIES) {
+              setTimeout(function () {
+                if (self.tiles[key] === img) img.src = tile.url + "?again=" + tries;
+              }, said === "here" ? 0 : TILE_AGAIN_MS);
+              return;
+            }
+            self.gone[key] = true;
+            img.remove();
+            delete self.tiles[key];
+          });
         });
         img.src = tile.url;
         self.picture.appendChild(img);
@@ -883,12 +904,20 @@
 
   /* --------------------------------------------------------- the panel --- */
 
-  var state = { open: false, data: null, engine: null, timer: null };
+  var state = { open: false, data: null, engine: null, timer: null, reading: false };
 
   function read(then) {
+    // One whole read at a time (block 26, section 1): the panel asked once a second
+    // whether or not the last answer had come, and on a busy window the asks piled
+    // up until they held every one of the six connections a page may have to its
+    // server - the Drops tab's rows, a button's click and even F5 then waited behind
+    // them.  An ask while one is on its way is not made; the next tick asks.
+    if (state.reading) return;
+    state.reading = true;
     fetch("/api/map").then(function (r) { return r.json(); }).then(function (d) {
+      state.reading = false;
       if (d && !d.error) { state.data = d; then(d); }
-    }).catch(function () { /* the window says nothing rather than an error */ });
+    }).catch(function () { state.reading = false; /* the window says nothing rather than an error */ });
   }
 
   function panel() {

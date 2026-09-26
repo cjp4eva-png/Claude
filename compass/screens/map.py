@@ -113,6 +113,9 @@ NOT_WVW = ("Not a WvW map. On a WvW map the objectives show live: owner and when
 NOTHING_TIMED = "no timed thing on this map"
 NO_PIN = "No pin. Click a waypoint chip on the Command Center and it is marked here."
 NO_MAP = "No map to show yet: nothing on this PC says where you are or where you were."
+#: A floor whose closest zoom is still being asked of the tile service: the window
+#: never waits on that (block 26, section 1), and the map is drawn when it knows.
+PICTURE_ON_ITS_WAY = "the map's picture is on its way"
 
 #: The way back to his own position, when something else is holding the screen.
 #: His words, 16 September.
@@ -416,7 +419,7 @@ def panel(**parts: Any) -> dict[str, Any]:
     return {"title": TITLE, "subline": SUBLINE, "button": BUTTON, **parts}
 
 
-__all__ = ["TITLE", "SUBLINE", "BUTTON", "WINDOW_TITLE", "CARDS", "THIS_MAP", "YOUR_POSITION",
+__all__ = ["TITLE", "SUBLINE", "BUTTON", "WINDOW_TITLE", "CARDS", "THIS_MAP", "YOUR_POSITION", "PICTURE_ON_ITS_WAY",
            "TIMED_HERE", "PLACES", "WVW", "PIN", "THIS_MAP_SOURCE", "PLACES_SOURCE",
            "TIMED_SOURCE", "WVW_SOURCE", "PIN_SOURCE", "FROM_THE_GAME_SOURCE",
            "NO_POSITION", "NOTHING_LIVE",

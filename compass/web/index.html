@@ -4,8 +4,71 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>GW2 Compass</title>
-<link rel="stylesheet" href="/static/tokens.css">
-<link rel="stylesheet" href="/static/app.css">
+<script>
+/* The page asks again for any file it did not get (block 26, section 1).  After a
+   long search the window's server refused 5 to 15 of the page's 18 files at once
+   (net::ERR_CONNECTION_REFUSED): without money.js the Drops tab drew half of itself,
+   without app.js or app.css the page said "starting" for good, and nothing asked
+   again.  Now every stylesheet and every script carries an onerror that asks for
+   the same file again after 1, 2, 4 and 8 seconds - five tries - and the scripts
+   are put on the page one after another, in their order, so a file that arrives
+   late still runs before the ones that need it.  The page opens a screen only
+   once every one of them is in (app.js asks compassPage.whenUp). */
+(function () {
+  "use strict";
+  var WAITS = [1000, 2000, 4000, 8000];
+  var page = window.compassPage = { up: false, missing: "", asked: 0, again: null, start: null, whenUp: null };
+  var waiting = [];
+  page.whenUp = function (fn) { if (page.up) fn(); else waiting.push(fn); };
+  function nameOf(address) { return String(address || "").split("/").pop(); }
+  function gaveUp(address) {
+    page.missing = nameOf(address);
+    var stage = document.getElementById("stage");
+    if (stage) stage.textContent = page.missing + " did not arrive; press F5 to ask for it again";
+  }
+  // A stylesheet that did not arrive: the same link again, in its own place.
+  page.again = function (link, tries) {
+    tries = tries || 1;
+    if (tries > WAITS.length) { gaveUp(link.getAttribute("href")); return; }
+    page.asked += 1;
+    setTimeout(function () {
+      var fresh = document.createElement("link");
+      fresh.rel = "stylesheet";
+      fresh.href = link.getAttribute("href");
+      fresh.onerror = function () { page.again(fresh, tries + 1); };
+      if (link.parentNode) link.parentNode.replaceChild(fresh, link);
+    }, WAITS[tries - 1]);
+  };
+  // The scripts, one after another in the page's own order, each asked for again
+  // on its own when it did not arrive.
+  page.start = function () {
+    var list = Array.prototype.slice.call(document.querySelectorAll('script[type="compass/page"]'));
+    function one(i, tries) {
+      if (i >= list.length) {
+        page.up = true;
+        var run = waiting;
+        waiting = [];
+        run.forEach(function (fn) { fn(); });
+        return;
+      }
+      var address = list[i].getAttribute("src");
+      var made = document.createElement("script");
+      made.src = address;
+      made.onload = function () { one(i + 1, 0); };
+      made.onerror = function () {
+        if (made.parentNode) made.parentNode.removeChild(made);
+        if (tries + 1 > WAITS.length) { gaveUp(address); return; }
+        page.asked += 1;
+        setTimeout(function () { one(i, tries + 1); }, WAITS[tries]);
+      };
+      list[i].parentNode.insertBefore(made, list[i]);
+    }
+    one(0, 0);
+  };
+})();
+</script>
+<link rel="stylesheet" href="/static/tokens.css" onerror="compassPage.again(this)">
+<link rel="stylesheet" href="/static/app.css" onerror="compassPage.again(this)">
 </head>
 <body>
 <nav class="top">
@@ -402,21 +465,24 @@
   </form>
 </dialog>
 
-<script src="/static/chip.js"></script>
-<script src="/static/icon.js"></script>
-<script src="/static/star.js"></script>
-<script src="/static/fold.js"></script>
-<script src="/static/hover.js"></script>
-<script src="/static/search.js"></script>
-<script src="/static/money.js"></script>
-<script src="/static/countdown.js"></script>
-<script src="/static/app.js"></script>
-<script src="/static/market.js"></script>
-<script src="/static/gemstore.js"></script>
-<script src="/static/drops.js"></script>
-<script src="/static/alerts.js"></script>
-<script src="/static/projects.js"></script>
-<script src="/static/map.js"></script>
-<script src="/static/command.js"></script>
+<!-- The page's own scripts, in their order: put on the page by compassPage.start(),
+     one after another, each asked for again when it did not arrive (block 26, 1). -->
+<script type="compass/page" src="/static/chip.js"></script>
+<script type="compass/page" src="/static/icon.js"></script>
+<script type="compass/page" src="/static/star.js"></script>
+<script type="compass/page" src="/static/fold.js"></script>
+<script type="compass/page" src="/static/hover.js"></script>
+<script type="compass/page" src="/static/search.js"></script>
+<script type="compass/page" src="/static/money.js"></script>
+<script type="compass/page" src="/static/countdown.js"></script>
+<script type="compass/page" src="/static/app.js"></script>
+<script type="compass/page" src="/static/market.js"></script>
+<script type="compass/page" src="/static/gemstore.js"></script>
+<script type="compass/page" src="/static/drops.js"></script>
+<script type="compass/page" src="/static/alerts.js"></script>
+<script type="compass/page" src="/static/projects.js"></script>
+<script type="compass/page" src="/static/map.js"></script>
+<script type="compass/page" src="/static/command.js"></script>
+<script>compassPage.start();</script>
 </body>
 </html>

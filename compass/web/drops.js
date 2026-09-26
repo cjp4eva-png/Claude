@@ -31,7 +31,9 @@
                 // where Black Box is writing and this tab is the one showing.
                 newest: "", keys: {}, ticking: 0,
                 // The timer that asks again while the window is still reading its data.
-                again: 0 };
+                again: 0,
+                // The question on its way, called off when a newer one is asked.
+                calling: null };
 
   function api(path) {
     return fetch(path, { cache: "no-store" }).then(function (r) { return r.json(); });
@@ -63,7 +65,17 @@
     if (state.worth) q.push("worth=" + state.worth);
     if (state.useDates) q.push("dates=set");
     var mine = ++state.asked;
-    return api("/api/drops" + (q.length ? "?" + q.join("&") : "")).then(function (d) {
+    // The question before this one is called off (block 26, section 1): its answer
+    // would be dropped anyway, and a search across every day held one of the page's
+    // six connections to the window for minutes - each Enter, each date another -
+    // until nothing else the page asked could get through.
+    if (state.calling) state.calling.abort();
+    var calling = typeof AbortController === "function" ? new AbortController() : null;
+    state.calling = calling;
+    return fetch("/api/drops" + (q.length ? "?" + q.join("&") : ""),
+                 { cache: "no-store", signal: calling ? calling.signal : undefined })
+      .then(function (r) { return r.json(); }).then(function (d) {
+      if (state.calling === calling) state.calling = null;
       if (mine !== state.asked) return state.data;      // a newer question was asked since
       var was = state.data;
       state.data = d;
@@ -81,6 +93,9 @@
       keepUp();
       if (d.working) askAgainSoon();
       return d;
+    }, function (e) {
+      if (e && e.name === "AbortError") return state.data;   // called off by a newer question
+      throw e;
     });
   }
 

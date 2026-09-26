@@ -1523,8 +1523,29 @@ window.compassMarks = (function () {
   }
 
   // --------------------------------------------- start, and keep updating --
+  //: What the screens are drawn with: a screen is never opened without them - a
+  //: missing money.js drew the Drops tab's filter row and nothing under it (the
+  //: check of block 25), and a missing app.js left "starting" for good.
+  var NEEDED = { compassChip: "chip.js", compassIcon: "icon.js", compassFold: "fold.js", compassHover: "hover.js",
+                 compassSearch: "search.js", compassMoney: "money.js", compassCountdown: "countdown.js",
+                 compassMarket: "market.js", compassGemStore: "gemstore.js", compassDrops: "drops.js",
+                 compassAlerts: "alerts.js", compassProjects: "projects.js", compassMap: "map.js",
+                 compassCommand: "command.js" };
+
+  function missingModules() {
+    return Object.keys(NEEDED).filter(function (name) { return !window[name]; })
+      .map(function (name) { return NEEDED[name]; });
+  }
+
   function boot() {
     var m = location.pathname.match(/^\/item\/(\d+)/);
+    var missing = missingModules();
+    if (missing.length) {
+      // Never the half tab: "Loading your data", and what it is waiting for.
+      showLoading("waiting for " + missing.join(", "));
+      setTimeout(boot, 1000);
+      return;
+    }
     api("/api/status").then(function (s) {
       state.loadedAt = s.loaded_at;
       showGameUpdate(s.game_update, s.build_check_failed);
@@ -1553,8 +1574,11 @@ window.compassMarks = (function () {
   }
   // Only once every script on the page has run: the status can come back
   // before command.js has, and the page then took the Command Center for
-  // missing and opened on the welcome screen (seen during block 12).
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
+  // missing and opened on the welcome screen (seen during block 12).  The page's
+  // files are put on the page one after another and asked for again when one
+  // does not arrive (block 26, section 1): compassPage says when they are all in.
+  if (window.compassPage && window.compassPage.whenUp) window.compassPage.whenUp(boot);
+  else if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);
   else boot();
   // His first click or key in the window (block 16, section 7): a window the
   // logon task opened counts nothing as looked at before it.  Said once; a

@@ -34,7 +34,8 @@ class NothingIsDrawnForItTests(unittest.TestCase):
 
     def test_a_tile_that_answers_404_takes_its_node_off_the_page(self) -> None:
         at = self.engine.index('img.addEventListener("error"')
-        body = self.engine[at:self.engine.index("});", at)]
+        # ...once the window has said it is "no tile" rather than "no tile yet" (block 26, 1).
+        body = self.engine[at:self.engine.index("img.src = tile.url;", at)]
         self.assertIn("img.remove()", body)
         self.assertIn("delete self.tiles[key]", body,
                       "and it is forgotten, so a later draw does not position a dead node")
@@ -82,7 +83,7 @@ class TheWordsAreOffTheScreenTests(unittest.TestCase):
         self.assertEqual("no tile", NO_TILE)
         said = (Path(__file__).resolve().parent.parent / "compass" / "server.py").read_text(
             encoding="utf-8")
-        self.assertIn('self._json({"error": "no tile"}, 404)', said)
+        self.assertIn('self._json({"error": NOT_YET if coming else NO_TILE}, 404)', said)
 
 
 class TheLogStillCountsThemTests(unittest.TestCase):

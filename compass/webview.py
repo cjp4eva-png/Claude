@@ -46,11 +46,16 @@ BROWSER_ARGUMENTS = "--autoplay-policy=no-user-gesture-required --disable-backgr
 ENV_CREATE_CONTROLLER = 3
 CTRL_PUT_IS_VISIBLE = 4
 CTRL_PUT_BOUNDS = 6
+CTRL_MOVE_FOCUS = 12
 CTRL_NOTIFY_PARENT_MOVED = 23
 CTRL_CLOSE = 24
 CTRL_GET_COREWEBVIEW2 = 25
 WV_GET_SETTINGS = 3
 WV_NAVIGATE = 5
+WV_RELOAD = 31
+#: COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC: the page takes the keyboard, as it
+#: does when he clicks into it.
+MOVE_FOCUS_PROGRAMMATIC = 0
 SETTINGS_PUT_STATUS_BAR = 10
 SETTINGS_PUT_DEV_TOOLS = 12
 SETTINGS_PUT_CONTEXT_MENUS = 14
@@ -62,6 +67,8 @@ WS_OVERLAPPEDWINDOW = 0x00CF0000
 WS_VISIBLE = 0x10000000
 CW_USEDEFAULT = ctypes.c_int(0x80000000).value
 WM_SIZE, WM_MOVE, WM_CLOSE, WM_DESTROY = 0x0005, 0x0003, 0x0010, 0x0002
+WM_SETFOCUS, WM_KEYDOWN = 0x0007, 0x0100
+VK_F5, VK_R, VK_CONTROL = 0x74, 0x52, 0x11
 SW_SHOW = 5
 #: Minimised to the taskbar, without taking the focus from what he is doing.
 SW_SHOWMINNOACTIVE = 7
@@ -297,6 +304,17 @@ class WebViewWindow:
     # -- the window -------------------------------------------------------------
 
     def _wndproc(self, hwnd: int, message: int, wparam: int, lparam: int) -> int:
+        if message == WM_SETFOCUS and self.controller:
+            # The keyboard goes to the page whenever the window takes it - by a
+            # click on its title, the taskbar or Alt+Tab - not only by a click
+            # inside the page.  Without this the window came to the front with the
+            # keyboard on its own frame, and F5 went nowhere (block 26, section 1).
+            _method(self.controller, CTRL_MOVE_FOCUS, ctypes.c_int)(self.controller, MOVE_FOCUS_PROGRAMMATIC)
+            return 0
+        if message == WM_KEYDOWN and self.webview and self._reload_key(wparam):
+            # ...and a key that still lands on the frame reloads the page all the same.
+            self.reload()
+            return 0
         if message == WM_SIZE and self.controller:
             _method(self.controller, CTRL_PUT_BOUNDS, RECT)(self.controller, self._bounds())
             return 0
@@ -323,6 +341,18 @@ class WebViewWindow:
             _user32().PostQuitMessage(0)
             return 0
         return _user32().DefWindowProcW(hwnd, message, wparam, lparam)
+
+    @staticmethod
+    def _reload_key(key: int) -> bool:
+        """F5, or Ctrl+R: the two keys a browser reloads a page on."""
+        if key == VK_F5:
+            return True
+        return key == VK_R and bool(_user32().GetKeyState(VK_CONTROL) & 0x8000)
+
+    def reload(self) -> None:
+        """The page loaded again, as F5 does inside it."""
+        if self.webview:
+            _method(self.webview, WV_RELOAD)(self.webview)
 
     #: FlashWindowEx: flash the taskbar button and stop as soon as the window
     #: comes to the front.  No sound, and no repeat - a window that flashes
