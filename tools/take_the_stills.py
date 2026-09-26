@@ -208,23 +208,19 @@ def close_what_we_started(edge: subprocess.Popen, wait: float = 30.0) -> int:
 #: (block 12, looking at the first run's Market) was a still of a box not yet there.
 SETTLED = "!/working out|loading your data/i.test(document.body.innerText)"
 
+#: Where the Projects stills go in SHOTS, one per plan the store holds (the_shots).
+PROJECTS = ("projects", "", "", "")
+
 #: (file name, url, what to do once it is open, what says it is ready)
 SHOTS = [
     ("1-command-center.png", "/", """
         window.compassScreens.show("command");
         if (window.compassCommand && window.compassCommand.open) window.compassCommand.open();
      """, "document.querySelectorAll('#command .ccrow').length > 3 && " + SETTLED),
-    ("2-projects-conflux.png", "/projects", """
-        window.compassScreens.show("projects");
-        if (window.compassProjects && window.compassProjects.open) window.compassProjects.open();
-     """,
-     "document.querySelectorAll('#projects .planrow').length > 3 && " + SETTLED),
-    ("3-projects-obsidian-light-pants.png", "/projects", """
-        const t = Array.from(document.querySelectorAll('#projects button'))
-            .filter(b => /Obsidian/i.test(b.textContent || ''));
-        if (t.length) t[0].click();
-     """, "(document.querySelector('#plan-title')||{}).textContent === 'The plan for Obsidian Light Pants'"
-          " && document.querySelectorAll('#projects .planrow').length > 3 && " + SETTLED),
+    # The Projects screen's stills are named for the plans the scratch store holds -
+    # the_shots() puts them in here (block 26, section 8: "2-projects-conflux.png"
+    # was named for a plan his store no longer had).
+    PROJECTS,
     ("4-item-get-more-ancient-bone.png", "/item/24358", """
         const g = Array.from(document.querySelectorAll('#tabbar button'))
             .find(b => /get more/i.test(b.textContent));
@@ -239,6 +235,46 @@ SHOTS = [
         if (window.compassDrops && window.compassDrops.open) window.compassDrops.open();
      """, "document.querySelectorAll('#drops .drow').length > 3 && " + SETTLED),
 ]
+
+
+def slug(name: str) -> str:
+    """"Obsidian Light Pants" -> "obsidian-light-pants"."""
+    import re
+
+    return re.sub(r"[^a-z0-9]+", "-", str(name or "").lower()).strip("-") or "plan"
+
+
+def the_plans(base: str) -> list[str]:
+    """The plans the served window's store holds, first first: its Projects answer."""
+    try:
+        said = json.loads(urllib.request.urlopen(f"{base}/api/projects", timeout=900).read().decode("utf-8"))
+    except Exception:                                   # noqa: BLE001 - no plan is no Projects still
+        return []
+    names = [str(t.get("name") or "") for t in (said.get("tabs") or []) if isinstance(t, dict) and t.get("name")]
+    if not names and (said.get("header") or {}).get("name"):
+        names = [str(said["header"]["name"])]
+    return names
+
+
+def the_shots(base: str) -> list:
+    """SHOTS, with the Projects stills named for the first two plans the store holds."""
+    plans = the_plans(base)
+    out = []
+    for shot in SHOTS:
+        if shot is not PROJECTS:
+            out.append(shot)
+            continue
+        for n, name in enumerate(plans[:2]):
+            pick = json.dumps(name)
+            out.append((f"{2 + n}-projects-{slug(name)}.png", "/projects", f"""
+        window.compassScreens.show("projects");
+        const t = Array.from(document.querySelectorAll('#projects button'))
+            .filter(b => (b.textContent || '').trim() === {pick});
+        if (t.length) t[0].click();
+        else if (window.compassProjects && window.compassProjects.open) window.compassProjects.open();
+     """, f"(document.querySelector('#plan-title')||{{}}).textContent === 'The plan for ' + {pick}"
+         " && document.querySelectorAll('#projects .planrow').length > 3 && " + SETTLED))
+    return out
 
 
 #: The page-error recorder, put into every page before its own scripts run.
@@ -353,7 +389,7 @@ def main() -> int:
                              f"--window-size={WIDTH},{HEIGHT}", "about:blank"],
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
-        return take(base, into, SHOTS)
+        return take(base, into, the_shots(base))
     finally:
         left = close_what_we_started(edge)
         print(f"the browser this run started is closed: {left} msedge process(es) left with the "

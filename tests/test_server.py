@@ -58,8 +58,10 @@ class ServerTests(unittest.TestCase):
             return exc.code, json.loads(exc.read())
 
     def post(self, path: str, body: dict) -> tuple[int, dict]:  # type: ignore[type-arg]
+        from tests.compass_support import page_headers
+
         request = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", data=json.dumps(body).encode(),
-                                         headers={"Content-Type": "application/json"}, method="POST")
+                                         headers=page_headers(self.state, self.port), method="POST")
         try:
             with urllib.request.urlopen(request) as response:
                 return response.status, json.loads(response.read())

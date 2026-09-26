@@ -633,9 +633,12 @@ def build(feed: Sequence[tuple[str, Sequence[tuple[Event, Verdict]]]] = (), *,
             continue
         shown_total += len(kept)
         words = _day_words(day, now)
+        # Its "recorded" is the one sum too (block 26, section 8): no events, its own
+        # trades - never a second way of counting beside recorded_on.
+        recorded = recorded_on(counted.get(day), (), rows)
         days.append({"day": day, "words": words, "rows": kept, "shown": len(kept),
-                     "recorded": len(rows), "read": len(rows), "drops": 0,
-                     "heading": _heading(words, len(kept), len(rows), len(rows), 0),
+                     "recorded": recorded, "read": len(rows), "drops": 0,
+                     "heading": _heading(words, len(kept), len(rows), recorded, 0),
                      **_fold_of(kept, is_today=day == today(now))})
     days.sort(key=lambda d: d["day"], reverse=True)
 

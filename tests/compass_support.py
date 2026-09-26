@@ -101,6 +101,13 @@ def rows_of(said: dict) -> list[dict]:
     return [row for day in said.get("days") or () for row in day.get("rows") or ()]
 
 
+def page_headers(state: Any, port: int) -> dict:
+    """What this window's own page sends with a POST (block 26, section 8): JSON, its own
+    origin and the token its window made - the one guard every POST route is behind."""
+    return {"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{int(port)}",
+            "X-Compass-Token": str(getattr(state, "page_token", ""))}
+
+
 def temp_root() -> Path:
     return Path(tempfile.mkdtemp(prefix="compass-test-"))
 

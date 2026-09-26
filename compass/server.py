@@ -34,6 +34,7 @@ from .everywhere import NO_KNOWN_WAY_LABEL  # the words live in the one lookup (
 import datetime as _dt
 import gzip
 import hashlib
+import hmac
 import json
 import math
 import mimetypes
@@ -328,6 +329,11 @@ class AppState:
         #: Every past day the Drops tab read, in order (block 26, section 2): what a
         #: question read, for a test or a truth to count.
         self.days_read: list[str] = []
+        #: The page's token (block 26, section 8): made when this window starts, read by
+        #: its own page from /api/status and sent back with every POST.
+        import secrets
+
+        self.page_token = secrets.token_urlsafe(24)
         self._newest_holdings: tuple[tuple[str, ...], Any] | None = None
         self._jobs_running: set[tuple[int, int]] = set()
         self._jobs_lock = threading.Lock()
@@ -6730,7 +6736,9 @@ class CompassHandler(BaseHTTPRequestHandler):
             elif path == "/api/status":
                 with state.lock:
                     payload = {"loaded": state.loaded, "stage": state.stage, "error": state.error,
-                               "loaded_at": _utc(state.loaded_at), "load_seconds": state.load_seconds}
+                               "loaded_at": _utc(state.loaded_at), "load_seconds": state.load_seconds,
+                               # The token this window's own page sends with a POST (26, 8).
+                               "page_token": state.page_token}
                 # The part the warm-up is on, until it is done (block 22, section 2).
                 warming = state.warming()
                 if warming:
@@ -7018,20 +7026,37 @@ class CompassHandler(BaseHTTPRequestHandler):
         except (OSError, ValueError):
             return False
 
-    def _from_this_window(self) -> bool:
-        """A request from this window's own page: JSON, and no other site's Origin."""
-        kind = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
-        if kind != "application/json":
+    #: The header the page sends its token in (block 26, section 8).
+    TOKEN_HEADER = "X-Compass-Token"
+
+    def _from_this_window(self, query: Mapping[str, Any] | None = None) -> bool:
+        """A request from this window's own page, and from nothing else (block 26, section
+        8): its Origin is this window's own - http, this PC's loopback, this server's own
+        port - and it carries the page's token, a random one made when this window
+        started, which only its own page can read (from /api/status: a page of any other
+        origin is refused the answer by the browser).  A page in any browser on this PC,
+        served from another local port, passed the old test - JSON and a local Origin -
+        and could press any button of his (the block-18 check's finding 5).  The sound
+        file, sent as it is, carries the token in its query - the one route that may."""
+        port = int(self.server.server_address[1])
+        origin = (self.headers.get("Origin") or "").rstrip("/")
+        if origin not in (f"http://127.0.0.1:{port}", f"http://localhost:{port}"):
             return False
-        origin = self.headers.get("Origin")
-        if origin and (urllib.parse.urlparse(origin).hostname or "") not in ("127.0.0.1", "localhost", "::1"):
-            return False
-        return True
+        said = self.headers.get(self.TOKEN_HEADER) or ""
+        if not said and urllib.parse.urlparse(self.path).path == "/api/alert-sound":
+            said = ((query or {}).get("token") or [""])[0]
+        token = str(getattr(self.state, "page_token", "") or "")
+        return bool(token) and hmac.compare_digest(str(said), token)
 
     def do_POST(self) -> None:  # noqa: N802
         parsed = urllib.parse.urlparse(self.path)
         length = int(self.headers.get("Content-Length") or 0)
         raw = self.rfile.read(length) if length else b""
+        # Every POST route behind the one guard: this window's own page, and nothing
+        # else, may change anything (block 26, section 8).
+        if not self._from_this_window(urllib.parse.parse_qs(parsed.query)):
+            self._json({"ok": False, "problem": FROM_THIS_WINDOW_ONLY}, 403)
+            return
         # The one request that is not JSON: the sound file itself, sent as it
         # is, with which alert it belongs to and its name in the query.
         if parsed.path == "/api/alert-sound":
@@ -7144,10 +7169,7 @@ class CompassHandler(BaseHTTPRequestHandler):
             return
         if parsed.path in ("/api/key", "/api/token"):
             # The one writer of config.local.json: only this window's own page may
-            # use it - a JSON body, and no page from anywhere else (block 18, 5).
-            if not self._from_this_window():
-                self._json({"ok": False, "problem": FROM_THIS_WINDOW_ONLY}, 403)
-                return
+            # use it (block 18, 5) - the guard every POST passes now (block 26, 8).
             try:
                 self._json(self.state.save_key(body) if parsed.path == "/api/key" else self.state.save_token(body))
             except Exception as exc:  # noqa: BLE001 - the row says what went wrong; never the value
@@ -7200,8 +7222,9 @@ class CompassHandler(BaseHTTPRequestHandler):
             self._json({"error": str(exc)}, 400)
 
 
-#: What the key and token routes answer a request that is not this window's own page.
-FROM_THIS_WINDOW_ONLY = "only this window's own page may change the key or the token"
+#: What every POST route answers a request that is not this window's own page (block 26,
+#: section 8; it was said of the key and the token alone).
+FROM_THIS_WINDOW_ONLY = "only this window's own page may change anything here"
 
 #: What a browser dropping a connection looks like, whichever way it drops it.
 #: Windows raises 10054 when the peer resets and 10053 when it aborts; a pipe

@@ -228,8 +228,11 @@
       pick.addEventListener("change", function () {
         var file = pick.files && pick.files[0];
         if (!file) return;
-        fetch("/api/alert-sound?number=" + rule.number + "&name=" + encodeURIComponent(file.name),
-              { method: "POST", body: file }).then(function (r) { return r.json(); })
+        // The file goes as it is, so the page's token rides in the query (block 26, 8).
+        window.compassToken.get().then(function (token) {
+          return fetch("/api/alert-sound?number=" + rule.number + "&name=" + encodeURIComponent(file.name) +
+                       "&token=" + encodeURIComponent(token), { method: "POST", body: file });
+        }).then(function (r) { return r.json(); })
           .then(function (j) { if (!j.error) load(); });
       });
       row.appendChild(pick);

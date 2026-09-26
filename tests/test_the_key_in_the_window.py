@@ -259,8 +259,10 @@ class ThroughTheRouteTests(Base):
         self.said: list[str] = []
 
     def post(self, path: str, body: dict, *, headers: dict | None = None) -> dict:
+        from tests.compass_support import page_headers
+
         request = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", data=json.dumps(body).encode(),
-                                         headers=headers or {"Content-Type": "application/json"}, method="POST")
+                                         headers=headers or page_headers(self.state, self.port), method="POST")
         try:
             with urllib.request.urlopen(request, timeout=30) as answer:
                 text = answer.read().decode("utf-8")

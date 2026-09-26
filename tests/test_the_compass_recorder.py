@@ -399,13 +399,18 @@ class OneCopyTests(unittest.TestCase):
 
         from compass.server import AppState, make_server
 
+        from tests.compass_support import page_headers
+
         settings = make_settings(temp_root())
-        server = make_server(settings, AppState(settings), port=0)
+        state = AppState(settings)
+        server = make_server(settings, state, port=0)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
+        # From this window's own page (block 26, section 8), and still not found here.
         request = urllib.request.Request(f"http://127.0.0.1:{server.server_address[1]}/api/recorder/stop",
-                                         data=b"{}", method="POST")
+                                         data=b"{}", method="POST",
+                                         headers=page_headers(state, server.server_address[1]))
         with self.assertRaises(urllib.error.HTTPError) as said:
             urllib.request.urlopen(request, timeout=10)
         self.assertEqual(404, said.exception.code)

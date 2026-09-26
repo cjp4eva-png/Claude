@@ -144,8 +144,10 @@ class PositionTabTests(unittest.TestCase):
         thread.start()
         try:
             port = server.server_address[1]
+            from tests.compass_support import page_headers
+
             request = urllib.request.Request(f"http://127.0.0.1:{port}/api/holdback", data=json.dumps({"item_id": 1, "units": 25, "note": "keep"}).encode(),
-                                             headers={"Content-Type": "application/json"}, method="POST")
+                                             headers=page_headers(state, port), method="POST")
             with urllib.request.urlopen(request) as response:
                 body = json.loads(response.read())
             self.assertEqual(25, body["holdback"]["units"])

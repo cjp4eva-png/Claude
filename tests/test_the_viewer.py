@@ -313,9 +313,11 @@ class APinOnAViewerTests(AMirror):
         threading.Thread(target=server.serve_forever, daemon=True).start()
         port = server.server_address[1]
 
+        from tests.compass_support import page_headers
+
         def post(path: str, body: dict) -> dict:
             request = urllib.request.Request(f"http://127.0.0.1:{port}{path}", data=json.dumps(body).encode("utf-8"),
-                                             headers={"Content-Type": "application/json"}, method="POST")
+                                             headers=page_headers(state, port), method="POST")
             with urllib.request.urlopen(request, timeout=30) as r:
                 return json.loads(r.read().decode("utf-8"))
 

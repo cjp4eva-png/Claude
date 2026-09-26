@@ -1537,7 +1537,7 @@ window.compassMarks = (function () {
                  compassSearch: "search.js", compassMoney: "money.js", compassCountdown: "countdown.js",
                  compassMarket: "market.js", compassGemStore: "gemstore.js", compassDrops: "drops.js",
                  compassAlerts: "alerts.js", compassProjects: "projects.js", compassMap: "map.js",
-                 compassCommand: "command.js" };
+                 compassCommand: "command.js", compassToken: "token.js" };
 
   function missingModules() {
     return Object.keys(NEEDED).filter(function (name) { return !window[name]; })

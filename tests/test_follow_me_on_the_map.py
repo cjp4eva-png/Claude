@@ -167,10 +167,12 @@ class ThroughTheRouteTests(unittest.TestCase):
         self.addCleanup(server.shutdown)
         port = server.server_address[1]
 
+        from tests.compass_support import page_headers
+
         def post(path: str, body: dict) -> dict:
             request = urllib.request.Request(
                 f"http://127.0.0.1:{port}{path}", data=json.dumps(body).encode("utf-8"),
-                headers={"Content-Type": "application/json"}, method="POST")
+                headers=page_headers(state, port), method="POST")
             with urllib.request.urlopen(request, timeout=30) as answer:
                 return json.loads(answer.read().decode("utf-8"))
 
