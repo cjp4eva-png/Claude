@@ -1542,7 +1542,7 @@ window.compassMarks = (function () {
     var missing = missingModules();
     if (missing.length) {
       // Never the half tab: "Loading your data", and what it is waiting for.
-      showLoading("waiting for " + missing.join(", "));
+      stillLoading("waiting for " + missing.join(", "));
       setTimeout(boot, 1000);
       return;
     }
@@ -1550,7 +1550,8 @@ window.compassMarks = (function () {
       state.loadedAt = s.loaded_at;
       showGameUpdate(s.game_update, s.build_check_failed);
       showForgeQuestion(s.forge_question);
-      if (!s.loaded) { showLoading(s.error || s.stage); setTimeout(boot, 1000); return; }
+      if (!s.loaded) { stillLoading(s.error || s.stage); setTimeout(boot, 1000); return; }
+      state.up = true;
       // Opened by its address - what "compass window <item>" and a reload do.  The
       // page starts on "Loading your data" with no screen marked as shown, and a
       // late render only takes over the item or loading screen, so it stayed on
@@ -1570,8 +1571,23 @@ window.compassMarks = (function () {
       // question he has when he sits down.
       else if (window.compassCommand) { window.compassCommand.open(); }
       else { showScreen("welcome"); searchBox.focus(); }
-    }).catch(function () { showLoading("waiting for the local server"); setTimeout(boot, 1000); });
+    }).catch(function () { stillLoading("waiting for the local server"); setTimeout(boot, 1000); });
   }
+
+  // A tab pressed while "Loading your data" is up stays pressed (block 26, section 7):
+  // the page asked the window every second whether it had loaded and put "Loading
+  // your data" back each time, so a pressed tab was taken back until the load - 6 to
+  // 16 s on the check's windows.  Now the press is remembered, the loading words only
+  // change their stage under it, and the load opens the tab his press showed (its
+  // address is the one boot opens).
+  function stillLoading(text) {
+    if (state.pressed && whichScreen() !== "loading") { $("stage").textContent = text || ""; return; }
+    showLoading(text);
+  }
+  document.querySelector("nav.top .nav").addEventListener("click", function (e) {
+    var button = e.target && e.target.closest ? e.target.closest("button") : null;
+    if (button && !state.up) state.pressed = button.id;
+  }, true);
   // Only once every script on the page has run: the status can come back
   // before command.js has, and the page then took the Command Center for
   // missing and opened on the welcome screen (seen during block 12).  The page's

@@ -2190,8 +2190,31 @@ class AppState:
         if why:
             self.drops_today_stale(", ".join(why))
 
+    @staticmethod
+    def _count_for_the_view(view: Mapping[str, Any] | None, rows: Sequence[Mapping[str, Any]], *, day: str,
+                            search: str, present: bool, built: Mapping[str, Any]) -> str:
+        """The line above the days for the view the page shows (block 26, section 7): the
+        rows and drops it had, and what landed - on one day, several, or a search across
+        every recorded day - by the one function the whole tab's line comes from.  A page
+        that does not say its view gets the landed day's own line, as before."""
+        from .screens import drops as screen
+
+        view = view or {}
+        try:
+            shown, drops = int(view.get("shown") or ""), int(view.get("drops") or 0)
+        except ValueError:
+            shown = None
+        if shown is None:
+            return screen.count_words(rows=built.get("shown", 0), drops=built.get("drops", 0), since=day,
+                                      until=day, now=utc_now(), present=present, search=search)
+        return screen.count_words(rows=shown + len(rows),
+                                  drops=drops + sum(1 for row in rows if row.get("kind") == screen.KIND_DROP),
+                                  since=str(view.get("from") or day), until=str(view.get("to") or day),
+                                  now=utc_now(), present=present, search=search,
+                                  every_day=bool(view.get("every")))
+
     def _today_payload_for_since(self, day: str, after: str, which: str, search: str,
-                                 at_least: int) -> dict[str, Any]:
+                                 at_least: int, view: Mapping[str, Any] | None = None) -> dict[str, Any]:
         """/api/drops/since for today: the kept rows that landed after ``after`` and
         the day's heading, worked out by the same build the whole tab uses."""
         from .screens import drops as screen
@@ -2217,8 +2240,8 @@ class AppState:
                 "newest": max((str(r.get("at") or "") for r in kept["rows"]), default=after),
                 "counted": kept.get("counted"), "recorded": one.get("recorded"), "read_at": read_at,
                 "heading": heading,
-                "count": screen.count_words(rows=built.get("shown", 0), drops=built.get("drops", 0), since=day,
-                                            until=day, now=utc_now(), present=reader.archive.present),
+                "count": self._count_for_the_view(view, rows, day=day, search=search,
+                                                  present=reader.archive.present, built=built),
                 "today_judged": kept["built"]}
 
     def _since_waiting(self, day: str, after: str) -> dict[str, Any]:
@@ -2228,7 +2251,8 @@ class AppState:
                 "working": True, "none": BEING_WORKED_OUT, "today_judged": 0}
 
     def drops_since(self, *, day: str = "", after: str = "", which: str = "",
-                    search: str = "", at_least: int = 0) -> dict[str, Any]:
+                    search: str = "", at_least: int = 0,
+                    view: Mapping[str, Any] | None = None) -> dict[str, Any]:
         """The rows of one day that landed after ``after``, for the page's own poll.
 
         Block 10, section 9.  While the Drops tab is showing and the source is
@@ -2248,7 +2272,7 @@ class AppState:
         day = day or _today()
         which = which or screen.ALL
         if day == _today():
-            return self._today_payload_for_since(day, after, which, search, at_least)
+            return self._today_payload_for_since(day, after, which, search, at_least, view)
         # Rows at or after the page's newest that the day's read does not hold: the
         # newest row itself comes back on every ask ("at or after"), and was taken for
         # a landing - on a PC with Black Box's live file (DEDICATED-PC keeps its old one)
@@ -2279,11 +2303,14 @@ class AppState:
                              read_at_by_day={day: read_at} if read_at else {},
                              present=reader.archive.present, now=utc_now())
         one = (built.get("days") or [{}])[0]
-        return {"day": day, "rows": [row for row in one.get("rows") or [] if str(row.get("at") or "") >= str(after)],
+        rows = [row for row in one.get("rows") or [] if str(row.get("at") or "") >= str(after)]
+        return {"day": day, "rows": rows,
                 "live": reader.live_here,
                 "newest": max((str(event.occurred_at or "") for event, _ in verdicts), default=after),
                 "counted": fresh.get("counted"), "recorded": one.get("recorded"), "read_at": read_at,
-                "heading": one.get("heading", ""), "count": built.get("count", "")}
+                "heading": one.get("heading", ""),
+                "count": self._count_for_the_view(view, rows, day=day, search=search,
+                                                  present=reader.archive.present, built=built)}
 
     @staticmethod
     def _counted_with_what_was_heard(said: Mapping[str, Any], verdicts: Sequence[Any]) -> int | None:
@@ -6551,11 +6578,13 @@ class CompassHandler(BaseHTTPRequestHandler):
                 # The Item screen asks again while its list is being worked out (block 23, 4).
                 self._json(state.where_you_got_it(_whole((query.get("item") or ["0"])[0])))
             elif path == "/api/drops/since":
+                # ...and the view the page shows, for the count line it writes (block 26, 7).
+                view = {name: (query.get(name) or [""])[0] for name in ("from", "to", "shown", "drops", "every")}
                 self._json(state.drops_since(
                     day=(query.get("day") or [""])[0], after=(query.get("after") or [""])[0],
                     which=(query.get("which") or [""])[0],
                     search=(query.get("search") or [""])[0],
-                    at_least=int((query.get("at_least") or ["0"])[0] or 0)))
+                    at_least=int((query.get("at_least") or ["0"])[0] or 0), view=view))
             elif path == "/api/drops":
                 self._json(state.stamped("drops", lambda: state.drops_screen(
                     since=(query.get("from") or [""])[0],

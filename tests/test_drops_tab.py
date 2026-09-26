@@ -262,7 +262,8 @@ class TheFourControlsComposeTests(unittest.TestCase):
         said = screen.build(self.feed(), since="2026-09-14", until="2026-09-14",
                             which=screen.DROPS, search="viper", at_least=80000)
         self.assertEqual(["Viper's Abomination Dagger"], [r["name"] for r in rows_of(said)])
-        self.assertIn("1 shown", said["count"])
+        # A search's count line says what was searched and found (block 26, section 7).
+        self.assertTrue(said["count"].startswith("1 row matches viper"), said["count"])
 
     def test_nothing_matching_is_said_rather_than_shown_empty(self) -> None:
         said = screen.build(one_day(), since=DAY, until=DAY, search="nothing like this")
@@ -478,8 +479,9 @@ class TheHeaderSaysWhatItCountsTests(unittest.TestCase):
         whole point of saying what the number is of."""
         said = screen.build(one_day(), since=DAY, until=DAY, search="viper")
         self.assertEqual(1, said["shown"])
-        self.assertIn("1 shown", said["count"])
-        self.assertIn("1 drops among them", said["count"])
+        self.assertEqual(1, said["drops"])
+        # ...and the line says the search and what it found (block 26, section 7).
+        self.assertTrue(said["count"].startswith("1 row matches viper"), said["count"])
 
 
 class TheFoldLooksLikeEveryOtherFoldTests(unittest.TestCase):
@@ -509,7 +511,8 @@ class TheFoldLooksLikeEveryOtherFoldTests(unittest.TestCase):
         self.assertIn("state.shownOf[one.day] = first + d.fold_at;", page)
         self.assertNotIn("day.at_first += mine.length", page, "what lands never grows what is shown")
         self.assertIn('d.more_word.replace("{count}"', page)
-        self.assertIn('if (fresh.count && d.since === d.until && d.since === fresh.day) d.count = fresh.count;', page)
+        # The line moves on every view: the server writes it for the page's view (block 26, 7).
+        self.assertIn("if (fresh.count && mine.length === fresh.rows.length) d.count = fresh.count;", page)
 
     def test_only_the_answer_to_the_newest_question_is_drawn(self) -> None:
         """Found by the block's own truths: moving "from" then "to" asked twice, and the
@@ -519,13 +522,14 @@ class TheFoldLooksLikeEveryOtherFoldTests(unittest.TestCase):
         self.assertIn("var mine = ++state.asked;", page)
         self.assertIn("if (mine !== state.asked) return state.data;", page)
         body = page[page.index('ticked.addEventListener("change"'):page.index("box.appendChild(tick);")]
-        self.assertIn("p.el.disabled = !state.useDates;", body)
+        self.assertIn('p.el.classList.toggle("off", !state.useDates);', body)
 
     def test_the_tick_box_rules_the_dates(self) -> None:
         page = (Path(__file__).resolve().parent.parent / "compass" / "web" / "drops.js").read_text(encoding="utf-8")
         self.assertIn('if (state.useDates) q.push("dates=set");', page)
         self.assertIn('if (state.useDates && state.since) q.push("from="', page)
-        self.assertIn("p.el.disabled = !state.useDates;", page)
+        # Greyed, never out of reach: a date picked ticks the box (block 26, section 7).
+        self.assertIn('p.el.classList.toggle("off", !state.useDates);', page)
         self.assertIn('ticked.id = "use-these-dates";', page)
         self.assertIn("useDates: false", page, "off when the tab opens")
 

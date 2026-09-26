@@ -613,7 +613,7 @@ dialog .err{color:var(--down);font-size:12px}
 #drops .foldrow .fold{width:auto;display:inline-block;padding:6px 0;font-size:inherit}
 /* The tick box "use these dates", and the two date boxes greyed while it is off. */
 .dcontrols .tick{display:inline-flex;align-items:center;gap:6px;color:var(--text);white-space:nowrap}
-.dcontrols .datebox[disabled]{color:var(--muted);opacity:.7}
+.dcontrols .datebox.off{color:var(--muted);opacity:.7}
 /* The four controls: the range, the search and the floor on worth. */
 .dcontrols{display:flex;align-items:center;gap:8px;padding:8px;font-size:13px;flex-wrap:wrap;
            border-top:1px solid var(--line)}

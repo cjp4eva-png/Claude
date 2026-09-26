@@ -216,10 +216,18 @@ SEARCH_LABEL = "search the feed: an item's name"
 WORTH_LABEL = "worth at least"
 #: What a search does to the range when he has not set one himself.
 SEARCH_EVERY_DAY = "every recorded day"
-#: The words beside the search box: what the last Enter found (block 19, 6).
-ROWS_MATCH = "{n} rows match"
-ONE_MATCHES = "1 row matches"
-MATCH_NOTHING = "nothing matches"
+#: What a search found, said by the count line itself - where he looks - with the
+#: words he typed, exactly as typed, and the days it looked at (block 26, section 7;
+#: his words of 26 September: "when i press enter i have no fucking idea weather it
+#: worked or not, there is no acknowledgement").  The muted words beside the box that
+#: said it before (block 19, section 6) are gone: one sentence, in one place.
+SEARCH_ROWS = "{n:,} rows match {q}{when}"
+SEARCH_ONE = "1 row matches {q}{when}"
+SEARCH_NONE = "nothing matches {q}{when}"
+#: ...and while the search runs, the same line, filled in by the page as he presses Enter.
+SEARCHING = "searching the feed for {q}"
+#: The day before today, in the search's sentence.
+YESTERDAY = "yesterday"
 
 #: What marks a row as ours rather than Black Box's.
 COMPASS_RECORD = "Compass's record"
@@ -473,12 +481,47 @@ def _fold_of(rows: Sequence[Mapping[str, Any]], *, is_today: bool = False) -> di
             "folded_words": folded_words(more, is_today=is_today) if more else ""}
 
 
+def _search_when(since: str, until: str, now: _dt.datetime | None = None, *, every_day: bool = False) -> str:
+    """The days a search looked at, as its sentence says them: " today", " yesterday",
+    ", Thursday 24 September", ", 24 to 26 September", ", every recorded day"."""
+    if every_day:
+        return f", {SEARCH_EVERY_DAY}"
+    if since == until:
+        if since == today(now):
+            return " today"
+        try:
+            day = _dt.date.fromisoformat(since)
+            if day == _dt.date.fromisoformat(today(now)) - _dt.timedelta(days=1):
+                return f" {YESTERDAY}"
+        except ValueError:
+            pass
+        return f", {_day_words(since, now)}"
+    try:
+        first, last = _dt.date.fromisoformat(since), _dt.date.fromisoformat(until)
+    except ValueError:
+        return f", {_range_words(since, until, now)}"
+    if (first.year, first.month) == (last.year, last.month):
+        return f", {first.day} to {last.day} {last:%B}"
+    return f", {first.day} {first:%B} to {last.day} {last:%B}"
+
+
 def count_words(*, rows: int, drops: int, since: str, until: str, now: _dt.datetime | None = None,
-                present: bool = True, swapped: bool = False, bad_date: str = "") -> str:
+                present: bool = True, swapped: bool = False, bad_date: str = "", search: str = "",
+                every_day: bool = False) -> str:
     """The line above the days: "6,408 shown today · 3,933 drops among them", and what
     it adds.  Written here alone - by the whole tab's build and by the answer that
-    appends what landed, so the line moves with every append (block 24, section 7)."""
-    return (COUNT.format(rows=rows, when=_range_words(since, until, now), drops=drops)
+    appends what landed, so the line moves with every append (block 24, section 7),
+    on every view: one day, several, or a search across every recorded day (block 26,
+    section 7).  With a search it says what was searched and what was found: "76 rows
+    match karmic retribution, 24 to 26 September"."""
+    if search:
+        when = _search_when(since, until, now, every_day=every_day)
+        said = (SEARCH_NONE.format(q=search, when=when) if not rows else
+                SEARCH_ONE.format(q=search, when=when) if rows == 1 else
+                SEARCH_ROWS.format(n=rows, q=search, when=when))
+    else:
+        said = COUNT.format(rows=rows, when=_range_words(since, until, now), drops=drops)
+    return (said
             + ("" if present else f" · {MISSING}")
             # A range given the wrong way round used to be swapped in
             # silence, so the answer was about a range he never asked for.
@@ -607,11 +650,13 @@ def build(feed: Sequence[tuple[str, Sequence[tuple[Event, Verdict]]]] = (), *,
         "search": search, "search_label": SEARCH_LABEL,
         "at_least": at_least, "worth_label": WORTH_LABEL,
         "searched": SEARCH_EVERY_DAY if searched_every_day else "",
-        "rows_match": ROWS_MATCH, "one_matches": ONE_MATCHES, "nothing_matches": MATCH_NOTHING,
         "which": which,
         "range_words": _range_words(since, until, now),
         "count": count_words(rows=shown_total, drops=drops_total, since=since, until=until, now=now,
-                             present=present, swapped=swapped, bad_date=bad_date),
+                             present=present, swapped=swapped, bad_date=bad_date, search=search,
+                             every_day=searched_every_day),
+        # What the count line says while a search runs: the page puts his words in.
+        "searching": SEARCHING,
         # The fold and the tick box, in the tab's words (block 24, section 7).
         "fold_at": FOLD_AT, "more_word": MORE, "folded_today": FOLDED_TODAY,
         "folded_that_day": FOLDED_THAT_DAY, "use_these_dates": USE_THESE_DATES, "today": today(now),
@@ -662,4 +707,4 @@ __all__ = ["SUBLINE_LIVE", "SUBLINE_SWITCH", "COPY_CHIP", "COPY_CHIP_TITLE", "da
            "FOLD_AT", "MORE", "FOLDED_TODAY", "FOLDED_THAT_DAY", "USE_THESE_DATES", "more_words", "folded_words",
            "count_words",
            "THE_TRADING_POST", "BY_HAND", "FROM_LABEL", "TO_LABEL", "SEARCH_LABEL",
-           "WORTH_LABEL", "SEARCH_EVERY_DAY", "SOLD", "BOUGHT", "ARRIVED", "LEFT"]
+           "WORTH_LABEL", "SEARCH_EVERY_DAY", "SEARCH_ROWS", "SEARCH_ONE", "SEARCH_NONE", "SEARCHING", "YESTERDAY", "SOLD", "BOUGHT", "ARRIVED", "LEFT"]

@@ -191,7 +191,7 @@ class WhatTheAlertsDidTests(unittest.TestCase):
 class TheSearchBoxTests(unittest.TestCase):
     def test_the_box_is_drawn_once_and_runs_on_enter(self) -> None:
         page = (WEB / "drops.js").read_text(encoding="utf-8")
-        body = page[page.index("function renderControls"):page.index("function matchWords")]
+        body = page[page.index("function renderControls"):page.index("function searchNow")]
         self.assertIn('find.addEventListener("search"', body)
         self.assertIn('e.key === "Enter"', body)
         self.assertNotIn('addEventListener("input"', body, "no request as he types")
@@ -199,12 +199,14 @@ class TheSearchBoxTests(unittest.TestCase):
         self.assertNotIn("d.searched", body)
         self.assertIn("if (!state.controls || !box.contains(state.controls.find))", body)
 
-    def test_the_words_beside_it(self) -> None:
+    def test_what_it_found_is_said_by_the_count_line(self) -> None:
+        """The muted words beside the box went (block 26, section 7): the count line says
+        what was searched and what was found, in one sentence, in one place."""
         from compass.screens import drops
 
         said = drops.build([], since="2026-09-24", until="2026-09-24", search="Queen")
-        self.assertEqual(("{n} rows match", "1 row matches", "nothing matches"),
-                         (said["rows_match"], said["one_matches"], said["nothing_matches"]))
+        self.assertTrue(said["count"].startswith("nothing matches Queen"), said["count"])
+        self.assertNotIn("matchwords", (WEB / "drops.js").read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":  # pragma: no cover

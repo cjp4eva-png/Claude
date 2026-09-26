@@ -33,7 +33,12 @@
                 // The timer that asks again while the window is still reading its data.
                 again: 0,
                 // The question on its way, called off when a newer one is asked.
-                calling: null };
+                calling: null,
+                // What he searched for, while that search runs; when he last pressed a
+                // key in the box; the redraw waiting for him to stop; what the filter
+                // row and the columns were drawn from; the rows on the tab by what they
+                // show (block 26, section 7).
+                searching: "", keyAt: 0, later: 0, filtersDrawn: "", columnsDrawn: "", rowNodes: {} };
 
   function api(path) {
     return fetch(path, { cache: "no-store" }).then(function (r) { return r.json(); });
@@ -77,6 +82,7 @@
       .then(function (r) { return r.json(); }).then(function (d) {
       if (state.calling === calling) state.calling = null;
       if (mine !== state.asked) return state.data;      // a newer question was asked since
+      state.searching = "";
       var was = state.data;
       state.data = d;
       state.stamp = d.stamp || "";
@@ -140,15 +146,25 @@
                                       Math.max(1, (d.every_seconds || 2)) * 1000);
   }
 
+  // What the page shows, for the answer that appends what landed: the server writes
+  // the count line for this view - one day, several, or a search across every day -
+  // from what is on the page and what landed (block 26, section 7).
+  function theView(d, q) {
+    if (state.filter) q.push("which=" + encodeURIComponent(state.filter));
+    if (state.search) q.push("search=" + encodeURIComponent(state.search));
+    if (state.worth) q.push("at_least=" + state.worth);
+    q.push("from=" + encodeURIComponent(d.since || ""), "to=" + encodeURIComponent(d.until || ""),
+           "shown=" + (d.shown || 0), "drops=" + (d.drops || 0));
+    if (d.searched) q.push("every=1");
+    return q;
+  }
+
   function askForWhatLanded() {
     state.ticking = 0;
     var d = state.data;
     if (!d || !d.live || !state.open) return;
-    var q = ["day=" + encodeURIComponent(d.until || d.since),
-             "after=" + encodeURIComponent(state.newest)];
-    if (state.filter) q.push("which=" + encodeURIComponent(state.filter));
-    if (state.search) q.push("search=" + encodeURIComponent(state.search));
-    if (state.worth) q.push("at_least=" + state.worth);
+    var q = theView(d, ["day=" + encodeURIComponent(d.until || d.since),
+                        "after=" + encodeURIComponent(state.newest)]);
     api("/api/drops/since?" + q.join("&")).then(function (fresh) {
       landed(fresh);
       keepUp();
@@ -190,7 +206,11 @@
     // out from the same rows (block 24, section 7: the line moves too).
     if (fresh.heading) day.heading = fresh.heading;
     if (fresh.read_at) day.read_at = fresh.read_at;
-    if (fresh.count && d.since === d.until && d.since === fresh.day) d.count = fresh.count;
+    d.shown = (d.shown || 0) + mine.length;
+    d.drops = (d.drops || 0) + mine.filter(function (r) { return r.kind === "drop"; }).length;
+    // The line above the days moves on every view (block 26, section 7): the server
+    // wrote it for this view from what the page had and what landed.
+    if (fresh.count && mine.length === fresh.rows.length) d.count = fresh.count;
     render(d);
   }
 
@@ -200,44 +220,88 @@
     state.typing = window.setTimeout(fn, 250);
   }
 
+  // Typing never stutters (block 26, section 7; his words of 26 September: "a few
+  // letter would appear as i type and then it would lag and THEN the rest show up").
+  // Today was judged again behind the screen every one to three minutes, and every
+  // answer redrew the filter row and every row on the tab - 1,431 of them - while he
+  // typed.  Now an answer that lands while he is typing in the box waits until he
+  // stops; the filter row is drawn again only when its buttons change; and a row is
+  // made only when it shows something no row on the tab shows already.
+  var TYPING_MS = 400;
+
+  function typing() {
+    var box = state.controls && state.controls.find;
+    return !!box && document.activeElement === box && Date.now() - state.keyAt < TYPING_MS;
+  }
+
   function render(d) {
+    if (typing()) {
+      if (state.later) window.clearTimeout(state.later);
+      state.later = window.setTimeout(function () { state.later = 0; if (state.data) render(state.data); },
+                                      TYPING_MS);
+      return;
+    }
     $("drops-title").textContent = d.title;
     $("drops-sub").textContent = d.subline;
     var bar = $("drops-filters");
-    bar.innerHTML = "";
-    d.filters.forEach(function (f) {
-      bar.appendChild(clicky("btnish" + (f.on ? " on" : ""), f.label, function () {
-        state.filter = f.key;
-        load();
-      }, "show only these"));
-    });
-    bar.appendChild(el("span", "spacer"));
-    bar.appendChild(el("span", "muted", d.count));
+    var buttons = JSON.stringify(d.filters);
+    if (state.filtersDrawn !== buttons || !$("drops-count")) {
+      bar.innerHTML = "";
+      d.filters.forEach(function (f) {
+        bar.appendChild(clicky("btnish" + (f.on ? " on" : ""), f.label, function () {
+          state.filter = f.key;
+          load();
+        }, "show only these"));
+      });
+      bar.appendChild(el("span", "spacer"));
+      var count = el("span", "muted");
+      count.id = "drops-count";
+      bar.appendChild(count);
+      state.filtersDrawn = buttons;
+    }
+    countLine(d);
 
     renderControls(d);
 
     var head = $("drops-head");
-    head.innerHTML = "";
-    d.columns.forEach(function (c) { head.appendChild(el("span", "d-" + c.key, c.label)); });
+    var columns = JSON.stringify(d.columns);
+    if (state.columnsDrawn !== columns) {
+      head.innerHTML = "";
+      d.columns.forEach(function (c) { head.appendChild(el("span", "d-" + c.key, c.label)); });
+      state.columnsDrawn = columns;
+    }
 
     var body = $("drops-rows");
-    body.innerHTML = "";
+    // The rows the tab showed last time, by what each shows: one that shows the same
+    // thing again is the same node, left where it is.
+    var had = state.rowNodes || {};
+    var kept = {};
+    var made = [];
+    var list = [];
+    var words = [d.copy_chip, d.copy_chip_title, d.moved_says, d.vendor_mark].join("|");
+    function put(node, fresh) { list.push(node); if (fresh) made.push(node); }
     // What is missing is said ABOVE what is here, never instead of it: with
     // Black Box unreachable the payload still held thirteen of his own
     // trading-post rows, and the screen used to throw all thirteen away.
-    if (d.none) body.appendChild(el("div", "empty", d.none));
-    if (d.empty) { body.appendChild(el("div", "empty", d.empty)); return; }
+    if (d.none) put(el("div", "empty", d.none), true);
+    if (d.empty) put(el("div", "empty", d.empty), true);
     // Grouped by day, each day with its own heading and its own counts, and the
     // newest 300 of it on the screen with the fold under them: "300 more" (or how
     // many are left), and how many are folded, in the muted colour; each press
     // opens 300 more (block 24, section 7; block 5, section 5).
-    (d.days || []).forEach(function (one) {
+    else (d.days || []).forEach(function (one) {
       if (!one.rows.length) return;
-      body.appendChild(el("div", "dayhead", one.heading));
+      put(el("div", "dayhead", one.heading), true);
       // 300 shown, or 300 more for each press: a day of fewer rows shows them all,
       // and a drop landing on it adds to them rather than folding one away.
       var first = Math.min(one.rows.length, state.shownOf[one.day] || d.fold_at || one.rows.length);
-      one.rows.slice(0, first).forEach(function (r) { body.appendChild(rowOf(d, r)); });
+      one.rows.slice(0, first).forEach(function (r) {
+        var shows = words + JSON.stringify(r);
+        var same = had[shows] && had[shows].length ? had[shows].pop() : null;
+        var node = same || rowOf(d, r);
+        (kept[shows] = kept[shows] || []).push(node);
+        put(node, !same);
+      });
       var folded = one.rows.length - first;
       if (folded > 0) {
         var line = el("div", "foldrow");
@@ -246,15 +310,31 @@
         fold.type = "button";
         fold.addEventListener("click", function () {
           state.shownOf[one.day] = first + d.fold_at;
-          render(d);
+          render(state.data || d);
         });
         line.appendChild(fold);
         line.appendChild(el("span", "muted", (one.day === d.today ? d.folded_today : d.folded_that_day)
                                                  .replace("{folded}", folded.toLocaleString("en-US"))));
-        body.appendChild(line);
+        put(line, true);
       }
     });
-    window.compassMoney.coinsIn($("drops"));
+    state.rowNodes = kept;
+    // In place: a node already where it belongs is not touched.
+    var at = body.firstChild;
+    list.forEach(function (node) {
+      if (at === node) { at = at.nextSibling; return; }
+      body.insertBefore(node, at);
+    });
+    while (at) { var next = at.nextSibling; body.removeChild(at); at = next; }
+    made.forEach(function (node) { window.compassMoney.coinsIn(node); });
+  }
+
+  // The line above the days (block 26, section 7): while a search runs it says so,
+  // with his words; then the server's sentence of what was found, or the count.
+  function countLine(d) {
+    var line = $("drops-count");
+    if (!line) return;
+    line.textContent = state.searching && d.searching ? d.searching.replace("{q}", state.searching) : d.count;
   }
 
   // The filter row - the two dates, the search box, the worth boxes - is drawn
@@ -287,7 +367,7 @@
         state.until = state.useDates ? (pickers[1].el.value || d.today) : "";
         // The boxes follow the tick at once, not when the answer lands.
         pickers.forEach(function (p) {
-          p.el.disabled = !state.useDates;
+          p.el.classList.toggle("off", !state.useDates);
           if (!state.useDates) p.el.value = d.today || "";
         });
         load();
@@ -298,8 +378,18 @@
         var picker = el("input", "datebox");
         picker.type = "date";
         picker.setAttribute("aria-label", pair[1]);
+        // A date picked or typed ticks "use these dates" by itself (block 26, section
+        // 7): the boxes were greyed and would not take a date until the tick was
+        // set, and a date he picked did nothing he could see.
         picker.addEventListener("change", function () {
-          if (!state.useDates) return;
+          if (!picker.value) return;
+          if (!state.useDates) {
+            state.useDates = true;
+            ticked.checked = true;
+            pickers.forEach(function (p) { p.el.classList.remove("off"); });
+            state.since = pickers[0].el.value || d.today;
+            state.until = pickers[1].el.value || d.today;
+          }
           state[pair[0]] = picker.value;
           load();
         });
@@ -315,11 +405,10 @@
       // "search" is what the box itself fires on Enter and on its clear cross.
       find.addEventListener("search", function () { searchNow(find.value); });
       find.addEventListener("keydown", function (e) {
+        state.keyAt = Date.now();
         if (e.key === "Enter") { e.preventDefault(); searchNow(find.value); }
       });
       box.appendChild(find);
-      var matched = el("span", "muted matchwords", "");
-      box.appendChild(matched);
 
       box.appendChild(el("span", "spacer"));
       box.appendChild(el("span", "muted", d.worth_label));
@@ -329,30 +418,24 @@
         copper: d.at_least, label: d.worth_label,
         onChange: function (copper) { state.worth = copper || 0; load(); }
       }));
-      state.controls = { pickers: pickers, find: find, matched: matched };
+      state.controls = { pickers: pickers, find: find };
     }
     var c = state.controls;
     c.pickers.forEach(function (p) {
-      p.el.disabled = !state.useDates;
+      p.el.classList.toggle("off", !state.useDates);
       if (document.activeElement !== p.el) p.el.value = state.useDates ? (d[p.key] || "") : (d.today || "");
     });
-    c.matched.textContent = state.searchedFor ? matchWords(d) : "";
   }
 
-  // What the last Enter found: "12 rows match", "1 row matches", "nothing matches".
-  function matchWords(d) {
-    var n = 0;
-    (d.days || []).forEach(function (one) { n += one.rows.length; });
-    if (!n) return d.nothing_matches || "nothing matches";
-    return n === 1 ? (d.one_matches || "1 row matches")
-                   : (d.rows_match || "{n} rows match").replace("{n}", n.toLocaleString("en-US"));
-  }
-
+  // Enter is said where he looks (block 26, section 7): the count line reads
+  // "searching the feed for karmic retribution" at once, and the answer's own
+  // sentence when it lands - "76 rows match karmic retribution, 24 to 26 September".
   function searchNow(value) {
     var said = String(value || "").trim();
     if (!said && !state.search) return;     // nothing to clear
     state.search = said;
-    state.searchedFor = said;
+    state.searching = said;
+    if (state.data) countLine(state.data);
     load();
   }
 
@@ -468,11 +551,8 @@
   function appendWhatLanded() {
     var d = state.data;
     if (!d) return load();
-    var q = ["day=" + encodeURIComponent(d.until || d.since),
-             "after=" + encodeURIComponent(state.newest)];
-    if (state.filter) q.push("which=" + encodeURIComponent(state.filter));
-    if (state.search) q.push("search=" + encodeURIComponent(state.search));
-    if (state.worth) q.push("at_least=" + state.worth);
+    var q = theView(d, ["day=" + encodeURIComponent(d.until || d.since),
+                        "after=" + encodeURIComponent(state.newest)]);
     return api("/api/drops/since?" + q.join("&")).then(function (fresh) {
       landed(fresh);
       keepUp();
