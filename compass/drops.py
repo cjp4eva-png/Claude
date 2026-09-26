@@ -1880,7 +1880,9 @@ def where_you_got_it(archive: Any, item_id: int, *, limit: int = 50,
     ``verdict_of`` (block 23, section 4): the verdict the Drops tab gives a row.  Then
     only a row judged a real acquisition is listed (``is_an_acquisition``), newest
     first, and ``words`` gives its "from" as the Drops tab says it - the swap pop-out,
-    the purchase and the thing taken out of a ring are no longer places he got it.
+    the purchase and the thing taken out of a ring are no longer places he got it -
+    and the Drops tab's waiting words while the drop is not confirmed (block 24,
+    section 8): the pair ("from", "waiting").
     """
     from .blackbox import today as _today
 
@@ -1893,7 +1895,7 @@ def where_you_got_it(archive: Any, item_id: int, *, limit: int = 50,
         since = archive.first_day()
     except Exception:                                # noqa: BLE001 - no archive is no history
         found, since = None, ""
-    said: dict[int, str] = {}
+    said: dict[int, tuple[str, str]] = {}
     if found is not None or ours:
         found = joined_with_the_record(found or [], ours)
         if verdict_of is not None:
@@ -1902,7 +1904,7 @@ def where_you_got_it(archive: Any, item_id: int, *, limit: int = 50,
                 verdict = verdict_of(event)
                 if is_an_acquisition(verdict):
                     kept.append(event)
-                    said[id(event)] = words(event, verdict) if words is not None else verdict.says
+                    said[id(event)] = words(event, verdict) if words is not None else (verdict.says, "")
                     if len(kept) >= limit:
                         break
             found = kept
@@ -1926,7 +1928,8 @@ def where_you_got_it(archive: Any, item_id: int, *, limit: int = 50,
              "character": e.character,
              "map": e.map_name or (NO_MAP if map_not_known(e) else NO_MAP_NAME),
              "map_not_known": NO_MAP_HEARD if map_not_known(e) else "",
-             "from": said[id(e)] if id(e) in said else _how_it_arrived(e, types), "quantity": e.quantity,
+             "from": said[id(e)][0] if id(e) in said else _how_it_arrived(e, types),
+             "waiting": said[id(e)][1] if id(e) in said else "", "quantity": e.quantity,
              "worth": e.worth}
             for e in found]
     said = f"which begins on {since}" if since else "and the archive says no date"

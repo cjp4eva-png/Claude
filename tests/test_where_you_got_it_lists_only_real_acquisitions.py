@@ -66,9 +66,26 @@ class TheRuleTests(unittest.TestCase):
                     "k11": Verdict(KIND_DROP, says="dropped"),
                     "k2": Verdict(KIND_SWAPPED, says="taken out of your gear when X went in")}
         said = where_you_got_it(AnArchive(rows), 89007, verdict_of=lambda e: verdicts[e.dedup_key],
-                                words=lambda e, v: f"the tab's words: {v.says}")
+                                words=lambda e, v: (f"the tab's words: {v.says}", ""))
         self.assertEqual(["the tab's words: dropped"], [r["from"] for r in said["rows"]])
         self.assertEqual([rows[2].local_time()], [r["time"] for r in said["rows"]], "the 22:11 UTC row")
+
+    def test_a_drop_not_yet_confirmed_carries_the_drops_tabs_waiting_words(self) -> None:
+        """Block 24, section 8: the Red's 20 Sep 20:39:16 row read "dropped" here and
+        "dropped · seen in game 20:39:16, not in the API's reads" on the Drops tab."""
+        from compass.screens.drops import row_of
+        from compass.server import _from_and_waiting
+
+        rows = [an_event(11, quantity=1), an_event(2, quantity=1)]
+        verdicts = {"k11": Verdict(KIND_DROP, says="dropped", confirmed=False,
+                                   waiting="seen in game 20:39:16, not in the API's reads"),
+                    "k2": Verdict(KIND_DROP, says="dropped")}
+        said = where_you_got_it(AnArchive(rows), 89007, verdict_of=lambda e: verdicts[e.dedup_key],
+                                words=lambda e, v: _from_and_waiting(row_of(e, v)))
+        self.assertEqual([("dropped", "seen in game 20:39:16, not in the API's reads"), ("dropped", "")],
+                         [(r["from"], r["waiting"]) for r in said["rows"]])
+        page = (Path(__file__).resolve().parent.parent / "compass" / "web" / "app.js").read_text(encoding="utf-8")
+        self.assertIn("""(r.waiting ? '<span class="unconf"> · ' + r.waiting + "</span>" : "")""", page)
 
     def test_crafted_forged_and_made_are_places_he_got_it(self) -> None:
         rows = [an_event(n) for n in (5, 4, 3)]

@@ -521,7 +521,10 @@ window.compassMarks = (function () {
         // the NOT KNOWN box (block 17, section 7).
         (r.map_not_known ? '<span class="notknown" title="' + String(r.map_not_known).replace(/"/g, "&quot;") +
                            '">' + r.map + "</span>" : r.map) +
-        '</td><td class="muted">' + r["from"] + "</td></tr>";
+        '</td><td class="muted">' + r["from"] +
+        // The Drops tab's waiting words while the drop is not confirmed, in its own
+        // class (block 24, section 8): the same words, from the same row.
+        (r.waiting ? '<span class="unconf"> · ' + r.waiting + "</span>" : "") + "</td></tr>";
     });
     fold(body, html, GOT_CAP, function (n) { return n.toLocaleString() + " more"; }, 5);
   }

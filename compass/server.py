@@ -160,6 +160,12 @@ def _utc(stamp: _dt.datetime | None) -> str | None:
 _A_DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
+def _from_and_waiting(row: Mapping[str, Any]) -> tuple[str, str]:
+    """A Drops tab row's "from" words and its waiting words: what "Where you got it"
+    says of the same drop (block 23, section 4; block 24, section 8)."""
+    return str(row.get("from") or ""), str(row.get("waiting") or "")
+
+
 def _whole(raw: Any) -> int:
     """A number off the query string, or nought.  Never a failure: a box he is
     halfway through typing in is not an error."""
@@ -3105,7 +3111,7 @@ class AppState:
             return {"title": WHERE_YOU_GOT_IT, "subline": WHERE_SUB, "rows": [], "none": BEING_WORKED_OUT,
                     "since": "", "working": True, "item_id": int(item_id)}
         return {**where_you_got_it(archive, item_id, record=record, verdict_of=self.verdict_on_the_drops_tab(),
-                                   words=lambda event, verdict: row_of(event, verdict)["from"]),
+                                   words=lambda event, verdict: _from_and_waiting(row_of(event, verdict))),
                 "item_id": int(item_id)}
 
     def _read_days_later(self, days: Sequence[str]) -> None:
