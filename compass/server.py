@@ -325,6 +325,9 @@ class AppState:
         self._today_again = False
         self._today_seq = 0
         self._today_builds = 0
+        #: Every past day the Drops tab read, in order (block 26, section 2): what a
+        #: question read, for a test or a truth to count.
+        self.days_read: list[str] = []
         self._newest_holdings: tuple[tuple[str, ...], Any] | None = None
         self._jobs_running: set[tuple[int, int]] = set()
         self._jobs_lock = threading.Lock()
@@ -2279,11 +2282,16 @@ class AppState:
         # a past day on the tab was read again whole every 2 s (8.8 s for 17 September),
         # and a row the tab folds away went to the page under a heading of its own sum,
         # "8,086 recorded" where the tab said 7,470 (block 25, section 4).
+        #
+        # A landing is a row NEWER than the newest the page has, by the row's own stamp
+        # (block 26, section 2): with the kept day lost to a race (Finding 2 of the
+        # block-25 check) the poll took the page's own newest row for a landing and read
+        # the day again - 16 to 23 s beside a search, rows the page had handed back.
         with self.lock:
-            held = dict(getattr(self, "_drops_days", {})).get(day)
+            held = getattr(self, "_drops_days", {}).get(day)
         known = {event.dedup_key for event, _ in (held or {}).get("verdicts") or ()}
         found = [event for event in (reader.newer_than(after, day=day) if after else [])
-                 if event.dedup_key not in known]
+                 if event.dedup_key not in known and str(event.occurred_at) > str(after)]
         # ...or a drop heard on this PC since (block 17, section 6).
         heard = [e for e, _ in self._record_pairs(day) if not after or str(e.occurred_at) > str(after)]
         if not found and not heard:
@@ -2781,7 +2789,7 @@ class AppState:
 
     def drops_screen(self, *, since: str = "", until: str = "", which: str = "",
                      search: str = "", at_least: int = 0,
-                     dates_set: bool = False) -> dict[str, Any]:
+                     dates_set: bool = False, still_asked: Callable[[], bool] | None = None) -> dict[str, Any]:
         """The Drops tab for a range of days and the four controls.
 
         Each day is read once and kept for the reader's own interval, so
@@ -2843,16 +2851,25 @@ class AppState:
         # Today is the kept day (block 23, section 1): nothing of it is read or
         # counted here - a visit never judges, and never waits on the NAS for today.
         today = _today()
+        # The days read are the range asked and nothing else, one at a time, and only
+        # while the page still wants the answer (block 26, section 2): "from" moved
+        # first asked for every day from there to today, and the page, asking again a
+        # second later with "to", threw that answer away - two minutes of reading
+        # beside the question it did draw.  The page calls a question off now, and a
+        # question called off reads no further day (CalledOff).
         now_counted: dict[str, int] = {}
+        days: dict[str, Any] = {}
         for day in wanted:
+            if still_asked is not None and not still_asked():
+                raise CalledOff(f"the page called off the question for {since} to {until}")
             if day == today:
+                days[day] = self.today_kept()
                 continue
             try:
                 now_counted[day] = reader.archive.count(day)
             except Exception:                        # noqa: BLE001 - a day that will not count
-                continue
-        days = {day: (self.today_kept() if day == today else self._day_verdicts(day, now_counted.get(day)))
-                for day in wanted}
+                pass
+            days[day] = self._day_verdicts(day, now_counted.get(day))
         # Compass's own record beside Black Box's archive (block 17); today's kept
         # rows hold the drops heard here already.
         feed = [(day, said["verdicts"] if day == today else self._with_the_record(day, list(said["verdicts"])))
@@ -2971,8 +2988,7 @@ class AppState:
             return self._not_judged_yet(day)         # nothing read, nothing kept (block 25, section 1)
         reader = self.reader()
         with self.lock:
-            kept = dict(getattr(self, "_drops_days", {}))
-        held = kept.get(day)
+            held = getattr(self, "_drops_days", {}).get(day)
         now = utc_now()
         # Compass's own drop record for the day, beside the archive (block 17).
         # A line heard here is on the screen already (the heard layer); only the
@@ -3013,11 +3029,19 @@ class AppState:
             # The NAS is not answering: the rows read before it stopped stay on
             # the screen, never "nothing to show yet" beside 920 of them.
             return held or {"verdicts": [], "counted": None, "read_at": None}
+        started = time.perf_counter()
         fresh = self._read_the_day(day, record=record, elsewhere=elsewhere, own_seq=own_seq, asked=asked,
                                    counted=counted, now=now)
-        kept[day] = fresh
+        # The kept days are ONE dict, merged into under the lock (block 26, section 2):
+        # each read used to copy the dict, and the read that finished last wrote its
+        # copy back without the day the other read had kept meanwhile.
         with self.lock:
-            self._drops_days = kept
+            kept = getattr(self, "_drops_days", None)
+            if kept is None:
+                kept = self._drops_days = {}
+            kept[day] = fresh
+            self.days_read.append(day)
+        self.log.info("read %s for the Drops tab in %.1f s", day, time.perf_counter() - started)
         return fresh
 
     def _read_the_day(self, day: str, *, record: Sequence[Any], elsewhere: int, own_seq: int, asked: Any,
@@ -5398,6 +5422,11 @@ class NotReady(RuntimeError):
     pass
 
 
+class CalledOff(RuntimeError):
+    """The page called the question off (it asked a newer one): nothing more is read
+    for it, and nobody is answered (block 26, section 2)."""
+
+
 # ------------------------------------------------------------------ views --
 
 def freshness(graph: Graph, now: _dt.datetime) -> dict[str, Any]:
@@ -6630,13 +6659,17 @@ class CompassHandler(BaseHTTPRequestHandler):
                     search=(query.get("search") or [""])[0],
                     at_least=int((query.get("at_least") or ["0"])[0] or 0), view=view))
             elif path == "/api/drops":
-                self._json(state.stamped("drops", lambda: state.drops_screen(
-                    since=(query.get("from") or [""])[0],
-                    until=(query.get("to") or [""])[0],
-                    which=(query.get("filter") or [""])[0],
-                    search=(query.get("q") or [""])[0].strip(),
-                    at_least=_whole((query.get("worth") or ["0"])[0]),
-                    dates_set=(query.get("dates") or [""])[0] == "set")))
+                try:
+                    self._json(state.stamped("drops", lambda: state.drops_screen(
+                        since=(query.get("from") or [""])[0],
+                        until=(query.get("to") or [""])[0],
+                        which=(query.get("filter") or [""])[0],
+                        search=(query.get("q") or [""])[0].strip(),
+                        at_least=_whole((query.get("worth") or ["0"])[0]),
+                        dates_set=(query.get("dates") or [""])[0] == "set",
+                        still_asked=self._still_asked)))
+                except CalledOff as exc:
+                    state.log.info("%s", exc)
             elif path == "/api/map":
                 self._json(state.stamped("map", lambda: state.map_payload(query, now)))
             elif path == "/api/map/you":
@@ -6842,6 +6875,20 @@ class CompassHandler(BaseHTTPRequestHandler):
             state.save_projects(store)
             return {"ok": True, "open": project.name, "step": step, "chosen": project.chosen.get(step)}
         raise ValueError(f"not found: {path}")
+
+    def _still_asked(self) -> bool:
+        """Whether the page still wants this answer: a page that called its question
+        off closed the connection, which reads as "readable, and empty" (block 26, 2)."""
+        import select
+        import socket as _socket
+
+        try:
+            ready, _, _ = select.select([self.connection], [], [], 0)
+            if not ready:
+                return True
+            return self.connection.recv(1, _socket.MSG_PEEK) != b""
+        except (OSError, ValueError):
+            return False
 
     def _from_this_window(self) -> bool:
         """A request from this window's own page: JSON, and no other site's Origin."""
@@ -7068,6 +7115,6 @@ def make_server(settings: Settings, state: AppState, *, port: int | None = None)
     return server
 
 
-__all__ = ["AppState", "NotReady", "make_server", "CompassServer", "DROPPED", "item_payload", "position_payload", "getmore_payload",
+__all__ = ["AppState", "NotReady", "CalledOff", "make_server", "CompassServer", "DROPPED", "item_payload", "position_payload", "getmore_payload",
            "currencies_paid_in", "history_payload", "trades_payload", "walk", "search",
            "span_bounds", "SPANS", "WEB_DIR"]
