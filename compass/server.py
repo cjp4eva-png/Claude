@@ -311,6 +311,9 @@ class AppState:
         self._heard_seq = 0
         self._heard_sounded: list[Any] = []
         self._burst: Any = None
+        #: Drops heard before the reference is in (block 25, section 1): written to
+        #: the record at once, judged the moment the window's data is loaded.
+        self._heard_waiting: list[dict[str, Any]] = []
         #: Today's Drops rows, kept assembled (block 23, section 1): judged when the
         #: day is first read, added to as each drop is heard - with the verdict it
         #: was given the moment it landed - and judged again only behind the screen
@@ -1705,7 +1708,11 @@ class AppState:
             self.load_seconds = time.monotonic() - started
             self.stage = "ready"
             self.error = None
+            # The drops heard while the reference was not in, taken under the lock
+            # they were put aside under: none is lost to the moment it lands.
+            heard_waiting, self._heard_waiting = self._heard_waiting, []
         self.log.info("window data loaded seconds=%.1f", self.load_seconds)
+        self._judge_what_was_heard_waiting(heard_waiting)
         if waiting:
             self.log.info("waiting for %d dataset(s) the manifest names: %s",
                           len(waiting), ", ".join(waiting))
@@ -1961,6 +1968,25 @@ class AppState:
             return verdicts
         return _join_heard(verdicts, ours)[0]
 
+    # -- no day is built before the data it is judged by (block 25, section 1) ----
+
+    def reference_in(self) -> bool:
+        """Whether the data a day of drops is judged and priced by is in: the items
+        (their names, types and whether they can be sold), the recipes read off them
+        and the prices - the window's load.  The one rule for every day the window
+        builds: before it, a day read would be nameless ("item 67966"), unpriced and
+        misjudged (a crafted thing read as dropped), and a kept day stayed so until a
+        read landed - 14 of 6,408 rows named, 3,978 drops for 3,933, on a window asked
+        in its first 12 s (the check of block 24, Finding 4)."""
+        return getattr(self, "graph", None) is not None
+
+    @staticmethod
+    def _not_judged_yet(day: str) -> dict[str, Any]:
+        """A day asked for before the reference is in: nothing read, nothing kept, and
+        the plans' own words on the screen until it is."""
+        return {"day": day, "verdicts": [], "rows": [], "keys": frozenset(), "record_keys": frozenset(),
+                "counted": None, "read_at": None, "built": 0, "seq": 0, "folded": 0, "waiting": True}
+
     # -- today's rows, kept (block 23, section 1) --------------------------------
 
     def today_kept(self) -> dict[str, Any]:
@@ -1971,10 +1997,14 @@ class AppState:
         again only behind the screen, when a read lands that can change a verdict
         (``drops_today_stale``) - never on a visit.  Only with nothing kept for today
         (the window's first ask, the first after midnight) is the day judged at the
-        ask; an ask while that build runs waits for it and takes its rows."""
+        ask; an ask while that build runs waits for it and takes its rows.  Before
+        the reference is in, nothing is built and nothing kept (block 25, section 1):
+        the day answers "waiting", and the first ask after the load builds it."""
         from .blackbox import today as _today
 
         day = _today()
+        if not self.reference_in():
+            return self._not_judged_yet(day)
         with self._today_done:
             while True:
                 kept = self._today
@@ -2049,6 +2079,8 @@ class AppState:
         from .screens import drops as screen
 
         day = _today()
+        if not self.reference_in():
+            return                                   # never kept without the reference (block 25, 1)
         reader = self.reader()
         record = self._record_events(day)
         elsewhere = self._heard_elsewhere(record)
@@ -2159,6 +2191,8 @@ class AppState:
 
         reader = self.reader()
         kept = self.today_kept()
+        if kept.get("waiting"):
+            return self._since_waiting(day, after)
         rows = [row for row in kept["rows"] if not after or str(row.get("at") or "") > str(after)]
         rows = [row for row in rows if screen.matches(row, which=which, search=search, at_least=at_least)]
         read_at = _clock(kept["read_at"]) if kept.get("read_at") else ""
@@ -2177,6 +2211,12 @@ class AppState:
                 "count": screen.count_words(rows=built.get("shown", 0), drops=built.get("drops", 0), since=day,
                                             until=day, now=utc_now(), present=reader.archive.present),
                 "today_judged": kept["built"]}
+
+    def _since_waiting(self, day: str, after: str) -> dict[str, Any]:
+        """/api/drops/since before the reference is in: nothing landed that can be
+        shown, and the words the tab is showing (block 25, section 1)."""
+        return {"day": day, "rows": [], "live": self.reader().live_here, "newest": after,
+                "working": True, "none": BEING_WORKED_OUT, "today_judged": 0}
 
     def drops_since(self, *, day: str = "", after: str = "", which: str = "",
                     search: str = "", at_least: int = 0) -> dict[str, Any]:
@@ -2207,6 +2247,8 @@ class AppState:
             return {"day": day, "rows": [], "live": reader.live_here, "newest": after,
                     "read_at": _clock(_utc(utc_now()))}
         fresh = self._day_verdicts(day, landed=bool(found))
+        if fresh.get("waiting"):
+            return self._since_waiting(day, after)
         whole = [screen.row_of(event, verdict)
                  for event, verdict in self._with_the_record(day, list(fresh["verdicts"]))]
         ours = [dict(row) for row in self._trade_rows() if str(row.get("day") or "") == day]
@@ -2730,6 +2772,16 @@ class AppState:
         swapped = since > until
         if swapped:
             since, until = until, since
+        if not self.reference_in():
+            # No day is built before the data it is judged by (block 25, section 1):
+            # the controls as ever, the plans' waiting words where the count and the
+            # rows go, and the page asks again in a moment.
+            said = screen.waiting(BEING_WORKED_OUT, since=since, until=until, which=which, search=search,
+                                  at_least=at_least, archive_path=self.settings.drops.archive_path,
+                                  live=reader.live_here)
+            said["subline"] = str(said.get("subline") or "") + self.own_reads_words()
+            said["today_judged"] = 0
+            return said
         # A search with the dates untouched looks across every recorded day,
         # because "when did I last see one of those" is the question it asks.
         searched_every_day = bool(search) and not dates_set and bool(has_rows)
@@ -2870,6 +2922,8 @@ class AppState:
         """
         from .blackbox import today as _today
 
+        if not self.reference_in():
+            return self._not_judged_yet(day)         # nothing read, nothing kept (block 25, section 1)
         reader = self.reader()
         with self.lock:
             kept = dict(getattr(self, "_drops_days", {}))
@@ -3096,6 +3150,12 @@ class AppState:
         from .drops import WHERE_LOOKS_AT, WHERE_SUB, WHERE_YOU_GOT_IT, where_you_got_it
         from .screens.drops import row_of
 
+        def being_worked_out() -> dict[str, Any]:
+            return {"title": WHERE_YOU_GOT_IT, "subline": WHERE_SUB, "rows": [], "none": BEING_WORKED_OUT,
+                    "since": "", "working": True, "item_id": int(item_id)}
+
+        if not self.reference_in():
+            return being_worked_out()                # no day is judged before its data (block 25, 1)
         archive = self.reader().archive
         record = self.record_events_for(item_id)
         try:
@@ -3108,8 +3168,7 @@ class AppState:
         missing = sorted(days - held, reverse=True)
         if missing:
             self._read_days_later(missing)
-            return {"title": WHERE_YOU_GOT_IT, "subline": WHERE_SUB, "rows": [], "none": BEING_WORKED_OUT,
-                    "since": "", "working": True, "item_id": int(item_id)}
+            return being_worked_out()
         return {**where_you_got_it(archive, item_id, record=record, verdict_of=self.verdict_on_the_drops_tab(),
                                    words=lambda event, verdict: _from_and_waiting(row_of(event, verdict))),
                 "item_id": int(item_id)}
@@ -3250,6 +3309,10 @@ class AppState:
         from .alerts import Alerts, evaluate, write_log
 
         kept = self.today_kept()
+        if kept.get("waiting"):
+            # A day built without the reference is never judged: no line in the log, no
+            # sound (block 25, section 1).  The first judgement comes once it is in.
+            return []
         day = kept["day"]
         try:
             rules = Alerts.file(self.settings.storage.state_directory).stat().st_mtime_ns
@@ -4971,7 +5034,14 @@ class AppState:
         from .drops import classify_all
         from .droprecord import to_events
 
-        graph = self.graph
+        with self.lock:
+            graph = self.graph
+            if not self.reference_in():
+                # Heard before the reference is in (block 25, section 1): the record has
+                # it already; it is judged, sounded and joins today the moment the load
+                # lands, never nameless and unpriced now.
+                self._heard_waiting.append(dict(line))
+                return []
         events = to_events(line, graph)
         if not events:
             return []
@@ -5015,6 +5085,16 @@ class AppState:
             write_log(self.settings.storage.state_directory, fired)
         except OSError as exc:
             self.log.warning("the alerts' log could not be written: %s", exc)
+
+    def _judge_what_was_heard_waiting(self, lines: Sequence[Mapping[str, Any]]) -> None:
+        """The drops heard before the reference was in, judged the moment the load
+        lands, in the order they were heard (block 25, section 1): their verdicts, their
+        sounds, the log and today's rows, as if heard now."""
+        for line in lines:
+            try:
+                self._write_the_alerts_log(self.heard_at_once(line))
+            except Exception as exc:  # noqa: BLE001 - one line never stops the others
+                self.log.warning("a heard drop could not be judged: %s", exc)
 
     def _holdings_now(self) -> Any:
         """The account's newest read, kept until the recorder lands a newer one."""

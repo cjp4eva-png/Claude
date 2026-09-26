@@ -115,6 +115,8 @@ class TheItemScreenNeverWaitsTests(unittest.TestCase):
         from tests.compass_support import make_settings, temp_root
 
         app = AppState(make_settings(temp_root()))
+        # The window's data is in: before it nothing is read at all (block 25, section 1).
+        app.graph = SimpleNamespace()
         rows = [an_event(11, day="2026-09-18")]
         archive = AnArchive(rows)
         read = threading.Event()

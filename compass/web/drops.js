@@ -29,7 +29,9 @@
                 // holds, the keys it has already drawn, and the timer that asks
                 // for what has landed since.  Nothing polls unless this PC is
                 // where Black Box is writing and this tab is the one showing.
-                newest: "", keys: {}, ticking: 0 };
+                newest: "", keys: {}, ticking: 0,
+                // The timer that asks again while the window is still reading its data.
+                again: 0 };
 
   function api(path) {
     return fetch(path, { cache: "no-store" }).then(function (r) { return r.json(); });
@@ -77,8 +79,24 @@
       rememberWhatIsOnScreen(d);
       render(d);
       keepUp();
+      if (d.working) askAgainSoon();
       return d;
     });
+  }
+
+  // No day is built before the data it is judged by (block 25, section 1): while the
+  // window is still reading its item data the answer says "being worked out" where
+  // the count and the rows go, and the tab asks again in a moment - only while it is
+  // the tab showing.  Coming back to it asks again at once, whatever the stamp says:
+  // while the window loads, the page puts "Loading your data" back every second, and
+  // the tab it opens by its address once the load lands held the waiting words for
+  // good (found by the section's own served-window truth).
+  function askAgainSoon() {
+    if (state.again) window.clearTimeout(state.again);
+    state.again = window.setTimeout(function () {
+      state.again = 0;
+      if (state.open && state.data && state.data.working) load();
+    }, 1500);
   }
 
   // ------------------------------------------------------ the live feed ----
@@ -420,7 +438,9 @@
     // A tab he comes back to shows as he left it; when something landed since,
     // only what landed is asked for and appended (block 15, section 4a): the
     // whole day is read again only when the day or the filters change.
-    window.compassStamps.whenMoved("drops", state.data ? state.stamp : "", function (stamp) {
+    // An answer that was still being worked out is never "unchanged": asked again.
+    var drawn = state.data && !state.data.working ? state.stamp : "";
+    window.compassStamps.whenMoved("drops", drawn, function (stamp) {
       if (state.data && state.newest) {
         state.stamp = stamp || state.stamp;
         return appendWhatLanded();
@@ -448,7 +468,10 @@
   // he comes back.
   function shown(name) {
     state.open = name === "drops";
-    if (state.open) keepUp();
+    if (state.open) {
+      keepUp();
+      if (state.data && state.data.working) askAgainSoon();
+    }
     else if (state.ticking) { window.clearTimeout(state.ticking); state.ticking = 0; }
   }
 

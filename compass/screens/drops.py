@@ -621,7 +621,21 @@ def build(feed: Sequence[tuple[str, Sequence[tuple[Event, Verdict]]]] = (), *,
     }
 
 
-__all__ = ["SUBLINE_LIVE", "SUBLINE_SWITCH", "COPY_CHIP", "COPY_CHIP_TITLE", "day_heading", "build", "row_of", "trade_row", "sale_words", "under", "matches", "subline",
+def waiting(words: str, *, since: str = "", until: str = "", which: str = ALL, search: str = "",
+            at_least: int = 0, now: _dt.datetime | None = None, archive_path: Any = "",
+            live: bool = False) -> dict[str, Any]:
+    """The whole tab while no day can be built yet - the window is still reading the
+    data a day is judged by (block 25, section 1): the controls as ever, and where
+    the count and the rows go, the plans' waiting words (``words``).  ``working``
+    tells the page to ask again in a moment."""
+    said = build((), since=since, until=until, which=which, search=search, at_least=at_least, now=now,
+                 archive_path=archive_path, live=live)
+    said.update({"count": words, "empty": "", "none": words, "working": True, "days": [], "shown": 0,
+                 "drops": 0})
+    return said
+
+
+__all__ = ["SUBLINE_LIVE", "SUBLINE_SWITCH", "COPY_CHIP", "COPY_CHIP_TITLE", "day_heading", "build", "row_of", "waiting", "trade_row", "sale_words", "under", "matches", "subline",
            "source_words", "TITLE", "SUBLINE", "SUBLINE_WHAT", "SUBLINE_WHERE", "ON_THE_NAS",
            "ON_THIS_PC", "MISSING", "nothing_between", "NOTHING_BETWEEN", "BLACK_BOX_BEGINS",
            "OUR_TRADES_BEGIN", "AFTER_TODAY", "NOT_A_DATE", "WRONG_WAY_ROUND",
