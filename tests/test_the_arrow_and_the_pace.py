@@ -165,7 +165,8 @@ class TheLightReadTests(unittest.TestCase):
 
         said = self.state_with(packet(map_id=1574, x=-119.2, z=213.7, facing=[0.31, -0.95])).where_you_are(NOW)
         self.assertEqual(set(AppState.YOU_KEYS), set(said))
-        self.assertEqual(("map_id", "x", "y", "angle", "stale", "name", "from", "pace_ms"), AppState.YOU_KEYS)
+        # ...and the map's stamp, which says when to read the whole map (block 26, 3).
+        self.assertEqual(("map_id", "x", "y", "angle", "stale", "name", "from", "pace_ms", "stamp"), AppState.YOU_KEYS)
 
     def test_a_packet_is_asked_for_once_a_second(self) -> None:
         said = self.state_with(packet(map_id=1574, x=-119.2, z=213.7)).where_you_are(NOW)

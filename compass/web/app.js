@@ -302,7 +302,9 @@ window.compassMarks = (function () {
     if (mark) mark.classList.add("on");
     // The screens that keep their own state are told, rather than only hidden,
     // so what each one thinks it is doing matches what is on the page.
-    ["compassCommand", "compassMarket", "compassGemStore", "compassDrops", "compassAlerts"].forEach(function (mod) {
+    // The map panel is told too (block 26, section 3): it read the whole map once a
+    // second on every tab, because it was the one module this list left out.
+    SHOWN_TO.forEach(function (mod) {
       var module = window[mod];
       if (module && module.shown) module.shown(name);
     });
@@ -311,6 +313,11 @@ window.compassMarks = (function () {
     if (back !== null) window.scrollTo(0, back);
     return name;
   }
+
+  //: Every module that keeps a state of its own and is told which screen is showing:
+  //: one list, one call.
+  var SHOWN_TO = ["compassCommand", "compassMarket", "compassGemStore", "compassDrops", "compassAlerts",
+                  "compassMap"];
 
   function whichScreen() { return showing; }
 

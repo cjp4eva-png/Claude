@@ -904,7 +904,7 @@
 
   /* --------------------------------------------------------- the panel --- */
 
-  var state = { open: false, data: null, engine: null, timer: null, reading: false };
+  var state = { open: false, data: null, engine: null, timer: null, reading: false, stamp: "", following: null };
 
   function read(then) {
     // One whole read at a time (block 26, section 1): the panel asked once a second
@@ -916,7 +916,7 @@
     state.reading = true;
     fetch("/api/map").then(function (r) { return r.json(); }).then(function (d) {
       state.reading = false;
-      if (d && !d.error) { state.data = d; then(d); }
+      if (d && !d.error) { state.data = d; state.stamp = d.stamp || ""; then(d); }
     }).catch(function () { state.reading = false; /* the window says nothing rather than an error */ });
   }
 
@@ -951,11 +951,13 @@
      faces, and at what pace to ask: four times a second where the game runs on
      this PC (his word, 21 September: "lets make it 4 times a second"), once a
      second for a packet.  Each answer moves and turns his mark
-     alone.  When it says he has gone to another map, the whole payload is asked
-     for at once.  It stops the moment keepGoing() says no map is being shown,
-     as the whole read's own timer does.  One loop, used by the Command Center's
-     panel and by the map window alike. */
-  function followHim(engine, keepGoing, wholeRead) {
+     alone.  When it says he has gone to another map, or that the map's stamp has
+     moved since the whole payload was drawn (a pin, a trail, the map itself, a
+     follow, the minute - block 26, section 3), the whole payload is asked for at
+     once: the whole read is never on a timer of its own any more.  It stops the
+     moment keepGoing() says no map is being shown.  One loop, used by the Command
+     Center's panel and by the map window alike. */
+  function followHim(engine, keepGoing, wholeRead, drawnStamp) {
     var timer = null, lastMap = null, stopped = false;
     function next(ms) {
       if (stopped) return;
@@ -967,11 +969,13 @@
       fetch("/api/map/you").then(function (r) { return r.json(); }).then(function (you) {
         if (stopped || !keepGoing()) { stopped = true; return; }
         var eng = typeof engine === "function" ? engine() : engine;
+        var moved = !!(wholeRead && drawnStamp && you && you.stamp && you.stamp !== drawnStamp());
         if (you && you.map_id !== null && you.map_id !== undefined) {
-          if (lastMap !== null && you.map_id !== lastMap && wholeRead) wholeRead();
+          if (lastMap !== null && you.map_id !== lastMap && wholeRead) { wholeRead(); moved = false; }
           lastMap = you.map_id;
           if (eng) eng.moveYou(you);
         }
+        if (moved) wholeRead();
         next(you && you.pace_ms);
       }).catch(function () { next(1000); });
     }
@@ -1091,20 +1095,19 @@
   }
 
   function open() {
+    // The Command Center's answer is drawn whether or not it is the screen showing:
+    // the panel starts only while it is (block 26, section 3).
+    var screens = window.compassScreens;
+    if (screens && screens.showing && screens.showing() && screens.showing() !== "command") return;
     state.open = true;
     panel();
-    // The whole payload once a second, as it always was.  It stops the moment
-    // another screen is shown: nothing on the Command Center reads while it is
-    // not being looked at.
-    if (!state.timer) {
-      state.timer = setInterval(function () {
-        if (state.open) { panel(); return; }
-        clearInterval(state.timer);
-        state.timer = null;
-      }, 1000);
-    }
-    // ...and his mark between those reads, at the pace the light read names
-    // (block 12, section 2).  Stopped the same way.
+    // His mark at the pace the light read names (block 12, section 2), and the
+    // whole payload only when the light read says the map's stamp moved (block 26,
+    // section 3): it was the whole payload once a second, 204 ms of the window's
+    // processor each, and it never stopped - nothing told this panel another screen
+    // was showing, so it read on the Drops tab too, a fifth of a core all day.
+    // Now it stops the moment another screen is shown, and starts again with the
+    // Command Center.
     if (!state.following) {
       state.following = followHim(function () { return state.engine; },
                                   function () {
@@ -1112,12 +1115,19 @@
                                     state.following = null;
                                     return false;
                                   },
-                                  panel);
+                                  panel, function () { return state.stamp; });
     }
   }
 
+  // Told by the one function that decides which screen is shown (app.js).
   function shown(name) {
+    var was = state.open;
     state.open = name === "command";
+    if (!state.open && state.following) {
+      state.following.stop();
+      state.following = null;
+    }
+    if (state.open && !was && state.engine) open();
   }
 
   window.compassMap = {

@@ -511,8 +511,9 @@ class AppState:
     #: September, 00:02).
     PACE_FROM_THE_GAME_MS = 250
     PACE_FROM_A_PACKET_MS = 1000
-    #: What the light read answers, and nothing else.
-    YOU_KEYS = ("map_id", "x", "y", "angle", "stale", "name", "from", "pace_ms")
+    #: What the light read answers, and nothing else - with the map's stamp, which is
+    #: how the page knows to read the whole map again (block 26, section 3).
+    YOU_KEYS = ("map_id", "x", "y", "angle", "stale", "name", "from", "pace_ms", "stamp")
 
     def where_you_are(self, now: _dt.datetime | None = None) -> dict[str, Any]:
         """Where he is and which way he faces, for the map to move his mark alone.
@@ -550,7 +551,34 @@ class AppState:
             "from": ((getattr(position, "source", "") or getattr(position, "machine", "") or "")
                      if position is not None else ""),
             "pace_ms": self.PACE_FROM_THE_GAME_MS if from_here else self.PACE_FROM_A_PACKET_MS,
+            "stamp": self.map_stamp(position),
         }
+
+    def map_stamp(self, position: Any = None, now: _dt.datetime | None = None) -> str:
+        """What the whole map payload rests on, in one line (block 26, section 3): his
+        trails, the pin, the map he is on, the map he asked for, the closest zooms the
+        tile probe has found - and the minute, so the timed things listed under the map
+        are never older than a minute.  The page reads the whole map again only when
+        this has moved; its light read carries it."""
+        from .maps.pin import path_of as pin_path
+
+        state = Path(self.settings.storage.state_directory)
+
+        def mtime(path: Path) -> str:
+            try:
+                return str(path.stat().st_mtime_ns)
+            except OSError:
+                return "-"
+
+        if position is None:
+            position = self.position()
+        now = now or _dt.datetime.now(tz=_dt.timezone.utc)
+        with self.lock:
+            chosen = str(getattr(self, "_chosen", "") or "")
+            tiles = getattr(self, "_tiles", None)
+        return "|".join((mtime(state / "trails" / "trails.json"), mtime(pin_path(state)),
+                         str(getattr(position, "map_id", "") or ""), chosen,
+                         str(getattr(tiles, "learned", 0)), now.strftime("%Y%m%d%H%M")))
 
     # ------------------------------------------------------------- his trails --
 
@@ -754,11 +782,24 @@ class AppState:
                       key=lambda r: (r["region"], r["name"]))
         return {"maps": rows, "label": "show this map"}
 
+    def continent_rows(self) -> list[dict[str, Any]]:
+        """The continent records, read once with the reference and kept with it: they
+        change only when the reference does, and the reference's reload forgets them
+        (REFERENCE_CACHES).  The map read decoded all 186 lines, 7.76 MB, on every ask
+        for these two numbers - 124 ms of the 204 ms each ask cost, once a second
+        (the measurement of item 148; block 26, section 3)."""
+        with self.lock:
+            kept = getattr(self, "_continents", None)
+        if kept is not None:
+            return kept
+        found = _continent_rows(self.settings)
+        with self.lock:
+            self._continents = found
+        return found
+
     def _highest_zoom(self, found: Any) -> int | None:
         """What the API claims for this continent, as the probe's starting point."""
-        from .maps.places import maps_on_disk  # noqa: F401 - the floors are read there
-
-        for row in _continent_rows(self.settings):
+        for row in self.continent_rows():
             if int(row.get("id") or -1) == int(found.continent):
                 try:
                     return int(row.get("max_zoom"))
@@ -1861,7 +1902,10 @@ class AppState:
                                          "_store_view", "_store_payload",
                                          # The crafting and Mystic Forge recipes the Drops tab
                                          # reads a message's words by (block 20, section 2).
-                                         "_makers_kept")
+                                         "_makers_kept",
+                                         # The continents' two max_zoom numbers the map read asked
+                                         # for once a second by decoding 7.76 MB (block 26, 3).
+                                         "_continents")
 
     def forget_what_the_reference_data_fed(self) -> None:
         """Drop every answer that was read off the reference store, so the next
@@ -4195,7 +4239,7 @@ class AppState:
                                # today's kept rows: a drop heard, a day judged again (block 23, 1)
                                str(getattr(self, "_today_seq", 0)))),
             "settings": "|".join((mtime(state / "alerts" / "alerts.json"), mtime(state / "alerts" / "log.jsonl"))),
-            "map": "|".join((mtime(state / "trails" / "trails.json"), mtime(pin_path(state)), on_map, chosen)),
+            "map": self.map_stamp(position),
         }
         said: dict[str, Any] = {"stamps": stamps, "at": _dt.datetime.now(tz=_dt.timezone.utc).isoformat()}
         if showing == "command":

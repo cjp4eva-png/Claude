@@ -206,10 +206,16 @@
     });
   }
 
+  //: The stamp of the whole payload drawn last, and whether a whole read is on its way.
+  var drawn = { stamp: "", reading: false };
+
   function draw(mapId) {
+    if (drawn.reading) return;                   // one whole read at a time (block 26, 1)
+    drawn.reading = true;
     var url = "/api/map" + (mapId ? "?map=" + encodeURIComponent(mapId) : "");
-    fetch(url).then(function (r) { return r.json(); }).then(function (d) {
+    fetch(url).then(function (r) { drawn.reading = false; return r.json(); }).then(function (d) {
       if (!d || d.error) return;
+      drawn.stamp = d.stamp || "";
       var host = document.getElementById("map-picture");
       if (!engine) engine = new window.compassMap.Engine(host, { interactive: true });
       engine.show(d);
@@ -258,7 +264,7 @@
         });
       }
       legend(d);
-    }).catch(function () { /* the window says nothing rather than an error */ });
+    }).catch(function () { drawn.reading = false; /* the window says nothing rather than an error */ });
   }
 
   // "Show this map": every map by name, read once.  It is how a WvW map is
@@ -295,13 +301,14 @@
   }
 
   draw();
-  // The whole payload once a second, as it always was.
-  setInterval(function () { draw(chosen); }, 1000);
-  // ...and his mark between those reads, moved and turned at the pace the light
-  // read names: four times a second where the game runs on this PC, once a second
-  // for a packet (block 12, section 2).  This page is the map, so it never stops.
+  // His mark, moved and turned at the pace the light read names: four times a
+  // second where the game runs on this PC, once a second for a packet (block 12,
+  // section 2) - and the whole payload only when the light read says the map's
+  // stamp moved: a pin, a trail, the map, a follow, the minute (block 26, section
+  // 3; it was the whole payload once a second).  This page is the map, so it never
+  // stops.
   window.compassMap.followHim(function () { return engine; }, function () { return true; },
-                              function () { draw(chosen); });
+                              function () { draw(chosen); }, function () { return drawn.stamp; });
   // The engine watches its own box now (block 8, section 7).  This page used to
   // force a re-fit on every window resize, which threw away wherever he had
   // dragged the map to; and a window resize is not the same thing as the map's

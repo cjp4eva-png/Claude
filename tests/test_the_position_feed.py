@@ -364,16 +364,19 @@ class TheDotOnThePictureTests(unittest.TestCase):
         self.assertIn('this.youNode = node("div", "mapyou");', self.map)
         self.assertIn('this.youNode.classList.toggle("stale", !!you.stale);', self.map)
 
-    def test_the_panel_reads_once_a_second_while_it_is_looked_at(self) -> None:
+    def test_the_panel_reads_while_it_is_looked_at_and_the_whole_map_when_it_moved(self) -> None:
+        # Block 26, section 3: his mark by the light read, the whole map only when its
+        # stamp moved, and nothing at all while another screen shows.
         at = self.map.index("function open()")
         body = self.map[at:self.map.index("\n  function ", at + 10)]
-        self.assertIn("setInterval(", body)
-        self.assertIn("1000", body)
-        self.assertIn("clearInterval(state.timer)", body)
+        self.assertNotIn("setInterval(", body)
+        self.assertIn("panel, function () { return state.stamp; });", body)
+        self.assertIn("state.following.stop();", self.map[self.map.index("function shown(name)"):])
 
-    def test_the_window_reads_at_the_same_pace(self) -> None:
+    def test_the_window_reads_the_same_way(self) -> None:
         window = (WEB / "mapwindow.js").read_text(encoding="utf-8")
-        self.assertIn("setInterval(function () { draw(chosen); }, 1000)", window)
+        self.assertNotIn("setInterval(function () { draw(chosen); }, 1000)", window)
+        self.assertIn("function () { draw(chosen); }, function () { return drawn.stamp; });", window)
 
     def test_no_colour_of_its_own(self) -> None:
         css = (WEB / "app.css").read_text(encoding="utf-8")

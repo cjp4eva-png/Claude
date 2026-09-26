@@ -46,6 +46,7 @@ def an_app(root: Path, **over) -> SimpleNamespace:
     said.update(over)
     app = SimpleNamespace(**said)
     app.stamps = lambda **kw: AppState.stamps(app, **kw)
+    app.map_stamp = lambda position=None, now=None: AppState.map_stamp(app, position, now)
     app.stamped = lambda name, payload: AppState.stamped(app, name, payload)
     return app
 
