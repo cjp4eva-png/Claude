@@ -89,8 +89,34 @@ class TheKeptDaysTests(unittest.TestCase):
         self.assertEqual(reads, len(self.app.days_read))
         landed = an_event("d9", DAY, "23:59:50")
         self.newer = [landed]
-        self.app.drops_since(day=DAY, after=newest)
+        # A row landing is a write to Black Box's files (here: its live file's log).
+        with mock.patch.object(self.app, "_archive_marks", return_value=["-", "-", "-", "a row in the log"]):
+            self.app.drops_since(day=DAY, after=newest)
         self.assertEqual(reads + 1, len(self.app.days_read), "a row newer than the page's newest is a landing")
+
+    def test_a_row_landing_in_a_write_ahead_log_or_the_record_moves_the_marks(self) -> None:
+        # Found by the suite: Black Box keeps its live file in SQLite's WAL mode, where a
+        # new row lands in "<file>-wal" and the file itself is written only at a
+        # checkpoint - the poll's quiet answer must see the log move, and the record.
+        from compass import droprecord
+        from compass.server import AppState
+        from tests.compass_support import make_settings, temp_root
+
+        root = temp_root()
+        live = root / "live.db"
+        live.write_bytes(b"SQLite format 3")
+        app = AppState(make_settings(root, live_archive_path=str(live)))
+        self.addCleanup(app._stop.set)
+        quiet = app._poll_marks()
+        self.assertEqual(quiet, app._poll_marks(), "nothing written, nothing moved")
+        (root / "live.db-wal").write_bytes(b"a page with a new row")
+        in_the_log = app._poll_marks()
+        self.assertNotEqual(quiet, in_the_log, "a row in the log moves the marks; the file itself did not")
+        self.assertNotEqual(app._archive_marks()[2:], ["-", "-"], "the live file and its log are watched")
+        record = droprecord.record_path(app.settings.storage.state_directory)
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text('{"kind": "drop"}\n', encoding="utf-8")
+        self.assertNotEqual(in_the_log, app._poll_marks(), "a line in the drop record moves them too")
 
     def test_a_from_of_three_days_ago_reads_three_days(self) -> None:
         from compass.blackbox import today as _today

@@ -2401,10 +2401,10 @@ class AppState:
         # block-25 check) the poll took the page's own newest row for a landing and read
         # the day again - 16 to 23 s beside a search, rows the page had handed back.
         # An ask for a past day answered "nothing landed" is answered so again at once
-        # while neither of Black Box's files has been written since (block 26, section
-        # 2): the question to the archive waited behind a search's reads of it, up to
-        # 0.25 s a poll, for a day that could not have moved.
-        marks = tuple(self._archive_marks())
+        # while nothing it reads has been written since (block 26, section 2): the
+        # question to the archive waited behind a search's reads of it, up to 0.25 s a
+        # poll, for a day that could not have moved.
+        marks = self._poll_marks()
         with self.lock:
             quiet = self.__dict__.setdefault("_quiet_polls", {})
             if quiet.get((day, after)) == marks:
@@ -3041,14 +3041,31 @@ class AppState:
         built["today_judged"] = days[today]["built"] if today in days else 0
         return built
 
+    def _poll_marks(self) -> tuple[str, ...]:
+        """Everything a past day's poll reads, by its write time and size: Black Box's
+        files with their write-ahead logs (_archive_marks) and Compass's own drop record
+        - this PC's, and the merged one a viewer reads (block 26, section 2)."""
+        from .droprecord import record_path
+
+        paths = [record_path(self.settings.storage.state_directory)]
+        published = self.published_record_path()
+        if published is not None:
+            paths.append(Path(published))
+        return tuple(self._archive_marks()) + tuple(_mark_of(path) for path in paths)
+
     def _archive_marks(self) -> list[str]:
-        """The write times of Black Box's two files: what says the archive moved."""
+        """What says Black Box's archive moved: its two files AND their write-ahead
+        logs, by write time and size.  Its live file is kept in SQLite's WAL mode, where
+        a new row lands in "<file>-wal" and the file itself is written only at a
+        checkpoint - the two files' times alone could stand still while rows landed
+        (found by this block's suite, block 26, section 2; the days kept and the first
+        day ask the same marks)."""
         marks = []
         for path in (self.settings.drops.archive_path, self.settings.drops.live_archive_path):
-            try:
-                marks.append(str(Path(path).stat().st_mtime_ns) if path else "-")
-            except OSError:
-                marks.append("-")
+            if not path:
+                marks += ["-", "-"]
+                continue
+            marks += [_mark_of(Path(path)), _mark_of(Path(f"{path}-wal"))]
         return marks
 
     def _first_day(self, reader: Any) -> str:
@@ -7220,6 +7237,15 @@ class CompassHandler(BaseHTTPRequestHandler):
             self._json({"ok": True, "entry": {k: row[k] for k in ("kind", "quantity", "unit_price", "when", "note")}})
         except (KeyError, ValueError, TypeError) as exc:
             self._json({"error": str(exc)}, 400)
+
+
+def _mark_of(path: Path) -> str:
+    """A file's write time and size, or "-" where there is no file."""
+    try:
+        found = path.stat()
+    except OSError:
+        return "-"
+    return f"{found.st_mtime_ns}:{found.st_size}"
 
 
 #: What every POST route answers a request that is not this window's own page (block 26,
