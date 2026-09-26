@@ -1779,7 +1779,8 @@ def read_day(archive: Any, archive_dir: str | Path, day: str = "",
              trades_asked_at: _dt.datetime | None = None,
              trading_post: bool = False,
              prices: Mapping[int, Any] | None = None,
-             recipes: "Makers | None" = None) -> tuple[list[tuple[Event, Verdict]], Holdings]:
+             recipes: "Makers | None" = None,
+             vendor: Any = None) -> tuple[list[tuple[Event, Verdict]], Holdings]:
     """One local day of the feed, classified, with the reads it was judged by.
 
     Everything the Drops tab, the alerts and a plan line need comes out of this
@@ -1791,8 +1792,13 @@ def read_day(archive: Any, archive_dir: str | Path, day: str = "",
     be sold: Black Box's own rows of it lose the price Black Box gave them.
     ``counts``, when given, is told how many rows each side gave and how many
     they shared, so a day's "recorded" can count the record's own rows too.
+    ``vendor``, when given, says what the vendor pays for one of an item id (the
+    reference's ``droprecord.vendor_pays``): here - the one place a row of Black
+    Box's archive becomes a row of the tab - each goes through the same pricing as
+    Compass's own (``droprecord.archive_priced``; block 25, section 2).
     """
     from .blackbox import today as _today
+    from .droprecord import archive_priced
 
     day = day or _today(now)
     try:
@@ -1801,6 +1807,9 @@ def read_day(archive: Any, archive_dir: str | Path, day: str = "",
         feed = []
         if not record:
             return [], Holdings()
+    if vendor is not None:
+        feed = [archive_priced(event, vendor(int(event.entity_id)))
+                if event.entity_kind == "item" and event.entity_id is not None else event for event in feed]
     read = len(feed)
     feed = joined_with_the_record(feed, record)
     if counts is not None:

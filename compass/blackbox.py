@@ -117,8 +117,10 @@ class Event:
     magic_find: int | None = None
     #: Beside the unit, from the one pricing of a drop (droprecord.drop_price;
     #: block 24, section 1): what sellers ask for one, on a row no buyer is
-    #: waiting for, and what the vendor pays for one where it buys it.  None on
-    #: Black Box's rows: the archive's price is its own.
+    #: waiting for, and what the vendor pays for one where it buys it.  A row of
+    #: Black Box's goes through the same pricing on its way to the Drops tab
+    #: (droprecord.archive_priced; block 25, section 2): it carries what the vendor
+    #: pays, never what sellers ask.
     sell_copper: int | None = None
     vendor_copper: int | None = None
 

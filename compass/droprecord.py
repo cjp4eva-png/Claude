@@ -463,12 +463,32 @@ def as_unsellable(event: Any) -> Any:
     """A row of a thing that cannot be sold - it arrived bound, or Compass knows it
     can never be listed - priced as one, by the same function: what the vendor
     pays, or nothing (block 17, section 7; block 24, section 1).  Black Box's own
-    rows carry no vendor price, so they lose the archive's price as before."""
+    rows carry the vendor's price too since block 25 (``archive_priced``)."""
     from dataclasses import replace
 
     priced = drop_price(tradable=False, vendor=getattr(event, "vendor_copper", None))
     return replace(event, tradable=False, unit_price_copper=priced.unit, price_basis=priced.basis,
                    sell_copper=priced.sell)
+
+
+def archive_priced(event: Any, vendor: Any) -> Any:
+    """A row of Black Box's archive through the same pricing, ``drop_price`` (block 25,
+    section 2, his "Yes" of 25 September): Black Box's own unit stands as what buyers pay
+    where it priced the row, ``vendor`` is what the vendor pays for one (``vendor_pays``
+    of the reference's item), and the unit is the higher of the two.  Where Black Box's
+    is the higher (or a tie) the row keeps Black Box's price and basis; where the
+    vendor's wins or stands alone the row reads it, with the vendor's basis.  Black Box's
+    rows carry no sell listing, so an archive row never reads "no buyer waiting".  The
+    vendor's price travels on the row either way, for a thing later found unsellable
+    (``as_unsellable``)."""
+    from dataclasses import replace
+
+    if getattr(event, "entity_kind", "") != "item" or getattr(event, "entity_id", None) is None:
+        return event
+    priced = drop_price(tradable=True, buy=event.unit_price_copper, vendor=vendor)
+    if priced.basis == VENDOR_BASIS:
+        return replace(event, unit_price_copper=priced.unit, price_basis=VENDOR_BASIS, vendor_copper=priced.vendor)
+    return replace(event, vendor_copper=priced.vendor) if priced.vendor is not None else event
 
 
 def to_events(drop: Mapping[str, Any], graph: Any = None) -> list[Any]:
@@ -591,6 +611,6 @@ def measure(state_dir: str | Path) -> dict[str, int]:
             "no container on a coin going down": int(not coin_down)}
 
 
-__all__ = ["KIND", "DROP", "FIELDS", "Builder", "Writer", "Where", "stamp7", "event_key", "drop_key",
+__all__ = ["KIND", "DROP", "FIELDS", "Builder", "Writer", "Where", "stamp7", "event_key", "drop_key", "archive_priced",
            "container_of", "fractal_names", "map_namer", "record_path", "read_lines", "fold", "events_of",
            "explain_coin", "measure", "FROM_THE_GAME", "FROM_A_PACKET", "RECONNECT_SECONDS"]

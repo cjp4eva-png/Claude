@@ -2990,7 +2990,7 @@ class AppState:
                                    record=record, types=self._item_types_of(record),
                                    cannot_sell=self._cannot_sell, counts=joined,
                                    own=self.own_reads_root(), trades_asked_at=asked, trading_post=True,
-                                   prices=self._market_prices(), recipes=self._makers())
+                                   prices=self._market_prices(), recipes=self._makers(), vendor=self._vendor_pays)
         except Exception:                            # noqa: BLE001 - a day that will not read
             verdicts = []
         try:
@@ -3236,6 +3236,15 @@ class AppState:
         if item is None:
             return False
         return bool(item.bound) or int(item_id) in getattr(graph.reference, "blacklist", ())
+
+    def _vendor_pays(self, item_id: int) -> int | None:
+        """What the vendor pays for one of this item, off the reference - the one table
+        every drop's vendor price is read from (``droprecord.vendor_pays``)."""
+        from .droprecord import vendor_pays
+
+        graph = self.graph
+        items = graph.reference.items if graph is not None else {}
+        return vendor_pays(items.get(int(item_id)))
 
     def _item_types_of(self, events: Iterable[Any]) -> dict[int, str]:
         """The game's own type of each item on these rows: what tells a box opened
