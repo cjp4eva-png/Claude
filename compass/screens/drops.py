@@ -496,6 +496,21 @@ def day_heading(day: str, *, shown: int, read: int, recorded: int, drops: int,
     return _heading(_day_words(day, now), shown, read, recorded, drops, read_at=read_at)
 
 
+def recorded_on(counted: int | None, verdicts: Sequence[tuple[Event, Verdict]],
+                mine: Sequence[Mapping[str, Any]] = ()) -> int:
+    """A day's "recorded" number - ONE definition, in one place (block 25, section 4): the
+    day's events (the archive's count of the day taken with its read and the record's own
+    rows beyond it; the events read, where there is no count), less the rows folded into
+    another row, and the day's own trades its rows do not stand for (``mine``).  Worked out
+    from the day's own read alone, so it is the same whatever else the window shows or is
+    doing: the page's poll for a past day used to head it with a second sum of its own that
+    took nothing folded out - 17 September read "8,086 recorded" where the tab said 7,470
+    (the check of block 24, Finding 6)."""
+    folded = sum(1 for _, verdict in verdicts if verdict.kind == KIND_FOLDED)
+    events = int(counted) if counted is not None else len(verdicts)
+    return events - folded + len(mine)
+
+
 def build(feed: Sequence[tuple[str, Sequence[tuple[Event, Verdict]]]] = (), *,
           since: str = "", until: str = "", which: str = ALL, search: str = "",
           at_least: int = 0, trades: Sequence[Mapping[str, Any]] = (),
@@ -531,10 +546,12 @@ def build(feed: Sequence[tuple[str, Sequence[tuple[Event, Verdict]]]] = (), *,
     days: list[dict[str, Any]] = []
     shown_total = drops_total = 0
     # The ledger's trade rows a pickup or a collected sale stands for, and the
-    # coin rows a fill cost, are not shown again (block 19, section 5).
-    folded = {key for _, verdicts in feed for _, verdict in verdicts for key in verdict.folds}
+    # coin rows a fill cost, are not shown again (block 19, section 5) - folded by
+    # the rows of their own day, so a day reads the same alone and among others
+    # (block 25, section 4).
+    folds_of = {day: {key for _, verdict in verdicts for key in verdict.folds} for day, verdicts in feed}
     for day in list(ours):
-        ours[day] = [row for row in ours[day] if not (row.get("fill") and row["fill"] in folded)]
+        ours[day] = [row for row in ours[day] if not (row.get("fill") and row["fill"] in folds_of.get(day, ()))]
     for day, verdicts in feed:
         mark = (built_from or {}).get(day)
         held = assembled.get(day) if assembled is not None and mark is not None else None
@@ -544,7 +561,6 @@ def build(feed: Sequence[tuple[str, Sequence[tuple[Event, Verdict]]]] = (), *,
             rows = [row_of(event, verdict) for event, verdict in verdicts if verdict.kind != KIND_FOLDED]
             if assembled is not None and mark is not None:
                 assembled[day] = (mark, list(rows))
-        folded_here = sum(1 for _, verdict in verdicts if verdict.kind == KIND_FOLDED)
         mine = ours.pop(day, [])
         rows.extend(mine)
         rows.sort(key=lambda r: str(r.get("at") or ""), reverse=True)
@@ -554,7 +570,7 @@ def build(feed: Sequence[tuple[str, Sequence[tuple[Event, Verdict]]]] = (), *,
         drops = sum(1 for r in kept if r["kind"] == KIND_DROP)
         # What the day holds is both records together: counting only Black Box's
         # would put "719 of 706 recorded" on a day nothing was filtered out of.
-        recorded = (int(counted[day]) - folded_here if day in counted else len(rows)) + len(mine)
+        recorded = recorded_on(counted.get(day), verdicts, mine)
         shown_total += len(kept)
         drops_total += drops
         words = _day_words(day, now)
@@ -635,7 +651,8 @@ def waiting(words: str, *, since: str = "", until: str = "", which: str = ALL, s
     return said
 
 
-__all__ = ["SUBLINE_LIVE", "SUBLINE_SWITCH", "COPY_CHIP", "COPY_CHIP_TITLE", "day_heading", "build", "row_of", "waiting", "trade_row", "sale_words", "under", "matches", "subline",
+__all__ = ["SUBLINE_LIVE", "SUBLINE_SWITCH", "COPY_CHIP", "COPY_CHIP_TITLE", "day_heading", "build", "row_of", "waiting",
+           "recorded_on", "trade_row", "sale_words", "under", "matches", "subline",
            "source_words", "TITLE", "SUBLINE", "SUBLINE_WHAT", "SUBLINE_WHERE", "ON_THE_NAS",
            "ON_THIS_PC", "MISSING", "nothing_between", "NOTHING_BETWEEN", "BLACK_BOX_BEGINS",
            "OUR_TRADES_BEGIN", "AFTER_TODAY", "NOT_A_DATE", "WRONG_WAY_ROUND",

@@ -168,7 +168,8 @@
     // What landed goes on top and counts inside the rows already shown: the
     // oldest shown row slides under the fold, whose count grows by one (his
     // words, block 24 section 7: the drops that land count inside the 300).
-    if (fresh.counted !== null && fresh.counted !== undefined) day.recorded = fresh.counted;
+    // The day's "recorded" number, worked out by the server's one definition (block 25, 4).
+    if (fresh.recorded !== null && fresh.recorded !== undefined) day.recorded = fresh.recorded;
     day.drops = (day.drops || 0) + mine.filter(function (r) { return r.kind === "drop"; }).length;
     // The heading and the line above the days are the server's words, worked
     // out from the same rows (block 24, section 7: the line moves too).

@@ -2202,12 +2202,14 @@ class AppState:
                              assembled={day: (mark, kept["rows"])}, built_from={day: mark},
                              recorded_by_day={day: kept["counted"]} if kept.get("counted") is not None else {},
                              read_at_by_day={day: read_at} if read_at else {})
-        heading = (built.get("days") or [{}])[0].get("heading", "")
+        one = (built.get("days") or [{}])[0]
+        heading = one.get("heading", "")
         # The line above the days, for the day the page shows, in the same words the
         # whole tab is built with: it moves with every append (block 24, section 7).
         return {"day": day, "rows": rows, "live": reader.live_here,
                 "newest": max((str(r.get("at") or "") for r in kept["rows"]), default=after),
-                "counted": kept.get("counted"), "read_at": read_at, "heading": heading,
+                "counted": kept.get("counted"), "recorded": one.get("recorded"), "read_at": read_at,
+                "heading": heading,
                 "count": screen.count_words(rows=built.get("shown", 0), drops=built.get("drops", 0), since=day,
                                             until=day, now=utc_now(), present=reader.archive.present),
                 "today_judged": kept["built"]}
@@ -2240,7 +2242,17 @@ class AppState:
         which = which or screen.ALL
         if day == _today():
             return self._today_payload_for_since(day, after, which, search, at_least)
-        found = reader.newer_than(after, day=day) if after else []
+        # Rows at or after the page's newest that the day's read does not hold: the
+        # newest row itself comes back on every ask ("at or after"), and was taken for
+        # a landing - on a PC with Black Box's live file (DEDICATED-PC keeps its old one)
+        # a past day on the tab was read again whole every 2 s (8.8 s for 17 September),
+        # and a row the tab folds away went to the page under a heading of its own sum,
+        # "8,086 recorded" where the tab said 7,470 (block 25, section 4).
+        with self.lock:
+            held = dict(getattr(self, "_drops_days", {})).get(day)
+        known = {event.dedup_key for event, _ in (held or {}).get("verdicts") or ()}
+        found = [event for event in (reader.newer_than(after, day=day) if after else [])
+                 if event.dedup_key not in known]
         # ...or a drop heard on this PC since (block 17, section 6).
         heard = [e for e, _ in self._record_pairs(day) if not after or str(e.occurred_at) > str(after)]
         if not found and not heard:
@@ -2249,31 +2261,30 @@ class AppState:
         fresh = self._day_verdicts(day, landed=bool(found))
         if fresh.get("waiting"):
             return self._since_waiting(day, after)
-        whole = [screen.row_of(event, verdict)
-                 for event, verdict in self._with_the_record(day, list(fresh["verdicts"]))]
-        ours = [dict(row) for row in self._trade_rows() if str(row.get("day") or "") == day]
-        rows = [row for row in whole if str(row.get("at") or "") >= str(after)]
-        kept = [row for row in rows
-                if screen.matches(row, which=which, search=search, at_least=at_least)]
-        kept.sort(key=lambda r: str(r.get("at") or ""), reverse=True)
-        # The day's heading, in the server's own words and the same arithmetic
-        # the whole tab is built with, so the counts on screen follow the rows.
-        together = whole + ours
-        on_screen = [row for row in together
-                     if screen.matches(row, which=which, search=search, at_least=at_least)]
-        heard_since = max(0, len(whole) - len(fresh["verdicts"]))
-        counted = fresh.get("counted")
-        recorded = (int(counted) + heard_since if counted else len(whole)) + len(ours)
+        verdicts = self._with_the_record(day, list(fresh["verdicts"]))
+        counted = self._counted_with_what_was_heard(fresh, verdicts)
         read_at = _clock(_utc(fresh.get("read_at"))) if fresh.get("read_at") else ""
-        drops = sum(1 for r in on_screen if r.get("kind") == screen.KIND_DROP)
-        return {"day": day, "rows": kept, "live": reader.live_here,
-                "newest": max((str(r.get("at") or "") for r in whole), default=after),
-                "counted": fresh.get("counted"), "read_at": read_at,
-                "heading": screen.day_heading(
-                    day, shown=len(on_screen), read=len(together), recorded=recorded,
-                    drops=drops, read_at=read_at, now=utc_now()),
-                "count": screen.count_words(rows=len(on_screen), drops=drops, since=day, until=day, now=utc_now(),
-                                            present=reader.archive.present)}
+        # The day's rows, heading and count line out of the one build the whole tab uses
+        # (screens.drops.build and its recorded_on): never a second sum.
+        built = screen.build([(day, verdicts)], since=day, until=day, which=which, search=search,
+                             at_least=at_least, trades=self._trade_rows(),
+                             recorded_by_day={day: counted} if counted is not None else {},
+                             read_at_by_day={day: read_at} if read_at else {},
+                             present=reader.archive.present, now=utc_now())
+        one = (built.get("days") or [{}])[0]
+        return {"day": day, "rows": [row for row in one.get("rows") or [] if str(row.get("at") or "") >= str(after)],
+                "live": reader.live_here,
+                "newest": max((str(event.occurred_at or "") for event, _ in verdicts), default=after),
+                "counted": fresh.get("counted"), "recorded": one.get("recorded"), "read_at": read_at,
+                "heading": one.get("heading", ""), "count": built.get("count", "")}
+
+    @staticmethod
+    def _counted_with_what_was_heard(said: Mapping[str, Any], verdicts: Sequence[Any]) -> int | None:
+        """What a day's "recorded" number starts from (``screens.drops.recorded_on``): the
+        archive's count of the day taken with its read, and the drops heard here on it since
+        (the record's rows the read did not hold); None where the day could not be counted."""
+        counted = said.get("counted")
+        return None if counted is None else int(counted) + max(0, len(verdicts) - len(said.get("verdicts") or ()))
 
     #: How far back the Drops tab will list days.  The recorder started on
     #: 2026-09-10; this is generous enough that a search across "every recorded
@@ -2813,8 +2824,8 @@ class AppState:
         feed = [(day, said["verdicts"] if day == today else self._with_the_record(day, list(said["verdicts"])))
                 for day, said in days.items()]
         # ...and a drop heard here since the day was read counts as recorded too.
-        recorded = {day: days[day]["counted"] + max(0, len(rows) - len(days[day]["verdicts"]))
-                    for day, rows in feed if days[day].get("counted") is not None}
+        recorded = {day: counted for day, rows in feed
+                    if (counted := self._counted_with_what_was_heard(days[day], rows)) is not None}
         read_at = {day: _clock(said["read_at"]) for day, said in days.items() if said.get("read_at")}
         if until != today:
             reader.look(day=until)
