@@ -49,6 +49,14 @@ PROGRAM = "Compass Recorder"
 HEADING = "Compass Recorder on {machine}"
 #: What double-clicking starts, beside the other launchers in the program's folder.
 LAUNCHER = "Compass Recorder.pyw"
+#: Its window the first time it opens: as wide and as tall as the three sections side
+#: by side need with every row, cell and card in view (block 24, section 5).  Measured
+#: on his page of 25 September 14:49 at 1,464 px inside the window: 714 px tall
+#: running, 733 px stopped; 860 leaves room for a problem line or a second peer row.
+#: Where he then moves or sizes it is kept in its own placement file - the old
+#: one-column health window's (1280 x 860) is not its size any more.
+WINDOW_SIZE = (1480, 860)
+PLACEMENT = "recorder-placement.json"
 #: The page's footer sentence, his expected behaviour word for word (block 23, 3f).
 FOOTER = ("Closing this window hides it; the recording goes on. Double-click Compass Recorder to bring it "
           "back.")
@@ -68,9 +76,13 @@ STOPPED_FILENAME = "stopped.json"
 #: How many of the latest starts and ends the health file keeps.
 EVENTS_KEPT = 50
 
-#: The menu, in the page's words (block 23, section 3d): one small button, two items.
-MENU_BUTTON = "..."
-MENU_TITLE = "recording"
+#: The menu, in the picture's words (block 24, section 5; his approval of 25 September
+#: 15:2x): the "···" button at the top right of the header line, named "menu", with a
+#: title that says what its one item does, and that one item.
+MENU_BUTTON = "···"
+MENU_LABEL = "menu"
+MENU_TITLE_STOP = "stop the recording"
+MENU_TITLE_START = "start the recording"
 STOP = "Stop recording"
 START = "Start recording"
 #: The rows while he has stopped the recording: muted, never red - red is for a
@@ -78,6 +90,10 @@ START = "Start recording"
 STOPPED_CHIP = "stopped"
 STOPPED_BY_YOU = "stopped by you at {clock}"
 NOTHING_RECORDED = "nothing is recorded until you start it again"
+#: ...the header line while stopped, in the muted colour (the stopped words win on
+#: the header line), and the "Listening to DRF" card (block 24, section 5).
+RECORDING_STOPPED = "recording stopped by you at {clock}"
+DRF_STOPPED = "stopped with the recorder at {clock} · nothing is heard until you start it again"
 
 #: What the log and the health file say, one line each.
 NOT_RUNNING = "{name} not running; started"
@@ -151,18 +167,25 @@ def _clock(stamp: Any) -> str:
     return at.astimezone().strftime("%H:%M")
 
 
+def stopped_clock(settings: Any) -> str:
+    """"15:42", when he stopped the recording, or "" while it runs."""
+    said = stopped(settings)
+    return "" if said is None else _clock(said.get("at"))
+
+
 def stopped_words(settings: Any) -> str:
     """"stopped by you at 15:42", or "" while the recording runs."""
-    said = stopped(settings)
-    return "" if said is None else STOPPED_BY_YOU.format(clock=_clock(said.get("at")))
+    clock = stopped_clock(settings)
+    return STOPPED_BY_YOU.format(clock=clock) if clock else ""
 
 
 def menu(settings: Any) -> dict[str, Any]:
-    """The page's menu: the button and its two items, the one that applies enabled."""
+    """The page's menu: the button and its one item - "Stop recording" while it runs,
+    "Start recording" while he has stopped it (block 24, section 5)."""
     recording = stopped(settings) is None
-    return {"button": MENU_BUTTON, "title": MENU_TITLE,
-            "items": [{"key": "stop", "label": STOP, "enabled": recording},
-                      {"key": "start", "label": START, "enabled": not recording}]}
+    item = {"key": "stop", "label": STOP} if recording else {"key": "start", "label": START}
+    return {"button": MENU_BUTTON, "label": MENU_LABEL, "title": MENU_TITLE_STOP if recording else MENU_TITLE_START,
+            "items": [{**item, "enabled": True}]}
 
 
 def is_running(job: Job, state: Path) -> bool:
@@ -463,6 +486,7 @@ def allow_to_the_front(pid: int) -> None:
         pass
 
 
-__all__ = ["PROGRAM", "HEADING", "LAUNCHER", "FOOTER", "KEEPER_SECONDS", "GRACE_SECONDS", "JOBS", "Job", "RecorderProgram",
-           "AlreadyOpen", "stopped", "stopped_words", "menu", "is_running", "job_pid", "STOP", "START", "STOPPED_CHIP",
+__all__ = ["PROGRAM", "HEADING", "LAUNCHER", "WINDOW_SIZE", "PLACEMENT", "FOOTER", "KEEPER_SECONDS", "GRACE_SECONDS", "JOBS", "Job", "RecorderProgram",
+           "AlreadyOpen", "stopped", "stopped_words", "stopped_clock", "menu", "is_running", "job_pid", "STOP", "START",
+           "STOPPED_CHIP", "RECORDING_STOPPED", "DRF_STOPPED", "MENU_LABEL", "MENU_TITLE_STOP", "MENU_TITLE_START",
            "STOPPED_BY_YOU", "NOTHING_RECORDED", "NOT_RUNNING", "MENU_BUTTON"]

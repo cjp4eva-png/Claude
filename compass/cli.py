@@ -2515,7 +2515,7 @@ def cmd_health(args: argparse.Namespace) -> int:
 def _the_compass_recorder(args: argparse.Namespace, settings: Settings) -> int:
     """The Compass Recorder: one copy on this PC.  A second one asks the first to
     show itself and exits at once."""
-    from .recorder_program import PROGRAM, AlreadyOpen, RecorderProgram
+    from .recorder_program import PLACEMENT, PROGRAM, WINDOW_SIZE, AlreadyOpen, RecorderProgram
 
     program = RecorderProgram(settings, config=args.config)
     try:
@@ -2536,7 +2536,7 @@ def _the_compass_recorder(args: argparse.Namespace, settings: Settings) -> int:
 
     try:
         error = run_window(settings, path="/health", title=PROGRAM, load_data=False,
-                           placement="health-placement.json", on_port=opened, hide_on_close=True,
+                           placement=PLACEMENT, size=WINDOW_SIZE, on_port=opened, hide_on_close=True,
                            recorder_program=program)
     finally:
         program.close()

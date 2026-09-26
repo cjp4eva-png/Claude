@@ -9,7 +9,9 @@
 </head>
 <!-- The health window: one column, 560px, everything on one page, nothing
      behind a click.  Its own small window on this computer; it reads what the
-     three background programs already write and changes none of it. -->
+     three background programs already write and changes none of it.  The
+     Compass Recorder's page puts the three sections side by side (block 24,
+     section 5): the payload says so, and the page adds the class "side". -->
 <body class="healthbody">
 <div id="health">
   <header class="hhead">
@@ -23,6 +25,7 @@
 
   <div id="h-band" class="updateband" hidden></div>
 
+  <div class="hcols">
   <section class="hsection">
     <h2>Programs</h2>
     <div id="h-programs"></div>
@@ -37,6 +40,7 @@
     <h2>Drop live feed</h2>
     <div id="h-drops"></div>
   </section>
+  </div>
 
   <footer class="hfoot" id="h-footer"></footer>
 </div>

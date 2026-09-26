@@ -30,7 +30,8 @@ def browser_command(browser: str, url: str, profile: Path) -> list[str]:
 def run_window(settings: Settings, *, path: str = "/", logger: Any = None, state: AppState | None = None,
                title: str = "GW2 Compass", load_data: bool = True,
                placement: str = "placement.json", on_port: Any = None, at_logon: bool = False,
-               hide_on_close: bool = False, recorder_program: Any = None) -> str | None:
+               hide_on_close: bool = False, recorder_program: Any = None,
+               size: tuple[int, int] | None = None) -> str | None:
     """Serve and show the window; returns an error description or None when the
     window was closed normally.
 
@@ -75,7 +76,8 @@ def run_window(settings: Settings, *, path: str = "/", logger: Any = None, state
             loader = webview.ensure_loader(cache_root(settings, "webview2").parent)
             window = webview.WebViewWindow(loader=loader, user_data_dir=state_path(settings, "window", "engine-profile"),
                                            placement_file=state_path(settings, "window", placement),
-                                           title=title, minimised=bool(at_logon), hide_on_close=hide_on_close)
+                                           title=title, minimised=bool(at_logon), hide_on_close=hide_on_close,
+                                           size=size or webview.FIRST_SIZE)
             # The page asks for a flash through the server, which is in this
             # process: a page cannot reach a window handle by itself.
             state.flash_the_taskbar = window.flash

@@ -141,7 +141,7 @@ class KeeperTests(unittest.TestCase):
         self.assertEqual([], self.program.look())
         self.assertEqual([], self.jobs.started, "the keeper starts nothing while he has stopped it")
         items = {i["key"]: i["enabled"] for i in said["menu"]["items"]}
-        self.assertEqual({"stop": False, "start": True}, items)
+        self.assertEqual({"start": True}, items, "the one item that applies (block 24, section 5)")
 
     def test_start_recording_starts_the_three_at_once(self) -> None:
         self.program.look()
@@ -284,13 +284,20 @@ class ThePageTests(unittest.TestCase):
 
         said = picture(self.settings, fresh=True, recorder=True)
         self.assertEqual(f"Compass Recorder on {machine_name().upper()}", said["title"])
+        # Both sentences, the Compass Recorder's first (block 24, section 5).
         self.assertEqual("Closing this window hides it; the recording goes on. Double-click Compass Recorder "
-                         "to bring it back.", said["footer"])
-        self.assertEqual("...", said["menu"]["button"])
-        self.assertEqual([("stop", "Stop recording", True), ("start", "Start recording", False)],
+                         "to bring it back. Reads the health files every minute. A line turns red the moment a "
+                         "program stops answering, with the time it stopped, and the taskbar button flashes.",
+                         said["footer"])
+        # The picture's "···" button, named "menu", and its one item.
+        self.assertEqual(("···", "menu", "stop the recording"),
+                         (said["menu"]["button"], said["menu"]["label"], said["menu"]["title"]))
+        self.assertEqual([("stop", "Stop recording", True)],
                          [(i["key"], i["label"], i["enabled"]) for i in said["menu"]["items"]])
+        self.assertEqual("side", said["layout"])
         plain = picture(self.settings, fresh=True)
         self.assertNotIn("menu", plain)
+        self.assertNotIn("layout", plain, "a viewer's health window stays one column")
         self.assertEqual(f"Compass on {machine_name().upper()}", plain["title"])
 
     def test_stopped_rows_are_muted_never_red(self) -> None:
@@ -304,8 +311,33 @@ class ThePageTests(unittest.TestCase):
             self.assertRegex(rows[key]["saying"], r"^stopped by you at \d\d:\d\d$", key)
             self.assertEqual(("stopped", "muted", True, False),
                              (rows[key]["chip"], rows[key]["tone"], rows[key]["muted"], rows[key]["problem"]))
-        self.assertEqual(["nothing is recorded until you start it again"], rows["recorder"]["notes"])
-        self.assertEqual([], rows["puller"]["notes"])
+        # The picture's view B: the recorder adds a second muted line; every row keeps its notes.
+        self.assertEqual("nothing is recorded until you start it again", rows["recorder"]["also"])
+        self.assertEqual("", rows["puller"]["also"])
+        before = {r["key"]: r for r in picture(self.settings, fresh=True)["programs"]}
+        for key in ("recorder", "puller", "refresh"):
+            self.assertEqual(before[key]["notes"], rows[key]["notes"], key)
+
+    def test_the_header_line_and_the_drf_card_say_the_recording_is_stopped(self) -> None:
+        from compass.health import picture
+
+        program = rp.RecorderProgram(self.settings, start=lambda job: None, end=lambda pid: True)
+        program.stop_recording()
+        said = picture(self.settings, fresh=True, recorder=True)
+        clock = rp.stopped_clock(self.settings)
+        self.assertRegex(clock, r"^\d\d:\d\d$")
+        self.assertEqual((f"recording stopped by you at {clock}", "muted"), (said["header"], said["header_tone"]))
+        drf = next(r for r in said["drops"] if r["key"] == "drf")
+        self.assertEqual(("stopped", "muted", True), (drf["chip"], drf["tone"], drf["muted"]))
+        self.assertEqual(f"stopped with the recorder at {clock} · nothing is heard until you start it again",
+                         drf["saying"])
+        self.assertEqual(("···", "menu", "start the recording", [("start", "Start recording", True)]),
+                         (said["menu"]["button"], said["menu"]["label"], said["menu"]["title"],
+                          [(i["key"], i["label"], i["enabled"]) for i in said["menu"]["items"]]))
+        program.start_recording()
+        again = picture(self.settings, fresh=True, recorder=True)
+        self.assertNotIn("header_tone", again)
+        self.assertNotEqual("stopped", next(r for r in again["drops"] if r["key"] == "drf")["chip"])
 
     def test_the_page_draws_the_menu_and_the_muted_line_from_the_server(self) -> None:
         page = (ROOT / "compass" / "web" / "health.js").read_text(encoding="utf-8")
@@ -314,8 +346,25 @@ class ThePageTests(unittest.TestCase):
         self.assertIn('fetch("/api/recorder/" + item.key, { method: "POST", body: "{}" })', page)
         self.assertIn('(r.muted ? " muted" : "")', page)
         css = (ROOT / "compass" / "web" / "app.css").read_text(encoding="utf-8")
-        menu_css = css[css.index(".hsaying.muted"):css.index(".hmenuitem:disabled")]
+        menu_css = css[css.index(".hsaying.muted"):css.index("#health.side .hfoot")]
         self.assertNotRegex(menu_css, r"#[0-9a-fA-F]{3,6}", "no new colour: the tokens only")
+
+    def test_the_three_sections_side_by_side_on_the_recorders_page_only(self) -> None:
+        css = (ROOT / "compass" / "web" / "app.css").read_text(encoding="utf-8")
+        self.assertIn("#health.side .hcols{display:grid;grid-template-columns:1.2fr 1fr 1fr;gap:16px", css)
+        self.assertIn("#health.side .hcells{grid-template-columns:1fr}", css)
+        page = (ROOT / "compass" / "web" / "health.js").read_text(encoding="utf-8")
+        self.assertIn('$("health").className = d.layout === "side" ? "side" : "";', page)
+        self.assertIn('button.setAttribute("aria-label", m.label || "");', page)
+
+    def test_the_window_opens_as_big_as_the_page_needs(self) -> None:
+        from compass import webview
+
+        self.assertEqual((1280, 860), webview.FIRST_SIZE, "every other window as before")
+        self.assertEqual("recorder-placement.json", rp.PLACEMENT)
+        width, height = rp.WINDOW_SIZE
+        self.assertGreaterEqual(width, 1400)
+        self.assertGreaterEqual(height, 860)
 
 
 class OneCopyTests(unittest.TestCase):

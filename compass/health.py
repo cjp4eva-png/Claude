@@ -101,11 +101,14 @@ class Row:
     problem: bool = False
     #: The white line in the muted colour: a program he stopped himself (block 23, 3d).
     muted: bool = False
+    #: A second white line under the first, in its colour: the stopped recorder's
+    #: "nothing is recorded until you start it again" (the picture's page 1, block 24).
+    also: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {"key": self.key, "name": self.name, "chip": self.chip.word, "tone": self.chip.tone,
                 "saying": self.saying, "notes": list(self.notes), "problem": self.problem,
-                "muted": self.muted}
+                "muted": self.muted, "also": self.also}
 
 
 @dataclass
@@ -1489,13 +1492,16 @@ def _stopped_mark(settings: Settings) -> str:
 
 def _as_the_recorder(settings: Settings, built: dict[str, Any], now: _dt.datetime) -> dict[str, Any]:
     """The Compass Recorder's page (block 23, section 3): its heading with this PC's
-    name, the menu, its footer sentence, and - while he has stopped the recording -
-    each stopped job's row saying so in the muted colour, never red."""
-    from .recorder_program import FOOTER as RECORDER_FOOTER, HEADING, JOBS, NOTHING_RECORDED, STOPPED_CHIP, job_pid, \
-        menu, stopped_words
+    name, the menu, both footer sentences - its own first - and - while he has
+    stopped the recording - each stopped job's row saying so in the muted colour,
+    never red, the header line saying so, and the "Listening to DRF" card stopped
+    with the recorder.  Its three sections side by side (block 24, section 5): a
+    viewer's health window is not this page and is unchanged."""
+    from .recorder_program import DRF_STOPPED, FOOTER as RECORDER_FOOTER, HEADING, JOBS, NOTHING_RECORDED, \
+        RECORDING_STOPPED, STOPPED_CHIP, job_pid, menu, stopped_clock, stopped_words
 
-    out = {**built, "title": HEADING.format(machine=built["machine"]), "footer": RECORDER_FOOTER,
-           "menu": menu(settings)}
+    out = {**built, "title": HEADING.format(machine=built["machine"]),
+           "footer": f"{RECORDER_FOOTER} {FOOTER}", "menu": menu(settings), "layout": "side"}
     words = stopped_words(settings)
     if not words:
         return out
@@ -1506,15 +1512,23 @@ def _as_the_recorder(settings: Settings, built: dict[str, Any], now: _dt.datetim
         job = jobs.get(row.get("key"))
         # A pid file a lock check wrote ("checking") is no job's: the job is not running.
         if job is not None and look_at(job_pid(job, state)) is None:
-            row = Row(job.key, row["name"], Chip(STOPPED_CHIP, "muted"), words,
-                      [NOTHING_RECORDED] if job.key == "recorder" else [], muted=True).to_dict()
+            row = Row(job.key, row["name"], Chip(STOPPED_CHIP, "muted"), words, list(row.get("notes") or []),
+                      muted=True, also=NOTHING_RECORDED if job.key == "recorder" else "").to_dict()
         programs.append(row)
     out["programs"] = programs
-    problems = [r["key"] for r in programs + list(built.get("drops") or []) if r.get("problem")] + \
+    # The DRF listener lives in the recorder: stopped with it, its notes kept.
+    clock = stopped_clock(settings)
+    drops = [Row(row["key"], row["name"], Chip(STOPPED_CHIP, "muted"), DRF_STOPPED.format(clock=clock),
+                 list(row.get("notes") or []), muted=True).to_dict() if row.get("key") == "drf" else row
+             for row in built.get("drops") or []]
+    out["drops"] = drops
+    problems = [r["key"] for r in programs + drops if r.get("problem")] + \
         [c["key"] for c in built.get("data") or [] if c.get("problem")]
     out["problems"] = problems
-    out["header"] = "everything running" if not problems else (
-        "1 problem" if len(problems) == 1 else f"{len(problems)} problems")
+    # The stopped words win on the header line, in the muted colour; a red row
+    # elsewhere is still red.
+    out["header"] = RECORDING_STOPPED.format(clock=clock)
+    out["header_tone"] = "muted"
     return out
 
 

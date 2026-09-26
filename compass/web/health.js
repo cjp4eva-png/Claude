@@ -23,10 +23,11 @@
     var box = el("div", "hrow" + (r.problem ? " bad" : ""));
     var top = el("div", "hrowtop");
     top.appendChild(el("div", "hname", r.name));
-    top.appendChild(el("div", "hchip hchip-" + r.tone, r.chip));
+    top.appendChild(el("div", "hchip hchip-" + (r.muted ? "muted" : r.tone), r.chip));
     box.appendChild(top);
     if (r.saying) box.appendChild(el("div", "hsaying" + (r.problem ? " bad" : "") + (r.muted ? " muted" : ""),
                                      r.saying));
+    if (r.also) box.appendChild(el("div", "hsaying" + (r.muted ? " muted" : ""), r.also));
     (r.notes || []).forEach(function (note) {
       box.appendChild(el("div", "hnote", note));
     });
@@ -47,9 +48,10 @@
     rows.forEach(function (r) { into.appendChild(make(r)); });
   }
 
-  // The Compass Recorder's menu: one small button, and under it the two items;
-  // the one that does not apply now is greyed.  A click asks the program, and the
-  // page is read again with its answer (block 23, section 3d).
+  // The Compass Recorder's menu: the "···" button at the top right of the header
+  // line, and under the header line its one item - Stop recording, or Start
+  // recording while he has stopped it.  A click asks the program, and the page is
+  // read again with its answer (block 23, section 3d; block 24, section 5).
   var menuOpen = false;
   function menuFor(m) {
     var host = $("h-menu");
@@ -59,6 +61,8 @@
     var button = el("button", "hmenubtn", m.button);
     button.type = "button";
     button.title = m.title || "";
+    button.setAttribute("aria-label", m.label || "");
+    button.setAttribute("aria-expanded", menuOpen ? "true" : "false");
     button.addEventListener("click", function () { menuOpen = !menuOpen; menuFor(m); });
     host.appendChild(button);
     if (!menuOpen) return;
@@ -80,9 +84,12 @@
 
   function show(d) {
     document.title = d.title;
+    // The Compass Recorder's three sections side by side; a viewer's health
+    // window stays one column (block 24, section 5).
+    $("health").className = d.layout === "side" ? "side" : "";
     $("h-title").textContent = d.title;
     $("h-state").textContent = d.header;
-    $("h-state").className = "hstate " + (d.problems.length ? "bad" : "ok");
+    $("h-state").className = "hstate " + (d.header_tone || (d.problems.length ? "bad" : "ok"));
     $("h-clock").textContent = d.clock;
     $("h-band").textContent = d.band || "";
     $("h-band").hidden = !d.band;

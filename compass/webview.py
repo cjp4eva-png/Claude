@@ -187,13 +187,19 @@ class FLASHWINFO(ctypes.Structure):
                 ("dwTimeout", ctypes.c_uint32)]
 
 
+#: A window's size the first time it opens, before it has a placement of its own to
+#: come back to: the one place a window's size is set.
+FIRST_SIZE = (1280, 860)
+
+
 class WebViewWindow:
     """One top-level window showing one URL in the web engine.  ``run`` blocks
     until the window is closed."""
 
     def __init__(self, *, loader: Path, user_data_dir: Path, placement_file: Path | None = None,
                  title: str = "GW2 Compass", on_ready: Callable[[], None] | None = None,
-                 minimised: bool = False, hide_on_close: bool = False) -> None:
+                 minimised: bool = False, hide_on_close: bool = False,
+                 size: tuple[int, int] = FIRST_SIZE) -> None:
         if sys.platform != "win32":
             raise RuntimeError("the Compass window needs Windows")
         self.loader = loader
@@ -207,6 +213,9 @@ class WebViewWindow:
         #: it - its taskbar button goes with it - and the program runs on; ``show``
         #: brings it back.  The process ends with the Windows session.
         self.hide_on_close = hide_on_close
+        #: Width and height the first time it opens (the Compass Recorder asks for
+        #: what its side-by-side page needs; block 24, section 5).
+        self.size = (int(size[0]), int(size[1]))
         self.hwnd = 0
         self.controller: int | None = None
         self.webview: int | None = None
@@ -375,7 +384,7 @@ class WebViewWindow:
         self._keep.append(wc)
         user32.RegisterClassW(ctypes.byref(wc))
         placement = self._saved_placement()
-        x, y, w, h = placement if placement else (CW_USEDEFAULT, CW_USEDEFAULT, 1280, 860)
+        x, y, w, h = placement if placement else (CW_USEDEFAULT, CW_USEDEFAULT, *self.size)
         user32.CreateWindowExW.restype = ctypes.c_void_p
         user32.CreateWindowExW.argtypes = [ctypes.c_uint, wintypes.LPCWSTR, wintypes.LPCWSTR, ctypes.c_uint, ctypes.c_int,
                                            ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p,
