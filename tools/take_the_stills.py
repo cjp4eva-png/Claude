@@ -15,6 +15,14 @@ your data", never a "working out ... plan"), and written as a PNG.
 
 Always a scratch settings file, never his own store.
 
+Every page carries the page-error recorder (block 25, section 3; list item 142),
+put in before the page's own scripts run: every window.onerror - a script or a
+picture that did not load among them - every unhandled rejection, every
+console.error, and every fetch that fails or answers not-ok.  Each still's line,
+printed and written to stills-run.txt beside the stills, says "page errors: 0"
+or lists them.  The check of block 24 once saw the Drops tab drawn half, in a
+harness that recorded none of these, and could not say why.
+
 It closes what it started (block 12, section 1).  Seventeen minutes after a run
 had printed its last line, three msedge.exe processes with its profile were
 still alive on port 9223, and the next run would have handed its pages to that
@@ -233,8 +241,45 @@ SHOTS = [
 ]
 
 
+#: The page-error recorder, put into every page before its own scripts run.
+PAGE_ERRORS = r"""
+(function () {
+  window.__pageErrors = [];
+  function said(kind, text) { window.__pageErrors.push({ kind: kind, text: String(text).slice(0, 400) }); }
+  window.addEventListener("error", function (e) {
+    var t = e.target;
+    if (t && t !== window && (t.src || t.href)) { said("did not load", (t.tagName || "") + " " + (t.src || t.href)); return; }
+    said("window.onerror", (e.message || e.type) + (e.filename ? " @ " + e.filename + ":" + e.lineno : ""));
+  }, true);
+  window.addEventListener("unhandledrejection", function (e) {
+    said("unhandledrejection", e.reason && (e.reason.stack || e.reason.message) || e.reason);
+  });
+  var cerr = console.error;
+  console.error = function () {
+    said("console.error", Array.prototype.map.call(arguments, String).join(" "));
+    return cerr.apply(console, arguments);
+  };
+  var f = window.fetch;
+  window.fetch = function (u) {
+    var p = f.apply(this, arguments);
+    p.then(function (r) { if (!r.ok) said("fetch not ok", r.status + " " + String(u)); },
+           function (err) { said("fetch failed", String(u) + " " + err); });
+    return p;
+  };
+})();
+"""
+
+
+def errors_words(errors: list) -> str:
+    """"page errors: 0", or how many and each one."""
+    if not errors:
+        return "page errors: 0"
+    return f"page errors: {len(errors)}: " + "; ".join(f"{e.get('kind')}: {e.get('text')}" for e in errors)
+
+
 def take(base: str, into: Path, shots: list) -> int:
-    """Every still, one page at a time, in the browser this run started."""
+    """Every still, one page at a time, in the browser this run started; each still's
+    line in stills-run.txt beside them, with its page errors."""
     for _ in range(60):
         try:
             urllib.request.urlopen(f"http://127.0.0.1:{PORT}/json/version", timeout=2).read()
@@ -244,8 +289,10 @@ def take(base: str, into: Path, shots: list) -> int:
     else:
         print("the browser never answered")
         return 1
+    lines: list[str] = []
     for name, path, doing, ready in shots:
-        ask = urllib.request.Request(f"http://127.0.0.1:{PORT}/json/new?{base}{path}", method="PUT")
+        # A blank page first, so the recorder is in before the screen's own scripts run.
+        ask = urllib.request.Request(f"http://127.0.0.1:{PORT}/json/new?about:blank", method="PUT")
         target = json.loads(urllib.request.urlopen(ask, timeout=30).read())
         page = Devtools(target["webSocketDebuggerUrl"])
         try:
@@ -253,6 +300,8 @@ def take(base: str, into: Path, shots: list) -> int:
             page.ask("Runtime.enable")
             page.ask("Emulation.setDeviceMetricsOverride", width=WIDTH, height=HEIGHT,
                      deviceScaleFactor=1, mobile=False)
+            page.ask("Page.addScriptToEvaluateOnNewDocument", source=PAGE_ERRORS)
+            page.ask("Page.navigate", url=f"{base}{path}")
             time.sleep(3)
             if doing.strip():
                 page.js(doing + " return true;")
@@ -267,11 +316,15 @@ def take(base: str, into: Path, shots: list) -> int:
             time.sleep(2.5)
             shot = page.ask("Page.captureScreenshot", format="png", captureBeyondViewport=False)
             (into / name).write_bytes(base64.b64decode(shot["data"]))
-            print(f"{name}: {(into / name).stat().st_size:,} bytes"
-                  f"{'' if waited < 420 else '  (IT NEVER SAID IT WAS READY)'}")
+            line = (f"{name}: {(into / name).stat().st_size:,} bytes"
+                    f"{'' if waited < 420 else '  (IT NEVER SAID IT WAS READY)'}; "
+                    f"{errors_words(page.js('return window.__pageErrors || [];') or [])}")
+            lines.append(line)
+            print(line)
         finally:
             page.sock.close()
             urllib.request.urlopen(f"http://127.0.0.1:{PORT}/json/close/{target['id']}", timeout=10).read()
+    (into / "stills-run.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
     return 0
 
 
