@@ -146,10 +146,11 @@ class NeverSoundsTests(unittest.TestCase):
         fired = {one.item_id: one for one in app.heard_at_once(line)}
         self.assertIsNone(fired[SPOOL].rule)
         self.assertEqual("not a drop: bought for 6g 40s 00c", fired[SPOOL].silent_because)
-        # The Settings box's fold counts it under "not drops".
+        # The log keeps it with its reason; the Settings box shows only the alerts
+        # that sounded, so it is not there (block 24, section 6).
         log = [{"at": now, "item_id": SPOOL, "quantity": 1000, "name": "Spool of Gossamer Thread",
                 "silent_because": fired[SPOOL].silent_because}]
-        self.assertEqual("not_a_drop", settings_screen._why_silent(log[0]))
+        self.assertEqual([], settings_screen.what_the_alerts_did(log)["rows"])
 
 
 if __name__ == "__main__":  # pragma: no cover

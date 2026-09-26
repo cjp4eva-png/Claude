@@ -17,6 +17,7 @@ from typing import Any, Iterable, Mapping, Sequence
 from ..alerts import (A_CURRENCY, A_CURRENCY_BEFORE, A_WALLET_CURRENCY, Alerts, Fired, HOW_MANY,
                       NOT_A_DROP)
 from .ages import clock
+from .drops import COLUMNS as DROPS_COLUMNS, _day_words
 
 TITLE = "Settings"
 ALERTS_TITLE = "Drop alerts"
@@ -24,20 +25,19 @@ ALERTS_SUB = ("five rules, each on or off on its own, each with its own threshol
               "sound · they are five separate alerts, not tiers: the numbers are labels · "
               "until Compass runs on the computer you play on, the sound plays here on "
               "DEDICATED-PC and Black Box keeps sounding its own alerts where you are")
-SILENCE_SUB = ("the alerts that sounded, newest first · the drops they stayed silent about are folded below, "
-               "each with its reason")
+SILENCE_SUB = "the alerts that sounded, newest first"
 SILENCE_TITLE = "What the alerts did"
-#: What the alerts did, since block 19 (section 6; his question "why am i seing
-#: items on there that are not part of the alert going off?"): the alerts that
-#: SOUNDED, at most ten, and one line folding the rest of the day's judgements.
+#: What the alerts did (block 19, section 6; block 24, section 6, his words of 25
+#: September: "I dont give a fuck about the silent ones on that box"): only the
+#: alerts that SOUNDED, at most ten, newest first, under the Drops tab's day
+#: headings and in its columns.  The log keeps every judgement, the silent ones
+#: with their reason, so "why did it not sound" is still answered from the file.
 SOUNDED_AT_MOST = 10
 NONE_SOUNDED = "no alert has sounded yet"
-SILENT_FOLDED = "{n} other drops since {since} were silent: {parts}"
-SILENT_FOLDED_ONE = "1 other drop since {since} was silent: {parts}"
-SILENT_PARTS = (("under", "{n} under your thresholds"), ("not_yet", "{n} not confirmed yet"),
-                ("not_a_drop", "{n} not drops"), ("no_price", "{n} with no price"),
-                ("louder", "{n} beside a louder one"), ("no_sound", "{n} with no sound file"))
-SHOW = "show"
+#: The Drops tab's own columns (time, the icon, what, how many, worth), then what
+#: the alert did.
+DID = ("said", "what the alert did")
+SILENCE_COLUMNS = (*DROPS_COLUMNS[:5], DID)
 #: The Drop alerts box's state line (block 19, section 6, 109; his words: "it
 #: should tell me it saved after clicking it").
 SAVED = "saved {when} · {rules}"
@@ -168,42 +168,15 @@ def _one_each(log: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
     return out
 
 
-def _why_silent(row: Mapping[str, Any]) -> str:
-    from ..alerts import LOUDER, NO_PRICE, NO_SOUND, NOT_TRADABLE, NOT_YET, OFF, UNDER
-
-    why = str(row.get("silent_because") or "")
-    if why in (UNDER, OFF):
-        return "under"
-    if why == NOT_YET:
-        return "not_yet"
-    if why in (NO_PRICE, NOT_TRADABLE):
-        return "no_price"
-    if why == LOUDER:
-        return "louder"
-    if why == NO_SOUND:
-        return "no_sound"
-    return "not_a_drop"
-
-
-def what_the_alerts_did(log: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    """The alerts that sounded, newest first, at most ten; then one line folding the
-    silent judgements of the log's newest day, each part only with a count; the
-    full list of them, each with its reason, for "show"."""
-    from gw2api.clock import local_day
-
+def what_the_alerts_did(log: Sequence[Mapping[str, Any]], *, now: _dt.datetime | None = None) -> dict[str, Any]:
+    """The alerts that sounded, newest first, at most ten, each with its day in the
+    Drops tab's words ("today", "Thursday 24 September") and how many came; the
+    column heads; "no alert has sounded yet" when none has.  Nothing about the
+    silent ones (block 24, section 6)."""
     rows = _one_each(log)
-    sounded = [_log_row(row) for row in rows if row.get("rule")][:SOUNDED_AT_MOST]
-    newest_day = local_day(rows[0].get("at")) if rows else ""
-    silent = [row for row in rows if not row.get("rule") and local_day(row.get("at")) == newest_day]
-    counted = {key: 0 for key, _ in SILENT_PARTS}
-    for row in silent:
-        counted[_why_silent(row)] += 1
-    parts = ", ".join(words.format(n=f"{counted[key]:,}") for key, words in SILENT_PARTS if counted[key])
-    since = _log_row(silent[-1])["at"][:5] if silent else ""
-    folded = ((SILENT_FOLDED_ONE if len(silent) == 1 else SILENT_FOLDED).format(n=f"{len(silent):,}", since=since,
-                                                                                  parts=parts) if silent else "")
-    return {"rows": sounded, "none": "" if sounded else NONE_SOUNDED, "folded": folded, "show": SHOW,
-            "silent": [_log_row(row) for row in silent]}
+    sounded = [_log_row(row, now=now) for row in rows if row.get("rule")][:SOUNDED_AT_MOST]
+    return {"rows": sounded, "none": "" if sounded else NONE_SOUNDED,
+            "columns": [{"key": key, "label": label} for key, label in SILENCE_COLUMNS]}
 
 
 #: A wallet currency's row: the Drops tab's words where the worth would be, and
@@ -228,15 +201,19 @@ def _a_currency(row: Mapping[str, Any]) -> bool:
             or str(row.get("name") or "") == "Coin" or why.startswith(("not a drop: spent ", "not a drop: exchanged ")))
 
 
-def _log_row(row: Mapping[str, Any]) -> dict[str, Any]:
+def _log_row(row: Mapping[str, Any], *, now: _dt.datetime | None = None) -> dict[str, Any]:
     """One judged drop, in the panel's words: the clock his, off the row's own
-    UTC stamp (it once cut "10:10" out of a stamp the Drops tab read as 06:10)."""
+    UTC stamp (it once cut "10:10" out of a stamp the Drops tab read as 06:10);
+    its day in the Drops tab's own words, and how many came, as the log keeps it
+    (block 24, section 6)."""
     from gw2api.clock import drop_clock, local_day
 
     at = str(row.get("at") or "")
     why = str(row.get("silent_because") or "")
     currency = why in _A_CURRENCYS_REASONS
-    return {"at": drop_clock(at) or at, "day": local_day(at) or at[:10],
+    day = local_day(at) or at[:10]
+    return {"at": drop_clock(at) or at, "day": day, "day_words": _day_words(day, now),
+            "quantity": row.get("quantity"),
             "name": str(row.get("name") or ""), "worth": row.get("worth"),
             # The Drops tab's own item chip draws every name here (block 19, 6):
             # which thing, its picture and rarity; a currency has no item screen.

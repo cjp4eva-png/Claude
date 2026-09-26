@@ -788,9 +788,11 @@ dialog .err{color:var(--down);font-size:12px}
 .alertrow.keyrow .lbl{flex:0 0 70px}
 /* The Drop alerts box's state line, and what the alerts did (block 19, 6). */
 .alertstate{padding-left:8px}
-.alertrow-judged{display:flex;align-items:center;gap:8px}
-.alertrow-judged .d-what{flex:0 1 auto}
-.alertfold{display:flex;align-items:center;gap:4px}
+/* "What the alerts did": the alerts that sounded, in the Drops tab's rows, with
+   one column more - what the alert did, in the up colour (block 24, section 6). */
+.drow .d-said{flex:1 1 320px;min-width:0;color:var(--muted)}
+.drow .d-said .ok{color:var(--up)}
+.drow.head .nopic{height:auto}
 .keybox{width:420px;max-width:100%;background:var(--surface-2);border:1px solid var(--line);border-radius:5px;
         padding:4px 8px;color:var(--text);font:inherit;font-size:13px;color-scheme:dark}
 .keystate{padding-left:86px}

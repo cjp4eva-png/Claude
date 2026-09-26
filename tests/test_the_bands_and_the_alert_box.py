@@ -136,29 +136,49 @@ class WhatTheAlertsDidTests(unittest.TestCase):
         self.assertEqual("", said["none"])
         self.assertTrue(all(r["item_id"] and r["icon"] and r["rarity"] for r in said["rows"]), "every one a chip")
 
-    def test_the_rest_folded_in_one_line_each_part_only_with_a_count(self) -> None:
+    def test_nothing_about_the_silent_ones_is_in_the_box(self) -> None:
+        """His words of 25 September 15:3x: "I dont give a fuck about the silent ones on
+        that box" (block 24, section 6): no silent rows, no fold line, no "show"."""
         log = [a_log_row("2026-09-24T18:35:00+00:00", "Coin", why=NOT_A_DROP.format(why=COIN_ITSELF), item=1),
                a_log_row("2026-09-24T18:34:00+00:00", "Karma", why=NOT_A_DROP.format(why=A_WALLET_CURRENCY), item=2),
                a_log_row("2026-09-24T18:33:00+00:00", "Dust", why=UNDER, item=24277),
-               a_log_row("2026-09-24T18:33:00+00:00", "Dust", why=UNDER, item=24277),
                a_log_row("2026-09-24T18:32:00+00:00", "Queen Bee Infusion", why=NOT_YET, item=81818),
                a_log_row("2026-09-24T18:31:00+00:00", "Torn Page", why=NO_PRICE, item=3),
-               a_log_row("2026-09-24T18:30:00+00:00", "Ring", why=LOUDER, item=4)]
+               a_log_row("2026-09-24T18:30:00+00:00", "Ring", why=LOUDER, item=4),
+               a_log_row("2026-09-24T18:29:00+00:00", "Glob of Ectoplasm", rule=3, item=19721)]
         said = screen.what_the_alerts_did(log)
-        since = drop_clock("2026-09-24T18:30:00+00:00")[:5]
-        self.assertEqual(f"6 other drops since {since} were silent: 1 under your thresholds, 1 not confirmed yet, "
-                         "2 not drops, 1 with no price, 1 beside a louder one", said["folded"])
-        self.assertEqual("no alert has sounded yet", said["none"])
-        self.assertEqual(6, len(said["silent"]), "the same judgement written twice is one")
-        coin, karma = said["silent"][0], said["silent"][1]
-        self.assertEqual((True, None, 1), (coin["currency"], coin["item_id"], coin["currency_id"]))
-        self.assertEqual((True, None), (karma["currency"], karma["item_id"]))
+        self.assertEqual({"rows", "none", "columns"}, set(said))
+        self.assertEqual(["Glob of Ectoplasm"], [r["name"] for r in said["rows"]])
+        for gone in ("SILENT_FOLDED", "SILENT_FOLDED_ONE", "SILENT_PARTS", "SHOW", "_why_silent"):
+            self.assertFalse(hasattr(screen, gone), gone)
+        page = (WEB / "alerts.js").read_text(encoding="utf-8")
+        for gone in ("d.silence.folded", "d.silence.silent", "d.silence.show", "showSilent"):
+            self.assertNotIn(gone, page)
+
+    def test_under_the_drops_tabs_day_headings_in_its_columns(self) -> None:
+        import datetime as _dt
+
+        from compass.screens import drops as drops_screen
+
+        now = _dt.datetime(2026, 9, 25, 19, 0, tzinfo=_dt.timezone.utc)
+        log = [a_log_row("2026-09-25T18:24:13.4878129+00:00", "Glob of Ectoplasm", rule=3, item=19721),
+               a_log_row("2026-09-24T18:32:55.1234567+00:00", "Apothecary's Krait Ripper", rule=1, item=36779)]
+        log[0]["quantity"], log[1]["quantity"] = 6, 7
+        said = screen.what_the_alerts_did(log, now=now)
+        self.assertEqual([("2026-09-25", "today", 6, "Alert 3 sounded"),
+                          ("2026-09-24", "Thursday 24 September", 7, "Alert 1 sounded")],
+                         [(r["day"], r["day_words"], r["quantity"], r["said"]) for r in said["rows"]])
+        self.assertEqual([drops_screen._day_words(r["day"], now) for r in said["rows"]],
+                         [r["day_words"] for r in said["rows"]], "the Drops tab's own words, one function")
+        self.assertEqual(["time", "", "what", "how many", "worth", "what the alert did"],
+                         [c["label"] for c in said["columns"]])
+        self.assertEqual([c["label"] for c in drops_screen.build()["columns"][:5]],
+                         [c["label"] for c in said["columns"][:5]], "the Drops tab's columns")
 
     def test_the_words(self) -> None:
         said = screen.build(Alerts())
         self.assertEqual("What the alerts did", said["silence"]["title"])
-        self.assertEqual("the alerts that sounded, newest first · the drops they stayed silent about are folded "
-                         "below, each with its reason", said["silence"]["subline"])
+        self.assertEqual("the alerts that sounded, newest first", said["silence"]["subline"])
         self.assertEqual("no alert has sounded yet", said["silence"]["none"])
 
     def test_the_same_chip_as_the_drops_tab(self) -> None:

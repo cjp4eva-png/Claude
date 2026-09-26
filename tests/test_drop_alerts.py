@@ -227,17 +227,11 @@ class WhatTheSettingsSectionSaysTests(unittest.TestCase):
         said = screen.build(Alerts(), log=[{"at": "2026-09-14T06:00:00+00:00", "name": "A Thing",
                                             "worth": 100, "rule": None,
                                             "silent_because": UNDER}])
-        # Since block 19 (section 6) a silent one is folded under the ones that
-        # sounded, with its reason, for "show".
+        # Since block 24 (section 6) the box shows only the alerts that sounded; a
+        # silent one stays in the log with its reason, and nowhere in the box.
         self.assertEqual([], said["silence"]["rows"])
-        row = said["silence"]["silent"][0]
-        from gw2api.clock import drop_clock
-
-        # His own clock, off the row's UTC stamp (block 15, section 1b).
-        # To the second, on his clock (block 16, section 2).
-        self.assertEqual(drop_clock("2026-09-14T06:00:00+00:00"), row["at"])
-        self.assertEqual(UNDER, row["said"])
-        self.assertFalse(row["sounded"])
+        self.assertEqual("no alert has sounded yet", said["silence"]["none"])
+        self.assertNotIn("silent", said["silence"])
 
 
 if __name__ == "__main__":  # pragma: no cover

@@ -7,7 +7,7 @@
   "use strict";
   var $ = function (id) { return document.getElementById(id); };
   var state = { data: null, band: null, played: "", timer: null, open: false, seq: -1, audio: null,
-                refused: "", showSilent: false };
+                refused: "" };
 
   function api(path) {
     return fetch(path, { cache: "no-store" }).then(function (r) { return r.json(); });
@@ -245,47 +245,47 @@
     $("set-silence-sub").textContent = d.silence.subline;
     var log = $("set-silence");
     log.innerHTML = "";
-    // The alerts that sounded, newest first, at most ten (block 19, section 6).
+    // Only the alerts that sounded, newest first, at most ten, under the Drops
+    // tab's day headings and in its columns (block 24, section 6; the picture's
+    // page 2).  The silent ones are in the log file, never in this box.
     if (d.silence.none) log.appendChild(el("div", "empty", d.silence.none));
-    d.silence.rows.forEach(function (r) { log.appendChild(judged(r, true)); });
-    // ...and one line folding what they stayed silent about; "show" opens the
-    // whole judged list in place, each with its reason.
-    if (d.silence.folded) {
-      var fold = el("div", "check alertfold");
-      fold.appendChild(el("span", "muted", d.silence.folded + " · "));
-      var list = el("div", "alertsilent");
-      list.hidden = !state.showSilent;
-      fold.appendChild(clicky("linkish", d.silence.show, function () {
-        state.showSilent = !state.showSilent;
-        list.hidden = !state.showSilent;
-        if (state.showSilent && !list.childNodes.length) {
-          d.silence.silent.forEach(function (r) { list.appendChild(judged(r, false)); });
-          window.compassMoney.coinsIn(list);
-        }
-      }, "every drop judged, each with its reason"));
-      log.appendChild(fold);
-      if (state.showSilent) d.silence.silent.forEach(function (r) { list.appendChild(judged(r, false)); });
-      log.appendChild(list);
+    else {
+      var head = el("div", "drow head");
+      d.silence.columns.forEach(function (c) {
+        head.appendChild(el("span", c.key === "icon" ? "nopic" : "d-" + c.key, c.label));
+      });
+      log.appendChild(head);
+      var day = null;
+      d.silence.rows.forEach(function (r) {
+        if (r.day !== day) { day = r.day; log.appendChild(el("div", "dayhead", r.day_words)); }
+        log.appendChild(sounded(r));
+      });
     }
     window.compassMoney.coinsIn($("settings"));
   }
 
-  // One judged drop: the Drops tab's own item chip (the same function), its time,
-  // its worth, and the alert that sounded or the reason none did.
-  function judged(r, sounded) {
-    var line = el("div", "check alertrow-judged");
+  // One alert that sounded, as a row of the Drops tab: the time, the Drops tab's
+  // own item chip (the same function), how many came, what the row is worth, and
+  // what the alert did in the up colour.
+  function sounded(r) {
+    var row = el("div", "drow");
+    row.appendChild(el("span", "d-time", r.at));
     var chip = window.compassDrops && window.compassDrops.itemChip
-      ? window.compassDrops.itemChip(r) : { icon: el("span", "nopic"), what: el("span", "name", r.name) };
-    line.appendChild(chip.icon);
-    line.appendChild(chip.what);
-    line.appendChild(el("span", "state " + (sounded ? "ok" : "notyet"), r.at));
+      ? window.compassDrops.itemChip(r) : { icon: el("span", "nopic"), what: el("span", "d-what", r.name) };
+    row.appendChild(chip.icon);
+    row.appendChild(chip.what);
+    var many = r.quantity === null || r.quantity === undefined ? ""
+      : (r.quantity > 0 ? "+" : "") + Number(r.quantity).toLocaleString("en-US");
+    row.appendChild(el("span", "d-qty", many));
     // A wallet currency has no worth to price: the Drops tab's words stand
     // where the coins would (block 15, section 1b).
-    var detail = r.worth_words ? el("span", "detail") : worth(r.worth, "detail");
-    if (r.worth_words) detail.appendChild(el("span", "muted", r.worth_words));
-    detail.appendChild(window.compassMoney.sentence(" · " + r.said));
-    line.appendChild(detail);
-    return line;
+    var cell = r.worth_words ? el("span", "d-worth") : worth(r.worth, "d-worth");
+    if (r.worth_words) cell.appendChild(el("span", "muted", r.worth_words));
+    row.appendChild(cell);
+    var did = el("span", "d-said");
+    did.appendChild(el("span", "ok", r.said));
+    row.appendChild(did);
+    return row;
   }
 
   function saved(asked, d) {
