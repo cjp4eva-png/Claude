@@ -147,12 +147,14 @@ class KeptApartTests(unittest.TestCase):
         self.assertEqual("sweep 4", self.app._flips_fast[0])
         self.assertEqual("sweep 4", self.app._flips_slow[0])
 
-    def test_the_reloads_start_the_walk(self) -> None:
+    def test_the_prices_sweep_starts_the_walk_and_the_books_sweep_folds_into_it(self) -> None:
+        """One walk per sweep pair (block 26, section 4): the prices sweep starts it; the
+        book sweep of the same mark is read by that walk, and starts none of its own."""
         source = (ROOT / "compass" / "server.py").read_text(encoding="utf-8")
-        for name, then in (("    def _reload_prices", "    def _reload_books"),
-                           ("    def _reload_books", "    def _reload_exchange")):
-            body = source[source.index(name):source.index(then)]
-            self.assertIn("self.flips_are_stale()", body, name)
+        body = source[source.index("    def _reload_prices"):source.index("    def _reload_books")]
+        self.assertIn("self.flips_are_stale()", body)
+        body = source[source.index("    def _reload_books"):source.index("    def _reload_exchange")]
+        self.assertNotIn("self.flips_are_stale()", body)
 
 
 class ThePageTests(unittest.TestCase):

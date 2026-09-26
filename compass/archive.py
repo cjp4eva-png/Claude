@@ -215,18 +215,67 @@ def snapshot_time(path: Path) -> _dt.datetime | None:
 
 
 def newest_whole(kind_dir: Path, *, look_back: int = 12) -> tuple[Path | None, list[Path]]:
-    """The newest finished snapshot of one kind that is whole, and the newer ones that were not."""
+    """The newest finished snapshot of one kind that is whole, and the newer ones that were not.
+
+    The archive keeps a kind's files in day folders (``market/<kind>/<YYYY-MM-DD>/
+    <HHMMSS>-<run>.jsonl.gz``): the newest day folder is looked in first, and the day
+    before only when it holds nothing whole - never a walk and a stat of every file of
+    the kind (block 26, section 4: 15,311 files, asked for 7 kinds every 30 s, 1.7 to
+    2.6 s of the window's processor a minute, and again inside the pricing walk and
+    every plan build).  The answer is the old walk's, file for file: the newest
+    ``look_back`` finished files of the kind, newest first, the first whole one."""
     if not kind_dir.is_dir():
         return None, []
-    from .shared import whole_files
-
-    candidates = whole_files(kind_dir)
     skipped: list[Path] = []
-    for path in reversed(candidates[-look_back:]):
+    looked = 0
+    for path in _newest_first(kind_dir):
+        if looked >= look_back:
+            return None, skipped
+        looked += 1
         if is_whole(path):
             return path, skipped
         skipped.append(path)
     return None, skipped
+
+
+#: A folder's listing, kept while the folder's own write time has not moved: a file
+#: added, renamed or removed in it moves that time (block 26, section 4).
+_LISTED: dict[str, tuple[int, list[tuple[str, bool]]]] = {}
+
+
+def _newest_first(folder: Path) -> Iterator[Path]:
+    """The finished data files under a folder, newest name first, a folder at a time:
+    a day folder is listed only when every newer one has been gone through.  A folder
+    is listed once (os.scandir, whose entries already know whether they are files) and
+    listed again only when its own write time moved - never a stat per file."""
+    import fnmatch
+    import os
+
+    from .shared import whole
+
+    key = str(folder)
+    try:
+        stamp = os.stat(folder).st_mtime_ns
+    except OSError:
+        return
+    held = _LISTED.get(key)
+    if held is not None and held[0] == stamp:
+        entries = held[1]
+    else:
+        try:
+            with os.scandir(folder) as found:
+                entries = sorted(((entry.path, entry.is_dir()) for entry in found
+                                  if entry.is_dir() or (entry.is_file() and fnmatch.fnmatch(entry.name, "*.jsonl*")
+                                                        and whole(entry.name))),
+                                 reverse=True)
+        except OSError:
+            return
+        _LISTED[key] = (stamp, entries)
+    for path, is_dir in entries:
+        if is_dir:
+            yield from _newest_first(Path(path))
+        else:
+            yield Path(path)
 
 
 def incomplete_words(skipped: Iterable[Path], used: Path | None) -> str:

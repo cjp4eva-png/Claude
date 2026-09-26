@@ -79,6 +79,16 @@ class APlannedWorld(unittest.TestCase):
             self.counted.gate.set()
         until(lambda: not self.state.building_plans()[0])
 
+    def a_sweep_that_moved(self) -> None:
+        """A prices sweep in which a price the plans spent moved, an hour after their
+        last build: what builds them again behind the screen since block 26, section 4."""
+        import time as _time
+
+        with self.state.lock:
+            self.state._plans_spent = None
+            self.state._plans_built_at = _time.monotonic() - 3700
+        self.state._reload_prices()
+
     def hold_the_builds(self) -> threading.Event:
         self.counted.gate = threading.Event()
         self.counted.started.clear()
@@ -87,7 +97,7 @@ class APlannedWorld(unittest.TestCase):
 
 class A_KeptStaleAndBuiltBehindTheScreen(APlannedWorld):
     def test_each_throw_away_keeps_them_and_starts_one_build(self) -> None:
-        for name, landed in (("prices", self.state._reload_prices), ("account", self.state._reload_account),
+        for name, landed in (("prices", self.a_sweep_that_moved), ("account", self.state._reload_account),
                              ("recipes", self.state.recipes_changed), ("projects", self.state.forget_the_plans),
                              ("a save", lambda: self.state.save_projects(self.state.project_store()))):
             before = self.counted.calls
@@ -99,10 +109,10 @@ class A_KeptStaleAndBuiltBehindTheScreen(APlannedWorld):
 
     def test_a_move_during_a_build_queues_exactly_one_more(self) -> None:
         gate = self.hold_the_builds()
-        self.state._reload_prices()
+        self.a_sweep_that_moved()
         self.assertTrue(self.counted.started.wait(10))
         for _ in range(3):                                   # three sweeps land during the build
-            self.state._reload_prices()
+            self.a_sweep_that_moved()
         self.assertEqual(1, self.counted.calls, "never a second build beside the first")
         gate.set()
         self.assertTrue(until(lambda: not self.state.building_plans()[0]))
@@ -113,7 +123,7 @@ class A_KeptStaleAndBuiltBehindTheScreen(APlannedWorld):
 class B_TheKeptOnesAreServedMeanwhile(APlannedWorld):
     def test_a_click_during_the_build_is_answered_at_once_with_the_kept_plans(self) -> None:
         gate = self.hold_the_builds()
-        self.state._reload_prices()
+        self.a_sweep_that_moved()
         self.assertTrue(self.counted.started.wait(10))
         started = time.monotonic()
         served = self.state.plans()
@@ -155,7 +165,7 @@ class B_TheKeptOnesAreServedMeanwhile(APlannedWorld):
 class C_OneBuildForTwoAsks(APlannedWorld):
     def test_two_overlapping_asks_with_a_stale_mark_make_one_build(self) -> None:
         self.hold_the_builds()
-        self.state._reload_prices()
+        self.a_sweep_that_moved()
         self.assertTrue(self.counted.started.wait(10))
         answers = []
         asks = [threading.Thread(target=lambda: answers.append(self.state.plans())) for _ in range(2)]

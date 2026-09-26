@@ -98,6 +98,12 @@ class CurrencyRate:
     #: file, because a route walk prices only the currencies it pays in and the
     #: rest keep whatever they had - each figure says for itself how old it is.
     priced_from: str = ""
+    #: The prices its value routes spent, by item id, as they were when it was worked
+    #: out ([buy, sell]); and when that was.  A newer sweep makes it stale only when
+    #: one of THESE moved (block 26, section 4).  None: never recorded (a figure from
+    #: before this, or one not walked - coin, the exchange): it counts as moved.
+    spent_prices: dict[int, list[Any]] | None = None
+    worked_at: str = ""
 
     @property
     def known(self) -> bool:
@@ -134,7 +140,10 @@ class CurrencyRate:
     def to_dict(self) -> dict[str, Any]:
         return {"currency_id": self.currency_id, "name": self.name, "source": self.source,
                 "rungs": [{"amount": r.amount, "spent": r.spent, "value": r.value, "routes": list(r.routes)} for r in self.rungs],
-                "waiting": list(self.waiting), "offers_seen": self.offers_seen, "priced_from": self.priced_from}
+                "waiting": list(self.waiting), "offers_seen": self.offers_seen, "priced_from": self.priced_from,
+                "spent_prices": ({str(k): list(v) for k, v in self.spent_prices.items()}
+                                 if self.spent_prices is not None else None),
+                "worked_at": self.worked_at}
 
     @classmethod
     def from_dict(cls, raw: Mapping[str, Any]) -> "CurrencyRate":
@@ -142,7 +151,11 @@ class CurrencyRate:
                    [Rung(int(r["amount"]), int(r["spent"]), int(r["value"]), tuple(str(x) for x in r.get("routes", ())))
                     for r in raw.get("rungs", [])],
                    [str(w) for w in raw.get("waiting", [])], int(raw.get("offers_seen") or 0),
-                   priced_from=str(raw.get("priced_from") or ""))
+                   priced_from=str(raw.get("priced_from") or ""),
+                   spent_prices=({int(k): list(v) for k, v in raw["spent_prices"].items()
+                                  if str(k).lstrip("-").isdigit()}
+                                 if isinstance(raw.get("spent_prices"), dict) else None),
+                   worked_at=str(raw.get("worked_at") or ""))
 
 
 def mine(path: Path) -> Path:
@@ -806,8 +819,15 @@ def price_routes(graph: "Graph", routes: CurrencyRoutes, *, only: Iterable[int] 
                 # A place to step aside: whoever holds the engine for this walk
                 # lets a waiting plan build have it between two currencies.
                 between()
-            known[cid] = _price_currency(graph, cid, currencies.get(cid, str(cid)), routes.routes[cid], ladder, known)
+            # Which prices this currency's routes read, kept with its figure: a newer
+            # sweep makes it stale only when one of these moved (block 26, section 4).
+            from .loaders import prices_read, spent_prices
+
+            with prices_read() as ids:
+                known[cid] = _price_currency(graph, cid, currencies.get(cid, str(cid)), routes.routes[cid], ladder,
+                                             known)
             known[cid].offers_seen = routes.offers_seen.get(cid, 0)
+            known[cid].spent_prices = spent_prices(graph.market.prices, ids)
             added += 1
         if not added:
             break

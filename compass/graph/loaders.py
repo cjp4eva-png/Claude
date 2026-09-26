@@ -11,9 +11,11 @@ from __future__ import annotations
 import datetime as _dt
 import json
 import re
+import threading
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable, Mapping
+from typing import Any, Iterable, Iterator, Mapping
 
 from gw2api.storage import replace_patiently
 
@@ -353,13 +355,72 @@ class Exchange:
         return None if rung is None else rung.coins_per_gem
 
 
+class _Prices(dict):
+    """The prices of one sweep, by item id - a dict that can say, per thread, which
+    prices a walk read (``prices_read``): the item ids a currency's value route
+    spends and the ones a plan build spends are kept beside what they came to, so a
+    new sweep is judged by whether THOSE prices moved (block 26, section 4)."""
+
+    def get(self, key, default=None):  # noqa: ANN001, ANN201
+        seen = getattr(_READING, "seen", None)
+        if seen is not None:
+            seen.add(key)
+        return super().get(key, default)
+
+    def __getitem__(self, key):  # noqa: ANN001, ANN204
+        seen = getattr(_READING, "seen", None)
+        if seen is not None:
+            seen.add(key)
+        return super().__getitem__(key)
+
+
+_READING = threading.local()
+
+
+@contextmanager
+def prices_read() -> Iterator[set]:
+    """The item ids whose prices this thread reads inside the block, as a set."""
+    was = getattr(_READING, "seen", None)
+    seen: set = set()
+    _READING.seen = seen
+    try:
+        yield seen
+    finally:
+        if was is not None:
+            was |= seen
+        _READING.seen = was
+
+
+def spent_prices(prices: Mapping[int, Any], ids: Iterable[Any]) -> dict[int, list[Any]]:
+    """What each of these prices is now, in the few numbers that say whether it moved."""
+    out: dict[int, list[Any]] = {}
+    for raw in ids:
+        try:
+            item_id = int(raw)
+        except (TypeError, ValueError):
+            continue
+        price = dict.get(prices, item_id) if isinstance(prices, dict) else prices.get(item_id)
+        out[item_id] = [getattr(price, "buy_price", None), getattr(price, "sell_price", None)] if price else [None, None]
+    return out
+
+
+def prices_moved(kept: Mapping[Any, Any] | None, prices: Mapping[int, Any]) -> bool:
+    """Whether any price a walk spent differs now from what it was then.  Never kept
+    (None: a figure from before this was recorded) counts as moved: it is worked out
+    once; kept empty, the walk spent no price, and no sweep moves it."""
+    if kept is None:
+        return True
+    now = spent_prices(prices, kept.keys())
+    return any(list(now.get(int(k)) or [None, None]) != list(v or [None, None]) for k, v in kept.items())
+
+
 @dataclass
 class MarketData:
     """The recorder's latest view of the market, loaded lazily where it is big."""
 
     archive_dir: Path
     exchange: Exchange | None = None
-    prices: dict[int, Price] = field(default_factory=dict)
+    prices: dict[int, Price] = field(default_factory=_Prices)
     price_missing: set[int] = field(default_factory=set)
     tradable: set[int] = field(default_factory=set)
     prices_at: str | None = None
@@ -378,6 +439,11 @@ class MarketData:
     #: On a viewer: DEDICATED-PC's published index, taken when it is for the newest book.
     published_index_dir: Path | None = None
     _scanned: dict[str, int] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        # Whatever it was made with, the prices can say which of them a walk read.
+        if not isinstance(self.prices, _Prices):
+            self.prices = _Prices(self.prices or {})
 
     @classmethod
     def load(cls, archive_dir: str | Path, index_dir: str | Path | None = None, *,

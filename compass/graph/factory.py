@@ -3,6 +3,7 @@ recorder load the same data the same way."""
 
 from __future__ import annotations
 
+import datetime as _dt
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -76,28 +77,60 @@ def build_graph(settings: Settings) -> Graph:
                  journal=state_path(settings, "graph", "pays-for-itself.jsonl"))
 
 
-def stale_currencies(graph: Graph, wanted: Iterable[int] | None = None) -> set[int]:
-    """Which of ``wanted`` were worked out from older prices than this graph holds.
+#: A currency whose spent prices moved is worked out again at most this often
+#: behind the screen; asked for now (the Projects screen, a Get more walk) it is at
+#: once (block 26, section 4; his "2 agreed" of 26 September).
+WALK_AGAIN_SECONDS = 3600.0
 
-    Asked per currency rather than per file: a route walk prices only the currencies
-    it pays in, so the rest keep whatever they had, each with its own age.  With no
-    ``wanted`` the question is asked of every currency that has a rate.
+
+def stale_currencies(graph: Graph, wanted: Iterable[int] | None = None, *, now_asked: bool = False,
+                     now: _dt.datetime | None = None) -> set[int]:
+    """Which of ``wanted`` must be worked out again against the prices this graph holds.
+
+    Stale means MOVED (block 26, section 4): a currency with no figure; or one worked
+    out from an older sweep where a price its value routes actually spent differs now
+    (a compare per item, no walk) - and, behind the screen, only when its last walk was
+    an hour ago or more.  ``now_asked`` (he opened the Projects screen; a Get more walk)
+    drops the hour.  Any new sweep used to make every currency stale: the walk ran after
+    every prices sweep, 29 to 46 s of the window's processor, twelve times an hour.
+    Asked per currency rather than per file: a route walk prices only the currencies it
+    pays in.  With no ``wanted`` the question is asked of every currency with a rate.
     """
+    from .loaders import prices_moved
+
     rates = graph.currency_rates
     prices_at = graph.market.prices_at
     if wanted is not None and not wanted:
         return set()
     if rates is None or not prices_at:
         return set(int(c) for c in wanted) if wanted is not None else set()
+    now = now or _dt.datetime.now(tz=_dt.timezone.utc)
     asking = set(int(c) for c in wanted) if wanted is not None else set(rates.rates)
-    return {cid for cid in asking
-            if rates.rates.get(cid) is None or rates.rates[cid].priced_from != prices_at}
+    stale: set[int] = set()
+    for cid in asking:
+        rate = rates.rates.get(cid)
+        if rate is None:
+            stale.add(cid)
+            continue
+        if rate.priced_from == prices_at or not prices_moved(rate.spent_prices, graph.market.prices):
+            continue
+        if not now_asked:
+            try:
+                walked = _dt.datetime.fromisoformat(rate.worked_at) if rate.worked_at else None
+            except ValueError:
+                walked = None
+            if walked is not None and (now - walked).total_seconds() < WALK_AGAIN_SECONDS:
+                continue
+        stale.add(cid)
+    return stale
 
 
-def rates_are_current(settings: Settings, graph: Graph) -> bool:
-    """Was every saved rate worked out from the prices this graph is holding?"""
+def rates_are_current(settings: Settings, graph: Graph, *, now_asked: bool = False) -> bool:
+    """Does every saved rate stand against the prices this graph is holding (no price
+    it spends moved, or - behind the screen - not within the hour; block 26, 4)?"""
     rates = graph.currency_rates
-    return bool(rates is not None and rates.rates and graph.market.prices_at and not stale_currencies(graph))
+    return bool(rates is not None and rates.rates and graph.market.prices_at
+                and not stale_currencies(graph, now_asked=now_asked))
 
 
 # ------------------------------------------------ the currency routes (1c) --
@@ -229,7 +262,7 @@ def work_out_and_save_routes(settings: Settings, *, force: bool = False) -> dict
 
 def ensure_rates(settings: Settings, graph: Graph, *, only: Iterable[int] | None = None,
                  force: bool = False, save: bool = True,
-                 between: Any = None) -> tuple[CurrencyRates, bool]:
+                 between: Any = None, now_asked: bool = True) -> tuple[CurrencyRates, bool]:
     """What the wallet currencies are worth, worked out from the prices this graph
     already holds.
 
@@ -254,9 +287,9 @@ def ensure_rates(settings: Settings, graph: Graph, *, only: Iterable[int] | None
 
     wanted = None if only is None else set(int(c) for c in only)
     if not force:
-        if wanted is None and rates_are_current(settings, graph):
+        if wanted is None and rates_are_current(settings, graph, now_asked=now_asked):
             return graph.currency_rates, False           # type: ignore[return-value]
-        if wanted is not None and not stale_currencies(graph, wanted):
+        if wanted is not None and not stale_currencies(graph, wanted, now_asked=now_asked):
             return graph.currency_rates or CurrencyRates(), False
     # The routes are read, never written here: the refresh job on the recording
     # PC is their one owner (block 13, section 1c).  Missing or stale, they are
@@ -264,8 +297,10 @@ def ensure_rates(settings: Settings, graph: Graph, *, only: Iterable[int] | None
     routes, _ = routes_for(settings, graph, between=between)
     priced = price_routes(graph, routes, only=wanted, between=between)
     stamp = graph.market.prices_at or ""
+    worked = _dt.datetime.now(tz=_dt.timezone.utc).isoformat()
     for rate in priced.rates.values():
         rate.priced_from = stamp
+        rate.worked_at = worked
     merged = graph.currency_rates if (wanted is not None and graph.currency_rates is not None) else CurrencyRates()
     merged.rates.update(priced.rates)
     merged.computed_at = priced.computed_at
@@ -318,7 +353,7 @@ def currencies_a_plan_pays_in(plans: Iterable[Any], graph: Graph) -> set[int]:
 
 def price_what_the_plans_spend(settings: Settings, graph: Graph, plans: Iterable[Any],
                                *, save: bool = True, between: Any = None,
-                               kept: Iterable[int] = ()) -> tuple[set[int], bool]:
+                               kept: Iterable[int] = (), now_asked: bool = True) -> tuple[set[int], bool]:
     """Work out what these plans pay in, where the saved figure is older than the
     prices in hand.
 
@@ -344,7 +379,7 @@ def price_what_the_plans_spend(settings: Settings, graph: Graph, plans: Iterable
     rates = graph.currency_rates
     first_run = rates is None or not rates.rates
     wanted = currencies_a_plan_pays_in(plans, graph)
-    stale = stale_currencies(graph, wanted)
+    stale = stale_currencies(graph, wanted, now_asked=now_asked)
     if kept and not first_run:
         stale = {cid for cid in stale if not (int(cid) in set(int(c) for c in kept) and rates.get(cid) is not None)}
     if not first_run and not stale:
@@ -358,7 +393,7 @@ def price_what_the_plans_spend(settings: Settings, graph: Graph, plans: Iterable
         # would disagree about the same project.  After that first minute it is
         # only ever the ones this plan pays in, and only the stale ones.
         _, worked_out = ensure_rates(settings, graph, only=None if first_run else stale,
-                                     save=save, between=between)
+                                     save=save, between=between, now_asked=True)
     except Exception:                    # noqa: BLE001 - an old rate with its age beats none
         return stale, False
     return (set(graph.currency_rates.rates) if first_run else stale), worked_out
@@ -386,4 +421,4 @@ def prices_behind_the_rates(graph: Graph, wanted: Iterable[int] | None = None) -
 __all__ = ["build_graph", "load_market", "ensure_rates", "rates_are_current", "stale_currencies", "rates_path", "routes_path",
            "fingerprint_on_disk", "routes_due", "routes_for", "work_out_and_save_routes",
            "state_path", "currencies_a_plan_pays_in", "price_what_the_plans_spend",
-           "prices_behind_the_rates", "BEING_WORKED_OUT"]
+           "prices_behind_the_rates", "BEING_WORKED_OUT", "WALK_AGAIN_SECONDS"]

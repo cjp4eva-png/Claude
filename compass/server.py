@@ -1241,6 +1241,9 @@ class AppState:
                     _, built = self._build_plans(on_project=reading)
                     if built:
                         self._remember_plan_seconds(time.monotonic() - started)
+                        # Said, so a build is counted (block 26, section 4): they ran after
+                        # every prices sweep and nothing in the log said so.
+                        self.log.info("the plans worked out again in %.1f s", time.monotonic() - started)
                 except Exception as exc:                 # noqa: BLE001 - the screen says it, not a crash
                     self.log.warning("the plans could not be worked out: %s", exc, exc_info=True)
                     return
@@ -1313,15 +1316,23 @@ class AppState:
                     return {**self._plans, "store": store}, False
             earned = EarnedTable.load(self.settings.storage.state_directory)
             already_done = {p.name for p in store.finished}
-            plans, reservations = plan_all(store, graph=graph, earned=earned,
-                                           everywhere=self.everywhere(graph),
-                                           forged=forged_at(self.settings.storage.state_directory),
-                                           data=self.requirements(), achievements=self.achievements(),
-                                           index=self.project_index(earned),
-                                           acquisition_text=self.acquisition_text(),
-                                           masteries=self.masteries(), events=self.events(),
-                                           event_facts=self.event_facts(), seen=self.seen_today(),
-                                           on_project=on_project)
+            from .graph.loaders import prices_read, spent_prices
+
+            # Which prices the plans spend, kept with them: a new sweep rebuilds them
+            # only when one of these moved (block 26, section 4).
+            with prices_read() as read:
+                plans, reservations = plan_all(store, graph=graph, earned=earned,
+                                               everywhere=self.everywhere(graph),
+                                               forged=forged_at(self.settings.storage.state_directory),
+                                               data=self.requirements(), achievements=self.achievements(),
+                                               index=self.project_index(earned),
+                                               acquisition_text=self.acquisition_text(),
+                                               masteries=self.masteries(), events=self.events(),
+                                               event_facts=self.event_facts(), seen=self.seen_today(),
+                                               on_project=on_project)
+            with self.lock:
+                self._plans_spent = spent_prices(graph.market.prices, read)
+                self._plans_built_at = time.monotonic()
         shared = project_overlaps(plans, reservations, owned=what_he_holds(self.graph))
         # A goal that turned out to be in the account is finished, and plan_all
         # has just said so; the file has to hear about it too - but only when
@@ -1373,18 +1384,55 @@ class AppState:
         with self.lock:
             return bool(getattr(self, "_pricing_plans", False))
 
-    def _price_the_plans_later(self, graph: Graph, plans: list[Any]) -> None:
-        """Work out what these plans pay in, in the background, once at a time."""
+    def _price_the_plans_later(self, graph: Graph, plans: list[Any], *, now_asked: bool = False) -> None:
+        """Work out what these plans pay in, in the background, once at a time - only
+        the currencies whose spent prices MOVED, at most once an hour, at once when he
+        opens the Projects screen (``now_asked``; block 26, section 4)."""
         rates = graph.currency_rates
         first_run = rates is None or not rates.rates
-        if not first_run and not stale_currencies(graph, currencies_a_plan_pays_in(plans, graph)):
+        if not first_run and not stale_currencies(graph, currencies_a_plan_pays_in(plans, graph),
+                                                  now_asked=now_asked):
             return
         with self.lock:
             if getattr(self, "_pricing_plans", False):
                 return
             self._pricing_plans = True
-        threading.Thread(target=self._run_plan_pricing, args=(graph, plans),
+        threading.Thread(target=self._run_plan_pricing, args=(graph, plans, now_asked),
                          name="compass-plan-rates", daemon=True).start()
+
+    #: The plans are built again for a new sweep at most this often behind the screen:
+    #: when a price they spend moved; at once when he opens the Projects screen.
+    PLANS_AGAIN_SECONDS = 3600.0
+
+    def plans_prices_moved(self, *, now_asked: bool = False) -> bool:
+        """A new prices sweep landed: the plans are built again only when a price they
+        spent moved - and, behind the screen, when their last build was an hour ago or
+        more (block 26, section 4).  They were built again after every sweep, twelve
+        times an hour, on no screen.  True when a build was started."""
+        from .graph.loaders import prices_moved
+
+        with self.lock:
+            graph, spent = self.graph, getattr(self, "_plans_spent", None)
+            built_at = getattr(self, "_plans_built_at", None)
+            kept = self._plans is not None or bool(getattr(self, "_building_plans", False))
+        if graph is None or not kept:
+            return False
+        if spent is not None and not prices_moved(spent, graph.market.prices):
+            return False
+        if not now_asked and built_at is not None and time.monotonic() - built_at < self.PLANS_AGAIN_SECONDS:
+            return False
+        self.plans_are_stale()
+        return True
+
+    def check_the_plans_now(self) -> None:
+        """He opened the Projects screen (block 26, section 4): the prices the plans and
+        their currencies spend are looked at now, with no hour between."""
+        if not self.plans_prices_moved(now_asked=True):
+            with self.lock:
+                built = self._plans
+                graph = self.graph
+            if built and graph is not None:
+                self._price_the_plans_later(graph, list(built["plans"].values()), now_asked=True)
 
     @contextmanager
     def _engine_for_a_plan(self) -> Any:
@@ -1419,21 +1467,32 @@ class AppState:
         finally:
             self._engine_lock.acquire()
 
-    def _run_plan_pricing(self, graph: Graph, plans: list[Any]) -> None:
+    def _run_plan_pricing(self, graph: Graph, plans: list[Any], now_asked: bool = False) -> None:
         started = time.monotonic()
+
+        def figures() -> dict[int, Any]:
+            rates = graph.currency_rates
+            return {cid: [(r.amount, r.spent, r.value) for r in rate.rungs]
+                    for cid, rate in ((rates.rates if rates is not None else {}) or {}).items()}
+
         try:
+            before = figures()
             # Under the same lock as every other walk: pricing a currency walks
             # a value route, which goes through the same one SQLite connection.
             with self._engine_lock:
                 worked, did = price_what_the_plans_spend(self.settings, graph, plans,
-                                                         between=self._step_aside_for_a_plan)
+                                                         between=self._step_aside_for_a_plan,
+                                                         now_asked=now_asked)
             if did:
                 names = ", ".join(sorted(graph.reference.currencies.get(c, str(c)) for c in worked))
-                self.log.info("plan currency rates worked out currencies=%d (%s) seconds=%.1f",
-                              len(worked), names[:300], time.monotonic() - started)
-                # The plans were built on the old rates: worked out again on the
-                # new ones behind the screen, the kept ones served meanwhile.
-                self.plans_are_stale()
+                changed = sorted(cid for cid in worked if figures().get(cid) != before.get(cid))
+                self.log.info("plan currency rates worked out currencies=%d (%s) seconds=%.1f changed=%d",
+                              len(worked), names[:300], time.monotonic() - started, len(changed))
+                # The plans were built on the old rates: worked out again on the new
+                # ones behind the screen, the kept ones served meanwhile - only when a
+                # rate changed (block 26, section 4).
+                if changed:
+                    self.plans_are_stale()
         except Exception as exc:                     # noqa: BLE001 - an old rate beats none
             self.log.warning("plan currency rates could not be worked out: %s", exc)
         finally:
@@ -4736,8 +4795,11 @@ class AppState:
             fresh._book_loaded_for, fresh._scanned = was._book_loaded_for, was._scanned
             fresh.listings_at, fresh.watch_at = was.listings_at, was.watch_at
             self.graph = graph.again_with(market=fresh)
-        self.plans_are_stale()
-        # ...and the flips, fast list then slow walk, behind the screen (block 23, 2).
+        # The plans again only when a price they spend moved, at most once an hour
+        # behind the screen (block 26, section 4).
+        self.plans_prices_moved()
+        # ...and the flips, fast list then slow walk, behind the screen (block 23, 2):
+        # once per sweep pair, started by the prices sweep (block 26, section 4).
         self.flips_are_stale()
         with self._jobs_lock:
             self._jobs.clear()                       # every Get more answer was priced from the old sweep
@@ -4757,8 +4819,10 @@ class AppState:
         with self.lock:
             if self.graph is not None:
                 self.graph = self.graph.again_with(market=fresh)
-        # A new book sweep is the other half of the pair the flips rest on (block 23, 2).
-        self.flips_are_stale()
+        # A new book sweep is the other half of the pair the flips rest on (block 23,
+        # 2) - folded into the walk the prices sweep of its mark starts, never a walk
+        # of its own: one walk per pair, twelve an hour, where every sweep of either
+        # kind started one - 24 pairs an hour (block 26, section 4).
 
     def _reload_exchange(self) -> None:
         """A newer reading of the gem exchange: the gem store's box, and nothing else.
@@ -6616,6 +6680,9 @@ class CompassHandler(BaseHTTPRequestHandler):
                 state.log.info("the page was opened at %s", path)
                 self._file(WEB_DIR / "index.html")
             elif path == "/api/projects":
+                # He opened the Projects screen: the prices the plans spend are looked
+                # at now, with no hour between (block 26, section 4).
+                state.check_the_plans_now()
                 # The stamp before the plans are built (block 15, section 4a): a
                 # change that lands during the build moves it on the next read.
                 stamp_before = state.stamps()["stamps"].get("projects", "")

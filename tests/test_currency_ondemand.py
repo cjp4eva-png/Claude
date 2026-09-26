@@ -32,7 +32,10 @@ class OnDemandRateTests(unittest.TestCase):
         self.assertIs(rates, again)
 
         self.market.prices_at = "2026-09-11T09:00:00+00:00"     # a newer snapshot lands
-        self.assertFalse(rates_are_current(self.settings, self.graph))
+        # Asked now (a typed command, a Get more walk), a figure that may have moved is
+        # worked out again; behind the screen, not within the hour (block 26, section 4).
+        self.assertFalse(rates_are_current(self.settings, self.graph, now_asked=True))
+        self.assertTrue(rates_are_current(self.settings, self.graph))
         _, worked_after = ensure_rates(self.settings, self.graph)
         self.assertTrue(worked_after)
 
@@ -113,7 +116,7 @@ class OnlyWhatTheRoadPaysInTests(unittest.TestCase):
         wanted = set(list(self.graph.currency_rates.rates)[:1])
         self.assertEqual(set(), stale_currencies(self.graph, wanted), "just priced")
         self.market.prices_at = "2026-09-11T09:00:00+00:00"
-        self.assertEqual(wanted, stale_currencies(self.graph, wanted), "new prices: that one is behind")
+        self.assertEqual(wanted, stale_currencies(self.graph, wanted, now_asked=True), "new prices: that one is behind")
         before = dict(self.graph.currency_rates.rates)
         ensure_rates(self.settings_for(), self.graph, only=wanted)
         after = self.graph.currency_rates.rates
