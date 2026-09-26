@@ -299,7 +299,12 @@ PAGE_ERRORS = r"""
   window.fetch = function (u) {
     var p = f.apply(this, arguments);
     p.then(function (r) { if (!r.ok) said("fetch not ok", r.status + " " + String(u)); },
-           function (err) { said("fetch failed", String(u) + " " + err); });
+           function (err) {
+             // A question the page called off itself (its AbortController, block 26,
+             // section 1) is counted apart: it is the page working, not an error.
+             if (err && err.name === "AbortError") { window.__calledOff = (window.__calledOff || 0) + 1; return; }
+             said("fetch failed", String(u) + " " + err);
+           });
     return p;
   };
 })();
@@ -352,9 +357,11 @@ def take(base: str, into: Path, shots: list) -> int:
             time.sleep(2.5)
             shot = page.ask("Page.captureScreenshot", format="png", captureBeyondViewport=False)
             (into / name).write_bytes(base64.b64decode(shot["data"]))
+            called_off = int(page.js("return window.__calledOff || 0;") or 0)
             line = (f"{name}: {(into / name).stat().st_size:,} bytes"
                     f"{'' if waited < 420 else '  (IT NEVER SAID IT WAS READY)'}; "
-                    f"{errors_words(page.js('return window.__pageErrors || [];') or [])}")
+                    f"{errors_words(page.js('return window.__pageErrors || [];') or [])}"
+                    f"{f'; questions the page called off itself: {called_off}' if called_off else ''}")
             lines.append(line)
             print(line)
         finally:

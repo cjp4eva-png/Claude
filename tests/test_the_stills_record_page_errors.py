@@ -31,9 +31,13 @@ class FakePage:
             return {"data": base64.b64encode(b"a png").decode()}
         return {}
 
+    called_off = 0
+
     def js(self, script: str):  # noqa: ANN201
         if "__pageErrors" in script:
             return FakePage.errors
+        if "__calledOff" in script:
+            return FakePage.called_off
         return True
 
 
@@ -45,8 +49,8 @@ def answered(request, timeout=None):  # noqa: ANN001, ANN201
 
 
 class TheStillsRecordPageErrorsTests(unittest.TestCase):
-    def take(self, errors: list) -> str:
-        FakePage.asked, FakePage.errors = [], errors
+    def take(self, errors: list, called_off: int = 0) -> str:
+        FakePage.asked, FakePage.errors, FakePage.called_off = [], errors, called_off
         into = temp_root()
         with mock.patch.object(stills, "Devtools", FakePage), \
                 mock.patch.object(stills.urllib.request, "urlopen", side_effect=answered), \
@@ -67,6 +71,13 @@ class TheStillsRecordPageErrorsTests(unittest.TestCase):
                           {"kind": "unhandledrejection", "text": "TypeError: compassMoney is undefined"}])
         self.assertIn("page errors: 2: did not load: SCRIPT http://127.0.0.1:1/static/money.js; "
                       "unhandledrejection: TypeError: compassMoney is undefined", said)
+
+    def test_a_question_the_page_called_off_is_counted_apart(self) -> None:
+        # Block 26, section 1: the Drops tab calls off a question a newer one replaces
+        # (its AbortController) - the page working, not a page error.
+        self.assertRegex(self.take([], called_off=2),
+                         r"^6-drops\.png: 5 bytes; page errors: 0; questions the page called off itself: 2\n$")
+        self.assertIn('err.name === "AbortError"', stills.PAGE_ERRORS)
 
     def test_the_recorder_hears_the_four_kinds(self) -> None:
         for kind in ('"error"', '"unhandledrejection"', "console.error", '"fetch not ok"', '"fetch failed"',
