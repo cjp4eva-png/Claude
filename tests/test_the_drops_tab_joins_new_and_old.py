@@ -213,8 +213,9 @@ class AMapNobodyHeardTests(unittest.TestCase):
         self.assertEqual("Babyrasta", row["who"])
 
     def test_a_drop_the_window_placed_names_its_map(self) -> None:
-        placed = SimpleNamespace(map_id=1330, x=1.0, y=2.0, z=3.0, said="from the game")
-        heard = events_of([a_line(f"{DAY}T17:00:00.1234567Z", {DUST: 5}, where=lambda c, a: placed)])[0]
+        # The game's own reading, this second (a Reading since block 26, section 5).
+        placed = lambda c, a: droprecord.Reading(map_id=1330, x=1.0, y=2.0, z=3.0, at=a, from_the_game=True)  # noqa: E731
+        heard = events_of([a_line(f"{DAY}T17:00:00.1234567Z", {DUST: 5}, where=placed)])[0]
         row = screen.row_of(heard, classify(heard))
         self.assertEqual("", row["map_not_known"])
         self.assertEqual("Babyrasta · Hearth's Glow", row["who"])
@@ -433,12 +434,13 @@ class TheWindowReadsTheRecordTests(unittest.TestCase):
         self.root = temp_root()
         self.app = AppState(make_settings(self.root))
         self.app.graph = a_graph()
-        placed = SimpleNamespace(map_id=1330, x=1.0, y=2.0, z=3.0, said="from the game")
+        # The game's own reading, this second (a Reading since block 26, section 5).
+        placed = lambda c, a: droprecord.Reading(map_id=1330, x=1.0, y=2.0, z=3.0, at=a, from_the_game=True)  # noqa: E731
         now = _dt.datetime.now(tz=UTC).replace(microsecond=0)
         self.stamp = lambda s: (now - _dt.timedelta(seconds=s)).strftime("%Y-%m-%dT%H:%M:%S") + ".1234567Z"  # noqa: E731
         path = droprecord.record_path(self.app.settings.storage.state_directory)
         path.parent.mkdir(parents=True, exist_ok=True)
-        lines = [a_line(self.stamp(60), {DUST: 3}, ordinal=1, where=lambda c, a: placed),
+        lines = [a_line(self.stamp(60), {DUST: 3}, ordinal=1, where=placed),
                  a_line(self.stamp(30), {VIAL: 2}, ordinal=2)]
         with path.open("w", encoding="utf-8") as out:
             for line in lines:

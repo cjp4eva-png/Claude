@@ -2547,6 +2547,34 @@ def _the_compass_recorder(args: argparse.Namespace, settings: Settings) -> int:
     return 0
 
 
+def cmd_drops_fill_maps(args: argparse.Namespace) -> int:
+    """The map of the old map-less lines of this PC's drop record, from the tracks it
+    keeps, by the rule the listeners place a drop by now (block 26, section 5)."""
+    from .droprecord import fill_maps
+
+    settings = load_settings(args.config)
+    try:
+        said = fill_maps(settings.storage.state_directory, reference_dir=settings.reference.directory,
+                         write=not args.dry_run)
+    except ValueError as exc:
+        print(f"{BAD} {exc}")
+        return 2
+    print(f"{OK} the drop record: {said['record']}")
+    print(f"  lines {said['lines']:,}, without a map {said['mapless']:,}, filled {said['filled']:,}, "
+          f"left {said['mapless'] - said['filled']:,}")
+    for why, many in sorted(said["left"].items()):
+        print(f"    left because {why}: {many:,}")
+    for day, tally in sorted(said["by_day"].items()):
+        print(f"  {day}: without a map {tally['mapless']:,}, filled {tally['filled']:,}")
+    if said["written"]:
+        print(f"{OK} written anew; the record as it was is kept beside it: {said['backup']}")
+    elif args.dry_run:
+        print("  (a dry run: nothing written)")
+    else:
+        print("  nothing to write")
+    return 0
+
+
 def cmd_recorder_task(args: argparse.Namespace) -> int:
     """The one logon task of the Compass Recorder (block 23, section 3e).
 
@@ -2836,6 +2864,10 @@ def build_parser() -> argparse.ArgumentParser:
                                       "(on the PC that records: the Compass Recorder)")
     p.add_argument("--quiet", action="store_true", help="log to the file only")
     p.set_defaults(func=cmd_health)
+    p = sub.add_parser("drops-fill-maps", help="fill the map of the drop record's old map-less lines from the "
+                                               "tracks this PC keeps (block 26)")
+    p.add_argument("--dry-run", action="store_true", help="count what would be filled, write nothing")
+    p.set_defaults(func=cmd_drops_fill_maps)
     p = sub.add_parser("recorder-task", help="the Compass Recorder's logon task: --install registers it and removes "
                                              "the three it replaces; --remove removes it")
     which = p.add_mutually_exclusive_group(required=True)

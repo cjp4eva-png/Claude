@@ -1531,6 +1531,8 @@ class MarketRecorder:
         self.compass_positions.stop()
         if self.drf is not None:
             self.drf.stop()
+        if getattr(self, "drop_builder", None) is not None:
+            self.drop_builder.stop()                # a line held for its map goes to the writer map-less
         if getattr(self, "drop_writer", None) is not None:
             self.drop_writer.stop()                 # every line heard, written before it goes
         self.moves_folder.stop()
@@ -1570,13 +1572,15 @@ class MarketRecorder:
             return
         line = self.drop_builder.build(message, hearing)
         if line is not None:
-            self.drop_writer.put(line)
+            # Written now - or, for a drop in the reader's hole, once the packet after
+            # it lands, or map-less after a minute (block 26, section 5).
+            self.drop_builder.when_whole(line, self.drop_writer.put)
 
     def _drop_where(self, character: str, heard_at: _dt.datetime) -> Any:
-        """Where the character was: the last position packet from that character's
-        machine within one second of the drop being heard here, else not known
-        (block 17, section 5)."""
-        from .droprecord import FROM_A_PACKET, PACKET_SECONDS, Where
+        """The newest position packet from that character's machine, as a reading
+        (``droprecord.place`` decides what it places - block 26, section 5); None
+        where no packet of that character has come."""
+        from .droprecord import Reading
 
         best = None
         for ear in (self.compass_positions, self.positions):
@@ -1584,14 +1588,13 @@ class MarketRecorder:
             if found is None:
                 continue
             position, arrived = found
-            age = (heard_at - arrived).total_seconds()
-            if abs(age) <= PACKET_SECONDS and (best is None or arrived > best[1]):
-                best = (position, arrived, age)
+            if best is None or arrived > best[1]:
+                best = (position, arrived)
         if best is None:
             return None
-        position, _, age = best
-        return Where(map_id=position.map_id, x=position.x, y=position.y, z=position.z,
-                     said=FROM_A_PACKET.format(age=max(0.0, age), machine=position.machine))
+        position, arrived = best
+        return Reading(map_id=position.map_id, x=position.x, y=position.y, z=position.z, at=arrived,
+                       machine=position.machine)
 
     def _start_merging(self) -> None:
         """What the other PCs wrote down is folded into his files here, once a minute."""

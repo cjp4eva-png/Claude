@@ -27,10 +27,18 @@ lay-out:
   arithmetic, and two candidates with nothing to tell them apart claim nothing
   (``explain_coin``, asked by a reader - a record is never edited to add it).
 * The map and the position: on the PC he plays on, the window's own reading of
-  the game at that moment; on DEDICATED-PC the last position packet from that
-  character's machine within one second; else not known.  A fractal is named
-  by its own name, from the wiki's map id (compass/curated/fractal_maps.json):
-  the API calls all 25 "Fractals of the Mists".
+  the game; on DEDICATED-PC the position packets from that character's machine.
+  ONE rule for both (``place``, block 26, section 5): a reading within
+  READING_SECONDS of the drop places it at once; a drop that fell in a hole
+  between two readings of the same map gets that map, whatever the hole - a map
+  cannot change without a loading screen the reader sees - with the nearer
+  reading's position and its age said; a hole across a map change, or no reading
+  within HOLD_SECONDS on either side, is not known.  The reading after the drop
+  is not there when the message arrives, so such a line is HELD (``Builder.when_
+  whole``) until it lands, then written whole, once - or written map-less at
+  HOLD_SECONDS; the record stays one line per drop.  A fractal is named by its
+  own name, from the wiki's map id (compass/curated/fractal_maps.json): the API
+  calls all 25 "Fractals of the Mists".
 * Every line says which PC heard it.  What it was worth is Compass's price - the
   higher of what buyers pay and what the vendor pays (``drop_price``, block 24)
   - worked out at the screen, never stamped into the record.
@@ -59,11 +67,17 @@ DROP = "drop"
 RECONNECT_SECONDS = 120.0
 #: How far back the messages heard are remembered, for telling a repeat.
 REMEMBERED = 5000
-#: On DEDICATED-PC, how old the last position packet may be (the block's second).
-PACKET_SECONDS = 1.0
-#: On the playing PC, how old the window's own last reading may be: it sends one
-#: a second while the game ticks.
-OWN_READING_SECONDS = 2.0
+#: How near the drop a reading must be to place it at once - on DEDICATED-PC a
+#: packet from the playing PC, on the playing PC the window's own reading of the
+#: game: one number for both (block 26, section 5; it was 1.0 for a packet and 2.0
+#: for the playing PC's own reading, and both answered "not known" for a drop that
+#: fell in the reader's hole of 2.6 s - the Celestial Rascal Coat of 26 September).
+READING_SECONDS = 2.0
+#: A drop in a hole waits this long for the reading after it; a reading further
+#: than this from the drop, on either side, places nothing.
+HOLD_SECONDS = 60.0
+#: How often a held line looks for the reading after it.
+LOOK_EVERY_SECONDS = 0.25
 #: Coin's own currency id.
 COIN_ID = 1
 #: How far apart a coin movement and the trade that explains it may be.
@@ -72,6 +86,10 @@ TRADE_MINUTES = 15
 #: Where a line's map and position came from.
 FROM_THE_GAME = "the game on this PC"
 FROM_A_PACKET = "a position packet {age:.1f} s old from {machine}"
+#: ...and for a drop placed across a hole between two readings of the same map, the
+#: nearer reading and its age (block 26, section 5).
+FROM_THE_GAME_READING = FROM_THE_GAME + ", a reading {age:.1f} s old"
+FROM_A_READING = "a reading {age:.1f} s old from {machine}"
 
 #: Every line carries every one of these (the contract's "every row whole").
 FIELDS: tuple[str, ...] = ("kind", "key", "drop_key", "at", "character", "magic_find", "items", "currencies",
@@ -176,22 +194,265 @@ class Where:
     said: str = ""
 
 
+@dataclass(frozen=True)
+class Reading:
+    """One reading of where a character was: the playing PC's own read of the game
+    (``from_the_game``), or a packet DEDICATED-PC heard from that PC; ``at`` is when
+    it was read (for a packet, when it arrived)."""
+
+    map_id: int | None
+    x: float | None
+    y: float | None
+    z: float | None
+    at: _dt.datetime
+    machine: str = ""
+    from_the_game: bool = False
+
+    def where(self, age: float, *, hole: bool) -> Where:
+        if self.from_the_game:
+            said = FROM_THE_GAME_READING.format(age=age) if hole else FROM_THE_GAME
+        else:
+            said = (FROM_A_READING if hole else FROM_A_PACKET).format(age=age, machine=self.machine)
+        return Where(map_id=self.map_id, x=self.x, y=self.y, z=self.z, said=said)
+
+
+#: What ``place`` answers for a drop in a hole whose reading after has not landed.
+WAIT = "wait for the reading after"
+
+
+#: Why a drop stayed not known, in the fill's counts (block 26, section 5).
+NO_READING_BEFORE = "no reading within 60 s before it"
+NO_READING_AFTER = "no reading within 60 s after it"
+A_MAP_CHANGE = "the hole spans a map change"
+
+
+def place(before: Reading | None, after: Reading | None, heard_at: _dt.datetime) -> Where | str | None:
+    """Where a drop was: ONE rule, in one place, for DEDICATED-PC's packets and the
+    playing PC's own readings alike (block 26, section 5).
+
+    A reading within READING_SECONDS of the drop places it at once.  Otherwise a
+    drop between two readings of the SAME map gets that map, whatever the hole - a
+    map cannot change without a loading screen the reader sees - with the position
+    of the nearer reading and its age said; ``WAIT`` while the reading after has not
+    landed.  A hole across a map change, or no reading within HOLD_SECONDS on either
+    side, places nothing (None)."""
+    return placed(before, after, heard_at)[0]
+
+
+def placed(before: Reading | None, after: Reading | None,
+           heard_at: _dt.datetime) -> tuple[Where | str | None, str]:
+    """``place``, with why a drop was not placed (the fill command counts them)."""
+    if before is None:
+        return None, NO_READING_BEFORE
+    age = (heard_at - before.at).total_seconds()
+    if abs(age) <= READING_SECONDS:
+        return before.where(max(0.0, age), hole=False), ""
+    if age > HOLD_SECONDS:
+        return None, NO_READING_BEFORE
+    if after is None:
+        return WAIT, NO_READING_AFTER
+    later = (after.at - heard_at).total_seconds()
+    if later < 0 or later > HOLD_SECONDS:
+        return None, NO_READING_AFTER
+    if after.map_id is None or after.map_id != before.map_id:
+        return None, A_MAP_CHANGE
+    nearer, age = (before, age) if age <= later else (after, later)
+    return nearer.where(age, hole=True), ""
+
+
+# ------------------------------------------------------ the old lines' maps ----
+
+#: What the fill command calls the copy it keeps of the record before it writes.
+BEFORE_FILL = ".before-maps-filled-"
+
+
+def _readings_on(state_dir: Path, machine: str, day: str, *, own: bool) -> dict[str, list[Reading]]:
+    """Every reading of one day, by character (casefolded), oldest first: the playing
+    PC's own track (``own``: positions/own/<machine>/) or the packets this PC heard
+    (positions/<day>.jsonl)."""
+    from .maps.own import own_folder
+    from .maps.position import folder_of
+
+    path = (own_folder(state_dir, machine) if own else folder_of(state_dir)) / f"{day}.jsonl"
+    out: dict[str, list[Reading]] = {}
+    if not path.is_file():
+        return out
+    with path.open(encoding="utf-8", errors="replace") as handle:
+        for text in handle:
+            try:
+                row = json.loads(text)
+                where = row.get("position") or {}
+                at = _dt.datetime.fromisoformat(str(row.get("arrived_at") or where.get("at")))
+            except (ValueError, TypeError, AttributeError):
+                continue
+            character = str(where.get("character") or "").casefold()
+            if not character:
+                continue
+            if at.tzinfo is None:
+                at = at.replace(tzinfo=_dt.timezone.utc)
+            out.setdefault(character, []).append(Reading(
+                map_id=where.get("map_id"), x=where.get("x"), y=where.get("y"), z=where.get("z"), at=at,
+                machine=str(where.get("machine") or machine), from_the_game=own))
+    for rows in out.values():
+        rows.sort(key=lambda r: r.at)
+    return out
+
+
+def fill_maps(state_dir: str | Path, *, reference_dir: str | Path | None = None, write: bool = True,
+              now: _dt.datetime | None = None, log: Any = None) -> dict[str, Any]:
+    """The map of every map-less line of this PC's drop record, from the tracks this
+    PC keeps, by ``place`` - the rule the listeners place a drop by now (block 26,
+    section 5), from every reading of the character this PC keeps: each playing PC's
+    own track (merged onto DEDICATED-PC; the hearing PC's own reads as "the game on
+    this PC") and the packets this PC heard.  The file is written anew, under its
+    lock, beside a copy of it as it was (the two newest copies kept); nothing outside
+    the state folder is read or written.  The counts: lines, map-less, filled, and
+    why each of the rest stayed not known - by day and by the PC that heard it."""
+    import bisect
+    import dataclasses
+    import shutil
+
+    from . import records
+
+    state = Path(state_dir).resolve()
+    path = record_path(state).resolve()
+    if state not in path.parents:
+        raise ValueError(f"{path} is not inside the store its settings name ({state})")
+    name_of = map_namer(reference_dir)
+    counts: dict[str, Any] = {"record": str(path), "lines": 0, "mapless": 0, "filled": 0, "left": {},
+                              "by_day": {}, "written": False, "backup": ""}
+    if not path.is_file():
+        return counts
+    cache: dict[tuple[str, str, bool], dict[str, list[Reading]]] = {}
+
+    from .maps.own import OWN_DIRNAME
+    from .maps.position import folder_of
+
+    own_root = folder_of(state) / OWN_DIRNAME
+    playing = sorted(p.name for p in own_root.iterdir() if p.is_dir()) if own_root.is_dir() else []
+
+    def readings(machine: str, day: str, character: str) -> list[Reading]:
+        """Every reading of the character around that day: each playing PC's own track
+        (the hearing PC's own is the game on this PC; another's, a reading from it)
+        and the packets this PC heard."""
+        rows: list[Reading] = []
+        stamp = _dt.date.fromisoformat(day)
+        for one in (stamp - _dt.timedelta(days=1), stamp, stamp + _dt.timedelta(days=1)):
+            for source, own in [(name, True) for name in playing] + [("", False)]:
+                key = (source, one.isoformat(), own)
+                if key not in cache:
+                    cache[key] = _readings_on(state, source, one.isoformat(), own=own)
+                for found in cache[key].get(character, []):
+                    game = own and source.upper() == machine
+                    rows.append(found if found.from_the_game == game
+                                else dataclasses.replace(found, from_the_game=game))
+        rows.sort(key=lambda r: r.at)
+        return rows
+
+    with records.FileLock(path):
+        texts = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        out: list[str] = []
+        for text in texts:
+            try:
+                row = json.loads(text)
+            except ValueError:
+                out.append(text)
+                continue
+            if not isinstance(row, dict) or row.get("kind") != DROP:
+                out.append(text)
+                continue
+            counts["lines"] += 1
+            if row.get("map_id") is not None:
+                out.append(text)
+                continue
+            counts["mapless"] += 1
+            machine = str(row.get("machine") or "").upper()
+            try:
+                heard = _dt.datetime.fromisoformat(str(row.get("heard_at")))
+            except ValueError:
+                out.append(text)
+                continue
+            day = heard.astimezone(_dt.timezone.utc).date().isoformat()
+            tally = counts["by_day"].setdefault(f"{heard.astimezone().date().isoformat()} {machine}",
+                                                {"mapless": 0, "filled": 0})
+            tally["mapless"] += 1
+            rows = readings(machine, day, str(row.get("character") or "").casefold())
+            times = [r.at for r in rows]
+            at = bisect.bisect_right(times, heard)
+            before = rows[at - 1] if at > 0 else None
+            after = rows[at] if at < len(rows) else None
+            where, why = placed(before, after, heard)
+            if not isinstance(where, Where):
+                why = why or NO_READING_AFTER
+                counts["left"][why] = counts["left"].get(why, 0) + 1
+                out.append(text)
+                continue
+            row["map_id"] = where.map_id
+            row["map_name"] = name_of(where.map_id) if where.map_id is not None else None
+            row["position"] = {"x": where.x, "y": where.y, "z": where.z} if where.x is not None else None
+            row["where_from"] = where.said
+            counts["filled"] += 1
+            tally["filled"] += 1
+            out.append(json.dumps(row, default=str))
+        if write and counts["filled"]:
+            stamp = (now or _dt.datetime.now(tz=_dt.timezone.utc)).strftime("%Y%m%d-%H%M%S")
+            backup = path.with_name(path.name + BEFORE_FILL + stamp)
+            shutil.copy2(path, backup)
+            counts["backup"] = str(backup)
+            fresh = path.with_name(path.name + ".filling")
+            fresh.write_text("\n".join(out) + "\n", encoding="utf-8")
+            from gw2api.storage import replace_patiently
+
+            replace_patiently(fresh, path)
+            counts["written"] = True
+            for old in sorted(path.parent.glob(path.name + BEFORE_FILL + "*"))[:-2]:
+                old.unlink()
+    if log is not None:
+        log.info("drop record maps filled %s", {k: v for k, v in counts.items() if k != "by_day"})
+    return counts
+
+
+@dataclass(eq=False)
+class _Held:
+    """A line in a hole, waiting for the reading after it."""
+
+    line: dict[str, Any]
+    then: Callable[[dict[str, Any]], None]
+    before: Reading
+    heard_at: _dt.datetime
+    character: str
+
+
 class Builder:
     """A heard frame to a drop line, in memory (section 5).
 
-    ``where(character, heard_at)`` answers the map and the position, or None;
-    ``map_name(map_id)`` the map's name.  One builder per listener: it remembers
-    the messages heard lately, by connection, to tell a repeat after a
-    reconnect."""
+    ``where(character, heard_at)`` answers the newest ``Reading`` of that character
+    this PC has, or None; ``map_name(map_id)`` the map's name.  The line is placed
+    by ``place``; one in a hole is held by ``when_whole`` until the reading after it
+    lands.  One builder per listener: it remembers the messages heard lately, by
+    connection, to tell a repeat after a reconnect."""
 
-    def __init__(self, *, machine: str, where: Callable[[str, _dt.datetime], Where | None] | None = None,
+    def __init__(self, *, machine: str, where: Callable[[str, _dt.datetime], Reading | None] | None = None,
                  map_name: Callable[[int | None], str | None] | None = None,
-                 reconnect_seconds: float = RECONNECT_SECONDS) -> None:
+                 reconnect_seconds: float = RECONNECT_SECONDS, hold_seconds: float = HOLD_SECONDS,
+                 now: Callable[[], _dt.datetime] | None = None, look_every: float = LOOK_EVERY_SECONDS) -> None:
         self.machine = str(machine).upper()
         self.where = where or (lambda character, at: None)
         self.map_name = map_name or (lambda map_id: None)
         self.reconnect_seconds = float(reconnect_seconds)
+        self.hold_seconds = float(hold_seconds)
+        self.now = now or (lambda: _dt.datetime.now(tz=_dt.timezone.utc))
+        self.look_every = float(look_every)
         self._heard: collections.deque[tuple[str, str, _dt.datetime]] = collections.deque(maxlen=REMEMBERED)
+        #: Lines built in a hole, by key, until ``when_whole`` takes them; then held.
+        self._waiting: dict[str, tuple[Reading, _dt.datetime, str]] = {}
+        self._held: list[_Held] = []
+        self._lock = threading.Lock()
+        self._thread: threading.Thread | None = None
+        self._stop = threading.Event()
+        #: What the held lines came to, for the tests and the report.
+        self.placed_after = 0
+        self.written_mapless = 0
 
     def build(self, message: Any, hearing: Any) -> dict[str, Any] | None:
         """The line for one data message, or None for anything else."""
@@ -204,25 +465,113 @@ class Builder:
         key = drop_key(drop.character, at7, items, currencies)
         repeated = self._a_repeat(key, hearing)
         self._heard.append((key, str(hearing.connection), hearing.arrived_at))
-        found = None
-        try:
-            found = self.where(drop.character, hearing.arrived_at)
-        except Exception:  # noqa: BLE001 - no position is the not-known value, never a lost drop
-            found = None
-        map_id = found.map_id if found is not None else None
-        return {
+        before = self._reading(drop.character, hearing.arrived_at)
+        placed = place(before, None, hearing.arrived_at)
+        line: dict[str, Any] = {
             "kind": DROP, "key": f"drflive:{hearing.connection}:{hearing.ordinal}", "drop_key": key,
             "at": at7, "character": drop.character, "magic_find": drop.magic_find,
             "items": items, "currencies": currencies,
             "container": container_of(items, currencies),
             "possibly_repeated": repeated,
-            "map_id": map_id, "map_name": self.map_name(map_id) if map_id is not None else None,
-            "position": ({"x": found.x, "y": found.y, "z": found.z}
-                         if found is not None and found.x is not None else None),
-            "where_from": found.said if found is not None else None,
+            "map_id": None, "map_name": None, "position": None, "where_from": None,
             "seen_by": [self.machine], "machine": self.machine,
             "heard_at": hearing.arrived_at.astimezone(_dt.timezone.utc).isoformat(),
         }
+        if isinstance(placed, Where):
+            self._fill(line, placed)
+        elif placed == WAIT and before is not None:
+            with self._lock:
+                self._waiting[line["key"]] = (before, hearing.arrived_at, drop.character)
+        return line
+
+    def _reading(self, character: str, at: _dt.datetime) -> Reading | None:
+        try:
+            found = self.where(character, at)
+        except Exception:  # noqa: BLE001 - no position is the not-known value, never a lost drop
+            return None
+        return found if isinstance(found, Reading) else None
+
+    def _fill(self, line: dict[str, Any], where: Where) -> None:
+        line["map_id"] = where.map_id
+        line["map_name"] = self.map_name(where.map_id) if where.map_id is not None else None
+        line["position"] = {"x": where.x, "y": where.y, "z": where.z} if where.x is not None else None
+        line["where_from"] = where.said
+
+    # -- the lines in a hole (block 26, section 5) --------------------------------
+
+    def when_whole(self, line: dict[str, Any], then: Callable[[dict[str, Any]], None]) -> bool:
+        """``then(line)`` now, when the line is whole; for a line built in a hole, once
+        the reading after it lands (its map filled in by ``place``) or, at the latest,
+        HOLD_SECONDS after it was heard, map-less.  Called once per line, always.
+        True when the line was held."""
+        with self._lock:
+            waiting = self._waiting.pop(str(line.get("key")), None)
+            if waiting is not None:
+                before, heard_at, character = waiting
+                self._held.append(_Held(line, then, before, heard_at, character))
+                if self._thread is None:
+                    self._stop.clear()
+                    self._thread = threading.Thread(target=self._run, name="compass-drop-holder", daemon=True)
+                    self._thread.start()
+        if waiting is None:
+            then(line)
+            return False
+        return True
+
+    @property
+    def holding(self) -> int:
+        with self._lock:
+            return len(self._held)
+
+    def _run(self) -> None:
+        while not self._stop.wait(self.look_every):
+            self.look()
+            with self._lock:
+                if not self._held:
+                    self._thread = None
+                    return
+
+    def look(self, now: _dt.datetime | None = None) -> int:
+        """Each held line: placed by the reading after it if that has landed, written
+        map-less if it has waited HOLD_SECONDS.  How many were handed on."""
+        now = now or self.now()
+        with self._lock:
+            held = list(self._held)
+        done: list[tuple[_Held, Where | None]] = []
+        for one in held:
+            after = self._reading(one.character, now)
+            if after is not None and after.at > one.heard_at:
+                placed = place(one.before, after, one.heard_at)
+                done.append((one, placed if isinstance(placed, Where) else None))
+            elif (now - one.heard_at).total_seconds() >= self.hold_seconds:
+                done.append((one, None))
+        if not done:
+            return 0
+        with self._lock:
+            for one, _ in done:
+                if one in self._held:
+                    self._held.remove(one)
+        for one, where in done:
+            if where is not None:
+                self._fill(one.line, where)
+                self.placed_after += 1
+            else:
+                self.written_mapless += 1
+            one.then(one.line)
+        return len(done)
+
+    def stop(self) -> None:
+        """Every line still held goes on map-less, now: a stop never loses one (the
+        recorder and the window call this before their writer's own stop)."""
+        self._stop.set()
+        with self._lock:
+            held, self._held = list(self._held), []
+            thread, self._thread = self._thread, None
+        for one in held:
+            self.written_mapless += 1
+            one.then(one.line)
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(2.0)
 
     def _a_repeat(self, key: str, hearing: Any) -> bool:
         """Heard on a connection that followed a lost one, soon after it opened,
@@ -376,7 +725,7 @@ def fold(lines: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
 
 def _one(hearings: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     def rank(line: Mapping[str, Any]) -> int:
-        if line.get("where_from") == FROM_THE_GAME:
+        if str(line.get("where_from") or "").startswith(FROM_THE_GAME):
             return 0
         return 1 if line.get("map_id") is not None else 2
 
@@ -613,4 +962,6 @@ def measure(state_dir: str | Path) -> dict[str, int]:
 
 __all__ = ["KIND", "DROP", "FIELDS", "Builder", "Writer", "Where", "stamp7", "event_key", "drop_key", "archive_priced",
            "container_of", "fractal_names", "map_namer", "record_path", "read_lines", "fold", "events_of",
-           "explain_coin", "measure", "FROM_THE_GAME", "FROM_A_PACKET", "RECONNECT_SECONDS"]
+           "explain_coin", "measure", "FROM_THE_GAME", "FROM_A_PACKET", "FROM_THE_GAME_READING", "FROM_A_READING",
+           "RECONNECT_SECONDS", "READING_SECONDS", "HOLD_SECONDS", "Reading", "place", "placed", "WAIT",
+           "fill_maps", "NO_READING_BEFORE", "NO_READING_AFTER", "A_MAP_CHANGE"]

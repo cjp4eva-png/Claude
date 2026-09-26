@@ -68,7 +68,7 @@ class AStream:
         parsed = drf.parse(payload)
         line = self.builder.build(parsed, hearing) if parsed is not None else None
         if line is not None:
-            self.writer.put(line)
+            self.builder.when_whole(line, self.writer.put)
 
     def run(self) -> list[dict]:
         self.listener.run()
@@ -80,8 +80,8 @@ class AStream:
 class TheStreamBecomesTheRecordTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        def where(character, at):  # noqa: ANN001, ANN202 - the fractal's map for the last drop only
-            return droprecord.Where(map_id=955, x=1.0, y=2.0, z=3.0, said=droprecord.FROM_THE_GAME) \
+        def where(character, at):  # noqa: ANN001, ANN202 - the game's own reading, this second
+            return droprecord.Reading(map_id=955, x=1.0, y=2.0, z=3.0, at=at, from_the_game=True) \
                 if character == "Babyrasta" else None
         cls.stream = AStream(where)
         cls.lines = cls.stream.run()
@@ -166,15 +166,18 @@ class ThePositionOnDedicatedPcTests(unittest.TestCase):
         arrived = heard - _dt.timedelta(seconds=age)
         return SimpleNamespace(latest_of=lambda character: (position, arrived) if character == "Babyrasta" else None)
 
-    def test_a_packet_0_4_seconds_old_gives_the_map_and_one_3_seconds_old_does_not(self) -> None:
+    def test_a_packet_0_4_seconds_old_gives_the_map_and_one_3_seconds_old_waits_for_the_next(self) -> None:
+        """The one rule (block 26, section 5): a packet within READING_SECONDS places the
+        drop at once; one 3 s old leaves it in a hole, waiting for the packet after it."""
         from compass.market import MarketRecorder
 
         heard = _dt.datetime(2026, 9, 23, 23, 50, 2, tzinfo=UTC)
         fresh = SimpleNamespace(compass_positions=self.ear(0.4, heard), positions=None)
-        said = MarketRecorder._drop_where(fresh, "Babyrasta", heard)
+        said = droprecord.place(MarketRecorder._drop_where(fresh, "Babyrasta", heard), None, heard)
         self.assertEqual((1206, "a position packet 0.4 s old from CHINO-DESKTOP"), (said.map_id, said.said))
         stale = SimpleNamespace(compass_positions=self.ear(3.0, heard), positions=None)
-        self.assertIsNone(MarketRecorder._drop_where(stale, "Babyrasta", heard), "not known")
+        self.assertEqual(droprecord.WAIT,
+                         droprecord.place(MarketRecorder._drop_where(stale, "Babyrasta", heard), None, heard))
 
     def test_a_drop_with_no_position_carries_the_not_known_value(self) -> None:
         builder = droprecord.Builder(machine="DEDICATED-PC")

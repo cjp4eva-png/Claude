@@ -17,8 +17,11 @@ from __future__ import annotations
 
 import datetime as _dt
 import json
+import os
+import queue
 import socket
 import threading
+import time
 from typing import Any, Callable
 
 #: The default destination: the home network's broadcast address.
@@ -50,18 +53,25 @@ def packet_of(block: Any, machine: str, at: _dt.datetime) -> dict[str, Any]:
 
 
 class Sender:
-    """One thread: once a second, while the game ticks here, one packet out.
+    """One thread that does nothing else: once a second, on the second, while the
+    game ticks here, one reading and one packet out (block 26, section 5).
 
     ``reader`` is a compass.maps.mumble.Reader (a test hands in one reading a
-    fixture block); ``on_packet`` is told every packet sent, for the window's
-    own track and the game-session records (block 16, section 6).
+    fixture block).  ``on_read`` is told each reading at once, on this thread, and
+    must be quick (the drop record's newest reading); ``on_packet`` - the window's
+    own track and the game-session records (block 16, section 6), which write to
+    disk - and ``on_quiet`` are told on a thread of their own, so a slow disk or a
+    busy window never holds the next reading up: the playing PC skipped a beat
+    about every 11 seconds (331 holes of 1.5 to 30 s on 25 September), and a drop
+    that fell in one had no map.
     """
 
     def __init__(self, *, reader: Any, send_to: str = BROADCAST, port: int = 41327, machine: str = "",
                  logger: Any = None, now: Callable[[], _dt.datetime] | None = None,
                  every_seconds: float = EVERY_SECONDS,
                  on_packet: Callable[[dict[str, Any], Any], None] | None = None,
-                 on_quiet: Callable[[_dt.datetime], None] | None = None) -> None:
+                 on_quiet: Callable[[_dt.datetime], None] | None = None,
+                 on_read: Callable[[dict[str, Any]], None] | None = None) -> None:
         self.reader = reader
         self.send_to = str(send_to or BROADCAST)
         self.port = int(port)
@@ -71,11 +81,25 @@ class Sender:
         self.every = float(every_seconds)
         self.on_packet = on_packet
         self.on_quiet = on_quiet
+        self.on_read = on_read
         self.sent = 0
         self.problem = ""
         self._sock: socket.socket | None = None
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
+        #: What the reading thread hands on, for the thread that writes it down.
+        self._after: "queue.Queue[tuple[str, Any, Any] | None]" = queue.Queue()
+        self._after_thread: threading.Thread | None = None
+        #: The beats this sender's own schedule missed (a reading later than the next second).
+        self.late = 0
+        # While the tests' guard names a folder (every test, every scratch window), no
+        # packet goes to the real feed ports: his recorder listens there, and a scratch
+        # window's packet would be a position in his store (block 26, section 5).
+        from gw2api.settings import PATHS_ONLY_UNDER_ENV
+
+        if self.port in (41326, 41327) and os.environ.get(PATHS_ONLY_UNDER_ENV):
+            self.port = 9
+            self.send_to = "127.0.0.1"
 
     def machine(self) -> str:
         if not self._machine:
@@ -98,19 +122,17 @@ class Sender:
             self._sock = sock
         return self._sock
 
-    def once(self) -> dict[str, Any] | None:
-        """Send one packet if the game is ticking; never raises."""
+    def once(self, *, handed_on: bool = False) -> dict[str, Any] | None:
+        """Read the game once and send one packet if it is ticking; never raises.
+        What writes it down is told at once here, or on its own thread (``handed_on``,
+        as the running sender does)."""
         try:
             packet, block = self.packet()
         except Exception as exc:  # noqa: BLE001 - a block that will not read is a quiet second
             self.problem = f"the game's block could not be read: {exc}"
             return None
         if packet is None:
-            if self.on_quiet is not None:
-                try:
-                    self.on_quiet(self.now())
-                except Exception:  # noqa: BLE001
-                    pass
+            self._hand_on("quiet", self.now(), None, handed_on)
             return None
         try:
             data = json.dumps(packet, allow_nan=False).encode("utf-8")
@@ -119,32 +141,74 @@ class Sender:
             self.problem = ""
         except (OSError, ValueError) as exc:
             self.problem = f"the position could not be sent to {self.send_to}:{self.port}: {exc}"
+        if self.on_read is not None:
+            try:
+                self.on_read(packet)
+            except Exception:  # noqa: BLE001 - the drop record's reading is never why a packet is not sent
+                pass
+        self._hand_on("packet", packet, block, handed_on)
+        return packet
+
+    def _hand_on(self, what: str, first: Any, second: Any, later: bool) -> None:
+        if later:
+            self._after.put((what, first, second))
+        else:
+            self._tell(what, first, second)
+
+    def _tell(self, what: str, first: Any, second: Any) -> None:
+        if what == "quiet":
+            if self.on_quiet is not None:
+                try:
+                    self.on_quiet(first)
+                except Exception:  # noqa: BLE001
+                    pass
+            return
         if self.on_packet is not None:
             try:
-                self.on_packet(packet, block)
+                self.on_packet(first, second)
             except Exception as exc:  # noqa: BLE001 - the record is never why a packet is not sent
                 if self.log is not None:
                     self.log.warning("the window's own position record failed: %s", exc)
-        return packet
 
     def start(self) -> None:
         if self._thread is not None:
             return
         self._stop.clear()
+        self._after_thread = threading.Thread(target=self._write_down, name="compass-position-record", daemon=True)
+        self._after_thread.start()
         self._thread = threading.Thread(target=self._run, name="compass-position-sender", daemon=True)
         self._thread.start()
         if self.log is not None:
             self.log.info("position sender ready: to %s udp/%d while the game runs here", self.send_to, self.port)
 
     def _run(self) -> None:
-        while not self._stop.wait(self.every):
-            self.once()
+        """On the second, whatever the last reading cost: the next one is due one
+        second after the last was due, never one second after it ended."""
+        due = time.monotonic() + self.every
+        while not self._stop.wait(max(0.0, due - time.monotonic())):
+            self.once(handed_on=True)
+            due += self.every
+            now = time.monotonic()
+            if due < now:
+                self.late += 1
+                due = now + self.every
+
+    def _write_down(self) -> None:
+        while True:
+            said = self._after.get()
+            if said is None:
+                return
+            self._tell(*said)
 
     def stop(self) -> None:
         self._stop.set()
         if self._thread is not None:
             self._thread.join(timeout=3.0)
             self._thread = None
+        if self._after_thread is not None:
+            self._after.put(None)
+            self._after_thread.join(timeout=3.0)
+            self._after_thread = None
         if self._sock is not None:
             try:
                 self._sock.close()

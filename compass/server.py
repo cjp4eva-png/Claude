@@ -4991,7 +4991,7 @@ class AppState:
             self._started_tick = None
         self._sender = Sender(reader=reader, send_to=window.position_send_to,
                               port=window.position_port, logger=self.log,
-                              on_packet=self._own_position, on_quiet=self._game_quiet)
+                              on_packet=self._own_position, on_quiet=self._game_quiet, on_read=self._own_reading)
         self._sender.start()
 
     def _own_record(self) -> Any:
@@ -5005,10 +5005,14 @@ class AppState:
                                           started_tick=getattr(self, "_started_tick", None))
         return found
 
-    def _own_position(self, packet: Mapping[str, Any], block: Any) -> None:
-        """Each packet the window sends is also a row of this PC's own track - and
-        the position a drop heard this second is given (block 17, section 5)."""
+    def _own_reading(self, packet: Mapping[str, Any]) -> None:
+        """The newest reading of the game, the moment it is read: the position a drop
+        heard now is placed by (block 17, section 5; block 26, section 5)."""
         self._last_own = (dict(packet), utc_now())
+
+    def _own_position(self, packet: Mapping[str, Any], block: Any) -> None:
+        """Each packet the window sends is also a row of this PC's own track, written
+        on the sender's own writing thread (block 26, section 5)."""
         self._own_record().packet(packet, block)
 
     def _game_quiet(self, now: _dt.datetime) -> None:
@@ -5026,6 +5030,8 @@ class AppState:
             self.drf.stop()
         if getattr(self, "own_reads", None) is not None:
             self.own_reads.stop()
+        if getattr(self, "drop_builder", None) is not None:
+            self.drop_builder.stop()                # a line held for its map goes to the writer map-less
         if getattr(self, "drop_writer", None) is not None:
             self.drop_writer.stop()                 # every line heard, written before it goes
         if self.copy_keeper is not None:
@@ -5063,13 +5069,52 @@ class AppState:
         if line is None:
             return
         # The verdict and the sound first, in memory, then the record's write,
-        # then the alerts' log: nothing here waits on a disk (section 4d).
+        # then the alerts' log: nothing here waits on a disk (section 4d).  A drop
+        # that fell in the reader's hole is judged and sounded at once like any other;
+        # its line is written once the reading after it lands, with its map, or
+        # map-less after a minute (block 26, section 5).
         fired = self.heard_at_once(line)
-        self.drop_writer.put(line)
+        self.drop_builder.when_whole(line, self._drop_line_whole)
         self._write_the_alerts_log(fired)
         reads = getattr(self, "own_reads", None)
         if reads is not None:
             reads.heard_a_drop()
+
+    def _drop_line_whole(self, line: Mapping[str, Any]) -> None:
+        """A heard line, whole: to the record's writer - and a line that waited in the
+        reader's hole and found its map puts it on today's rows too (block 26, 5)."""
+        self.drop_writer.put(line)
+        if line.get("map_id") is not None:
+            self._today_map_found(line)
+
+    def _today_map_found(self, line: Mapping[str, Any]) -> None:
+        """The map of a drop placed after it was heard: its rows in today's kept day
+        take the map the record line now carries, in place (block 26, section 5)."""
+        import dataclasses
+
+        from .drops import KIND_FOLDED
+        from .screens import drops as screen
+
+        prefix = f"{line.get('key')}:"
+        with self._today_done:
+            kept = self._today
+            if kept is None:
+                return
+            fresh: dict[str, dict[str, Any]] = {}
+            verdicts = []
+            for event, verdict in kept["verdicts"]:
+                if str(event.dedup_key).startswith(prefix) and event.map_id is None:
+                    event = dataclasses.replace(event, map_id=line.get("map_id"),
+                                                map_name=str(line.get("map_name") or ""))
+                    if verdict.kind != KIND_FOLDED:
+                        fresh[event.dedup_key] = screen.row_of(event, verdict)
+                verdicts.append((event, verdict))
+            if not fresh:
+                return
+            self._today_seq += 1
+            self._today = {**kept, "verdicts": verdicts,
+                           "rows": [fresh.get(str(row.get("key")), row) for row in kept["rows"]],
+                           "seq": self._today_seq}
 
     # -- heard at once (block 17, section 6) ------------------------------------
 
@@ -5236,21 +5281,20 @@ class AppState:
         threading.Thread(target=run, name="compass-follow-drops", daemon=True).start()
 
     def _drop_where(self, character: str, heard_at: _dt.datetime) -> Any:
-        """Where he was: this window's own reading of the game, the packet it sent
-        this second (block 17, section 5) - the character's own, no older than two
-        seconds; else not known."""
-        from .droprecord import FROM_THE_GAME, OWN_READING_SECONDS, Where
+        """This window's newest reading of the game - the packet it sent - as a reading
+        of the character's own (``droprecord.place`` decides what it places: block 26,
+        section 5); None where there is none of that character."""
+        from .droprecord import Reading
+        from .processes import machine_name
 
         kept = getattr(self, "_last_own", None)
         if kept is None:
             return None
         packet, at = kept
-        if abs((heard_at - at).total_seconds()) > OWN_READING_SECONDS:
-            return None
         if character and str(packet.get("character") or "").casefold() != character.casefold():
             return None
-        return Where(map_id=packet.get("map_id"), x=packet.get("x"), y=packet.get("y"), z=packet.get("z"),
-                     said=FROM_THE_GAME)
+        return Reading(map_id=packet.get("map_id"), x=packet.get("x"), y=packet.get("y"), z=packet.get("z"),
+                       at=at, machine=machine_name(), from_the_game=True)
 
     def drf_status(self) -> dict[str, Any] | None:
         listener = getattr(self, "drf", None)
