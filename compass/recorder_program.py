@@ -82,7 +82,9 @@ EVENTS_KEPT = 50
 MENU_BUTTON = "···"
 MENU_LABEL = "menu"
 MENU_TITLE_STOP = "stop the recording"
-MENU_TITLE_START = "start the recording"
+#: ...and while stopped, the picture's own words (its script, picture.js line 98; block 25,
+#: section 5).
+MENU_TITLE_START = "start the recording again"
 STOP = "Stop recording"
 START = "Start recording"
 #: The rows while he has stopped the recording: muted, never red - red is for a

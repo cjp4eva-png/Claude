@@ -331,7 +331,7 @@ class ThePageTests(unittest.TestCase):
         self.assertEqual(("stopped", "muted", True), (drf["chip"], drf["tone"], drf["muted"]))
         self.assertEqual(f"stopped with the recorder at {clock} · nothing is heard until you start it again",
                          drf["saying"])
-        self.assertEqual(("···", "menu", "start the recording", [("start", "Start recording", True)]),
+        self.assertEqual(("···", "menu", "start the recording again", [("start", "Start recording", True)]),
                          (said["menu"]["button"], said["menu"]["label"], said["menu"]["title"],
                           [(i["key"], i["label"], i["enabled"]) for i in said["menu"]["items"]]))
         program.start_recording()

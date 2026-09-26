@@ -374,7 +374,8 @@ dialog .err{color:var(--down);font-size:12px}
 .hsaying.bad{color:var(--down)}
 /* A job he stopped himself: muted, never red (block 23, section 3d). */
 .hsaying.muted{color:var(--muted)}
-.hchip-muted{color:var(--muted);border-color:var(--line)}
+/* ...its chip drawn in the muted colour, border too: the picture's stylesheet (block 25, 5). */
+.hchip-muted{color:var(--muted);border-color:var(--muted)}
 .hstate.muted{color:var(--muted)}
 /* The Compass Recorder's menu (the picture's page 1, block 24 section 5): the "···"
    button at the top right of the header line, which keeps room for it on the
