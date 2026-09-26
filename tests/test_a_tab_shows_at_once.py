@@ -147,7 +147,7 @@ class EveryTabGoesThroughTheOneReadTests(unittest.TestCase):
         source = (WEB / "drops.js").read_text(encoding="utf-8")
         self.assertIn("function appendWhatLanded()", source)
         self.assertIn("return appendWhatLanded();", source)
-        self.assertIn("if (!was || was.since !== d.since || was.until !== d.until || was.which !== d.which) state.showAllDays = {};",
+        self.assertIn("if (!was || was.since !== d.since || was.until !== d.until || was.which !== d.which) state.shownOf = {};",
                       source, "the folds stay when the same day is read again")
 
 

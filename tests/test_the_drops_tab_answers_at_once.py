@@ -95,6 +95,18 @@ class TodayIsKeptTests(unittest.TestCase):
         self.assertEqual(judged + 1, self.count.judged)
         self.assertEqual("", rows_of(said)[0]["waiting"], "he held none: a drop at once")
 
+    def test_the_line_above_the_days_moves_with_what_lands(self) -> None:
+        """Block 24, section 7: the answer that appends carries the count line in the
+        whole tab's words, for the rows the tab now shows."""
+        self.app.heard_at_once(a_line(message(now_stamp(-2), {DAGGER: 1})))
+        held = self.app.drops_screen()
+        newest = max(row["at"] for row in rows_of(held))
+        self.app.heard_at_once(a_line(message(now_stamp(), {DUST: 3}), ordinal=2))
+        fresh = self.app.drops_since(day=today(), after=newest)
+        self.assertNotEqual(held["count"], fresh["count"])
+        self.assertEqual(self.app.drops_screen()["count"], fresh["count"])
+        self.assertTrue(fresh["count"].startswith("2 shown today"), fresh["count"])
+
     def test_since_returns_only_what_landed_after_the_stamp(self) -> None:
         self.app.heard_at_once(a_line(message(now_stamp(-2), {DAGGER: 1})))
         held = self.app.drops_screen()

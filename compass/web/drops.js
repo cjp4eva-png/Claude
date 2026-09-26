@@ -12,10 +12,14 @@
   "use strict";
   var $ = function (id) { return document.getElementById(id); };
   var state = { data: null, since: "", until: "", filter: "", search: "", worth: 0,
-                datesSet: false, typing: null, open: false, controls: null, searchedFor: "",
-                // Which days he has opened out past the newest fifty; forgotten
-                // whenever a new answer arrives, like every other fold.
-                showAllDays: {},
+                // The tick box "use these dates" (block 24, section 7): off when the
+                // tab opens - today, and a search across every recorded day; ticked,
+                // the two boxes rule the range.  Kept on a return to the tab.
+                useDates: false, typing: null, open: false, controls: null, searchedFor: "",
+                // How many rows of each day are on the screen: the newest 300, and
+                // 300 more at each press of the fold; forgotten whenever a new day
+                // or filter arrives, like every other fold.
+                shownOf: {},
                 // The live feed (block 10, section 9): the newest row this page
                 // holds, the keys it has already drawn, and the timer that asks
                 // for what has landed since.  Nothing polls unless this PC is
@@ -44,21 +48,24 @@
 
   function load() {
     var q = [];
-    if (state.since) q.push("from=" + encodeURIComponent(state.since));
-    if (state.until) q.push("to=" + encodeURIComponent(state.until));
+    // The dates go up only while the tick box is ticked.
+    if (state.useDates && state.since) q.push("from=" + encodeURIComponent(state.since));
+    if (state.useDates && state.until) q.push("to=" + encodeURIComponent(state.until));
     if (state.filter) q.push("filter=" + encodeURIComponent(state.filter));
     if (state.search) q.push("q=" + encodeURIComponent(state.search));
     if (state.worth) q.push("worth=" + state.worth);
-    if (state.datesSet) q.push("dates=set");
+    if (state.useDates) q.push("dates=set");
     return api("/api/drops" + (q.length ? "?" + q.join("&") : "")).then(function (d) {
       var was = state.data;
       state.data = d;
       state.stamp = d.stamp || "";
       // A new day or a new filter: folded again.  The same day read again
       // keeps the folds he opened (block 15, section 4a).
-      if (!was || was.since !== d.since || was.until !== d.until || was.which !== d.which) state.showAllDays = {};
-      state.since = d.since;
-      state.until = d.until;
+      if (!was || was.since !== d.since || was.until !== d.until || was.which !== d.which) state.shownOf = {};
+      if (state.useDates) {
+        state.since = d.since;
+        state.until = d.until;
+      }
       state.filter = d.which || "all";
       rememberWhatIsOnScreen(d);
       render(d);
@@ -133,14 +140,16 @@
     day.rows = mine.concat(day.rows);
     day.shown = (day.shown || 0) + mine.length;
     day.read = (day.read || 0) + mine.length;
-    // What landed is above the fold, not behind it: the fold keeps the same
-    // tail it had rather than hiding the rows he is waiting for.
-    if (day.at_first) day.at_first += mine.length;
+    // What landed goes on top and counts inside the rows already shown: the
+    // oldest shown row slides under the fold, whose count grows by one (his
+    // words, block 24 section 7: the drops that land count inside the 300).
     if (fresh.counted !== null && fresh.counted !== undefined) day.recorded = fresh.counted;
     day.drops = (day.drops || 0) + mine.filter(function (r) { return r.kind === "drop"; }).length;
-    // The heading is the server's words, worked out from the same rows.
+    // The heading and the line above the days are the server's words, worked
+    // out from the same rows (block 24, section 7: the line moves too).
     if (fresh.heading) day.heading = fresh.heading;
     if (fresh.read_at) day.read_at = fresh.read_at;
+    if (fresh.count && d.since === d.until && d.since === fresh.day) d.count = fresh.count;
     render(d);
   }
 
@@ -178,22 +187,30 @@
     if (d.none) body.appendChild(el("div", "empty", d.none));
     if (d.empty) { body.appendChild(el("div", "empty", d.empty)); return; }
     // Grouped by day, each day with its own heading and its own counts, and the
-    // newest fifty of it on the screen with the shared fold under them: a day of
-    // his holds hundreds of rows, and no list in Compass scrolls for hundreds
-    // (block 5, section 5).
+    // newest 300 of it on the screen with the fold under them: "300 more" (or how
+    // many are left), and how many are folded, in the muted colour; each press
+    // opens 300 more (block 24, section 7; block 5, section 5).
     (d.days || []).forEach(function (one) {
       if (!one.rows.length) return;
       body.appendChild(el("div", "dayhead", one.heading));
-      var first = state.showAllDays[one.day] ? one.rows.length : (one.at_first || one.rows.length);
+      // 300 shown, or 300 more for each press: a day of fewer rows shows them all,
+      // and a drop landing on it adds to them rather than folding one away.
+      var first = Math.min(one.rows.length, state.shownOf[one.day] || d.fold_at || one.rows.length);
       one.rows.slice(0, first).forEach(function (r) { body.appendChild(rowOf(d, r)); });
-      if (one.more && !state.showAllDays[one.day]) {
-        var fold = el("button", "fold", one.more_words);
+      var folded = one.rows.length - first;
+      if (folded > 0) {
+        var line = el("div", "foldrow");
+        var fold = el("button", "fold",
+                      d.more_word.replace("{count}", Math.min(d.fold_at, folded).toLocaleString("en-US")));
         fold.type = "button";
         fold.addEventListener("click", function () {
-          state.showAllDays[one.day] = true;
+          state.shownOf[one.day] = first + d.fold_at;
           render(d);
         });
-        body.appendChild(fold);
+        line.appendChild(fold);
+        line.appendChild(el("span", "muted", (one.day === d.today ? d.folded_today : d.folded_that_day)
+                                                 .replace("{folded}", folded.toLocaleString("en-US"))));
+        body.appendChild(line);
       }
     });
     window.compassMoney.coinsIn($("drops"));
@@ -213,15 +230,31 @@
     if (!state.controls || !box.contains(state.controls.find)) {
       box.innerHTML = "";
       var pickers = [];
+      // The tick box before the two date boxes (block 24, section 7): off, the
+      // boxes are greyed and show today; ticked, they rule the range and a search
+      // stays inside it; unticked again, the tab returns to today.
+      var tick = el("label", "tick");
+      var ticked = el("input");
+      ticked.type = "checkbox";
+      ticked.id = "use-these-dates";
+      ticked.checked = state.useDates;
+      tick.appendChild(ticked);
+      tick.appendChild(document.createTextNode(" " + d.use_these_dates));
+      ticked.addEventListener("change", function () {
+        state.useDates = ticked.checked;
+        state.since = state.useDates ? (pickers[0].el.value || d.today) : "";
+        state.until = state.useDates ? (pickers[1].el.value || d.today) : "";
+        load();
+      });
+      box.appendChild(tick);
       [["since", d.from_label], ["until", d.to_label]].forEach(function (pair) {
         box.appendChild(el("span", "muted", pair[1]));
         var picker = el("input", "datebox");
         picker.type = "date";
         picker.setAttribute("aria-label", pair[1]);
         picker.addEventListener("change", function () {
+          if (!state.useDates) return;
           state[pair[0]] = picker.value;
-          // Once he has set a date himself, a search stays inside it.
-          state.datesSet = true;
           load();
         });
         box.appendChild(picker);
@@ -254,7 +287,8 @@
     }
     var c = state.controls;
     c.pickers.forEach(function (p) {
-      if (document.activeElement !== p.el) p.el.value = d[p.key] || "";
+      p.el.disabled = !state.useDates;
+      if (document.activeElement !== p.el) p.el.value = state.useDates ? (d[p.key] || "") : (d.today || "");
     });
     c.matched.textContent = state.searchedFor ? matchWords(d) : "";
   }
@@ -273,7 +307,6 @@
     if (!said && !state.search) return;     // nothing to clear
     state.search = said;
     state.searchedFor = said;
-    if (!said && !state.datesSet) { state.since = ""; state.until = ""; }
     load();
   }
 

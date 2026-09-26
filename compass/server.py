@@ -2163,9 +2163,13 @@ class AppState:
                              recorded_by_day={day: kept["counted"]} if kept.get("counted") is not None else {},
                              read_at_by_day={day: read_at} if read_at else {})
         heading = (built.get("days") or [{}])[0].get("heading", "")
+        # The line above the days, for the day the page shows, in the same words the
+        # whole tab is built with: it moves with every append (block 24, section 7).
         return {"day": day, "rows": rows, "live": reader.live_here,
                 "newest": max((str(r.get("at") or "") for r in kept["rows"]), default=after),
                 "counted": kept.get("counted"), "read_at": read_at, "heading": heading,
+                "count": screen.count_words(rows=built.get("shown", 0), drops=built.get("drops", 0), since=day,
+                                            until=day, now=utc_now(), present=reader.archive.present),
                 "today_judged": kept["built"]}
 
     def drops_since(self, *, day: str = "", after: str = "", which: str = "",
@@ -2213,13 +2217,15 @@ class AppState:
         counted = fresh.get("counted")
         recorded = (int(counted) + heard_since if counted else len(whole)) + len(ours)
         read_at = _clock(_utc(fresh.get("read_at"))) if fresh.get("read_at") else ""
+        drops = sum(1 for r in on_screen if r.get("kind") == screen.KIND_DROP)
         return {"day": day, "rows": kept, "live": reader.live_here,
                 "newest": max((str(r.get("at") or "") for r in whole), default=after),
                 "counted": fresh.get("counted"), "read_at": read_at,
                 "heading": screen.day_heading(
                     day, shown=len(on_screen), read=len(together), recorded=recorded,
-                    drops=sum(1 for r in on_screen if r.get("kind") == screen.KIND_DROP),
-                    read_at=read_at, now=utc_now())}
+                    drops=drops, read_at=read_at, now=utc_now()),
+                "count": screen.count_words(rows=len(on_screen), drops=drops, since=day, until=day, now=utc_now(),
+                                            present=reader.archive.present)}
 
     #: How far back the Drops tab will list days.  The recorder started on
     #: 2026-09-10; this is generous enough that a search across "every recorded

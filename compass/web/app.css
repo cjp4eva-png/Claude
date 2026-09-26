@@ -588,7 +588,7 @@ dialog .err{color:var(--down);font-size:12px}
 .drow .gicon,.drow .nopic{margin-right:0}
 .drow .d-what{flex:1 1 280px;min-width:0}
 .drow .d-qty{flex:0 0 74px;text-align:right;font-variant-numeric:tabular-nums}
-.drow .d-worth{flex:0 0 110px;text-align:right;font-variant-numeric:tabular-nums}
+.drow .d-worth{flex:0 0 150px;text-align:right;font-variant-numeric:tabular-nums}
 /* The words in the worth column - "vendor" after the coins, "not priced" - in
    the muted colour, a size down (block 24, section 1; the picture's page 3). */
 .drow .d-worth .muted{font-size:12px}
@@ -606,6 +606,13 @@ dialog .err{color:var(--down);font-size:12px}
 #drops .fold{background:none;border:0;color:var(--accent);cursor:pointer;font:inherit;
              font-size:12px;padding:8px;text-align:left;display:block;width:100%}
 #drops .fold:hover{text-decoration:underline}
+/* The fold under a day: "300 more", and beside it how many are folded, muted
+   (block 24, section 7; the picture's page 3). */
+.foldrow{display:flex;align-items:center;gap:10px;padding:8px}
+#drops .foldrow .fold{width:auto;display:inline-block;padding:6px 0;font-size:inherit}
+/* The tick box "use these dates", and the two date boxes greyed while it is off. */
+.dcontrols .tick{display:inline-flex;align-items:center;gap:6px;color:var(--text);white-space:nowrap}
+.dcontrols .datebox[disabled]{color:var(--muted);opacity:.7}
 /* The four controls: the range, the search and the floor on worth. */
 .dcontrols{display:flex;align-items:center;gap:8px;padding:8px;font-size:13px;flex-wrap:wrap;
            border-top:1px solid var(--line)}

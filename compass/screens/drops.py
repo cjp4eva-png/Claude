@@ -156,13 +156,19 @@ READ_AT = "read at {clock}"
 DAY_CAPPED = ("{day} · {shown:,} of the newest {read:,} read, out of {recorded:,} recorded "
               "that day · {drops:,} drops among them")
 SHOW = "show"
-#: How many of a day's rows are on the screen before the fold.  Every other list
-#: in Compass shows a few rows and folds the rest; this tab listed all 274 of
-#: 17 September's drops, and the owner asked for the same shape here
-#: (17 September, block 5 section 5).
-FOLD_AT = 50
-#: The fold's words, the same ones every other fold in Compass uses.
-MORE = "{count:,} more"
+#: How many of a day's rows are on the screen before the fold, and how many more
+#: each press of the fold opens (block 24, section 7; the picture's page 3: 50 was
+#: block 5's, when a day held a few hundred rows; his days hold six thousand).
+FOLD_AT = 300
+#: The fold's words: the button - "300 more", or how many are left when fewer -
+#: and beside it, in the muted colour, how many of the day are folded.  The page
+#: fills the same words in as he opens the fold and as drops land.
+MORE = "{count} more"
+FOLDED_TODAY = "{folded} folded today"
+FOLDED_THAT_DAY = "{folded} folded that day"
+#: The tick box before the two date boxes: off, the tab shows today and a search
+#: looks across every recorded day; ticked, the boxes rule the range.
+USE_THESE_DATES = "use these dates"
 #: When the archive is not there at all.
 NO_ARCHIVE = ("Black Box's archive is not being read on this computer, so there is nothing "
               "to show yet.")
@@ -445,15 +451,39 @@ def _heading(words: str, shown: int, read: int, recorded: int, drops: int,
     return f"{said} · {READ_AT.format(clock=read_at)}" if read_at else said
 
 
-def _fold_of(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    """How many of this day's rows are on the screen, and what the fold says.
+def more_words(folded: int) -> str:
+    """The fold's button: "300 more", or "108 more" when only 108 are left."""
+    return MORE.format(count=f"{min(FOLD_AT, int(folded)):,}")
 
-    The rows themselves all travel: the fold opens in place, without asking the
-    window for the day again.
+
+def folded_words(folded: int, *, is_today: bool) -> str:
+    """"6,108 folded today", "7,170 folded that day"."""
+    return (FOLDED_TODAY if is_today else FOLDED_THAT_DAY).format(folded=f"{int(folded):,}")
+
+
+def _fold_of(rows: Sequence[Mapping[str, Any]], *, is_today: bool = False) -> dict[str, Any]:
+    """How many of this day's rows are on the screen at first, and what the fold says.
+
+    The rows themselves all travel: the fold opens 300 more in place, without
+    asking the window for the day again.
     """
     more = max(0, len(rows) - FOLD_AT)
     return {"at_first": min(len(rows), FOLD_AT), "more": more,
-            "more_words": MORE.format(count=more) if more else ""}
+            "more_words": more_words(more) if more else "",
+            "folded_words": folded_words(more, is_today=is_today) if more else ""}
+
+
+def count_words(*, rows: int, drops: int, since: str, until: str, now: _dt.datetime | None = None,
+                present: bool = True, swapped: bool = False, bad_date: str = "") -> str:
+    """The line above the days: "6,408 shown today · 3,933 drops among them", and what
+    it adds.  Written here alone - by the whole tab's build and by the answer that
+    appends what landed, so the line moves with every append (block 24, section 7)."""
+    return (COUNT.format(rows=rows, when=_range_words(since, until, now), drops=drops)
+            + ("" if present else f" · {MISSING}")
+            # A range given the wrong way round used to be swapped in
+            # silence, so the answer was about a range he never asked for.
+            + (f" · {WRONG_WAY_ROUND}" if swapped else "")
+            + (f" · {NOT_A_DATE.format(said=bad_date)}" if bad_date else ""))
 
 
 def day_heading(day: str, *, shown: int, read: int, recorded: int, drops: int,
@@ -534,7 +564,7 @@ def build(feed: Sequence[tuple[str, Sequence[tuple[Event, Verdict]]]] = (), *,
             "heading": _heading(words, len(kept), len(rows), recorded, drops,
                                 read_at=str((read_at_by_day or {}).get(day) or "")),
             "read_at": str((read_at_by_day or {}).get(day) or ""),
-            **_fold_of(kept),
+            **_fold_of(kept, is_today=day == today(now)),
         })
     # A trade on a day Black Box recorded nothing still happened.
     for day in sorted(ours, reverse=True):
@@ -547,7 +577,7 @@ def build(feed: Sequence[tuple[str, Sequence[tuple[Event, Verdict]]]] = (), *,
         days.append({"day": day, "words": words, "rows": kept, "shown": len(kept),
                      "recorded": len(rows), "read": len(rows), "drops": 0,
                      "heading": _heading(words, len(kept), len(rows), len(rows), 0),
-                     **_fold_of(kept)})
+                     **_fold_of(kept, is_today=day == today(now))})
     days.sort(key=lambda d: d["day"], reverse=True)
 
     return {
@@ -564,13 +594,11 @@ def build(feed: Sequence[tuple[str, Sequence[tuple[Event, Verdict]]]] = (), *,
         "rows_match": ROWS_MATCH, "one_matches": ONE_MATCHES, "nothing_matches": MATCH_NOTHING,
         "which": which,
         "range_words": _range_words(since, until, now),
-        "count": (COUNT.format(rows=shown_total, when=_range_words(since, until, now),
-                               drops=drops_total)
-                  + ("" if present else f" · {MISSING}")
-                  # A range given the wrong way round used to be swapped in
-                  # silence, so the answer was about a range he never asked for.
-                  + (f" · {WRONG_WAY_ROUND}" if swapped else "")
-                  + (f" · {NOT_A_DATE.format(said=bad_date)}" if bad_date else "")),
+        "count": count_words(rows=shown_total, drops=drops_total, since=since, until=until, now=now,
+                             present=present, swapped=swapped, bad_date=bad_date),
+        # The fold and the tick box, in the tab's words (block 24, section 7).
+        "fold_at": FOLD_AT, "more_word": MORE, "folded_today": FOLDED_TODAY,
+        "folded_that_day": FOLDED_THAT_DAY, "use_these_dates": USE_THESE_DATES, "today": today(now),
         # Each row once, inside its day: the same rows again, flat, doubled the
         # answer (10,037,630 bytes for his 6,313 rows of 25 September) and nothing
         # read them (block 24, section 4).
@@ -600,5 +628,7 @@ __all__ = ["SUBLINE_LIVE", "SUBLINE_SWITCH", "COPY_CHIP", "COPY_CHIP_TITLE", "da
            "FILTERS", "COLUMNS", "UNDER", "ALL", "DROPS", "SALES", "COINS", "NOT_PRICED",
            "BASIS_BUY_ORDER", "BASIS_VENDOR", "BASIS_NO_BUYER", "BASIS_NOT_PRICED", "VENDOR_MARK", "NO_BUYER",
            "COUNT", "DAY_ALL", "DAY_SOME", "DAY_CAPPED", "READ_AT", "NO_ARCHIVE", "NOTHING_MATCHES", "COMPASS_RECORD",
+           "FOLD_AT", "MORE", "FOLDED_TODAY", "FOLDED_THAT_DAY", "USE_THESE_DATES", "more_words", "folded_words",
+           "count_words",
            "THE_TRADING_POST", "BY_HAND", "FROM_LABEL", "TO_LABEL", "SEARCH_LABEL",
            "WORTH_LABEL", "SEARCH_EVERY_DAY", "SOLD", "BOUGHT", "ARRIVED", "LEFT"]

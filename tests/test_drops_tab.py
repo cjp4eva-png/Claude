@@ -280,13 +280,29 @@ class FiftyThenTheFoldTests(unittest.TestCase):
         return [(an_event(id=n, name=f"Thing {n}"), Verdict(KIND_DROP, says="dropped"))
                 for n in range(1, how_many + 1)]
 
-    def test_a_day_of_274_shows_fifty_and_folds_the_rest(self) -> None:
-        said = screen.build(one_day(self.many(274)), since=DAY, until=DAY, now=self.NOW)
+    def test_a_day_of_674_shows_300_and_folds_the_rest(self) -> None:
+        """Block 24, section 7: the newest 300, then "300 more" and how many are folded."""
+        said = screen.build(one_day(self.many(674)), since=DAY, until=DAY, now=self.NOW)
         day = said["days"][0]
-        self.assertEqual(50, day["at_first"])
-        self.assertEqual(224, day["more"])
-        self.assertEqual("224 more", day["more_words"])
-        self.assertEqual(274, len(day["rows"]), "every row still travels: the fold opens in place")
+        self.assertEqual(300, day["at_first"])
+        self.assertEqual(374, day["more"])
+        self.assertEqual("300 more", day["more_words"])
+        self.assertEqual("374 folded today", day["folded_words"])
+        self.assertEqual(674, len(day["rows"]), "every row still travels: the fold opens in place")
+
+    def test_another_day_says_folded_that_day(self) -> None:
+        said = screen.build(one_day(self.many(674)), since=DAY, until=DAY,
+                            now=_dt.datetime(2026, 9, 25, 23, 0).astimezone())
+        self.assertEqual("374 folded that day", said["days"][0]["folded_words"])
+
+    def test_the_last_press_says_how_many_are_left(self) -> None:
+        self.assertEqual("108 more", screen.more_words(108))
+        self.assertEqual("300 more", screen.more_words(5808))
+        self.assertEqual("6,108 folded today", screen.folded_words(6108, is_today=True))
+        said = screen.build(one_day(self.many(10)), since=DAY, until=DAY, now=self.NOW)
+        self.assertEqual((300, "{count} more", "{folded} folded today", "{folded} folded that day", "use these dates"),
+                         (said["fold_at"], said["more_word"], said["folded_today"], said["folded_that_day"],
+                          said["use_these_dates"]))
 
     def test_and_the_heading_keeps_the_days_total(self) -> None:
         said = screen.build(one_day(self.many(274)), since=DAY, until=DAY, now=self.NOW)
@@ -294,16 +310,16 @@ class FiftyThenTheFoldTests(unittest.TestCase):
         self.assertIn("274 drops", said["days"][0]["heading"])
         self.assertIn("274 shown", said["count"])
 
-    def test_a_day_with_fewer_than_fifty_has_no_fold_at_all(self) -> None:
+    def test_a_day_with_fewer_than_300_has_no_fold_at_all(self) -> None:
         said = screen.build(one_day(self.many(12)), since=DAY, until=DAY, now=self.NOW)
         day = said["days"][0]
         self.assertEqual(12, day["at_first"])
         self.assertEqual(0, day["more"])
         self.assertEqual("", day["more_words"])
 
-    def test_exactly_fifty_is_not_folded_either(self) -> None:
-        day = screen.build(one_day(self.many(50)), since=DAY, until=DAY, now=self.NOW)["days"][0]
-        self.assertEqual(50, day["at_first"])
+    def test_exactly_300_is_not_folded_either(self) -> None:
+        day = screen.build(one_day(self.many(300)), since=DAY, until=DAY, now=self.NOW)["days"][0]
+        self.assertEqual(300, day["at_first"])
         self.assertEqual(0, day["more"])
 
     def test_the_fold_counts_what_is_shown_not_what_was_recorded(self) -> None:
@@ -485,8 +501,23 @@ class TheFoldLooksLikeEveryOtherFoldTests(unittest.TestCase):
         self.assertIn("width:100%", rule)
 
     def test_the_words_are_the_shared_words(self) -> None:
-        self.assertEqual("224 more", screen.MORE.format(count=224))
-        self.assertEqual("1,224 more", screen.MORE.format(count=1224))
+        self.assertEqual("224 more", screen.more_words(224))
+        self.assertEqual("300 more", screen.more_words(1224), "one press opens 300 more")
+
+    def test_the_page_opens_300_more_and_a_landing_drop_counts_inside_them(self) -> None:
+        page = (Path(__file__).resolve().parent.parent / "compass" / "web" / "drops.js").read_text(encoding="utf-8")
+        self.assertIn("state.shownOf[one.day] = first + d.fold_at;", page)
+        self.assertNotIn("day.at_first += mine.length", page, "what lands never grows what is shown")
+        self.assertIn('d.more_word.replace("{count}"', page)
+        self.assertIn('if (fresh.count && d.since === d.until && d.since === fresh.day) d.count = fresh.count;', page)
+
+    def test_the_tick_box_rules_the_dates(self) -> None:
+        page = (Path(__file__).resolve().parent.parent / "compass" / "web" / "drops.js").read_text(encoding="utf-8")
+        self.assertIn('if (state.useDates) q.push("dates=set");', page)
+        self.assertIn('if (state.useDates && state.since) q.push("from="', page)
+        self.assertIn("p.el.disabled = !state.useDates;", page)
+        self.assertIn('ticked.id = "use-these-dates";', page)
+        self.assertIn("useDates: false", page, "off when the tab opens")
 
 
 if __name__ == "__main__":  # pragma: no cover
