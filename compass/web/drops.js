@@ -20,6 +20,11 @@
                 // 300 more at each press of the fold; forgotten whenever a new day
                 // or filter arrives, like every other fold.
                 shownOf: {},
+                // Which question the page asked last: an older answer that lands
+                // after a newer one is dropped (block 24, found by section 7's truths:
+                // "from" moved to 17 September asked for nine days, "to" a second
+                // later for one, and the nine, slower, landed last and were drawn).
+                asked: 0,
                 // The live feed (block 10, section 9): the newest row this page
                 // holds, the keys it has already drawn, and the timer that asks
                 // for what has landed since.  Nothing polls unless this PC is
@@ -55,7 +60,9 @@
     if (state.search) q.push("q=" + encodeURIComponent(state.search));
     if (state.worth) q.push("worth=" + state.worth);
     if (state.useDates) q.push("dates=set");
+    var mine = ++state.asked;
     return api("/api/drops" + (q.length ? "?" + q.join("&") : "")).then(function (d) {
+      if (mine !== state.asked) return state.data;      // a newer question was asked since
       var was = state.data;
       state.data = d;
       state.stamp = d.stamp || "";
@@ -244,6 +251,11 @@
         state.useDates = ticked.checked;
         state.since = state.useDates ? (pickers[0].el.value || d.today) : "";
         state.until = state.useDates ? (pickers[1].el.value || d.today) : "";
+        // The boxes follow the tick at once, not when the answer lands.
+        pickers.forEach(function (p) {
+          p.el.disabled = !state.useDates;
+          if (!state.useDates) p.el.value = d.today || "";
+        });
         load();
       });
       box.appendChild(tick);

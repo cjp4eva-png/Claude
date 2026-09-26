@@ -511,6 +511,16 @@ class TheFoldLooksLikeEveryOtherFoldTests(unittest.TestCase):
         self.assertIn('d.more_word.replace("{count}"', page)
         self.assertIn('if (fresh.count && d.since === d.until && d.since === fresh.day) d.count = fresh.count;', page)
 
+    def test_only_the_answer_to_the_newest_question_is_drawn(self) -> None:
+        """Found by the block's own truths: moving "from" then "to" asked twice, and the
+        slower, older answer landed last and was drawn.  An older answer is dropped now,
+        and the tick box greys or frees the boxes at once."""
+        page = (Path(__file__).resolve().parent.parent / "compass" / "web" / "drops.js").read_text(encoding="utf-8")
+        self.assertIn("var mine = ++state.asked;", page)
+        self.assertIn("if (mine !== state.asked) return state.data;", page)
+        body = page[page.index('ticked.addEventListener("change"'):page.index("box.appendChild(tick);")]
+        self.assertIn("p.el.disabled = !state.useDates;", body)
+
     def test_the_tick_box_rules_the_dates(self) -> None:
         page = (Path(__file__).resolve().parent.parent / "compass" / "web" / "drops.js").read_text(encoding="utf-8")
         self.assertIn('if (state.useDates) q.push("dates=set");', page)
