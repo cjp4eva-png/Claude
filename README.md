@@ -728,6 +728,19 @@ python -m compass recorder-task --remove
 Recorder", "GW2 Compass gw2app Puller" and "GW2 Compass Health Window"; `--remove`
 removes "GW2 Compass Recorder" only. "GW2 Compass Window" is never touched.
 
+**The maps of the drop record's old lines** (block 26) - a drop that fell in a gap
+between two readings of the same map was written "map not on record"; the listeners
+place such a drop now, and this fills the old lines of this PC's record by the same
+rule, from the tracks this PC keeps. It writes the record anew under its lock, beside
+a copy of it as it was (the two newest copies kept), and prints the counts: lines,
+without a map, filled, and why each of the rest stayed not known. `--dry-run` counts
+and writes nothing. It reads and writes nothing outside the store its settings name.
+
+```
+python -m compass drops-fill-maps --dry-run
+python -m compass drops-fill-maps
+```
+
 **What the other PC changed, folded in** - the market recorder does this once a
 minute on its own; this runs the same pass by hand and prints what it merged. A
 window on another PC never writes your files: it writes down what you changed

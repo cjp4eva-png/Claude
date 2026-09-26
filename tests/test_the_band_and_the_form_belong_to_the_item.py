@@ -80,8 +80,15 @@ PAGE_TAIL = """
 DRIVE = """
 <script>
   function after(ms) { return new Promise(function (go) { setTimeout(go, ms); }); }
+  function up() {
+    // The page's own mark that every file of it is in (block 26, section 1).
+    return new Promise(function (go) {
+      (function poll() { if (window.compassPage && window.compassPage.up) go(); else setTimeout(poll, 20); })();
+    });
+  }
   (async function () {
     try {
+      await up();
       await after(300);
       window.__look("landed on the item from the plan");
       document.getElementById("watch-this").click();

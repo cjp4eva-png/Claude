@@ -77,7 +77,7 @@ class OneSharedControlTests(unittest.TestCase):
 
     def test_the_page_loads_it_before_the_screens(self) -> None:
         page = (WEB / "index.html").read_text(encoding="utf-8")
-        self.assertIn('<script src="/static/icon.js"></script>', page)
+        self.assertIn('<script type="compass/page" src="/static/icon.js"></script>', page)
         self.assertLess(page.index("/static/icon.js"), page.index("/static/app.js"))
 
 

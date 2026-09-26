@@ -2287,7 +2287,16 @@ class AppState:
         # (block 26, section 2): with the kept day lost to a race (Finding 2 of the
         # block-25 check) the poll took the page's own newest row for a landing and read
         # the day again - 16 to 23 s beside a search, rows the page had handed back.
+        # An ask for a past day answered "nothing landed" is answered so again at once
+        # while neither of Black Box's files has been written since (block 26, section
+        # 2): the question to the archive waited behind a search's reads of it, up to
+        # 0.25 s a poll, for a day that could not have moved.
+        marks = tuple(self._archive_marks())
         with self.lock:
+            quiet = self.__dict__.setdefault("_quiet_polls", {})
+            if quiet.get((day, after)) == marks:
+                return {"day": day, "rows": [], "live": reader.live_here, "newest": after,
+                        "read_at": _clock(_utc(utc_now()))}
             held = getattr(self, "_drops_days", {}).get(day)
         known = {event.dedup_key for event, _ in (held or {}).get("verdicts") or ()}
         found = [event for event in (reader.newer_than(after, day=day) if after else [])
@@ -2295,6 +2304,10 @@ class AppState:
         # ...or a drop heard on this PC since (block 17, section 6).
         heard = [e for e, _ in self._record_pairs(day) if not after or str(e.occurred_at) > str(after)]
         if not found and not heard:
+            with self.lock:
+                if len(quiet) > 64:
+                    quiet.clear()
+                quiet[(day, after)] = marks
             return {"day": day, "rows": [], "live": reader.live_here, "newest": after,
                     "read_at": _clock(_utc(utc_now()))}
         fresh = self._day_verdicts(day, landed=bool(found))

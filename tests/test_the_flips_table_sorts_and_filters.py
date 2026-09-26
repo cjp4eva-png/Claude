@@ -71,7 +71,7 @@ class OneMoneyControlTests(unittest.TestCase):
 
     def test_the_page_loads_it_before_the_screens_that_use_it(self) -> None:
         page = (WEB / "index.html").read_text(encoding="utf-8")
-        self.assertIn('<script src="/static/money.js"></script>', page)
+        self.assertIn('<script type="compass/page" src="/static/money.js"></script>', page)
         self.assertLess(page.index("/static/money.js"), page.index("/static/app.js"))
         self.assertIn('<span id="record-price"></span>', page)
         self.assertNotIn('name="price"', page, "the trade form's typed price box is gone")

@@ -90,8 +90,12 @@ class NoTestReachesTheTileServiceTests(unittest.TestCase):
         before = tests._NoTileService.asked
         started = time.monotonic()
         state.map_payload({"map": ["1574"]})
-        self.assertGreater(tests._NoTileService.asked, before, "the probe was asked of the stand-in")
         self.assertLess(time.monotonic() - started, 1.0, "and nothing waited on the internet")
+        # The probe runs behind the read now (block 26, section 1), and asks the stand-in.
+        ends = time.monotonic() + 5
+        while tests._NoTileService.asked <= before and time.monotonic() < ends:
+            time.sleep(0.02)
+        self.assertGreater(tests._NoTileService.asked, before, "the probe was asked of the stand-in")
 
     def test_a_test_about_fetching_still_gets_its_own_http(self) -> None:
         from compass.maps.tiles import TileCache
