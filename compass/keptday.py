@@ -197,6 +197,10 @@ class KeptDay:
         #: that changed, what its row was, what it is) - what the page is told of.
         self.changes: list[tuple[int, str, str, Any, Any]] = []
         self.rejudged = 0
+        #: The ledger's trade rows today's rows stand for (their fills), counted.
+        self.folds: dict[str, int] = {}
+        #: A view's counts - rows shown and drops among them - as of a change, by the view.
+        self.views: dict[Any, list[int]] = {}
 
     # -- the day built whole -------------------------------------------------------
 
@@ -224,6 +228,8 @@ class KeptDay:
         for entry in entries:
             kept._set_row(entry, log=False)
         kept.folded = sum(1 for entry in entries if entry.verdict is not None and entry.verdict.kind == KIND_FOLDED)
+        for entry in entries:
+            kept._folds(entry.verdict, 1)
         kept._decide(entries)
         return kept
 
@@ -374,7 +380,8 @@ class KeptDay:
             place += 1
         if place < len(self.asc):
             del self.asc[place]
-        self._count(entry.row, None)
+        self._count(small(entry), None)
+        self._folds(entry.verdict, -1)
         if entry.verdict is not None and entry.verdict.kind == KIND_FOLDED:
             self.folded -= 1
         self._change(entry.base.dedup_key, "", small(entry), None)
@@ -448,6 +455,8 @@ class KeptDay:
         if verdict == entry.verdict and event == entry.event:
             return False
         was_folded = entry.verdict is not None and entry.verdict.kind == KIND_FOLDED
+        self._folds(entry.verdict, -1)
+        self._folds(verdict, 1)
         entry.verdict, entry.event = verdict, event
         self.folded += int(verdict.kind == KIND_FOLDED) - int(was_folded)
         self._set_row(entry)
@@ -468,6 +477,14 @@ class KeptDay:
         if log:
             self._change(entry.base.dedup_key, gone, before, after)
         entry.seq = self.seq
+
+    def _folds(self, verdict: Verdict | None, sign: int) -> None:
+        for key in (verdict.folds if verdict is not None else ()):
+            left = self.folds.get(key, 0) + sign
+            if left > 0:
+                self.folds[key] = left
+            else:
+                self.folds.pop(key, None)
 
     def _count(self, before: Any, after: Any) -> None:
         for one, sign in ((before, -1), (after, 1)):
@@ -659,8 +676,49 @@ class KeptDay:
             else:
                 keys[key] = None
         found = [self.by_key[key] for key in keys if key in self.by_key and self.by_key[key].row is not None]
-        found.sort(key=lambda one: one.order, reverse=True)
+        # Newest first, a message's rows in the order they came in it - the whole day's order.
+        found.sort(key=lambda one: (one.at, one.id, -one.landed), reverse=True)
         return found, [key for key in dict.fromkeys(gone) if key not in keys]
+
+    def newer_than(self, after: str) -> list[Entry]:
+        """The rows newer than ``after`` (a row's time), newest first."""
+        place = bisect.bisect_right(self.asc, str(after or ""), key=lambda one: one.at) if after else 0
+        return [entry for entry in reversed(self.asc[place:]) if entry.row is not None]
+
+    def delta_since(self, seq: int, shows: Callable[[Any], bool]) -> tuple[int, int]:
+        """How many more rows a view shows since ``seq``, and how many more drops among them."""
+        place = bisect.bisect_right(self.changes, seq, key=lambda one: one[0])
+        rows = drops = 0
+        for _, _, _, before, after in self.changes[place:]:
+            for one, sign in ((before, -1), (after, 1)):
+                if shows(one):
+                    rows += sign
+                    drops += sign * int(one[0] == KIND_DROP)
+        return rows, drops
+
+    def view_counts(self, view: Any, shows: Callable[[Any], bool]) -> tuple[int, int]:
+        """The rows a view shows today and the drops among them, kept by the view and moved
+        by the changes since (``delta_since``); counted whole once, the first time it is
+        asked.  The view that shows everything is the day's own counts."""
+        which, search, at_least = view
+        if which == "all" and not search and not at_least:
+            return self.rows, self.drops
+        held = self.views.get(view)
+        if held is None:
+            rows = drops = 0
+            for entry in self.asc:
+                one = small(entry)
+                if shows(one):
+                    rows += 1
+                    drops += int(one[0] == KIND_DROP)
+            held = [self.seq, rows, drops]
+            if len(self.views) >= 16:
+                self.views.pop(next(iter(self.views)))
+        else:
+            rows, drops = self.delta_since(held[0], shows)
+            held = [self.seq, held[1] + rows, held[2] + drops]
+        self.views[view] = held
+        return held[1], held[2]
 
     def summary(self) -> dict[str, Any]:
         return {"day": self.day, "rows": self.rows, "drops": self.drops, "folded": self.folded,

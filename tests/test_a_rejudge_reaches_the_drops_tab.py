@@ -12,8 +12,10 @@ and the page never learnt of it.
 Now the held question also wakes when today is judged again: the page names the newest
 judging it has heard of, and the answer carries the window's own.  The band hands a moved
 one to the Drops tab, which takes it as an append answer with no rows - one ask, at once or
-after the question that runs; the band itself is unchanged; the quick-answer pause holds
-for these answers too; a page on another tab asks nothing.
+after the question that runs; the band itself is unchanged; a page on another tab asks
+nothing.  An answer that carries a new judging never starts the quick-answer pause (block 29,
+section 4: a re-judge in the middle of a burst kept the page deaf for 5 s); the pause stays
+for an answer with nothing new at all.
 """
 
 from __future__ import annotations
@@ -237,14 +239,19 @@ DRIVE = """
       await after(300);
       said.landed = { asked: asked() - before, sinces: window.__sinces.length - sinces };
 
-      // (4) an answer that comes back at once: the pause before the next question.
+      // (4) an answer that comes back at once with a new judging: the next question at once;
+      // one that comes back at once with nothing new at all: the pause before the next.
       heardBefore = window.__heard.length;
       before = asked();
-      say(5);                                     // asked a moment ago: a quick answer
+      say(5);                                     // asked a moment ago: a quick answer, judged again
       await after(1000);
       said.quick = { asked: asked() - before, nextWithin1s: window.__heard.length - heardBefore };
+      heardBefore = window.__heard.length;
+      say(5);                                     // ...and one with nothing new at all
+      await after(1000);
+      said.quick.emptyNextWithin1s = window.__heard.length - heardBefore;
       await after(4500);
-      said.quick.nextWithin55s = window.__heard.length - heardBefore;
+      said.quick.emptyNextWithin55s = window.__heard.length - heardBefore;
 
       // (5) a page on another tab asks nothing.
       document.getElementById("nav-command").click();
@@ -311,11 +318,12 @@ class ThePageTests(unittest.TestCase):
     def test_a_landing_still_asks_at_once(self) -> None:
         self.assertEqual({"asked": 0, "sinces": 1}, self.said["landed"])
 
-    def test_a_quick_answer_pauses_before_the_next_question(self) -> None:
+    def test_a_quick_answer_pauses_before_the_next_question_only_with_nothing_new(self) -> None:
         said = self.said["quick"]
         self.assertEqual(1, said["asked"], "the re-judge is handed on")
-        self.assertEqual(0, said["nextWithin1s"], "never at once: the page can never spin on re-judges")
-        self.assertEqual(1, said["nextWithin55s"])
+        self.assertEqual(1, said["nextWithin1s"], "a new judging: the next question at once (block 29, 4)")
+        self.assertEqual(0, said["emptyNextWithin1s"], "nothing new at all: never at once, the page cannot spin")
+        self.assertEqual(1, said["emptyNextWithin55s"])
 
     def test_a_page_on_another_tab_asks_nothing(self) -> None:
         self.assertEqual({"asked": 0, "sinces": 0}, self.said["elsewhere"])

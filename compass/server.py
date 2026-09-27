@@ -2346,18 +2346,84 @@ class AppState:
 
     def _today_payload_for_since(self, day: str, after: str, which: str, search: str,
                                  at_least: int, view: Mapping[str, Any] | None = None,
-                                 have: bool = True) -> dict[str, Any]:
-        """/api/drops/since for today: the kept rows that landed after ``after`` and
-        the day's heading, worked out by the same build the whole tab uses - or, for a
-        page that does not have today yet (``have`` false), today whole."""
+                                 have: bool = True, changed: int | None = None,
+                                 built: int | None = None) -> dict[str, Any]:
+        """/api/drops/since for today (block 29, section 4): the rows added or changed since
+        the page's view of today (``changed``: the kept day's number it holds, ``built``: the
+        judging of today it holds) and the keys of rows gone since, with the day's heading
+        and the line above the days from the day's running counts - by the same functions and
+        words as the whole tab - never the whole day filtered or built again for a question.
+        A page that names no number gets the rows newer than ``after``.  A page that does not
+        have today yet (``have`` false) gets today whole; one that holds an older judging of
+        it is told so (``today_judged``) and asks the whole tab."""
+        from .screens import drops as screen
+
+        reader = self.reader()
+        kept = self.kept_today()
+        if kept is None:
+            return self._since_waiting(day, after)
+        if not have:
+            return self._today_whole_for_since(day, which, search, at_least, view)
+
+        def shows(one: Any) -> bool:
+            return one is not None and screen.matches({"kind": one[0], "name": one[1], "worth": one[2]},
+                                                      which=which, search=search, at_least=at_least)
+
+        with self.judging_lock():
+            numbered = changed is not None and built == kept.built and changed <= kept.seq
+            if numbered:
+                entries, gone = kept.changed_since(changed)
+                moved = kept.delta_since(changed, shows)
+            else:
+                entries, gone = kept.newer_than(after), []
+                moved = None
+            rows = [entry.row for entry in entries if entry.row is not None and screen.matches(
+                entry.row, which=which, search=search, at_least=at_least)]
+            if numbered:
+                gone += [entry.base.dedup_key for entry in entries if entry.row is not None and not screen.matches(
+                    entry.row, which=which, search=search, at_least=at_least)]
+            else:
+                moved = (len(rows), sum(1 for row in rows if row.get("kind") == screen.KIND_DROP))
+            shown, drops = kept.view_counts((which, search.lower(), int(at_least or 0)), shows)
+            counted, folded, every, folds = kept.counted, kept.folded, kept.rows, set(kept.folds)
+            newest = kept.asc[-1].at if kept.asc else after
+            seq, built_now = kept.seq, kept.built
+        mine = [row for row in self._trade_rows() if str(row.get("day") or "") == day
+                and not (row.get("fill") and row["fill"] in folds)]
+        shown += sum(1 for row in mine if screen.matches(row, which=which, search=search, at_least=at_least))
+        recorded = (int(counted) if counted is not None else every + folded) - folded + len(mine)
+        read_at = _clock(kept.read_at) if kept.read_at else ""
+        heading = screen.day_heading(day, shown=shown, read=every + len(mine), recorded=recorded, drops=drops,
+                                     read_at=read_at, now=utc_now())
+        view = view or {}
+        try:
+            page_shown, page_drops = int(view.get("shown") or ""), int(view.get("drops") or 0)
+        except ValueError:
+            page_shown = page_drops = None
+        if page_shown is None:
+            total_shown, total_drops, since, until, every_day = shown, drops, day, day, False
+        else:
+            total_shown, total_drops = page_shown + moved[0], page_drops + moved[1]
+            since, until, every_day = str(view.get("from") or day), str(view.get("to") or day), bool(view.get("every"))
+        count = screen.count_words(rows=total_shown, drops=total_drops, since=since, until=until, now=utc_now(),
+                                   present=reader.archive.present, search=search, every_day=every_day)
+        said = {"day": day, "rows": rows, "live": reader.live_here, "whole_day": None, "newest": newest,
+                "counted": counted, "recorded": recorded, "read_at": read_at, "heading": heading, "count": count,
+                "today_judged": built_now}
+        if numbered:
+            said.update({"seq": seq, "gone": list(dict.fromkeys(gone)), "shown": total_shown, "drops": total_drops,
+                         "day_counts": {"shown": shown, "read": every + len(mine), "recorded": recorded,
+                                        "drops": drops}})
+        return said
+
+    def _today_whole_for_since(self, day: str, which: str, search: str, at_least: int,
+                               view: Mapping[str, Any] | None) -> dict[str, Any]:
+        """/api/drops/since for a page that does not have today on its view yet (block 27,
+        section 1): today whole, its heading and counts from the whole tab's own build."""
         from .screens import drops as screen
 
         reader = self.reader()
         kept = self.today_kept()
-        if kept.get("waiting"):
-            return self._since_waiting(day, after)
-        rows = [row for row in kept["rows"] if not after or str(row.get("at") or "") > str(after)]
-        rows = [row for row in rows if screen.matches(row, which=which, search=search, at_least=at_least)]
         read_at = _clock(kept["read_at"]) if kept.get("read_at") else ""
         mark = ("kept", kept["built"], kept["seq"])
         built = screen.build([(day, kept["verdicts"])], since=day, until=day, which=which, search=search,
@@ -2366,20 +2432,15 @@ class AppState:
                              recorded_by_day={day: kept["counted"]} if kept.get("counted") is not None else {},
                              read_at_by_day={day: read_at} if read_at else {})
         one = (built.get("days") or [{}])[0]
-        heading = one.get("heading", "")
-        whole = None if have else whole_day(one)
-        if whole is not None:
-            rows = list(one["rows"])
-        # The line above the days, for the day the page shows, in the same words the
-        # whole tab is built with: it moves with every append (block 24, section 7).
+        whole = whole_day(one)
+        rows = list(one["rows"]) if whole is not None else []
         return {"day": day, "rows": rows, "live": reader.live_here, "whole_day": whole,
-                "newest": max((str(r.get("at") or "") for r in kept["rows"]), default=after),
+                "newest": max((str(r.get("at") or "") for r in kept["rows"]), default=""),
                 "counted": kept.get("counted"), "recorded": one.get("recorded"), "read_at": read_at,
-                "heading": heading,
+                "heading": one.get("heading", ""),
                 "count": self._count_for_the_view(view, rows, day=day, search=search,
                                                   present=reader.archive.present, built=built),
-                "today_judged": kept["built"]}
-
+                "today_judged": kept["built"], "seq": kept["seq"]}
     def _since_waiting(self, day: str, after: str) -> dict[str, Any]:
         """/api/drops/since before the reference is in: nothing landed that can be
         shown, and the words the tab is showing (block 25, section 1)."""
@@ -2388,7 +2449,8 @@ class AppState:
 
     def drops_since(self, *, day: str = "", after: str = "", which: str = "",
                     search: str = "", at_least: int = 0,
-                    view: Mapping[str, Any] | None = None, have: bool = True) -> dict[str, Any]:
+                    view: Mapping[str, Any] | None = None, have: bool = True,
+                    changed: int | None = None, built: int | None = None) -> dict[str, Any]:
         """The rows of one day that landed after ``after``, for the page's own poll.
 
         Block 10, section 9.  While the Drops tab is showing and the source is
@@ -2415,7 +2477,7 @@ class AppState:
         day = day or _today()
         which = which or screen.ALL
         if day == _today():
-            return self._today_payload_for_since(day, after, which, search, at_least, view, have)
+            return self._today_payload_for_since(day, after, which, search, at_least, view, have, changed, built)
         # Rows at or after the page's newest that the day's read does not hold: the
         # newest row itself comes back on every ask ("at or after"), and was taken for
         # a landing - on a PC with Black Box's live file (DEDICATED-PC keeps its old one)
@@ -3063,8 +3125,10 @@ class AppState:
                              swapped=swapped, bad_date=bad_date, live=reader.live_here)
         built["subline"] = str(built.get("subline") or "") + self.own_reads_words()
         # Which judging of today's rows these are: when it has moved, the page takes
-        # the whole kept day again rather than appending to rows judged before.
+        # the whole kept day again rather than appending to rows judged before - and
+        # where the kept day stood, the number its next append question names (block 29, 4).
         built["today_judged"] = days[today]["built"] if today in days else 0
+        built["today_seq"] = days[today]["seq"] if today in days else 0
         return built
 
     def _poll_marks(self) -> tuple[str, ...]:
@@ -7107,7 +7171,10 @@ class CompassHandler(BaseHTTPRequestHandler):
                     which=(query.get("which") or [""])[0],
                     search=(query.get("search") or [""])[0],
                     at_least=int((query.get("at_least") or ["0"])[0] or 0), view=view,
-                    have=(query.get("have") or ["1"])[0] != "0"))
+                    have=(query.get("have") or ["1"])[0] != "0",
+                    # The page's view of today by the kept day's numbers (block 29, 4).
+                    changed=_maybe_int((query.get("changed") or [""])[0]),
+                    built=_maybe_int((query.get("built") or [""])[0])))
             elif path == "/api/drops":
                 try:
                     self._json(state.stamped("drops", lambda: state.drops_screen(

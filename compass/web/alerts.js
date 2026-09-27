@@ -106,6 +106,8 @@
   // feed are told at once - no NAS between.  A quiet 25 seconds only asks again.
   // Today judged again behind the screen wakes it too (block 28, section 6): the
   // Drops tab is told, and the band stays as it is.
+  var LANDING_PACE_MS = 1000;
+
   function waitForHeard() {
     var asked = Date.now();
     fetch("/api/heard?after=" + state.seq + "&judged=" + state.judged, { cache: "no-store" })
@@ -127,9 +129,16 @@
           if (window.compassDrops && window.compassDrops.judgedNow) window.compassDrops.judgedNow(judged);
         }
         // The window holds a quiet question open for its 25 seconds; one that
-        // came back at once with nothing is asked again after a pause.
-        var quick = !r.landed && (Date.now() - asked) < 1000;
-        window.setTimeout(waitForHeard, quick && !first ? 5000 : 0);
+        // came back at once with nothing at all is asked again after a pause - never
+        // one that carried a landing or a new judging of today (block 29, section 4:
+        // a re-judge in the middle of a burst kept the page deaf for 5 s).
+        var quick = !r.landed && !rejudged && (Date.now() - asked) < 1000;
+        // Drops landing take a beat between two questions (block 29, section 4): under his
+        // festival hour the page asked again at once after every answer, hundreds a second,
+        // each one bringing an append question - now the band and the tab are told at most
+        // about once a second, and the next question takes everything since.
+        var paced = r.landed && !first && (Date.now() - asked) < LANDING_PACE_MS;
+        window.setTimeout(waitForHeard, quick && !first ? 5000 : paced ? LANDING_PACE_MS : 0);
       }, function () { window.setTimeout(waitForHeard, 5000); });
   }
 

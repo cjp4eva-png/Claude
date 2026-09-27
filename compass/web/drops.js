@@ -35,6 +35,10 @@
                 // The question on its way.  Only his own new question calls it off
                 // (block 27, section 1): a landing or a re-judge never does.
                 calling: null,
+                // The append question on its way, and whether a landing came while it ran;
+                // where the window's kept day stood when the page last heard of it
+                // (block 29, section 4).
+                appending: null, appendAgain: false, seq: -1,
                 // The newest judging of today the page has heard of (block 27, section 1):
                 // an answer that carries an older one is asked once more.  A drop heard
                 // while a question ran, so its answer is joined with what landed.
@@ -165,6 +169,10 @@
         if (r.at && r.at > state.newest) state.newest = r.at;
       });
     });
+    // Where the window's kept day stood when this answer was read (block 29, section 4):
+    // the next append question names it, and what changed since - rows that landed, rows
+    // a read judged again, rows gone - comes back by key.
+    state.seq = typeof d.today_seq === "number" ? d.today_seq : -1;
   }
 
   function keepUp() {
@@ -194,6 +202,7 @@
     q.push("from=" + encodeURIComponent(d.since || ""), "to=" + encodeURIComponent(d.until || ""),
            "shown=" + (d.shown || 0), "drops=" + (d.drops || 0));
     if (d.searched) q.push("every=1");
+    if (have && state.seq >= 0) q.push("changed=" + state.seq, "built=" + (d.today_judged || 0));
     return api("/api/drops/since?" + q.join("&"));
   }
 
@@ -223,10 +232,63 @@
     var judged = fresh.today_judged || 0;
     if (judged > state.judgedSeen) state.judgedSeen = judged;
     var rejudged = judged && d.today_judged && judged > d.today_judged;
+    if (typeof fresh.seq === "number" && !rejudged) {
+      // What changed on today since the page's view of it, by key (block 29, section 4):
+      // rows that landed, rows a read judged again, rows gone - and the day's numbers and
+      // the two lines in the server's words.  Nothing is added up here.
+      if (state.calling) state.landedWhile = state.landedWhile || fresh.rows.length > 0 || (fresh.gone || []).length > 0;
+      if (fresh.seq > state.seq) state.seq = fresh.seq;
+      if (fresh.newest && fresh.newest > state.newest) state.newest = fresh.newest;
+      changedOnTheView(d, fresh, later);
+      return;
+    }
     var mine = fresh.rows.filter(function (r) { return !r.key || !state.keys[r.key]; });
     if (fresh.newest && fresh.newest > state.newest) state.newest = fresh.newest;
     if (mine.length) onTheView(d, fresh, mine, later);
     if (rejudged) askAgain();
+  }
+
+  // Today's changes put on the view: the rows gone and the rows changed taken out, the rows
+  // that landed or changed put in at their time, newest first; the day's heading and counts
+  // and the line above the days as the server wrote them (block 29, section 4).
+  function changedOnTheView(d, fresh, later) {
+    var day = (d.days || []).filter(function (one) { return one.day === fresh.day; })[0];
+    if (!day) return;
+    var gone = {}, changed = {};
+    (fresh.gone || []).forEach(function (key) { gone[key] = true; delete state.keys[key]; });
+    fresh.rows.forEach(function (r) { if (r.key && state.keys[r.key]) changed[r.key] = r; });
+    // A row the page holds already, changed, stays where it is (a message's rows keep
+    // their order); a row gone goes; a row new to the page goes in at its time.
+    var kept = [];
+    day.rows.forEach(function (r) {
+      if (gone[r.key]) return;
+      kept.push(changed[r.key] || r);
+    });
+    var landedRows = fresh.rows.filter(function (r) { return !changed[r.key]; })
+      .sort(function (a, b) { return a.at < b.at ? 1 : a.at > b.at ? -1 : 0; });
+    var joined;
+    if (!landedRows.length) joined = kept;
+    else if (!kept.length || landedRows[landedRows.length - 1].at >= kept[0].at) joined = landedRows.concat(kept);
+    else {
+      joined = [];
+      var i = 0, j = 0;
+      while (i < landedRows.length || j < kept.length) {
+        if (j >= kept.length || (i < landedRows.length && landedRows[i].at >= kept[j].at)) joined.push(landedRows[i++]);
+        else joined.push(kept[j++]);
+      }
+    }
+    day.rows = joined;
+    fresh.rows.forEach(function (r) { if (r.key) state.keys[r.key] = true; });
+    var counts = fresh.day_counts || {};
+    ["shown", "read", "recorded", "drops"].forEach(function (name) {
+      if (typeof counts[name] === "number") day[name] = counts[name];
+    });
+    if (fresh.heading) day.heading = fresh.heading;
+    if (fresh.read_at) day.read_at = fresh.read_at;
+    if (typeof fresh.shown === "number") d.shown = fresh.shown;
+    if (typeof fresh.drops === "number") d.drops = fresh.drops;
+    if (fresh.count) d.count = fresh.count;
+    if (!later) render(d);
   }
 
   function onTheView(d, fresh, mine, later) {
@@ -600,13 +662,23 @@
     });
   }
 
+  // At most one append question on its way (block 29, section 4): a landing while one runs
+  // is taken by the next, which asks for everything since - 1,000 landings in 10 s are a
+  // handful of questions, never one each.
   function appendWhatLanded() {
     var d = state.data;
     if (!d) return ask();
-    return since(d).then(function (fresh) {
+    if (state.appending) { state.appendAgain = true; return state.appending; }
+    state.appendAgain = false;
+    var asking = since(d).then(function (fresh) {
       landed(fresh);
       keepUp();
     }).catch(function () { keepUp(); });
+    state.appending = asking.then(function () {
+      state.appending = null;
+      if (state.appendAgain && state.open && state.data) return appendWhatLanded();
+    });
+    return state.appending;
   }
 
   // Told by the one function that decides which screen is shown.  A tab he has
