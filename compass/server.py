@@ -5609,6 +5609,23 @@ class AppState:
             said = self.__dict__.get("_judging_waiting") or [0, 0]
             return int(said[0]), int(said[1])
 
+    def judging_behind(self) -> tuple[int, int]:
+        """The backlog as the heartbeat says it (for the Compass Recorder's DRF card): only
+        once the oldest line waiting has waited JUDGING_SAID_AFTER, as the log says it.  A
+        batch put on the queue at once and judged within the moment - the other PC's lines
+        a viewer reads every 30 s, just before its heartbeat - is no backlog; (0, 0)."""
+        waiting = self.__dict__.get("_judging_queue")
+        if waiting is None:
+            return 0, 0
+        with waiting.mutex:
+            put = [waiting.queue[0][2]] if waiting.queue else []
+        now_judging = self.__dict__.get("_judging_now")
+        if now_judging is not None:
+            put.append(now_judging)                  # the one being judged, however long it takes
+        if not put or time.monotonic() - min(put) < self.JUDGING_SAID_AFTER:
+            return 0, 0
+        return self.judging_backlog()
+
     def _judge_in_order(self) -> None:
         """The judging thread: each line in the order heard, never two at once."""
         waiting = self._judging_queue
@@ -5617,6 +5634,7 @@ class AppState:
                 kind, line, put_at, drops = waiting.get(timeout=1.0)
             except _queue.Empty:
                 continue
+            self._judging_now = put_at
             try:
                 if kind == "map":
                     self._today_map_found(line)
@@ -5630,6 +5648,7 @@ class AppState:
                 with self._counting():
                     self._judging_waiting[0] -= 1 if kind == "line" else 0
                     self._judging_waiting[1] -= drops
+                self._judging_now = None
                 waiting.task_done()
             self._say_the_backlog(waiting, put_at)
 
@@ -5952,7 +5971,7 @@ class AppState:
             # ...and the drops heard and not judged yet, for the Compass Recorder's DRF
             # card: a queue that grows is said, never silent (block 29, section 1).
             if self.__dict__.get("_judging_queue") is not None:
-                messages, drops = self.judging_backlog()
+                messages, drops = self.judging_behind()
                 said["judging"] = {"waiting_messages": messages, "waiting_drops": drops}
             # ...and its own reads of the account, where it makes them (block 18, 5 (c)).
             if self.reads_copy:

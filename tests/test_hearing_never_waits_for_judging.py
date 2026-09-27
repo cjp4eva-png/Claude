@@ -205,6 +205,39 @@ class TheWindowJudgesInOrderOnItsOwnThreadTests(unittest.TestCase):
         row = health._listening_row(self.app.settings, now, {"state": drf.LISTENING, "since": now.isoformat()})
         self.assertIn("8 drops heard, not judged yet", row.notes)
 
+    def test_a_batch_judged_in_the_moment_is_no_backlog_on_the_card(self) -> None:
+        # A viewer reads the other PC's lines every 30 s and puts them on the queue at once,
+        # just before its heartbeat: judged within the moment, they are no backlog - the card
+        # says "not judged yet" only once the oldest has waited JUDGING_SAID_AFTER (5 s).
+        from compass import health
+
+        gate = threading.Event()
+        real = self.app.heard_at_once
+
+        def held(line):  # noqa: ANN001, ANN202
+            gate.wait(10)
+            return real(line)
+
+        path = Path(self.app.settings.storage.state_directory) / "window" / health.WINDOW_BEAT
+        with mock.patch.object(self.app, "heard_at_once", held):
+            for n in range(40):
+                self.app.judge_later(a_line(message(now_stamp(-n), {DUST: 1}), ordinal=n + 1))
+            self.app.beat()
+            young = json.loads(path.read_text(encoding="utf-8"))["judging"]
+            self.app.JUDGING_SAID_AFTER = 0.2
+            time.sleep(0.3)
+            self.app.beat()
+            waited = json.loads(path.read_text(encoding="utf-8"))["judging"]
+            gate.set()
+            ends = time.monotonic() + 10
+            while self.app.judging_backlog()[0] and time.monotonic() < ends:
+                time.sleep(0.02)
+        self.assertEqual({"waiting_messages": 0, "waiting_drops": 0}, young, "put on the queue a moment ago")
+        self.assertEqual({"waiting_messages": 40, "waiting_drops": 40}, waited, "waiting longer than the rule")
+        self.app.beat()
+        self.assertEqual({"waiting_messages": 0, "waiting_drops": 0},
+                         json.loads(path.read_text(encoding="utf-8"))["judging"])
+
     def test_one_drop_is_one_drop(self) -> None:
         self.assertEqual("1 drop heard, not judged yet", heard_not_judged(1))
         self.assertEqual("2,480 drops heard, not judged yet", heard_not_judged(2480))
