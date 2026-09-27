@@ -1,4 +1,11 @@
-"""The nine questions Compass answers, each in words first and rows second.
+"""The questions Compass answers, each in words first and rows second.
+
+Phone 1 (27 September): the nine fixed questions stay, and beside them the broad
+look-ups over everything about his account (``lookups``, ``stories``,
+``unlocks``), the game's servers first and Compass second (``live``), so Claude
+can answer any question about his account by combining them.  Every tool takes an
+optional ``question`` - his question in his own words - that the door writes to
+its question log and nothing else reads.
 
 Every answer is built from what a screen already builds - the Command Center's
 Do next and checklist, the Projects screen's plan, the Item screen's position
@@ -39,6 +46,19 @@ PLAN_GOAL_SECONDS = 30.0
 GOAL_PLAN_KEPT_MINUTES = 15.0
 
 NO_ARGUMENTS = {"type": "object", "properties": {}, "additionalProperties": False}
+
+#: Every look-up asks Claude for his question word for word; the door's question
+#: log keeps it, and nothing else reads it (phone 1, section 4).
+QUESTION = {"type": "string",
+            "description": ("the owner's question exactly as he asked it, word for word - Compass keeps it in its "
+                            "question log; always fill it in")}
+
+
+def with_question(schema: Mapping[str, Any]) -> dict[str, Any]:
+    """A tool's arguments with the optional ``question`` beside its own."""
+    said = dict(schema)
+    said["properties"] = {**dict(schema.get("properties") or {}), "question": QUESTION}
+    return said
 
 
 def _now() -> _dt.datetime:
@@ -93,23 +113,203 @@ def _text(arguments: Mapping[str, Any], name: str) -> str:
 
 def answer(spoken: list[str], rows: list[dict[str, Any]], read: Mapping[str, Any] | None = None,
            **more: Any) -> dict[str, Any]:
-    return {"spoken": words.speak(spoken), "rows": rows, "read": dict(read or {}), **more}
+    """Words first, rows second.  The words pass the rules for listening whole
+    (``words.speak``); an answer built from the game's own names that breaks one
+    is said without the sentence that breaks it (``words.fit``), and says how many
+    were left out - never read out wrong, and never lost as an error (phone 1)."""
+    try:
+        said = words.speak(spoken)
+    except words.NotSayable:
+        said = words.fit(spoken)
+        more.setdefault("sentences_left_out", len([s for s in spoken if s]) - len(words.sentences(said)))
+    return {"spoken": said, "rows": rows, "read": dict(read or {}), **more}
 
 
 class Questions:
     """The nine tools, answering from one warm world."""
 
-    def __init__(self, world: Any, *, health_settings: Any = None) -> None:
+    def __init__(self, world: Any, *, health_settings: Any = None, servers: Any = None) -> None:
         self.world = world
         #: The health window reads the programs' own health files, so it is
         #: asked with his settings, not the copy's; it only ever reads them.
         self.health_settings = health_settings if health_settings is not None else getattr(world, "his", None)
         self._goals: dict[str, dict[str, Any]] = {}
         self._goals_lock = threading.Lock()
+        self._servers = servers
+        self._look: Any = None
+        self._story_look: Any = None
+        self._unlocks: Any = None
+        self._positions: Any = None
+        self._parts_lock = threading.RLock()
+
+    # -- the broad look-ups' shared parts (phone 1) --------------------------------
+
+    @property
+    def servers(self) -> Any:
+        """The game's servers first, Compass's records second - his key from his own settings."""
+        with self._parts_lock:
+            if self._servers is None:
+                from .live import GameServers
+
+                settings = getattr(self.world, "his", None) or self.health_settings
+                storage = getattr(settings, "storage", None)
+                if storage is not None:
+                    self._servers = GameServers.from_settings(settings, logger=getattr(self.world, "log", None))
+                else:
+                    self._servers = GameServers(key=None, archive_directory="", mode="recorded")
+            return self._servers
+
+    @property
+    def look(self) -> Any:
+        with self._parts_lock:
+            if self._look is None:
+                from .lookups import LookUps
+
+                self._look = LookUps(self.world, self.servers, questions=self)
+        return self._look
+
+    @property
+    def positions(self) -> Any:
+        """Where each character has stood: Compass's positions, in the copy of his state."""
+        if self._positions is None:
+            from .positions import Positions
+
+            mine = getattr(self.world, "settings", None) or getattr(self.world, "his", None) or self.health_settings
+            state = getattr(getattr(mine, "storage", None), "state_directory", "") or ""
+            self._positions = Positions(Path(state) / "positions")
+        return self._positions
+
+    @property
+    def story_look(self) -> Any:
+        if self._story_look is None:
+            from .stories import StoryLook
+
+            his = getattr(self.world, "his", None) or self.health_settings
+            reference = getattr(getattr(his, "reference", None), "directory", "") or ""
+            self._story_look = StoryLook(self.look, reference, self.positions)
+        return self._story_look
+
+    @property
+    def unlocks(self) -> Any:
+        if self._unlocks is None:
+            from .unlocks import Unlocks
+
+            self._unlocks = Unlocks(self, self.look, self.story_look)
+        return self._unlocks
 
     # -- the list ------------------------------------------------------------
 
     def tools(self) -> list[Tool]:
+        """Every tool, each taking the optional question in his own words."""
+        found = self._nine() + self._broad()
+        for tool in found:
+            tool.input_schema = with_question(tool.input_schema)
+        return found
+
+    def _broad(self) -> list[Tool]:
+        """The broad look-ups of phone 1: few tools, each able to reach a whole part of his account."""
+        text = lambda name, what: {name: {"type": "string", "description": what}}          # noqa: E731
+        return [
+            Tool("account", "Anything about my account",
+                 "Reads any area of his Guild Wars 2 account, from the game's servers first and Compass's record when "
+                 "they cannot answer: wallet (gold and every currency), materials, bank, shared slots, characters, "
+                 "and for every character or one: bags, gear, build, crafting, story steps, hero points, backstory, "
+                 "training, recipes; unlocks of every kind (skins, dyes, minis, outfits, gliders, mail carriers, "
+                 "finishers, novelties, emotes, titles, mounts, mount skins, jade bots, skiffs, pvp heroes); "
+                 "achievements, masteries, mastery points, legendary armory, Wizard's Vault and its listings, trading "
+                 "post orders, delivery box, world bosses, map chests, raids, dungeons and daily crafting done today, "
+                 "PvP, WvW, guilds, luck, the account itself (expansions, fractal level, WvW rank). 'filter' narrows "
+                 "to a name (a currency, an item, an achievement).",
+                 {"type": "object", "properties": {
+                     **text("area", "which part of the account, e.g. wallet, bank, achievements, gear, skins"),
+                     **text("character", "one character's name, for character areas; leave out for every character"),
+                     **text("filter", "a name to narrow to, e.g. Karma, Glob of Ectoplasm, Open Skies")},
+                  "required": ["area"], "additionalProperties": False},
+                 lambda a: self.look.account(_text(a, "area"), str(a.get("character") or ""),
+                                             str(a.get("filter") or ""))),
+            Tool("find", "Find anything by name",
+                 "Finds anything in the game's own lists by name - items, currencies, achievements, masteries and "
+                 "their levels, stories and chapters, story seasons, story steps, maps, skins, mounts, mount skins, "
+                 "outfits, gliders, minis, titles, novelties, mail carriers, finishers, emotes, jade bots, skiffs, "
+                 "dyes, world bosses, map chests, raids, dungeons - to their ids and kinds; names that repeat come "
+                 "back as one row per id.",
+                 {"type": "object", "properties": {
+                     **text("name", "the name or part of it"),
+                     **text("kind", "optional: only this kind, e.g. item, achievement, map")},
+                  "required": ["name"], "additionalProperties": False},
+                 lambda a: self.look.find(_text(a, "name"), str(a.get("kind") or ""))),
+            Tool("item", "Everything about one item",
+                 "One item, whole: what it is; how many he holds and exactly where (every character, bank, material "
+                 "storage, shared slots, worn, the Legendary Armory, the delivery box, his sell listings), from the "
+                 "game's servers first; its prices now; its average price over a day, a week, a month and a year with "
+                 "the period each really covers; what he paid on average and his trades of it; every way on record to "
+                 "get it; what it is used in; which of his projects need it.",
+                 {"type": "object", "properties": {**text("item", "the item's name or id, e.g. Glob of Ectoplasm")},
+                  "required": ["item"], "additionalProperties": False},
+                 lambda a: self.look.item(_text(a, "item"))),
+            Tool("trades", "My trading post trades",
+                 "His trading post buys and sells: the game's servers for its last 90 days, Compass's own record "
+                 "for anything older. Optional: one item, one side, how many days back.",
+                 {"type": "object", "properties": {
+                     **text("item", "optional: one item's name"),
+                     "side": {"type": "string", "enum": ["both", "bought", "sold"], "default": "both"},
+                     "days": {"type": "integer", "minimum": 1, "maximum": 3650, "default": 30,
+                              "description": "how many days back"}},
+                  "additionalProperties": False},
+                 lambda a: self.look.trades(str(a.get("item") or ""), str(a.get("side") or "both"),
+                                            _count(a, "days", 30, 3650))),
+            Tool("market", "The market for an item",
+                 "An item's market: the price now, the order book (buy orders and sell listings), its average over a "
+                 "day, a week, a month and a year, and Compass's recent price history.",
+                 {"type": "object", "properties": {**text("item", "the item's name or id")},
+                  "required": ["item"], "additionalProperties": False},
+                 lambda a: self.look.market(_text(a, "item"))),
+            Tool("drops", "My drops",
+                 "Compass's drop record, as the Drops tab judges it: for a day or a range of days, and optionally one "
+                 "character, one map or one item. Days are YYYY-MM-DD; leave out for today.",
+                 {"type": "object", "properties": {
+                     **text("day", "the first day, YYYY-MM-DD; today when left out"),
+                     **text("until", "the last day, YYYY-MM-DD"),
+                     **text("character", "optional: one character"), **text("map", "optional: one map"),
+                     **text("item", "optional: one item's name")},
+                  "additionalProperties": False},
+                 lambda a: self.look.drops(str(a.get("day") or ""), str(a.get("until") or ""),
+                                           str(a.get("character") or ""), str(a.get("map") or ""),
+                                           str(a.get("item") or ""))),
+            Tool("unlock", "What do I need to unlock this",
+                 "What he still needs to unlock a thing - a legendary or any item, a mount, a mastery, a collection, "
+                 "an achievement, a skin: the remaining steps in order, what is time-gated (a daily or weekly limit, "
+                 "a meta's next start) and when it next opens, what is blocked and what opens it (a story chapter, a "
+                 "mastery, a collection step, another mount), and the cost of what is bought. Planned by Compass's "
+                 "planner, never saved.",
+                 {"type": "object", "properties": {**text("thing", "what to unlock, e.g. Warbringer, griffon mount")},
+                  "required": ["thing"], "additionalProperties": False},
+                 lambda a: self.unlocks.unlock(_text(a, "thing"))),
+            Tool("story", "My story progress",
+                 "Story progress per character for every story season: the chapter each character is in, what is "
+                 "left and how long the rest takes (GW2 Story Times averages: mission play with every cutscene). For "
+                 "Visions of Eternity, which the game does not keep per character, the account's furthest chapter, "
+                 "the time to finish (chapters 14-19 estimated from walkthrough videos) and any character Compass has "
+                 "seen in a chapter's maps. Leave the season out for every season at once.",
+                 {"type": "object", "properties": {
+                     **text("season", "e.g. Visions of Eternity, Path of Fire, My Story"),
+                     **text("character", "optional: one character")},
+                  "additionalProperties": False},
+                 lambda a: self.story_look.story(str(a.get("season") or ""), str(a.get("character") or ""))),
+            Tool("game_api", "Read any address of the game's API",
+                 "Reads any other address of the official Guild Wars 2 API (https://api.guildwars2.com/v2/...), keyed "
+                 "or public, read only, for whatever the other tools do not cover - e.g. /v2/account/luck, "
+                 "/v2/commerce/listings?ids=19721, /v2/items/81462. His key is added by Compass and never shown.",
+                 {"type": "object", "properties": {
+                     **text("address", "the address, e.g. /v2/account/dyes or /v2/items?ids=19721"),
+                     "parameters": {"type": "object", "description": "optional query parameters",
+                                    "additionalProperties": {"type": ["string", "integer"]}}},
+                  "required": ["address"], "additionalProperties": False},
+                 lambda a: self.look.game_api(_text(a, "address"),
+                                              a.get("parameters") if isinstance(a.get("parameters"), Mapping) else None)),
+        ]
+
+    def _nine(self) -> list[Tool]:
         return [
             Tool("whats_next_today", "What do I do today",
                  "The Command Center's Do next lines for today, in order, each with why it is now, "
@@ -149,8 +349,12 @@ class Questions:
                  lambda a: self.do_i_hold(_text(a, "item"))),
             Tool("where_am_i", "Where am I",
                  "His newest position from the game (character, map, region, how long ago), the timed "
-                 "things on that map with their next times, and the pin if there is one.",
-                 NO_ARGUMENTS, lambda a: self.where_am_i()),
+                 "things on that map with their next times, and the pin if there is one; and where each of "
+                 "his characters was last seen, from Compass's positions ('character' for one).",
+                 {"type": "object", "properties": {
+                     "character": {"type": "string", "description": "optional: one character's name"}},
+                  "additionalProperties": False},
+                 lambda a: self.where_am_i(str(a.get("character") or ""))),
             Tool("market_now", "What is the market doing",
                  "His watch list rows and the top flips worth doing now, in the Market screen's words.",
                  {"type": "object", "properties": {
@@ -405,18 +609,42 @@ class Questions:
         waiting = self._not_loaded()
         if waiting:
             return waiting
+        worked = self.plan_of(goal)
+        if worked.get("answer") is not None:
+            return worked["answer"]
+        if worked.get("project"):
+            answered = self.next_steps(worked["name"], count)
+            answered["spoken"] = words.speak([f"{worked['name']} is already one of your projects"]
+                                             + words.sentences(answered["spoken"])[:5])
+            return answered
+        return self._plan_answer(worked["name"], worked["plan"], worked["view"], count, prices=worked["prices"],
+                                 opening=f"This is a plan for {worked['name']}, which is not one of your "
+                                         f"projects and was not saved",
+                                 ticket=worked["ticket"], planned_at=worked["planned_at"])
+
+    def plan_of(self, goal: str) -> dict[str, Any]:
+        """The plan of a goal - one of his projects, or planned beside them the way
+        "+ New project" would and never saved.  ``{"answer": ...}`` when there is no plan
+        to give yet (a ticket, a name that matches nothing or several, a failure)."""
         state = self.world.state
         match, problem = self._goal_named(goal)
         if problem:
-            return problem
+            return {"answer": problem}
         store = state.project_store()
         for project in list(store.active) + list(store.finished):
             same = (project.key == _goal_key(match)) or project.name.lower() == match["name"].lower()
             if same:
-                answered = self.next_steps(project.name, count)
-                answered["spoken"] = words.speak([f"{project.name} is already one of your projects"]
-                                                 + words.sentences(answered["spoken"])[:5])
-                return answered
+                built = self._plans()
+                if built is None:
+                    return {"answer": self._still_planning(f"the plan for {project.name}")}
+                plan = built["plans"].get(project.name)
+                if plan is None:
+                    return {"answer": answer([f"{project.name} has no plan worked out yet", "Ask again in a minute"],
+                                             [], {})}
+                graph = state.snapshot()[0]
+                return {"name": project.name, "plan": plan, "view": self._projects_view(built, project.name),
+                        "prices": state.prices_behind_the_plans(graph, built["plans"]), "project": True,
+                        "ticket": "", "planned_at": ""}
         key = _goal_key(match)
         ticket = "plan-" + hashlib.sha1(key.encode("utf-8")).hexdigest()[:10]
         with self._goals_lock:
@@ -434,18 +662,17 @@ class Questions:
         while not job.get("done") and time.monotonic() < deadline:
             time.sleep(0.25)
         if not job.get("done"):
-            return answer([f"Compass is planning {match['name']}", "Ask again in a minute for the plan"],
-                          [{"section": "ticket", "ticket": ticket, "goal": match["name"],
-                            "started_at": job["started_at"]}],
-                          {}, ticket=ticket, planning=True)
+            return {"answer": answer([f"Compass is planning {match['name']}", "Ask again in a minute for the plan"],
+                                     [{"section": "ticket", "ticket": ticket, "goal": match["name"],
+                                       "started_at": job["started_at"]}],
+                                     {}, ticket=ticket, planning=True)}
         if job.get("error"):
             with self._goals_lock:
                 self._goals.pop(key, None)
-            return answer([f"Compass could not plan {match['name']}: {job['error']}"], [], {}, ticket=ticket)
-        return self._plan_answer(match["name"], job["plan"], job["view"], count, prices=job["prices"],
-                                 opening=f"This is a plan for {match['name']}, which is not one of your "
-                                         f"projects and was not saved",
-                                 ticket=ticket, planned_at=job["finished_at"])
+            return {"answer": answer([f"Compass could not plan {match['name']}: {job['error']}"], [], {},
+                                     ticket=ticket)}
+        return {"name": match["name"], "plan": job["plan"], "view": job["view"], "prices": job["prices"],
+                "ticket": ticket, "planned_at": job["finished_at"]}
 
     def _goal_named(self, text: str) -> tuple[dict[str, Any], dict[str, Any] | None]:
         from ..projects import matches
@@ -608,8 +835,61 @@ class Questions:
 
     # -- where_am_i -------------------------------------------------------------------------
 
-    def where_am_i(self) -> dict[str, Any]:
-        """Read without the resident item data: a position needs only the map data."""
+    def where_am_i(self, character: str = "") -> dict[str, Any]:
+        """Read without the resident item data: a position needs only the map data.
+
+        Every character's last position on record follows, from Compass's
+        positions; ``character`` narrows the answer to one of them (phone 1, 2g).
+        """
+        if character:
+            return self._where_is(character)
+        said = self._where_am_i()
+        rows = list(said.get("rows") or [])
+        rows.extend(self._last_seen_rows())
+        rows.extend(self._sessions_rows())
+        said["rows"] = rows
+        return said
+
+    def _sessions_rows(self) -> list[dict[str, Any]]:
+        """The game's sessions on each PC (opened, closed, changed character), newest first, from Compass's own file."""
+        from ..records import KINDS, read_payload, records_in
+
+        state_dir = getattr(getattr(getattr(self.world, "settings", None), "storage", None), "state_directory", "")
+        path = KINDS["game-sessions"].path(state_dir) if state_dir else None
+        if path is None or not path.is_file():
+            return []
+        lines = sorted(records_in(read_payload(path, "game-sessions"), "game-sessions").values(),
+                       key=lambda r: str(r.get("at") or ""), reverse=True)
+        return [{"section": "game session", "kind": r.get("kind"), "machine": r.get("machine"), "at": r.get("at"),
+                 "character": r.get("character"), "map_id": r.get("map_id"), "because": r.get("because") or ""}
+                for r in lines[:10]]
+
+    def _last_seen_rows(self, only: str = "") -> list[dict[str, Any]]:
+        from .names import plain_key
+
+        positions = self.positions
+        names = self.look.names
+        rows = []
+        for last in positions.last_of_each():
+            if only and plain_key(only) not in plain_key(last["character"]):
+                continue
+            rows.append({"section": "last seen", "character": last["character"], "map_id": last["map_id"],
+                         "map": names.name("map", last["map_id"], f"map {last['map_id']}"),
+                         "last_seen": last["last_seen"]})
+        return rows
+
+    def _where_is(self, character: str) -> dict[str, Any]:
+        rows = self._last_seen_rows(character)
+        if not rows:
+            return answer([f"Compass has no position of a character called {character} on record"], [], {})
+        first = rows[0]
+        now = _now()
+        return answer([f"{first['character']} was last seen on {first['map']}, {_ago(first['last_seen'], now)}",
+                       "From Compass's positions, which arrive only while he plays"], rows,
+                      {"position": first["last_seen"]}, character=first["character"])
+
+    def _where_am_i(self) -> dict[str, Any]:
+        """The newest position, the timed things on its map, and the pin."""
         from ..maps import maps_on_disk, which_map
         from ..maps.position import GONE_SECONDS
         from ..screens import map as screen
@@ -731,9 +1011,14 @@ class Questions:
         problems = [r for r in rows if r.get("problem")]
         spoken = [f"On {found.get('machine')} at {found.get('clock')}: {header}"]
         if problems:
-            spoken.append(words.listed([f"{r.get('name') or r.get('label')} {r.get('chip') or ''}: "
-                                        f"{r.get('saying') or r.get('value')}".replace("  ", " ")
-                                        for r in problems]))
+            # The programs by name in one sentence, the first one's own words in the
+            # next: every report carries commas of its own, and several of them in one
+            # list broke the rule for listening - the whole answer was refused (phone 1).
+            names = [str(r.get("name") or r.get("label")) for r in problems]
+            spoken.append(f"Not right: {words.listed(names)}")
+            first = problems[0]
+            spoken.append(f"{first.get('name') or first.get('label')} {first.get('chip') or ''}: "
+                          f"{first.get('saying') or first.get('value')}".replace("  ", " "))
         cells = {c["key"]: c for c in found.get("data") or []}
         ages = [f"{c['label'].lower()} {c['value']}" for key, c in cells.items() if key in ("account", "prices")]
         if ages:
@@ -984,4 +1269,5 @@ def _ways(more: Mapping[str, Any]) -> list[dict[str, Any]]:
     return found
 
 
-__all__ = ["Questions", "answer", "gate_words", "WAIT_FOR_DATA", "WAIT_FOR_PLANS", "PLAN_GOAL_SECONDS"]
+__all__ = ["Questions", "answer", "gate_words", "with_question", "QUESTION", "WAIT_FOR_DATA", "WAIT_FOR_PLANS",
+           "PLAN_GOAL_SECONDS"]

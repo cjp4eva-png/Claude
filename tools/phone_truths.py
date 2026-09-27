@@ -5,6 +5,7 @@
     python tools/phone_truths.py areas --config <file>   # section 1: every keyed area, recorded mode
     python tools/phone_truths.py ask --config <file> <tool> [name=value ...]   # one look-up, in process
     python tools/phone_truths.py six --config <file>     # his six questions, word for word
+    python tools/phone_truths.py coverage --config <file>  # every keyed address and record kind, with its look-up
     python tools/phone_truths.py keysearch <path> ...    # no part of his key in any of these files
 
 Everything runs on scratch settings: the state is a copy made here, the key is
@@ -158,7 +159,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     one = sub.add_parser("store")
     one.add_argument("folder")
-    for name in ("areas", "six"):
+    for name in ("areas", "six", "coverage"):
         more = sub.add_parser(name)
         more.add_argument("--config", required=True)
     asking = sub.add_parser("ask")
@@ -187,6 +188,10 @@ def main(argv: list[str] | None = None) -> int:
             from tools.phone_truth_six import run as six
 
             return six(questions)
+        elif args.command == "coverage":
+            from tools.phone_truth_coverage import run as coverage
+
+            return coverage(questions)
     finally:
         world.close()
     return 0

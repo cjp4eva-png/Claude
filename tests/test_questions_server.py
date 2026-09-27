@@ -46,10 +46,24 @@ def a_tool(name: str = "echo") -> Tool:
                 lambda a: {"spoken": f"You asked {a.get('what', 'nothing')}.", "rows": [dict(a)]})
 
 
+#: Phone 1 (27 September): the broad look-ups beside the nine, so any question about
+#: his account can be answered - his words: "IT ALSO CANNOT BE LIMITED TO JUST THOSE
+#: FEW QUESTIONS YOU HAVE ON THE LIST".
+BROAD = ["account", "find", "item", "trades", "market", "drops", "unlock", "story", "game_api"]
+
+
 class TheToolsAreTheNine(unittest.TestCase):
     def test_the_list_is_exactly_the_nine_tools_of_section_two(self):
         questions = Questions(world=None)
-        self.assertEqual([tool.name for tool in questions.tools()], NINE)
+        self.assertEqual([tool.name for tool in questions.tools()], NINE + BROAD)
+
+    def test_every_tool_takes_his_question_in_his_own_words(self):
+        for tool in Questions(world=None).tools():
+            with self.subTest(tool=tool.name):
+                said = tool.definition()["inputSchema"]["properties"]["question"]
+                self.assertEqual(said["type"], "string")
+                self.assertIn("word for word", said["description"])
+                self.assertNotIn("question", tool.definition()["inputSchema"].get("required") or [])
 
     def test_every_tool_says_it_only_reads(self):
         for tool in Questions(world=None).tools():
@@ -62,7 +76,7 @@ class TheToolsAreTheNine(unittest.TestCase):
     def test_the_protocol_lists_the_nine_and_offers_nothing_else(self):
         protocol = Protocol(Questions(world=None).tools())
         listed = protocol.handle({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {"_meta": meta()}})
-        self.assertEqual([t["name"] for t in listed["result"]["tools"]], NINE)
+        self.assertEqual([t["name"] for t in listed["result"]["tools"]], NINE + BROAD)
         discovered = protocol.handle({"jsonrpc": "2.0", "id": 2, "method": "server/discover",
                                       "params": {"_meta": meta()}})
         self.assertEqual(discovered["result"]["capabilities"], {"tools": {"listChanged": False}})
