@@ -1819,6 +1819,12 @@ class AppState:
             self.stage = "ready"
             self.error = None
         self.log.info("window data loaded seconds=%.1f", self.load_seconds)
+        with self._today_done:
+            again = self._today is not None
+        if again:
+            # The reference read again (a game update): what each thing is, its name, its
+            # recipes - the inputs of every verdict of today moved (block 29, section 3d).
+            self.drops_today_stale("the reference read again")
         # The drops heard while the reference was not in, judged now, before any heard
         # after them: none is lost to the moment it lands (block 25, 1; block 29, 1).
         self._judge_what_was_heard_waiting()
@@ -2227,8 +2233,8 @@ class AppState:
             return                                   # the NAS is not answering: the rows read before it stay
         inputs = self._day_inputs(day, asked)
         bases: dict[str, Any] = {}
-        said = self._read_the_day(day, record=record, elsewhere=self._elsewhere_count(record), own_seq=own_seq,
-                                  asked=asked, inputs=inputs, bases=bases)
+        said = self._read_the_day(day, record=record, elsewhere=len(record), own_seq=own_seq, asked=asked,
+                                  inputs=inputs, bases=bases)
         kept = KeptDay.built_from(day, said["verdicts"], inputs, row_of=screen.row_of, lines=lines, bases=bases,
                                   counted=said.get("counted"), read_at=said.get("read_at"),
                                   marks={name: said.get(name) for name in ("archive_counted", "trades_asked",
@@ -2250,11 +2256,18 @@ class AppState:
         with self._heard_cond:
             self._heard_cond.notify_all()
     def check_today(self) -> None:
-        """With every refresh (REFRESH_SECONDS): whether something landed that no read
-        announces and that today's kept rows do not hold yet - a drop heard elsewhere,
-        a row in Black Box's archive, a new read of the ledger, this PC's own read,
-        midnight - and if so, one build behind the screen (block 23, section 1).  The
-        questions the Drops tab asked on every visit, asked here instead."""
+        """With every refresh (REFRESH_SECONDS): what landed that no read announces
+        (block 23, section 1; block 29, section 3) - and each is taken the way it can change
+        the day, never the whole day again for it:
+
+        * a new read of the ledger, or this PC's own read of the account: the rows
+          waiting for such a read judged again (``judge_the_waiting``);
+        * a line another PC heard, in the record this PC reads (a viewer's copy of the
+          published record): landed as a drop heard here lands - on DEDICATED-PC the
+          window follows the record, the other PC's lines with its own;
+        * midnight, and a row in Black Box's archive: the day built whole - a new day has
+          no rows yet, and the archive answers only a whole day (its rows join by key and
+          are judged with their second's rows)."""
         from .blackbox import today as _today
 
         with self._today_done:
@@ -2265,22 +2278,49 @@ class AppState:
         if kept.day != day:
             self.drops_today_stale("a new day")
             return
-        why = []
-        if self._elsewhere_count(self._record_events(day)) != kept.marks.get("record"):
-            why.append("a drop heard elsewhere")
+        for line in self._lines_from_elsewhere(day):
+            self.judge_later(line)
         try:
             counted = self.reader().archive.count(day)
         except Exception:                            # noqa: BLE001 - a day that will not count
             counted = kept.marks.get("archive_counted")
         if counted != kept.marks.get("archive_counted"):
-            why.append("Black Box's archive moved")
+            self.drops_today_stale("Black Box's archive moved")
         if self.trades_asked_at() != kept.marks.get("trades_asked"):
-            why.append("a new read of the ledger")
+            self.judge_the_waiting("a new read of the ledger", ledger=True)
         if getattr(self, "_own_reads_seq", 0) != (kept.marks.get("own_reads") or 0):
-            why.append("this PC's own read")
-        if why:
-            self.drops_today_stale(", ".join(why))
+            self.judge_the_waiting("this PC's own read of the account", ledger=True)
 
+    def _lines_from_elsewhere(self, day: str) -> list[dict[str, Any]]:
+        """The lines of the record this PC reads that another PC heard, new since the last
+        look and not in today's kept day yet (block 29, section 3c): on a viewer, the copy of
+        the published record.  Counted from where the last look ended (kept per file), never
+        the whole day folded again."""
+        from .droprecord import lines_on
+
+        published = self.published_record_path()
+        if published is None:
+            return []
+        self._record_lines()                         # the files read as they grow
+        with self.lock:
+            kept = getattr(self, "_published_record_kept", None)
+            looked = getattr(self, "_published_looked", None)
+        if kept is None:
+            return []
+        lines = kept[1]
+        start = looked[1] if looked is not None and looked[0] is lines else 0
+        with self.lock:
+            self._published_looked = (lines, len(lines))
+        with self._today_done:
+            today = self._today
+        out = []
+        for line in lines[start:]:
+            if today is not None and today.heard(str(line.get("key"))):
+                continue
+            if self._judged_already(line) or not lines_on([line], day):
+                continue
+            out.append(line)
+        return out
     @staticmethod
     def _count_for_the_view(view: Mapping[str, Any] | None, rows: Sequence[Mapping[str, Any]], *, day: str,
                             search: str, present: bool, built: Mapping[str, Any]) -> str:
@@ -3854,7 +3894,7 @@ class AppState:
         recorder read has them judged, and a drop heard next is judged on it."""
         with self.lock:
             self._own_reads_seq = getattr(self, "_own_reads_seq", 0) + 1
-        self.drops_today_stale("this PC's own read of the account")
+        self.judge_the_waiting("this PC's own read of the account", ledger=True)
 
     def set_alert(self, body: Mapping[str, Any]) -> dict[str, Any]:
         alerts = self.alerts()
@@ -4916,8 +4956,9 @@ class AppState:
                 return
             self.graph = graph.again_with(account=account)
         self.plans_are_stale()
-        # ...and every verdict of today's that waits on what he holds (block 23, section 1).
-        self.drops_today_stale("a new read of what he holds")
+        # ...and every verdict of today's that waits on what he holds - those alone, never
+        # the whole day again (block 23, section 1; block 29, section 3).
+        self.judge_the_waiting("a new read of what he holds")
 
     def refresh_if_changed(self) -> bool:
         if self.viewer and not self.reads_copy:
@@ -5315,7 +5356,7 @@ class AppState:
             found = self.__dict__.setdefault("_judging_lock", threading.RLock())
         return found
 
-    def judge_later(self, line: Mapping[str, Any], *, map_found: bool = False) -> None:
+    def judge_later(self, line: Mapping[str, Any], *, map_found: bool = False, again: bool = False) -> None:
         """A drop heard - this PC's own hearing, or a line of the record followed - put
         on the in-order queue the judging thread takes: whoever heard it goes straight
         back to hearing.  ``map_found``: a line judged already whose map was placed
@@ -5326,10 +5367,83 @@ class AppState:
                 waiting = self._judging_queue = _queue.Queue()
                 self._judging_waiting = [0, 0]
                 threading.Thread(target=self._judge_in_order, name="compass-judge-drops", daemon=True).start()
-            drops = 0 if map_found else len(line.get("items") or ()) + len(line.get("currencies") or ())
-            self._judging_waiting[0] += 0 if map_found else 1
+            drops = 0 if map_found or again else len(line.get("items") or ()) + len(line.get("currencies") or ())
+            self._judging_waiting[0] += 0 if map_found or again else 1
             self._judging_waiting[1] += drops
-        waiting.put(("map" if map_found else "line", line, time.monotonic(), drops))
+        waiting.put(("again" if again else "map" if map_found else "line", line, time.monotonic(), drops))
+
+    #: How many rows a re-judge takes in one go before the drops heard meanwhile are judged.
+    AGAIN_PART = 2000
+
+    def judge_the_waiting(self, why: str, *, ledger: bool = False) -> None:
+        """A read landed that can change a verdict of today's - a read of what he holds (the
+        recorder's, or this PC's own), or of the ledger: the rows waiting for it are judged
+        again on the judging thread, in parts between the drops heard meanwhile (block 29,
+        section 3) - never the whole day.  ``ledger``: the ledger is looked at as well."""
+        self.judge_later({"why": why, "ledger": ledger}, again=True)
+
+    def _judge_waiting_part(self, job: dict[str, Any]) -> None:
+        """One part of a re-judge: the first takes the new reads (their files read once and
+        kept) and finds the rows waiting for them; each part judges AGAIN_PART of them; the
+        rest go back on the queue behind the drops heard meanwhile."""
+        from .blackbox import today as _today
+
+        with self.judging_lock():
+            with self._today_done:
+                kept = self._today
+            if kept is None or kept.day != _today():
+                return
+            if "rows" not in job:
+                started = time.perf_counter()
+                rows, how = self._take_the_new_reads(kept, job)
+                job.update(rows=rows, done=0, started=started, how=how, moved=0, of=kept.rows)
+            rows = job["rows"]
+            part = rows[:self.AGAIN_PART]
+            moved = kept.judge_again(part) if part else []
+            job["rows"], job["done"] = rows[len(part):], job["done"] + len(part)
+            job["moved"] += len(moved)
+            fired = [kept.fired(entry) for entry in moved]
+            if moved or part:
+                with self._today_done:
+                    self._today_seq += 1
+        self._write_the_alerts_log(fired)
+        if moved:
+            with self._heard_cond:
+                self._heard_seq += 1
+                self._heard_cond.notify_all()
+        if job["rows"]:
+            self.judge_later(job, again=True)
+            return
+        self.log.info("today's drops waiting for it judged again: %s of %s (%s)%s in %.2f s",
+                      f"{job['done']:,}", f"{job['of']:,}", job["why"],
+                      f"; {job['how']}" if job.get("how") else "", time.perf_counter() - job["started"])
+
+    def _take_the_new_reads(self, kept: Any, job: Mapping[str, Any]) -> tuple[list[Any], str]:
+        """The new reads taken into the kept day, and the rows waiting for them: every
+        drop still waiting for a read of what he holds and every thing since the read
+        before the first new one (``KeptDay.waiting_for_reads``); with the ledger, the
+        rows from the earliest moment a new fact of it reaches (``waiting_for_the_ledger``)."""
+        from .drops import Holdings, TradingPost
+
+        root, own = self.settings.storage.directory, self.own_reads_root()
+        holdings = Holdings.over(root, [kept.day], None, own=own)
+        rows = kept.waiting_for_reads(holdings)
+        kept.inputs.holdings = holdings
+        how = [f"{len(kept.waiting):,} waiting for a read"]
+        kept.marks["own_reads"] = getattr(self, "_own_reads_seq", 0)
+        if job.get("ledger") or self.trades_asked_at() != kept.marks.get("trades_asked"):
+            asked = self.trades_asked_at()
+            post = TradingPost.over(root, [kept.day], own=own, asked_at=asked, prices=self._market_prices())
+            settled, since = kept.waiting_for_the_ledger(post)
+            kept.marks["trades_asked"] = asked
+            if settled:
+                moved = kept.take_the_ledger(post, settled)
+                how.append(f"the ledger settled {len(settled):,} from {_clock(_utc(since))}, {len(moved):,} moved")
+                self._write_the_alerts_log([kept.fired(entry) for entry in moved])
+            else:
+                post.carry(kept.inputs.post)
+                kept.inputs.post = post
+        return rows, "; ".join(how)
 
     def _counting(self) -> Any:
         """The small lock of the judging queue's counts: the hearing takes it for a moment
@@ -5356,15 +5470,24 @@ class AppState:
             try:
                 if kind == "map":
                     self._today_map_found(line)
+                elif kind == "again":
+                    self._judge_waiting_part(line)
                 elif not self._judged_already(line):
                     self._write_the_alerts_log(self.heard_at_once(line))
             except Exception as exc:  # noqa: BLE001 - one line never stops the following
                 self.log.warning("a heard drop could not be judged: %s", exc, exc_info=True)
             finally:
                 with self._counting():
-                    self._judging_waiting[0] -= 0 if kind == "map" else 1
+                    self._judging_waiting[0] -= 1 if kind == "line" else 0
                     self._judging_waiting[1] -= drops
+                waiting.task_done()
             self._say_the_backlog(waiting, put_at)
+
+    def judging_done(self) -> bool:
+        """Nothing heard is waiting to be judged, and nothing is being judged: every line and
+        every re-judge put on the queue has been taken and finished."""
+        waiting = self.__dict__.get("_judging_queue")
+        return waiting is None or waiting.unfinished_tasks == 0
 
     def _judged_already(self, line: Mapping[str, Any]) -> bool:
         """A line of the record read twice (a file written again from its start) is judged once."""
@@ -5522,14 +5645,6 @@ class AppState:
                 return []
             said = list(self._heard.values())
         return [json.loads(text) for text in said]
-
-    def _elsewhere_count(self, record: Sequence[Any]) -> int:
-        """How many of the day's record rows were not heard by this window."""
-        from .keptday import hearing_of
-
-        with self._heard_cond:
-            here = set(self._heard)
-        return sum(1 for event in record if hearing_of(event) not in here)
 
     def _heard_mark(self, day: str) -> int:
         """How many lines of the day had been heard: where a build began."""

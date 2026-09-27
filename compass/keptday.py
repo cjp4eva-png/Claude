@@ -344,9 +344,28 @@ class KeptDay:
                 found = self.by_key.get(key[1])
                 if found is not None and found not in touched:
                     touched.append(found)
+        # A thing he wears, taken out of its piece and put back: the row that came out is
+        # read by the one that goes back in, whichever lands first (``drops.taken_out_of``).
+        for entry in list(touched):
+            for other in self._same_thing_worn(entry):
+                if other not in touched:
+                    touched.append(other)
         for entry in touched:
             self._judge(entry)
         return self._decide(touched, burst=burst)
+
+    def _same_thing_worn(self, entry: Entry) -> list[Entry]:
+        """The other rows of the same thing going the other way, where the thing is one he
+        wears: a thing taken out of a piece is read by the row that puts it back
+        (``drops.taken_out_of``: the -N between it and the next read of what is worn), so a
+        row landing can change an earlier one of the same thing - never any other."""
+        base = entry.base
+        holdings = self.inputs.holdings
+        if (base.entity_kind != "item" or base.entity_id is None or holdings is None
+                or int(base.entity_id) not in holdings.gear_totals):
+            return []
+        return [other for other in self.by_thing.get((base.entity_kind, base.entity_id), ())
+                if other is not entry and other.base.quantity == -base.quantity]
 
     def _remove(self, entry: Entry) -> None:
         self._unindex(entry)
@@ -555,6 +574,8 @@ class KeptDay:
         since = _earliest_new(old.times if old is not None else [], holdings.times)
         gear = _earliest_new(old.gear_times if old is not None else [], holdings.gear_times)
         starts = [when for when in (since, gear) if when is not None]
+        if not starts:
+            return []                                  # no read that the day did not have
         wanted: set[Entry] = set(self.waiting)
         if starts:
             from .drf import seven_digits
@@ -562,7 +583,8 @@ class KeptDay:
             first = min(starts)
             stamp = seven_digits(first) if first.year > 1 else ""       # a read gone: every row
             place = bisect.bisect_left(self.asc, stamp, key=lambda one: one.at) if stamp else 0
-            wanted.update(self.asc[place:])
+            # A thing, not a currency: the reads of what he holds say nothing of a wallet row.
+            wanted.update(entry for entry in self.asc[place:] if entry.base.entity_kind == "item")
         return sorted(wanted, key=lambda one: one.order)
 
     def waiting_for_the_ledger(self, post: TradingPost) -> tuple[list[Entry], Any]:

@@ -132,12 +132,14 @@ class TodayIsKeptTests(unittest.TestCase):
         self.assertTrue(rows_of(said)[0]["waiting"], "he held dust already: it waits for the next read")
         judged = said["today_judged"]
         a_read(self.app, {DUST: 8}, minutes_ago=0.1)           # the next read holds three more
-        self.app.drops_today_stale("a new read of what he holds")
-        settled(self.app)
+        self.app.judge_the_waiting("a new read of what he holds")
+        ends = time.monotonic() + 5
+        while time.monotonic() < ends and not self.app.judging_done():
+            time.sleep(0.02)
         after = self.app.drops_screen()
         self.assertEqual("", rows_of(after)[0]["waiting"], "confirmed without a visit asking for it")
-        self.assertEqual(judged + 1, after["today_judged"])
-        self.assertEqual(2, self.count.reads, "one build behind the screen")
+        self.assertEqual(judged, after["today_judged"], "the waiting one judged again, never the day (block 29, 3)")
+        self.assertEqual(1, self.count.reads, "no build behind the screen")
 
     def test_a_visit_during_the_rebuild_is_answered_at_once_with_the_kept_rows(self) -> None:
         self.app.heard_at_once(a_line(message(now_stamp(), {DAGGER: 1})))
@@ -174,15 +176,23 @@ class TodayIsKeptTests(unittest.TestCase):
         settled(self.app)
         self.assertIn("Viper's Abomination Dagger", names(self.app.drops_screen()))
 
-    def test_a_drop_heard_elsewhere_is_judged_behind_the_screen_at_the_next_refresh(self) -> None:
+    def test_a_drop_heard_elsewhere_lands_as_a_drop_heard_here_does(self) -> None:
+        """Block 29, section 3: the other PC's line in the record the window follows lands as
+        a drop heard here lands - judged at once, never a build for it."""
         self.app.drops_screen()
+        reads = self.count.reads
+        self.app.follow_the_record()
+        time.sleep(0.4)
         writer = droprecord.Writer(self.app.settings, machine="DEDICATED-PC")
         writer.put(a_line(message(now_stamp(), {DAGGER: 1})))    # the other PC's hearing, not this window's
         writer.stop()
-        self.assertEqual([], names(self.app.drops_screen()), "a visit does not look")
+        ends = time.monotonic() + 5
+        while time.monotonic() < ends and not names(self.app.drops_screen()):
+            time.sleep(0.05)
         self.app.check_today()
         settled(self.app)
         self.assertEqual(["Viper's Abomination Dagger"], names(self.app.drops_screen()))
+        self.assertEqual(reads, self.count.reads, "no day judged whole for it")
 
     def test_a_new_read_of_the_ledger_is_noticed_at_the_next_refresh(self) -> None:
         from tests.test_alerts_sound_at_once import a_ledger_read
@@ -193,18 +203,24 @@ class TodayIsKeptTests(unittest.TestCase):
         settled(self.app)
         self.assertEqual(reads, self.count.reads, "nothing landed: nothing judged")
         a_ledger_read(self.app, seconds_from_now=120)
+        asked = self.app.trades_asked_at()
         self.app.check_today()
         settled(self.app)
-        self.assertEqual(reads + 1, self.count.reads)
+        ends = time.monotonic() + 5
+        while time.monotonic() < ends and self.app._today.marks.get("trades_asked") != asked:
+            time.sleep(0.05)
+        self.assertEqual(asked, self.app._today.marks.get("trades_asked"), "the new read taken")
+        self.assertEqual(reads, self.count.reads, "only the rows it can settle judged again: never the day")
 
-    def test_the_account_and_own_reads_start_the_build(self) -> None:
+    def test_the_account_and_own_reads_judge_the_waiting_again(self) -> None:
         seen = []
-        with mock.patch.object(type(self.app), "drops_today_stale", lambda app, why="": seen.append(why)):
+        with mock.patch.object(type(self.app), "judge_the_waiting",
+                               lambda app, why="", ledger=False: seen.append((why, ledger))):
             self.app._own_read_landed()
-        self.assertEqual(["this PC's own read of the account"], seen)
+        self.assertEqual([("this PC's own read of the account", True)], seen)
         source = (ROOT / "compass" / "server.py").read_text(encoding="utf-8")
         reload_account = source[source.index("    def _reload_account"):source.index("    def refresh_if_changed")]
-        self.assertIn('self.drops_today_stale("a new read of what he holds")', reload_account)
+        self.assertIn('self.judge_the_waiting("a new read of what he holds")', reload_account)
 
     def test_the_alerts_read_the_kept_verdicts(self) -> None:
         self.app.drops_screen()
