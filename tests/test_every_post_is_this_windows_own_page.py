@@ -191,8 +191,9 @@ class TheStillsAreNamedForThePlansTheStoreHoldsTests(unittest.TestCase):
         self.assertFalse(any("projects" in name for name in fixed), fixed)
         self.assertNotIn("/Obsidian/i", (ROOT / "tools" / "take_the_stills.py").read_text(encoding="utf-8"))
 
-    def test_no_plan_is_no_projects_still_and_two_are_two(self) -> None:
-        self.assertFalse(any("-projects-" in name for name in self.names([])))
+    def test_no_plan_is_the_projects_screens_own_sentence_and_two_are_two(self) -> None:
+        # With no plan the Projects still is the screen's own sentence (block 27, section 6).
+        self.assertEqual(["2-projects-none.png"], [n for n in self.names([]) if "-projects-" in n])
         self.assertEqual(["2-projects-a-plan.png", "3-projects-another.png"],
                          [n for n in self.names(["A Plan", "Another"]) if "-projects-" in n])
 

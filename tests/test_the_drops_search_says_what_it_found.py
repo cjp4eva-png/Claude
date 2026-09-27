@@ -13,6 +13,7 @@ import shutil
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from compass.screens import drops as screen
@@ -67,6 +68,11 @@ class TheCountLineSaysTheSearchTests(unittest.TestCase):
         """The answer that appends what landed writes the line for the view the page
         shows: one day, several, a search across every recorded day."""
         landed = [{"kind": "drop"}, {"kind": "coin"}]
+        # On the day the view is of: the line says "today" by the window's own clock, and
+        # the suite run past midnight read "Saturday 26 September" (block 27's whole run).
+        clock = mock.patch("compass.server.utc_now", return_value=NOW)
+        clock.start()
+        self.addCleanup(clock.stop)
         one_day = AppState._count_for_the_view({"from": "2026-09-26", "to": "2026-09-26", "shown": "10",
                                                 "drops": "4"}, landed, day="2026-09-26", search="",
                                                present=True, built={})
