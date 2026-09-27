@@ -45,13 +45,15 @@
     if (!b) { box.hidden = true; return; }
     box.hidden = false;
     box.appendChild(el("span", "lbl", b.label));
-    var name = el("span", "r-" + (b.rarity || "Basic").toLowerCase() + "-text", b.name);
+    // The name and "who · when" are what give way when the band is wider than its row
+    // (block 27, section 3): never the label, the worth or the two buttons.
+    var name = el("span", "bandname r-" + (b.rarity || "Basic").toLowerCase() + "-text", b.name);
     box.appendChild(name);
     // The one shared control, in front of the name (block 11, section 11).
     window.compassIcon.beside(name, b);
     if (b.quantity > 1) box.appendChild(el("span", "muted", "x" + b.quantity.toLocaleString()));
     box.appendChild(worth(b.worth, "coin"));
-    box.appendChild(el("span", "muted", b.who + " · " + b.when));
+    box.appendChild(el("span", "bandwho muted", b.who + " · " + b.when));
     if (b.more) {
       var fold = clicky("linkish", b.more + " ▾", function () { showMore(box, b, fold); },
                         "the day's other alerts");

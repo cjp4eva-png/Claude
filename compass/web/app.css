@@ -662,7 +662,22 @@ dialog .err{color:var(--down);font-size:12px}
 .bandstrip > [hidden]{display:none !important}
 .bandstrip > .updateband, .bandstrip > .alertband, .bandstrip > .ask{flex:1 1 0;min-width:0;margin:0;
   box-sizing:border-box;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;display:flex;align-items:center}
-.bandstrip > .alertband{flex-wrap:nowrap;overflow:visible;position:relative}
+/* The alert band takes the width its words and its two buttons need, never less
+   (block 27, section 3): beside the viewer's copy line the two shared the row
+   equally whatever their words, and "dismiss" was drawn 125 px outside the band.
+   The band beside it takes what is left (it grows a thousand times faster), its
+   longer words cut as ever, never narrower than "showing the copy from 16:16";
+   alone, the alert band spans the row as before.  Wider than the row itself, the
+   item's name and "who · when" give way with an ellipsis - never the label, the
+   worth or the buttons, which stay inside the band's right edge. */
+.bandstrip > .alertband{flex:1 1 auto;flex-wrap:nowrap;overflow:visible;position:relative}
+.bandstrip > .updateband, .bandstrip > .ask{flex-grow:1000}
+.bandstrip > .updateband{min-width:16em}
+.bandstrip > .alertband > *{flex:0 0 auto}
+.bandstrip > .alertband > .spacer{flex:1 1 0}
+.bandstrip > .alertband > .bandname, .bandstrip > .alertband > .bandwho{flex:0 1 auto;min-width:0;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bandstrip > .alertband > .bandmore{flex:none}
 /* The forge question is a question: its words wrap in their column, never cut,
    and the band grows down over the page, never pushing it. */
 .bandstrip > .ask{white-space:normal;overflow:visible;align-self:flex-start;min-height:100%;
