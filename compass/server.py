@@ -2253,6 +2253,11 @@ class AppState:
                 "counted": (int(counted) + heard_since) if counted is not None else None,
                 "folded": sum(1 for _, v in verdicts if v.kind == KIND_FOLDED),
                 "built": self._today_builds, "seq": self._today_seq}
+        # The page's held question wakes for it (block 28, section 6): a re-judge that
+        # no landing follows reaches the Drops tab too - once, the page names the
+        # judging it has heard of with its next question.
+        with self._heard_cond:
+            self._heard_cond.notify_all()
 
     def _today_heard(self, pairs: Sequence[tuple[Any, Any]]) -> None:
         """A drop heard here, added to today's kept rows with the verdict it was just
@@ -5428,20 +5433,30 @@ class AppState:
                 return []
             return list(self._heard.values())
 
-    def heard_since(self, after: int, wait: float | None = None) -> dict[str, Any]:
+    def heard_since(self, after: int, wait: float | None = None, judged: int | None = None) -> dict[str, Any]:
         """The page's question, held open until something is heard or the wait ends
-        (block 17, section 6): the counter, and the band when something landed."""
+        (block 17, section 6): the counter, and the band when something landed.
+
+        ...or until today is judged again (block 28, section 6): ``judged`` is the
+        newest judging of today the page has heard of, and the answer carries the
+        window's own (``today_judged``, the number /api/drops/since carries).  On
+        neither PC does the Drops tab's 2-second poll run (no Black Box live file), so
+        a re-judge with no landing after it - a new read of what he holds, the ledger,
+        a drop heard elsewhere - never reached the page.  A page that names no judging
+        waits on hearing alone."""
         wait = self.HEARD_WAIT_SECONDS if wait is None else max(0.0, min(float(wait), 60.0))
         ends = time.monotonic() + wait
         with self._heard_cond:
-            while self._heard_seq <= after and not self._stop.is_set():
+            while (self._heard_seq <= after and (judged is None or self._today_builds <= judged)
+                   and not self._stop.is_set()):
                 left = ends - time.monotonic()
                 if left <= 0:
                     break
                 self._heard_cond.wait(left)
-            seq = self._heard_seq
+            seq, today_judged = self._heard_seq, self._today_builds
         landed = seq > after
-        return {"seq": seq, "landed": landed, "band": self.band() if landed else None}
+        return {"seq": seq, "landed": landed, "band": self.band() if landed else None,
+                "today_judged": today_judged}
 
     def follow_the_record(self) -> None:
         """The window on DEDICATED-PC shows and sounds from the recorder's own
@@ -6840,9 +6855,14 @@ class CompassHandler(BaseHTTPRequestHandler):
             elif path == "/api/band":
                 self._json({"band": state.band()})
             elif path == "/api/heard":
-                # Held open until a drop is heard on this PC (block 17, section 6).
+                # Held open until a drop is heard on this PC (block 17, section 6), or
+                # today is judged again (block 28, section 6).
+                try:
+                    judged = int((query.get("judged") or [""])[0])
+                except ValueError:
+                    judged = None                    # a page that names no judging
                 self._json(state.heard_since(int((query.get("after") or ["0"])[0] or 0),
-                                             float((query.get("wait") or ["25"])[0] or 25)))
+                                             float((query.get("wait") or ["25"])[0] or 25), judged=judged))
             elif path.startswith("/api/alert-sound/"):
                 self._alert_sound(state, path[len("/api/alert-sound/"):])
             elif path == "/api/where-you-got-it":

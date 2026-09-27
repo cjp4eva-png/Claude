@@ -7,7 +7,9 @@
   "use strict";
   var $ = function (id) { return document.getElementById(id); };
   var state = { data: null, band: null, played: "", timer: null, open: false, seq: -1, audio: null,
-                refused: "" };
+                refused: "",
+                // The newest judging of today the held question has heard of (block 28, 6).
+                judged: -1 };
 
   function api(path) {
     return fetch(path, { cache: "no-store" }).then(function (r) { return r.json(); });
@@ -102,9 +104,11 @@
   // Heard at once (block 17, section 6): the window holds this question open
   // until a drop lands on this PC, and then the band and the Drops tab's live
   // feed are told at once - no NAS between.  A quiet 25 seconds only asks again.
+  // Today judged again behind the screen wakes it too (block 28, section 6): the
+  // Drops tab is told, and the band stays as it is.
   function waitForHeard() {
     var asked = Date.now();
-    fetch("/api/heard?after=" + state.seq, { cache: "no-store" })
+    fetch("/api/heard?after=" + state.seq + "&judged=" + state.judged, { cache: "no-store" })
       .then(function (r) { return r.json(); })
       .then(function (r) {
         // An answer without the counter is no answer: ask again in a while,
@@ -112,9 +116,15 @@
         if (!r || typeof r.seq !== "number") { window.setTimeout(waitForHeard, 30000); return; }
         var first = state.seq < 0;
         state.seq = r.seq;
+        var judged = typeof r.today_judged === "number" ? r.today_judged : state.judged;
+        var rejudged = judged > state.judged;
+        state.judged = judged;
         if (r.landed && !first) {
           renderBand(r.band);
+          // The append answer carries today's judging as well.
           if (window.compassDrops && window.compassDrops.landedNow) window.compassDrops.landedNow();
+        } else if (rejudged && !first) {
+          if (window.compassDrops && window.compassDrops.judgedNow) window.compassDrops.judgedNow(judged);
         }
         // The window holds a quiet question open for its 25 seconds; one that
         // came back at once with nothing is asked again after a pause.

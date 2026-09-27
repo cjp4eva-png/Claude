@@ -629,9 +629,19 @@
     appendWhatLanded();
   }
 
+  // Today judged again behind the screen with no landing after it (block 28, section
+  // 6): told by the same held question, taken as an append answer with no rows -
+  // landed() decides, and the kept day is asked once, at once or after the question
+  // that runs.  Neither PC has the 2-second poll (no Black Box live file there), so a
+  // row a new read confirmed stayed as it was until the next drop landed.
+  function judgedNow(judged) {
+    if (!state.open || !state.data) return;
+    landed({ rows: [], today_judged: judged });
+  }
+
   $("nav-drops").addEventListener("click", open);
   window.compassDrops = { open: open, shown: shown, reload: ask, itemChip: itemChip,
                           // Named so a test can drive the poll without waiting
                           // on a clock it does not own.
-                          askNow: askForWhatLanded, landedNow: landedNow };
+                          askNow: askForWhatLanded, landedNow: landedNow, judgedNow: judgedNow };
 })();
