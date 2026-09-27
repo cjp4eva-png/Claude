@@ -220,29 +220,6 @@ def _a_number(raw: Any) -> float:
         return 0.0
 
 
-def _join_heard(verdicts: Sequence[tuple[Any, Any]], heard: Sequence[tuple[Any, Any]], *,
-                record_keys: Any = None) -> tuple[list[tuple[Any, Any]], list[tuple[Any, Any]]]:
-    """A day's judged rows with drops heard here since added, and which were added.
-
-    The day's rows already hold the archive and the record file joined, and judged
-    by the day's reads; a drop heard here since is added with the verdict it was
-    given the moment it landed.  A drop the day's rows hold from the record is the
-    day's, judged by its reads; an Archive row of the same drop gives way to the
-    heard one: one row, Compass's."""
-    from .drops import event_key_of
-
-    if record_keys is None:
-        record_keys = {event_key_of(e) for e, _ in verdicts if getattr(e, "source", "") == "compass"}
-    fresh = [(e, v) for e, v in heard if event_key_of(e) not in record_keys]
-    if not fresh:
-        return list(verdicts), []
-    mine = {event_key_of(e) for e, _ in fresh}
-    kept = [(e, v) for e, v in verdicts if event_key_of(e) not in mine]
-    joined = kept + fresh
-    joined.sort(key=lambda pair: str(pair[0].occurred_at), reverse=True)
-    return joined, fresh
-
-
 # ------------------------------------------------------------------ state --
 
 class AppState:
@@ -308,7 +285,9 @@ class AppState:
         #: heard, their verdicts, the burst the next one belongs to, the alerts
         #: that sounded, and a counter the page waits on.
         self._heard_cond = threading.Condition()
-        self._heard: dict[str, tuple[dict[str, Any], list[Any]]] = {}
+        #: Each line heard today, by its key, as the words it came in (block 29, section 2):
+        #: its rows and verdicts are the kept day's, never a second copy.
+        self._heard: dict[str, str] = {}
         self._heard_day = ""
         self._heard_seq = 0
         self._heard_sounded: list[Any] = []
@@ -343,7 +322,6 @@ class AppState:
         import secrets
 
         self.page_token = secrets.token_urlsafe(24)
-        self._newest_holdings: tuple[tuple[str, ...], Any] | None = None
         self._jobs_running: set[tuple[int, int]] = set()
         self._jobs_lock = threading.Lock()
         self._engine_lock = threading.Lock()
@@ -2001,6 +1979,8 @@ class AppState:
                                          # The crafting and Mystic Forge recipes the Drops tab
                                          # reads a message's words by (block 20, section 2).
                                          "_makers_kept",
+                                         # What each thing is, for the drops (block 29, 2).
+                                         "_types_kept",
                                          # The continents' two max_zoom numbers the map read asked
                                          # for once a second by decoding 7.76 MB (block 26, 3).
                                          "_continents")
@@ -2099,27 +2079,6 @@ class AppState:
         self.reader().look()
         return found
 
-    def _record_pairs(self, day: str) -> list[tuple[Any, Any]]:
-        """Compass's own drop record for one day, as rows with their verdicts
-        (block 17): the drops heard on this PC today, judged the moment they
-        landed."""
-        from .blackbox import today as _today
-
-        pairs: list[tuple[Any, Any]] = []
-        if day == _today():
-            for _, found in self.heard_today():
-                pairs.extend(found)
-        return pairs
-
-    def _with_the_record(self, day: str, verdicts: list[tuple[Any, Any]]) -> list[tuple[Any, Any]]:
-        """Black Box's rows and Compass's own for one day, one row per drop: where
-        both hold the same drop (the days both listen) it is one row, Compass's,
-        joined on who, when to the seventh digit, which thing and how many."""
-        ours = self._record_pairs(day)
-        if not ours:
-            return verdicts
-        return _join_heard(verdicts, ours)[0]
-
     # -- no day is built before the data it is judged by (block 25, section 1) ----
 
     def reference_in(self) -> bool:
@@ -2142,25 +2101,39 @@ class AppState:
     # -- today's rows, kept (block 23, section 1) --------------------------------
 
     def today_kept(self) -> dict[str, Any]:
-        """Today's rows as the Drops tab, the band and the alerts read them.
+        """Today's rows as the Drops tab reads them whole: the kept day's rows and verdicts,
+        newest first, copied under the judging lock (block 23, section 1; block 29, 2).
 
-        Judged once and kept: a drop heard here is added with the verdict it was
-        given the moment it landed (``heard_at_once``), and the whole day is judged
-        again only behind the screen, when a read lands that can change a verdict
-        (``drops_today_stale``) - never on a visit.  Only with nothing kept for today
-        (the window's first ask, the first after midnight) is the day judged at the
-        ask; an ask while that build runs waits for it and takes its rows.  Before
-        the reference is in, nothing is built and nothing kept (block 25, section 1):
-        the day answers "waiting", and the first ask after the load builds it."""
+        Judged once and kept: a drop heard here lands in it, judged the moment it lands
+        by the same function the whole day is, and the day is judged whole again only
+        behind the screen (``drops_today_stale``) - never on a visit.  Only with nothing
+        kept for today (the window's first ask, the first after midnight) is the day
+        judged at the ask; an ask while that build runs waits for it and takes its rows.
+        Before the reference is in, nothing is built and nothing kept (block 25, section
+        1): the day answers "waiting", and the first ask after the load builds it."""
         from .blackbox import today as _today
 
         day = _today()
         if not self.reference_in():
             return self._not_judged_yet(day)
+        kept = self.kept_today()
+        if kept is None:
+            return self._today_empty(day)
+        with self.judging_lock():
+            return self._as_said(kept)
+
+    def kept_today(self) -> Any:
+        """Today's kept day (``keptday.KeptDay``), built at this ask when none is kept yet;
+        None before the reference is in."""
+        from .blackbox import today as _today
+
+        day = _today()
+        if not self.reference_in():
+            return None
         with self._today_done:
             while True:
                 kept = self._today
-                if kept is not None and kept["day"] == day:
+                if kept is not None and kept.day == day:
                     return kept
                 if not self._today_building:
                     self._today_building, self._today_again = True, False
@@ -2168,8 +2141,16 @@ class AppState:
                 self._today_done.wait(0.5)
         self._run_today_build(once=True)
         with self._today_done:
-            return self._today or self._today_empty(day)
+            kept = self._today
+            return kept if kept is not None and kept.day == day else None
 
+    @staticmethod
+    def _as_said(kept: Any) -> dict[str, Any]:
+        """The kept day as the whole tab reads a day: its rows and verdicts newest first
+        and the numbers its heading is made of."""
+        return {"day": kept.day, "verdicts": kept.verdicts(), "rows": kept.row_list(), "counted": kept.counted,
+                "read_at": kept.read_at, "built": kept.built, "seq": kept.seq, "folded": kept.folded,
+                **kept.marks}
     @staticmethod
     def _today_empty(day: str) -> dict[str, Any]:
         return {"day": day, "verdicts": [], "rows": [], "keys": frozenset(), "record_keys": frozenset(),
@@ -2223,91 +2204,51 @@ class AppState:
                     self._today_done.notify_all()
 
     def _build_today(self) -> None:
-        """Today judged whole - Black Box's rows, the record's and the reads, exactly
-        as a past day is - then the drops heard since the read began joined in, and
-        stored under the lock the heard ones are added under, so none is lost."""
+        """Today judged whole - Black Box's rows, the record's and the reads, exactly as a
+        past day is - into a new kept day (block 29, section 2): the lines heard while it
+        was read land in it as they landed in the old one, under the judging lock, and it
+        takes the old one's place.  Its alerts are decided as it is built; the log is told
+        what it did not hold yet."""
         from .blackbox import today as _today
-        from .drops import KIND_FOLDED, event_key_of
+        from .keptday import KeptDay
         from .screens import drops as screen
 
         day = _today()
         if not self.reference_in():
             return                                   # never kept without the reference (block 25, 1)
         reader = self.reader()
-        record = self._record_events(day)
-        elsewhere = self._heard_elsewhere(record)
+        mark = self._heard_mark(day)
+        lines, record = self._record_day(day)
         own_seq = getattr(self, "_own_reads_seq", 0)
         asked = self.trades_asked_at()
-        with self._today_done:
-            held = self._today if self._today is not None and self._today["day"] == day else None
-        if not reader.archive.present and reader.archive.unreachable and not record:
-            if held is not None:
-                return                               # the NAS is not answering: the rows read before it stay
-            said = {"verdicts": [], "counted": None, "read_at": None}
-        else:
-            said = self._read_the_day(day, record=record, elsewhere=elsewhere, own_seq=own_seq, asked=asked)
-        with self._today_done:
-            verdicts = self._with_the_record(day, list(said["verdicts"]))
-            heard_since = max(0, len(verdicts) - len(said["verdicts"]))
-            counted = said.get("counted")
-            self._today_builds += 1
-            self._today_seq += 1
-            self._today = {
-                **said, "day": day, "verdicts": verdicts,
-                "rows": [screen.row_of(e, v) for e, v in verdicts if v.kind != KIND_FOLDED],
-                "keys": frozenset(event_key_of(e) for e, _ in verdicts),
-                "record_keys": frozenset(event_key_of(e) for e, _ in verdicts
-                                         if getattr(e, "source", "") == "compass"),
-                "counted": (int(counted) + heard_since) if counted is not None else None,
-                "folded": sum(1 for _, v in verdicts if v.kind == KIND_FOLDED),
-                "built": self._today_builds, "seq": self._today_seq}
+        with self.judging_lock():
+            held = self._today if self._today is not None and self._today.day == day else None
+        if not reader.archive.present and reader.archive.unreachable and not record and held is not None:
+            return                                   # the NAS is not answering: the rows read before it stay
+        inputs = self._day_inputs(day, asked)
+        bases: dict[str, Any] = {}
+        said = self._read_the_day(day, record=record, elsewhere=self._elsewhere_count(record), own_seq=own_seq,
+                                  asked=asked, inputs=inputs, bases=bases)
+        kept = KeptDay.built_from(day, said["verdicts"], inputs, row_of=screen.row_of, lines=lines, bases=bases,
+                                  counted=said.get("counted"), read_at=said.get("read_at"),
+                                  marks={name: said.get(name) for name in ("archive_counted", "trades_asked",
+                                                                          "own_reads", "record")})
+        with self.judging_lock():
+            graph = self.graph
+            for line in self._heard_after(day, mark):
+                kept.land(line, lambda drop: self._events_of(drop, graph))
+            with self._today_done:
+                self._today_builds += 1
+                self._today_seq += 1
+                kept.built = self._today_builds
+                self._today = kept
+            fired = kept.decisions()
+        self._write_the_alerts_log(fired)
         # The page's held question wakes for it (block 28, section 6): a re-judge that
         # no landing follows reaches the Drops tab too - once, the page names the
         # judging it has heard of with its next question.
         with self._heard_cond:
             self._heard_cond.notify_all()
-
-    def _today_heard(self, pairs: Sequence[tuple[Any, Any]]) -> None:
-        """A drop heard here, added to today's kept rows with the verdict it was just
-        given - never judged a second time for the Drops tab (block 23, section 1)."""
-        from .blackbox import today as _today
-        from .drops import KIND_FOLDED, event_key_of
-        from .screens import drops as screen
-
-        if not pairs:
-            return
-        with self._today_done:
-            kept = self._today
-            if kept is None or kept["day"] != _today():
-                return                               # the day's first build takes it from what was heard
-            joined, fresh = _join_heard(kept["verdicts"], pairs, record_keys=kept["record_keys"])
-            if not fresh:
-                return
-            fresh_keys = {event_key_of(e) for e, _ in fresh}
-            added = [screen.row_of(e, v) for e, v in fresh if v.kind != KIND_FOLDED]
-            if fresh_keys & kept["keys"]:
-                # A row of Black Box's of the same drop gave way: the rows again.
-                rows = [screen.row_of(e, v) for e, v in joined if v.kind != KIND_FOLDED]
-            else:
-                rows = added + kept["rows"]
-                rows.sort(key=lambda r: str(r.get("at") or ""), reverse=True)
-            grown = len(joined) - len(kept["verdicts"])
-            self._today_seq += 1
-            self._today = {
-                **kept, "verdicts": joined, "rows": rows,
-                "keys": kept["keys"] | fresh_keys, "record_keys": kept["record_keys"] | fresh_keys,
-                "counted": (int(kept["counted"]) + grown) if kept.get("counted") is not None else None,
-                "folded": int(kept.get("folded") or 0) + sum(1 for _, v in fresh if v.kind == KIND_FOLDED),
-                "seq": self._today_seq}
-
-    def _heard_elsewhere(self, record: Sequence[Any]) -> int:
-        """How many of the day's record rows were not heard by this window: the lines
-        another PC's hearing wrote (the published record), which only a read of the
-        day judges."""
-        with self._heard_cond:
-            heard_here = set(self._heard)
-        return sum(1 for e in record if e.dedup_key.rsplit(":", 2)[0] not in heard_here)
-
     def check_today(self) -> None:
         """With every refresh (REFRESH_SECONDS): whether something landed that no read
         announces and that today's kept rows do not hold yet - a drop heard elsewhere,
@@ -2321,21 +2262,21 @@ class AppState:
         if kept is None:
             return
         day = _today()
-        if kept["day"] != day:
+        if kept.day != day:
             self.drops_today_stale("a new day")
             return
         why = []
-        if self._heard_elsewhere(self._record_events(day)) != kept.get("record"):
+        if self._elsewhere_count(self._record_events(day)) != kept.marks.get("record"):
             why.append("a drop heard elsewhere")
         try:
             counted = self.reader().archive.count(day)
         except Exception:                            # noqa: BLE001 - a day that will not count
-            counted = kept.get("archive_counted")
-        if counted != kept.get("archive_counted"):
+            counted = kept.marks.get("archive_counted")
+        if counted != kept.marks.get("archive_counted"):
             why.append("Black Box's archive moved")
-        if self.trades_asked_at() != kept.get("trades_asked"):
+        if self.trades_asked_at() != kept.marks.get("trades_asked"):
             why.append("a new read of the ledger")
-        if getattr(self, "_own_reads_seq", 0) != kept.get("own_reads", 0):
+        if getattr(self, "_own_reads_seq", 0) != (kept.marks.get("own_reads") or 0):
             why.append("this PC's own read")
         if why:
             self.drops_today_stale(", ".join(why))
@@ -2460,9 +2401,7 @@ class AppState:
         known = {event.dedup_key for event, _ in (held or {}).get("verdicts") or ()}
         found = [event for event in (reader.newer_than(after, day=day) if after else [])
                  if event.dedup_key not in known and str(event.occurred_at) > str(after)]
-        # ...or a drop heard on this PC since (block 17, section 6).
-        heard = [e for e, _ in self._record_pairs(day) if not after or str(e.occurred_at) > str(after)]
-        if not found and not heard:
+        if not found:
             with self.lock:
                 if len(quiet) > 64:
                     quiet.clear()
@@ -2472,7 +2411,7 @@ class AppState:
         fresh = self._day_verdicts(day, landed=bool(found))
         if fresh.get("waiting"):
             return self._since_waiting(day, after)
-        verdicts = self._with_the_record(day, list(fresh["verdicts"]))
+        verdicts = list(fresh["verdicts"])
         counted = self._counted_with_what_was_heard(fresh, verdicts)
         read_at = _clock(_utc(fresh.get("read_at"))) if fresh.get("read_at") else ""
         # The day's rows, heading and count line out of the one build the whole tab uses
@@ -3046,8 +2985,7 @@ class AppState:
             days[day] = self._day_verdicts(day, now_counted.get(day))
         # Compass's own record beside Black Box's archive (block 17); today's kept
         # rows hold the drops heard here already.
-        feed = [(day, said["verdicts"] if day == today else self._with_the_record(day, list(said["verdicts"])))
-                for day, said in days.items()]
+        feed = [(day, said["verdicts"] if day == today else list(said["verdicts"])) for day, said in days.items()]
         # ...and a drop heard here since the day was read counts as recorded too.
         recorded = {day: counted for day, rows in feed
                     if (counted := self._counted_with_what_was_heard(days[day], rows)) is not None}
@@ -3187,7 +3125,7 @@ class AppState:
         if held is not None and held_as_read:
             return held                              # the Item screen's question: as the day was read
         record = self._record_events(day)
-        elsewhere = self._heard_elsewhere(record)
+        elsewhere = len(record)                      # a past day holds no drop heard here
         own_seq = getattr(self, "_own_reads_seq", 0)
         asked = self.trades_asked_at()
         if held is not None:
@@ -3236,7 +3174,8 @@ class AppState:
         return fresh
 
     def _read_the_day(self, day: str, *, record: Sequence[Any], elsewhere: int, own_seq: int, asked: Any,
-                      counted: int | None = None, now: _dt.datetime | None = None) -> dict[str, Any]:
+                      counted: int | None = None, now: _dt.datetime | None = None, inputs: Any = None,
+                      bases: dict[str, Any] | None = None) -> dict[str, Any]:
         """One day read and judged whole: Black Box's rows and the record's, by the
         day's reads, with the archive's count of the day taken with them - one pass,
         the same for a past day and for today's kept rows (block 23, section 1)."""
@@ -3247,10 +3186,12 @@ class AppState:
         joined: dict[str, int] = {}
         try:
             verdicts, _ = read_day(reader.archive, self.settings.storage.directory, day=day,
-                                   record=record, types=self._item_types_of(record),
+                                   record=record, types_of=self._types_of,
                                    cannot_sell=self._cannot_sell, counts=joined,
                                    own=self.own_reads_root(), trades_asked_at=asked, trading_post=True,
-                                   prices=self._market_prices(), recipes=self._makers(), vendor=self._vendor_pays)
+                                   prices=self._market_prices(), recipes=self._makers(), vendor=self._vendor_pays,
+                                   holdings=inputs.holdings if inputs is not None else None,
+                                   post=inputs.post if inputs is not None else None, bases=bases)
         except Exception:                            # noqa: BLE001 - a day that will not read
             verdicts = []
         try:
@@ -3345,19 +3286,30 @@ class AppState:
         file's lines and the drops heard here and not yet in it, the two hearings
         of one message folded into one drop, named and priced by ``droprecord.drop_price``
         (the higher of what buyers pay and what the vendor pays; block 24)."""
-        from .droprecord import fold, lines_on, to_events
+        return self._record_day(day)[1]
 
-        lines = lines_on(self._record_lines(), day)
+    def _record_day(self, day: str) -> tuple[list[dict[str, Any]], list[Any]]:
+        """The day's lines of the record (the file's and the heard ones not in it yet) and
+        their rows, folded and named: what a day is built from."""
+        from .droprecord import fold, lines_on
+
+        lines = list(lines_on(self._record_lines(), day))
         keys = {str(line.get("key")) for line in lines}
-        for line, _ in self.heard_today():
+        for line in self.heard_today():
             if str(line.get("key")) not in keys and lines_on([line], day):
                 lines.append(line)
         graph = self.graph
         out: list[Any] = []
         for drop in fold(lines):
-            out.extend(to_events(drop, graph))
-        return out
+            out.extend(self._events_of(drop, graph))
+        return lines, out
 
+    @staticmethod
+    def _events_of(drop: Mapping[str, Any], graph: Any) -> list[Any]:
+        """A (folded) drop's rows, named and priced (``droprecord.to_events``)."""
+        from .droprecord import to_events
+
+        return to_events(drop, graph)
     def record_events_for(self, item_id: int) -> list[Any]:
         """Every time Compass's own record saw this thing arrive, any day (block
         17): for the item screen's "Where you got it"."""
@@ -3366,7 +3318,7 @@ class AppState:
         lines = [line for line in self._record_lines()
                  if any(int(i) == int(item_id) and int(d) > 0 for i, d in (line.get("items") or ()))]
         keys = {str(line.get("key")) for line in lines}
-        for line, _ in self.heard_today():
+        for line in self.heard_today():
             if str(line.get("key")) not in keys and any(int(i) == int(item_id) for i, _ in (line.get("items") or ())):
                 lines.append(line)
         out: list[Any] = []
@@ -3390,7 +3342,7 @@ class AppState:
             index = days.get(day)
             if index is None:
                 pairs = (self.today_kept()["verdicts"] if day == _today()
-                         else self._with_the_record(day, list(self._day_verdicts(day, held_as_read=True)["verdicts"])))
+                         else list(self._day_verdicts(day, held_as_read=True)["verdicts"]))
                 index = {}
                 for one, verdict in pairs:
                     index.setdefault(("row", one.dedup_key), verdict)
@@ -3506,6 +3458,52 @@ class AppState:
         items = graph.reference.items if graph is not None else {}
         return vendor_pays(items.get(int(item_id)))
 
+    def _day_inputs(self, day: str, asked: Any = None) -> Any:
+        """What every verdict of the day is judged by (``keptday.Inputs``): every read of what
+        he holds of the day and the one before it, of every thing (a drop of a thing the day
+        has not seen yet is judged by them too), the ledger around it, what each thing is,
+        the recipes, what cannot be sold, his rules - the same for the day built whole and
+        for a drop judged the moment it lands (block 29, section 2)."""
+        from .drops import Holdings, TradingPost
+        from .keptday import Inputs
+
+        root, own = self.settings.storage.directory, self.own_reads_root()
+        return Inputs(holdings=Holdings.over(root, [day], None, own=own),
+                      post=TradingPost.over(root, [day], own=own, asked_at=asked, prices=self._market_prices()),
+                      types=self._types_known(), types_of=self._types_of, recipes=self._makers(),
+                      cannot_sell=self._cannot_sell, alerts=self.alerts(), have_sound=self._have_sound)
+
+    def _types_known(self) -> dict[int, str]:
+        with self.lock:
+            found = getattr(self, "_types_kept", None)
+            if found is None:
+                found = self._types_kept = {}
+            return found
+
+    def _types_of(self, ids: Iterable[Any]) -> dict[int, str]:
+        """What each of these things is - Container, Weapon, Trophy - the one answer for a
+        day read whole and a drop judged at once (block 29, section 2): the reference's
+        type, and for a thing the reference does not hold, Black Box's archive's (the two
+        agree on every one of the 74,096 things both hold, measured 27 September).  Kept."""
+        known = self._types_known()
+        wanted = {int(i) for i in ids if i is not None}
+        missing = wanted - set(known)
+        if missing:
+            graph = self.graph
+            items = graph.reference.items if graph is not None else {}
+            found = {i: str(items[i].type) for i in missing if i in items}
+            rest = missing - set(found)
+            if rest:
+                try:
+                    found.update({int(k): str(v) for k, v in self.reader().archive.item_types(rest).items()})
+                except Exception:                    # noqa: BLE001 - an archive that will not say says nothing
+                    pass
+            # What neither says is asked once: a wallet currency's id, a thing new to both.
+            found.update({i: "" for i in missing if i not in found})
+            with self.lock:
+                known.update(found)
+        return {i: known[i] for i in wanted if i in known}
+
     def _item_types_of(self, events: Iterable[Any]) -> dict[int, str]:
         """The game's own type of each item on these rows: what tells a box opened
         from a thing sold, where the archive's item table has not got the item."""
@@ -3554,57 +3552,71 @@ class AppState:
     # -- the drop alerts ----------------------------------------------------
 
     def alerts(self):
-        """His five rules.  Read fresh: small, and only he writes it."""
+        """His five rules, read again only when their file's write time or size moves
+        (block 29, section 2): they were read from the disk for every drop heard."""
         from .alerts import Alerts
 
-        return Alerts.load(self.settings.storage.state_directory)
-
+        path = Alerts.file(self.settings.storage.state_directory)
+        try:
+            stat = path.stat()
+            mark = (stat.st_mtime_ns, stat.st_size)
+        except OSError:
+            mark = None
+        with self.lock:
+            kept = getattr(self, "_rules_kept", None)
+        if kept is not None and kept[0] == mark and mark is not None:
+            return kept[1]
+        found = Alerts.load(self.settings.storage.state_directory)
+        with self.lock:
+            self._rules_kept = (mark, found)
+        return found
     def _have_sound(self, rule) -> bool:
+        """Whether the rule's sound file is there - looked at again only when the sounds
+        folder or his rules moved (block 29, section 2)."""
         from .alerts import Alerts
 
         if not rule.sound:
             return False
-        return (Alerts.sounds_dir(self.settings.storage.state_directory) / rule.sound).is_file()
-
+        folder = Alerts.sounds_dir(self.settings.storage.state_directory)
+        try:
+            mark = folder.stat().st_mtime_ns
+        except OSError:
+            mark = None
+        with self.lock:
+            kept = self.__dict__.setdefault("_sounds_kept", {})
+            found = kept.get(rule.sound)
+        if found is not None and found[0] == mark and mark is not None:
+            return found[1]
+        there = (folder / rule.sound).is_file()
+        with self.lock:
+            kept[rule.sound] = (mark, there)
+        return there
     def judge_today(self) -> list:
-        """What the alerts made of today's drops, written down as it goes.
-
-        Every drop is judged once: the alerts read today's kept rows - the same
-        verdicts the Drops tab shows, judged when the day was read and when each
-        drop was heard (block 23, section 1) - and evaluate them again only when
-        those rows or his rules have moved, so opening three screens in a minute
-        does not write the log three times or sound the same drop again.
-        """
-        from .alerts import Alerts, evaluate, write_log
-
-        kept = self.today_kept()
-        if kept.get("waiting"):
+        """What the alerts made of today's drops: every row's alert as the kept day decided
+        it - as each drop landed, as a read judged it again, as the day was built (block 29,
+        section 2) - oldest first.  His rules changed since: every row decided again, and
+        the log told of what moved.  Before the reference is in, nothing (block 25, 1)."""
+        kept = self.kept_today()
+        if kept is None:
             # A day built without the reference is never judged: no line in the log, no
             # sound (block 25, section 1).  The first judgement comes once it is in.
             return []
-        day = kept["day"]
-        try:
-            rules = Alerts.file(self.settings.storage.state_directory).stat().st_mtime_ns
-        except OSError:
-            rules = None
-        mark = (day, kept["built"], kept["seq"], rules)
-        with self.lock:
-            cached = getattr(self, "_judged", None)
-        if cached is not None and cached[0] == day and getattr(self, "_judged_mark", None) == mark:
-            return cached[1]
-        self._judged_mark = mark
-        alerts = self.alerts()
-        fired = evaluate(kept["verdicts"], alerts, have_sound=self._have_sound)
-        fresh = self._judgements_to_write(fired)
-        if fresh:
-            try:
-                write_log(self.settings.storage.state_directory, fresh)
-            except OSError:
-                pass
-        with self.lock:
-            self._judged = (day, fired)
-        return fired
+        self._rules_now(kept)
+        with self.judging_lock():
+            return kept.decisions()
 
+    def _rules_now(self, kept: Any) -> None:
+        """His rules as the kept day decides by them: when the file moved (or a sound came),
+        every row's alert decided again and the log told of what moved."""
+        alerts = self.alerts()
+        if kept.inputs.alerts is alerts:
+            return
+        with self.judging_lock():
+            if kept.inputs.alerts is alerts:
+                return
+            moved = kept.rules_moved(alerts, self._have_sound)
+            fired = [kept.fired(entry) for entry in moved]
+        self._write_the_alerts_log(fired)
     def _judgements_to_write(self, fired: Iterable[Any]) -> list[Any]:
         """The judgements the alerts' log does not hold yet (block 20, section 3):
         each drop is written once, and again only when its reading changes - a wait
@@ -3653,17 +3665,22 @@ class AppState:
         return said
 
     def band(self) -> dict[str, Any] | None:
-        """The alert band for every screen, unless he has dismissed this one."""
+        """The alert band for every screen, unless he has dismissed this one: the day's
+        alerts as the kept day decided them (block 29, section 4) - never the day judged
+        again for the question."""
         from .screens.settings import band
 
-        judged = list(self.judge_today())
-        # ...and the drops heard at once on this PC today (block 17, section 6),
-        # each once: a drop both heard here and in Black Box's archive is one.
+        kept = self.kept_today()
+        if kept is None:
+            return None
+        self._rules_now(kept)
+        with self.judging_lock():
+            judged = kept.sounded()
+        # ...and the drops heard at once on this PC today (block 17, section 6), each
+        # once: a drop that sounded the moment it landed stays sounded on the band, the
+        # sound has played all the same.
         with self._heard_cond:
             heard = list(self._heard_sounded)
-        # A drop that sounded the moment it landed stays sounded on the band: the
-        # day's judge, which reads the record too since section 7, may not have
-        # the read that agrees yet - the sound has played all the same.
         loud = {f"{one.at}|{one.item_id}" for one in heard}
         judged = [one for one in judged if one.sounded or f"{one.at}|{one.item_id}" not in loud]
         seen = {f"{one.at}|{one.item_id}" for one in judged}
@@ -3676,7 +3693,6 @@ class AppState:
             if getattr(self, "_dismissed", "") == said["key"]:
                 return None
         return said
-
     def dismiss_band(self, key: str) -> dict[str, Any]:
         with self.lock:
             self._dismissed = str(key or "")
@@ -3784,31 +3800,6 @@ class AppState:
         market = getattr(getattr(self, "graph", None), "market", None)
         return getattr(market, "prices", None) or {}
 
-    def _trading_post_now(self) -> Any:
-        """The trading post as this moment knows it (block 20, section 1e): the
-        ledger's last read - his open buy orders, the delivery box, his fills - read
-        once per read of the ledger and kept, so a fill or a coin message matched to
-        one thing heard is never matched to another; and the rows heard on this PC
-        today, among them the coin a purchase paid a minute before the thing."""
-        from .blackbox import today as _today
-        from .drops import TradingPost
-
-        mark = (_today(), self.trades_asked_at())
-        with self._heard_cond:
-            heard = [event for _, pairs in self._heard.values() for event, _ in pairs]
-        with self.lock:
-            kept = getattr(self, "_post_now", None)
-        if kept is None or kept[0] != mark:
-            post = TradingPost.over(self.settings.storage.directory, [mark[0]], own=self.own_reads_root(),
-                                    asked_at=mark[1], prices=self._market_prices())
-            kept = (mark, post)
-            with self.lock:
-                self._post_now = kept
-        post = kept[1]
-        post.prices = self._market_prices()
-        post.heard = heard
-        return post
-
     def trades_asked_at(self) -> _dt.datetime | None:
         """When the ledger of his trades was last asked (block 19, section 5): the
         recorder's transactions job (its health file - on a viewer the copy of it)
@@ -3863,7 +3854,6 @@ class AppState:
         recorder read has them judged, and a drop heard next is judged on it."""
         with self.lock:
             self._own_reads_seq = getattr(self, "_own_reads_seq", 0) + 1
-            self._newest_holdings = None
         self.drops_today_stale("this PC's own read of the account")
 
     def set_alert(self, body: Mapping[str, Any]) -> dict[str, Any]:
@@ -5256,6 +5246,8 @@ class AppState:
             self.drop_writer.stop()                 # every line heard, written before it goes
         if self.copy_keeper is not None:
             self.copy_keeper.stop()
+        if self.__dict__.get("_log_file") is not None:
+            self._log_file.close()
 
     def start_listening_to_drf(self) -> None:
         """This window's own ears on DRF (block 17, section 4b): its own connection
@@ -5403,33 +5395,20 @@ class AppState:
 
     def _today_map_found(self, line: Mapping[str, Any]) -> None:
         """The map of a drop placed after it was heard: its rows in today's kept day
-        take the map the record line now carries, in place (block 26, section 5)."""
-        import dataclasses
-
-        from .drops import KIND_FOLDED
-        from .screens import drops as screen
-
-        prefix = f"{line.get('key')}:"
-        with self._today_done:
+        take the map the record line now carries, in place (block 26, section 5) - the
+        hearing folded again with its map (block 29, section 2)."""
+        with self.judging_lock():
             kept = self._today
             if kept is None:
                 return
-            fresh: dict[str, dict[str, Any]] = {}
-            verdicts = []
-            for event, verdict in kept["verdicts"]:
-                if str(event.dedup_key).startswith(prefix) and event.map_id is None:
-                    event = dataclasses.replace(event, map_id=line.get("map_id"),
-                                                map_name=str(line.get("map_name") or ""))
-                    if verdict.kind != KIND_FOLDED:
-                        fresh[event.dedup_key] = screen.row_of(event, verdict)
-                verdicts.append((event, verdict))
-            if not fresh:
+            moved = kept.map_found(line)
+            if not moved:
                 return
-            self._today_seq += 1
-            self._today = {**kept, "verdicts": verdicts,
-                           "rows": [fresh.get(str(row.get("key")), row) for row in kept["rows"]],
-                           "seq": self._today_seq}
-
+            with self._today_done:
+                self._today_seq += 1
+        with self._heard_cond:
+            self._heard_seq += 1
+            self._heard_cond.notify_all()
     # -- heard at once (block 17, section 6) ------------------------------------
 
     #: How long the page's question "anything heard?" is held open for.
@@ -5456,56 +5435,63 @@ class AppState:
             return self._judge_one(line)
 
     def _judge_one(self, line: Mapping[str, Any]) -> list[Any]:
-        """``heard_at_once``'s judging of one line, the reference in and the judging lock held."""
-        from .alerts import Burst, at_once
+        """``heard_at_once``'s judging of one line, the reference in and the judging lock
+        held: the line put in today's kept day (``KeptDay.land``) - judged by the day's own
+        reads, ledger and rules, the same function the whole day is built by (block 29,
+        section 2) - its alerts decided, the band and the page told.  What its rows'
+        alerts are comes back; any earlier row whose alert this landing changed (a louder
+        one of its burst) is written to the log here."""
         from .blackbox import today as _today
-        from .drops import classify_all
-        from .droprecord import to_events
 
-        graph = self.graph
-        events = to_events(line, graph)
-        if not events:
-            return []
-        items = graph.reference.items if graph is not None else {}
-        types = {int(e.entity_id): items[int(e.entity_id)].type for e in events
-                 if e.entity_kind == "item" and e.entity_id is not None and int(e.entity_id) in items}
-        # Nothing waits for the ledger (block 20, section 1): the trading post this
-        # moment holds - his open orders, the delivery box and the fills of the last
-        # read, and the coin heard on this PC today - tells a purchase at once, and
-        # anything else is a drop judged now.
-        pairs = classify_all(events, holdings=self._holdings_now(), item_types=types, now=utc_now(),
-                             trading_post=self._trading_post_now(), recipes=self._makers())
-        with self._heard_cond:
-            if self._burst is None:
-                self._burst = Burst()
-            burst = self._burst
-        fired = at_once(pairs, self.alerts(), burst, have_sound=self._have_sound)
         day = _today()
         with self._heard_cond:
             if day != self._heard_day:
                 self._heard_day, self._heard, self._heard_sounded = day, {}, []
-            self._heard[str(line.get("key"))] = (dict(line), pairs)
-            self._heard_sounded.extend(one for one in fired if one.sounded)
-        # ...and its rows join today's kept rows with this verdict, before the page
-        # is told: the Drops tab never judges it a second time (block 23, section 1).
-        self._today_heard(pairs)
+            self._heard[str(line.get("key"))] = json.dumps(line, default=str, separators=(",", ":"))
+        kept = self.kept_today()
+        if kept is None:
+            return []
+        self._rules_now(kept)
+        graph = self.graph
+        if kept.inputs.post is not None:
+            kept.inputs.post.prices = self._market_prices()     # the prices this moment knows
+        touched = kept.land(line, lambda drop: self._events_of(drop, graph))
+        where = kept.line_at.get(str(line.get("key")))
+        message = kept.pair_message.get((where[0], where[2])) if where is not None else None
+        mine = [entry for entry in kept.by_message.get(message, ()) if entry.verdict is not None]
+        fired = sorted((kept.fired(entry) for entry in mine), key=lambda one: (one.at, -(one.worth or 0)))
+        others = [kept.fired(entry) for entry in touched if entry not in mine]
+        with self._today_done:
+            self._today_seq += 1
         with self._heard_cond:
+            self._heard_sounded.extend(one for one in fired if one.sounded)
             self._heard_seq += 1
             self._heard_cond.notify_all()
+        if others:
+            self._write_the_alerts_log(others)
         return fired
-
     def _write_the_alerts_log(self, fired: list[Any]) -> None:
         # Only what the log does not hold yet (block 20, section 3): a drop heard
         # here and judged again by the day's judge is one line.
         fired = self._judgements_to_write(fired)
         if not fired:
             return
-        from .alerts import write_log
-
         try:
-            write_log(self.settings.storage.state_directory, fired)
+            self._alerts_log().write(fired)
         except OSError as exc:
             self.log.warning("the alerts' log could not be written: %s", exc)
+
+    def _alerts_log(self) -> Any:
+        """The alerts' log, kept open (block 29, section 2)."""
+        from .alerts import LogFile
+
+        found = self.__dict__.get("_log_file")
+        if found is None:
+            with self.lock:
+                found = self.__dict__.get("_log_file")
+                if found is None:
+                    found = self._log_file = LogFile(self.settings.storage.state_directory)
+        return found
 
     def _judge_what_was_heard_waiting(self) -> None:
         """The drops heard before the reference was in, judged the moment the load
@@ -5526,32 +5512,39 @@ class AppState:
             except Exception as exc:  # noqa: BLE001 - one line never stops the others
                 self.log.warning("a heard drop could not be judged: %s", exc)
 
-    def _holdings_now(self) -> Any:
-        """The account's newest read, kept until the recorder lands a newer one."""
-        from .drops import Holdings
-
-        root = self.settings.storage.directory
-        own = self.own_reads_root()
-        try:
-            files = Holdings.newest_files(root, own=own)
-        except OSError:
-            return Holdings()
-        kept = self._newest_holdings
-        if kept is not None and kept[0] == files:
-            return kept[1]
-        found = Holdings.newest(root, own=own)
-        self._newest_holdings = (files, found)
-        return found
-
-    def heard_today(self) -> list[tuple[dict[str, Any], list[Any]]]:
-        """Today's drops heard on this PC, as they were heard, oldest first."""
+    def heard_today(self) -> list[dict[str, Any]]:
+        """Today's lines heard on this PC (and the record's followed), as they were heard,
+        oldest first."""
         from .blackbox import today as _today
 
         with self._heard_cond:
             if self._heard_day != _today():
                 return []
-            return list(self._heard.values())
+            said = list(self._heard.values())
+        return [json.loads(text) for text in said]
 
+    def _elsewhere_count(self, record: Sequence[Any]) -> int:
+        """How many of the day's record rows were not heard by this window."""
+        from .keptday import hearing_of
+
+        with self._heard_cond:
+            here = set(self._heard)
+        return sum(1 for event in record if hearing_of(event) not in here)
+
+    def _heard_mark(self, day: str) -> int:
+        """How many lines of the day had been heard: where a build began."""
+        with self._heard_cond:
+            return len(self._heard) if self._heard_day == day else 0
+
+    def _heard_after(self, day: str, mark: int) -> list[dict[str, Any]]:
+        """The day's lines heard since ``mark``, in the order heard."""
+        import itertools
+
+        with self._heard_cond:
+            if self._heard_day != day:
+                return []
+            said = list(itertools.islice(self._heard.values(), mark, None))
+        return [json.loads(text) for text in said]
     def heard_since(self, after: int, wait: float | None = None, judged: int | None = None) -> dict[str, Any]:
         """The page's question, held open until something is heard or the wait ends
         (block 17, section 6): the counter, and the band when something landed.

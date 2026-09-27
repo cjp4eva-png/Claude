@@ -168,7 +168,8 @@ class TheWarmUpWarmsEveryPart(AWorld):
         self.assertEqual(self.state.flips_key(), self.state._flips_slow[0], "and the slow option")
         self.assertIsNotNone(getattr(self.state, "_store_payload", None))
         self.assertIsNotNone(self.state._mumble, "the position reader was built")
-        self.assertIsNotNone(getattr(self.state, "_judged", None), "today's alerts were judged")
+        # Today's alerts are the kept day's, decided as it was built (block 29, section 2).
+        self.assertIsNotNone(getattr(self.state, "_today", None), "today's alerts were judged")
 
     def test_the_status_says_warming_until_it_is_done(self) -> None:
         release = threading.Event()

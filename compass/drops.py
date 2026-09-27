@@ -564,8 +564,8 @@ def _fill_history(roots: Sequence[Path]) -> dict[int, list[tuple[_dt.datetime, i
         for folder in sorted(p for p in root.iterdir() if p.is_dir()):
             for path in whole_files(folder, recurse=False):
                 try:
-                    _, rows, _ = iter_snapshot(path)
-                    for row in rows:
+                    kept = kept_snapshot(Path(path), "ledger", _ledger_rows)
+                    for row in (kept[1] if kept is not None else ()):
                         if row.get("kind") != "history_buy":
                             continue
                         at = parse_time(row.get("purchased")) or parse_time(row.get("created"))
@@ -578,6 +578,21 @@ def _fill_history(roots: Sequence[Path]) -> dict[int, list[tuple[_dt.datetime, i
     _FILL_HISTORY.clear()
     _FILL_HISTORY[signature] = history
     return history
+
+
+#: The rows of a transactions snapshot the trading post reads; the rest are left.
+_LEDGER_KINDS = ("history_buy", "history_sell", "current_sell", "current_buy", "area", "delivery", "delivery_coins")
+
+
+def _ledger_rows(path: Path) -> tuple[Any, int]:
+    """One read of the ledger as its moment (None when it names none) and the rows the
+    trading post reads: kept by name and write time (block 29, section 3e)."""
+    try:
+        header, rows, _ = iter_snapshot(path)
+        kept = [row for row in rows if isinstance(row, dict) and row.get("kind") in _LEDGER_KINDS]
+    except (OSError, ValueError):
+        return None, 1
+    return (parse_time(header.get("started_at")), kept), len(kept) + 1
 
 
 def _gross_net(gross: int) -> int:
@@ -632,6 +647,13 @@ class TradingPost:
         self.settled: set[tuple[Any, ...]] = set()
         #: His buy orders as placed: (when, what the order took from the wallet).
         self.orders_placed: list[tuple[_dt.datetime, int]] = []
+        #: The coin-only payments seen so far, oldest first - (when, paid, the message's
+        #: rows) - and the rows already looked at for one; and, for a thing matched to
+        #: one, which payment's rows (block 29, section 2): a day settled drop by drop
+        #: keeps them as it goes instead of gathering every row heard today again.
+        self._spends: list[tuple[_dt.datetime, int, list[Event]]] = []
+        self._spend_keys: set[tuple[Any, ...]] = set()
+        self.coin_of: dict[tuple[Any, ...], tuple[tuple[Any, ...], ...]] = {}
 
     @classmethod
     def over(cls, archive_dir: str | Path, days: Iterable[str], *, own: str | Path | None = None,
@@ -654,11 +676,10 @@ class TradingPost:
         for root in roots:
             for day in asked:
                 for path in whole_files(root / day, recurse=False):
-                    try:
-                        header, rows, _ = iter_snapshot(path)
-                    except (OSError, ValueError):
+                    found = kept_snapshot(Path(path), "ledger", _ledger_rows)
+                    if found is None:
                         continue
-                    when = parse_time(header.get("started_at"))
+                    when, rows = found
                     held: dict[int, int] = {}
                     open_orders: dict[int, int] = {}
                     asked_orders = False
@@ -772,7 +793,7 @@ class TradingPost:
                 found.append(int(value))
         return found
 
-    def settle(self, events: Sequence[Event]) -> None:
+    def settle(self, events: Sequence[Event], seconds: Mapping[str, Sequence[Event]] | None = None) -> None:
         """What each thing alone in its message is - a +N with nothing leaving the
         bags in its message and no source named - decided in the order they landed
         (block 20, section 1): the fills of the ledger when they explain it (block
@@ -780,34 +801,25 @@ class TradingPost:
         can tell at that moment without waiting - a coin-only message of about its
         price in the minute before it, his open buy order for it, or it lying in the
         delivery box at the newest read before it.  Anything else is judged as a drop
-        at once; a later read of the ledger settles it when it was a purchase."""
+        at once; a later read of the ledger settles it when it was a purchase.
+
+        ``seconds``: the day's rows by second, kept by the caller (block 29, section 2):
+        a day judged drop by drop settles each landing against it and the payments
+        seen so far, never gathering every row heard today again.  Without it the rows
+        given and ``heard`` are the day, as before."""
         rows = [e for e in events if _key(e) not in self.settled]
         if not rows:
             return
-        by_second: dict[str, list[Event]] = {}
-        for event in [*rows, *self.heard]:
-            by_second.setdefault(event.occurred_at, []).append(event)
-        spends: list[tuple[_dt.datetime, int, list[Event]]] = []
-        seen_spends: set[tuple[Any, ...]] = set()
-        for event in [*rows, *self.heard]:
-            if not (event.is_coin and event.quantity < 0) or _key(event) in seen_spends:
-                continue
-            message = one_message(event, by_second.get(event.occurred_at, [event]))
-            if any(not (s.is_coin and s.quantity < 0) for s in message):
-                continue
-            at = event.at()
-            if at is None:
-                continue
-            seen_spends.update(_key(s) for s in message)
-            if -sum(s.quantity for s in message) >= SPEND_AT_LEAST:
-                spends.append((at, -sum(s.quantity for s in message), message))
-        # A coin message already matched pays for nothing else: to a thing alone, to
-        # the fills it paid for (the ledger's own match), or to a buy order placed
-        # that second (the coin goes when the order is made).
-        used = {i for i, (when, paid, message) in enumerate(spends)
-                if any(_key(s) in self.coin_matched for s in message) or self.paid_by(paid, when)
-                or self._placed(paid, when)}
-        alone = sorted((e for e in rows if _alone(e, by_second.get(e.occurred_at, [e]))),
+        if seconds is None:
+            looked = [*rows, *self.heard]
+            by_second: dict[str, list[Event]] = {}
+            for event in looked:
+                by_second.setdefault(event.occurred_at, []).append(event)
+            seconds = by_second
+        else:
+            looked = rows
+        self._note_spends(looked, seconds)
+        alone = sorted((e for e in rows if _alone(e, seconds.get(e.occurred_at, [e]))),
                        key=lambda e: (e.occurred_at, e.dedup_key))
         for event in alone:
             at = event.at()
@@ -821,16 +833,18 @@ class TradingPost:
                 continue
             prices = self.known_prices(item, at)
             best = None
-            for number, (when, paid, message) in enumerate(spends):
-                if number in used or not (at - SPEND_BEFORE <= when <= at):
+            for number in self._spends_near(at):
+                when, paid, message = self._spends[number]
+                if self._spent(number):
                     continue
                 off = min((abs(paid - quantity * p) / (quantity * p) for p in prices if p), default=None)
                 if off is not None and off <= SPEND_NEAR and (best is None or off < best[0]):
                     best = (off, number)
             if best is not None:
-                when, paid, message = spends[best[1]]
-                used.add(best[1])
-                self.coin_matched.update(_key(s) for s in message)
+                when, paid, message = self._spends[best[1]]
+                keys = tuple(_key(s) for s in message)
+                self.coin_matched.update(keys)
+                self.coin_of[_key(event)] = keys
                 self.matched[_key(event)] = ("coin", paid)
                 continue
             order = self._orders_before(at).get(item)
@@ -841,6 +855,118 @@ class TradingPost:
             if box is not None and box[1].get(item, 0) >= quantity and prices:
                 self.matched[_key(event)] = ("box", prices[0])
         self.settled.update(_key(e) for e in rows)
+
+    def _note_spends(self, rows: Iterable[Event], by_second: Mapping[str, Sequence[Event]]) -> None:
+        """The coin-only payments among these rows, of 10 silver or more, kept in the
+        order of their time: what a thing alone in its message may have been bought with."""
+        import bisect
+
+        for event in rows:
+            if not (event.is_coin and event.quantity < 0) or _key(event) in self._spend_keys:
+                continue
+            message = one_message(event, by_second.get(event.occurred_at, [event]))
+            if any(not (s.is_coin and s.quantity < 0) for s in message):
+                continue
+            at = event.at()
+            if at is None:
+                continue
+            self._spend_keys.update(_key(s) for s in message)
+            paid = -sum(s.quantity for s in message)
+            if paid >= SPEND_AT_LEAST:
+                place = bisect.bisect_right([when for when, _, _ in self._spends], at)
+                self._spends.insert(place, (at, paid, list(message)))
+
+    def _spends_near(self, at: _dt.datetime) -> list[int]:
+        """The payments in the minute before this moment, the newest first - the order
+        a whole day's rows (newest first) have always offered them in."""
+        import bisect
+
+        times = [when for when, _, _ in self._spends]
+        low, high = bisect.bisect_left(times, at - SPEND_BEFORE), bisect.bisect_right(times, at)
+        return list(range(high - 1, low - 1, -1))
+
+    def _spent(self, number: int) -> bool:
+        """A coin message already matched pays for nothing else: to a thing alone, to
+        the fills it paid for (the ledger's own match), or to a buy order placed that
+        second (the coin goes when the order is made)."""
+        when, paid, message = self._spends[number]
+        return (any(_key(s) in self.coin_matched for s in message) or bool(self.paid_by(paid, when))
+                or self._placed(paid, when))
+
+    def rekey(self, pairs: Iterable[tuple[Event, Event]]) -> None:
+        """Rows whose identity changed - the two hearings of one message folded into one
+        drop, whose key is the first hearing's (block 29, section 3) - carried over under
+        their new keys, with everything already decided of them."""
+        pairs = [(old, new) for old, new in pairs if _key(old) != _key(new)]
+        if not pairs:
+            return
+        moved = {_key(old): _key(new) for old, new in pairs}
+        for held in (self.settled, self.coin_matched, self._spend_keys):
+            for was, now in moved.items():
+                if was in held:
+                    held.discard(was)
+                    held.add(now)
+        for kept in (self.matched, self.coin_of):
+            for was, now in moved.items():
+                if was in kept:
+                    kept[now] = kept.pop(was)
+        for key, coins in list(self.coin_of.items()):
+            if any(coin in moved for coin in coins):
+                self.coin_of[key] = tuple(moved.get(coin, coin) for coin in coins)
+        swap = {_key(old): new for old, new in pairs}
+        for n, (when, paid, message) in enumerate(self._spends):
+            if any(_key(s) in swap for s in message):
+                self._spends[n] = (when, paid, [swap.get(_key(s), s) for s in message])
+
+    def forget(self, events: Iterable[Event]) -> None:
+        """These rows settled again from nothing (block 29, section 3): what each was
+        matched to is let go - its fills, its payment - and they are unsettled."""
+        for event in events:
+            key = _key(event)
+            self.settled.discard(key)
+            found = self.matched.pop(key, None)
+            if found is not None and found[0] == "fills":
+                self.taken.difference_update(f.key for f in found[1])
+            for coin in self.coin_of.pop(key, ()):
+                self.coin_matched.discard(coin)
+
+    def carry(self, before: "TradingPost") -> None:
+        """Everything an older reading of the ledger decided, carried over - what each
+        row was matched to, the fills taken, the payments seen: a new read then lets go
+        of (``forget``) and settles again only the rows it can change (block 29, 3)."""
+        self.settled = set(before.settled)
+        self.matched = dict(before.matched)
+        self.taken = set(before.taken)
+        self.coin_matched = set(before.coin_matched)
+        self.coin_of = dict(before.coin_of)
+        self._spends = list(before._spends)
+        self._spend_keys = set(before._spend_keys)
+
+    def facts_since(self, before: "TradingPost") -> _dt.datetime | None:
+        """The earliest moment a fact of this reading of the ledger that the one before
+        did not hold can reach (block 29, section 3): a fill, a sale, a listing, a read
+        of the delivery box or of his orders, an order placed, a fill of the history -
+        each with the widest reach the rules give one (a listing 90 s either side).  None
+        when the two hold the same facts."""
+        found: list[_dt.datetime] = []
+
+        def fills(of: "TradingPost", name: str) -> set:
+            return {(f.key, f.item_id, f.quantity, f.price, f.at, f.created) for f in getattr(of, name)}
+
+        for name in ("buys", "sells", "listings"):
+            for key, item, quantity, price, at, created in fills(self, name) - fills(before, name):
+                found.append(min(at, created) if created is not None else at)
+        had = {(w, tuple(sorted(h.items())), c) for w, h, c in before.deliveries}
+        found += [w for w, h, c in self.deliveries if (w, tuple(sorted(h.items())), c) not in had]
+        had_orders = {(w, tuple(sorted(h.items()))) for w, h in before.orders}
+        found += [w for w, h in self.orders if (w, tuple(sorted(h.items()))) not in had_orders]
+        found += [when for when, taken in set(self.orders_placed) - set(before.orders_placed)]
+        for item, fills_of in self.history.items():
+            old = set(before.history.get(item, ()))
+            found += [when for when, price in fills_of if (when, price) not in old]
+        if not found:
+            return None
+        return min(found) - max(LISTING_NEAR, FILL_NEAR, SPEND_BEFORE, PICKUP_SKEW)
 
     def paid_by(self, coin: int, at: _dt.datetime) -> list[Fill] | None:
         """The fills a coin-only payment of this many copper paid for: the fills of
@@ -932,33 +1058,56 @@ def trading_post_verdict(event: Event, siblings: Sequence[Event], trading_post: 
     return None
 
 
-def _read(files: Sequence[Path], only: set[int] | None,
-          *, gear: bool, bound_into: dict[int, list[int]] | None = None,
-          where_into: list[dict[int, str]] | None = None,
-          ) -> tuple[list[_dt.datetime], dict[int, list[int]]]:
-    """Every snapshot in turn, as one timeline of totals by item.
+#: The account's snapshots a day is judged by, read once and kept by name and write
+#: time (block 29, section 3e): a whole day judged again re-read every read of the day,
+#: 143 holdings files and 190 of the account for his 26 September (10 s of every build,
+#: 77 % of it under his festival hour), and a new read landing re-read all of them for
+#: the one new file.  At most SNAPSHOTS_KEPT things are kept, the least lately used let
+#: go first: about two of his days of reads, some 75 MB (a day - 216 holdings and 288
+#: account files over its two UTC dates - is 586,283 things, 37 MB, measured 27 September).
+SNAPSHOTS_KEPT = 1_200_000
+_SNAPSHOTS: "dict[tuple[Any, ...], tuple[int, Any]]" = {}
+_SNAPSHOTS_HELD = [0]
+#: How many snapshot files were read from the disk (not taken from the kept ones): for the
+#: tests and the truths.
+SNAPSHOTS_READ = [0]
+_SNAPSHOT_LOCK = __import__("threading").Lock()
 
-    ``gear`` reads the account snapshots' worn and socketed rows instead of the
-    holdings' own; a piece the Legendary Armory backs is left out, because it is
-    one item account-wide and the armory read has already counted it - but not the
-    infusions in it, which the armory never counts (block 21).
-    ``bound_into``, when given, is filled with the same timeline of the copies
-    each read says are bound to the account or a character (block 17).
-    """
-    times: list[_dt.datetime] = []
-    totals: dict[int, list[int]] = {}
-    bound = bound_into if bound_into is not None else {}
-    # Each read is a point in time: whichever road it came by (the archive's, or
-    # this PC's own since block 18), the timeline is in the order they were taken.
-    taken: list[tuple[_dt.datetime, int, dict[int, int], dict[int, int], dict[int, str]]] = []
-    for number, path in enumerate(files):
-        try:
-            header, rows, _ = iter_snapshot(path)
-        except (OSError, ValueError):
-            continue
+
+def kept_snapshot(path: Path, kind: str, read: Any) -> Any:
+    """``read(path)`` -> (value, how many things it holds), kept by the file's name, write
+    time and size: a file that did not move is never read again."""
+    try:
+        stat = path.stat()
+    except OSError:
+        return read(path)[0]
+    key = (str(path), stat.st_mtime_ns, stat.st_size, kind)
+    with _SNAPSHOT_LOCK:
+        found = _SNAPSHOTS.pop(key, None)
+        if found is not None:
+            _SNAPSHOTS[key] = found                  # the newest used, last
+            return found[1]
+    value, size = read(path)
+    with _SNAPSHOT_LOCK:
+        SNAPSHOTS_READ[0] += 1
+        if key not in _SNAPSHOTS:
+            _SNAPSHOTS[key] = (int(size), value)
+            _SNAPSHOTS_HELD[0] += int(size)
+        while _SNAPSHOTS_HELD[0] > SNAPSHOTS_KEPT and len(_SNAPSHOTS) > 1:
+            oldest = next(iter(_SNAPSHOTS))
+            _SNAPSHOTS_HELD[0] -= _SNAPSHOTS.pop(oldest)[0]
+    return value
+
+
+def _one_read(path: Path, gear: bool) -> tuple[Any, int]:
+    """One holdings (or, with ``gear``, account) snapshot as its moment and its totals by
+    item - what it held, how many of it were bound, where a worn thing sat - or None for
+    a file with no moment, or an account read that never asked about gear."""
+    try:
+        header, rows, _ = iter_snapshot(path)
         when = parse_time(header.get("started_at"))
         if when is None:
-            continue
+            return None, 1
         here: dict[int, int] = {}
         tied: dict[int, int] = {}
         sat: dict[int, str] = {}
@@ -980,8 +1129,6 @@ def _read(files: Sequence[Path], only: set[int] | None,
                 item_id, count = int(row["item_id"]), int(row.get("count") or 0)
             except (KeyError, TypeError, ValueError):
                 continue
-            if only is not None and item_id not in only:
-                continue
             here[item_id] = here.get(item_id, 0) + count
             if row.get("binding"):
                 tied[item_id] = tied.get(item_id, 0) + count
@@ -995,8 +1142,42 @@ def _read(files: Sequence[Path], only: set[int] | None,
                     sat[item_id] = said
                 elif piece_words(sat[item_id]) != piece_words(said):
                     sat[item_id] = ""
-        if gear and not seen_any:
-            continue                    # a snapshot that never asked about gear
+    except (OSError, ValueError):
+        return None, 1
+    if gear and not seen_any:
+        return None, 1                  # a snapshot that never asked about gear
+    return (when, here, tied, sat), len(here) + len(tied) + len(sat) + 1
+
+
+def _read(files: Sequence[Path], only: set[int] | None,
+          *, gear: bool, bound_into: dict[int, list[int]] | None = None,
+          where_into: list[dict[int, str]] | None = None,
+          ) -> tuple[list[_dt.datetime], dict[int, list[int]]]:
+    """Every snapshot in turn, as one timeline of totals by item.
+
+    ``gear`` reads the account snapshots' worn and socketed rows instead of the
+    holdings' own; a piece the Legendary Armory backs is left out, because it is
+    one item account-wide and the armory read has already counted it - but not the
+    infusions in it, which the armory never counts (block 21).
+    ``bound_into``, when given, is filled with the same timeline of the copies
+    each read says are bound to the account or a character (block 17).
+    Each file is read once and kept (``kept_snapshot``, block 29, section 3e).
+    """
+    times: list[_dt.datetime] = []
+    totals: dict[int, list[int]] = {}
+    bound = bound_into if bound_into is not None else {}
+    # Each read is a point in time: whichever road it came by (the archive's, or
+    # this PC's own since block 18), the timeline is in the order they were taken.
+    taken: list[tuple[_dt.datetime, int, dict[int, int], dict[int, int], dict[int, str]]] = []
+    for number, path in enumerate(files):
+        found = kept_snapshot(Path(path), "gear" if gear else "holdings", lambda one: _one_read(one, gear))
+        if found is None:
+            continue
+        when, here, tied, sat = found
+        if only is not None:
+            here = {k: v for k, v in here.items() if k in only}
+            tied = {k: v for k, v in tied.items() if k in only}
+            sat = {k: v for k, v in sat.items() if k in only}
         taken.append((when, number, here, tied, sat))
     taken.sort(key=lambda one: (one[0], one[1]))
     for when, _, here, tied, sat in taken:
@@ -1780,7 +1961,10 @@ def read_day(archive: Any, archive_dir: str | Path, day: str = "",
              trading_post: bool = False,
              prices: Mapping[int, Any] | None = None,
              recipes: "Makers | None" = None,
-             vendor: Any = None) -> tuple[list[tuple[Event, Verdict]], Holdings]:
+             vendor: Any = None, types_of: Any = None,
+             holdings: "Holdings | None" = None,
+             post: "TradingPost | None" = None,
+             bases: dict[str, Event] | None = None) -> tuple[list[tuple[Event, Verdict]], Holdings]:
     """One local day of the feed, classified, with the reads it was judged by.
 
     Everything the Drops tab, the alerts and a plan line need comes out of this
@@ -1796,6 +1980,10 @@ def read_day(archive: Any, archive_dir: str | Path, day: str = "",
     reference's ``droprecord.vendor_pays``): here - the one place a row of Black
     Box's archive becomes a row of the tab - each goes through the same pricing as
     Compass's own (``droprecord.archive_priced``; block 25, section 2).
+    ``types_of`` (block 29, section 2): the window's one answer to what each item is,
+    the same for a day read whole and for a drop judged the moment it lands; without it,
+    the archive's item table and ``types``, as before.  ``holdings`` and ``post``: the
+    day's reads and the ledger around it, when the caller has them already.
     """
     from .blackbox import today as _today
     from .droprecord import archive_priced
@@ -1815,16 +2003,24 @@ def read_day(archive: Any, archive_dir: str | Path, day: str = "",
     if counts is not None:
         counts.update({"archive": read, "record": len(record), "shared": read + len(record) - len(feed)})
     wanted = {e.entity_id for e in feed if e.entity_id is not None}
-    holdings = Holdings.over(archive_dir, [day], wanted, own=own)
-    try:
-        found = dict(item_types_for(archive, wanted))
-    except Exception:                                # noqa: BLE001
-        found = {}
-    for item_id, kind in (types or {}).items():
-        found.setdefault(int(item_id), kind)
+    if holdings is None:
+        holdings = Holdings.over(archive_dir, [day], wanted, own=own)
+    if types_of is not None:
+        found = dict(types_of({i for e in feed for i in (e.entity_id, e.source_entity_id) if i is not None}))
+    else:
+        try:
+            found = dict(item_types_for(archive, wanted))
+        except Exception:                            # noqa: BLE001
+            found = {}
+        for item_id, kind in (types or {}).items():
+            found.setdefault(int(item_id), kind)
     # The ledger's word on the day, when the caller asks for it (block 19, 5).
-    post = (TradingPost.over(archive_dir, [day], own=own, asked_at=trades_asked_at, prices=prices)
-            if trading_post else None)
+    if post is None and trading_post:
+        post = TradingPost.over(archive_dir, [day], own=own, asked_at=trades_asked_at, prices=prices)
+    if bases is not None:
+        # Each row as it was read, before the reads priced a bound one as unsellable: what a
+        # row is judged again from (block 29, section 3).
+        bases.update((event.dedup_key, event) for event in feed)
     judged = classify_all(feed, holdings=holdings, item_types=found, now=now, trading_post=post, recipes=recipes)
     if cannot_sell is not None:
         judged = [(unpriced_if(event, cannot_sell), verdict) for event, verdict in judged]

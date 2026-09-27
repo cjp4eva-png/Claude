@@ -18,7 +18,7 @@ from pathlib import Path
 from unittest import mock
 
 import compass.drops as drops_module
-from compass import droprecord
+from compass import droprecord, keptday
 from compass.blackbox import today
 from tests.compass_support import rows_of
 from tests.test_alerts_sound_at_once import DAGGER, DUST, a_line, a_read, a_window, message, now_stamp
@@ -27,14 +27,15 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 class Counted:
-    """read_day and classify_all, counted where the window calls them."""
+    """read_day, and the rows judged one at a time as they land (the kept day's one
+    judging of a row, block 29, section 2), counted where the window calls them."""
 
     def __init__(self) -> None:
         self.reads = 0
         self.judged = 0
         self.hold = None                         # an Event a read waits on, when set
         self._read_day = drops_module.read_day
-        self._classify_all = drops_module.classify_all
+        self._land = keptday.KeptDay.land
 
     def read_day(self, *a, **kw):                # noqa: ANN002, ANN003, ANN201
         self.reads += 1
@@ -42,9 +43,9 @@ class Counted:
             self.hold.wait(10)
         return self._read_day(*a, **kw)
 
-    def classify_all(self, *a, **kw):            # noqa: ANN002, ANN003, ANN201
+    def land(self, kept, *a, **kw):              # noqa: ANN001, ANN002, ANN003, ANN201
         self.judged += 1
-        return self._classify_all(*a, **kw)
+        return self._land(kept, *a, **kw)
 
 
 def names(said: dict) -> list[str]:
@@ -67,7 +68,8 @@ class TodayIsKeptTests(unittest.TestCase):
         self.app = a_window()
         self.count = Counted()
         patches = (mock.patch.object(drops_module, "read_day", self.count.read_day),
-                   mock.patch.object(drops_module, "classify_all", self.count.classify_all))
+                   mock.patch.object(keptday.KeptDay, "land",
+                                     lambda kept, *a, **kw: self.count.land(kept, *a, **kw)))
         for one in patches:
             one.start()
             self.addCleanup(one.stop)

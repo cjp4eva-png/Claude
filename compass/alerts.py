@@ -235,40 +235,51 @@ def evaluate(events: Sequence[tuple[Event, Verdict]], alerts: Alerts, *,
     # One sound per burst.  Which one it is cannot be decided as they arrive:
     # the best of a burst may be its last.  So the burst is gathered first, and
     # then all but its most valuable - by one item's worth - are silenced.
-    burst: list[int] = []
-    started: _dt.datetime | None = None
-
-    def settle(group: list[int]) -> None:
-        if len(group) < 2:
-            return
-        best = max(group, key=lambda i: (one_item(ordered[i][0]) or 0, i))
-        for index in group:
+    sounding = [(index, ordered[index][0]) for index in range(len(ordered)) if out[index].sounded]
+    for group in bursts(sounding):
+        best = loudest(group)
+        for index, _ in group:
             if index != best:
-                out[index] = Fired(**{**out[index].to_dict_kwargs(), "rule": None, "sound": "",
-                                      "silent_because": LOUDER})
+                out[index] = louder(out[index])
+    return out
 
-    for index, (event, _) in enumerate(ordered):
-        if not out[index].sounded:
-            continue
+
+def bursts(sounding: Sequence[tuple[Any, Event]]) -> list[list[tuple[Any, Event]]]:
+    """The drops that clear a threshold, in the order they landed (their time, then
+    their place in the day), grouped into bursts: a burst is a minute from its first.
+    The one grouping - ``evaluate``'s, and the kept day's (block 29, section 2)."""
+    groups: list[list[tuple[Any, Event]]] = []
+    started: _dt.datetime | None = None
+    for rank, event in sounding:
         at = event.at()
         if at is None:
             continue
         if started is None or (at - started) > BURST:
-            settle(burst)
-            burst, started = [index], at
-        else:
-            burst.append(index)
-    settle(burst)
-    return out
+            groups.append([])
+            started = at
+        groups[-1].append((rank, event))
+    return groups
+
+
+def loudest(group: Sequence[tuple[Any, Event]]) -> Any:
+    """The one of a burst that sounds: the most valuable by one item's worth, the later
+    of two worth the same."""
+    return max(group, key=lambda one: (one_item(one[1]) or 0, one[0]))[0]
+
+
+def louder(fired: Fired) -> Fired:
+    """A drop that cleared a threshold, silent because a louder one of its burst sounded."""
+    return Fired(**{**fired.to_dict_kwargs(), "rule": None, "sound": "", "silent_because": LOUDER})
 
 
 @dataclass
 class Burst:
-    """The burst a drop heard at once belongs to (block 17, section 6): when it
-    began, and what one item of the loudest that sounded in it so far is worth."""
+    """The burst a drop heard at once belongs to (block 17, section 6): the drops of
+    it that cleared a threshold so far, in the order they landed."""
 
     started: _dt.datetime | None = None
-    loudest: int = -1
+    members: list[tuple[Any, Event]] = field(default_factory=list)
+    landed: int = 0
 
 
 def at_once(events: Sequence[tuple[Event, Verdict]], alerts: Alerts, burst: Burst, *,
@@ -276,23 +287,30 @@ def at_once(events: Sequence[tuple[Event, Verdict]], alerts: Alerts, burst: Burs
     """What the alerts do about drops the moment they are heard (block 17, section 6).
 
     Each row is judged exactly as ``evaluate`` judges it, every silence with its
-    reason.  One sound per burst, decided as they arrive rather than after the
-    burst: the first to clear a threshold sounds at once, and a later one of the
-    same burst sounds only when one of it is worth more - a louder one interrupts;
-    the rest are silent, "a louder one was already sounding for this burst"."""
-    out = []
-    for event, verdict in sorted(events, key=lambda pair: (-(one_item(pair[0]) or 0), pair[0].occurred_at)):
-        fired = _judge(event, verdict, alerts, have_sound=have_sound)
-        if fired.sounded:
-            at = event.at()
-            if at is not None and (burst.started is None or (at - burst.started) > BURST):
-                burst.started, burst.loudest = at, -1
-            worth = int(one_item(event) or 0)
-            if worth <= burst.loudest:
-                fired = Fired(**{**fired.to_dict_kwargs(), "rule": None, "sound": "", "silent_because": LOUDER})
-            else:
-                burst.loudest = worth
-        out.append(fired)
+    reason, and by ``evaluate``'s own burst rule over the burst as it stands - so what
+    one drop decides the moment it lands is what the day judged whole says of it at
+    that moment (block 29, section 2).  The one that sounds is the most valuable of
+    the burst so far: a louder one interrupts; a quieter one is silent."""
+    ordered = sorted(events, key=lambda pair: (pair[0].occurred_at, pair[0].id))
+    out = [_judge(event, verdict, alerts, have_sound=have_sound) for event, verdict in ordered]
+    mine = []
+    for index, (event, _) in enumerate(ordered):
+        if not out[index].sounded:
+            continue
+        at = event.at()
+        if at is None:
+            continue
+        if burst.started is None or (at - burst.started) > BURST:
+            burst.started, burst.members = at, []
+        burst.landed += 1
+        rank = (burst.landed, index)
+        burst.members.append((rank, event))
+        mine.append((index, rank))
+    if mine:
+        best = loudest(burst.members)
+        for index, rank in mine:
+            if rank != best:
+                out[index] = louder(out[index])
     return sorted(out, key=lambda one: (one.at, -(one.worth or 0)))
 
 
@@ -395,6 +413,62 @@ def write_log(state_dir: str | Path, fired: Sequence[Fired]) -> Path:
     return path
 
 
+class LogFile:
+    """The alerts' log as a window writes it: opened once and kept open, each judgement
+    appended and flushed (block 29, section 2) - under his festival hour the log was
+    opened, with a folder made for it, for every drop heard.  The same lines, in the same
+    shape, as ``write_log``'s."""
+
+    def __init__(self, state_dir: str | Path) -> None:
+        import threading
+
+        self.path = Alerts.log_file(state_dir)
+        self._handle: Any = None
+        self._lock = threading.Lock()
+        #: How many times the file was opened: for the tests.
+        self.opened = 0
+
+    def write(self, fired: Sequence[Fired]) -> Path:
+        if not fired:
+            return self.path
+        when = _dt.datetime.now(tz=_dt.timezone.utc).isoformat()
+        text = "".join(json.dumps({**one.to_dict(), "written_at": when}) + "\n" for one in fired)
+        with self._lock:
+            if self._handle is None:
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                self._handle = self.path.open("a", encoding="utf-8")
+                self.opened += 1
+            try:
+                self._handle.write(text)
+                self._handle.flush()
+            except (OSError, ValueError):
+                # A handle that went bad is let go: the next write opens the file again.
+                handle, self._handle = self._handle, None
+                try:
+                    handle.close()
+                except (OSError, ValueError):
+                    pass
+                raise
+        return self.path
+
+    def close(self) -> None:
+        with self._lock:
+            handle, self._handle = self._handle, None
+        if handle is not None:
+            try:
+                handle.close()
+            except (OSError, ValueError):
+                pass
+
+    def __del__(self) -> None:
+        handle = getattr(self, "_handle", None)
+        if handle is not None:
+            try:
+                handle.close()
+            except (OSError, ValueError):
+                pass
+
+
 def read_log(state_dir: str | Path, *, limit: int = 200,
              kind: str = KIND_DROP, since: str = "") -> list[dict[str, Any]]:
     """The last evaluations of one kind, newest first.
@@ -427,7 +501,8 @@ def read_log(state_dir: str | Path, *, limit: int = 200,
     return out
 
 
-__all__ = ["Alerts", "Rule", "Fired", "evaluate", "at_once", "Burst", "one_item", "write_log", "write_watch_met", "read_log",
+__all__ = ["Alerts", "Rule", "Fired", "evaluate", "at_once", "Burst", "one_item", "bursts", "loudest", "louder",
+           "LogFile", "write_log", "write_watch_met", "read_log",
            "KIND_DROP", "KIND_WATCH", "HOW_MANY", "BURST",
            "OFF", "UNDER", "NO_PRICE", "NOT_TRADABLE", "LOUDER", "NO_SOUND", "NOT_A_DROP",
            "NOT_YET", "DIRNAME", "FILENAME", "LOG", "SOUNDS", "WHAT",

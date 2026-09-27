@@ -175,9 +175,8 @@ class TheSalvagedExcellenceSoundsTests(unittest.TestCase):
         fired = {one.item_id: one for one in app.heard_at_once(line)}
         self.assertEqual((1, "levelup.wav"), (fired[EXCELLENCE].rule, fired[EXCELLENCE].sound))
         self.assertIsNone(fired[MATRIX].rule, "a drop, silent: he held it before, the read confirms it later")
-        with app._heard_cond:
-            pairs = next(iter(app._heard.values()))[1]
-        says = {e.entity_id: v.says for e, v in pairs}
+        # Its rows are the kept day's, judged the moment it landed (block 29, section 2).
+        says = {e.entity_id: v.says for e, v in app.today_kept()["verdicts"]}
         self.assertEqual("salvaged from Mark of the Tethyos Houses", says[EXCELLENCE])
 
 

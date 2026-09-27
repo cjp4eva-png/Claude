@@ -118,7 +118,7 @@ class ThePollTests(unittest.TestCase):
             return said
 
         for name, value in (("reader", lambda: reader), ("_day_verdicts", day_verdicts),
-                            ("_trade_rows", lambda: trades()), ("_record_pairs", lambda day: [])):
+                            ("_trade_rows", lambda: trades())):
             patch = mock.patch.object(self.app, name, value)
             patch.start()
             self.addCleanup(patch.stop)

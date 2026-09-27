@@ -40,7 +40,7 @@ class TheKeptDaysTests(unittest.TestCase):
             return {**(the_day() if day == DAY else the_other_day()), "read_at": None}
 
         for name, value in (("reader", lambda: reader), ("_read_the_day", read_the_day),
-                            ("_trade_rows", lambda: trades()), ("_record_pairs", lambda day: []),
+                            ("_trade_rows", lambda: trades()),
                             ("_record_events", lambda day: []), ("_record_lines", lambda: [])):
             patch = mock.patch.object(self.app, name, value)
             patch.start()
