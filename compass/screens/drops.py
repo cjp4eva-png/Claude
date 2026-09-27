@@ -134,7 +134,13 @@ from ..alerts import A_WALLET_CURRENCY  # noqa: E402 - one wording, shared with 
 #: The number is the same number - the drops among the rows this tab read and
 #: the four controls let through, which on 17 September was 274 of the newest
 #: 5,000 rows of a 5,506-row day - and it now says what it is of.
-COUNT = "{rows:,} shown {when} · {drops:,} drops among them"
+COUNT = "{rows:,} shown {when} · {drops:,} {drop_word} among them"
+#: The one counted noun of these lines and headings that changes with its number
+#: ("1 drop among them", "2 drops among them", "0 drops among them"), by ``plural``
+#: (block 28, section 4; the check of block 27, Finding 4: "today · 1 of 732 recorded
+#: · 1 drops among them").  "shown", "recorded", "read", "folded" and the fold's
+#: "N more" say the same for one as for many.
+DROP_WORD = ("drop", "drops")
 #: ...and what it adds when one of the two records could not be read at all.  A
 #: count that quietly dropped a whole record would be the screen understating
 #: the day without saying so.
@@ -142,8 +148,8 @@ MISSING = "Black Box's rows missing"
 #: One day's heading inside the range.  Where every row of the day is on the
 #: screen the drops are the day's drops; where they are not, the heading says
 #: what the count is of, in the same words as the line above it (3.2).
-DAY_ALL = "{day} · {recorded:,} recorded · {drops:,} drops"
-DAY_SOME = "{day} · {shown:,} of {recorded:,} recorded · {drops:,} drops among them"
+DAY_ALL = "{day} · {recorded:,} recorded · {drops:,} {drop_word}"
+DAY_SOME = "{day} · {shown:,} of {recorded:,} recorded · {drops:,} {drop_word} among them"
 #: ...and when the rows on the screen were read.  Both numbers in a heading come
 #: from that one read: the rows used to be up to ten minutes older than the count
 #: beside them, which is how "163 of the newest 163 read, out of 5,563 recorded
@@ -154,7 +160,7 @@ READ_AT = "read at {clock}"
 #: of a million rows, and the feed reads the newest few thousand of it; a
 #: heading that said "0 of 979,541" would be claiming a search nobody ran.
 DAY_CAPPED = ("{day} · {shown:,} of the newest {read:,} read, out of {recorded:,} recorded "
-              "that day · {drops:,} drops among them")
+              "that day · {drops:,} {drop_word} among them")
 SHOW = "show"
 #: How many of a day's rows are on the screen before the fold, and how many more
 #: each press of the fold opens (block 24, section 7; the picture's page 3: 50 was
@@ -221,8 +227,9 @@ SEARCH_EVERY_DAY = "every recorded day"
 #: his words of 26 September: "when i press enter i have no fucking idea weather it
 #: worked or not, there is no acknowledgement").  The muted words beside the box that
 #: said it before (block 19, section 6) are gone: one sentence, in one place.
-SEARCH_ROWS = "{n:,} rows match {q}{when}"
-SEARCH_ONE = "1 row matches {q}{when}"
+SEARCH_ROWS = "{n:,} {rows_match} {q}{when}"
+#: "1 row matches", "2 rows match": by ``plural`` too (block 28, section 4).
+ROWS_MATCH = ("row matches", "rows match")
 SEARCH_NONE = "nothing matches {q}{when}"
 #: ...and while the search runs, the same line, filled in by the page as he presses Enter.
 SEARCHING = "searching the feed for {q}"
@@ -445,17 +452,27 @@ def matches(row: Mapping[str, Any], *, which: str = ALL, search: str = "",
     return True
 
 
+def plural(n: int, words: tuple[str, str]) -> str:
+    """The one plural rule of the Drops tab's lines and headings (block 28, section 4):
+    the first of ``words`` for exactly one, the second for any other number, 0 included -
+    "1 drop among them", "0 drops among them", "1 row matches", "2 rows match"."""
+    one, many = words
+    return one if int(n) == 1 else many
+
+
 def _heading(words: str, shown: int, read: int, recorded: int, drops: int,
              read_at: str = "") -> str:
     """One day's line: what is on screen, out of what was looked at, out of what
     the day holds, and when those rows were read.  The three numbers are only
     ever collapsed when they are the same, and all of them come from one read."""
+    drop_word = plural(drops, DROP_WORD)
     if shown == recorded:
-        said = DAY_ALL.format(day=words, recorded=recorded, drops=drops)
+        said = DAY_ALL.format(day=words, recorded=recorded, drops=drops, drop_word=drop_word)
     elif read < recorded:
-        said = DAY_CAPPED.format(day=words, shown=shown, read=read, recorded=recorded, drops=drops)
+        said = DAY_CAPPED.format(day=words, shown=shown, read=read, recorded=recorded, drops=drops,
+                                 drop_word=drop_word)
     else:
-        said = DAY_SOME.format(day=words, shown=shown, recorded=recorded, drops=drops)
+        said = DAY_SOME.format(day=words, shown=shown, recorded=recorded, drops=drops, drop_word=drop_word)
     return f"{said} · {READ_AT.format(clock=read_at)}" if read_at else said
 
 
@@ -517,10 +534,10 @@ def count_words(*, rows: int, drops: int, since: str, until: str, now: _dt.datet
     if search:
         when = _search_when(since, until, now, every_day=every_day)
         said = (SEARCH_NONE.format(q=search, when=when) if not rows else
-                SEARCH_ONE.format(q=search, when=when) if rows == 1 else
-                SEARCH_ROWS.format(n=rows, q=search, when=when))
+                SEARCH_ROWS.format(n=rows, rows_match=plural(rows, ROWS_MATCH), q=search, when=when))
     else:
-        said = COUNT.format(rows=rows, when=_range_words(since, until, now), drops=drops)
+        said = COUNT.format(rows=rows, when=_range_words(since, until, now), drops=drops,
+                            drop_word=plural(drops, DROP_WORD))
     return (said
             + ("" if present else f" · {MISSING}")
             # A range given the wrong way round used to be swapped in
@@ -710,4 +727,4 @@ __all__ = ["SUBLINE_LIVE", "SUBLINE_SWITCH", "COPY_CHIP", "COPY_CHIP_TITLE", "da
            "FOLD_AT", "MORE", "FOLDED_TODAY", "FOLDED_THAT_DAY", "USE_THESE_DATES", "more_words", "folded_words",
            "count_words",
            "THE_TRADING_POST", "BY_HAND", "FROM_LABEL", "TO_LABEL", "SEARCH_LABEL",
-           "WORTH_LABEL", "SEARCH_EVERY_DAY", "SEARCH_ROWS", "SEARCH_ONE", "SEARCH_NONE", "SEARCHING", "YESTERDAY", "SOLD", "BOUGHT", "ARRIVED", "LEFT"]
+           "WORTH_LABEL", "SEARCH_EVERY_DAY", "SEARCH_ROWS", "ROWS_MATCH", "SEARCH_NONE", "DROP_WORD", "plural", "SEARCHING", "YESTERDAY", "SOLD", "BOUGHT", "ARRIVED", "LEFT"]

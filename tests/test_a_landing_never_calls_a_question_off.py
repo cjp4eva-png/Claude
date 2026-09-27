@@ -92,14 +92,14 @@ FAKE = """
   window.__row = row;
   var PAST = [
     { day: "2026-09-25", words: "Friday 25 September", rows: [row("q25", "2026-09-25", "2026-09-25T17:48:54+00:00")],
-      shown: 1, recorded: 900, read: 900, drops: 1, heading: "Friday 25 September · 1 of 900 recorded · 1 drops among them", read_at: "" },
+      shown: 1, recorded: 900, read: 900, drops: 1, heading: "Friday 25 September · 1 of 900 recorded · 1 drop among them", read_at: "" },
     { day: "2026-09-24", words: "Thursday 24 September", rows: [row("q24", "2026-09-24", "2026-09-24T12:00:00+00:00")],
-      shown: 1, recorded: 800, read: 800, drops: 1, heading: "Thursday 24 September · 1 of 800 recorded · 1 drops among them", read_at: "" }];
+      shown: 1, recorded: 800, read: 800, drops: 1, heading: "Thursday 24 September · 1 of 800 recorded · 1 drop among them", read_at: "" }];
   function today(rows) {            // 26 September as the window builds it, from these rows
     return { day: "2026-09-26", words: "today", rows: rows.slice().reverse(), shown: rows.length,
              recorded: 4998 + rows.length, read: 4998 + rows.length, drops: rows.length, read_at: "",
              heading: "today · " + rows.length + " of " + (4998 + rows.length).toLocaleString("en-US") +
-                      " recorded · " + rows.length + " drops among them" };
+                      " recorded · " + rows.length + (rows.length === 1 ? " drop" : " drops") + " among them" };
   }
   function said(n) { return n + " rows match Quartz Crystal, 24 to 26 September"; }
   function drops(q, landed) {        // the whole tab, as the window answered it when asked
@@ -287,7 +287,7 @@ class ThePageTests(unittest.TestCase):
         said = self.said["new_day"]
         self.assertEqual(0, said["asked"], "no /api/drops for a new day")
         self.assertTrue(said["have"], "the page said it did not have the day")
-        self.assertEqual("today · 1 of 4,999 recorded · 1 drops among them", said["heads"][0], "at its place: first")
+        self.assertEqual("today · 1 of 4,999 recorded · 1 drop among them", said["heads"][0], "at its place: first")
         self.assertEqual(3, len(said["heads"]))
         self.assertEqual(3, said["rows"])
         self.assertEqual("3 rows match Quartz Crystal, 24 to 26 September", said["count"])

@@ -51,11 +51,11 @@ FAKE = """
     columns: [{ key: "time", label: "time" }], since: "2026-09-26", until: "2026-09-26",
     from_label: "from", to_label: "to", search: "", search_label: "search the feed: an item's name",
     at_least: 0, worth_label: "worth at least", searched: "", which: "all", range_words: "today",
-    count: "1 shown today · 1 drops among them", fold_at: 300, more_word: "{count} more",
+    count: "1 shown today · 1 drop among them", fold_at: 300, more_word: "{count} more",
     folded_today: "{folded} folded today", folded_that_day: "{folded} folded that day",
     use_these_dates: "use these dates", today: "2026-09-26",
     days: [{ day: "2026-09-26", words: "today", rows: [ROW], shown: 1, recorded: 1, read: 1, drops: 1,
-             heading: "today · 1 recorded · 1 drops", read_at: "" }],
+             heading: "today · 1 recorded · 1 drop", read_at: "" }],
     shown: 1, drops: 1, record_mark: "Compass's record", moved_says: "moved", vendor_mark: "vendor",
     empty: "", none: "", today_judged: 1 };
   window.fetch = function (url) {
