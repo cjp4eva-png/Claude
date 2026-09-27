@@ -52,17 +52,26 @@ FAKE = """
       range_words: "", searching: "searching the feed for {q}", count: words(rows.length),
       fold_at: 300, more_word: "{count} more", folded_today: "{folded} folded today",
       folded_that_day: "{folded} folded that day", use_these_dates: "use these dates", today: "2026-09-27",
-      days: [{ day: "2026-09-27", words: "today", rows: rows, shown: rows.length, recorded: rows.length,
-               read: rows.length, drops: rows.length, heading: "today", read_at: "" }],
+      // A day with nothing in it has no heading, as the window builds the tab: the first
+      // landing then comes as the day whole (have=0), and the page is numbered after it.
+      days: rows.length ? [{ day: "2026-09-27", words: "today", rows: rows, shown: rows.length, recorded: rows.length,
+                             read: rows.length, drops: rows.length, heading: "today", read_at: "" }] : [],
       shown: rows.length, drops: rows.length, record_mark: "", moved_says: "moved", vendor_mark: "vendor",
       empty: "", none: "", today_judged: window.__judged, today_seq: window.__seq };
   }
   function since(full) {
     var arg = function (name) { var m = new RegExp("[?&]" + name + "=([^&]*)").exec(full); return m ? decodeURIComponent(m[1]) : ""; };
-    var changed = Number(arg("changed") || -1);
-    window.__since.push({ at: Date.now(), changed: changed });
-    var rows = window.__rows.filter(function (x) { return x.seq > changed; }).map(function (x) { return x.row; }).reverse();
+    var changed = Number(arg("changed") || -1), have = arg("have") !== "0";
+    window.__since.push({ at: Date.now(), changed: changed, have: have });
     var n = window.__rows.length;
+    if (!have) {                     // the day whole, as the window answers a page without it
+      var all = window.__rows.map(function (x) { return x.row; }).reverse();
+      return { day: "2026-09-27", rows: all, seq: window.__seq, today_judged: window.__judged,
+               newest: n ? window.__rows[n - 1].row.at : "", heading: "today", count: words(n),
+               whole_day: n ? { day: "2026-09-27", words: "today", heading: "today", shown: n, read: n,
+                                recorded: n, drops: n, read_at: "" } : null };
+    }
+    var rows = window.__rows.filter(function (x) { return x.seq > changed; }).map(function (x) { return x.row; }).reverse();
     return { day: "2026-09-27", rows: rows, gone: [], seq: window.__seq, today_judged: window.__judged,
              newest: n ? window.__rows[n - 1].row.at : "", heading: "today", count: words(n), shown: n, drops: n,
              day_counts: { shown: n, read: n, recorded: n, drops: n } };
@@ -124,6 +133,8 @@ DRIVE = """
       await after(3000);
       said.asked = window.__since.length - asked;
       said.count = count();
+      said.whole_first = window.__since.length > asked && !window.__since[asked].have;
+      said.numbered_after = window.__since.slice(asked + 1).every(function (x) { return x.have && x.changed >= 0; });
       // A new judging of today with nothing landed: the next held question at once.
       window.__judged = 2;
       await after(2000);
@@ -177,6 +188,10 @@ class ThePageAsksInBatchesTests(unittest.TestCase):
 
     def test_every_row_reached_the_page(self) -> None:
         self.assertEqual("1000 shown today", self.said["count"])
+
+    def test_the_first_landing_brings_the_day_whole_and_the_rest_are_numbered(self) -> None:
+        self.assertTrue(self.said["whole_first"], "an empty today has no day on the page: it comes whole")
+        self.assertTrue(self.said["numbered_after"], "then every question names where the kept day stood")
 
     def test_a_new_judging_is_followed_by_the_next_held_question_at_once(self) -> None:
         self.assertIsNotNone(self.said["rejudge_next_ms"])

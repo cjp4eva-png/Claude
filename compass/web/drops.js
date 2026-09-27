@@ -232,7 +232,7 @@
     var judged = fresh.today_judged || 0;
     if (judged > state.judgedSeen) state.judgedSeen = judged;
     var rejudged = judged && d.today_judged && judged > d.today_judged;
-    if (typeof fresh.seq === "number" && !rejudged) {
+    if (typeof fresh.seq === "number" && fresh.day_counts && !rejudged) {
       // What changed on today since the page's view of it, by key (block 29, section 4):
       // rows that landed, rows a read judged again, rows gone - and the day's numbers and
       // the two lines in the server's words.  Nothing is added up here.
@@ -245,6 +245,9 @@
     var mine = fresh.rows.filter(function (r) { return !r.key || !state.keys[r.key]; });
     if (fresh.newest && fresh.newest > state.newest) state.newest = fresh.newest;
     if (mine.length) onTheView(d, fresh, mine, later);
+    // Today brought whole (a day the page did not have): from here the page names where
+    // the window's kept day stood when it was read (block 29, section 4).
+    if (fresh.whole_day && typeof fresh.seq === "number" && mine.length) state.seq = fresh.seq;
     if (rejudged) askAgain();
   }
 
