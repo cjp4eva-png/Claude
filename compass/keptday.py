@@ -604,25 +604,31 @@ class KeptDay:
             wanted.update(entry for entry in self.asc[place:] if entry.base.entity_kind == "item")
         return sorted(wanted, key=lambda one: one.order)
 
-    def waiting_for_the_ledger(self, post: TradingPost) -> tuple[list[Entry], Any]:
-        """The rows a new reading of the ledger can change, oldest first, and from when:
-        every row from the earliest moment a fact the reading before did not hold can
-        reach (``TradingPost.facts_since``)."""
+    def waiting_for_the_ledger(self, post: TradingPost) -> tuple[list[Entry], list[Entry], Any]:
+        """The rows a new reading of the ledger can change, oldest first: every row from the
+        earliest moment a new fact of it reaches, settled again (``TradingPost.facts_since``),
+        and the rows before that inside a new listing's reach, only judged again; and from when."""
         old = self.inputs.post
         if old is None:
-            return list(self.asc), None
-        since = post.facts_since(old)
-        if since is None:
-            return [], None
+            return list(self.asc), [], None
+        since, windows = post.facts_since(old)
         from .drf import seven_digits
 
-        place = bisect.bisect_left(self.asc, seven_digits(since), key=lambda one: one.at)
-        return list(self.asc[place:]), since
+        place = (bisect.bisect_left(self.asc, seven_digits(since), key=lambda one: one.at)
+                 if since is not None else len(self.asc))
+        again: dict[int, Entry] = {}
+        for low, high in windows:
+            first = bisect.bisect_left(self.asc, seven_digits(low), key=lambda one: one.at)
+            last = bisect.bisect_right(self.asc, seven_digits(high), key=lambda one: one.at)
+            for entry in self.asc[first:min(last, place)]:
+                again[id(entry)] = entry
+        return list(self.asc[place:]), sorted(again.values(), key=lambda one: one.order), since
 
-    def take_the_ledger(self, post: TradingPost, rows: Sequence[Entry]) -> list[Entry]:
-        """The new reading of the ledger taken: what the reading before decided of every
-        row before ``rows`` carried over, ``rows`` settled again in the order they landed
-        against it, and each judged again.  The rows whose alert moved come back."""
+    def take_the_ledger(self, post: TradingPost, rows: Sequence[Entry], also: Sequence[Entry] = ()) -> list[Entry]:
+        """The new reading of the ledger taken: what the reading before decided of every row
+        carried over, ``rows`` let go and settled again in the order they landed against it,
+        they and ``also`` (inside a listing's reach, settled as before) judged again.  The
+        rows whose alert moved come back."""
         old = self.inputs.post
         mine = {id(entry) for entry in rows}
         if old is not None:
@@ -634,11 +640,13 @@ class KeptDay:
         self.inputs.post = post
         # Newest first, as a whole day's rows are handed to the settling.
         post.settle([entry.base for entry in reversed(rows)], _Seconds(self.by_second))
-        touched = list(rows)
+        touched = list(rows) + [entry for entry in also if id(entry) not in mine]
+        seen = {id(entry) for entry in touched}
         for key in (before_coins ^ post.coin_matched):
             found = self.by_key.get(key[1])
-            if found is not None and id(found) not in mine:
+            if found is not None and id(found) not in seen:
                 touched.append(found)
+                seen.add(id(found))
         return self.judge_again(touched)
 
     def judge_again(self, rows: Iterable[Entry]) -> list[Entry]:

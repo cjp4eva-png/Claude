@@ -203,11 +203,47 @@ class ANewReadOfTheLedgerTests(unittest.TestCase):
         with mock.patch.object(KeptDay, "_judge", lambda kept_, entry: judged(kept_, entry)):
             app.check_today()
             settled(app)
-        reach = fill_at - _dt.timedelta(seconds=90)
+        reach = fill_at - _dt.timedelta(seconds=60)          # a fill reaches a minute before it
         expected = sum(1 for n in range(60) if start + _dt.timedelta(minutes=n) >= reach)
         self.assertEqual(expected, len(judged.rows), "the rows from the fill's reach, and none before")
         kinds = [row["from"] for row in app.today_kept()["rows"]]
         self.assertTrue(any(said.startswith("bought 100 on the trading post") for said in kinds), kinds[:5])
+        heard = the_day(app)
+        app._build_today()
+        self.assertEqual([], differences(heard, the_day(app)))
+
+
+    def test_a_listing_made_long_ago_reaches_only_its_minute_and_a_half(self) -> None:
+        """Found by the read-by-read truth on his 26 September: a ledger read holding a listing
+        made hours before judged the whole day again from the listing's making.  A listing
+        reaches only a thing that left the bags within 90 s of it."""
+        import gzip
+
+        app = a_window()
+        self.addCleanup(app._stop.set)
+        start = _dt.datetime.now(tz=UTC) - _dt.timedelta(minutes=60)
+        for n in range(60):
+            items = {ECTO: -5} if n == 15 else {ECTO: 100}
+            app._write_the_alerts_log(app.heard_at_once(a_line(start + _dt.timedelta(minutes=n), items, {}, n + 1)))
+        made = start + _dt.timedelta(minutes=15, seconds=20)
+        folder = Path(app.settings.storage.directory) / "market" / "transactions" / made.strftime("%Y-%m-%d")
+        folder.mkdir(parents=True, exist_ok=True)
+        read_at = _dt.datetime.now(tz=UTC) - _dt.timedelta(seconds=30)
+        with gzip.open(folder / f"{read_at:%H%M%S}-dddddddd.jsonl.gz", "wt", encoding="utf-8") as out:
+            out.write(json.dumps({"_compass": {"kind": "transactions", "started_at": read_at.isoformat()}}) + chr(10))
+            out.write(json.dumps({"kind": "current_sell", "id": "listing-1", "item_id": ECTO, "quantity": 5,
+                                  "price": 1800, "created": made.isoformat()}) + chr(10))
+            out.write(json.dumps({"_compass_end": {"records": 1}}) + chr(10))
+        from tests.test_alerts_sound_at_once import a_ledger_read
+
+        a_ledger_read(app, seconds_from_now=-5)
+        judged = Judged()
+        with mock.patch.object(KeptDay, "_judge", lambda kept_, entry: judged(kept_, entry)):
+            app.check_today()
+            settled(app)
+        self.assertEqual(3, len(judged.rows), "the rows of 15, 16 and 14 minutes in: a minute and a half each side")
+        rows = {row["quantity"]: row for row in app.today_kept()["rows"]}
+        self.assertEqual("listed on the trading post", rows[-5]["from"])
         heard = the_day(app)
         app._build_today()
         self.assertEqual([], differences(heard, the_day(app)))

@@ -942,31 +942,37 @@ class TradingPost:
         self._spends = list(before._spends)
         self._spend_keys = set(before._spend_keys)
 
-    def facts_since(self, before: "TradingPost") -> _dt.datetime | None:
-        """The earliest moment a fact of this reading of the ledger that the one before
-        did not hold can reach (block 29, section 3): a fill, a sale, a listing, a read
-        of the delivery box or of his orders, an order placed, a fill of the history -
-        each with the widest reach the rules give one (a listing 90 s either side).  None
-        when the two hold the same facts."""
-        found: list[_dt.datetime] = []
+    def facts_since(self, before: "TradingPost") -> tuple[_dt.datetime | None, list[tuple[_dt.datetime, _dt.datetime]]]:
+        """What a fact of this reading of the ledger that the one before did not hold can reach
+        (block 29, section 3), each by the reach the rules give it: a fill from a minute before
+        it on (a pickup, the coin that paid it), a sale from itself on (the coin collected), a
+        read of the delivery box or of his orders from itself on, an order placed from a minute
+        before it on, a fill of the history from itself on (the prices known) - every row from
+        the earliest of them is settled again; a listing reaches only the minute and a half
+        either side of its making (a thing that left the bags then), and a row there is only
+        judged again.  (None, []) when the two hold the same facts."""
+        opens: list[_dt.datetime] = []
+        windows: list[tuple[_dt.datetime, _dt.datetime]] = []
 
         def fills(of: "TradingPost", name: str) -> set:
             return {(f.key, f.item_id, f.quantity, f.price, f.at, f.created) for f in getattr(of, name)}
 
-        for name in ("buys", "sells", "listings"):
-            for key, item, quantity, price, at, created in fills(self, name) - fills(before, name):
-                found.append(min(at, created) if created is not None else at)
+        for key, item, quantity, price, at, created in fills(self, "buys") - fills(before, "buys"):
+            opens.append(at - max(FILL_NEAR, PICKUP_SKEW))
+        for key, item, quantity, price, at, created in fills(self, "sells") - fills(before, "sells"):
+            opens.append(at)
+        for key, item, quantity, price, at, created in fills(self, "listings") - fills(before, "listings"):
+            made = created if created is not None else at
+            windows.append((made - LISTING_NEAR, made + LISTING_NEAR))
         had = {(w, tuple(sorted(h.items())), c) for w, h, c in before.deliveries}
-        found += [w for w, h, c in self.deliveries if (w, tuple(sorted(h.items())), c) not in had]
+        opens += [w for w, h, c in self.deliveries if (w, tuple(sorted(h.items())), c) not in had]
         had_orders = {(w, tuple(sorted(h.items()))) for w, h in before.orders}
-        found += [w for w, h in self.orders if (w, tuple(sorted(h.items()))) not in had_orders]
-        found += [when for when, taken in set(self.orders_placed) - set(before.orders_placed)]
+        opens += [w for w, h in self.orders if (w, tuple(sorted(h.items()))) not in had_orders]
+        opens += [when - FILL_NEAR for when, taken in set(self.orders_placed) - set(before.orders_placed)]
         for item, fills_of in self.history.items():
             old = set(before.history.get(item, ()))
-            found += [when for when, price in fills_of if (when, price) not in old]
-        if not found:
-            return None
-        return min(found) - max(LISTING_NEAR, FILL_NEAR, SPEND_BEFORE, PICKUP_SKEW)
+            opens += [when for when, price in fills_of if (when, price) not in old]
+        return (min(opens) if opens else None), windows
 
     def paid_by(self, coin: int, at: _dt.datetime) -> list[Fill] | None:
         """The fills a coin-only payment of this many copper paid for: the fills of

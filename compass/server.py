@@ -5498,11 +5498,14 @@ class AppState:
         if job.get("ledger") or self.trades_asked_at() != kept.marks.get("trades_asked"):
             asked = self.trades_asked_at()
             post = TradingPost.over(root, [kept.day], own=own, asked_at=asked, prices=self._market_prices())
-            settled, since = kept.waiting_for_the_ledger(post)
+            settled, also, since = kept.waiting_for_the_ledger(post)
             kept.marks["trades_asked"] = asked
-            if settled:
-                moved = kept.take_the_ledger(post, settled)
-                how.append(f"the ledger settled {len(settled):,} from {_clock(_utc(since))}, {len(moved):,} moved")
+            if settled or also:
+                moved = kept.take_the_ledger(post, settled, also)
+                how.append(f"the ledger settled {len(settled):,} again"
+                           + (f" from {_clock(_utc(since))}" if since is not None else "")
+                           + (f" and judged {len(also):,} near a listing" if also else "")
+                           + f", {len(moved):,} moved")
                 self._write_the_alerts_log([kept.fired(entry) for entry in moved])
             else:
                 post.carry(kept.inputs.post)
