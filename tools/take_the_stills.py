@@ -21,7 +21,11 @@ picture that did not load among them - every unhandled rejection, every
 console.error, and every fetch that fails or answers not-ok.  Each still's line,
 printed and written to stills-run.txt beside the stills, says "page errors: 0"
 or lists them.  The check of block 24 once saw the Drops tab drawn half, in a
-harness that recorded none of these, and could not say why.
+harness that recorded none of these, and could not say why.  A map tile is never a
+page error: one on its way ("no tile yet") and one the service has not got ("no
+tile": plain ground there, by design) are counted on the line apart - "page errors:
+0; tiles on their way: 24; tiles with no picture: 54" (block 27, section 4; block 28,
+section 1).
 
 It closes what it started (block 12, section 1).  Seventeen minutes after a run
 had printed its last line, three msedge.exe processes with its profile were
@@ -45,7 +49,8 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from compass.maps.tiles import NOT_YET as TILE_NOT_YET  # noqa: E402 - the tile lane's own words
+from compass.maps.tiles import NO_TILE as TILE_NONE  # noqa: E402 - the tile lane's own words
+from compass.maps.tiles import NOT_YET as TILE_NOT_YET  # noqa: E402
 
 EDGE = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
 WIDTH, HEIGHT = 2000, 1090
@@ -320,11 +325,16 @@ PAGE_ERRORS = r"""
     p.then(function (r) {
              if (r.ok) return;
              // A tile on its way - the tile lane's "no tile yet" (block 26, section 1) - is
-             // counted apart: the page asks for it again itself (block 27, section 4).  Any
-             // other answer that is not ok stays a page error.
+             // counted apart: the page asks for it again itself (block 27, section 4).  A
+             // tile the service has not got - "no tile": the page draws plain ground there by
+             // design since block 8 - is counted on its own line too, never a page error
+             // (block 28, section 1; his "Count them apart", and "I want to make sure we are
+             // not telling ourselves that some maps have errors when they actually don't").
+             // Any other answer that is not ok stays a page error.
              if (r.status === 404 && String(u).indexOf("/tiles/") >= 0) {
                r.clone().json().then(function (j) {
                  if (j && j.error === __TILE_NOT_YET__) { window.__tilesOnTheirWay = (window.__tilesOnTheirWay || 0) + 1; return; }
+                 if (j && j.error === __TILE_NONE__) { window.__tilesWithNoPicture = (window.__tilesWithNoPicture || 0) + 1; return; }
                  said("fetch not ok", r.status + " " + String(u));
                }, function () { said("fetch not ok", r.status + " " + String(u)); });
                return;
@@ -340,7 +350,7 @@ PAGE_ERRORS = r"""
     return p;
   };
 })();
-""".replace("__TILE_NOT_YET__", json.dumps(TILE_NOT_YET))
+""".replace("__TILE_NOT_YET__", json.dumps(TILE_NOT_YET)).replace("__TILE_NONE__", json.dumps(TILE_NONE))
 
 
 def errors_words(errors: list) -> str:
@@ -391,10 +401,11 @@ def take(base: str, into: Path, shots: list) -> int:
             (into / name).write_bytes(base64.b64decode(shot["data"]))
             called_off = int(page.js("return window.__calledOff || 0;") or 0)
             coming = int(page.js("return window.__tilesOnTheirWay || 0;") or 0)
+            no_picture = int(page.js("return window.__tilesWithNoPicture || 0;") or 0)
             line = (f"{name}: {(into / name).stat().st_size:,} bytes"
                     f"{'' if waited < 420 else '  (IT NEVER SAID IT WAS READY)'}; "
                     f"{errors_words(page.js('return window.__pageErrors || [];') or [])}"
-                    f"; tiles on their way: {coming}"
+                    f"; tiles on their way: {coming}; tiles with no picture: {no_picture}"
                     f"{f'; questions the page called off itself: {called_off}' if called_off else ''}")
             lines.append(line)
             print(line)
