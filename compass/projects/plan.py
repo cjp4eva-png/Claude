@@ -503,6 +503,40 @@ class Summary:
     def not_known_text(self) -> str:
         return f"{self.not_known:,} step" + ("" if self.not_known == 1 else "s")
 
+    # The plan's own words for what holds it - one place, for the Projects screen's
+    # boxes and for the Command Center's Do next when nothing is ready (block 27, 6).
+    def waiting_words(self) -> str:
+        """What the waiting is set by: "waiting set by Gift of Battle", or a daily
+        limit; "" when nothing in the plan waits for a reset."""
+        if self.days_left and self.days_set_by:
+            return f"waiting set by {self.days_set_by}"
+        if self.days_left:
+            return "waiting set by a daily limit"
+        return ""
+
+    def not_known_words(self) -> str:
+        """"Compass has no way on record for <the first such step>", or ""."""
+        return f"Compass has no way on record for {self.not_known_first}" if self.not_known_first else ""
+
+    def nothing_ready_words(self) -> str:
+        """Why none of the plan's steps is his to do today, in the plan's own words: what
+        the game stops, what nobody knows a way to, what a reset holds, every step done."""
+        if self.blocked_first:
+            return self.blocked_first
+        if self.not_known_first:
+            return self.not_known_words()
+        if self.waiting_words():
+            return self.waiting_words()
+        if self.steps_total and self.steps_done >= self.steps_total:
+            return EVERY_STEP_DONE
+        return EVERY_STEP_WAITS
+
+
+#: The two reasons a plan with nothing ready can have besides a shut road, an unknown
+#: road and a reset: every step done, or every open step waiting on another of its steps.
+EVERY_STEP_DONE = "every step is done"
+EVERY_STEP_WAITS = "every step waits on another of its steps"
+
 
 @dataclass
 class Comparison:

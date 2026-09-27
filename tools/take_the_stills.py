@@ -208,6 +208,11 @@ def close_what_we_started(edge: subprocess.Popen, wait: float = 30.0) -> int:
 #: (block 12, looking at the first run's Market) was a still of a box not yet there.
 SETTLED = "!/working out|loading your data/i.test(document.body.innerText)"
 
+#: Do next with no row to show says why where the rows go (block 27, section 6): a
+#: store with no project is ready with its words, never "it never said it was ready".
+DO_NEXT_SAYS_WHY = ("Array.from(document.querySelectorAll('#cc-actions .placeholder'))"
+                    ".some(p => !/^reading/i.test(p.textContent))")
+
 #: Where the Projects stills go in SHOTS, one per plan the store holds (the_shots).
 PROJECTS = ("projects", "", "", "")
 
@@ -216,7 +221,7 @@ SHOTS = [
     ("1-command-center.png", "/", """
         window.compassScreens.show("command");
         if (window.compassCommand && window.compassCommand.open) window.compassCommand.open();
-     """, "document.querySelectorAll('#command .ccrow').length > 3 && " + SETTLED),
+     """, "(document.querySelectorAll('#command .ccrow').length > 3 || " + DO_NEXT_SAYS_WHY + ") && " + SETTLED),
     # The Projects screen's stills are named for the plans the scratch store holds -
     # the_shots() puts them in here (block 26, section 8: "2-projects-conflux.png"
     # was named for a plan his store no longer had).
@@ -264,6 +269,12 @@ def the_shots(base: str) -> list:
         if shot is not PROJECTS:
             out.append(shot)
             continue
+        if not plans:
+            # No plan: the Projects screen's own sentence (block 27, section 6).
+            out.append(("2-projects-none.png", "/projects", """
+        window.compassScreens.show("projects");
+        if (window.compassProjects && window.compassProjects.open) window.compassProjects.open();
+     """, "/No projects yet/.test((document.getElementById('proj-head') || {}).textContent || '') && " + SETTLED))
         for n, name in enumerate(plans[:2]):
             pick = json.dumps(name)
             out.append((f"{2 + n}-projects-{slug(name)}.png", "/projects", f"""

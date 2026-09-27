@@ -764,8 +764,14 @@
       $("plan-foot").textContent = "";
       $("shared-body").innerHTML = "";
       $("shared-rule").textContent = "";
+      // No project: the screen's own sentence alone, never two empty boxes under it
+      // (block 27, section 6).
+      $("plan-panel").hidden = true;
+      $("shared-panel").hidden = true;
       return;
     }
+    $("plan-panel").hidden = false;
+    $("shared-panel").hidden = false;
     renderTabs(d);
     renderHeader(d);
     renderCompare(d);

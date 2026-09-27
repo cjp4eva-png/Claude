@@ -1,0 +1,174 @@
+"""Do next says why it is empty (block 27, section 6; list item 156; the check of block 26,
+Finding 10; his "5 yes to all four" of 26 September 21:2x).
+
+His store has held no project since 16:35 on the 26th, when he removed Obsidian Light
+Pants himself, and the Command Center's Do next read "6 shown" over an empty box on both
+PCs - a blank, against the rule that missing data says so in place.  Now, where the rows
+go: with no project, the Projects screen's own sentence in its own pattern, and the
+subline's count reads "nothing to show yet"; with projects but nothing he can do now,
+"Nothing to do next: " and the reason each plan gives, in the plan's own words, and the
+count reads "nothing to show"; with actions, "6 shown" and the rows as ever.  The gauges
+say what they would show instead of standing blank.
+"""
+
+from __future__ import annotations
+
+import datetime as _dt
+import unittest
+
+from compass.projects import Project, ProjectStore
+from compass.projects.plan import EVERY_STEP_DONE, EVERY_STEP_WAITS, Plan, Summary
+from compass.screens import command
+from compass.screens import projects as projects_screen
+
+from tests.test_command_center import a_line, a_plan, a_world
+
+NOW = _dt.datetime(2026, 9, 27, 2, 0, tzinfo=_dt.timezone.utc)
+
+
+def the_panel(store: ProjectStore, plans: dict, **kw) -> dict:
+    built = command.build(store, plans, now=NOW, **kw)
+    return {"none": built["do_next"]["none"], "subline": built["do_next"]["subline"],
+            "rows": len(built["do_next"]["actions"]), "gauges": built["gauges"].get("none", ""),
+            "bars": len(built["gauges"]["bars"])}
+
+
+def a_blocked_plan(name: str = "Obsidian Light Pants") -> tuple[Project, Plan]:
+    project, plan = a_plan(name, "High", [a_line("Coalescence I: Unbridled", state="BLOCKED")])
+    plan.summary = Summary(steps_done=16, steps_total=33, blocked=1,
+                           blocked_first="Coalescence I: Unbridled is not unlocked: loot a victory chest "
+                                         "from any raid encounter")
+    return project, plan
+
+
+class NoProjectTests(unittest.TestCase):
+    def test_the_sentence_where_the_rows_go(self) -> None:
+        said = the_panel(ProjectStore([]), {})
+        self.assertEqual("No projects yet.  Use + New project on the Projects screen and name a legendary, a "
+                         "collection, a skin or an item, and what to do next appears here.", said["none"])
+        self.assertEqual(0, said["rows"])
+
+    def test_the_subline_says_nothing_to_show_yet_and_keeps_the_price_age(self) -> None:
+        said = the_panel(ProjectStore([]), {})["subline"]
+        self.assertIn(" · nothing to show yet · ", said)
+        self.assertNotIn("6 shown", said)
+        self.assertTrue(said.startswith(command.SUBLINE))
+        self.assertTrue(said.split(" · nothing to show yet · ")[1], "the price age stays")
+
+    def test_the_gauges_say_what_would_be_there(self) -> None:
+        said = the_panel(ProjectStore([]), {})
+        self.assertEqual(0, said["bars"])
+        self.assertEqual("No projects yet: a bar appears here for each long job a project waits on.", said["gauges"])
+
+    def test_a_projects_file_that_did_not_read_is_never_called_no_projects(self) -> None:
+        store = ProjectStore([])
+        store.unreadable = "your projects file is unreadable since 10:07"
+        said = the_panel(store, {})
+        self.assertEqual("Your projects file is unreadable since 10:07.", said["none"])
+        self.assertNotIn("nothing to show yet", said["subline"])
+        # ...and the Projects screen says the same sentence, from the same function.
+        view = projects_screen.build(store, {}, None)
+        self.assertEqual(said["none"], view.empty)
+
+    def test_while_the_plans_are_read_the_reading_words_stand_there_instead(self) -> None:
+        built = command.build(ProjectStore([]), {}, reading=True, now=NOW)
+        self.assertEqual("", built["do_next"]["none"])
+        self.assertEqual("", built["gauges"]["none"])
+        self.assertTrue(built["reading_what"])
+
+    def test_the_projects_screen_keeps_its_own_sentence(self) -> None:
+        view = projects_screen.build(ProjectStore([]), {}, None)
+        self.assertEqual("No projects yet.  Use + New project and name a legendary, a collection, "
+                         "a skin or an item, and its plan appears here.", view.empty)
+
+
+class ProjectsWithNothingToDoTests(unittest.TestCase):
+    def test_a_plan_the_game_stops_says_what_stops_it(self) -> None:
+        store, plans = a_world(a_blocked_plan())
+        said = the_panel(store, plans)
+        self.assertEqual("Nothing to do next: Obsidian Light Pants: Coalescence I: Unbridled is not unlocked: "
+                         "loot a victory chest from any raid encounter", said["none"])
+        self.assertIn(" · nothing to show · ", said["subline"])
+        self.assertEqual("None of your projects waits on a long job today.", said["gauges"])
+
+    def test_each_plan_says_its_own_reason(self) -> None:
+        pants = a_blocked_plan()
+        waits = a_plan("Conflux", "Medium", [a_line("Gift of Battle", state="WAITING")])
+        waits[1].summary = Summary(steps_total=4, days_left=5, days_set_by="Gift of Battle")
+        unknown = a_plan("Aurora", "Medium", [a_line("Something", state="NOT KNOWN")])
+        unknown[1].summary = Summary(steps_total=3, not_known=1, not_known_first="Something")
+        store, plans = a_world(pants, waits, unknown)
+        said = the_panel(store, plans)["none"]
+        self.assertTrue(said.startswith("Nothing to do next: Obsidian Light Pants: Coalescence I"), said)
+        self.assertIn("; Conflux: waiting set by Gift of Battle", said)
+        self.assertIn("; Aurora: Compass has no way on record for Something", said)
+
+    def test_the_reasons_are_the_projects_screens_own_words(self) -> None:
+        summary = Summary(steps_total=4, days_left=5, days_set_by="Gift of Battle", not_known_first="Something")
+        self.assertEqual("waiting set by Gift of Battle", summary.waiting_words())
+        self.assertEqual("Compass has no way on record for Something", summary.not_known_words())
+        self.assertEqual("waiting set by a daily limit", Summary(days_left=2).waiting_words())
+        self.assertEqual(EVERY_STEP_DONE, Summary(steps_done=3, steps_total=3).nothing_ready_words())
+        self.assertEqual(EVERY_STEP_WAITS, Summary(steps_done=1, steps_total=3).nothing_ready_words())
+
+    def test_every_project_done(self) -> None:
+        project = Project(name="Obsidian Light Pants", kind="item", done_at="2026-09-26T16:00:00")
+        said = the_panel(ProjectStore([project]), {})
+        self.assertEqual("Nothing to do next: every project is done", said["none"])
+        self.assertIn(" · nothing to show · ", said["subline"])
+
+
+class ProjectsWithActionsTests(unittest.TestCase):
+    def test_six_shown_and_the_rows_as_ever(self) -> None:
+        store, plans = a_world(a_plan("Conflux", "High", [a_line("Bought thing")]))
+        said = the_panel(store, plans)
+        self.assertEqual("", said["none"])
+        self.assertIn(" · 6 shown · ", said["subline"])
+        self.assertEqual(1, said["rows"])
+
+
+
+class TheStillsToolTakesAStoreWithNoProjectTests(unittest.TestCase):
+    """The stills tool waited for three Do next rows before its Command Center still; on a
+    store with no project it would have waited its seven minutes and said the screen
+    never said it was ready.  And with no plan it took no Projects still at all."""
+
+    def test_the_command_center_is_ready_with_its_words(self) -> None:
+        from unittest import mock
+
+        from tools import take_the_stills as stills
+
+        with mock.patch.object(stills, "the_plans", return_value=[]):
+            shots = stills.the_shots("http://127.0.0.1:1")
+        first = shots[0]
+        self.assertEqual("1-command-center.png", first[0])
+        self.assertIn(stills.DO_NEXT_SAYS_WHY, first[3])
+        self.assertIn("2-projects-none.png", [shot[0] for shot in shots], "the Projects screen's own sentence")
+
+    def test_with_plans_the_projects_stills_are_named_for_them(self) -> None:
+        from unittest import mock
+
+        from tools import take_the_stills as stills
+
+        with mock.patch.object(stills, "the_plans", return_value=["Obsidian Light Pants"]):
+            names = [shot[0] for shot in stills.the_shots("http://127.0.0.1:1")]
+        self.assertIn("2-projects-obsidian-light-pants.png", names)
+        self.assertNotIn("2-projects-none.png", names)
+
+
+
+class TheProjectsScreenWithNoProjectTests(unittest.TestCase):
+    def test_its_sentence_alone_never_two_empty_boxes_under_it(self) -> None:
+        from pathlib import Path
+
+        web = Path(__file__).resolve().parent.parent / "compass" / "web"
+        page = (web / "projects.js").read_text(encoding="utf-8")
+        empty = page[page.index("if (d.empty && !d.header.name) {"):page.index("    renderHeader(d);")]
+        self.assertIn('$("plan-panel").hidden = true;', empty)
+        self.assertIn('$("shared-panel").hidden = true;', empty)
+        self.assertIn('$("plan-panel").hidden = false;', empty, "and shown again with a project")
+        self.assertIn('id="plan-panel"', (web / "index.html").read_text(encoding="utf-8"))
+
+
+if __name__ == "__main__":  # pragma: no cover
+    unittest.main()

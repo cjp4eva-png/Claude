@@ -142,12 +142,8 @@ def _summary_boxes(plan: Plan, prices_from: str = "", now: Any = None,
     spend_sub += " · " + (AS_OF_AGAIN.format(clock=again_as_of) if again_as_of
                           else price_age(prices_from, now, working))
 
-    if summary.days_left and summary.days_set_by:
-        time_sub = f"waiting set by {summary.days_set_by}"
-    elif summary.days_left:
-        time_sub = "waiting set by a daily limit"
-    else:
-        time_sub = "nothing in this plan has to wait for a reset"
+    # The plan's own words, shared with the Command Center's Do next (block 27, section 6).
+    time_sub = summary.waiting_words() or "nothing in this plan has to wait for a reset"
     if summary.play_seconds:
         time_sub += "; play time is the sum of the steps"
     if summary.play_unmeasured:
@@ -158,8 +154,7 @@ def _summary_boxes(plan: Plan, prices_from: str = "", now: Any = None,
     # "nothing is blocked" was true of a plan holding a row nobody knew how to
     # get, which is what the fifth box is for (block 11, section 2).
     blocked_sub = summary.blocked_first or "the game stops nothing today"
-    not_known_sub = (f"Compass has no way on record for {summary.not_known_first}"
-                     if summary.not_known_first else "Compass knows a way for every step")
+    not_known_sub = summary.not_known_words() or "Compass knows a way for every step"
     return [
         {"key": "progress", "tint": "t3", "title": "Progress",
          "value": summary.progress_text(), "bar": round(summary.fraction, 4), "sub": UNDER_PROGRESS},
@@ -247,7 +242,7 @@ def build(store: ProjectStore, plans: Mapping[str, Plan], reservations: Reservat
     if not active and not store.finished:
         # Never "No projects yet" over a file that did not read: that is what the
         # screen said on 16 September with his five projects in a copy beside it.
-        view.empty = (store.unreadable[0].upper() + store.unreadable[1:] + "." if store.unreadable else
+        view.empty = (command.unread_words(store) or
                       "No projects yet.  Use + New project and name a legendary, a collection, "
                       "a skin or an item, and its plan appears here.")
         return view

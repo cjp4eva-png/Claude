@@ -50,6 +50,17 @@ SUBLINE = ("every High step before every Medium one; what to start now first, th
            "project comes first, the one exception to the wall")
 COLUMNS: tuple[tuple[str, str], ...] = (("n", ""), ("project", "project"), ("what", "what"),
                                         ("time", "time"), ("marked", "marked done by"))
+#: Where the rows go when there are none (block 27, section 6; his "5 yes to all four" of
+#: 26 September 21:2x), in the pattern of the Projects screen's own sentence: "6 shown"
+#: stood over an empty box on both PCs from the moment he removed his last project.
+NO_PROJECTS = ("No projects yet.  Use + New project on the Projects screen and name a legendary, a "
+               "collection, a skin or an item, and what to do next appears here.")
+#: ...and with projects, none of whose steps is his to do now: the plans' own reasons.
+NOTHING_TO_DO = "Nothing to do next: {why}"
+EVERY_PROJECT_DONE = "every project is done"
+#: The subline's count, where "6 shown" stood over nothing.
+NOTHING_TO_SHOW_YET = "nothing to show yet"
+NOTHING_TO_SHOW = "nothing to show"
 VIEW_THE_REST = "view the rest"
 PLAN_LINK = "plan ↗"
 TICK = "☐ I did this in game"
@@ -429,6 +440,28 @@ def _being_worked_out(store: ProjectStore, plans: Mapping[str, Plan],
             for project in waiting]
 
 
+def unread_words(store: ProjectStore) -> str:
+    """"Your projects file is unreadable since 10:07; ..." - never "No projects yet"
+    over a file that did not read (the Projects screen, 16 September); "" when it read."""
+    said = store.unreadable
+    return f"{said[0].upper()}{said[1:]}." if said else ""
+
+
+def nothing_to_do(store: ProjectStore, plans: Mapping[str, Plan]) -> str:
+    """What Do next says where its rows go when there are none (block 27, section 6):
+    no project yet, a projects file that did not read, every project done - or, with
+    projects, why none of their steps is his to do now, each plan in its own words
+    (what the game stops, what nobody knows a way to, what a reset holds)."""
+    if store.unreadable:
+        return unread_words(store)
+    if not store.active and not store.finished:
+        return NO_PROJECTS
+    if not store.active:
+        return NOTHING_TO_DO.format(why=EVERY_PROJECT_DONE)
+    why = [f"{project.name}: {plan.summary.nothing_ready_words()}" for project, plan in _served(store, plans)]
+    return NOTHING_TO_DO.format(why="; ".join(why)) if why else ""
+
+
 def actions_for(store: ProjectStore, plans: Mapping[str, Plan],
                 account: Any = None, reading_seconds: float | None = None) -> list[Action]:
     """Everything he could do now, in the order to do it."""
@@ -565,6 +598,10 @@ def _kind_words(kind: str, count: int) -> str:
 #: The panel's own words.
 GAUGES_TITLE = "Gauges"
 GAUGES_SUBLINE = "what your long jobs run on, read every ten minutes"
+#: With no bar to draw, said where the bars go (block 27, section 6): the box stood
+#: blank under its heading with no project on his store.
+GAUGES_NO_PROJECTS = "No projects yet: a bar appears here for each long job a project waits on."
+GAUGES_NONE = "None of your projects waits on a long job today."
 NOT_MEASURED = "pace not measured yet"
 
 
@@ -1384,6 +1421,13 @@ def build(store: ProjectStore, plans: Mapping[str, Plan], *, account: Any = None
         actions = actions + [looting]
         for number, action in enumerate(actions, start=1):
             action.number = number
+    # Nothing to show is said where the rows go, never "6 shown" over an empty box
+    # (block 27, section 6): no project yet, or the plans' own reasons.
+    none = "" if actions or reading else nothing_to_do(store, plans)
+    count = (f"{SHOWN} shown" if actions or reading else
+             NOTHING_TO_SHOW_YET if not store.active and not store.finished and not store.unreadable
+             else NOTHING_TO_SHOW)
+    bars = [g.to_dict() for g in gauges_for(store, plans, actions)]
     return {
         "title": SCREEN_TITLE,
         # What the screen is doing, in words that were measured rather than
@@ -1399,16 +1443,19 @@ def build(store: ProjectStore, plans: Mapping[str, Plan], *, account: Any = None
         # and the panel says how old the oldest of them is rather than leaving
         # him to assume they are of this minute.
         "do_next": {"title": TITLE,
-                    "subline": f"{SUBLINE} · {SHOWN} shown · {price_age(prices_from, now, pricing)}",
+                    "subline": f"{SUBLINE} · {count} · {price_age(prices_from, now, pricing)}",
                     "columns": [{"key": k, "label": l} for k, l in COLUMNS],
-                    "actions": [a.to_dict() for a in actions], "shown": SHOWN,
+                    "actions": [a.to_dict() for a in actions], "shown": SHOWN, "none": none,
                     "rest": the_rest(actions), "view_the_rest": VIEW_THE_REST,
                     "plan_link": PLAN_LINK, "tick": TICK},
         "map": map_panel(),
         "gauges": {"title": GAUGES_TITLE,
                    "subline": (f"{GAUGES_SUBLINE} · {WAITING_FOR_PLANS}" if reading
                                else GAUGES_SUBLINE),
-                   "bars": [g.to_dict() for g in gauges_for(store, plans, actions)]},
+                   "bars": bars,
+                   # Never a blank box under the heading (block 27, section 6).
+                   "none": "" if bars or reading else (
+                       GAUGES_NO_PROJECTS if not store.active and not store.finished else GAUGES_NONE)},
         # What the game is stopping, and what nobody knows a way to: a High
         # project with ninety-six shut steps used to look fine here (block 11,
         # section 9).
@@ -1456,4 +1503,6 @@ __all__ = ["Action", "actions_for", "print_do_next", "the_rest", "why_now", "sho
            "VAULT_META", "VAULT_META_DONE", "FORGE_WHERE", "MISTLOCK_PASSKEYS",
            "api_progress", "RIFT_UNSTARTED", "reading_words", "reading_which",
            "STILL_READING", "STILL_READING_SECONDS", "STILL_READING_UNMEASURED",
-           "READING_PLAN", "READING_PLANS", "WAITING_FOR_PLANS"]
+           "READING_PLAN", "READING_PLANS", "WAITING_FOR_PLANS",
+           "NO_PROJECTS", "NOTHING_TO_DO", "EVERY_PROJECT_DONE", "NOTHING_TO_SHOW_YET", "NOTHING_TO_SHOW",
+           "GAUGES_NO_PROJECTS", "GAUGES_NONE", "nothing_to_do", "unread_words"]

@@ -126,8 +126,10 @@
     var mount = $("cc-actions");
     mount.innerHTML = "";
     // Never a blank box: while the plans are read the panel says which one it
-    // is on, and the rows appear under it when the reading is done.
+    // is on, and the rows appear under it when the reading is done; with no row
+    // to show, the server's words say why (block 27, section 6).
     if (d.reading_what) mount.appendChild(el("div", "placeholder", d.reading_what));
+    else if (!panel.actions.length && panel.none) mount.appendChild(el("div", "placeholder", panel.none));
     var actions = state.showAll ? panel.actions : panel.actions.slice(0, panel.shown);
     actions.forEach(function (a) {
       var wrap = actionRow(d, a);
@@ -288,6 +290,8 @@
     $("cc-gauges-sub").textContent = d.gauges.subline;
     var mount = $("cc-gauges");
     mount.innerHTML = "";
+    // No bar to draw: the server's words where the bars go (block 27, section 6).
+    if (!(d.gauges.bars || []).length && d.gauges.none) mount.appendChild(el("div", "empty", d.gauges.none));
     (d.gauges.bars || []).forEach(function (g) {
       var box = el("div", "gauge");
       var label = el("div", "lbl");
