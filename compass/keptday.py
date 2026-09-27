@@ -32,6 +32,8 @@ import bisect
 import dataclasses
 from typing import Any, Callable, Iterable, Iterator, Mapping, Sequence
 
+from gw2api.clock import utc_now
+
 from .alerts import BURST, Alerts, Fired, _judge, bursts, loudest, louder, one_item
 from .blackbox import Event
 from .drops import (KIND_DROP, KIND_FOLDED, Holdings, TradingPost, Verdict, _arrived_bound, _key,
@@ -215,6 +217,9 @@ class KeptDay:
         self.inputs = inputs
         self.row_of = row_of
         self.counted = counted
+        #: When the rows on the screen were read (the heading's "read at"): the build, then
+        #: each change of a row - a landing, a read judged again - as the whole-day re-judges
+        #: every half minute made it say before (block 29, section 4).
         self.read_at = read_at
         self.built = built
         #: What the day was read with - Black Box's count, the ledger's read, this PC's own
@@ -554,6 +559,7 @@ class KeptDay:
     def _change(self, key: str, gone: str, before: Any, after: Any) -> None:
         self.seq += 1
         self.changes.append((self.seq, key, gone, before, after))
+        self.read_at = utc_now()
         if len(self.changes) > self.CHANGES_KEPT:
             cut = len(self.changes) - self.CHANGES_KEPT // 2
             self.changes_from = self.changes[cut - 1][0]

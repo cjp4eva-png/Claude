@@ -92,6 +92,30 @@ class TheAppendAnswerTests(unittest.TestCase):
         self.assertGreater(fresh["today_judged"], held["today_judged"])
         self.assertNotIn("seq", fresh, "no changes by number against a different judging")
 
+    def test_the_heading_says_when_its_rows_were_last_read(self) -> None:
+        # "read at" is when the rows on the screen were read: the day is built once and its
+        # rows are added to as drops land and reads judge them again, so it moves with each
+        # change of a row - not the window's start (it said "read at 17:31" at 18:31 in the
+        # festival run before this).
+        from unittest import mock
+
+        import compass.keptday as keptday
+
+        app = a_window(reads_ago=(200.0,))
+        self.addCleanup(app._stop.set)
+        start = _dt.datetime.now(tz=UTC) - _dt.timedelta(minutes=30)
+        lines = [a_line(at, items, curr, n + 1) for n, (at, items, curr) in enumerate(a_day(start, 6, every=12.0))]
+        app._write_the_alerts_log(app.heard_at_once(lines[0]))
+        built = app.kept_today().read_at
+        later = _dt.datetime.now(tz=UTC) + _dt.timedelta(minutes=7)
+        with mock.patch.object(keptday, "utc_now", lambda: later):
+            for line in lines[1:]:
+                app._write_the_alerts_log(app.heard_at_once(line))
+        self.assertEqual(later, app.kept_today().read_at)
+        self.assertGreater(later, built)
+        whole = [one for one in app.drops_screen()["days"] if one["day"] == today()][0]
+        self.assertTrue(whole["heading"].endswith(f"read at {later.astimezone():%H:%M}"), whole["heading"])
+
 
 class TheBandTests(unittest.TestCase):
     def test_the_band_is_what_the_day_built_whole_says(self) -> None:
