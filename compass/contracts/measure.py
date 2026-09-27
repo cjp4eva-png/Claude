@@ -119,6 +119,9 @@ def _gw2app(reference_dir: str | Path) -> dict[str, int]:
         # NAS kept check running for more than an hour.  A viewer's local copy has
         # the bundles and never the pages, so it counts them the same way.
         return _gw2app_bundled(packs)
+    said = _gw2app_from_the_summary(reference_dir, folder)
+    if said is not None:
+        return said
     files = 0
     with_source = 0
     for path in folder.rglob("*.json"):
@@ -131,6 +134,30 @@ def _gw2app(reference_dir: str | Path) -> dict[str, int]:
         if isinstance(payload, Mapping) and payload.get("acquisitionMethods"):
             with_source += 1
     return {"item_files": files, "items_with_acquisition": with_source}
+
+
+def _gw2app_from_the_summary(reference_dir: str | Path, folder: Path) -> dict[str, int] | None:
+    """The two numbers with no page opened, where the pages' one-file summary is on disk
+    (block 28, section 2; the check of block 27, Finding 1): the item pages counted off one
+    listing of their folder, and the items that say where they come from counted off the
+    summary - an item is in it when its page's words are not empty, the same as a page
+    whose acquisitionMethods is not empty (measured on his reference: see the block-28
+    report).  ``compass check`` opened all 74,180 pages one by one here - 641.6 s on freshly
+    copied pages, the walk block 27 took out of the window, the plan commands and the
+    puller's plan world.  None where there is no summary: the pages themselves, as before."""
+    from ..projects.walk import read_gw2app_summary
+    from ..shared import listing
+
+    if folder.name != "items":
+        return None
+    sources = read_gw2app_summary(reference_dir)
+    if sources is None:
+        return None
+    entries = listing(folder)
+    if entries is None:
+        return None
+    pages = sum(1 for _, name, is_dir, _, is_file in entries if is_file and name.endswith(".json"))
+    return {"item_files": pages, "items_with_acquisition": len(sources)}
 
 
 def _gw2app_bundled(packs: Path) -> dict[str, int]:

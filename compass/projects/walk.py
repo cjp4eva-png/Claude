@@ -266,7 +266,10 @@ def gw2app_summary_there(reference_dir: Any) -> bool:
     return (Path(str(reference_dir)) / "gw2app" / GW2APP_SOURCES_FILENAME).is_file()
 
 
-def _read_gw2app_summary(reference_dir: Any) -> dict[int, str] | None:
+def read_gw2app_summary(reference_dir: Any) -> dict[int, str] | None:
+    """The summary's items with their words; None where there is none (or it will not
+    read).  The one reader: the window's warm-up, the plan commands and ``compass
+    check``'s count of the pages that say where their item comes from (block 28, 2)."""
     import json as _json
 
     try:
@@ -312,7 +315,7 @@ def load_gw2app_sources(reference_dir: Any, *, from_pages: bool = False, keep: b
     import json as _json
 
     if not from_pages:
-        said = _read_gw2app_summary(reference_dir)
+        said = read_gw2app_summary(reference_dir)
         if said is not None:
             return said
     folder = Path(str(reference_dir)) / "gw2app" / "items"
@@ -701,5 +704,5 @@ def walk_all(goals: Iterable[Goal], *, graph: Graph, data: RequirementData,
 
 __all__ = ["obtainable", "walk_goal", "walk_all", "Index", "load_minis", "load_wardrobe_sources",
            "inputs_of", "tree_of", "MAX_DEPTH",
-           "load_gw2app_sources", "load_wiki_item_ids",
+           "load_gw2app_sources", "read_gw2app_summary", "load_wiki_item_ids",
            "IN_GAME_ONLY", "CONDITION_PROPERTIES", "ACQUISITION_PROPERTIES"]
