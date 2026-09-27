@@ -949,6 +949,9 @@ dialog .err{color:var(--down);font-size:12px}
   display: block;
   image-rendering: auto;
 }
+/* A tile on its way is not drawn (block 27, section 4): plain ground where it will
+   go, never the browser's broken-picture frame, until its picture is up. */
+.maptile.onitsway { display: none; }
 /* A map the tile service has no picture of (block 4, section 3.7): the wiki's
    own picture over the map's rectangle, or one sentence on the plain ground. */
 /* The wiki's picture is not the same shape as the map's rectangle - Mistlock

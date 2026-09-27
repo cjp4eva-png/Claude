@@ -251,7 +251,12 @@
         img.loading = "lazy";
         img.dataset.key = key;
         var tries = 0;
+        // Drawn only once its picture is up (block 27, section 4): between a "no tile
+        // yet" and the picture the browser drew its broken-picture frame there - a
+        // column and a row of them along the map's edges.  Plain ground meanwhile.
+        img.addEventListener("load", function () { img.classList.remove("onitsway"); });
         img.addEventListener("error", function () {
+          img.classList.add("onitsway");
           // A tile the window is still fetching from the internet answers "no
           // tile yet" (block 26, section 1): asked for again in a few seconds,
           // never given up on while it is on its way.  "no tile" is gone for good.

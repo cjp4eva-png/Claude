@@ -32,12 +32,15 @@ class FakePage:
         return {}
 
     called_off = 0
+    tiles = 0
 
     def js(self, script: str):  # noqa: ANN201
         if "__pageErrors" in script:
             return FakePage.errors
         if "__calledOff" in script:
             return FakePage.called_off
+        if "__tilesOnTheirWay" in script:
+            return FakePage.tiles
         return True
 
 
@@ -49,8 +52,8 @@ def answered(request, timeout=None):  # noqa: ANN001, ANN201
 
 
 class TheStillsRecordPageErrorsTests(unittest.TestCase):
-    def take(self, errors: list, called_off: int = 0) -> str:
-        FakePage.asked, FakePage.errors, FakePage.called_off = [], errors, called_off
+    def take(self, errors: list, called_off: int = 0, tiles: int = 0) -> str:
+        FakePage.asked, FakePage.errors, FakePage.called_off, FakePage.tiles = [], errors, called_off, tiles
         into = temp_root()
         with mock.patch.object(stills, "Devtools", FakePage), \
                 mock.patch.object(stills.urllib.request, "urlopen", side_effect=answered), \
@@ -64,7 +67,7 @@ class TheStillsRecordPageErrorsTests(unittest.TestCase):
                         FakePage.asked.index("Page.navigate"))
 
     def test_each_stills_line_says_page_errors_0(self) -> None:
-        self.assertRegex(self.take([]), r"^6-drops\.png: 5 bytes; page errors: 0\n$")
+        self.assertRegex(self.take([]), r"^6-drops\.png: 5 bytes; page errors: 0; tiles on their way: 0\n$")
 
     def test_or_lists_them(self) -> None:
         said = self.take([{"kind": "did not load", "text": "SCRIPT http://127.0.0.1:1/static/money.js"},
@@ -76,13 +79,29 @@ class TheStillsRecordPageErrorsTests(unittest.TestCase):
         # Block 26, section 1: the Drops tab calls off a question a newer one replaces
         # (its AbortController) - the page working, not a page error.
         self.assertRegex(self.take([], called_off=2),
-                         r"^6-drops\.png: 5 bytes; page errors: 0; questions the page called off itself: 2\n$")
+                         r"^6-drops\.png: 5 bytes; page errors: 0; tiles on their way: 0; "
+                         r"questions the page called off itself: 2\n$")
         self.assertIn('err.name === "AbortError"', stills.PAGE_ERRORS)
 
     def test_the_recorder_hears_the_four_kinds(self) -> None:
         for kind in ('"error"', '"unhandledrejection"', "console.error", '"fetch not ok"', '"fetch failed"',
                      '"did not load"'):
             self.assertIn(kind, stills.PAGE_ERRORS)
+
+    def test_a_tile_on_its_way_is_counted_apart(self) -> None:
+        # Block 27, section 4: the tile lane's "no tile yet" - the page asks for that
+        # tile again itself - is no page error; it has its own count on the line.
+        self.assertRegex(self.take([], tiles=260), r"^6-drops\.png: 5 bytes; page errors: 0; tiles on their way: 260\n$")
+
+    def test_the_recorder_judges_a_tile_404_by_the_lane_s_own_words(self) -> None:
+        from compass.maps.tiles import NOT_YET
+
+        self.assertIn(f"j.error === {json.dumps(NOT_YET)}", stills.PAGE_ERRORS)
+        self.assertIn("__tilesOnTheirWay", stills.PAGE_ERRORS)
+        # A tile's own picture that did not load is judged by the page's own ask of it...
+        self.assertIn('String(t.src || "").indexOf("/tiles/") >= 0) return;', stills.PAGE_ERRORS)
+        # ...and anything else not ok is still a page error.
+        self.assertIn('said("fetch not ok", r.status + " " + String(u));', stills.PAGE_ERRORS)
 
 
 if __name__ == "__main__":

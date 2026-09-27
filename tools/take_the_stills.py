@@ -44,6 +44,9 @@ import time
 import urllib.request
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from compass.maps.tiles import NOT_YET as TILE_NOT_YET  # noqa: E402 - the tile lane's own words
+
 EDGE = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
 WIDTH, HEIGHT = 2000, 1090
 #: The browser's own port for being driven, and the name of its profile folder:
@@ -295,7 +298,12 @@ PAGE_ERRORS = r"""
   function said(kind, text) { window.__pageErrors.push({ kind: kind, text: String(text).slice(0, 400) }); }
   window.addEventListener("error", function (e) {
     var t = e.target;
-    if (t && t !== window && (t.src || t.href)) { said("did not load", (t.tagName || "") + " " + (t.src || t.href)); return; }
+    if (t && t !== window && (t.src || t.href)) {
+      // A map tile's picture that did not load is answered by the page itself: it asks the
+      // tile's address to learn why, and that answer is judged below (block 27, section 4).
+      if (String(t.src || "").indexOf("/tiles/") >= 0) return;
+      said("did not load", (t.tagName || "") + " " + (t.src || t.href)); return;
+    }
     said("window.onerror", (e.message || e.type) + (e.filename ? " @ " + e.filename + ":" + e.lineno : ""));
   }, true);
   window.addEventListener("unhandledrejection", function (e) {
@@ -309,7 +317,20 @@ PAGE_ERRORS = r"""
   var f = window.fetch;
   window.fetch = function (u) {
     var p = f.apply(this, arguments);
-    p.then(function (r) { if (!r.ok) said("fetch not ok", r.status + " " + String(u)); },
+    p.then(function (r) {
+             if (r.ok) return;
+             // A tile on its way - the tile lane's "no tile yet" (block 26, section 1) - is
+             // counted apart: the page asks for it again itself (block 27, section 4).  Any
+             // other answer that is not ok stays a page error.
+             if (r.status === 404 && String(u).indexOf("/tiles/") >= 0) {
+               r.clone().json().then(function (j) {
+                 if (j && j.error === __TILE_NOT_YET__) { window.__tilesOnTheirWay = (window.__tilesOnTheirWay || 0) + 1; return; }
+                 said("fetch not ok", r.status + " " + String(u));
+               }, function () { said("fetch not ok", r.status + " " + String(u)); });
+               return;
+             }
+             said("fetch not ok", r.status + " " + String(u));
+           },
            function (err) {
              // A question the page called off itself (its AbortController, block 26,
              // section 1) is counted apart: it is the page working, not an error.
@@ -319,7 +340,7 @@ PAGE_ERRORS = r"""
     return p;
   };
 })();
-"""
+""".replace("__TILE_NOT_YET__", json.dumps(TILE_NOT_YET))
 
 
 def errors_words(errors: list) -> str:
@@ -369,9 +390,11 @@ def take(base: str, into: Path, shots: list) -> int:
             shot = page.ask("Page.captureScreenshot", format="png", captureBeyondViewport=False)
             (into / name).write_bytes(base64.b64decode(shot["data"]))
             called_off = int(page.js("return window.__calledOff || 0;") or 0)
+            coming = int(page.js("return window.__tilesOnTheirWay || 0;") or 0)
             line = (f"{name}: {(into / name).stat().st_size:,} bytes"
                     f"{'' if waited < 420 else '  (IT NEVER SAID IT WAS READY)'}; "
                     f"{errors_words(page.js('return window.__pageErrors || [];') or [])}"
+                    f"; tiles on their way: {coming}"
                     f"{f'; questions the page called off itself: {called_off}' if called_off else ''}")
             lines.append(line)
             print(line)
