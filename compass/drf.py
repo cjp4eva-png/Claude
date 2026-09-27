@@ -40,6 +40,14 @@ Nothing waits on anything else (section 4d): the raw line first, on this
 thread; whatever reads the frame next (the drop record, the alert) is handed it
 after, and must not hold the next frame up.  The token is his alone: it is never
 logged, never written to the raw file, never put in a health file.
+
+HEARING NEVER WAITS FOR JUDGING (block 29, section 1).  The listener's own thread
+does only this: read the frame, write its raw line, put it on an in-order queue,
+read the next.  A thread of its own takes the queue in order and hands each frame
+to its reader (``on_frame``).  Under his festival hour the window's reader judged
+each drop on the listener's thread, and DRF reached that PC only as fast as it
+judged: 66 minutes late at the end, 16,027 of 39,758 messages heard (the flood
+test of 27 September).
 """
 
 from __future__ import annotations
@@ -49,6 +57,7 @@ import datetime as _dt
 import hashlib
 import json
 import os
+import queue
 import socket
 import ssl
 import struct
@@ -518,8 +527,10 @@ class Listener:
     """One listener on one PC: a thread of its own that connects, sends the
     token, and hands every frame on - raw line first.
 
-    ``on_frame(payload, hearing)`` is called on this thread after the raw line is
-    written; it must not wait on anything slow (section 4d)."""
+    ``on_frame(payload, hearing)`` is called after the raw line is written, in the
+    order the frames came, on the listener's hand-on thread - never on the thread
+    that reads the socket (block 29, section 1): however long a reader of the frame
+    takes, the next frame is read at the feed's pace."""
 
     def __init__(self, *, state_dir: str | Path, machine: str, token: Callable[[], str | None],
                  on_frame: Callable[[bytes, Hearing], None] | None = None, url: str = ENDPOINT,
@@ -554,6 +565,11 @@ class Listener:
         self.attempt = 0
         self.connections = 0
         self.problem = ""
+        #: The frames heard and not handed on yet, in order (block 29, section 1), the
+        #: thread that hands them on, and how many it has handed.
+        self._handing: queue.Queue = queue.Queue()
+        self._hand_thread: threading.Thread | None = None
+        self.handed = 0
 
     # -- running ------------------------------------------------------------------
 
@@ -613,10 +629,54 @@ class Listener:
         self._wake.set()
 
     def run(self) -> None:
+        self._start_handing()
         try:
             self._run()
         finally:
+            self._finish_handing()
             self.raw.close()
+
+    # -- handing the frames on (block 29, section 1) -------------------------------
+
+    def _start_handing(self) -> None:
+        if self._hand_thread is not None and self._hand_thread.is_alive():
+            return
+        self._hand_thread = threading.Thread(target=self._hand_on, name=f"compass-drf-hand-{self.machine}",
+                                             daemon=True)
+        self._hand_thread.start()
+
+    def _hand_on(self) -> None:
+        """Every frame heard, to its reader, in the order heard - until the listening
+        ends and the last one heard has been handed on."""
+        while True:
+            one = self._handing.get()
+            if one is None:
+                return
+            payload, hearing = one
+            if self.on_frame is not None:
+                try:
+                    self.on_frame(payload, hearing)
+                except Exception as exc:  # noqa: BLE001 - a reader of the frame never stops the listening
+                    if self.log is not None:
+                        self.log.warning("a DRF frame's reader failed: %s", exc)
+            with self._lock:
+                self.handed += 1
+
+    def _finish_handing(self, wait: float = 30.0) -> None:
+        """The listening has ended: every frame already heard is handed on before the
+        hand-on thread goes, so a stop never loses one."""
+        thread = self._hand_thread
+        if thread is None:
+            return
+        self._handing.put(None)
+        if thread is not threading.current_thread():
+            thread.join(wait)
+        self._hand_thread = None
+
+    @property
+    def waiting(self) -> int:
+        """Frames heard and not handed on yet."""
+        return self._handing.qsize()
 
     def _run(self) -> None:
         lost = False
@@ -711,12 +771,9 @@ class Listener:
             self.messages_today += 1
             self.frames += 1
             self.last_message_at = hearing.arrived_at
-        if self.on_frame is not None:
-            try:
-                self.on_frame(payload, hearing)
-            except Exception as exc:  # noqa: BLE001 - a reader of the frame never stops the listening
-                if self.log is not None:
-                    self.log.warning("a DRF frame's reader failed: %s", exc)
+        # ...then on the in-order queue, and the next frame is read at once: its reader
+        # runs on the hand-on thread, never here (block 29, section 1).
+        self._handing.put((payload, hearing))
 
     # -- what it says ---------------------------------------------------------------
 

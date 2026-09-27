@@ -879,15 +879,36 @@ def _journal(settings: Any, kind: str, path: Path, result: Merged, at: _dt.datet
 
 
 _SEQ_LOCK = threading.Lock()
+#: The last seq this process gave out, by journal, with the journal's size and write
+#: time just after it wrote (block 29, section 1): while the file is as it left it, the
+#: next append takes the number from here instead of reading and parsing the whole
+#: journal again - on the PC he plays on the journal grows a line per drop heard, and
+#: that read was 81 % of the writer's time under his festival hour.  A file another
+#: writer has touched since (its size or its time moved) is read again, as before.
+_SEQ_KEPT: dict[str, tuple[int, int, int]] = {}
+
+
+def _last_given(path: Path) -> int:
+    """The last seq given out on this journal: kept, or read from the file and seq.json."""
+    try:
+        stat = path.stat()
+        now = (stat.st_size, stat.st_mtime_ns)
+    except OSError:
+        now = None
+    kept = _SEQ_KEPT.get(str(path))
+    if kept is not None and now is not None and kept[:2] == now:
+        return kept[2]
+    return max(last_seq(path), _seq_given(path))
 
 
 def append_journal(settings: Any, lines: Iterable[Mapping[str, Any]], *, log: Any = None) -> int:
     """Append lines to this PC's journal, each with the next seq; returns the last seq."""
     path = journal_path(settings)
     last = 0
+    lines = list(lines)
     with _SEQ_LOCK:
         path.parent.mkdir(parents=True, exist_ok=True)
-        last = max(last_seq(path), _seq_given(path))
+        last = _last_given(path)
         with path.open("a", encoding="utf-8") as out:
             for line in lines:
                 last += 1
@@ -895,8 +916,13 @@ def append_journal(settings: Any, lines: Iterable[Mapping[str, Any]], *, log: An
             out.flush()
             os.fsync(out.fileno())
         _seq_given(path, last)
+        try:
+            stat = path.stat()
+            _SEQ_KEPT[str(path)] = (stat.st_size, stat.st_mtime_ns, last)
+        except OSError:
+            _SEQ_KEPT.pop(str(path), None)
     if log is not None:
-        log.info("wrote down %d change(s) for the other PC, up to seq %d", len(list(lines)), last)
+        log.info("wrote down %d change(s) for the other PC, up to seq %d", len(lines), last)
     return last
 
 

@@ -1127,6 +1127,27 @@ RAW_NOTE = "every message kept as it arrived in {path}"
 LAST_DROP_WORDS = "{at}{where}, seen by {seen} · {events:,} today"
 BOTH_PCS = "both PCs"
 OLD_ARCHIVE_WORDS = "Black Box's {count:,} drops up to {day}, read-only {where}"
+#: The window's drops heard and not judged yet (block 29, section 1): said on the
+#: card and in the window's log, never silent, whenever the judging is behind.
+HEARD_NOT_JUDGED = "{drops} heard, not judged yet"
+
+
+def heard_not_judged(drops: int) -> str:
+    """"1 drop heard, not judged yet", "2,480 drops heard, not judged yet"."""
+    from .words import counted
+
+    return HEARD_NOT_JUDGED.format(drops=counted(int(drops), "drop"))
+
+
+def _judging_note(settings: Settings, now: _dt.datetime) -> str:
+    """The window's own count of drops heard and not judged yet, from its heartbeat on
+    this PC while it is recent; "" when none wait (or no window beats here)."""
+    beat, _ = _read_json(Path(settings.storage.state_directory) / "window" / WINDOW_BEAT)
+    part = (beat or {}).get("judging") if isinstance(beat, Mapping) else None
+    if not isinstance(part, Mapping) or _too_quiet((beat or {}).get("written_at"), now):
+        return ""
+    drops = int(part.get("waiting_drops") or 0)
+    return heard_not_judged(drops) if drops > 0 else ""
 ON_THE_NAS, ON_THIS_PC = "on the NAS", "on this PC"
 
 
@@ -1167,6 +1188,9 @@ def _listening_row(settings: Settings, now: _dt.datetime, part: Mapping[str, Any
         return Row("drf", LISTENING_TITLE, Chip("cannot say", "bad"), trouble, [], problem=True)
     state, since = str(part.get("state") or ""), _clock_words(part.get("since"), now)
     notes = [RAW_NOTE.format(path=part["raw_path"])] if part.get("raw_path") else []
+    waiting = _judging_note(settings, now)
+    if waiting:
+        notes.append(waiting)
     if state == LISTENING:
         count = int(part.get("messages_today") or 0)
         if count and part.get("last_message_at"):

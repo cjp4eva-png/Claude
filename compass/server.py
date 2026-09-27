@@ -38,6 +38,7 @@ import hmac
 import json
 import math
 import mimetypes
+import queue as _queue
 import threading
 from contextlib import contextmanager
 import time
@@ -315,6 +316,14 @@ class AppState:
         #: Drops heard before the reference is in (block 25, section 1): written to
         #: the record at once, judged the moment the window's data is loaded.
         self._heard_waiting: list[dict[str, Any]] = []
+        #: The drops heard, judged in order on a thread of their own (block 29, section
+        #: 1): the hearing - this PC's DRF listener, or the follower of the record on
+        #: DEDICATED-PC - puts each line on the queue and goes back to hearing; the
+        #: judging lock is held by whatever changes today's kept rows, one at a time.
+        self._judging_queue: Any = None
+        self._judging_lock = threading.RLock()
+        self._judging_waiting = [0, 0]
+        self._judging_said = 0.0
         #: Today's Drops rows, kept assembled (block 23, section 1): judged when the
         #: day is first read, added to as each drop is heard - with the verdict it
         #: was given the moment it landed - and judged again only behind the screen
@@ -1831,11 +1840,10 @@ class AppState:
             self.load_seconds = time.monotonic() - started
             self.stage = "ready"
             self.error = None
-            # The drops heard while the reference was not in, taken under the lock
-            # they were put aside under: none is lost to the moment it lands.
-            heard_waiting, self._heard_waiting = self._heard_waiting, []
         self.log.info("window data loaded seconds=%.1f", self.load_seconds)
-        self._judge_what_was_heard_waiting(heard_waiting)
+        # The drops heard while the reference was not in, judged now, before any heard
+        # after them: none is lost to the moment it lands (block 25, 1; block 29, 1).
+        self._judge_what_was_heard_waiting()
         if waiting:
             self.log.info("waiting for %d dataset(s) the manifest names: %s",
                           len(waiting), ", ".join(waiting))
@@ -5280,24 +5288,118 @@ class AppState:
         line = self.drop_builder.build(message, hearing)
         if line is None:
             return
-        # The verdict and the sound first, in memory, then the record's write,
-        # then the alerts' log: nothing here waits on a disk (section 4d).  A drop
-        # that fell in the reader's hole is judged and sounded at once like any other;
-        # its line is written once the reading after it lands, with its map, or
-        # map-less after a minute (block 26, section 5).
-        fired = self.heard_at_once(line)
-        self.drop_builder.when_whole(line, self._drop_line_whole)
-        self._write_the_alerts_log(fired)
+        # On the queue the judging thread takes, in the order heard, and to the record's
+        # writer: the hearing never waits for the judging (block 29, section 1).  A drop
+        # that fell in the reader's hole is judged and sounded at once like any other; its
+        # line is written once the reading after it lands, with its map, or map-less after
+        # a minute (block 26, section 5).
+        self.judge_later(line)
+        hearing_thread = threading.get_ident()
+
+        def whole(one: dict[str, Any]) -> None:
+            # Handed back now (a line already placed) or later, by the holder's thread,
+            # once its map is found: then its rows take the map, in the judging's order.
+            self.drop_writer.put(one)
+            if threading.get_ident() != hearing_thread and one.get("map_id") is not None:
+                self.judge_later(one, map_found=True)
+
+        self.drop_builder.when_whole(line, whole)
         reads = getattr(self, "own_reads", None)
         if reads is not None:
             reads.heard_a_drop()
 
+    # -- the judging, in order, on a thread of its own (block 29, section 1) -------
+
+    #: The oldest drop heard may wait this long before the window's log says drops are
+    #: waiting to be judged, and it says so again this often while they wait.
+    JUDGING_SAID_AFTER = 5.0
+    JUDGING_SAID_EVERY = 30.0
+
+    def judging_lock(self) -> Any:
+        """Held by whatever changes today's kept rows - a drop judged, a read that judges
+        the waiting ones again, the day built whole - so they change one at a time."""
+        found = self.__dict__.get("_judging_lock")
+        if found is None:
+            found = self.__dict__.setdefault("_judging_lock", threading.RLock())
+        return found
+
+    def judge_later(self, line: Mapping[str, Any], *, map_found: bool = False) -> None:
+        """A drop heard - this PC's own hearing, or a line of the record followed - put
+        on the in-order queue the judging thread takes: whoever heard it goes straight
+        back to hearing.  ``map_found``: a line judged already whose map was placed
+        after it was heard - its rows take the map, in the same order."""
+        with self._counting():
+            waiting = self.__dict__.get("_judging_queue")
+            if waiting is None:
+                waiting = self._judging_queue = _queue.Queue()
+                self._judging_waiting = [0, 0]
+                threading.Thread(target=self._judge_in_order, name="compass-judge-drops", daemon=True).start()
+            drops = 0 if map_found else len(line.get("items") or ()) + len(line.get("currencies") or ())
+            self._judging_waiting[0] += 0 if map_found else 1
+            self._judging_waiting[1] += drops
+        waiting.put(("map" if map_found else "line", line, time.monotonic(), drops))
+
+    def _counting(self) -> Any:
+        """The small lock of the judging queue's counts: the hearing takes it for a moment
+        and never waits on anything the window's other locks guard."""
+        found = self.__dict__.get("_judging_counts")
+        if found is None:
+            found = self.__dict__.setdefault("_judging_counts", threading.Lock())
+        return found
+
+    def judging_backlog(self) -> tuple[int, int]:
+        """The drops heard and not judged yet: (messages, drops)."""
+        with self._counting():
+            said = self.__dict__.get("_judging_waiting") or [0, 0]
+            return int(said[0]), int(said[1])
+
+    def _judge_in_order(self) -> None:
+        """The judging thread: each line in the order heard, never two at once."""
+        waiting = self._judging_queue
+        while not self._stop.is_set():
+            try:
+                kind, line, put_at, drops = waiting.get(timeout=1.0)
+            except _queue.Empty:
+                continue
+            try:
+                if kind == "map":
+                    self._today_map_found(line)
+                elif not self._judged_already(line):
+                    self._write_the_alerts_log(self.heard_at_once(line))
+            except Exception as exc:  # noqa: BLE001 - one line never stops the following
+                self.log.warning("a heard drop could not be judged: %s", exc, exc_info=True)
+            finally:
+                with self._counting():
+                    self._judging_waiting[0] -= 0 if kind == "map" else 1
+                    self._judging_waiting[1] -= drops
+            self._say_the_backlog(waiting, put_at)
+
+    def _judged_already(self, line: Mapping[str, Any]) -> bool:
+        """A line of the record read twice (a file written again from its start) is judged once."""
+        with self._heard_cond:
+            return str(line.get("key")) in self._heard
+
+    def _say_the_backlog(self, waiting: Any, put_at: float) -> None:
+        """Drops heard and not judged yet are said in the window's log - never silent -
+        once the oldest has waited JUDGING_SAID_AFTER, and again every JUDGING_SAID_EVERY."""
+        from .health import heard_not_judged
+
+        messages, drops = self.judging_backlog()
+        now = time.monotonic()
+        if not messages or now - put_at < self.JUDGING_SAID_AFTER:
+            return
+        if now - float(self.__dict__.get("_judging_said") or 0.0) < self.JUDGING_SAID_EVERY:
+            return
+        self._judging_said = now
+        self.log.info("%s (%s)", heard_not_judged(drops), counted(messages, "message"))
+
     def _drop_line_whole(self, line: Mapping[str, Any]) -> None:
         """A heard line, whole: to the record's writer - and a line that waited in the
-        reader's hole and found its map puts it on today's rows too (block 26, 5)."""
+        reader's hole and found its map puts it on today's rows too (block 26, 5), in
+        the judging's order (block 29, section 1)."""
         self.drop_writer.put(line)
         if line.get("map_id") is not None:
-            self._today_map_found(line)
+            self.judge_later(line, map_found=True)
 
     def _today_map_found(self, line: Mapping[str, Any]) -> None:
         """The map of a drop placed after it was heard: its rows in today's kept day
@@ -5340,19 +5442,27 @@ class AppState:
         waits for the recorder's next read - and the alerts decided, one sound per
         burst, a louder one interrupting.  The band and the Drops tab's live feed
         on this PC are told at once; nothing here waits on a file."""
+        with self.judging_lock():
+            with self.lock:
+                if not self.reference_in():
+                    # Heard before the reference is in (block 25, section 1): the record has
+                    # it already; it is judged, sounded and joins today the moment the load
+                    # lands, never nameless and unpriced now.
+                    self._heard_waiting.append(dict(line))
+                    return []
+                waiting, self._heard_waiting = self._heard_waiting, []
+            # The ones heard before the load first, in the order heard (block 29, 1).
+            self._judge_these(waiting)
+            return self._judge_one(line)
+
+    def _judge_one(self, line: Mapping[str, Any]) -> list[Any]:
+        """``heard_at_once``'s judging of one line, the reference in and the judging lock held."""
         from .alerts import Burst, at_once
         from .blackbox import today as _today
         from .drops import classify_all
         from .droprecord import to_events
 
-        with self.lock:
-            graph = self.graph
-            if not self.reference_in():
-                # Heard before the reference is in (block 25, section 1): the record has
-                # it already; it is judged, sounded and joins today the moment the load
-                # lands, never nameless and unpriced now.
-                self._heard_waiting.append(dict(line))
-                return []
+        graph = self.graph
         events = to_events(line, graph)
         if not events:
             return []
@@ -5397,13 +5507,22 @@ class AppState:
         except OSError as exc:
             self.log.warning("the alerts' log could not be written: %s", exc)
 
-    def _judge_what_was_heard_waiting(self, lines: Sequence[Mapping[str, Any]]) -> None:
+    def _judge_what_was_heard_waiting(self) -> None:
         """The drops heard before the reference was in, judged the moment the load
         lands, in the order they were heard (block 25, section 1): their verdicts, their
-        sounds, the log and today's rows, as if heard now."""
+        sounds, the log and today's rows, as if heard now - before any line heard after
+        them (block 29, section 1: whichever takes the judging lock first judges them)."""
+        with self.judging_lock():
+            with self.lock:
+                if not self.reference_in():
+                    return
+                waiting, self._heard_waiting = self._heard_waiting, []
+            self._judge_these(waiting)
+
+    def _judge_these(self, lines: Sequence[Mapping[str, Any]]) -> None:
         for line in lines:
             try:
-                self._write_the_alerts_log(self.heard_at_once(line))
+                self._write_the_alerts_log(self._judge_one(line))
             except Exception as exc:  # noqa: BLE001 - one line never stops the others
                 self.log.warning("a heard drop could not be judged: %s", exc)
 
@@ -5462,7 +5581,9 @@ class AppState:
         """The window on DEDICATED-PC shows and sounds from the recorder's own
         hearing (block 17, section 6): it follows the drop record the recorder
         writes on this PC, from where the file ends when the window opens, and
-        judges each new line the moment it is there - no NAS between them."""
+        puts each new line on the judging's queue the moment it is there - no NAS
+        between them, and the following never waits for the judging (block 29,
+        section 1)."""
         from .droprecord import record_path
 
         path = record_path(self.settings.storage.state_directory)
@@ -5495,10 +5616,7 @@ class AppState:
                     with self._heard_cond:
                         if str(line.get("key")) in self._heard:
                             continue
-                    try:
-                        self._write_the_alerts_log(self.heard_at_once(line))
-                    except Exception as exc:  # noqa: BLE001 - one line never stops the following
-                        self.log.warning("a heard drop could not be judged: %s", exc)
+                    self.judge_later(line)
 
         threading.Thread(target=run, name="compass-follow-drops", daemon=True).start()
 
@@ -5552,6 +5670,11 @@ class AppState:
             status = self.drf_status()
             if status is not None:
                 said["drf"] = status
+            # ...and the drops heard and not judged yet, for the Compass Recorder's DRF
+            # card: a queue that grows is said, never silent (block 29, section 1).
+            if self.__dict__.get("_judging_queue") is not None:
+                messages, drops = self.judging_backlog()
+                said["judging"] = {"waiting_messages": messages, "waiting_drops": drops}
             # ...and its own reads of the account, where it makes them (block 18, 5 (c)).
             if self.reads_copy:
                 from .own_reads import read_last
