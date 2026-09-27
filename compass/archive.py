@@ -238,43 +238,21 @@ def newest_whole(kind_dir: Path, *, look_back: int = 12) -> tuple[Path | None, l
     return None, skipped
 
 
-#: A folder's listing, kept while the folder's own write time has not moved: a file
-#: added, renamed or removed in it moves that time (block 26, section 4).
-_LISTED: dict[str, tuple[int, list[tuple[str, bool]]]] = {}
-
-
 def _newest_first(folder: Path) -> Iterator[Path]:
     """The finished data files under a folder, newest name first, a folder at a time:
     a day folder is listed only when every newer one has been gone through.  A folder
     is listed once (os.scandir, whose entries already know whether they are files) and
-    listed again only when its own write time moved - never a stat per file."""
+    listed again only when its own write time moved - never a stat per file: the one
+    kept listing every caller shares (``shared.listing``; block 26, section 4, and
+    block 27, section 5)."""
     import fnmatch
-    import os
 
-    from .shared import whole
+    from .shared import listing, whole
 
-    key = str(folder)
-    try:
-        stamp = os.stat(folder).st_mtime_ns
-    except OSError:
-        return
-    held = _LISTED.get(key)
-    if held is not None and held[0] == stamp:
-        entries = held[1]
-    else:
-        try:
-            with os.scandir(folder) as found:
-                entries = sorted(((entry.path, entry.is_dir()) for entry in found
-                                  if entry.is_dir() or (entry.is_file() and fnmatch.fnmatch(entry.name, "*.jsonl*")
-                                                        and whole(entry.name))),
-                                 reverse=True)
-        except OSError:
-            return
-        _LISTED[key] = (stamp, entries)
-    for path, is_dir in entries:
+    for path, name, is_dir, _link, is_file in reversed(listing(folder) or []):
         if is_dir:
             yield from _newest_first(Path(path))
-        else:
+        elif is_file and fnmatch.fnmatch(name, "*.jsonl*") and whole(name):
             yield Path(path)
 
 

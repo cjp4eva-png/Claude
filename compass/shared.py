@@ -29,20 +29,89 @@ def whole(path) -> bool:
     return not str(getattr(path, "name", path)).endswith(UNFINISHED)
 
 
+#: A folder's entries, kept while the folder's own write time has not moved - a file
+#: added, renamed or removed in it moves that time - so a folder is listed once
+#: (os.scandir, whose entries already know whether they are folders) and again only when
+#: it changed, never a stat per file.  The archive's newest-file question had it since
+#: block 26, section 4; every caller since block 27, section 5.  Each program keeps its own.
+_LISTED: dict = {}
+
+
+def listing(folder) -> "list | None":
+    """A folder's entries as (path, name, is a folder, is a link, is a file), in name order, from the
+    kept listing (``_LISTED``); None when it is not a folder that can be listed."""
+    import os as _os
+
+    key = str(folder)
+    try:
+        stamp = _os.stat(key).st_mtime_ns
+    except OSError:
+        return None
+    held = _LISTED.get(key)
+    if held is not None and held[0] == stamp:
+        return held[1]
+    try:
+        with _os.scandir(key) as found:
+            entries = sorted((entry.path, entry.name, entry.is_dir(), entry.is_symlink(), entry.is_file())
+                             for entry in found)
+    except OSError:
+        return None
+    _LISTED[key] = (stamp, entries)
+    return entries
+
+
 def whole_files(folder, pattern: str = "*.jsonl*", *, recurse: bool = True) -> list:
     """Every finished data file under a folder, in name order.
 
     A folder that is not there is no files.  A name still carrying one of the
     unfinished endings is not a file anybody may read: the recorder is still
     writing it, or the copy from the NAS has not finished landing it.
+
+    Through the kept listing (block 27, section 5): every read of the account walked
+    its 2,813 account files and 2,149 holdings files with a stat each - 273 ms, in every
+    plan build, after every holdings read and on every account reload - and the
+    recorder's lane walked the trades on every sweep.  The same files, in the same
+    order, as the walk it replaces (``rglob``: into folders, never into a link).  The
+    answer itself is kept with the write time of every folder it came from: asked
+    again with none of them moved, it is those few stats and nothing else.
     """
+    import fnmatch
     from pathlib import Path as _Path
 
-    root = _Path(folder)
-    if not root.is_dir():
-        return []
-    found = root.rglob(pattern) if recurse else root.glob(pattern)
-    return sorted(p for p in found if p.is_file() and whole(p))
+    key = (str(folder), pattern, recurse)
+    held = _WHOLE.get(key)
+    if held is not None and all(_written(where) == stamp for where, stamp in held[0]):
+        return list(held[1])
+    found: list = []
+    seen: list = []
+
+    def gather(where) -> None:
+        entries = listing(where)
+        seen.append((str(where), _LISTED[str(where)][0] if entries is not None else None))
+        for path, name, is_dir, is_link, is_file in entries or ():
+            if is_dir:
+                if recurse and not is_link:
+                    gather(path)
+            elif is_file and fnmatch.fnmatch(name, pattern) and whole(name):
+                found.append(_Path(path))
+
+    gather(folder)
+    answer = sorted(found)
+    _WHOLE[key] = (seen, answer)
+    return list(answer)
+
+
+#: whole_files' answers, each with the folders it came from and their write times.
+_WHOLE: dict = {}
+
+
+def _written(folder: str) -> "int | None":
+    import os as _os
+
+    try:
+        return _os.stat(folder).st_mtime_ns
+    except OSError:
+        return None
 
 import os
 from pathlib import Path
