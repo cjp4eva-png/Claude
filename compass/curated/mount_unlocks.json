@@ -1,0 +1,233 @@
+{
+  "_note": "What unlocks each mount, from the wiki's own page for it (its Unlocking section, read 27 September 2026 through https://wiki.guildwars2.com/api.php, page revision given). The unlock look-up checks every step it can against his account - the story, the achievements, the masteries, the mounts he has, the coin - and says the rest (a heart, an NPC to talk to) in the wiki's words as something the game does not report. Achievements and mastery levels are named as the game names them and joined to their ids through ArenaNet's own lists at the moment of the question.",
+  "source": "https://wiki.guildwars2.com (pages Raptor, Springer, Skimmer, Jackal, Griffon, Roller Beetle, Warclaw, Skyscale, Siege Turtle)",
+  "taken_at": "2026-09-27",
+  "mounts": {
+    "raptor": {
+      "name": "Raptor",
+      "page": "Raptor",
+      "revision": 3151639,
+      "steps": [
+        {
+          "kind": "in game",
+          "words": "own any expansion and reach level 10"
+        }
+      ]
+    },
+    "springer": {
+      "name": "Springer",
+      "page": "Springer",
+      "revision": 3151640,
+      "steps": [
+        {
+          "kind": "mastery",
+          "levels": [
+            "Canyon Jumping"
+          ],
+          "words": "the raptor's Canyon Jumping mastery"
+        },
+        {
+          "kind": "in game",
+          "words": "complete the renown heart Help out around Highjump Ranch, in Stampede Uplands, Desert Highlands"
+        },
+        {
+          "kind": "buy",
+          "copper": 10000,
+          "currencies": {
+            "Trade Contract": 50
+          },
+          "words": "buy the Springer from Stablemaster Unja for 50 Trade Contracts and 1 gold"
+        }
+      ],
+      "other_ways": "End of Dragons, Janthir Wilds and Visions of Eternity give it through their story too, without its mastery track"
+    },
+    "skimmer": {
+      "name": "Skimmer",
+      "page": "Skimmer",
+      "revision": 3198724,
+      "steps": [
+        {
+          "kind": "mastery",
+          "levels": [
+            "Canyon Jumping"
+          ],
+          "words": "the raptor's Canyon Jumping mastery"
+        },
+        {
+          "kind": "in game",
+          "words": "complete the renown heart Use a skimmer to help with training around the ranch, Skimmer Ranch, Elon Riverlands"
+        },
+        {
+          "kind": "buy",
+          "copper": 40000,
+          "currencies": {
+            "Trade Contract": 50
+          },
+          "words": "buy the Skimmer from Skimmer Trainer Ardra for 50 Trade Contracts and 4 gold"
+        }
+      ],
+      "other_ways": "Visions of Eternity gives it through chapter 2 and the collection Wavehawk Fundamentals, without its mastery track"
+    },
+    "jackal": {
+      "name": "Jackal",
+      "page": "Jackal",
+      "revision": 3151642,
+      "steps": [
+        {
+          "kind": "mastery",
+          "levels": [
+            "High Vault",
+            "Ride the Wind"
+          ],
+          "any": true,
+          "words": "the springer's High Vault or the skimmer's Ride the Wind mastery"
+        },
+        {
+          "kind": "in game",
+          "words": "complete the renown heart Help Drojkor, Spirit Squall, control jackals, in Sand Jackal Run, The Desolation"
+        },
+        {
+          "kind": "buy",
+          "copper": 200000,
+          "currencies": {
+            "Trade Contract": 200
+          },
+          "words": "buy the Jackal from Drojkor, Spirit Squall, for 200 Trade Contracts and 20 gold (30 gold 40 silver if the heart was not done the same day)"
+        }
+      ]
+    },
+    "griffon": {
+      "name": "Griffon",
+      "page": "Griffon",
+      "revision": 3151643,
+      "steps": [
+        {
+          "kind": "story",
+          "season": "Path of Fire",
+          "words": "complete the Path of Fire story"
+        },
+        {
+          "kind": "achievements",
+          "names": [
+            "Open Skies: Sunspear Sanctuary",
+            "Open Skies: Sunspear Wisdom",
+            "Open Skies: On Wings and a Prayer"
+          ],
+          "parts": {
+            "Open Skies: Sunspear Sanctuary": [
+              "Open Skies: Crystal Oasis",
+              "Open Skies: Desert Highlands",
+              "Open Skies: Elon Riverlands",
+              "Open Skies: The Desolation",
+              "Open Skies: Domain of Vabbi"
+            ]
+          },
+          "opens": "the Open Skies collections open only after the Path of Fire story, at the Remains of the Last Spearmarshal in the Sunspear Sanctuary, Domain of Vabbi",
+          "words": "complete Open Skies: Sunspear Sanctuary, Open Skies: Sunspear Wisdom and Open Skies: On Wings and a Prayer"
+        },
+        {
+          "kind": "coin",
+          "copper": 2500000,
+          "words": "250 gold in all: ten items of 25 gold each from renown heart merchants"
+        },
+        {
+          "kind": "route",
+          "mounts": [
+            "skimmer",
+            "jackal",
+            "springer"
+          ],
+          "words": "the wiki's way to Seeker Kandake and the Sunspear Sanctuary uses a skimmer through the brandstorm, jackal portals and a springer jump; it says there are several other ways"
+        }
+      ]
+    },
+    "roller_beetle": {
+      "name": "Roller Beetle",
+      "page": "Roller Beetle",
+      "revision": 3165615,
+      "steps": [
+        {
+          "kind": "story",
+          "season": "Living World Season 4",
+          "chapter": "Forearmed Is Forewarned",
+          "words": "complete Forearmed Is Forewarned, the second chapter of Long Live the Lich (Living World Season 4, episode 3)"
+        },
+        {
+          "kind": "in game",
+          "words": "talk to Spearmarshal Zaeim in the Allied Encampment, Domain of Kourna, during Tactical Triage, then to Gorrik to unlock Beetle Juice"
+        },
+        {
+          "kind": "achievements",
+          "names": [
+            "Beetle Juice",
+            "Beetle Saddle",
+            "Beetle Feed"
+          ],
+          "words": "complete Beetle Juice, then Beetle Saddle and Beetle Feed"
+        }
+      ]
+    },
+    "warclaw": {
+      "name": "Warclaw",
+      "page": "Warclaw",
+      "revision": 3185679,
+      "steps": [
+        {
+          "kind": "in game",
+          "words": "own Path of Fire and enter a WvW map; spend 1 World Ability Point in the Warclaw Mastery (per character) to use it in WvW"
+        }
+      ],
+      "other_ways": "Janthir Wilds: its first chapter, Unknown Territory, unlocks it with its PvE mastery track"
+    },
+    "skyscale": {
+      "name": "Skyscale",
+      "page": "Skyscale",
+      "revision": 3185953,
+      "steps": [
+        {
+          "kind": "story",
+          "season": "Living World Season 4",
+          "chapter": "Descent",
+          "words": "own Path of Fire and Living World Season 4; complete Legacy (A Star to Guide Us) and Descent (War Eternal)"
+        },
+        {
+          "kind": "in game",
+          "words": "talk to Gorrik at the Skyscale Eyrie in Dragonfall to open the further collections"
+        },
+        {
+          "kind": "achievements",
+          "names": [
+            "Newborn Skyscales",
+            "Saving Skyscales",
+            "Skyscale Care",
+            "Skyscale Hunt"
+          ],
+          "words": "complete the skyscale collections",
+          "gates": "each new collection opens 2 hours after the one before (Waiting for Gorrik); Skyscale Care takes at least 3 days (two daily resets) at four contributions a day"
+        }
+      ],
+      "other_ways": "Secrets of the Obscure unlocks it through its story, without the Living World Season 4 mastery track"
+    },
+    "siege_turtle": {
+      "name": "Siege Turtle",
+      "page": "Siege Turtle",
+      "revision": 3151647,
+      "steps": [
+        {
+          "kind": "in game",
+          "words": "get a Turtle Egg: finish the Dragon's End meta The Battle for the Jade Sea, or buy it from the Peddler in Dragon's End for 200 Writs of Dragon's End"
+        },
+        {
+          "kind": "achievements",
+          "names": [
+            "Stomping Around",
+            "Turtle Unlock: Starting Small",
+            "Turtle Unlock: Getting Stronger",
+            "Turtle Unlock: Suiting Up"
+          ],
+          "words": "complete Stomping Around and the three Turtle Unlock collections, talking to Rota in Arborstone between each"
+        }
+      ]
+    }
+  }
+}
