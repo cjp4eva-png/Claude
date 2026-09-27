@@ -603,8 +603,9 @@ def _door_row(settings: Settings, now: _dt.datetime) -> Row:
 
     Read from the door's own files - door.json says on or off, health.json is its
     heartbeat, and the last question comes with the heartbeat.  A door that is
-    switched on but has stopped beating is a fault the puller mends within a
-    minute, said the way the refresh job's is.
+    switched on but has stopped beating is a fault the Compass Recorder mends
+    within half a minute (its fourth job, phone 1), said the way the refresh
+    job's is.
     """
     from .mcp.door import read_door, read_health as read_door_health
 
@@ -616,8 +617,9 @@ def _door_row(settings: Settings, now: _dt.datetime) -> Row:
     running = look_at(health.get("pid")) if health.get("alive") else None
     if running is None or _too_quiet(health.get("written_at"), now):
         return _stopped_row("door", "Door", health.get("written_at"),
-                            "Nothing starts it by itself yet: on DEDICATED-PC run python -m compass door run, "
-                            "or switch it off with python -m compass door off.", "", now, minutes_to_restart=1)
+                            "The Compass Recorder starts it again within half a minute (by hand: python -m "
+                            "compass door run); to close it for good, python -m compass door off.", "", now,
+                            minutes_to_restart=1)
     port = health.get("port") or door.get("port")
     last = health.get("last_question") or {}
     notes = [str(health.get("doing") or "")] if health.get("doing") else []
