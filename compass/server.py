@@ -2330,9 +2330,11 @@ class AppState:
                                   every_day=bool(view.get("every")))
 
     def _today_payload_for_since(self, day: str, after: str, which: str, search: str,
-                                 at_least: int, view: Mapping[str, Any] | None = None) -> dict[str, Any]:
+                                 at_least: int, view: Mapping[str, Any] | None = None,
+                                 have: bool = True) -> dict[str, Any]:
         """/api/drops/since for today: the kept rows that landed after ``after`` and
-        the day's heading, worked out by the same build the whole tab uses."""
+        the day's heading, worked out by the same build the whole tab uses - or, for a
+        page that does not have today yet (``have`` false), today whole."""
         from .screens import drops as screen
 
         reader = self.reader()
@@ -2350,9 +2352,12 @@ class AppState:
                              read_at_by_day={day: read_at} if read_at else {})
         one = (built.get("days") or [{}])[0]
         heading = one.get("heading", "")
+        whole = None if have else whole_day(one)
+        if whole is not None:
+            rows = list(one["rows"])
         # The line above the days, for the day the page shows, in the same words the
         # whole tab is built with: it moves with every append (block 24, section 7).
-        return {"day": day, "rows": rows, "live": reader.live_here,
+        return {"day": day, "rows": rows, "live": reader.live_here, "whole_day": whole,
                 "newest": max((str(r.get("at") or "") for r in kept["rows"]), default=after),
                 "counted": kept.get("counted"), "recorded": one.get("recorded"), "read_at": read_at,
                 "heading": heading,
@@ -2368,7 +2373,7 @@ class AppState:
 
     def drops_since(self, *, day: str = "", after: str = "", which: str = "",
                     search: str = "", at_least: int = 0,
-                    view: Mapping[str, Any] | None = None) -> dict[str, Any]:
+                    view: Mapping[str, Any] | None = None, have: bool = True) -> dict[str, Any]:
         """The rows of one day that landed after ``after``, for the page's own poll.
 
         Block 10, section 9.  While the Drops tab is showing and the source is
@@ -2380,6 +2385,13 @@ class AppState:
 
         Today is the kept day (block 23, section 1): what landed is already in it,
         judged the moment it was heard, so nothing is read here at all.
+
+        ``have`` false: the page does not have this day on the view yet (block 27,
+        section 1).  What landed is then the day whole - its rows through the page's
+        filters, and ``whole_day``, its heading and counts from the same build - and the
+        page puts the day at its place; nothing asks the whole tab again.  The first
+        landing of a new day used to ask it again, once per landing, each question
+        calling off the one before: 248 landings of his, none shown.
         """
         from .blackbox import today as _today
         from .screens import drops as screen
@@ -2388,7 +2400,7 @@ class AppState:
         day = day or _today()
         which = which or screen.ALL
         if day == _today():
-            return self._today_payload_for_since(day, after, which, search, at_least, view)
+            return self._today_payload_for_since(day, after, which, search, at_least, view, have)
         # Rows at or after the page's newest that the day's read does not hold: the
         # newest row itself comes back on every ask ("at or after"), and was taken for
         # a landing - on a PC with Black Box's live file (DEDICATED-PC keeps its old one)
@@ -2437,8 +2449,10 @@ class AppState:
                              read_at_by_day={day: read_at} if read_at else {},
                              present=reader.archive.present, now=utc_now())
         one = (built.get("days") or [{}])[0]
-        rows = [row for row in one.get("rows") or [] if str(row.get("at") or "") >= str(after)]
-        return {"day": day, "rows": rows,
+        whole = None if have else whole_day(one)
+        rows = (list(one["rows"]) if whole is not None else
+                [row for row in one.get("rows") or [] if str(row.get("at") or "") >= str(after)])
+        return {"day": day, "rows": rows, "whole_day": whole,
                 "live": reader.live_here,
                 "newest": max((str(event.occurred_at or "") for event, _ in verdicts), default=after),
                 "counted": fresh.get("counted"), "recorded": one.get("recorded"), "read_at": read_at,
@@ -5570,6 +5584,16 @@ class NotReady(RuntimeError):
     pass
 
 
+def whole_day(one: Mapping[str, Any]) -> dict[str, Any] | None:
+    """A day the page does not have yet, as the whole tab's build made it (block 27,
+    section 1): its heading and counts - the server's words - for the page to put the
+    day at its place with the rows under it.  None when nothing of the day is on the
+    view (every row filtered out), which changes nothing on the page."""
+    if not one or not one.get("rows"):
+        return None
+    return {key: one.get(key) for key in ("day", "words", "heading", "shown", "read", "recorded", "drops", "read_at")}
+
+
 class CalledOff(RuntimeError):
     """The page called the question off (it asked a newer one): nothing more is read
     for it, and nobody is answered (block 26, section 2)."""
@@ -6810,7 +6834,8 @@ class CompassHandler(BaseHTTPRequestHandler):
                     day=(query.get("day") or [""])[0], after=(query.get("after") or [""])[0],
                     which=(query.get("which") or [""])[0],
                     search=(query.get("search") or [""])[0],
-                    at_least=int((query.get("at_least") or ["0"])[0] or 0), view=view))
+                    at_least=int((query.get("at_least") or ["0"])[0] or 0), view=view,
+                    have=(query.get("have") or ["1"])[0] != "0"))
             elif path == "/api/drops":
                 try:
                     self._json(state.stamped("drops", lambda: state.drops_screen(

@@ -244,10 +244,13 @@ class APastDayIsNeverLiveTests(unittest.TestCase):
 
 class ThePageTests(unittest.TestCase):
     def test_the_page_takes_the_kept_day_whole_when_it_was_judged_again(self) -> None:
+        # Asked at once, or once after the question that runs - never calling it off
+        # (block 27, section 1; the behaviour is driven in a browser by
+        # test_a_landing_never_calls_a_question_off).
         page = (ROOT / "compass" / "web" / "drops.js").read_text(encoding="utf-8")
-        landed = page[page.index("function landed(fresh)"):page.index("// The search runs as he types")]
-        self.assertIn("fresh.today_judged !== d.today_judged", landed)
-        self.assertIn("load();", landed.split("fresh.today_judged !== d.today_judged", 1)[1][:80])
+        landed = page[page.index("function landed(fresh, later)"):page.index("function onTheView(")]
+        self.assertIn("judged > d.today_judged", landed)
+        self.assertIn("if (rejudged) askAgain();", landed)
 
 
 if __name__ == "__main__":  # pragma: no cover

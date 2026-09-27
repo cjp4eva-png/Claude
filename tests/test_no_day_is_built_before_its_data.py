@@ -111,7 +111,8 @@ class ThePageAsksAgainTests(unittest.TestCase):
     def test_the_drops_page_asks_again_while_the_day_is_being_worked_out(self) -> None:
         source = (ROOT / "compass" / "web" / "drops.js").read_text(encoding="utf-8")
         self.assertIn("if (d.working) askAgainSoon();", source)
-        self.assertIn("if (state.open && state.data && state.data.working) load();", source)
+        # Asked again, never calling off a question already on its way (block 27, section 1).
+        self.assertIn("if (state.open && state.data && state.data.working) askAgain();", source)
 
     def test_coming_back_to_the_tab_asks_again_whatever_the_stamp(self) -> None:
         """Found by the section's served-window truth: the page shows "Loading your data"

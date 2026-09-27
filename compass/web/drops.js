@@ -32,8 +32,13 @@
                 newest: "", keys: {}, ticking: 0,
                 // The timer that asks again while the window is still reading its data.
                 again: 0,
-                // The question on its way, called off when a newer one is asked.
+                // The question on its way.  Only his own new question calls it off
+                // (block 27, section 1): a landing or a re-judge never does.
                 calling: null,
+                // The newest judging of today the page has heard of (block 27, section 1):
+                // an answer that carries an older one is asked once more.  A drop heard
+                // while a question ran, so its answer is joined with what landed.
+                judgedSeen: 0, landedWhile: false,
                 // What he searched for, while that search runs; when he last pressed a
                 // key in the box; the redraw waiting for him to stop; what the filter
                 // row and the columns were drawn from; the rows on the tab by what they
@@ -60,7 +65,20 @@
   // where nothing priced the thing the server's own words, muted - never a
   // nought for unknown (block 14, section 3).
 
-  function load() {
+  // His new question: Enter or the clear cross in the search box, a date, the tick box,
+  // a filter, the worth boxes, the tab opened.  It calls off the question before it
+  // (block 26, section 1): that answer would be dropped anyway, and a search across
+  // every day held one of the page's six connections to the window for minutes.
+  function ask() { return load(true); }
+
+  // The view asked again, not by him (block 27, section 1): today judged again behind
+  // the screen, the window still reading its data.  A question already running is
+  // never called off for it - a burst of 248 landings called off 150 questions in a
+  // row and none was ever answered (the check of block 26, Finding 1): the running
+  // question's answer is asked once more if it carries an older judging of today.
+  function askAgain() { return state.calling ? Promise.resolve(state.data) : load(false); }
+
+  function load(his) {
     var q = [];
     // The dates go up only while the tick box is ticked.
     if (state.useDates && state.since) q.push("from=" + encodeURIComponent(state.since));
@@ -70,18 +88,17 @@
     if (state.worth) q.push("worth=" + state.worth);
     if (state.useDates) q.push("dates=set");
     var mine = ++state.asked;
-    // The question before this one is called off (block 26, section 1): its answer
-    // would be dropped anyway, and a search across every day held one of the page's
-    // six connections to the window for minutes - each Enter, each date another -
-    // until nothing else the page asked could get through.
-    if (state.calling) state.calling.abort();
+    if (his && state.calling) state.calling.abort();
     var calling = typeof AbortController === "function" ? new AbortController() : null;
     state.calling = calling;
+    state.landedWhile = false;
     return fetch("/api/drops" + (q.length ? "?" + q.join("&") : ""),
                  { cache: "no-store", signal: calling ? calling.signal : undefined })
       .then(function (r) { return r.json(); }).then(function (d) {
       if (state.calling === calling) state.calling = null;
       if (mine !== state.asked) return state.data;      // a newer question was asked since
+      var joined = state.landedWhile;
+      state.landedWhile = false;
       state.searching = "";
       var was = state.data;
       state.data = d;
@@ -95,12 +112,24 @@
       }
       state.filter = d.which || "all";
       rememberWhatIsOnScreen(d);
-      render(d);
-      keepUp();
-      if (d.working) askAgainSoon();
-      return d;
+      // The answer never loses a row that landed while it ran (block 27, section 1):
+      // what landed after it is asked for, for this view, before it is drawn - the
+      // server's rows, heading and count line, joined by their keys.
+      var drawn = joined
+        ? since(d).then(function (fresh) { if (state.data === d) landed(fresh, true); }, function () {})
+        : Promise.resolve();
+      return drawn.then(function () {
+        if (state.data !== d) return d;
+        render(d);
+        keepUp();
+        if (d.working) askAgainSoon();
+        // Today judged again while it ran, after the answer read today: once more.
+        if (state.judgedSeen > (d.today_judged || 0) && d.today_judged) askAgain();
+        return d;
+      });
     }, function (e) {
-      if (e && e.name === "AbortError") return state.data;   // called off by a newer question
+      if (state.calling === calling) state.calling = null;
+      if (e && e.name === "AbortError") return state.data;   // called off by his newer question
       throw e;
     });
   }
@@ -116,7 +145,7 @@
     if (state.again) window.clearTimeout(state.again);
     state.again = window.setTimeout(function () {
       state.again = 0;
-      if (state.open && state.data && state.data.working) load();
+      if (state.open && state.data && state.data.working) askAgain();
     }, 1500);
   }
 
@@ -146,72 +175,95 @@
                                       Math.max(1, (d.every_seconds || 2)) * 1000);
   }
 
-  // What the page shows, for the answer that appends what landed: the server writes
-  // the count line for this view - one day, several, or a search across every day -
-  // from what is on the page and what landed (block 26, section 7).
-  function theView(d, q) {
+  // What landed after the newest row the page holds, for the view it shows - the one
+  // question the 2-second poll, the band's "a drop landed" and an answer joined with
+  // what landed while it ran all ask.  The server writes the count line for this view
+  // - one day, several, or a search across every day - from what is on the page and
+  // what landed (block 26, section 7); a view across every recorded day asks about
+  // today, where a landing lands (block 27, section 1).  "have" says whether the page
+  // holds that day yet: when it does not, the answer brings the day whole, its heading
+  // and counts in the server's words.
+  function since(d) {
+    var day = d.searched ? (d.today || d.until) : (d.until || d.since);
+    var have = (d.days || []).some(function (one) { return one.day === day; });
+    var q = ["day=" + encodeURIComponent(day), "after=" + encodeURIComponent(state.newest),
+             "have=" + (have ? 1 : 0)];
     if (state.filter) q.push("which=" + encodeURIComponent(state.filter));
     if (state.search) q.push("search=" + encodeURIComponent(state.search));
     if (state.worth) q.push("at_least=" + state.worth);
     q.push("from=" + encodeURIComponent(d.since || ""), "to=" + encodeURIComponent(d.until || ""),
            "shown=" + (d.shown || 0), "drops=" + (d.drops || 0));
     if (d.searched) q.push("every=1");
-    return q;
+    return api("/api/drops/since?" + q.join("&"));
   }
 
   function askForWhatLanded() {
     state.ticking = 0;
     var d = state.data;
     if (!d || !d.live || !state.open) return;
-    var q = theView(d, ["day=" + encodeURIComponent(d.until || d.since),
-                        "after=" + encodeURIComponent(state.newest)]);
-    api("/api/drops/since?" + q.join("&")).then(function (fresh) {
+    since(d).then(function (fresh) {
       landed(fresh);
       keepUp();
     }).catch(function () { keepUp(); });
   }
 
-  function landed(fresh) {
+  // What landed, put on the view the page shows (block 27, section 1): on top of its
+  // day, or - the first row of a day the page does not have yet - that day whole, at
+  // its place among the days, under the heading the server wrote for it.  Nothing here
+  // asks the whole tab again: a burst of landings on a new day used to, once per
+  // landing, each calling off the one before.  ``later``: the caller draws.
+  function landed(fresh, later) {
     var d = state.data;
     if (!d || !fresh || !fresh.rows) return;
+    if (state.calling) state.landedWhile = state.landedWhile || fresh.rows.length > 0;
     // Today's rows were judged again behind the screen since this page drew them
     // (a read landed: a row waiting may be confirmed now): the kept day is taken
-    // whole, as the window holds it - nothing is worked out for this (block 23, 1).
-    if (fresh.today_judged && d.today_judged && fresh.today_judged !== d.today_judged) {
-      load();
-      return;
-    }
+    // whole, as the window holds it - asked at once, or once after the question that
+    // runs (block 23, section 1; block 27, section 1).
+    var judged = fresh.today_judged || 0;
+    if (judged > state.judgedSeen) state.judgedSeen = judged;
+    var rejudged = judged && d.today_judged && judged > d.today_judged;
     var mine = fresh.rows.filter(function (r) { return !r.key || !state.keys[r.key]; });
     if (fresh.newest && fresh.newest > state.newest) state.newest = fresh.newest;
-    if (!mine.length) return;
-    var day = (d.days || []).filter(function (one) { return one.day === fresh.day; })[0];
-    if (!day) {
-      // The first row of a new day: the whole tab is read again rather than a
-      // heading being written here, because the heading and its counts are the
-      // server's words and not this file's.
-      load();
-      return;
-    }
+    if (mine.length) onTheView(d, fresh, mine, later);
+    if (rejudged) askAgain();
+  }
+
+  function onTheView(d, fresh, mine, later) {
+    var drops = mine.filter(function (r) { return r.kind === "drop"; }).length;
     mine.forEach(function (r) { if (r.key) state.keys[r.key] = true; });
-    day.rows = mine.concat(day.rows);
-    day.shown = (day.shown || 0) + mine.length;
-    day.read = (day.read || 0) + mine.length;
-    // What landed goes on top and counts inside the rows already shown: the
-    // oldest shown row slides under the fold, whose count grows by one (his
-    // words, block 24 section 7: the drops that land count inside the 300).
-    // The day's "recorded" number, worked out by the server's one definition (block 25, 4).
-    if (fresh.recorded !== null && fresh.recorded !== undefined) day.recorded = fresh.recorded;
-    day.drops = (day.drops || 0) + mine.filter(function (r) { return r.kind === "drop"; }).length;
-    // The heading and the line above the days are the server's words, worked
-    // out from the same rows (block 24, section 7: the line moves too).
-    if (fresh.heading) day.heading = fresh.heading;
-    if (fresh.read_at) day.read_at = fresh.read_at;
+    var day = (d.days || []).filter(function (one) { return one.day === fresh.day; })[0];
+    if (day) {
+      day.rows = mine.concat(day.rows);
+      day.shown = (day.shown || 0) + mine.length;
+      day.read = (day.read || 0) + mine.length;
+      // What landed goes on top and counts inside the rows already shown: the
+      // oldest shown row slides under the fold, whose count grows by one (his
+      // words, block 24 section 7: the drops that land count inside the 300).
+      // The day's "recorded" number, worked out by the server's one definition (block 25, 4).
+      if (fresh.recorded !== null && fresh.recorded !== undefined) day.recorded = fresh.recorded;
+      day.drops = (day.drops || 0) + drops;
+      // The heading and the line above the days are the server's words, worked
+      // out from the same rows (block 24, section 7: the line moves too).
+      if (fresh.heading) day.heading = fresh.heading;
+      if (fresh.read_at) day.read_at = fresh.read_at;
+    } else {
+      // The first rows of a day the page does not have: the day whole, as the server
+      // built it - its heading and counts are the server's words (block 27, section 1).
+      var whole = fresh.whole_day;
+      if (!whole) return;
+      day = { day: fresh.day, words: whole.words, heading: whole.heading, rows: mine, shown: mine.length,
+              read: whole.read, recorded: whole.recorded, drops: drops, read_at: whole.read_at || "" };
+      // Newest first, as the tab orders its days.
+      d.days = (d.days || []).concat([day]).sort(function (a, b) { return a.day < b.day ? 1 : a.day > b.day ? -1 : 0; });
+      d.empty = "";                                  // a row is on the view now
+    }
     d.shown = (d.shown || 0) + mine.length;
-    d.drops = (d.drops || 0) + mine.filter(function (r) { return r.kind === "drop"; }).length;
+    d.drops = (d.drops || 0) + drops;
     // The line above the days moves on every view (block 26, section 7): the server
     // wrote it for this view from what the page had and what landed.
     if (fresh.count && mine.length === fresh.rows.length) d.count = fresh.count;
-    render(d);
+    if (!later) render(d);
   }
 
   // The search runs as he types, a beat behind, so a long word is one request.
@@ -250,7 +302,7 @@
       d.filters.forEach(function (f) {
         bar.appendChild(clicky("btnish" + (f.on ? " on" : ""), f.label, function () {
           state.filter = f.key;
-          load();
+          ask();
         }, "show only these"));
       });
       bar.appendChild(el("span", "spacer"));
@@ -370,7 +422,7 @@
           p.el.classList.toggle("off", !state.useDates);
           if (!state.useDates) p.el.value = d.today || "";
         });
-        load();
+        ask();
       });
       box.appendChild(tick);
       [["since", d.from_label], ["until", d.to_label]].forEach(function (pair) {
@@ -391,7 +443,7 @@
             state.until = pickers[1].el.value || d.today;
           }
           state[pair[0]] = picker.value;
-          load();
+          ask();
         });
         box.appendChild(picker);
         pickers.push({ key: pair[0], el: picker });
@@ -416,7 +468,7 @@
       // (block 12, section 3b).  Empty is no floor at all.
       box.appendChild(window.compassMoney.make({
         copper: d.at_least, label: d.worth_label,
-        onChange: function (copper) { state.worth = copper || 0; load(); }
+        onChange: function (copper) { state.worth = copper || 0; ask(); }
       }));
       state.controls = { pickers: pickers, find: find };
     }
@@ -436,7 +488,7 @@
     state.search = said;
     state.searching = said;
     if (state.data) countLine(state.data);
-    load();
+    ask();
   }
 
   // The item chip: the 26 px icon with its rarity border, and the name in the
@@ -544,16 +596,14 @@
         state.stamp = stamp || state.stamp;
         return appendWhatLanded();
       }
-      return load();
+      return ask();
     });
   }
 
   function appendWhatLanded() {
     var d = state.data;
-    if (!d) return load();
-    var q = theView(d, ["day=" + encodeURIComponent(d.until || d.since),
-                        "after=" + encodeURIComponent(state.newest)]);
-    return api("/api/drops/since?" + q.join("&")).then(function (fresh) {
+    if (!d) return ask();
+    return since(d).then(function (fresh) {
       landed(fresh);
       keepUp();
     }).catch(function () { keepUp(); });
@@ -580,7 +630,7 @@
   }
 
   $("nav-drops").addEventListener("click", open);
-  window.compassDrops = { open: open, shown: shown, reload: load, itemChip: itemChip,
+  window.compassDrops = { open: open, shown: shown, reload: ask, itemChip: itemChip,
                           // Named so a test can drive the poll without waiting
                           // on a clock it does not own.
                           askNow: askForWhatLanded, landedNow: landedNow };
