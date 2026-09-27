@@ -127,6 +127,64 @@ class ProjectsWithActionsTests(unittest.TestCase):
         self.assertEqual(1, said["rows"])
 
 
+class OneJudgeOfTheStoreTests(unittest.TestCase):
+    """Block 28, section 3 (list item 161; the check of block 27, Finding 2): over a projects
+    file that did not read the gauges said "No projects yet: ..." while Do next and the
+    Projects screen said "Your projects file is unreadable since 10:07." - the gauges had a
+    copy of the judge of their own.  Now one function says what the store holds, and every
+    panel that words its emptiness reads it."""
+
+    def unreadable(self) -> ProjectStore:
+        store = ProjectStore([])
+        store.unreadable = "your projects file is unreadable since 10:07"
+        return store
+
+    def test_over_a_file_that_did_not_read_the_three_sentences_are_one(self) -> None:
+        store = self.unreadable()
+        said = the_panel(store, {})
+        view = projects_screen.build(store, {}, None)
+        self.assertEqual("Your projects file is unreadable since 10:07.", said["none"])
+        self.assertEqual(said["none"], said["gauges"], "the gauges say Do next's sentence")
+        self.assertEqual(said["none"], view.empty, "and the Projects screen too")
+        self.assertIn(" · nothing to show · ", said["subline"])
+        self.assertNotIn("nothing to show yet", said["subline"])
+
+    def test_with_no_project_the_words_of_block_27_unchanged(self) -> None:
+        said = the_panel(ProjectStore([]), {})
+        self.assertEqual(command.NO_PROJECTS, said["none"])
+        self.assertEqual("No projects yet: a bar appears here for each long job a project waits on.", said["gauges"])
+        self.assertIn(" · nothing to show yet · ", said["subline"])
+
+    def test_the_judge_says_each_state(self) -> None:
+        self.assertEqual(command.STORE_UNREADABLE, command.store_state(self.unreadable()))
+        self.assertEqual(command.STORE_NO_PROJECT, command.store_state(ProjectStore([])))
+        done = Project(name="Obsidian Light Pants", kind="item", done_at="2026-09-26T16:00:00")
+        self.assertEqual(command.STORE_ALL_DONE, command.store_state(ProjectStore([done])))
+        store, _ = a_world(a_blocked_plan())
+        self.assertEqual(command.STORE_PROJECTS, command.store_state(store))
+        self.assertEqual("None of your projects waits on a long job today.", command.gauges_none(store))
+
+    def test_a_file_that_did_not_read_with_a_whole_copy_still_shows_the_copys_projects(self) -> None:
+        store, plans = a_world(a_blocked_plan())
+        store.unreadable = "your projects file is unreadable since 10:07; the copy from 10:06 is being used"
+        view = projects_screen.build(store, plans, None)
+        self.assertEqual("", view.empty)
+        self.assertEqual("Obsidian Light Pants", view.open_project)
+        self.assertEqual("Your projects file is unreadable since 10:07; the copy from 10:06 is being used.",
+                         command.gauges_none(store))
+
+    def test_there_is_no_second_judge_in_the_command_center(self) -> None:
+        from pathlib import Path
+
+        source = (Path(command.__file__)).read_text(encoding="utf-8")
+        judge = source[source.index("def store_state("):source.index("def nothing_to_do(")]
+        rest = source.replace(judge, "")
+        self.assertIn("not store.active and not store.finished", judge)
+        self.assertNotIn("not store.active and not store.finished", rest)
+        self.assertNotIn("store.unreadable", rest.replace("said = store.unreadable", ""),
+                         "the file's state is read by the one judge (and unread_words' own sentence)")
+
+
 
 class TheStillsToolTakesAStoreWithNoProjectTests(unittest.TestCase):
     """The stills tool waited for three Do next rows before its Command Center still; on a

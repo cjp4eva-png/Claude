@@ -239,12 +239,15 @@ def build(store: ProjectStore, plans: Mapping[str, Plan], reservations: Reservat
     """The whole screen for one open project."""
     view = ProjectsView()
     active = store.active
-    if not active and not store.finished:
-        # Never "No projects yet" over a file that did not read: that is what the
-        # screen said on 16 September with his five projects in a copy beside it.
-        view.empty = (command.unread_words(store) or
-                      "No projects yet.  Use + New project and name a legendary, a collection, "
-                      "a skin or an item, and its plan appears here.")
+    if not store.projects:
+        # No project to open a tab for.  Never "No projects yet" over a file that did not
+        # read: that is what the screen said on 16 September with his five projects in a
+        # copy beside it.  The words by the one judge of what the store holds, as Do next
+        # and the gauges word theirs (block 28, section 3); a file that did not read whose
+        # last whole copy holds projects shows those projects here.
+        view.empty = (command.unread_words(store) if command.store_state(store) == command.STORE_UNREADABLE
+                      else "No projects yet.  Use + New project and name a legendary, a collection, "
+                           "a skin or an item, and its plan appears here.")
         return view
 
     open_name = open_name or (active[0].name if active else store.finished[0].name)

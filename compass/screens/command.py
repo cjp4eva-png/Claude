@@ -447,16 +447,41 @@ def unread_words(store: ProjectStore) -> str:
     return f"{said[0].upper()}{said[1:]}." if said else ""
 
 
+#: What the projects store holds, as ``store_state`` says it.
+STORE_UNREADABLE = "unreadable"
+STORE_NO_PROJECT = "no project"
+STORE_ALL_DONE = "every project done"
+STORE_PROJECTS = "projects"
+
+
+def store_state(store: ProjectStore) -> str:
+    """The one judge of what the projects store holds (block 28, section 3; the check of
+    block 27, Finding 2): a file that did not read (whatever its last whole copy holds),
+    no project, every project done, or projects under way.  Every panel that words its
+    emptiness reads it - Do next's words where its rows go and its count, the gauges'
+    sentence and the Projects screen's.  The gauges had a copy of their own that never
+    looked at a file that did not read: "No projects yet: a bar appears here ..." under
+    Do next's "Your projects file is unreadable since 10:07."."""
+    if store.unreadable:
+        return STORE_UNREADABLE
+    if not store.active and not store.finished:
+        return STORE_NO_PROJECT
+    if not store.active:
+        return STORE_ALL_DONE
+    return STORE_PROJECTS
+
+
 def nothing_to_do(store: ProjectStore, plans: Mapping[str, Plan]) -> str:
     """What Do next says where its rows go when there are none (block 27, section 6):
     no project yet, a projects file that did not read, every project done - or, with
     projects, why none of their steps is his to do now, each plan in its own words
     (what the game stops, what nobody knows a way to, what a reset holds)."""
-    if store.unreadable:
+    state = store_state(store)
+    if state == STORE_UNREADABLE:
         return unread_words(store)
-    if not store.active and not store.finished:
+    if state == STORE_NO_PROJECT:
         return NO_PROJECTS
-    if not store.active:
+    if state == STORE_ALL_DONE:
         return NOTHING_TO_DO.format(why=EVERY_PROJECT_DONE)
     why = [f"{project.name}: {plan.summary.nothing_ready_words()}" for project, plan in _served(store, plans)]
     return NOTHING_TO_DO.format(why="; ".join(why)) if why else ""
@@ -603,6 +628,15 @@ GAUGES_SUBLINE = "what your long jobs run on, read every ten minutes"
 GAUGES_NO_PROJECTS = "No projects yet: a bar appears here for each long job a project waits on."
 GAUGES_NONE = "None of your projects waits on a long job today."
 NOT_MEASURED = "pace not measured yet"
+
+
+def gauges_none(store: ProjectStore) -> str:
+    """The gauges' sentence with no bar to draw, by the one judge of the store: over a
+    projects file that did not read, Do next's own sentence (block 28, section 3)."""
+    state = store_state(store)
+    if state == STORE_UNREADABLE:
+        return unread_words(store)
+    return GAUGES_NO_PROJECTS if state == STORE_NO_PROJECT else GAUGES_NONE
 
 
 @dataclass
@@ -1425,8 +1459,7 @@ def build(store: ProjectStore, plans: Mapping[str, Plan], *, account: Any = None
     # (block 27, section 6): no project yet, or the plans' own reasons.
     none = "" if actions or reading else nothing_to_do(store, plans)
     count = (f"{SHOWN} shown" if actions or reading else
-             NOTHING_TO_SHOW_YET if not store.active and not store.finished and not store.unreadable
-             else NOTHING_TO_SHOW)
+             NOTHING_TO_SHOW_YET if store_state(store) == STORE_NO_PROJECT else NOTHING_TO_SHOW)
     bars = [g.to_dict() for g in gauges_for(store, plans, actions)]
     return {
         "title": SCREEN_TITLE,
@@ -1454,8 +1487,7 @@ def build(store: ProjectStore, plans: Mapping[str, Plan], *, account: Any = None
                                else GAUGES_SUBLINE),
                    "bars": bars,
                    # Never a blank box under the heading (block 27, section 6).
-                   "none": "" if bars or reading else (
-                       GAUGES_NO_PROJECTS if not store.active and not store.finished else GAUGES_NONE)},
+                   "none": "" if bars or reading else gauges_none(store)},
         # What the game is stopping, and what nobody knows a way to: a High
         # project with ninety-six shut steps used to look fine here (block 11,
         # section 9).
@@ -1505,4 +1537,5 @@ __all__ = ["Action", "actions_for", "print_do_next", "the_rest", "why_now", "sho
            "STILL_READING", "STILL_READING_SECONDS", "STILL_READING_UNMEASURED",
            "READING_PLAN", "READING_PLANS", "WAITING_FOR_PLANS",
            "NO_PROJECTS", "NOTHING_TO_DO", "EVERY_PROJECT_DONE", "NOTHING_TO_SHOW_YET", "NOTHING_TO_SHOW",
-           "GAUGES_NO_PROJECTS", "GAUGES_NONE", "nothing_to_do", "unread_words"]
+           "GAUGES_NO_PROJECTS", "GAUGES_NONE", "nothing_to_do", "unread_words",
+           "store_state", "gauges_none", "STORE_UNREADABLE", "STORE_NO_PROJECT", "STORE_ALL_DONE", "STORE_PROJECTS"]
