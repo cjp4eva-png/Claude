@@ -441,10 +441,11 @@ def _being_worked_out(store: ProjectStore, plans: Mapping[str, Plan],
 
 
 def unread_words(store: ProjectStore) -> str:
-    """"Your projects file is unreadable since 10:07; ..." - never "No projects yet"
-    over a file that did not read (the Projects screen, 16 September); "" when it read."""
-    said = store.unreadable
-    return f"{said[0].upper()}{said[1:]}." if said else ""
+    """"Your projects file is unreadable since 10:07; ..." (``projects.model.unread_words``,
+    the one sentence); "" when it read."""
+    from ..projects.model import unread_words as said
+
+    return said(store)
 
 
 #: What the projects store holds, as ``store_state`` says it.

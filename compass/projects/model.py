@@ -97,6 +97,15 @@ class Project:
         return stamp
 
 
+def unread_words(store: "ProjectStore") -> str:
+    """"Your projects file is unreadable since 10:07; ..." - never "No projects yet"
+    over a file that did not read (the Projects screen, 16 September); "" when it read.
+    Beside the store, so the Command Center, the gauges, the Projects screen and the Item
+    screen's projects row all say the one sentence (block 28, section 3; block 29, 6a)."""
+    said = store.unreadable
+    return f"{said[0].upper()}{said[1:]}." if said else ""
+
+
 class ProjectStore:
     """Every project, in one file."""
 

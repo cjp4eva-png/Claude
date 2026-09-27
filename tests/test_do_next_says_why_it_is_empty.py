@@ -186,6 +186,41 @@ class OneJudgeOfTheStoreTests(unittest.TestCase):
 
 
 
+class TheItemScreensProjectsRowTests(unittest.TestCase):
+    """Block 29, section 6a (the check of block 28, Finding 9): the Item screen's projects row
+    said "no project needs this" whatever state the projects file was in - three copies of the
+    sentence, none asking the one judge.  Over a projects file that did not read it says what
+    Do next, the gauges and the Projects screen say; with no project, as ever."""
+
+    def test_over_an_unreadable_file_the_four_sentences_are_one(self) -> None:
+        from compass.projects.sharing import none_words, plan_all
+
+        store = ProjectStore([])
+        store.unreadable = "your projects file is unreadable since 10:07"
+        _, reservations = plan_all(store, graph=None)
+        said = the_panel(store, {})
+        view = projects_screen.build(store, {}, None)
+        row = none_words(reservations)
+        self.assertEqual("Your projects file is unreadable since 10:07.", row)
+        self.assertEqual({said["none"], said["gauges"], view.empty, row}, {row})
+        self.assertEqual(row, reservations.why(19721), "the plans' own words say it too")
+
+    def test_with_no_project_it_says_no_project_needs_this(self) -> None:
+        from compass.projects.sharing import NO_PROJECT_NEEDS_THIS, none_words, plan_all
+
+        _, reservations = plan_all(ProjectStore([]), graph=None)
+        self.assertEqual("no project needs this", none_words(reservations))
+        self.assertEqual(NO_PROJECT_NEEDS_THIS, reservations.why(19721))
+
+    def test_the_sentence_has_one_copy(self) -> None:
+        from pathlib import Path
+
+        root = Path(command.__file__).resolve().parent.parent
+        found = [path.relative_to(root).as_posix() for path in root.rglob("*.py")
+                 if '"no project needs this"' in path.read_text(encoding="utf-8")]
+        self.assertEqual(["projects/sharing.py"], found)
+
+
 class TheStillsToolTakesAStoreWithNoProjectTests(unittest.TestCase):
     """The stills tool waited for three Do next rows before its Command Center still; on a
     store with no project it would have waited its seven minutes and said the screen

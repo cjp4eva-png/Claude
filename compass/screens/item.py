@@ -116,7 +116,9 @@ def build(graph: Graph, item: Item, *, ledger: Ledger, series: SeriesStore, refe
     if reservations is None:
         reserved_note = "your projects have not been planned yet"
     elif not claims:
-        reserved_note = "no project needs this"
+        from ..projects.sharing import none_words
+
+        reserved_note = none_words(reservations)
     else:
         reserved_note = "; ".join(c.describe() for c in claims)
     view.position = Position(owned, dict(holding.by_location) if holding else {}, listed, on_order, delivery,

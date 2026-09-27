@@ -46,11 +46,19 @@ class Claim:
         return f"{self.units:,} to {self.project}" + (" (pinned)" if self.pinned else "")
 
 
+#: What is said of a thing no project holds - the Item screen's projects row, its
+#: "safe to sell" note and the plans' own words (block 29, section 6a: three copies).
+NO_PROJECT_NEEDS_THIS = "no project needs this"
+
+
 @dataclass
 class Reservations:
     """Who is holding what, across every project."""
 
     claims: dict[int, list[Claim]] = field(default_factory=dict)
+    #: The store's own sentence when its file did not read (``model.unread_words``): then a
+    #: thing no plan holds is not "needed by no project" - nobody can say (block 29, 6a).
+    unread: str = ""
     #: Projects in the order they were served, for the words on the screen.
     order: list[str] = field(default_factory=list)
     #: Each project's place in the order and how far along it is, so the note
@@ -109,8 +117,15 @@ class Reservations:
     def why(self, item_id: int) -> str:
         holders = self.claims.get(item_id) or []
         if not holders:
-            return "no project needs this"
+            return none_words(self)
         return "; ".join(c.describe() for c in holders)
+
+
+def none_words(reservations: Any) -> str:
+    """What is said of a thing no plan holds: "no project needs this" - or, over a projects
+    file that did not read, the store's own sentence, as Do next, the gauges and the
+    Projects screen say it (block 28's one judge, ``screens.command.store_state``)."""
+    return str(getattr(reservations, "unread", "") or "") or NO_PROJECT_NEEDS_THIS
 
 
 @dataclass
@@ -212,10 +227,12 @@ def plan_all(store: ProjectStore, *, graph: Any, earned: EarnedTable | None = No
     # Every project is planned, finished ones included: the screen opens a
     # finished project from the "+N more" menu and should say why it is
     # finished.  A finished goal costs nothing to plan - it is one line.
+    from .model import unread_words
+
     active = store.active
     everything = list(active) + list(store.finished)
     if not everything:
-        return {}, Reservations()
+        return {}, Reservations(unread=unread_words(store))
 
     # First pass: how far along each one is, with nothing reserved yet.
     first = {p.name: make(p, {}) for p in everything}
@@ -237,7 +254,7 @@ def plan_all(store: ProjectStore, *, graph: Any, earned: EarnedTable | None = No
     progress = {p.name: first[p.name].summary.fraction for p in active if p.name in first}
     ordered = serving_order(active, progress)
 
-    reservations = Reservations()
+    reservations = Reservations(unread=unread_words(store))
     reservations.order = [p.name for p in ordered]
     # What the rule needs to explain itself later, without deciding anything now.
     reservations.ranks = {p.name: p.rank for p in ordered}

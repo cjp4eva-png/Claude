@@ -76,6 +76,23 @@ class TheAppendAnswerBringsANewDayWholeTests(unittest.TestCase):
         self.assertIsNone(fresh["whole_day"], "nothing of the day matches: no day to put on the page")
 
 
+def the_words() -> dict:
+    """The headings and count lines of the made window, by the server's one rule: 26 September
+    ("today" at the made moment) with 0 to 40 rows, the two past days with one row each, and
+    the search's count line for 0 to 40 rows."""
+    import datetime as _dt
+
+    from compass.screens import drops as screen
+
+    now = _dt.datetime(2026, 9, 26, 19, 45, tzinfo=_dt.timezone.utc)
+    return {"today": [screen.day_heading("2026-09-26", shown=n, read=4998 + n, recorded=4998 + n, drops=n, now=now)
+                      for n in range(41)],
+            "past": {day: screen.day_heading(day, shown=1, read=recorded, recorded=recorded, drops=1, now=now)
+                     for day, recorded in (("2026-09-25", 900), ("2026-09-24", 800))},
+            "said": [screen.count_words(rows=n, drops=n, since="2026-09-24", until="2026-09-26", now=now,
+                                        search="Quartz Crystal") for n in range(41)]}
+
+
 FAKE = """
 <script>
   window.__asks = [];                 // every /api/drops question: its url, and what became of it
@@ -90,18 +107,20 @@ FAKE = """
              who: "Remamis", magic_find: 327, magic_find_text: "327" };
   }
   window.__row = row;
+  window.__words = __WORDS__;       // the server's own words (the_words, below)
   var PAST = [
     { day: "2026-09-25", words: "Friday 25 September", rows: [row("q25", "2026-09-25", "2026-09-25T17:48:54+00:00")],
-      shown: 1, recorded: 900, read: 900, drops: 1, heading: "Friday 25 September · 1 of 900 recorded · 1 drop among them", read_at: "" },
+      shown: 1, recorded: 900, read: 900, drops: 1, heading: window.__words.past["2026-09-25"], read_at: "" },
     { day: "2026-09-24", words: "Thursday 24 September", rows: [row("q24", "2026-09-24", "2026-09-24T12:00:00+00:00")],
-      shown: 1, recorded: 800, read: 800, drops: 1, heading: "Thursday 24 September · 1 of 800 recorded · 1 drop among them", read_at: "" }];
+      shown: 1, recorded: 800, read: 800, drops: 1, heading: window.__words.past["2026-09-24"], read_at: "" }];
+  // Every word the made window says is the server's own, written by its one rule
+  // (screens.drops.day_heading and count_words) for each count the test reaches.
   function today(rows) {            // 26 September as the window builds it, from these rows
     return { day: "2026-09-26", words: "today", rows: rows.slice().reverse(), shown: rows.length,
              recorded: 4998 + rows.length, read: 4998 + rows.length, drops: rows.length, read_at: "",
-             heading: "today · " + rows.length + " of " + (4998 + rows.length).toLocaleString("en-US") +
-                      " recorded · " + rows.length + (rows.length === 1 ? " drop" : " drops") + " among them" };
+             heading: window.__words.today[rows.length] };
   }
-  function said(n) { return n + " rows match Quartz Crystal, 24 to 26 September"; }
+  function said(n) { return window.__words.said[n]; }
   function drops(q, landed) {        // the whole tab, as the window answered it when asked
     var days = JSON.parse(JSON.stringify(PAST));
     if (landed.length) days.unshift(today(landed));
@@ -264,7 +283,7 @@ class ThePageTests(unittest.TestCase):
             shutil.copyfile(WEB / name, folder / name)
         html = (WEB / "index.html").read_text(encoding="utf-8")
         html = html.replace('src="/static/', 'src="/').replace('href="/static/', 'href="/')
-        html = html.replace("<body>", "<body>" + FAKE, 1)
+        html = html.replace("<body>", "<body>" + FAKE.replace("__WORDS__", json.dumps(the_words())), 1)
         html = html.replace("</body>", DRIVE + '<div id="out">running</div></body>')
         (folder / "page.html").write_text(html, encoding="utf-8")
         with served(folder) as where:

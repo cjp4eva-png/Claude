@@ -6623,7 +6623,9 @@ def position_payload(graph: Graph, ledger: Ledger, item: Item, basis: CostBasis,
     if reservations is None:
         note = NOT_PLANNED_YET
     elif not claims:
-        note = "no project needs this"
+        from .projects.sharing import none_words
+
+        note = none_words(reservations)
     else:
         note = "; ".join(c.describe() for c in claims)
     # While the plans are being worked out again - about half a minute after a
