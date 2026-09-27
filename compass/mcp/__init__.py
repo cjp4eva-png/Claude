@@ -1,12 +1,16 @@
 """Compass answers questions: a read-only tool server for the Claude app, the phone and a voice.
 
 ``python -m compass mcp`` starts it over standard input and output, the way the
-Claude app starts a local server.  It loads the same world the window loads,
-keeps it warm, and answers nine questions about the owner's account from it -
-in words first, rows second - without writing to his store.
+Claude app starts a local server; ``python -m compass door run`` serves the same
+tools over HTTP behind a login, for the Claude app on his phone.  It loads the
+same world the window loads, keeps it warm, and answers any question about the
+owner's account - the nine fixed questions and the broad look-ups beside them
+(phone 1), the game's servers first and Compass second - in words first, rows
+second, without writing to his store.
 
 * ``world``    - the resident data, on a copy of his state, kept current;
-* ``tools``    - the nine questions;
+* ``tools``    - the questions: the nine, and the broad look-ups (``lookups``,
+                 ``stories``, ``unlocks``) over ``live``, the game's servers first;
 * ``words``    - the rules for words meant to be heard;
 * ``protocol`` - the Model Context Protocol, tools only;
 * ``stdio``    - the pipe.
@@ -61,7 +65,7 @@ DOOR_BEAT_SECONDS = 10.0
 
 def run_door(settings: Settings, *, stop: "threading.Event | None" = None,
              beat_seconds: float = DOOR_BEAT_SECONDS) -> int:
-    """The door: the nine questions over HTTP on 127.0.0.1, while state/door/door.json says on.
+    """The door: the questions over HTTP on 127.0.0.1, while state/door/door.json says on.
 
     It stops by itself within ``beat_seconds`` of the door being switched off,
     and the puller's keeper stops it as well if it has not.  Binding the port is
@@ -80,8 +84,11 @@ def run_door(settings: Settings, *, stop: "threading.Event | None" = None,
     world = World(settings, logger=log)
     questions = Questions(world, health_settings=settings)
     protocol = Protocol(questions.tools(), logger=log)
+    from .live import key_parts
+
     try:
-        server, door = open_door(protocol, state_dir, port=port, logger=log)
+        server, door = open_door(protocol, state_dir, port=port, logger=log,
+                                 secrets_of=lambda: key_parts(getattr(settings, "api_key", None)))
     except OSError as exc:
         log.info("the door did not open: 127.0.0.1:%s is taken (%s); another copy is running", port, exc)
         world.close()

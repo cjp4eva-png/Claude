@@ -54,6 +54,10 @@ QUESTION = {"type": "string",
                             "question log; always fill it in")}
 
 
+#: The tools that ask the game's own servers - the world beyond Compass.
+ASK_THE_GAME = frozenset({"account", "item", "trades", "market", "unlock", "story", "game_api"})
+
+
 def with_question(schema: Mapping[str, Any]) -> dict[str, Any]:
     """A tool's arguments with the optional ``question`` beside its own."""
     said = dict(schema)
@@ -204,6 +208,8 @@ class Questions:
         found = self._nine() + self._broad()
         for tool in found:
             tool.input_schema = with_question(tool.input_schema)
+            # The look-ups that ask the game's own servers say so (openWorldHint).
+            tool.open_world = tool.name in ASK_THE_GAME
         return found
 
     def _broad(self) -> list[Tool]:

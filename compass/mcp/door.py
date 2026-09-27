@@ -1,4 +1,4 @@
-"""The door: the same nine questions over HTTP, behind a login, on this computer only.
+"""The door: the same questions over HTTP, behind a login, on this computer only.
 
 The pipe serves the Claude app on this computer.  The door serves the claude.ai
 site and its phone app, which cannot start a program here.  It listens on
@@ -30,7 +30,11 @@ Its files, beside his state and never in the repo, and nothing else:
 * ``door.json``      - on or off, the port, the setup code's hash and expiry;
 * ``login.json``     - the pass phrase's salted hash, the registered clients,
                        and the logins, each kept only as a hash;
-* ``questions.jsonl`` - who asked which tool when, never the answers;
+* ``questions.jsonl`` - one text line per look-up: when (UTC and his own clock),
+                       which look-up, what it looked for, where the answer came
+                       from and how old it was, how long it took, how many rows,
+                       which login, and his question in his own words - never an
+                       answer, never the key, never a token (phone 1, section 4);
 * ``health.json``    - alive, what it is doing, the last question.
 """
 
@@ -54,7 +58,7 @@ import uuid
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Mapping, Sequence
 
 from gw2api.storage import write_json_atomically
 
@@ -151,6 +155,32 @@ def _write_door(state_directory: str | os.PathLike[str], data: Mapping[str, Any]
 
 def is_on(state_directory: str | os.PathLike[str]) -> bool:
     return bool(read_door(state_directory).get("on"))
+
+
+def address_of(state_directory: str | os.PathLike[str]) -> str:
+    """The public https address the owner pinned (``door address``), or "" when none is."""
+    said = str(read_door(state_directory).get("address") or "").strip().rstrip("/")
+    return said if said.startswith("https://") else ""
+
+
+def pin_address(state_directory: str | os.PathLike[str], address: str) -> str:
+    """Pin the tunnel's public address: an empty string when it is kept, or why not.
+
+    Tailscale Funnel passes the public name on as the Host (and as
+    X-Forwarded-Host), which is how the door names itself when nothing is
+    pinned; pinned, the door names itself by this address whatever a request
+    says, so a program on this PC cannot make it name another.
+    """
+    data = read_door(state_directory)
+    if not data:
+        return "The door has never been set up. Run 'python -m compass door setup' first."
+    parsed = urllib.parse.urlsplit(str(address or "").strip())
+    if parsed.scheme != "https" or not parsed.hostname or parsed.path not in ("", "/", "/mcp") \
+            or parsed.query or parsed.fragment:
+        return "Give the tunnel's address as https://<name>, for example https://dedicated-pc.tail1234.ts.net"
+    data["address"] = f"https://{parsed.netloc.lower()}"
+    _write_door(state_directory, data)
+    return ""
 
 
 def port_of(state_directory: str | os.PathLike[str]) -> int:
@@ -444,20 +474,53 @@ def _redirect_allowed(uri: str) -> bool:
 
 # ------------------------------------------------------------- questions --
 
-class QuestionLog:
-    """Who asked which tool when.  Never the answers."""
+#: The argument that carries his question; the log keeps it apart from what was looked for.
+QUESTION_ARGUMENT = "question"
 
-    def __init__(self, folder: Path) -> None:
+#: The most characters of his question, and of what was looked for, one log line keeps.
+MOST_LOGGED = 500
+
+
+class QuestionLog:
+    """One text line per look-up (phone 1, section 4).  Never an answer, never the key, never a token.
+
+    His words, 27 September: "yes write a log of all questions, shouldnt take much
+    space since it should only be text right?"  Each line: when (UTC and his own
+    clock), which look-up, what it looked for, where the answer came from - the
+    game's servers, or Compass and how old its record was - how long it took, how
+    many rows, which login, and his question in his own words when Claude passed it.
+    """
+
+    def __init__(self, folder: Path, *, secrets_of: Callable[[], Sequence[str]] | None = None) -> None:
         self.path = Path(folder) / "questions.jsonl"
         self.lock = threading.Lock()
+        #: Strings no line may carry (the key, and either half of it): taken out if they appear.
+        self.secrets_of = secrets_of or (lambda: ())
 
-    def add(self, tool: str, client: Mapping[str, Any] | None) -> None:
-        line = {"at": _utcnow().isoformat(), "tool": tool,
-                "client": (client or {}).get("client_name") or "", "client_id": (client or {}).get("client_id") or ""}
+    def add(self, tool: str, client: Mapping[str, Any] | None, *, arguments: Mapping[str, Any] | None = None,
+            answer: Mapping[str, Any] | None = None, seconds: float | None = None, failed: str = "") -> dict[str, Any]:
+        now = _utcnow()
+        arguments = dict(arguments or {})
+        question = str(arguments.pop(QUESTION_ARGUMENT, "") or "")[:MOST_LOGGED]
+        looked_for = {str(k): _short(v) for k, v in arguments.items()}
+        line: dict[str, Any] = {
+            "at": now.isoformat(), "local": now.astimezone().strftime("%Y-%m-%d %H:%M:%S %Z").strip(),
+            "tool": tool, "looked_for": looked_for, "question": question,
+            "from": answered_from(answer),
+            "seconds": None if seconds is None else round(float(seconds), 3),
+            "rows": len((answer or {}).get("rows") or []) if answer is not None else None,
+            "client": (client or {}).get("client_name") or "", "client_id": (client or {}).get("client_id") or ""}
+        if failed:
+            line["failed"] = failed[:MOST_LOGGED]
+        text = json.dumps(line, ensure_ascii=False)
+        for secret in self.secrets_of() or ():
+            if secret and secret in text:
+                text = text.replace(secret, "(the key is never logged)")
         with self.lock:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             with self.path.open("a", encoding="utf-8") as handle:
-                handle.write(json.dumps(line, ensure_ascii=False) + "\n")
+                handle.write(text + "\n")
+        return line
 
     def last(self) -> dict[str, Any] | None:
         try:
@@ -474,6 +537,38 @@ class QuestionLog:
             except ValueError:
                 continue
         return None
+
+
+def _short(value: Any) -> Any:
+    """What was looked for, kept short: a long value is cut, never logged whole."""
+    if isinstance(value, str):
+        return value[:MOST_LOGGED]
+    if isinstance(value, (int, float, bool)) or value is None:
+        return value
+    return json.dumps(value, ensure_ascii=False, default=str)[:MOST_LOGGED]
+
+
+def answered_from(answer: Mapping[str, Any] | None) -> str:
+    """Where an answer came from, in words, from the answer's own "read" - never its content."""
+    if answer is None:
+        return "no answer"
+    read = answer.get("read") or {}
+    stamps = read.get("from") if isinstance(read, Mapping) else None
+    if isinstance(stamps, list) and stamps:
+        live = [s for s in stamps if isinstance(s, Mapping) and s.get("from") == "servers"]
+        kept = [s for s in stamps if isinstance(s, Mapping) and s.get("from") == "record"]
+        if live and not kept:
+            return "the game's servers"
+        if kept:
+            oldest = max(float(s.get("age_minutes") or 0) for s in kept)
+            said = f"Compass's record, {round(oldest)} minutes old"
+            return f"the game's servers and {said}" if live else said
+        return "neither the game's servers nor Compass's records"
+    if isinstance(read, Mapping) and read:
+        ages = ", ".join(v if v.lower().startswith(str(k).lower()) else f"{k} {v}"
+                         for k, v in read.items() if isinstance(v, str) and v)[:200]
+        return f"Compass ({ages})" if ages else "Compass"
+    return "Compass"
 
 
 # ----------------------------------------------------------------- pages --
@@ -520,6 +615,11 @@ class Door:
     port: int = DEFAULT_PORT
     logger: Any = None
     sessions: dict[str, Session] = field(default_factory=dict)
+    #: The public address the owner pinned, or "" (``door address``).
+    address: str = ""
+
+    #: The most handshake sessions kept; the oldest go first.
+    MOST_SESSIONS = 200
 
     def base_for(self, headers: Any) -> str:
         """The address the client used to reach the door.
@@ -527,12 +627,20 @@ class Door:
         On this computer that is http://127.0.0.1:8800; through a tunnel it is
         the tunnel's public address, which the tunnel passes on as the Host.  A
         Host that is not a plain name and port is not believed.
+
+        Tailscale Funnel (its serve.go, read 27 September 2026) keeps the public
+        name as the Host, sets X-Forwarded-Host to it and X-Forwarded-Proto to
+        https, and marks the request Tailscale-Funnel-Request: ?1.  When the owner
+        has pinned the address (``door address``), a request that did not come to
+        127.0.0.1 is answered with that address whatever it says.
         """
         host = str(headers.get("X-Forwarded-Host") or headers.get("Host") or "").strip()
         if not host or not _HOST.match(host):
             return f"http://127.0.0.1:{self.port}"
         name = host.split(":")[0].lower()
         local = name in ("127.0.0.1", "localhost")
+        if not local and self.address:
+            return self.address
         proto = str(headers.get("X-Forwarded-Proto") or ("http" if local else "https")).lower()
         proto = proto if proto in ("http", "https") else "https"
         return f"{proto}://{host}"
@@ -661,6 +769,8 @@ def make_handler(door: Door) -> type[BaseHTTPRequestHandler]:
             if record is None:
                 self._json(400, {"error": "invalid_redirect_uri", "error_description": problem})
                 return
+            if metadata.get("application_type") in ("web", "native"):
+                record = {**record, "application_type": metadata["application_type"]}
             self._json(201, record)
 
         def _authorization_problem(self, params: Mapping[str, str]) -> tuple[str, bool]:
@@ -833,17 +943,31 @@ def make_handler(door: Door) -> type[BaseHTTPRequestHandler]:
                 if message.get("method") == "initialize":
                     session_id = uuid.uuid4().hex
                     door.sessions[session_id] = session
+                    while len(door.sessions) > door.MOST_SESSIONS:
+                        door.sessions.pop(next(iter(door.sessions)))
                     headers["Mcp-Session-Id"] = session_id
                 else:
                     session = door.sessions.get(self.headers.get("Mcp-Session-Id") or "", session)
+            started = time.perf_counter()
+            answer = door.protocol.handle(message, session)
             if message.get("method") == "tools/call":
                 params = message.get("params") or {}
+                result = (answer or {}).get("result") or {}
+                said = result.get("structuredContent") if isinstance(result, Mapping) else None
+                failed = ""
+                if answer is not None and "error" in answer:
+                    failed = str((answer.get("error") or {}).get("message") or "refused")
+                elif isinstance(result, Mapping) and result.get("isError"):
+                    failed = "the look-up could not answer"
                 try:
                     door.log.add(str(params.get("name") if isinstance(params, dict) else ""),
-                                 door.login.client(login["client_id"]))
+                                 door.login.client(login["client_id"]),
+                                 arguments=(params.get("arguments") if isinstance(params, dict)
+                                            and isinstance(params.get("arguments"), dict) else {}),
+                                 answer=said if isinstance(said, Mapping) else None,
+                                 seconds=time.perf_counter() - started, failed=failed)
                 except OSError:
                     pass
-            answer = door.protocol.handle(message, session)
             if answer is None:
                 self._send(202, headers=headers)
                 return
@@ -895,18 +1019,21 @@ class DoorServer(ThreadingHTTPServer):
 
 
 def open_door(protocol: Protocol, state_directory: str | os.PathLike[str], *, port: int | None = None,
-              logger: Any = None, clock: Callable[[], float] = _now) -> tuple[DoorServer, Door]:
+              logger: Any = None, clock: Callable[[], float] = _now,
+              secrets_of: Callable[[], Sequence[str]] | None = None) -> tuple[DoorServer, Door]:
     """Listen on 127.0.0.1 only.  Binding the port is also what keeps it to one door at a time."""
     folder = door_folder(state_directory)
     port = int(port if port is not None else port_of(state_directory))
-    door = Door(protocol=protocol, login=Login(folder, clock=clock), log=QuestionLog(folder), port=port,
-                logger=logger)
+    door = Door(protocol=protocol, login=Login(folder, clock=clock),
+                log=QuestionLog(folder, secrets_of=secrets_of), port=port, logger=logger,
+                address=address_of(state_directory))
     server = DoorServer(("127.0.0.1", port), make_handler(door))
     door.port = int(server.server_address[1])
     return server, door
 
 
 __all__ = ["Door", "Login", "QuestionLog", "open_door", "make_handler", "door_folder", "read_door", "setup",
-           "switch", "is_on", "port_of", "setup_code_matches", "read_health", "write_health", "SCOPE",
+           "switch", "is_on", "port_of", "address_of", "pin_address", "answered_from", "setup_code_matches",
+           "read_health", "write_health", "SCOPE",
            "LOGIN_DAYS", "WRONG_TRIES", "LOCK_SECONDS", "SETUP_CODE_WORDS", "DEFAULT_PORT", "ALLOWED_ORIGINS",
            "WORDS"]
