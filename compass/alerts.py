@@ -94,9 +94,10 @@ class Rule:
                    sound=str(raw.get("sound") or ""))
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Fired:
-    """One evaluation: the drop, the rule that sounded, or the reason none did."""
+    """One evaluation: the drop, the rule that sounded, or the reason none did.
+    Slotted (block 29, section 2)."""
 
     at: str
     item_id: int | None

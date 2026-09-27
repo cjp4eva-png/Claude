@@ -31,6 +31,7 @@ from .words import counted
 
 from .everywhere import NO_KNOWN_WAY_LABEL  # the words live in the one lookup (block 14, 4d)
 
+import collections
 import datetime as _dt
 import gzip
 import hashlib
@@ -286,8 +287,11 @@ class AppState:
         #: that sounded, and a counter the page waits on.
         self._heard_cond = threading.Condition()
         #: Each line heard today, by its key, as the words it came in (block 29, section 2):
-        #: its rows and verdicts are the kept day's, never a second copy.
-        self._heard: dict[str, str] = {}
+        #: its rows and verdicts are the kept day's, never a second copy.  Only the newest
+        #: HEARD_KEPT_WHOLE keep their words (None for the rest): an older one is in the
+        #: record's file, read from there.
+        self._heard: dict[str, str | None] = {}
+        self._heard_whole: collections.deque[str] = collections.deque()
         self._heard_day = ""
         self._heard_seq = 0
         self._heard_sounded: list[Any] = []
@@ -829,11 +833,10 @@ class AppState:
         from .maps.showing import LastDrop
 
         ours = None
-        for line in reversed(self._record_lines()):
-            if line.get("map_id") is not None:
-                ours = LastDrop(map_id=int(line["map_id"]), at=str(line.get("at") or ""),
-                                character=str(line.get("character") or ""), machine=str(line.get("machine") or ""))
-                break
+        line = self._record_newest_map()
+        if line is not None:
+            ours = LastDrop(map_id=int(line["map_id"]), at=str(line.get("at") or ""),
+                            character=str(line.get("character") or ""), machine=str(line.get("machine") or ""))
         if ours is not None and (found is None or str(ours.at) > str(found.at)):
             return ours
         return found
@@ -2157,17 +2160,20 @@ class AppState:
         return {"day": kept.day, "verdicts": kept.verdicts(), "rows": kept.row_list(), "counted": kept.counted,
                 "read_at": kept.read_at, "built": kept.built, "seq": kept.seq, "folded": kept.folded,
                 **kept.marks}
+
     @staticmethod
     def _today_empty(day: str) -> dict[str, Any]:
         return {"day": day, "verdicts": [], "rows": [], "keys": frozenset(), "record_keys": frozenset(),
                 "counted": None, "read_at": None, "built": 0, "seq": 0, "folded": 0}
 
     def drops_today_stale(self, why: str = "") -> None:
-        """A read landed that can change a verdict of today's - the account or what he
-        holds, the ledger, this PC's own read, a drop heard elsewhere, a row in Black
-        Box's archive, midnight (block 23, section 1).  The kept rows are served while
-        one build works them out again behind the screen; a landing during a build
-        queues exactly one more after it, never a second beside it."""
+        """Something moved that every verdict of today's is judged by (block 23, section 1;
+        block 29, section 3d): a new day, the reference read again (a game update), a row
+        in Black Box's archive - the day built whole behind the screen.  A read of what he
+        holds, of the ledger or this PC's own read, and a drop heard elsewhere, never come
+        here: they judge again only the rows waiting for them (``judge_the_waiting``,
+        ``judge_later``).  The kept rows are served while the build runs; one asked for
+        during a build queues exactly one more after it, never a second beside it."""
         with self._today_done:
             if self._today is None and not self._today_building:
                 return                               # nothing kept: the first ask judges the day
@@ -2255,6 +2261,7 @@ class AppState:
         # judging it has heard of with its next question.
         with self._heard_cond:
             self._heard_cond.notify_all()
+
     def check_today(self) -> None:
         """With every refresh (REFRESH_SECONDS): what landed that no read announces
         (block 23, section 1; block 29, section 3) - and each is taken the way it can change
@@ -2301,26 +2308,34 @@ class AppState:
         published = self.published_record_path()
         if published is None:
             return []
-        self._record_lines()                         # the files read as they grow
+        kept = self._grown(published, "_published_record_kept")     # the file read as it grows
         with self.lock:
-            kept = getattr(self, "_published_record_kept", None)
             looked = getattr(self, "_published_looked", None)
-        if kept is None:
-            return []
-        lines = kept[1]
-        start = looked[1] if looked is not None and looked[0] is lines else 0
+        lines, days = kept[1], kept[4]
+        # Every growth makes a new list of the same lines, so where the last look ended is
+        # known by its last line: still there (the file grew) - on from it; gone (the file
+        # was written again and read from its start) - the whole file looked at again.
+        start = 0
+        if looked is not None:
+            seen, last = looked
+            if 0 < seen <= len(lines) and lines[seen - 1] is last:
+                start = seen
         with self.lock:
-            self._published_looked = (lines, len(lines))
+            self._published_looked = (len(lines), lines[-1] if lines else None)
         with self._today_done:
             today = self._today
         out = []
-        for line in lines[start:]:
+        for raw, on in zip(lines[start:], days[start:]):
+            if on != day:
+                continue
+            line = json.loads(raw)
             if today is not None and today.heard(str(line.get("key"))):
                 continue
             if self._judged_already(line) or not lines_on([line], day):
                 continue
             out.append(line)
         return out
+
     @staticmethod
     def _count_for_the_view(view: Mapping[str, Any] | None, rows: Sequence[Mapping[str, Any]], *, day: str,
                             search: str, present: bool, built: Mapping[str, Any]) -> str:
@@ -2370,19 +2385,29 @@ class AppState:
                                                       which=which, search=search, at_least=at_least)
 
         with self.judging_lock():
-            numbered = changed is not None and built == kept.built and changed <= kept.seq
+            slept = (changed is not None and built == kept.built and changed <= kept.seq
+                     and not kept.told_since(changed))
+        if slept:
+            # A page whose number is older than the changes kept takes today whole.
+            return self._today_whole_for_since(day, which, search, at_least, view)
+        with self.judging_lock():
+            numbered = changed is not None and built == kept.built and kept.told_since(changed)
             if numbered:
                 entries, gone = kept.changed_since(changed)
                 moved = kept.delta_since(changed, shows)
             else:
                 entries, gone = kept.newer_than(after), []
                 moved = None
-            rows = [entry.row for entry in entries if entry.row is not None and screen.matches(
-                entry.row, which=which, search=search, at_least=at_least)]
-            if numbered:
-                gone += [entry.base.dedup_key for entry in entries if entry.row is not None and not screen.matches(
-                    entry.row, which=which, search=search, at_least=at_least)]
-            else:
+            rows = []
+            for entry in entries:
+                row = entry.row
+                if row is None:
+                    continue
+                if screen.matches(row, which=which, search=search, at_least=at_least):
+                    rows.append(row)
+                elif numbered:
+                    gone.append(entry.base.dedup_key)
+            if not numbered:
                 moved = (len(rows), sum(1 for row in rows if row.get("kind") == screen.KIND_DROP))
             shown, drops = kept.view_counts((which, search.lower(), int(at_least or 0)), shows)
             counted, folded, every, folds = kept.counted, kept.folded, kept.rows, set(kept.folds)
@@ -2441,6 +2466,7 @@ class AppState:
                 "count": self._count_for_the_view(view, rows, day=day, search=search,
                                                   present=reader.archive.present, built=built),
                 "today_judged": kept["built"], "seq": kept["seq"]}
+
     def _since_waiting(self, day: str, after: str) -> dict[str, Any]:
         """/api/drops/since before the reference is in: nothing landed that can be
         shown, and the words the tab is showing (block 25, section 1)."""
@@ -3023,9 +3049,7 @@ class AppState:
         # ...and the days only Compass's own record holds: since the switch every
         # day is one of them, and a search of "every recorded day" left them all
         # out (found in block 19, section 2).
-        from gw2api.clock import local_day
-
-        record_days = {local_day(line.get("at")) for line in self._record_lines() if line.get("at")}
+        record_days = self._record_days()
         has_rows = sorted(set(has_rows) | {day for day in record_days if day}, reverse=True)
         # A date the boxes cannot produce, but a hand-made address can: it used
         # to be printed back as though it were a date ("today to banana").
@@ -3312,7 +3336,7 @@ class AppState:
                 "own_reads": own_seq, "trades_asked": asked,
                 "counted": (counted_now + ours_only) if counted_now is not None else (ours_only or None)}
 
-    def _record_lines(self) -> list[dict[str, Any]]:
+    def _record_lines(self, day: str | None = None, having: int | None = None) -> list[dict[str, Any]]:
         """Every line of Compass's drop record on this PC, read as the file grows:
         only the bytes written since the last read are read (block 17).
 
@@ -3320,18 +3344,56 @@ class AppState:
         beside it (block 18, section 6): a drop only the recorder heard - this
         window closed - is on this PC's Drops tab too.  A line in both (the same
         "drop:<key>": this PC's own line, merged there) is one line, this PC's
-        own; the two hearings of one message are folded after, as ever."""
+        own; the two hearings of one message are folded after, as ever.
+
+        ``day``: only the lines of that local day; ``having``: only the lines that
+        name that thing among their items - each line parsed only when it is one of
+        them (block 29, section 2)."""
         from .droprecord import record_path
 
-        own = self._grow_read(record_path(self.settings.storage.state_directory), "_record_kept")
+        def parsed(kept: tuple) -> list[dict[str, Any]]:
+            mark = b"[%d," % int(having) if having is not None else None
+            return [json.loads(raw) for raw, on in zip(kept[1], kept[4])
+                    if (day is None or on == day) and (mark is None or mark in raw)]
+
+        own = parsed(self._grown(record_path(self.settings.storage.state_directory), "_record_kept"))
         published = self.published_record_path()
         if published is None:
             return own
-        theirs = self._grow_read(published, "_published_record_kept")
+        theirs = parsed(self._grown(published, "_published_record_kept"))
         if not theirs:
             return own
         keys = {str(line.get("key")) for line in own}
         return own + [line for line in theirs if str(line.get("key")) not in keys]
+
+    def _record_days(self) -> set[str]:
+        """The local days the record this PC reads holds a line of (its own, and the
+        published one on a viewer)."""
+        from .droprecord import record_path
+
+        found = set(self._grown(record_path(self.settings.storage.state_directory), "_record_kept")[4])
+        published = self.published_record_path()
+        if published is not None:
+            found |= set(self._grown(published, "_published_record_kept")[4])
+        found.discard("")
+        return found
+
+    def _record_newest_map(self) -> dict[str, Any] | None:
+        """The newest line of the record with a map: the published record's first, then
+        this PC's own - newest first, as the lines read backwards find it."""
+        from .droprecord import record_path
+
+        places = [record_path(self.settings.storage.state_directory)]
+        published = self.published_record_path()
+        caches = ["_record_kept"]
+        if published is not None:
+            places.insert(0, published)
+            caches.insert(0, "_published_record_kept")
+        for path, cache in zip(places, caches):
+            kept = self._grown(path, cache)
+            if kept[5] >= 0:
+                return json.loads(kept[1][kept[5]])
+        return None
 
     def published_record_path(self) -> Path | None:
         """The merged drop record as this PC reads it: its copy's, or the mirror's
@@ -3345,11 +3407,23 @@ class AppState:
         root = copy_root(self.settings) or published_root(self.settings)
         return Path(root) / DROPS_PUBLISHED if root is not None else None
 
-    def _grow_read(self, path: Path, cache: str) -> list[dict[str, Any]]:
-        """One drop record's lines, read as the file grows (block 17)."""
+    def _grow_read(self, path: Path, cache: str) -> list[bytes]:
+        """One drop record's lines, read as the file grows (block 17): each as the bytes
+        it was written in (``_grown``)."""
+        return list(self._grown(path, cache)[1])
+
+    def _grown(self, path: Path, cache: str) -> tuple[int, list[bytes], bytes, Any, list[str], int]:
+        """One drop record read as the file grows (block 17), kept as (where the reading
+        ended, its drop lines, the part of a line not written whole yet, which file it
+        is, each line's local day, where its newest line with a map is).  A line is kept
+        as the bytes it was written in and parsed again where it is asked for (block 29,
+        section 2): parsed, it is four times its bytes, and the record holds every day
+        since the switch - a festival hour is 40,000 lines."""
+        from gw2api.clock import local_day
+
         with self.lock:
-            kept = getattr(self, cache, None) or (0, [], b"", None)
-        where, lines, rest, ident = kept
+            kept = getattr(self, cache, None) or (0, [], b"", None, [], -1)
+        where, lines, rest, ident, days, mapped = kept
         try:
             stat = path.stat() if path.is_file() else None
             size = stat.st_size if stat is not None else 0
@@ -3362,7 +3436,7 @@ class AppState:
                     head = handle.read(256)
             now = (stat.st_ino if stat is not None else 0, head[:min(len(head), where or 256)])
             if size < where or (ident is not None and now != ident):
-                where, lines, rest = 0, [], b""
+                where, lines, rest, days, mapped = 0, [], b"", [], -1
             ident = (now[0], head)
             if size > where:
                 with path.open("rb") as handle:
@@ -3371,19 +3445,22 @@ class AppState:
                 where = size
                 parts = chunk.split(b"\n")
                 rest = parts.pop()
-                lines = list(lines)
+                lines, days = list(lines), list(days)
                 for raw in parts:
                     try:
                         row = json.loads(raw)
                     except ValueError:
                         continue
                     if isinstance(row, dict) and row.get("kind") == "drop":
-                        lines.append(row)
+                        if row.get("map_id") is not None:
+                            mapped = len(lines)
+                        lines.append(raw)
+                        days.append(sys.intern(local_day(row.get("at")) if row.get("at") else ""))
         except OSError:
-            return list(lines)
+            return (where, lines, rest, ident, days, mapped)
         with self.lock:
-            setattr(self, cache, (where, lines, rest, ident))
-        return list(lines)
+            setattr(self, cache, (where, lines, rest, ident, days, mapped))
+        return (where, lines, rest, ident, days, mapped)
 
     def _record_events(self, day: str) -> list[Any]:
         """Compass's own drop record for one local day as archive-shaped rows: the
@@ -3397,7 +3474,7 @@ class AppState:
         their rows, folded and named: what a day is built from."""
         from .droprecord import fold, lines_on
 
-        lines = list(lines_on(self._record_lines(), day))
+        lines = list(lines_on(self._record_lines(day=day), day))
         keys = {str(line.get("key")) for line in lines}
         for line in self.heard_today():
             if str(line.get("key")) not in keys and lines_on([line], day):
@@ -3414,12 +3491,13 @@ class AppState:
         from .droprecord import to_events
 
         return to_events(drop, graph)
+
     def record_events_for(self, item_id: int) -> list[Any]:
         """Every time Compass's own record saw this thing arrive, any day (block
         17): for the item screen's "Where you got it"."""
         from .droprecord import fold, to_events
 
-        lines = [line for line in self._record_lines()
+        lines = [line for line in self._record_lines(having=item_id)
                  if any(int(i) == int(item_id) and int(d) > 0 for i, d in (line.get("items") or ()))]
         keys = {str(line.get("key")) for line in lines}
         for line in self.heard_today():
@@ -3674,6 +3752,7 @@ class AppState:
         with self.lock:
             self._rules_kept = (mark, found)
         return found
+
     def _have_sound(self, rule) -> bool:
         """Whether the rule's sound file is there - looked at again only when the sounds
         folder or his rules moved (block 29, section 2)."""
@@ -3695,6 +3774,7 @@ class AppState:
         with self.lock:
             kept[rule.sound] = (mark, there)
         return there
+
     def judge_today(self) -> list:
         """What the alerts made of today's drops: every row's alert as the kept day decided
         it - as each drop landed, as a read judged it again, as the day was built (block 29,
@@ -3721,6 +3801,7 @@ class AppState:
             moved = kept.rules_moved(alerts, self._have_sound)
             fired = [kept.fired(entry) for entry in moved]
         self._write_the_alerts_log(fired)
+
     def _judgements_to_write(self, fired: Iterable[Any]) -> list[Any]:
         """The judgements the alerts' log does not hold yet (block 20, section 3):
         each drop is written once, and again only when its reading changes - a wait
@@ -3740,7 +3821,8 @@ class AppState:
                 self._judged_said, self._judged_said_day = said, day
             out = []
             for one in fired:
-                key, reading = f"{one.at}|{one.item_id}", f"{one.rule}|{one.silent_because or ''}"
+                # The reading is one of a few sentences: kept once, however many rows say it.
+                key, reading = f"{one.at}|{one.item_id}", sys.intern(f"{one.rule}|{one.silent_because or ''}")
                 if said.get(key) != reading:
                     said[key] = reading
                     out.append(one)
@@ -3797,6 +3879,7 @@ class AppState:
             if getattr(self, "_dismissed", "") == said["key"]:
                 return None
         return said
+
     def dismiss_band(self, key: str) -> dict[str, Any]:
         with self.lock:
             self._dismissed = str(key or "")
@@ -5637,7 +5720,12 @@ class AppState:
         with self._heard_cond:
             if day != self._heard_day:
                 self._heard_day, self._heard, self._heard_sounded = day, {}, []
-            self._heard[str(line.get("key"))] = json.dumps(line, default=str, separators=(",", ":"))
+                self._heard_whole = collections.deque()
+            key = str(line.get("key"))
+            self._heard[key] = json.dumps(line, default=str, separators=(",", ":"))
+            self._heard_whole.append(key)
+            while len(self._heard_whole) > self.HEARD_KEPT_WHOLE:
+                self._heard[self._heard_whole.popleft()] = None
         kept = self.kept_today()
         if kept is None:
             return []
@@ -5660,6 +5748,7 @@ class AppState:
         if others:
             self._write_the_alerts_log(others)
         return fired
+
     def _write_the_alerts_log(self, fired: list[Any]) -> None:
         # Only what the log does not hold yet (block 20, section 3): a drop heard
         # here and judged again by the day's judge is one line.
@@ -5702,15 +5791,23 @@ class AppState:
             except Exception as exc:  # noqa: BLE001 - one line never stops the others
                 self.log.warning("a heard drop could not be judged: %s", exc)
 
+    #: How many of the newest lines heard keep their words in memory (block 29, section
+    #: 2): a line older than these was written to the record's file long before - every
+    #: line heard is written at once - and is read from there.  A festival hour is 40,000
+    #: lines (80,000 on a PC that hears as well as reads: 5,000 are its busiest four
+    #: minutes), a line's words 1.6 KB.
+    HEARD_KEPT_WHOLE = 5_000
+
     def heard_today(self) -> list[dict[str, Any]]:
         """Today's lines heard on this PC (and the record's followed), as they were heard,
-        oldest first."""
+        oldest first: the newest HEARD_KEPT_WHOLE of them - the rest are in the record's
+        file, which is read beside these wherever the day is built."""
         from .blackbox import today as _today
 
         with self._heard_cond:
             if self._heard_day != _today():
                 return []
-            said = list(self._heard.values())
+            said = [text for text in self._heard.values() if text is not None]
         return [json.loads(text) for text in said]
 
     def _heard_mark(self, day: str) -> int:
@@ -5725,8 +5822,15 @@ class AppState:
         with self._heard_cond:
             if self._heard_day != day:
                 return []
-            said = list(itertools.islice(self._heard.values(), mark, None))
-        return [json.loads(text) for text in said]
+            said = list(itertools.islice(self._heard.items(), mark, None))
+        # A line whose words are no longer kept (more than HEARD_KEPT_WHOLE heard since the
+        # mark) is read from the record's file.
+        missing = {key for key, text in said if text is None}
+        found = ({str(line.get("key")): line for line in self._record_lines(day=day)
+                  if str(line.get("key")) in missing} if missing else {})
+        return [json.loads(text) if text is not None else found[key]
+                for key, text in said if text is not None or key in found]
+
     def heard_since(self, after: int, wait: float | None = None, judged: int | None = None) -> dict[str, Any]:
         """The page's question, held open until something is heard or the wait ends
         (block 17, section 6): the counter, and the band when something landed.

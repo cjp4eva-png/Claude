@@ -44,14 +44,14 @@ class Entry:
     (``event``: priced as a thing that cannot be sold where the reads say it arrived
     bound), its verdict, its row, its alert, and where it stands."""
 
-    __slots__ = ("base", "event", "verdict", "row", "at", "id", "landed", "message", "seq",
+    __slots__ = ("base", "event", "verdict", "_row", "at", "id", "landed", "message", "seq",
                  "clears", "rule", "sound", "why")
 
     def __init__(self, base: Event, landed: int, message: str | None) -> None:
         self.base = base
         self.event = base
         self.verdict: Verdict | None = None
-        self.row: dict[str, Any] | None = None
+        self._row: Any = None
         self.at = str(base.occurred_at)
         self.id = int(base.id or 0)
         self.landed = landed
@@ -68,6 +68,44 @@ class Entry:
         """Oldest first: its time, the archive's id, and the order it came in."""
         return (self.at, self.id, self.landed)
 
+    # A day of 150,000 rows is kept (block 29, section 2): each row as its words in a
+    # tuple beside the one tuple of its fields' names - a third of the room the same words
+    # take as a dict - and made a dict again, a new one, wherever it is read.
+
+    @property
+    def row(self) -> dict[str, Any] | None:
+        """Its row on the Drops tab; None when it is not a row (folded into another)."""
+        held = self._row
+        if held is None or type(held) is dict:
+            return held
+        return dict(zip(held[0], held[1]))
+
+    @row.setter
+    def row(self, value: Mapping[str, Any] | None) -> None:
+        if value is None:
+            self._row = None
+            return
+        fields = tuple(value)
+        self._row = (_FIELDS.setdefault(fields, fields), tuple(value.values()))
+
+    @property
+    def shown(self) -> bool:
+        """Whether it is a row of the tab (not folded into another)."""
+        return self._row is not None
+
+    def said(self, field: str) -> Any:
+        """One field of its row, the row not made (None: no such field, or no row)."""
+        held = self._row
+        if held is None:
+            return None
+        if type(held) is dict:
+            return held.get(field)
+        fields, values = held
+        place = _PLACES.get((fields, field))
+        if place is None:
+            place = _PLACES[(fields, field)] = fields.index(field) if field in fields else -1
+        return values[place] if place >= 0 else None
+
     @property
     def waits(self) -> bool:
         """A drop the account's reads have not confirmed yet (block 29, section 3a):
@@ -77,12 +115,17 @@ class Entry:
         return verdict is not None and verdict.kind == KIND_DROP and not verdict.confirmed
 
 
+#: The names of a row's fields, one tuple for every row that has them (``Entry.row``), and
+#: where each field is in them.
+_FIELDS: dict[tuple[str, ...], tuple[str, ...]] = {}
+_PLACES: dict[tuple[tuple[str, ...], str], int] = {}
+
+
 def small(entry: Entry | None) -> tuple[str, str, Any] | None:
     """What a view's counts read of a row: its kind, its name, its worth (None: no row)."""
-    if entry is None or entry.row is None:
+    if entry is None or not entry.shown:
         return None
-    row = entry.row
-    return (str(row.get("kind") or ""), str(row.get("name") or ""), row.get("worth"))
+    return (str(entry.said("kind") or ""), str(entry.said("name") or ""), entry.said("worth"))
 
 
 class _Bases(Sequence):
@@ -146,13 +189,20 @@ def hearing_of(event: Event) -> str | None:
     return key.rsplit(":", 2)[0] if key.count(":") >= 3 else None
 
 
-def _hearing_small(line: Mapping[str, Any]) -> dict[str, Any]:
+def _hearing_small(line: Mapping[str, Any]) -> tuple[Any, ...]:
     """What ``droprecord._one`` reads of one hearing, and nothing else: the kept day
-    holds a few fields per hearing rather than the whole line."""
-    return {"key": line.get("key"), "heard_at": line.get("heard_at"), "machine": line.get("machine"),
-            "seen_by": list(line.get("seen_by") or ()) or None, "map_id": line.get("map_id"),
-            "map_name": line.get("map_name"), "where_from": line.get("where_from"),
-            "position": None, "possibly_repeated": bool(line.get("possibly_repeated"))}
+    holds a few fields per hearing rather than the whole line - as a tuple, a third of
+    the room the same fields take as a dict (block 29, section 2)."""
+    return (line.get("key"), line.get("heard_at"), line.get("machine"), tuple(line.get("seen_by") or ()) or None,
+            line.get("map_id"), line.get("map_name"), line.get("where_from"), bool(line.get("possibly_repeated")))
+
+
+def _hearing_said(small: tuple[Any, ...]) -> dict[str, Any]:
+    """A kept hearing as ``droprecord._one`` reads a line."""
+    key, heard_at, machine, seen_by, map_id, map_name, where_from, repeated = small
+    return {"key": key, "heard_at": heard_at, "machine": machine, "seen_by": list(seen_by) if seen_by else None,
+            "map_id": map_id, "map_name": map_name, "where_from": where_from, "position": None,
+            "possibly_repeated": repeated}
 
 
 class KeptDay:
@@ -180,7 +230,7 @@ class KeptDay:
         self.archive_by_event: dict[str, list[Entry]] = {}
         #: The hearings of each message, by what it said and which PC heard it, in the
         #: order heard: the fold's pairs (``droprecord.fold``).
-        self.hearings: dict[str, dict[str, list[dict[str, Any]]]] = {}
+        self.hearings: dict[str, dict[str, list[tuple[Any, ...]]]] = {}
         self.line_at: dict[str, tuple[str, str, int]] = {}
         self.pair_message: dict[tuple[str, int], str] = {}
         self.waiting: set[Entry] = set()
@@ -194,8 +244,11 @@ class KeptDay:
         self.landed = 0
         self.seq = 0
         #: Every change of a row, in order: (seq, its key, the key it had before where
-        #: that changed, what its row was, what it is) - what the page is told of.
+        #: that changed, what its row was, what it is) - what the page is told of.  The
+        #: newest CHANGES_KEPT are kept (``changes_from``: the number before the oldest
+        #: kept); a page that holds an older number takes today whole.
         self.changes: list[tuple[int, str, str, Any, Any]] = []
+        self.changes_from = 0
         self.rejudged = 0
         #: The ledger's trade rows today's rows stand for (their fills), counted.
         self.folds: dict[str, int] = {}
@@ -277,7 +330,7 @@ class KeptDay:
         return where
 
     def _hearings_of(self, said: str, n: int) -> list[dict[str, Any]]:
-        return [rows[n] for rows in self.hearings.get(said, {}).values() if n < len(rows)]
+        return [_hearing_said(rows[n]) for rows in self.hearings.get(said, {}).values() if n < len(rows)]
 
     def _pair_all(self) -> None:
         from .droprecord import _one
@@ -407,7 +460,8 @@ class KeptDay:
             if base == entry.base:
                 continue
             pairs.append((entry.base, base))
-            changed.append((entry, base, dataclasses.replace(entry.event, **fields)))
+            event = base if entry.event is entry.base else dataclasses.replace(entry.event, **fields)
+            changed.append((entry, base, event))
         self.pair_message[(said, n)] = new_message
         if not changed:
             return []
@@ -492,9 +546,23 @@ class KeptDay:
                 self.rows += sign
                 self.drops += sign * int(one[0] == KIND_DROP)
 
+    #: How many changes of a row are kept for the page (block 29, section 2): a page asks
+    #: within seconds, and a festival hour is 150,000 rows - more than a page that slept
+    #: through half of them could be told of one by one.
+    CHANGES_KEPT = 100_000
+
     def _change(self, key: str, gone: str, before: Any, after: Any) -> None:
         self.seq += 1
         self.changes.append((self.seq, key, gone, before, after))
+        if len(self.changes) > self.CHANGES_KEPT:
+            cut = len(self.changes) - self.CHANGES_KEPT // 2
+            self.changes_from = self.changes[cut - 1][0]
+            del self.changes[:cut]
+
+    def told_since(self, seq: int) -> bool:
+        """Whether the changes since ``seq`` are all still kept - a page holding that
+        number can be told of them one by one."""
+        return self.changes_from <= seq <= self.seq
 
     # -- the alerts -------------------------------------------------------------------
 
@@ -667,7 +735,7 @@ class KeptDay:
 
     def row_list(self) -> list[dict[str, Any]]:
         """The Drops tab's rows, newest first (the folded ones are not rows)."""
-        return [entry.row for entry in reversed(self.asc) if entry.row is not None]
+        return [entry.row for entry in reversed(self.asc) if entry.shown]
 
     def changed_since(self, seq: int) -> tuple[list[Entry], list[str]]:
         """The rows added or changed since the page's ``seq`` (its newest first) and the
@@ -683,7 +751,7 @@ class KeptDay:
                 keys.pop(key, None)
             else:
                 keys[key] = None
-        found = [self.by_key[key] for key in keys if key in self.by_key and self.by_key[key].row is not None]
+        found = [self.by_key[key] for key in keys if key in self.by_key and self.by_key[key].shown]
         # Newest first, a message's rows in the order they came in it - the whole day's order.
         found.sort(key=lambda one: (one.at, one.id, -one.landed), reverse=True)
         return found, [key for key in dict.fromkeys(gone) if key not in keys]
@@ -691,7 +759,7 @@ class KeptDay:
     def newer_than(self, after: str) -> list[Entry]:
         """The rows newer than ``after`` (a row's time), newest first."""
         place = bisect.bisect_right(self.asc, str(after or ""), key=lambda one: one.at) if after else 0
-        return [entry for entry in reversed(self.asc[place:]) if entry.row is not None]
+        return [entry for entry in reversed(self.asc[place:]) if entry.shown]
 
     def delta_since(self, seq: int, shows: Callable[[Any], bool]) -> tuple[int, int]:
         """How many more rows a view shows since ``seq``, and how many more drops among them."""
@@ -712,7 +780,7 @@ class KeptDay:
         if which == "all" and not search and not at_least:
             return self.rows, self.drops
         held = self.views.get(view)
-        if held is None:
+        if held is None or not self.told_since(held[0]):
             rows = drops = 0
             for entry in self.asc:
                 one = small(entry)

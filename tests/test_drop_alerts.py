@@ -7,6 +7,7 @@ an alert that can go quiet without saying why is one he stops trusting.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import unittest
 
@@ -176,8 +177,7 @@ class OneSoundPerBurstTests(unittest.TestCase):
 
     def test_a_drop_a_minute_later_is_its_own_burst(self) -> None:
         later = an_event(worth=900000)
-        later = Event(**{**later.__dict__, "id": 9, "dedup_key": "k9",
-                         "occurred_at": "2026-09-14T06:05:00+00:00"})
+        later = dataclasses.replace(later, id=9, dedup_key="k9", occurred_at="2026-09-14T06:05:00+00:00")
         fired = evaluate([(an_event(1, 900000), a_drop()), (later, a_drop())], self.alerts)
         self.assertEqual(2, sum(1 for f in fired if f.sounded))
 
@@ -201,8 +201,7 @@ class TheBandTests(unittest.TestCase):
     def test_the_days_other_alerts_fold_behind_it(self) -> None:
         alerts = Alerts([Rule(1, True, 1000)])
         first = an_event(1, 900000)
-        second = Event(**{**an_event(2, 800000).__dict__,
-                          "occurred_at": "2026-09-14T06:30:00+00:00"})
+        second = dataclasses.replace(an_event(2, 800000), occurred_at="2026-09-14T06:30:00+00:00")
         said = screen.band(evaluate([(first, a_drop()), (second, a_drop())], alerts))
         self.assertEqual("1 more today", said["more"])
         self.assertEqual(1, len(said["others"]))

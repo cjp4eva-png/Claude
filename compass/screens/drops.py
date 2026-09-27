@@ -23,7 +23,7 @@ lying to him quietly.
 from __future__ import annotations
 
 import datetime as _dt
-from typing import Any, Mapping, MutableMapping, Sequence
+from typing import Any, Callable, Mapping, MutableMapping, Sequence
 
 from ..blackbox import (KIND_COIN, KIND_CURRENCY, KIND_DROP, KIND_MOVE, KIND_PURCHASE,
                         KIND_SALE, KIND_SPENT, Event, today)
@@ -267,12 +267,29 @@ def _range_words(since: str, until: str, now: _dt.datetime | None = None) -> str
     return f"{_day_words(since, now)} to {_day_words(until, now)}"
 
 
+#: The words many rows share - the times of one message, a character on a map, a magic
+#: find - made once and shared by every row that says them (block 29, section 2: a day
+#: of 150,000 rows is kept).  Emptied when it holds SHARED_KEPT of them.
+_SHARED: dict[tuple[Any, ...], str] = {}
+SHARED_KEPT = 50_000
+
+
+def _shared(key: tuple[Any, ...], make: Callable[[], str]) -> str:
+    found = _SHARED.get(key)
+    if found is None:
+        if len(_SHARED) >= SHARED_KEPT:
+            _SHARED.clear()
+        found = _SHARED[key] = make()
+    return found
+
+
 def row_of(event: Event, verdict: Verdict) -> dict[str, Any]:
     """One row of Black Box's, in the words the board uses."""
+    at = event.occurred_at
     return {
-        "time": event.local_time(),
-        "time_full": event.full_time(),
-        "day": event.local_day(),
+        "time": _shared(("time", at), event.local_time),
+        "time_full": _shared(("full", at), event.full_time),
+        "day": _shared(("day", at), event.local_day),
         "icon": event.icon_url,
         "name": event.name or f"{event.entity_kind} {event.entity_id}",
         # A currency has no rarity, and the board draws it with no border.
@@ -300,7 +317,8 @@ def row_of(event: Event, verdict: Verdict) -> dict[str, Any]:
         "sell": (event.sell_copper if verdict.worth is None and verdict.kind not in NOT_A_DROP_KINDS
                  and event.price_basis == NO_BUYER_BASIS else None),
         "from": verdict.says or "",
-        "who": " · ".join(p for p in (event.character, event.map_name) if p),
+        "who": _shared(("who", event.character, event.map_name),
+                       lambda: " · ".join(p for p in (event.character, event.map_name) if p)),
         # A drop of Compass's own record heard while the window where he plays
         # was closed: its map in the NOT KNOWN box (block 17, section 7).
         "map_not_known": NO_MAP if map_not_known(event) else "",
@@ -308,8 +326,8 @@ def row_of(event: Event, verdict: Verdict) -> dict[str, Any]:
         # Magic find at the moment of the drop: the archive's field for its rows,
         # the record's for Compass's own (block 17, section 8).
         "magic_find": getattr(event, "magic_find", None),
-        "magic_find_text": (f"{int(event.magic_find):,}" if getattr(event, "magic_find", None) is not None
-                            else NO_MAGIC_FIND),
+        "magic_find_text": (_shared(("mf", event.magic_find), lambda: f"{int(event.magic_find):,}")
+                            if getattr(event, "magic_find", None) is not None else NO_MAGIC_FIND),
         "kind": verdict.kind,
         "moved": verdict.kind == KIND_MOVE,
         # Not a drop, said after the name as a move is: a gear swap (block 18, 7),

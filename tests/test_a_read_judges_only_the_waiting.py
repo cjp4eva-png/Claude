@@ -294,6 +294,47 @@ class NoWholeDayForWhatIsNotTheWholeDayTests(unittest.TestCase):
         settled(app)
         self.assertEqual(1, len(app.today_kept()["rows"]), "looked at once")
 
+    def test_each_look_at_the_other_pcs_lines_starts_where_the_last_ended(self) -> None:
+        from compass.blackbox import today
+
+        app = a_window()
+        self.addCleanup(app._stop.set)
+        published = Path(app.settings.storage.state_directory).parent / "copy" / "drops.jsonl"
+        published.parent.mkdir(parents=True, exist_ok=True)
+        now = _dt.datetime.now(tz=UTC)
+        lines = [a_line(now + _dt.timedelta(milliseconds=n), {QUARTZ: 1}, {}, 200 + n, machine="DEDICATED-PC")
+                 for n in range(30)]
+        published.write_text("".join(json.dumps(line) + "\n" for line in lines[:20]), encoding="utf-8")
+        app.published_record_path = lambda: published
+        app.today_kept()
+        app.check_today()
+        settled(app)
+        self.assertEqual(20, len(app.today_kept()["rows"]))
+        looked: list[str] = []
+        real = KeptDay.heard
+
+        def counting(kept, key):  # noqa: ANN001, ANN202
+            looked.append(key)
+            return real(kept, key)
+
+        def look() -> list[str]:
+            looked.clear()
+            with mock.patch.object(KeptDay, "heard", counting):
+                return [str(line.get("key")) for line in app._lines_from_elsewhere(today())]
+
+        with published.open("a", encoding="utf-8") as out:
+            out.write("".join(json.dumps(line) + "\n" for line in lines[20:]))
+        new = look()
+        self.assertEqual([str(line["key"]) for line in lines[20:]], new)
+        self.assertEqual(10, len(looked), "the twenty looked at before are not looked at again")
+        self.assertEqual([], look())
+        self.assertEqual([], looked, "nothing new, nothing looked at")
+        # The file written again (a merge): read from its start, every line looked at once more.
+        published.unlink()
+        published.write_text("".join(json.dumps(line) + "\n" for line in reversed(lines)), encoding="utf-8")
+        look()
+        self.assertEqual(30, len(looked))
+
     def test_a_second_whole_build_reads_no_snapshot_that_did_not_move(self) -> None:
         app = a_window(reads_ago=(200.0, 120.0, 40.0))
         self.addCleanup(app._stop.set)

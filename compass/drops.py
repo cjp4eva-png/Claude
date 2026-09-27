@@ -186,9 +186,9 @@ SEEN_IN_GAME = "seen in game {when}"
 CONFIRMED_BY_THE_API = "confirmed by the API {when}"
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Verdict:
-    """What one row of the feed is, and why."""
+    """What one row of the feed is, and why.  Slotted (block 29, section 2)."""
 
     kind: str
     #: What the row says in the "from" column, in the game's words.

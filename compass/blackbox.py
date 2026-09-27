@@ -82,9 +82,10 @@ KIND_USED = "used"
 COIN_ID = 1
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Event:
-    """One row of the archive, with the names already looked up."""
+    """One row of the archive, with the names already looked up.  Slotted: a day of
+    150,000 rows keeps two of these each (block 29, section 2)."""
 
     id: int
     dedup_key: str
