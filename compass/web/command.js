@@ -136,6 +136,10 @@
       mount.appendChild(wrap);
       if (state.folds[a.number]) showBehind(wrap, a, true);
     });
+    // The column headings stand over rows, never over the sentence alone (block 28,
+    // section 5): hidden while no row is drawn - no action, or the reading words up
+    // with none under them - and shown again with the first row.
+    head.hidden = !actions.length;
     var foot = $("cc-foot");
     foot.innerHTML = "";
     if (panel.actions.length > panel.shown) {
