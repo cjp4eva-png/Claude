@@ -426,10 +426,13 @@ class AppState:
         graph, _ = self.snapshot()
         data = self.requirements()
         reference = self.settings.reference.directory
+        # The gw2.app pages from their one-file summary, kept by the puller; read one by one
+        # only where there is none, and then the summary is written for the next start -
+        # never on a PC that only views, whose reference is the NAS's (block 27, section 2).
         index = ProjectIndex(graph, minis=load_minis(reference), requirements=data,
                              wardrobe=load_wardrobe_sources(reference),
-                             gw2app=load_gw2app_sources(reference, from_summary=self.viewer), earned=earned,
-                             wiki_ids=load_wiki_item_ids(data))
+                             gw2app=load_gw2app_sources(reference, keep=not self.viewer),
+                             earned=earned, wiki_ids=load_wiki_item_ids(data))
         with self.lock:
             self._project_index = index
         return index
@@ -1911,18 +1914,36 @@ class AppState:
             said.append(f"{name} {time.monotonic() - started:.1f} s")
         return ", ".join(said)
 
-    def _warm_the_plan_loaders(self) -> None:
-        """Everything plans() reads before it plans, each kept once read."""
+    #: A part of the plans' reference data named in the warm-up's line when it took this
+    #: long or more (block 27, section 2).
+    WARM_PART_SECONDS = 1.0
+
+    def _warm_the_plan_loaders(self) -> str:
+        """Everything plans() reads before it plans, each kept once read - and the parts
+        that took a second or more named in the warm-up's line, with what they waited on
+        (block 27, section 2: the step took 588 to 747 s on DEDICATED-PC's windows and its
+        line said only the total; the time was the 74,180 gw2.app item pages opened one
+        by one, cold, while their one-file summary sat unread beside them)."""
+        from .projects.walk import gw2app_summary_there
+
         graph, _ = self.snapshot()
-        self.requirements()
-        self.achievements()
-        self.masteries()
-        self.acquisition_text()
-        self.events()
-        self.event_facts()
-        self.project_index(EarnedTable.load(self.settings.storage.state_directory))
-        self.everywhere(graph)
-        self.seen_today()
+        one_by_one = not gw2app_summary_there(self.settings.reference.directory)
+        parts = (("the wiki's facts", self.requirements), ("the achievements", self.achievements),
+                 ("the masteries", self.masteries), ("the acquisition words", self.acquisition_text),
+                 ("the events", self.events), ("the events' facts", self.event_facts),
+                 ("the projects' index" + (" (the gw2.app item pages read one by one: no summary of them on "
+                                          "disk" + ("" if self.viewer else ", written now for the next start") + ")"
+                                          if one_by_one else ""),
+                  lambda: self.project_index(EarnedTable.load(self.settings.storage.state_directory))),
+                 ("the one lookup", lambda: self.everywhere(graph)), ("today's drops seen", self.seen_today))
+        said = []
+        for name, work in parts:
+            started = time.monotonic()
+            work()
+            took = time.monotonic() - started
+            if took >= self.WARM_PART_SECONDS:
+                said.append(f"{name} {took:.1f} s")
+        return ", ".join(said)
 
     def _warm_the_plans(self) -> str:
         """The plans, built by the one build behind the screen (build_plans_later),

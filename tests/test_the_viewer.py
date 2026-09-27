@@ -372,17 +372,18 @@ class GwAppSourcesInOneFileTests(unittest.TestCase):
         self.page(reference, 3, [{"containeritem": {"container_name": "a Chest"}}])
         self.assertEqual(reference / "gw2app" / "sources.json", summary.save_if_due(now=10_000.0))
         self.assertIsNone(summary.save_if_due(now=10_001.0), "nothing changed since")
-        from_pages = load_gw2app_sources(reference)
+        from_pages = load_gw2app_sources(reference, from_pages=True)
         self.assertEqual({1: "a vendor Miyani", 2: "a Mystic Forge recipe", 3: "a container a Chest"}, from_pages)
         (reference / "gw2app" / "items" / "1.json").unlink()        # a page it would no longer see
-        self.assertEqual(from_pages, load_gw2app_sources(reference, from_summary=True))
+        # The summary wherever there is one, on every PC since block 27, section 2.
+        self.assertEqual(from_pages, load_gw2app_sources(reference))
 
     def test_with_no_summary_a_viewer_reads_the_pages(self) -> None:
         from compass.projects.walk import load_gw2app_sources
 
         reference = temp_root() / "reference"
         self.page(reference, 1, [{"wvlisting": {}}])
-        self.assertEqual({1: "the Wizard's Vault"}, load_gw2app_sources(reference, from_summary=True))
+        self.assertEqual({1: "the Wizard's Vault"}, load_gw2app_sources(reference))
 
 
 class ThePagesInBundlesTests(unittest.TestCase):

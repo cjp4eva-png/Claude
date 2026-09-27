@@ -152,7 +152,7 @@ class SourcesSummary:
     def build(self) -> None:
         from .projects.walk import load_gw2app_sources
 
-        found = load_gw2app_sources(self.root.parent)
+        found = load_gw2app_sources(self.root.parent, from_pages=True)
         with self._lock:
             for item_id, words in self._noted.items():
                 if words:
@@ -181,17 +181,15 @@ class SourcesSummary:
         import time as _time
 
         now = _time.monotonic() if now is None else now
+        from .projects.walk import write_gw2app_summary
+
         with self._lock:
             if not self._built or not self._dirty or now - self._saved_at < self.SAVE_SECONDS:
                 return None
-            payload = {"what": "What each gw2.app item page says about where the item comes from, "
-                               "one line per item, kept by the puller beside the pages.",
-                       "written_at": _dt.datetime.now(tz=_dt.timezone.utc).isoformat(),
-                       "sources": {str(k): v for k, v in sorted(self._found.items())}}
+            found = dict(self._found)
             self._dirty, self._saved_at = False, now
-        self.root.mkdir(parents=True, exist_ok=True)
-        write_json_atomically(self.path, payload)
-        return self.path
+        # The one writer of the summary, shared with a window that read the pages (block 27, 2).
+        return write_gw2app_summary(self.root.parent, found)
 
 
 class Gw2AppPuller:

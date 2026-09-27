@@ -261,27 +261,64 @@ def gw2app_sources_of(body: Any) -> str:
     return ", ".join(dict.fromkeys(k for k in kinds if k))
 
 
-def load_gw2app_sources(reference_dir: Any, *, from_summary: bool = False) -> dict[int, str]:
+def gw2app_summary_there(reference_dir: Any) -> bool:
+    """Whether the pages' one-file summary is on disk beside them."""
+    return (Path(str(reference_dir)) / "gw2app" / GW2APP_SOURCES_FILENAME).is_file()
+
+
+def _read_gw2app_summary(reference_dir: Any) -> dict[int, str] | None:
+    import json as _json
+
+    try:
+        said = _json.loads((Path(str(reference_dir)) / "gw2app" / GW2APP_SOURCES_FILENAME).read_text(encoding="utf-8"))
+        return {int(k): str(v) for k, v in (said.get("sources") or {}).items()}
+    except (OSError, ValueError, AttributeError, TypeError):
+        return None                               # no summary yet: the pages themselves
+
+
+def write_gw2app_summary(reference_dir: Any, found: Mapping[int, str]) -> Path:
+    """The pages' one-file summary, written whole in one step - by the puller as it keeps
+    it, and once by a window that had to read the pages themselves (block 27, section 2)."""
+    import datetime as _dt
+
+    from gw2api.storage import write_json_atomically
+
+    path = Path(str(reference_dir)) / "gw2app" / GW2APP_SOURCES_FILENAME
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_json_atomically(path, {
+        "what": "What each gw2.app item page says about where the item comes from, "
+                "one line per item, kept by the puller beside the pages.",
+        "written_at": _dt.datetime.now(tz=_dt.timezone.utc).isoformat(),
+        "sources": {str(k): v for k, v in sorted(found.items())}})
+    return path
+
+
+def load_gw2app_sources(reference_dir: Any, *, from_pages: bool = False, keep: bool = False) -> dict[int, str]:
     """item id -> what gw2.app says about where it comes from.
 
     Already on disk from the puller: one file per item, each with
-    ``acquisitionMethods``.  Read once, at the start of a walk.  ``from_summary``
-    reads the puller's one-file summary of them instead, where there is one: what a
-    window on another PC does, reading the pages over the NAS.
+    ``acquisitionMethods``, and beside them its one-file summary of them, which the
+    puller keeps as it writes the pages (SourcesSummary: saved within five minutes of any
+    page whose words changed - a page written again with the same words leaves it as it
+    was).  The summary is read wherever there is one, on every PC: the window on
+    DEDICATED-PC opened all 74,180 pages at every start instead, 588 to 747 s of its
+    warm-up when they were freshly written, windows started apart finishing in the same
+    second behind the first one's opens (block 27, section 2).  ``from_pages``: the pages
+    themselves, whatever the summary says - what the puller builds its summary from.
+    ``keep``: with no summary, the pages are read and the summary written, once, so the
+    next start reads one file.
     """
     import gzip
     import json as _json
 
-    if from_summary:
-        summary = Path(str(reference_dir)) / "gw2app" / GW2APP_SOURCES_FILENAME
-        try:
-            said = _json.loads(summary.read_text(encoding="utf-8"))
-            return {int(k): str(v) for k, v in (said.get("sources") or {}).items()}
-        except (OSError, ValueError, AttributeError, TypeError):
-            pass                                  # no summary yet: the pages themselves
+    if not from_pages:
+        said = _read_gw2app_summary(reference_dir)
+        if said is not None:
+            return said
     folder = Path(str(reference_dir)) / "gw2app" / "items"
     if not folder.is_dir():
         return {}
+    before = folder.stat().st_mtime_ns
     found: dict[int, str] = {}
     for path in folder.iterdir():
         name = path.name.split(".")[0]
@@ -296,6 +333,13 @@ def load_gw2app_sources(reference_dir: Any, *, from_summary: bool = False) -> di
         words = gw2app_sources_of(body)
         if words:
             found[int(name)] = words
+    # Written only when no page moved while they were read: a summary that never saw a
+    # page would stand in for it.
+    if keep and folder.stat().st_mtime_ns == before:
+        try:
+            write_gw2app_summary(reference_dir, found)
+        except OSError:
+            pass                                  # read-only here: the next start reads the pages again
     return found
 
 
