@@ -556,7 +556,7 @@ def answered_from(answer: Mapping[str, Any] | None) -> str:
     stamps = read.get("from") if isinstance(read, Mapping) else None
     if isinstance(stamps, list) and stamps:
         live = [s for s in stamps if isinstance(s, Mapping) and s.get("from") == "servers"]
-        kept = [s for s in stamps if isinstance(s, Mapping) and s.get("from") == "record"]
+        kept = [s for s in stamps if isinstance(s, Mapping) and s.get("from") in ("record", "list")]
         if live and not kept:
             return "the game's servers"
         if kept:

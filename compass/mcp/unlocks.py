@@ -177,7 +177,8 @@ class Unlocks:
         spoken = [f"{name} has {len(left):,} steps left of {summary.steps_total:,}, {spend}{unpriced}"]
         if blocked:
             for one in blocked[:2]:
-                spoken.append(f"Blocked: {one['step']}; to open it, {one['blocked_by'] or 'nothing on record says'}")
+                spoken.append(f"Blocked: {one['step']}" + (f"; to open it, {one['blocked_by']}" if one["blocked_by"]
+                                                           else "; the plan's rows say more"))
             if len(blocked) > 2:
                 spoken.append(f"{len(blocked) - 2} more steps are blocked; they are in the rows")
         else:

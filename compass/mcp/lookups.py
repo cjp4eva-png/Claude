@@ -56,24 +56,28 @@ def _parse(stamp: Any) -> _dt.datetime | None:
 
 
 def said_from(readings: Sequence[Reading]) -> str:
-    """Where an answer came from, in one sentence: the servers, or Compass's record and why."""
+    """Where an answer came from, in one sentence: the servers, or Compass's record (or its copy
+    of the game's lists) and why the servers were not used."""
     found = [r for r in readings if r is not None]
     if not found:
         return ""
     live = [r for r in found if r.source == "servers"]
-    kept = [r for r in found if r.source == "record"]
+    kept = [r for r in found if r.source in ("record", "list")]
     none = [r for r in found if r.source == "none"]
+
+    def big(words: str) -> str:
+        return words[:1].upper() + words[1:]
+
     if live and not kept and not none:
-        return f"From the game's servers at {live[0].words.split(' at ', 1)[1]}"
+        return big(live[0].words)
     if kept and not live:
         oldest = max(kept, key=lambda r: r.age_minutes or 0)
         why = oldest.why_not_live or "the game's servers were not asked"
-        return f"From Compass's record of {oldest.words.split(' of ', 1)[1]}, because {why}"
+        return f"{big(oldest.words)}, because {why}"
     if live and kept:
         oldest = max(kept, key=lambda r: r.age_minutes or 0)
-        return (f"From the game's servers at {live[0].words.split(' at ', 1)[1]}, except "
-                f"{_what(oldest.template)} from Compass's record of {oldest.words.split(' of ', 1)[1]}")
-    return none[0].words[0].upper() + none[0].words[1:]
+        return f"{big(live[0].words)}, except {_what(oldest.template)} {oldest.words}"
+    return big(none[0].words)
 
 
 def _what(template: str) -> str:
@@ -301,7 +305,7 @@ class LookUps:
         chosen = area_of(area)
         if not chosen:
             areas = sorted(AREA_WORDS)
-            return _answer([f"Compass does not know an area of the account called {area}",
+            return _answer([f"There is no area of the account called {area}",
                             f"Ask for one of these, for example {words.listed(['wallet', 'bank', 'achievements'])}"],
                            [{"section": "areas", "area": a} for a in areas], [], areas=len(areas))
         if chosen == "wallet":

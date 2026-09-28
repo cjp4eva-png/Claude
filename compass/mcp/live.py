@@ -257,7 +257,7 @@ class Reading:
 
     @property
     def found(self) -> bool:
-        return self.source in ("servers", "record")
+        return self.source in ("servers", "record", "list")
 
     @property
     def words(self) -> str:
@@ -266,6 +266,10 @@ class Reading:
             return f"from the game's servers at {clock_words(self.at)}"
         if self.source == "record":
             return f"from Compass's record of {clock_words(self.at)}, {age_words(self.age_minutes)}"
+        if self.source == "list":
+            taken = _parse(self.at)
+            day = taken.astimezone().strftime("%d %B").lstrip("0") if taken else "a day not recorded"
+            return f"from Compass's copy of the game's own list, read {day}"
         return "from nowhere: " + (self.problem or "neither the game's servers nor Compass's records could say")
 
     @property
@@ -281,6 +285,107 @@ class Reading:
         return {"address": "/v2/" + self.address, "from": self.source, "at": self.at,
                 "said": self.words, "age_minutes": None if self.age_minutes is None else round(self.age_minutes, 1),
                 "why_not_the_servers": self.why_not_live, "seconds": round(self.seconds, 3)}
+
+
+# ----------------------------------------------------- the game's own lists --
+
+#: The game's public lists Compass keeps a copy of under its reference folder: an
+#: address the servers cannot answer, and that is not about his account, is answered
+#: from that copy - never "Compass keeps no record" while the list is on his disk.
+PUBLIC_LISTS: dict[str, tuple[str, str]] = {
+    "items": ("api-items", "items.jsonl"), "recipes": ("api-recipes", "recipes.jsonl"),
+    "skins": ("api-skins", "skins.jsonl"), "achievements": ("api-achievements", "achievements.jsonl"),
+    "achievements/categories": ("api-achievement-categories", "achievements-categories.jsonl"),
+    "achievements/groups": ("api-achievement-groups", "achievements-groups.jsonl"),
+    "currencies": ("api-currencies", "currencies.jsonl"), "maps": ("api-maps", "maps.jsonl"),
+    "masteries": ("api-masteries", "masteries.jsonl"), "minis": ("api-minis", "minis.jsonl"),
+    "outfits": ("api-outfits", "outfits.jsonl"), "gliders": ("api-gliders", "gliders.jsonl"),
+    "mailcarriers": ("api-mailcarriers", "mailcarriers.jsonl"), "finishers": ("api-finishers", "finishers.jsonl"),
+    "novelties": ("api-novelties", "novelties.jsonl"), "titles": ("api-titles", "titles.jsonl"),
+    "mounts/types": ("api-mount-types", "mounts-types.jsonl"), "mounts/skins": ("api-mount-skins", "mounts-skins.jsonl"),
+    "stories": ("api-stories", "stories.jsonl"), "stories/seasons": ("api-story-seasons", "stories-seasons.jsonl"),
+    "quests": ("api-quests", "quests.jsonl"), "worldbosses": ("api-worldbosses", "worldbosses.jsonl"),
+    "mapchests": ("api-mapchests", "mapchests.jsonl"), "raids": ("api-raids", "raids.jsonl"),
+    "dungeons": ("api-dungeons", "dungeons.jsonl"), "professions": ("api-professions", "professions.jsonl"),
+    "specializations": ("api-specializations", "specializations.jsonl"), "traits": ("api-traits", "traits.jsonl"),
+    "skills": ("api-skills", "skills.jsonl"), "itemstats": ("api-itemstats", "itemstats.jsonl"),
+    "colors": ("api-colors", "colors.jsonl"), "legendaryarmory": ("api-legendaryarmory", "legendaryarmory.jsonl"),
+    "materials": ("api-materials", "materials.jsonl"), "dailycrafting": ("api-dailycrafting", "dailycrafting.jsonl"),
+    "emotes": ("api-emotes", "emotes.jsonl"), "jadebots": ("api-jadebots", "jadebots.jsonl"),
+    "skiffs": ("api-skiffs", "skiffs.jsonl"), "pvp/heroes": ("api-pvp-heroes", "pvp-heroes.jsonl"),
+    "home/cats": ("api-home-cats", "home-cats.jsonl"), "home/nodes": ("api-home-nodes", "home-nodes.jsonl"),
+    "homestead/decorations": ("api-homestead-decorations", "homestead-decorations.jsonl"),
+    "homestead/glyphs": ("api-homestead-glyphs", "homestead-glyphs.jsonl"),
+    "wizardsvault/listings": ("api-wizardsvault-listings", "wizardsvault-listings.jsonl"),
+    "wizardsvault/objectives": ("api-wizardsvault-objectives", "wizardsvault-objectives.jsonl"),
+}
+
+#: The fields Compass adds to every row it keeps, taken off before a row is answered.
+_PROVENANCE = ("observed_at", "game_build", "schema_version", "source", "confidence", "request_id", "endpoint")
+
+
+class GameLists:
+    """Compass's copy of the game's public lists (reference/api-*), each read once when asked."""
+
+    def __init__(self, reference_directory: str | Path | None) -> None:
+        self.root = Path(reference_directory) if reference_directory else None
+        self._lists: dict[str, tuple[dict[str, Any], str]] = {}
+        self._lock = threading.Lock()
+
+    def _list(self, name: str) -> tuple[dict[str, Any], str]:
+        with self._lock:
+            held = self._lists.get(name)
+        if held is not None:
+            return held
+        rows: dict[str, Any] = {}
+        at = ""
+        folder, file = PUBLIC_LISTS[name]
+        path = (self.root / folder / file) if self.root else None
+        if path is not None and path.is_file():
+            from ..sources.arenanet import read_rows
+
+            try:
+                for row in read_rows(path):
+                    if isinstance(row, dict) and row.get("id") is not None:
+                        at = max(at, str(row.get("observed_at") or ""))
+                        rows[str(row["id"])] = {k: v for k, v in row.items()
+                                                if k not in _PROVENANCE and not str(k).startswith("_")}
+            except (OSError, ValueError):
+                rows = {}
+        with self._lock:
+            self._lists[name] = (rows, at)
+        return rows, at
+
+    def read(self, path: str, params: Mapping[str, str], now: Callable[[], _dt.datetime]) -> Reading | None:
+        """The address from the copy, or None when the copy holds no such list."""
+        parts = path.split("/")
+        name, rest = "", []
+        for size in (2, 1):
+            candidate = "/".join(parts[:size]).lower()
+            if candidate in PUBLIC_LISTS and len(parts) <= size + 1:
+                name, rest = candidate, parts[size:]
+                break
+        if not name:
+            return None
+        rows, at = self._list(name)
+        if not rows:
+            return None
+        wanted = [w.strip() for w in str(params.get("ids") or "").split(",") if w.strip()]
+        if rest:
+            value = rows.get(rest[0])
+        elif wanted == ["all"]:
+            value = list(rows.values())
+        elif wanted:
+            value = [rows[w] for w in wanted if w in rows]
+        else:
+            value = [row.get("id") for row in rows.values()]
+        reading = Reading(address=path, template=name, value=value, source="list", at=at)
+        taken = _parse(at)
+        if taken is not None:
+            reading.age_minutes = max(0.0, (now() - taken).total_seconds() / 60)
+        if value is None:
+            reading.source, reading.problem = "none", f"the game's list of {name} has no {rest[0]}"
+        return reading
 
 
 # --------------------------------------------------------------- the records --
@@ -756,12 +861,14 @@ class GameServers:
                  schema_version: str | None = None, language: str | None = None,
                  timeout: float = TIMEOUT_SECONDS, budget: Budget | None = None,
                  transport: Any = None, logger: Any = None,
-                 now: Callable[[], _dt.datetime] = _utcnow) -> None:
+                 now: Callable[[], _dt.datetime] = _utcnow,
+                 reference_directory: str | Path | None = None) -> None:
         if mode not in ("live", "recorded"):
             raise ValueError(f"mode must be live or recorded, not {mode!r}")
         self._key = key or None
         self.mode = mode
         self.records = Records(archive_directory, now=now)
+        self.lists = GameLists(reference_directory)
         self.timeout = float(timeout)
         self.budget = budget or Budget()
         self.now = now
@@ -784,7 +891,8 @@ class GameServers:
         chosen = mode or ("live" if getattr(settings, "api_key", None) else "recorded")
         return cls(key=getattr(settings, "api_key", None), archive_directory=settings.storage.directory,
                    mode=chosen, schema_version=getattr(client, "schema_version", None),
-                   language=getattr(client, "language", None), logger=logger, transport=transport)
+                   language=getattr(client, "language", None), logger=logger, transport=transport,
+                   reference_directory=getattr(getattr(settings, "reference", None), "directory", None))
 
     @property
     def has_key(self) -> bool:
@@ -844,8 +952,11 @@ class GameServers:
                 self.answered_live += 1
                 return live
         self.fell_back += 1
-        reading = self.records.read(path, wanted) if (keyed or template in RECORDED) else Reading(
-            address=path, template=template, problem="Compass keeps no record of this address")
+        if keyed or template in RECORDED:
+            reading = self.records.read(path, wanted)
+        else:
+            reading = self.lists.read(path, wanted, self.now) or Reading(
+                address=path, template=template, problem="Compass keeps no copy of this address")
         reading.why_not_live = why
         return reading
 

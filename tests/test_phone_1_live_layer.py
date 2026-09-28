@@ -287,5 +287,40 @@ class RecordedMode(unittest.TestCase):
         self.assertEqual(self.servers.read("account/masteries").value, [{"id": 16, "level": 0}])
 
 
+class TheGamesOwnLists(unittest.TestCase):
+    """A public address the servers cannot answer comes from Compass's copy of the game's list -
+    never "Compass keeps no record" while the list is on his disk."""
+
+    def setUp(self):
+        root = temp_root()
+        folder = root / "reference" / "api-items"
+        folder.mkdir(parents=True)
+        rows = [{"_compass": {"endpoint": "items"}},
+                {"id": 81462, "name": "Warbringer", "type": "Back", "observed_at": "2026-09-15T22:00:00+00:00",
+                 "game_build": 207109}]
+        (folder / "items.jsonl").write_text("".join(json.dumps(r) + chr(10) for r in rows), encoding="utf-8")
+        self.servers = GameServers(key=None, archive_directory=root / "archive", mode="recorded",
+                                   reference_directory=root / "reference", now=lambda: NOW)
+
+    def test_one_thing_by_its_id(self):
+        reading = self.servers.read("/v2/items/81462")
+        self.assertEqual(reading.source, "list")
+        self.assertEqual(reading.value, {"id": 81462, "name": "Warbringer", "type": "Back"})
+        self.assertIn("Compass's copy of the game's own list, read 15 September", reading.words)
+
+    def test_ids_and_the_index(self):
+        self.assertEqual(self.servers.read("items", {"ids": "81462,1"}).value[0]["name"], "Warbringer")
+        self.assertEqual(self.servers.read("items").value, [81462])
+
+    def test_a_thing_the_list_does_not_have_is_said(self):
+        reading = self.servers.read("items/5")
+        self.assertEqual(reading.source, "none")
+        self.assertIn("has no 5", reading.problem)
+
+    def test_an_address_no_list_holds_is_said(self):
+        reading = self.servers.read("commerce/prices/19721")
+        self.assertIn("keeps no copy", reading.problem)
+
+
 if __name__ == "__main__":  # pragma: no cover
     unittest.main()
