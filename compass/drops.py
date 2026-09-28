@@ -290,9 +290,25 @@ class Holdings:
         section 5): read beside the archive's, merged by time - each read is a
         point in time, and nothing wins over anything.
         """
+        files, gear_files = cls.files_over(archive_dir, days, own=own)
+        if files is None:
+            return cls()
+        only = {int(i) for i in wanted} if wanted is not None else None
+        bound: dict[int, list[int]] = {}
+        times, totals = _read(files, only, gear=False, bound_into=bound)
+        where: list[dict[int, str]] = []
+        gear_times, gear_totals = _read(gear_files, only, gear=True, where_into=where)
+        return cls(times, totals, gear_times, gear_totals, bound, where)
+
+    @classmethod
+    def files_over(cls, archive_dir: str | Path, days: Iterable[str], *,
+                   own: str | Path | None = None) -> tuple[list[Path] | None, list[Path]]:
+        """The snapshots ``over`` reads for those days: of what he holds, and of what he
+        wears - also what a past day's kept verdicts are checked against (block 32,
+        section 2).  None for the first where the archive holds no read of what he holds."""
         root = Path(archive_dir) / "market" / "holdings"
         if not root.is_dir():
-            return cls()
+            return None, []
         # The days asked are his own days; the recorder files its reads under
         # the UTC date.  Until block 17 the one folder of the same name was read,
         # which on his clock ends at eight in the evening: every read after it
@@ -314,15 +330,10 @@ class Holdings:
             files += whole_files(folder, recurse=False)
         if own is not None:
             files += cls._files_under(Path(own) / "holdings", asked)
-        only = {int(i) for i in wanted} if wanted is not None else None
-        bound: dict[int, list[int]] = {}
-        times, totals = _read(files, only, gear=False, bound_into=bound)
         gear_files = cls._files_under(Path(archive_dir) / "market" / "account", asked)
         if own is not None:
             gear_files += cls._files_under(Path(own) / "account", asked)
-        where: list[dict[int, str]] = []
-        gear_times, gear_totals = _read(gear_files, only, gear=True, where_into=where)
-        return cls(times, totals, gear_times, gear_totals, bound, where)
+        return files, gear_files
 
     @classmethod
     def newest(cls, archive_dir: str | Path, *, own: str | Path | None = None) -> "Holdings":
@@ -662,13 +673,7 @@ class TradingPost:
     def over(cls, archive_dir: str | Path, days: Iterable[str], *, own: str | Path | None = None,
              asked_at: _dt.datetime | None = None, prices: Mapping[int, Any] | None = None,
              heard: Iterable[Event] = ()) -> "TradingPost":
-        asked = utc_folders(days)
-        if asked:
-            first = _dt.date.fromisoformat(asked[0]) - _dt.timedelta(days=1)
-            asked = [first.isoformat(), *asked]
-        roots = [Path(archive_dir) / "market" / "transactions"]
-        if own is not None:
-            roots.append(Path(own) / "transactions")
+        roots = cls.roots_of(archive_dir, own=own)
         buys: dict[str, Fill] = {}
         sells: dict[str, Fill] = {}
         listings: dict[str, Fill] = {}
@@ -676,54 +681,73 @@ class TradingPost:
         orders = []
         orders_placed: set[tuple[_dt.datetime, int]] = set()
         newest = asked_at
-        for root in roots:
-            for day in asked:
-                for path in whole_files(root / day, recurse=False):
-                    found = kept_snapshot(Path(path), "ledger", _ledger_rows)
-                    if found is None:
-                        continue
-                    when, rows = found
-                    held: dict[int, int] = {}
-                    open_orders: dict[int, int] = {}
-                    asked_orders = False
-                    coins = None
-                    for row in rows:
-                        kind = row.get("kind")
-                        try:
-                            if kind in ("history_buy", "history_sell", "current_sell"):
-                                created = parse_time(row.get("created"))
-                                at = parse_time(row.get("purchased")) or created
-                                if at is None:
-                                    continue
-                                fill = Fill(int(row["item_id"]), int(row["quantity"]), int(row["price"]), at,
-                                            str(row.get("id") or ""), created)
-                                into = buys if kind == "history_buy" else sells if kind == "history_sell" else listings
-                                into[fill.key or f"{kind}:{len(into)}"] = fill
-                                if kind == "history_sell":
-                                    listings.setdefault(f"listed:{fill.key}", fill)
-                            elif kind == "current_buy":
-                                open_orders[int(row["item_id"])] = int(row["price"])
-                                placed = parse_time(row.get("created"))
-                                if placed is not None:
-                                    orders_placed.add((placed, int(row["price"]) * int(row.get("quantity") or 0)))
-                            elif kind == "area" and row.get("area") == "current_buy" and row.get("observed"):
-                                asked_orders = True
-                            elif kind == "delivery":
-                                held[int(row["item_id"])] = held.get(int(row["item_id"]), 0) + int(row.get("quantity") or 0)
-                            elif kind == "delivery_coins":
-                                coins = int(row.get("coins") or 0)
-                        except (KeyError, TypeError, ValueError):
+        for path in cls.files_over(archive_dir, days, own=own):
+            found = kept_snapshot(Path(path), "ledger", _ledger_rows)
+            if found is None:
+                continue
+            when, rows = found
+            held: dict[int, int] = {}
+            open_orders: dict[int, int] = {}
+            asked_orders = False
+            coins = None
+            for row in rows:
+                kind = row.get("kind")
+                try:
+                    if kind in ("history_buy", "history_sell", "current_sell"):
+                        created = parse_time(row.get("created"))
+                        at = parse_time(row.get("purchased")) or created
+                        if at is None:
                             continue
-                    if when is not None:
-                        if coins is not None or held:
-                            deliveries.append((when, held, int(coins or 0)))
-                        if asked_orders or open_orders:
-                            orders.append((when, open_orders))
-                        newest = when if newest is None or when > newest else newest
+                        fill = Fill(int(row["item_id"]), int(row["quantity"]), int(row["price"]), at,
+                                    str(row.get("id") or ""), created)
+                        into = buys if kind == "history_buy" else sells if kind == "history_sell" else listings
+                        into[fill.key or f"{kind}:{len(into)}"] = fill
+                        if kind == "history_sell":
+                            listings.setdefault(f"listed:{fill.key}", fill)
+                    elif kind == "current_buy":
+                        open_orders[int(row["item_id"])] = int(row["price"])
+                        placed = parse_time(row.get("created"))
+                        if placed is not None:
+                            orders_placed.add((placed, int(row["price"]) * int(row.get("quantity") or 0)))
+                    elif kind == "area" and row.get("area") == "current_buy" and row.get("observed"):
+                        asked_orders = True
+                    elif kind == "delivery":
+                        held[int(row["item_id"])] = held.get(int(row["item_id"]), 0) + int(row.get("quantity") or 0)
+                    elif kind == "delivery_coins":
+                        coins = int(row.get("coins") or 0)
+                except (KeyError, TypeError, ValueError):
+                    continue
+            if when is not None:
+                if coins is not None or held:
+                    deliveries.append((when, held, int(coins or 0)))
+                if asked_orders or open_orders:
+                    orders.append((when, open_orders))
+                newest = when if newest is None or when > newest else newest
         post = cls(buys.values(), sells.values(), listings.values(), deliveries, newest,
                    orders=orders, history=_fill_history(roots), prices=prices, heard=heard)
         post.orders_placed = sorted(orders_placed)
         return post
+
+    @staticmethod
+    def roots_of(archive_dir: str | Path, *, own: str | Path | None = None) -> list[Path]:
+        """Where the reads of the ledger are: the archive's, and this PC's own."""
+        roots = [Path(archive_dir) / "market" / "transactions"]
+        if own is not None:
+            roots.append(Path(own) / "transactions")
+        return roots
+
+    @classmethod
+    def files_over(cls, archive_dir: str | Path, days: Iterable[str], *,
+                   own: str | Path | None = None) -> list[Path]:
+        """The reads of the ledger ``over`` takes for those days - their UTC dates and the
+        one before - in the order it takes them (block 32, section 2: also what a past
+        day's kept verdicts are checked against)."""
+        asked = utc_folders(days)
+        if asked:
+            first = _dt.date.fromisoformat(asked[0]) - _dt.timedelta(days=1)
+            asked = [first.isoformat(), *asked]
+        return [Path(path) for root in cls.roots_of(archive_dir, own=own) for day in asked
+                for path in whole_files(root / day, recurse=False)]
 
     def asked_after(self, at: _dt.datetime) -> bool:
         """Whether the ledger was read after this moment: until then a thing that
@@ -834,12 +858,17 @@ class TradingPost:
                 self.taken.update(f.key for f in fills)
                 self.matched[_key(event)] = ("fills", fills)
                 continue
-            prices = self.known_prices(item, at)
+            # The prices it may have been bought at, looked up only where a payment or the
+            # delivery box could use them: a past day's kept verdicts are checked against
+            # each market price its judging looked at (block 32, section 2).
+            prices: list[int] | None = None
             best = None
             for number in self._spends_near(at):
                 when, paid, message = self._spends[number]
                 if self._spent(number):
                     continue
+                if prices is None:
+                    prices = self.known_prices(item, at)
                 off = min((abs(paid - quantity * p) / (quantity * p) for p in prices if p), default=None)
                 if off is not None and off <= SPEND_NEAR and (best is None or off < best[0]):
                     best = (off, number)
@@ -855,8 +884,11 @@ class TradingPost:
                 self.matched[_key(event)] = ("order", int(order))
                 continue
             box = self._delivery_before(at)
-            if box is not None and box[1].get(item, 0) >= quantity and prices:
-                self.matched[_key(event)] = ("box", prices[0])
+            if box is not None and box[1].get(item, 0) >= quantity:
+                if prices is None:
+                    prices = self.known_prices(item, at)
+                if prices:
+                    self.matched[_key(event)] = ("box", prices[0])
         self.settled.update(_key(e) for e in rows)
 
     def _note_spends(self, rows: Iterable[Event], by_second: Mapping[str, Sequence[Event]]) -> None:
@@ -1975,6 +2007,84 @@ def joined_with_the_record(feed: Sequence[Event], record: Sequence[Event]) -> li
     return joined
 
 
+def day_end(day: str) -> _dt.datetime:
+    """The first moment after one of his local days, in UTC (as ``utc_folders`` counts it)."""
+    start = _dt.datetime.strptime(str(day), "%Y-%m-%d")
+    return (start + _dt.timedelta(days=1)).astimezone(_dt.timezone.utc)
+
+
+def _files_mark(paths: Iterable[Path]) -> list[Any]:
+    """Each file's place, size and write time - one listing of each folder, not a question
+    to the disk per file (a day is judged against some 700 of them)."""
+    import os
+
+    listed: dict[str, dict[str, tuple[int, int]]] = {}
+    marks: list[Any] = []
+    for path in paths:
+        path = Path(path)
+        where = str(path.parent)
+        found = listed.get(where)
+        if found is None:
+            found = {}
+            try:
+                with os.scandir(where) as entries:
+                    for entry in entries:
+                        try:
+                            said = entry.stat()
+                        except OSError:
+                            continue
+                        found[entry.name] = (said.st_size, said.st_mtime_ns)
+            except OSError:
+                pass
+            listed[where] = found
+        if path.name in found:
+            marks.append(["/".join(path.parts[-4:]), *found[path.name]])
+    return marks
+
+
+#: His fills in the order of their time, with what they add up to, kept for one history
+#: (``_fill_history``'s own, while no new read of the ledger lands).
+_FILLS_BY_TIME: list[Any] = []
+
+
+def _fills_until(history: Mapping[int, Sequence[tuple[_dt.datetime, int]]], end: _dt.datetime) -> str:
+    """His fills up to a moment, as one short name: how many, and what their items and prices add up to."""
+    import bisect
+
+    if not _FILLS_BY_TIME or _FILLS_BY_TIME[0] is not history:
+        every = sorted((_utc(when), int(item), int(price)) for item, got in history.items() for when, price in got)
+        sums, total = [0], 0
+        for _, item, price in every:
+            total += item * 1_000_003 + price
+            sums.append(total)
+        _FILLS_BY_TIME[:] = [history, [when for when, _, _ in every], sums]
+    _, whens, sums = _FILLS_BY_TIME
+    n = bisect.bisect_right(whens, end)
+    return f"{n}:{sums[n]}"
+
+
+def judged_by(archive_dir: str | Path, day: str, *, own: str | Path | None = None,
+              asked_at: _dt.datetime | None = None) -> dict[str, Any]:
+    """What a past day's verdicts rest on beside its own rows (block 32, section 2; the kept
+    verdicts of ``judged``): every read of what he held and wore the day is judged against
+    and every read of the ledger around it, by name, size and write time; his fills up to the
+    day's end (the prices his newest fill before a row paid); and when the ledger was last
+    asked, as far as the day's rows can tell - a read after the day's end is after every one
+    of them."""
+    end = day_end(day)
+    holdings, gear = Holdings.files_over(archive_dir, [day], own=own)
+    asked = ""
+    if asked_at is not None:
+        asked = "after the day" if _utc(asked_at) >= end else _utc(asked_at).isoformat()
+    return {"holdings": _files_mark(holdings or ()), "gear": _files_mark(gear),
+            "ledger": _files_mark(TradingPost.files_over(archive_dir, [day], own=own)),
+            "fills": _fills_until(_fill_history(TradingPost.roots_of(archive_dir, own=own)), end), "asked": asked}
+
+
+def _utc(at: _dt.datetime) -> _dt.datetime:
+    return at.replace(tzinfo=_dt.timezone.utc) if at.tzinfo is None else at.astimezone(_dt.timezone.utc)
+
+
 def read_day(archive: Any, archive_dir: str | Path, day: str = "",
              now: _dt.datetime | None = None, *, record: Sequence[Event] = (),
              types: Mapping[int, str] | None = None,
@@ -1988,7 +2098,8 @@ def read_day(archive: Any, archive_dir: str | Path, day: str = "",
              vendor: Any = None, types_of: Any = None,
              holdings: "Holdings | None" = None,
              post: "TradingPost | None" = None,
-             bases: dict[str, Event] | None = None) -> tuple[list[tuple[Event, Verdict]], Holdings]:
+             bases: dict[str, Event] | None = None,
+             kept: Any = None) -> tuple[list[tuple[Event, Verdict]], Holdings]:
     """One local day of the feed, classified, with the reads it was judged by.
 
     Everything the Drops tab, the alerts and a plan line need comes out of this
@@ -2008,6 +2119,10 @@ def read_day(archive: Any, archive_dir: str | Path, day: str = "",
     the same for a day read whole and for a drop judged the moment it lands; without it,
     the archive's item table and ``types``, as before.  ``holdings`` and ``post``: the
     day's reads and the ledger around it, when the caller has them already.
+    ``kept`` (block 32, section 2): a past day's kept verdicts (``judged.Keeper``) -
+    taken, with the rows read and priced as ever, while everything the day was judged
+    by is as it was (the reads are then not read: the Holdings given back are empty);
+    else the day is judged whole and they are kept anew.
     """
     from .blackbox import today as _today
     from .droprecord import archive_priced
@@ -2026,6 +2141,15 @@ def read_day(archive: Any, archive_dir: str | Path, day: str = "",
     feed = joined_with_the_record(feed, record)
     if counts is not None:
         counts.update({"archive": read, "record": len(record), "shared": read + len(record) - len(feed)})
+    if kept is not None:
+        taken = kept.take(feed)
+        if taken is not None:
+            judged = [(as_unsellable(event) if bound else event, verdict)
+                      for event, (verdict, bound) in zip(feed, taken)]
+            if cannot_sell is not None:
+                judged = [(unpriced_if(event, cannot_sell), verdict) for event, verdict in judged]
+            return judged, Holdings()
+        prices = kept.watching(prices)
     wanted = {e.entity_id for e in feed if e.entity_id is not None}
     if holdings is None:
         holdings = Holdings.over(archive_dir, [day], wanted, own=own)
@@ -2046,6 +2170,8 @@ def read_day(archive: Any, archive_dir: str | Path, day: str = "",
         # row is judged again from (block 29, section 3).
         bases.update((event.dedup_key, event) for event in feed)
     judged = classify_all(feed, holdings=holdings, item_types=found, now=now, trading_post=post, recipes=recipes)
+    if kept is not None:
+        kept.keep(feed, judged)
     if cannot_sell is not None:
         judged = [(unpriced_if(event, cannot_sell), verdict) for event, verdict in judged]
     return judged, holdings

@@ -3377,7 +3377,8 @@ class AppState:
                 kept = self._drops_days = {}
             kept[day] = fresh
             self.days_read.append(day)
-        self.log.info("read %s for the Drops tab in %.1f s", day, time.perf_counter() - started)
+        self.log.info("read %s for the Drops tab in %.1f s%s", day, time.perf_counter() - started,
+                      ", its verdicts as kept" if fresh.get("kept") else "")
         return fresh
 
     def _read_the_day(self, day: str, *, record: Sequence[Any], elsewhere: int, own_seq: int, asked: Any,
@@ -3385,20 +3386,27 @@ class AppState:
                       bases: dict[str, Any] | None = None) -> dict[str, Any]:
         """One day read and judged whole: Black Box's rows and the record's, by the
         day's reads, with the archive's count of the day taken with them - one pass,
-        the same for a past day and for today's kept rows (block 23, section 1)."""
+        the same for a past day and for today's kept rows (block 23, section 1).
+
+        A past day's verdicts are taken from the day's kept file while everything the
+        day was judged by is as it was, and kept there when it is judged (block 32,
+        section 2: ``compass.judged``); today's never are."""
+        from .blackbox import today as _today
         from .drops import read_day
 
         reader = self.reader()
         now = now or utc_now()
         joined: dict[str, int] = {}
+        prices = self._market_prices()
+        kept = self._keeper(day, asked, prices) if inputs is None and bases is None and day < _today() else None
         try:
             verdicts, _ = read_day(reader.archive, self.settings.storage.directory, day=day,
                                    record=record, types_of=self._types_of,
                                    cannot_sell=self._cannot_sell, counts=joined,
                                    own=self.own_reads_root(), trades_asked_at=asked, trading_post=True,
-                                   prices=self._market_prices(), recipes=self._makers(), vendor=self._vendor_pays,
+                                   prices=prices, recipes=self._makers(), vendor=self._vendor_pays,
                                    holdings=inputs.holdings if inputs is not None else None,
-                                   post=inputs.post if inputs is not None else None, bases=bases)
+                                   post=inputs.post if inputs is not None else None, bases=bases, kept=kept)
         except Exception:                            # noqa: BLE001 - a day that will not read
             verdicts = []
         try:
@@ -3412,8 +3420,27 @@ class AppState:
         # ones both hold (block 17): never "2,584 of 2,578 recorded".
         ours_only = max(0, joined.get("record", 0) - joined.get("shared", 0))
         return {"verdicts": verdicts, "read_at": now, "record": elsewhere, "archive_counted": counted_now,
-                "own_reads": own_seq, "trades_asked": asked,
+                "own_reads": own_seq, "trades_asked": asked, "kept": bool(kept is not None and kept.taken),
                 "counted": (counted_now + ours_only) if counted_now is not None else (ours_only or None)}
+
+    def _keeper(self, day: str, asked: Any, prices: Mapping[int, Any]) -> Any:
+        """A past day's kept verdicts (``compass.judged``), under this PC's state folder: named
+        by the game data, Black Box's archive files, Compass's code and everything the day
+        is judged by (``drops.judged_by``).  None while there is no game data to name them by."""
+        from .drops import judged_by
+        from .graph.currencies import fingerprint_key, reference_fingerprint
+        from .judged import Keeper, code_mark, folder_of
+
+        graph = self.graph
+        if graph is None:
+            return None
+        try:
+            marks = {"code": code_mark(), "reference": fingerprint_key(reference_fingerprint(graph)),
+                     "archive": self._archive_marks(),
+                     **judged_by(self.settings.storage.directory, day, own=self.own_reads_root(), asked_at=asked)}
+        except Exception:                            # noqa: BLE001 - what cannot be named is judged whole
+            return None
+        return Keeper(folder_of(self.settings.storage.state_directory), day, marks, prices)
 
     def _record_lines(self, day: str | None = None, having: int | None = None) -> list[dict[str, Any]]:
         """Every line of Compass's drop record on this PC, read as the file grows:
