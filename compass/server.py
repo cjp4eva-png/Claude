@@ -2291,7 +2291,7 @@ class AppState:
         bases: dict[str, Any] = {}
         said = self._read_the_day(day, record=record, elsewhere=len(record), own_seq=own_seq, asked=asked,
                                   inputs=inputs, bases=bases)
-        kept = KeptDay.built_from(day, said["verdicts"], inputs, row_of=screen.row_of, lines=lines, bases=bases,
+        kept = KeptDay.built_from(day, said["verdicts"], inputs, row_of=self.drops_row_of, lines=lines, bases=bases,
                                   counted=said.get("counted"), read_at=said.get("read_at"),
                                   marks={name: said.get(name) for name in ("archive_counted", "trades_asked",
                                                                           "own_reads", "record")})
@@ -2598,7 +2598,7 @@ class AppState:
                              at_least=at_least, trades=self._trade_rows(),
                              recorded_by_day={day: counted} if counted is not None else {},
                              read_at_by_day={day: read_at} if read_at else {},
-                             present=reader.archive.present, now=utc_now())
+                             present=reader.archive.present, now=utc_now(), values=self.currency_values())
         one = (built.get("days") or [{}])[0]
         whole = None if have else whole_day(one)
         rows = (list(one["rows"]) if whole is not None else
@@ -3177,8 +3177,11 @@ class AppState:
         # what they were built from is the day's read (its verdicts and when), the
         # archive's count taken with them and the record's rows heard elsewhere.
         # Today's are the kept rows, added to as drops are heard (block 23, section 1).
+        # ...and the currencies' values its currency rows were worth by (block 32, section 1).
+        values = self.currency_values()
+        values_mark = hash(tuple(sorted(values.items())))
         built_from = {day: (id(said["verdicts"]), said.get("read_at"), said.get("counted"), said.get("record"),
-                            said.get("trades_asked"), said.get("own_reads"))
+                            said.get("trades_asked"), said.get("own_reads"), values_mark)
                       for day, said in days.items() if day != today}
         with self.lock:
             assembled = getattr(self, "_drops_assembled", None)
@@ -3189,7 +3192,7 @@ class AppState:
                 built_from[today] = ("kept", kept["built"], kept["seq"])
                 assembled[today] = (built_from[today], kept["rows"])
         built = screen.build(feed, since=since, until=until, which=which, search=search,
-                             at_least=at_least, trades=ours, assembled=assembled, built_from=built_from,
+                             at_least=at_least, trades=ours, assembled=assembled, built_from=built_from, values=values,
                             recorded_by_day=recorded, read_at_by_day=read_at,
                             present=reader.archive.present,
                             unreachable=reader.archive.unreachable,
@@ -3204,6 +3207,32 @@ class AppState:
         built["today_judged"] = days[today]["built"] if today in days else 0
         built["today_seq"] = days[today]["seq"] if today in days else 0
         return built
+
+    #: How long the currencies' per-unit values are kept before the rates are read again.
+    CURRENCY_VALUES_SECONDS = 10.0
+
+    def currency_values(self) -> dict[int, float]:
+        """Copper per unit of each wallet currency, as the plans value it (block 32, section
+        1: ``screens.drops.currency_values``), for the Drops tab's worth column - kept a few
+        seconds, since today's kept day asks it for every row that lands."""
+        from .screens.drops import currency_values
+
+        now = time.monotonic()
+        with self.lock:
+            kept = self.__dict__.get("_currency_values_kept")
+            graph = self.graph
+        if kept is not None and now - kept[0] < self.CURRENCY_VALUES_SECONDS:
+            return kept[1]
+        values = currency_values(getattr(graph, "currency_rates", None)) if graph is not None else {}
+        with self.lock:
+            self._currency_values_kept = (now, values)
+        return values
+
+    def drops_row_of(self, event: Any, verdict: Any) -> dict[str, Any]:
+        """One Drops-tab row, its wallet currencies valued as the plans value them."""
+        from .screens.drops import row_of
+
+        return row_of(event, verdict, self.currency_values())
 
     def _poll_marks(self) -> tuple[str, ...]:
         """Everything a past day's poll reads, by its write time and size: Black Box's

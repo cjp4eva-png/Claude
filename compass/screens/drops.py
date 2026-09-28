@@ -283,7 +283,25 @@ def _shared(key: tuple[Any, ...], make: Callable[[], str]) -> str:
     return found
 
 
-def row_of(event: Event, verdict: Verdict) -> dict[str, Any]:
+def currency_values(rates: Any) -> dict[int, float]:
+    """Copper per unit of every wallet currency the plans value (block 32, section 1;
+    THE list item 174): the smallest rung of each currency's ladder in the rates the
+    plans use (graph/currency-rates.json) - what its first units earn spent today.  The
+    smallest because a drop brings a few, a few hundred at most, and the ladder is read
+    from the bottom up: the first units earn the most, and the plans' own value of that
+    many (``CurrencyRate.value_of``) is exactly this rung's rate times them.  Coin is
+    gold, and a currency with no figure has none here."""
+    out: dict[int, float] = {}
+    for cid, rate in (getattr(rates, "rates", None) or {}).items():
+        if int(cid) == 1 or not getattr(rate, "known", False):
+            continue
+        rungs = sorted((r for r in rate.rungs if r.spent), key=lambda r: r.amount)
+        if rungs:
+            out[int(cid)] = rungs[0].value / rungs[0].spent
+    return out
+
+
+def row_of(event: Event, verdict: Verdict, values: Mapping[int, float] | None = None) -> dict[str, Any]:
     """One row of Black Box's, in the words the board uses."""
     at = event.occurred_at
     return {
@@ -308,12 +326,12 @@ def row_of(event: Event, verdict: Verdict) -> dict[str, Any]:
         # gain: no amount in the worth column (block 19, section 2).
         # A thing bought on the trading post shows what was paid (block 19, 5).
         "worth": (verdict.worth if verdict.worth is not None
-                  else None if verdict.kind in NOT_A_DROP_KINDS else _worth(event)),
+                  else None if verdict.kind in NOT_A_DROP_KINDS else _worth(event, values)),
         "worth_text": ("" if verdict.worth is not None
-                       else NO_WORTH_NOT_A_DROP if verdict.kind in NOT_A_DROP_KINDS else _worth_text(event)),
+                       else NO_WORTH_NOT_A_DROP if verdict.kind in NOT_A_DROP_KINDS else _worth_text(event, values)),
         # The one pricing's basis, said on the row (block 24, section 1): "vendor"
-        # after the coins, or no buyer waiting and what sellers ask.
-        "basis": _basis(event, verdict),
+        # before the coins (block 32, section 1), or no buyer waiting and what sellers ask.
+        "basis": _basis(event, verdict, values),
         "sell": (event.sell_copper if verdict.worth is None and verdict.kind not in NOT_A_DROP_KINDS
                  and event.price_basis == NO_BUYER_BASIS else None),
         "from": verdict.says or "",
@@ -343,25 +361,33 @@ def row_of(event: Event, verdict: Verdict) -> dict[str, Any]:
     }
 
 
-def _worth(event: Any) -> int | None:
+def _currency_worth(event: Any, values: Mapping[int, float] | None) -> int | None:
+    """A wallet currency's worth: how many came, times the gold value the plans give one
+    of it (``currency_values``); None where no figure is on record."""
+    per_unit = (values or {}).get(int(event.entity_id or 0)) if event.entity_kind == "currency" else None
+    return None if per_unit is None else int(round(int(event.quantity) * per_unit))
+
+
+def _worth(event: Any, values: Mapping[int, float] | None = None) -> int | None:
     if event.is_coin:
         return int(event.quantity)
     if event.entity_kind == "currency":
-        return None
+        return _currency_worth(event, values)
     return event.worth
 
 
-def _worth_text(event: Any) -> str:
+def _worth_text(event: Any, values: Mapping[int, float] | None = None) -> str:
     if event.is_coin:
         return ""
     if event.entity_kind == "currency":
-        return A_WALLET_CURRENCY
+        # Just the value in gold (his words, 28 September): nothing after the coins.
+        return "" if _currency_worth(event, values) is not None else A_WALLET_CURRENCY
     if event.worth is None and event.price_basis == NO_BUYER_BASIS and event.sell_copper:
         return NO_BUYER.format(sell=format_gold(int(event.sell_copper)))
     return NOT_PRICED if event.worth is None else ""
 
 
-def _basis(event: Any, verdict: Verdict) -> str:
+def _basis(event: Any, verdict: Verdict, values: Mapping[int, float] | None = None) -> str:
     """Which of the four ways the worth cell is drawn (block 24, section 1)."""
     if verdict.worth is not None:
         return BASIS_BUY_ORDER                       # what was paid: the coins, as ever
@@ -369,6 +395,8 @@ def _basis(event: Any, verdict: Verdict) -> str:
         return BASIS_NOT_PRICED
     if event.is_coin:
         return BASIS_BUY_ORDER                       # a Coin row is worth its own amount
+    if event.entity_kind == "currency" and _currency_worth(event, values) is not None:
+        return BASIS_BUY_ORDER                       # the coins and nothing after them (block 32, 1)
     if event.entity_kind == "item" and event.worth is not None:
         return BASIS_VENDOR if event.price_basis == VENDOR_BASIS else BASIS_BUY_ORDER
     if event.entity_kind == "item" and event.price_basis == NO_BUYER_BASIS and event.sell_copper:
@@ -598,7 +626,8 @@ def build(feed: Sequence[tuple[str, Sequence[tuple[Event, Verdict]]]] = (), *,
           archive_path: Any = "", black_box_from: str = "", trades_from: str = "",
           swapped: bool = False, bad_date: str = "", unreachable: str = "",
           live: bool = False, assembled: MutableMapping[str, tuple[Any, list[dict[str, Any]]]] | None = None,
-          built_from: Mapping[str, Any] | None = None) -> dict[str, Any]:
+          built_from: Mapping[str, Any] | None = None,
+          values: Mapping[int, float] | None = None) -> dict[str, Any]:
     """The whole screen for a range of days and the four controls.
 
     ``feed`` is each day in the range with what Black Box recorded that day,
@@ -636,7 +665,7 @@ def build(feed: Sequence[tuple[str, Sequence[tuple[Event, Verdict]]]] = (), *,
         if held is not None and held[0] == mark:
             rows = list(held[1])
         else:
-            rows = [row_of(event, verdict) for event, verdict in verdicts if verdict.kind != KIND_FOLDED]
+            rows = [row_of(event, verdict, values) for event, verdict in verdicts if verdict.kind != KIND_FOLDED]
             if assembled is not None and mark is not None:
                 assembled[day] = (mark, list(rows))
         mine = ours.pop(day, [])

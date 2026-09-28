@@ -640,18 +640,21 @@
   }
 
   // The worth, drawn as its basis says (block 24, section 1; the picture's page
-  // 3): the coins for a buy order; the coins then "vendor" in the muted colour
-  // where the vendor's price is the worth; the server's sentence "no buyer
-  // waiting · sellers ask ..." in the muted colour where nobody bids; the row's
-  // own words where nothing prices it.
+  // 3): the coins for a buy order - and for a wallet currency the plans value, the
+  // coins and nothing after them (block 32, section 1); "vendor" in the muted colour
+  // BEFORE the coins where the vendor's price is the worth, so every row's coins end
+  // at the column's right edge (his words, 28 September: "put the vendor word on the
+  // left side of the coin so all the coins line up"); the server's sentence "no buyer
+  // waiting · sellers ask ..." in the muted colour where nobody bids; the row's own
+  // words where nothing prices it.
   function worthCell(d, r) {
     var worth = el("span", "d-worth" + (r.worth === null ? " muted" : ""));
     if (r.basis === "no buyer") {
       worth.appendChild(window.compassMoney.sentence(r.worth_text));
       return worth;
     }
+    if (r.basis === "vendor" && r.worth !== null) worth.appendChild(el("span", "muted", d.vendor_mark + " "));
     worth.appendChild(window.compassMoney.coins(r.worth, { none: r.worth_text }));
-    if (r.basis === "vendor" && r.worth !== null) worth.appendChild(el("span", "muted", " " + d.vendor_mark));
     return worth;
   }
 

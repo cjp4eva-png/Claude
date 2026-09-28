@@ -48,9 +48,9 @@ class AssembledDays(unittest.TestCase):
         self.made: Counter = Counter()
         real = screen.row_of
 
-        def counted(event, verdict):  # noqa: ANN001, ANN202
+        def counted(event, verdict, values=None):  # noqa: ANN001, ANN202 - values: block 32, section 1
             self.made[event.local_day()] += 1
-            return real(event, verdict)
+            return real(event, verdict, values)
 
         patcher = mock.patch.object(screen, "row_of", counted)
         patcher.start()
