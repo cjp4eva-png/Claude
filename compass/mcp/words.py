@@ -75,6 +75,72 @@ def gold(copper: int | float | None) -> str:
     return f"minus {said}" if negative else said
 
 
+def exact_gold(copper: int | float | None) -> str:
+    """Coin said whole, as the game counts it: "7,859 gold, 32 silver and 89 copper".
+
+    For the wallet and anything he asks the exact amount of; ``gold`` rounds for
+    prices said in passing.
+    """
+    if copper is None:
+        return "an unknown amount"
+    value = int(round(float(copper)))
+    sign = "minus " if value < 0 else ""
+    value = abs(value)
+    g, rest = divmod(value, 10_000)
+    s, c = divmod(rest, 100)
+    parts = [f"{g:,} gold" if g else "", f"{s} silver" if s else "", f"{c} copper" if c else ""]
+    parts = [p for p in parts if p]
+    if not parts:
+        return "no coin at all"
+    return sign + (parts[0] if len(parts) == 1 else f"{', '.join(parts[:-1])} and {parts[-1]}")
+
+
+def chapter_words(name: str) -> str:
+    """A story chapter as it is said: "9. The Departing" is "chapter 9, The Departing".
+
+    Its number and full stop would otherwise be heard - and counted - as the end
+    of a sentence.
+    """
+    said = str(name or "").strip()
+    match = re.match(r"^(\d+)\.\s+(.*)$", said)
+    if match:
+        return f"chapter {match.group(1)}, {match.group(2)}"
+    match = re.match(r"^(Prologue|Epilogue):\s+(.*)$", said)
+    if match:
+        return f"the {match.group(1).lower()}, {match.group(2)}"
+    return said
+
+
+def time_said(text: str) -> str:
+    """A screen's "47 d" or "about 16 h" said as "47 days", "about 16 hours"."""
+    said = re.sub(r"\b(\d[\d,.]*)\s*d\b", lambda m: f"{m.group(1)} day{'' if m.group(1) == '1' else 's'}",
+                  str(text or ""))
+    said = re.sub(r"\b(\d[\d,.]*)\s*h\b", lambda m: f"{m.group(1)} hour{'' if m.group(1) == '1' else 's'}", said)
+    return re.sub(r"\b(\d[\d,.]*)\s*min\b", lambda m: f"{m.group(1)} minutes", said)
+
+
+def fit(parts: Iterable[str]) -> str:
+    """The sentences that pass the rules, up to the most one answer may have.
+
+    ``speak`` refuses a whole answer that breaks a rule, and a tool that raises
+    reaches him as an error; the broad look-ups build their answers from the
+    game's own names and the plan's own words, which no one can vet in advance.
+    So each sentence is judged alone and one that would break a rule is left
+    out - never read out wrong, and never the whole answer lost with it.
+    """
+    kept: list[str] = []
+    for part in parts:
+        said = sentence(part)
+        if not said or problems(said):
+            continue
+        if problems(" ".join(kept + [said])):
+            continue
+        kept.append(said)
+        if len(kept) >= MOST_SENTENCES:
+            break
+    return " ".join(kept)
+
+
 def coin_words(text: str) -> str:
     """Every "12g 34s 56c" in a sentence said as gold, rounded."""
     def spoken(match: re.Match[str]) -> str:
@@ -168,5 +234,6 @@ def speak(parts: Iterable[str]) -> str:
     return said
 
 
-__all__ = ["speak", "sentence", "sentences", "plain", "listed", "gold", "coin_words", "problems",
+__all__ = ["speak", "fit", "chapter_words", "time_said", "sentence", "sentences", "plain", "listed", "gold",
+           "exact_gold", "coin_words", "problems",
            "NotSayable", "MOST_SENTENCES", "MOST_LISTED", "ENGINE_WORDS"]

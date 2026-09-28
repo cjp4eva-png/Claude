@@ -514,20 +514,35 @@ def start_job(which: str, *, config: str | None = None) -> tuple[int | None, boo
     launcher = Path(__file__).resolve().parent.parent / LAUNCHERS[which]
     if not launcher.is_file():
         return None, False, f"Cannot find {launcher.name} beside the program."
+    return start_windowless([str(launcher)], cwd=launcher.parent, config=config)
+
+
+def windowless_runtime() -> Path:
+    """pythonw.exe beside the running Python, or the console one where there is none."""
     runtime = Path(sys.executable)
     pythonw = runtime.with_name("pythonw.exe")
-    if not pythonw.is_file():
-        pythonw = runtime                      # no windowless runtime here: the console one still works
+    return pythonw if pythonw.is_file() else runtime
+
+
+def start_windowless(arguments: list[str], *, cwd: Path, config: str | None = None) -> tuple[int | None, bool, str]:
+    """Start ``pythonw <arguments>`` detached, in no one's process tree: its pid, whether it
+    left the launching program's process group, and why not, if it did not start.  The one
+    way every background job is started - the three through their launchers, the door
+    (phone 1, section 5) as ``pythonw -m compass door run``, with no launcher file."""
+    import subprocess
+
+    from gw2api.settings import CONFIG_PATH_ENV
+
     env = dict(os.environ)
     if config:
         env[CONFIG_PATH_ENV] = str(Path(config).resolve())
     flags = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB
-    command = [str(pythonw), str(launcher)]
+    command = [str(windowless_runtime()), *arguments]
     for attempt_flags in (flags, flags & ~CREATE_BREAKAWAY_FROM_JOB):
         try:
             process = subprocess.Popen(command, creationflags=attempt_flags, close_fds=True,
                                        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                       cwd=str(launcher.parent), env=env)
+                                       cwd=str(cwd), env=env)
         except OSError as exc:
             if attempt_flags is flags:
                 continue                       # this job forbids breakaway; take what we can get
@@ -2637,6 +2652,22 @@ def cmd_door_switch(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_door_address(args: argparse.Namespace) -> int:
+    """Pin the tunnel's public https address, so the door always names itself by it (phone 1)."""
+    from .mcp.door import address_of, pin_address
+
+    settings = load_settings(args.config)
+    refused = pin_address(settings.storage.state_directory, args.address)
+    if refused:
+        print(f"{BAD} {refused}")
+        return 1
+    address = address_of(settings.storage.state_directory)
+    print(f"{OK} The door now names itself {address}. In the Claude app the connector's address is:")
+    print(f"       {address}/mcp")
+    print("       A running door takes it the next time it starts (python -m compass door off, then on).")
+    return 0
+
+
 def cmd_door_status(args: argparse.Namespace) -> int:
     from .mcp.door import Login, QuestionLog, door_folder, read_door, read_health as read_door_health
 
@@ -2649,6 +2680,7 @@ def cmd_door_status(args: argparse.Namespace) -> int:
     running = door_running(settings)
     health = read_door_health(state)
     print(f"  switched       {'on' if door.get('on') else 'off'}, port {door.get('port')}")
+    print(f"  address        {door.get('address') or 'not pinned: named by the Host each request carries'}")
     doing = f" - {health.get('doing')}" if running and health.get("doing") else ""
     print(f"  running        {('yes, pid ' + str(running.pid)) if running else 'no'}{doing}")
     code = door.get("setup_code") or {}
@@ -2658,13 +2690,14 @@ def cmd_door_status(args: argparse.Namespace) -> int:
           f"{counted(len(login.data.get('clients') or {}), 'client')} registered")
     last = QuestionLog(door_folder(state)).last()
     said = (f"{last.get('tool')} at {_when(last.get('at'))} from {last.get('client') or 'a client'}"
+            + (f": \"{last.get('question')}\"" if last.get("question") else "")
             if last else "none yet")
     print(f"  last question  {said}")
     return 0
 
 
 def cmd_door_run(args: argparse.Namespace) -> int:
-    """The door process itself: the nine questions on 127.0.0.1 while door.json says on."""
+    """The door process itself: the questions on 127.0.0.1 while door.json says on."""
     from .mcp import run_door
 
     return run_door(load_settings(args.config))
@@ -2890,6 +2923,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_door_switch)
     p = door.add_parser("off", help="switch the door off (a running door closes itself within ten seconds)")
     p.set_defaults(func=cmd_door_switch)
+    p = door.add_parser("address", help="pin the tunnel's public https address the door names itself by")
+    p.add_argument("address", help="the tunnel's address, e.g. https://dedicated-pc.tail1234.ts.net")
+    p.set_defaults(func=cmd_door_address)
     p = door.add_parser("status", help="what the door's files say: on or off, running, pass phrase, last question")
     p.set_defaults(func=cmd_door_status)
     p = door.add_parser("run", help="the door process itself: the questions on 127.0.0.1 while the door is on")

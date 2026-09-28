@@ -1,0 +1,134 @@
+{
+  "_note": "Walkthrough estimates for Visions of Eternity chapters 14 to 19 (Act 4), which GW2 Story Times - and so gw2.app and the story feed Compass saves every seven days - has no time for yet. Alvaro's decision, 27 September 2026 18:1x: \"use them with that label\": every time from here is said as \"estimated from walkthrough videos\". Each is the average length of the 2 or 3 YouTube recordings named, read 27 September 17:52-17:54 by the chapter-times look-up (C:/Users/Alvar/Claude/prompts/phone/2026-09-27-story-chapter-times-report.md, section 2). A recording is one player's play, possibly edited, which is also how the site seeds its own times. When GW2 Story Times adds these chapters, the weekly save of the story feed brings real times in and these are no longer read (compass.mcp.stories reads the feed first).",
+  "source": "YouTube walkthrough recordings, lengths as listed",
+  "taken_at": "2026-09-27",
+  "chapters": [
+    {
+      "chapter": "14. Deeper Revelations",
+      "story_id": 177,
+      "minutes": 27.0,
+      "videos": [
+        {
+          "channel": "Minn-Maxed Gaming",
+          "length": "27:06",
+          "id": "NS94yazitvM"
+        },
+        {
+          "channel": "SaladSauce",
+          "length": "29:46",
+          "id": "_cae2V7UcUU"
+        },
+        {
+          "channel": "DarkAngel1682",
+          "length": "24:01",
+          "id": "fFoythciJis"
+        }
+      ]
+    },
+    {
+      "chapter": "15. Under Pressure",
+      "story_id": 180,
+      "minutes": 20.8,
+      "videos": [
+        {
+          "channel": "Minn-Maxed Gaming",
+          "length": "23:14",
+          "id": "DTJpXjH4mbQ"
+        },
+        {
+          "channel": "SaladSauce",
+          "length": "23:47",
+          "id": "5WgKnb4SLWA"
+        },
+        {
+          "channel": "DarkAngel1682",
+          "length": "15:21",
+          "id": "KhmfZ02qcnU"
+        }
+      ]
+    },
+    {
+      "chapter": "16. Ripples in the Pond",
+      "story_id": 184,
+      "minutes": 18.9,
+      "videos": [
+        {
+          "channel": "Minn-Maxed Gaming",
+          "length": "23:28",
+          "id": "mG2RbPndSPc"
+        },
+        {
+          "channel": "SaladSauce",
+          "length": "18:44",
+          "id": "o49CD02aB7k"
+        },
+        {
+          "channel": "DarkAngel1682",
+          "length": "14:38",
+          "id": "OV8JQULqEHw"
+        }
+      ]
+    },
+    {
+      "chapter": "17. The Burden of Seeing",
+      "story_id": 183,
+      "minutes": 29.6,
+      "videos": [
+        {
+          "channel": "Minn-Maxed Gaming",
+          "length": "46:42",
+          "id": "ScHc2TXLTWI"
+        },
+        {
+          "channel": "SaladSauce",
+          "length": "19:02",
+          "id": "D8hg9V97KK4"
+        },
+        {
+          "channel": "DarkAngel1682",
+          "length": "22:56",
+          "id": "W8hMelHdt2k"
+        }
+      ]
+    },
+    {
+      "chapter": "18. So Be It",
+      "story_id": 182,
+      "minutes": 24.1,
+      "videos": [
+        {
+          "channel": "SaladSauce",
+          "length": "26:14",
+          "id": "_rwlV7vZ-f8"
+        },
+        {
+          "channel": "DarkAngel1682",
+          "length": "22:00",
+          "id": "2_VtjQ3uMjo"
+        }
+      ]
+    },
+    {
+      "chapter": "19. Everything That We Are",
+      "story_id": 181,
+      "minutes": 28.1,
+      "videos": [
+        {
+          "channel": "SaladSauce",
+          "length": "32:06",
+          "id": "OBf0I5ONXkQ"
+        },
+        {
+          "channel": "AyinMaiden",
+          "length": "37:37",
+          "id": "gfWlsk3cD3A"
+        },
+        {
+          "channel": "DarkAngel1682",
+          "length": "14:33",
+          "id": "PQpp2wdGHR8"
+        }
+      ]
+    }
+  ]
+}

@@ -38,11 +38,29 @@ SERVER_TITLE = "GW2 Compass"
 SERVER_VERSION = "11"
 
 INSTRUCTIONS = (
-    "GW2 Compass knows the owner's Guild Wars 2 account: his projects and their plans, "
-    "what to do next today, what he holds and where, his position in the game, the market "
-    "and the health of the programs that record it. Every answer has 'spoken', plain words "
-    "to say aloud, and 'rows', the lines behind them. Read the spoken part to him first. "
-    "Every tool only reads; nothing here changes his account, his projects or his files.")
+    "GW2 Compass knows the owner's Guild Wars 2 account: everything the game's servers say about it "
+    "(asked live with his key, Compass's own record when they cannot answer), and what only Compass "
+    "knows - his projects and their plans, prices over time, his trade history, his drops, where he and "
+    "his characters have been, and where things come from. Combine the tools to answer any question "
+    "about his account: 'account' for any area, 'find' to turn a name into ids, 'item' for one item "
+    "whole, 'unlock' for what a thing still needs, 'story' for story progress, 'game_api' for any other "
+    "address. Every answer has 'spoken', plain words to say aloud, and 'rows', the lines behind them; "
+    "read the spoken part to him first, and say where it came from and how old it is. Always pass his "
+    "question word for word in 'question'. Every tool only reads; nothing here changes his account, "
+    "his projects or his files.")
+
+#: The caching hints the current revision requires on a list's result (the
+#: 2026-07-28 revision, "Caching": ttlMs and cacheScope on server/discover and
+#: tools/list, among others).  The tools change only with a new Compass, and the
+#: list is his own, so it is kept for five minutes and never shared.
+LIST_TTL_MS = 300_000
+CACHE_SCOPE = "private"
+
+#: The most characters one answer's JSON carries.  Claude takes tool results up
+#: to about 150,000 characters (claude.com/docs/connectors/building, read 27
+#: September 2026) and every answer travels twice - as text and as structured
+#: content - so each copy keeps well under half of that.
+MOST_ANSWER_CHARACTERS = 60_000
 
 # JSON-RPC's own codes, and the protocol's.
 PARSE_ERROR = -32700
@@ -72,12 +90,15 @@ class Tool:
     #: Takes the call's arguments, returns the structured answer
     #: (``{"spoken": ..., "rows": [...], ...}``).
     handler: Callable[[Mapping[str, Any]], dict[str, Any]]
+    #: Whether it asks the world beyond Compass - the game's own servers.  The
+    #: nine read only Compass; the broad look-ups ask the game first (phone 1).
+    open_world: bool = False
 
     def definition(self) -> dict[str, Any]:
         return {"name": self.name, "title": self.title, "description": self.description,
                 "inputSchema": self.input_schema,
                 "annotations": {"title": self.title, "readOnlyHint": True, "destructiveHint": False,
-                                "idempotentHint": True, "openWorldHint": False}}
+                                "idempotentHint": True, "openWorldHint": bool(self.open_world)}}
 
 
 class ProtocolError(Exception):
@@ -126,10 +147,29 @@ def tool_result(answer: Mapping[str, Any], *, failed: bool = False) -> dict[str,
     voice reads; the whole answer follows as JSON text for a client that does
     not read ``structuredContent``, and as ``structuredContent`` for one that does.
     """
+    answer = fitted(answer)
     spoken = str(answer.get("spoken") or "")
     content = [{"type": "text", "text": spoken}]
     content.append({"type": "text", "text": json.dumps(answer, ensure_ascii=False, default=str)})
     return {"content": content, "structuredContent": dict(answer), "isError": bool(failed)}
+
+
+def fitted(answer: Mapping[str, Any], most: int = MOST_ANSWER_CHARACTERS) -> dict[str, Any]:
+    """The answer, with rows left off the end until it fits what the client takes; says how many."""
+    said = dict(answer)
+    text = json.dumps(said, ensure_ascii=False, default=str)
+    rows = list(said.get("rows") or [])
+    if len(text) <= most or not rows:
+        return said
+    left_out = 0
+    while rows and len(text) > most:
+        drop = max(1, len(rows) // 4) if len(text) > 2 * most else 1
+        rows = rows[:-drop]
+        left_out += drop
+        said["rows"] = rows
+        said["rows_left_out"] = int(answer.get("rows_left_out") or 0) + left_out
+        text = json.dumps(said, ensure_ascii=False, default=str)
+    return said
 
 
 class Protocol:
@@ -195,11 +235,16 @@ class Protocol:
             return self._initialize(params, session)
         if method == "server/discover":
             return {"supportedVersions": [MODERN], "capabilities": self.capabilities(),
-                    "instructions": INSTRUCTIONS}
-        if method == "ping":
+                    "instructions": INSTRUCTIONS, "ttlMs": LIST_TTL_MS, "cacheScope": CACHE_SCOPE}
+        if method == "ping" and not modern:
+            # The current revision has no ping (2026-07-28 changelog); the handshake
+            # revisions keep it.
             return {}
         if method == "tools/list":
-            return {"tools": [tool.definition() for tool in self.tools]}
+            listed = {"tools": [tool.definition() for tool in self.tools]}
+            if modern:
+                listed.update({"ttlMs": LIST_TTL_MS, "cacheScope": CACHE_SCOPE})
+            return listed
         if method == "tools/call":
             return self._call(params)
         raise ProtocolError(METHOD_NOT_FOUND, f"Method not found: {method}")
@@ -238,7 +283,8 @@ class Protocol:
             return tool_result({"spoken": str(exc), "rows": []}, failed=True)
 
 
-__all__ = ["Protocol", "Tool", "Session", "ProtocolError", "tool_result", "is_modern", "error",
+__all__ = ["Protocol", "Tool", "Session", "ProtocolError", "tool_result", "fitted", "is_modern", "error",
+           "LIST_TTL_MS", "CACHE_SCOPE", "MOST_ANSWER_CHARACTERS",
            "server_info", "MODERN", "LEGACY", "INSTRUCTIONS", "SERVER_NAME",
            "PARSE_ERROR", "INVALID_REQUEST", "METHOD_NOT_FOUND", "INVALID_PARAMS",
            "INTERNAL_ERROR", "UNSUPPORTED_VERSION", "META_VERSION", "META_CAPABILITIES"]
