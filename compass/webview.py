@@ -22,12 +22,17 @@ import hashlib
 import io
 import json
 import os
+import re
+import struct
 import sys
+import threading
+import time
 import urllib.request
 import zipfile
 from ctypes import wintypes
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 from gw2api.storage import replace_patiently
 
@@ -77,6 +82,24 @@ SW_SHOWMINNOACTIVE = 7
 SW_HIDE, SW_RESTORE = 0, 9
 WM_SHOW_AGAIN = 0x8000 + 1
 MONITOR_DEFAULTTONULL = 0
+
+
+#: The close guard (block 31, section 1): how long the X gives the engine's own Close
+#: before Compass ends itself, how long the data then has to stop, and the exit code
+#: that says it had to.  On CHINO-DESKTOP on 27 September a stuck engine held the
+#: window's thread inside its Close; the program stayed alive with no window and its
+#: server answering, and his next start showed only a white window.
+CLOSE_GUARD_SECONDS = 5.0
+GUARD_STOP_SECONDS = 3.0
+EXIT_ENGINE_STUCK = 3
+ENGINE_STUCK_LINE = "the web engine did not close in 5 s: ending Compass"
+#: ...and at a window's start: how long a Compass window still closing with the same
+#: engine folder is waited for, and what is said of an engine a closed window left.
+CLOSING_WAIT_SECONDS = 10.0
+LEFTOVER_LINE = "a web engine left by a closed Compass window was ended: pids {pids}"
+CLOSING_WAITED_LINE = "a Compass window still closing was waited for {seconds:.1f} s: pids {pids}"
+#: The engine's process, by its file name; never ended by its name alone.
+ENGINE_EXE = "msedgewebview2.exe"
 
 
 class RuntimeMissing(RuntimeError):
@@ -184,6 +207,340 @@ class _Handler:
         self.pointer = ctypes.addressof(self._object)
 
 
+# ------------------------------------------------- the engine's processes --
+#
+# Block 31, section 1.  The engine runs as a tree of msedgewebview2 processes: its
+# browser process (the parent of the rest, itself the child of the program that
+# started it) and its gpu-process, renderer and utilities.  Every one of them names
+# the engine folder it was started on (--user-data-dir).  A process is only ever
+# ended here by that folder AND its parent - never by its name alone - and only
+# while it is still the process that was looked at (the time it began).
+
+PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+PROCESS_TERMINATE = 0x0001
+_USER_DATA_DIR = re.compile(r'--user-data-dir=(?:"([^"]*)"|(\S+))')
+
+
+@dataclass(frozen=True)
+class EngineProcess:
+    """One process of an engine: its pid, its parent's, when it began (Windows' 100 ns
+    ticks), and whether it is the engine's browser process (it has no --type)."""
+
+    pid: int
+    parent: int
+    began: int | None
+    browser: bool
+
+
+class _PROCESSENTRY32W(ctypes.Structure):
+    _fields_ = [("dwSize", ctypes.c_uint32), ("cntUsage", ctypes.c_uint32), ("th32ProcessID", ctypes.c_uint32),
+                ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", ctypes.c_uint32),
+                ("cntThreads", ctypes.c_uint32), ("th32ParentProcessID", ctypes.c_uint32),
+                ("pcPriClassBase", ctypes.c_long), ("dwFlags", ctypes.c_uint32), ("szExeFile", ctypes.c_wchar * 260)]
+
+
+def _kernel32() -> Any:
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.CreateToolhelp32Snapshot.restype = ctypes.c_void_p
+    k.CreateToolhelp32Snapshot.argtypes = [ctypes.c_uint32, ctypes.c_uint32]
+    k.Process32FirstW.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    k.Process32NextW.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    k.OpenProcess.restype = ctypes.c_void_p
+    k.OpenProcess.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+    k.CloseHandle.argtypes = [ctypes.c_void_p]
+    k.GetProcessTimes.argtypes = [ctypes.c_void_p] + [ctypes.c_void_p] * 4
+    k.TerminateProcess.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    return k
+
+
+def all_processes() -> dict[int, tuple[int, str]]:
+    """pid -> (parent pid, file name): every process on this PC, from one snapshot."""
+    if sys.platform != "win32":
+        return {}
+    k = _kernel32()
+    found: dict[int, tuple[int, str]] = {}
+    snap = k.CreateToolhelp32Snapshot(0x2, 0)                          # TH32CS_SNAPPROCESS
+    if not snap or snap == ctypes.c_void_p(-1).value:
+        return found
+    try:
+        entry = _PROCESSENTRY32W()
+        entry.dwSize = ctypes.sizeof(_PROCESSENTRY32W)
+        more = k.Process32FirstW(snap, ctypes.byref(entry))
+        while more:
+            found[int(entry.th32ProcessID)] = (int(entry.th32ParentProcessID), str(entry.szExeFile))
+            more = k.Process32NextW(snap, ctypes.byref(entry))
+    finally:
+        k.CloseHandle(snap)
+    return found
+
+
+def began(pid: int) -> int | None:
+    """When a process began, in Windows' 100 ns ticks; None when it is gone (or ended and
+    still held by Windows)."""
+    if sys.platform != "win32" or not pid:
+        return None
+    k = _kernel32()
+    handle = k.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
+    if not handle:
+        return None
+    try:
+        code = ctypes.c_uint32()
+        k.GetExitCodeProcess.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        if not k.GetExitCodeProcess(handle, ctypes.byref(code)) or code.value != 259:     # STILL_ACTIVE
+            return None
+        times = [ctypes.c_uint64() for _ in range(4)]
+        if not k.GetProcessTimes(handle, *(ctypes.byref(t) for t in times)):
+            return None
+        return int(times[0].value) or None
+    finally:
+        k.CloseHandle(handle)
+
+
+def command_line(pid: int) -> str | None:
+    """A process's command line (NtQueryInformationProcess, class 60), asked with the
+    smallest right Windows has; None where it cannot be read."""
+    if sys.platform != "win32":
+        return None
+    k = _kernel32()
+    handle = k.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
+    if not handle:
+        return None
+    try:
+        ntdll = ctypes.WinDLL("ntdll")
+        ntdll.NtQueryInformationProcess.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_void_p,
+                                                    ctypes.c_ulong, ctypes.POINTER(ctypes.c_ulong)]
+        ntdll.NtQueryInformationProcess.restype = ctypes.c_long
+        size = 1 << 16
+        buffer = ctypes.create_string_buffer(size)
+        got = ctypes.c_ulong(0)
+        if ntdll.NtQueryInformationProcess(handle, 60, buffer, size, ctypes.byref(got)) != 0:
+            return None
+        length = struct.unpack_from("<H", buffer.raw, 0)[0]
+        pointer = struct.unpack_from("<Q", buffer.raw, 8)[0]
+        return ctypes.wstring_at(pointer, length // 2) if pointer else ""
+    finally:
+        k.CloseHandle(handle)
+
+
+def _folder(path: str | Path) -> str:
+    return os.path.normcase(os.path.normpath(str(path))).rstrip("\\/")
+
+
+def engine_processes(user_data_dir: str | Path, *, processes: dict[int, tuple[int, str]] | None = None,
+                     read: Callable[[int], str | None] = command_line,
+                     when: Callable[[int], int | None] = began) -> list[EngineProcess]:
+    """Every engine process started on this engine folder: its --user-data-dir is the
+    folder, or the EBWebView folder the engine keeps inside it."""
+    folder = _folder(user_data_dir)
+    names = {folder, _folder(Path(folder) / "EBWebView")}
+    processes = all_processes() if processes is None else processes
+    out: list[EngineProcess] = []
+    for pid, (parent, exe) in processes.items():
+        if exe.lower() != ENGINE_EXE:
+            continue
+        said = read(pid)
+        found = _USER_DATA_DIR.search(said or "")
+        if not found or _folder(found.group(1) or found.group(2)) not in names:
+            continue
+        out.append(EngineProcess(pid, int(parent), when(pid), "--type=" not in (said or "")))
+    return out
+
+
+def under(roots: Iterable[int], processes: dict[int, tuple[int, str]]) -> list[int]:
+    """The roots and every engine process below them, the deepest first: a child is
+    ended before its parent."""
+    children: dict[int, list[int]] = {}
+    for pid, (parent, exe) in processes.items():
+        if exe.lower() == ENGINE_EXE:
+            children.setdefault(parent, []).append(pid)
+    order: list[int] = []
+    todo = [int(r) for r in roots]
+    while todo:
+        pid = todo.pop()
+        if pid in order:
+            continue
+        order.append(pid)
+        todo.extend(children.get(pid, []))
+    return list(reversed(order))
+
+
+def end_if_still(pid: int, when: int | None, *, code: int = EXIT_ENGINE_STUCK) -> bool:
+    """End one process, only while it is still the one looked at (the same time it began)."""
+    if sys.platform != "win32" or not pid:
+        return False
+    if when is not None and began(pid) != when:
+        return False
+    k = _kernel32()
+    handle = k.OpenProcess(PROCESS_TERMINATE, False, int(pid))
+    if not handle:
+        return False
+    try:
+        return bool(k.TerminateProcess(handle, int(code)))
+    finally:
+        k.CloseHandle(handle)
+
+
+def own_engine(user_data_dir: str | Path, *, me: int | None = None,
+               processes: dict[int, tuple[int, str]] | None = None,
+               read: Callable[[int], str | None] = command_line,
+               when: Callable[[int], int | None] = began) -> list[tuple[int, int | None]]:
+    """This window's own engine: every engine process on its folder whose parent is this
+    process, and the engine processes below them - (pid, began), children first."""
+    me = os.getpid() if me is None else me
+    processes = all_processes() if processes is None else processes
+    roots = [p.pid for p in engine_processes(user_data_dir, processes=processes, read=read, when=when)
+             if p.parent == me]
+    return [(pid, when(pid)) for pid in under(roots, processes)]
+
+
+def left_behind(user_data_dir: str | Path, *, processes: dict[int, tuple[int, str]] | None = None,
+                read: Callable[[int], str | None] = command_line,
+                when: Callable[[int], int | None] = began) -> list[tuple[int, int | None]]:
+    """The engine processes on this folder whose parent is no running program - gone, or
+    its pid now held by a process that began after the engine did - and the engine
+    processes below them, children first.  An engine whose parent runs (the Compass
+    Recorder, another open window) is never one of them."""
+    processes = all_processes() if processes is None else processes
+    roots = []
+    for one in engine_processes(user_data_dir, processes=processes, read=read, when=when):
+        parent_began = when(one.parent) if one.parent in processes else None
+        if parent_began is not None and (one.began is None or parent_began <= one.began):
+            continue                                # its parent runs, and began before it
+        roots.append(one.pid)
+    return [(pid, when(pid)) for pid in under(roots, processes)]
+
+
+class CloseGuard:
+    """The X always ends Compass (block 31, section 1).
+
+    Started at the WM_CLOSE that closes a window: if ``run`` has not returned
+    ``seconds`` later, it writes ONE log line, ends this window's own engine processes,
+    stops the data (``stop``) with ``stop_seconds`` to do it, and ends the process with
+    ``EXIT_ENGINE_STUCK``.  A normal close sets ``returned`` long before and the guard
+    does nothing - no line.  Its every action is a parameter, so a test ends nothing."""
+
+    def __init__(self, user_data_dir: str | Path, *, log: Any = None, stop: Callable[[], None] | None = None,
+                 seconds: float = CLOSE_GUARD_SECONDS, stop_seconds: float = GUARD_STOP_SECONDS,
+                 end_engine: Callable[[], Any] | None = None, gone: Callable[[], None] | None = None,
+                 exit: Callable[[int], Any] = os._exit) -> None:
+        self.user_data_dir = Path(user_data_dir)
+        self.log = log
+        self.stop = stop
+        self.seconds = float(seconds)
+        self.stop_seconds = float(stop_seconds)
+        self.end_engine = end_engine or self._end_own_engine
+        self.gone = gone
+        self.exit = exit
+        self.returned = threading.Event()
+        self.fired = threading.Event()
+        #: Set only if ``exit`` came back (a test's): the real one never does.
+        self.done = threading.Event()
+        self._thread: threading.Thread | None = None
+
+    def start(self) -> None:
+        """Counted from now: the WM_CLOSE.  A second X changes nothing."""
+        if self._thread is not None:
+            return
+        self._thread = threading.Thread(target=self._watch, name="compass-close-guard", daemon=True)
+        self._thread.start()
+
+    def _watch(self) -> None:
+        if self.returned.wait(self.seconds):
+            return
+        self.fire()
+
+    def fire(self) -> None:
+        self.fired.set()
+        if self.log is not None:
+            try:
+                self.log.warning(ENGINE_STUCK_LINE)
+            except Exception:  # noqa: BLE001 - the line is never why Compass stays alive
+                pass
+        try:
+            self.end_engine()
+        except Exception:  # noqa: BLE001
+            pass
+        if self.stop is not None:
+            stopping = threading.Thread(target=self._stop_quietly, name="compass-guard-stop", daemon=True)
+            stopping.start()
+            stopping.join(self.stop_seconds)
+        if self.gone is not None:
+            try:
+                self.gone()
+            except Exception:  # noqa: BLE001
+                pass
+        try:
+            self.exit(EXIT_ENGINE_STUCK)
+        finally:
+            self.done.set()
+
+    def _stop_quietly(self) -> None:
+        try:
+            self.stop()
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _end_own_engine(self) -> list[int]:
+        ended = []
+        for pid, when in own_engine(self.user_data_dir):
+            if end_if_still(pid, when):
+                ended.append(pid)
+        return ended
+
+
+def closing_marker(user_data_dir: str | Path, pid: int) -> Path:
+    """Beside the engine folder: this process is closing a window on it."""
+    return Path(user_data_dir).parent / f"engine-closing-{int(pid)}.json"
+
+
+def still_closing(user_data_dir: str | Path, *, when: Callable[[int], int | None] = began) -> list[int]:
+    """The Compass window processes closing a window on this engine folder right now: a
+    marker whose process is still the one that wrote it.  A marker left by a process
+    that has gone is removed."""
+    out = []
+    for marker in Path(user_data_dir).parent.glob("engine-closing-*.json"):
+        try:
+            said = json.loads(marker.read_text(encoding="utf-8"))
+            pid, wrote = int(said["pid"]), said.get("began")
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if pid == os.getpid():
+            continue
+        now = when(pid)
+        if now is not None and (wrote is None or int(wrote) == now):
+            out.append(pid)
+            continue
+        try:
+            marker.unlink()
+        except OSError:
+            pass
+    return out
+
+
+def clear_the_way(user_data_dir: str | Path, *, log: Any = None, wait: float = CLOSING_WAIT_SECONDS,
+                  closing: Callable[[], list[int]] | None = None,
+                  left: Callable[[], list[tuple[int, int | None]]] | None = None,
+                  end: Callable[[int, int | None], bool] = end_if_still,
+                  sleep: Callable[[float], None] = time.sleep) -> list[int]:
+    """Before a window's engine starts (block 31, section 1b): a Compass window still
+    closing on the same engine folder is waited for (up to ``wait`` seconds), then an
+    engine a closed window left behind is ended - so a new window never joins a stuck
+    engine.  Returns the pids ended."""
+    closing = closing or (lambda: still_closing(user_data_dir))
+    left = left or (lambda: left_behind(user_data_dir))
+    started = time.monotonic()
+    waited = closing()
+    while waited and closing() and time.monotonic() - started < wait:
+        sleep(0.2)
+    if waited and log is not None:
+        log.info(CLOSING_WAITED_LINE.format(seconds=time.monotonic() - started,
+                                            pids=", ".join(str(p) for p in waited)))
+    ended = [pid for pid, when in left() if end(pid, when)]
+    if ended and log is not None:
+        log.warning(LEFTOVER_LINE.format(pids=", ".join(str(p) for p in ended)))
+    return ended
+
+
 # ------------------------------------------------------------------ window --
 
 class FLASHWINFO(ctypes.Structure):
@@ -206,11 +563,17 @@ class WebViewWindow:
     def __init__(self, *, loader: Path, user_data_dir: Path, placement_file: Path | None = None,
                  title: str = "GW2 Compass", on_ready: Callable[[], None] | None = None,
                  minimised: bool = False, hide_on_close: bool = False,
-                 size: tuple[int, int] = FIRST_SIZE) -> None:
+                 size: tuple[int, int] = FIRST_SIZE, log: Any = None,
+                 stop_data: Callable[[], None] | None = None) -> None:
         if sys.platform != "win32":
             raise RuntimeError("the Compass window needs Windows")
         self.loader = loader
         self.user_data_dir = Path(user_data_dir)
+        #: Where the close guard and the start's clearing write their lines, and what
+        #: stops the window's data when the guard has to end Compass (block 31, 1).
+        self.log = log
+        self.stop_data = stop_data
+        self.close_guard: CloseGuard | None = None
         self.placement_file = placement_file
         self.title = title
         self.on_ready = on_ready
@@ -331,6 +694,15 @@ class WebViewWindow:
             user32.SetForegroundWindow(hwnd)
             return 0
         if message == WM_CLOSE:
+            # The X always ends Compass (block 31, section 1): the guard is counted from
+            # this moment and started before anything that could wait; the window goes
+            # from the screen at once, whatever the engine does next; then the engine's
+            # Close as before - which a stuck engine held for 35 s and more.
+            guard = getattr(self, "close_guard", None)
+            if guard is not None:
+                self._say_closing()
+                guard.start()
+            _user32().ShowWindow(hwnd, SW_HIDE)
             self._save_placement()
             if self.controller:
                 _method(self.controller, CTRL_CLOSE)(self.controller)
@@ -341,6 +713,22 @@ class WebViewWindow:
             _user32().PostQuitMessage(0)
             return 0
         return _user32().DefWindowProcW(hwnd, message, wparam, lparam)
+
+    def _say_closing(self) -> None:
+        """This process is closing a window on its engine folder: a window started
+        meanwhile on the same folder waits for it (block 31, section 1b)."""
+        try:
+            closing_marker(self.user_data_dir, os.getpid()).write_text(
+                json.dumps({"pid": os.getpid(), "began": began(os.getpid()),
+                            "at": _dt.datetime.now(tz=_dt.timezone.utc).isoformat()}), encoding="utf-8")
+        except OSError:
+            pass
+
+    def _said_closed(self) -> None:
+        try:
+            closing_marker(self.user_data_dir, os.getpid()).unlink()
+        except OSError:
+            pass
 
     @staticmethod
     def _reload_key(key: int) -> bool:
@@ -397,6 +785,32 @@ class WebViewWindow:
         ole32.CoInitializeEx(None, COINIT_APARTMENTTHREADED)
         os.environ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = BROWSER_ARGUMENTS
         self.user_data_dir.mkdir(parents=True, exist_ok=True)
+        # Before this window's engine starts: never join an engine a closed window left
+        # behind (block 31, section 1b).  Clearing the way is never why a window does
+        # not open.
+        try:
+            clear_the_way(self.user_data_dir, log=self.log)
+        except Exception as exc:  # noqa: BLE001
+            if self.log is not None:
+                self.log.debug("could not look for a web engine left behind: %s", exc)
+        if not self.hide_on_close:
+            self.close_guard = CloseGuard(self.user_data_dir, log=self.log, stop=self.stop_data,
+                                          gone=self._said_closed)
+        try:
+            return self._run()
+        finally:
+            guard = self.close_guard
+            if guard is not None:
+                guard.returned.set()
+                if guard.fired.is_set():
+                    # The guard is ending Compass: the engine's Close came back only
+                    # because its processes were ended.  Its exit, and its exit code,
+                    # are the end - not a normal return from here.
+                    guard.done.wait(guard.stop_seconds + 5.0)
+            self._said_closed()
+
+    def _run(self) -> str | None:
+        user32, kernel32 = _user32(), ctypes.windll.kernel32
 
         WNDPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t)
         wndproc = WNDPROC(lambda h, m, w, l: self._wndproc(h, m, w, l))
@@ -444,4 +858,6 @@ class WebViewWindow:
 
 
 __all__ = ["WebViewWindow", "ensure_loader", "loader_path", "runtime_installed", "RuntimeMissing", "LOADER_VERSION",
-           "LOADER_SHA256", "RUNTIME_DOWNLOAD", "BROWSER_ARGUMENTS"]
+           "LOADER_SHA256", "RUNTIME_DOWNLOAD", "BROWSER_ARGUMENTS", "CloseGuard", "EngineProcess", "clear_the_way",
+           "engine_processes", "left_behind", "own_engine", "still_closing", "ENGINE_STUCK_LINE", "LEFTOVER_LINE",
+           "EXIT_ENGINE_STUCK"]

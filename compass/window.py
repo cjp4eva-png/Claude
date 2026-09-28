@@ -74,10 +74,12 @@ def run_window(settings: Settings, *, path: str = "/", logger: Any = None, state
             from .viewer import cache_root
 
             loader = webview.ensure_loader(cache_root(settings, "webview2").parent)
+            # The X always ends Compass (block 31, section 1): if the engine's Close does
+            # not come back, the window's guard stops the data itself and ends the program.
             window = webview.WebViewWindow(loader=loader, user_data_dir=state_path(settings, "window", "engine-profile"),
                                            placement_file=state_path(settings, "window", placement),
                                            title=title, minimised=bool(at_logon), hide_on_close=hide_on_close,
-                                           size=size or webview.FIRST_SIZE)
+                                           size=size or webview.FIRST_SIZE, log=state.log, stop_data=state.stop)
             # The page asks for a flash through the server, which is in this
             # process: a page cannot reach a window handle by itself.
             state.flash_the_taskbar = window.flash
