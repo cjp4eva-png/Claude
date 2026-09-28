@@ -217,31 +217,41 @@ class PeerMerge:
         row = (self.merged.setdefault("machines", {})).setdefault(machine, {})
         taken: dict[str, int] = {name: int(n) for name, n in (row.get("track") or {}).items()}
         rows = 0
+        from .follow import Place, as_copied, follow, replaced_words
+
         for name, size in days:
             known = int(taken.get(name) or 0)
-            if size <= known:
+            if size == known:
                 continue
+            # Where taking stands: the bytes taken of the NAS file, and this PC's copy of
+            # them - its first line and its last.  A NAS file written anew is noticed by
+            # what it is, not by its size, and none of the lines the copy holds is taken
+            # again (block 31, section 4; THE list item 168): a smaller one was read from
+            # its start, a larger one from the old count.
+            mine = own_folder(self.state, machine) / name
+            copied = as_copied(mine)
+            place = copied if copied.where == known else Place(where=known)
 
-            def read(p: str, known: int = known, size: int = size) -> bytes:
-                with open(p, "rb") as handle:
-                    handle.seek(known)
-                    return handle.read(size - known)
+            def read(p: str, place=place):  # noqa: ANN001, ANN202
+                return follow(p, place)
 
             try:
-                chunk = nas.look(source_dir / name, read, seconds=30)
+                now, got = nas.look(source_dir / name, read, seconds=30)
             except OSError:
                 continue
-            whole = chunk[:chunk.rfind(b"\n") + 1]
-            if not whole:
+            if got.replaced and (got.lines or not got.matched):
+                self.log.info("%s", replaced_words(f"the track from {machine} {name}", got))
+            if got.data:
+                try:
+                    append_bytes(mine, got.data)
+                except OSError as exc:
+                    self.log.warning("the track from %s could not be kept %s", machine,
+                                     fields(day=name, error=str(exc)))
+                    continue
+            if now.where == known and not got.data:
                 continue
-            try:
-                append_bytes(own_folder(self.state, machine) / name, whole)
-            except OSError as exc:
-                self.log.warning("the track from %s could not be kept %s", machine,
-                                 fields(day=name, error=str(exc)))
-                continue
-            taken[name] = known + len(whole)
-            rows += whole.count(b"\n")
+            taken[name] = now.where
+            rows += got.data.count(b"\n")
         present = {name for name, _ in days}
         if taken or row.get("track"):
             row["track"] = {name: n for name, n in taken.items() if name in present}

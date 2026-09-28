@@ -805,20 +805,7 @@ class LocalCopy:
             target = target_dir / day.name
 
             def put(_: str, day: Path = day, target: Path = target) -> int:
-                target.parent.mkdir(parents=True, exist_ok=True)
-                there = target.stat().st_size if target.is_file() else 0
-                size = day.stat().st_size
-                if there >= size:
-                    return 0
-                with day.open("rb") as source:
-                    source.seek(there)
-                    chunk = source.read(size - there)
-                whole = chunk[:chunk.rfind(b"\n") + 1]
-                if not whole:
-                    return 0
-                with target.open("ab") as out:
-                    out.write(whole)
-                return whole.count(b"\n")
+                return self._append_what_is_new(day, target, "this PC's track")
 
             sent += int(nas.look(target_dir, put, seconds=LIST_SECONDS, again=True) or 0)
         self._forget_the_old_track(target_dir)
@@ -845,24 +832,32 @@ class LocalCopy:
             target = target_dir / day.name
 
             def put(_: str, day: Path = day, target: Path = target) -> int:
-                target.parent.mkdir(parents=True, exist_ok=True)
-                there = target.stat().st_size if target.is_file() else 0
-                size = day.stat().st_size
-                if there >= size:
-                    return 0
-                with day.open("rb") as source:
-                    source.seek(there)
-                    chunk = source.read(size - there)
-                whole = chunk[:chunk.rfind(b"\n") + 1]
-                if not whole:
-                    return 0
-                with target.open("ab") as out:
-                    out.write(whole)
-                return whole.count(b"\n")
+                return self._append_what_is_new(day, target, "this PC's DRF raw file")
 
             sent += int(nas.look(target_dir, put, seconds=LIST_SECONDS, again=True) or 0)
         self.record["drf_raw_sent"] = int(self.record.get("drf_raw_sent") or 0) + sent
         return sent
+
+    def _append_what_is_new(self, day: Path, target: Path, what: str) -> int:
+        """The source's new whole lines appended to its copy on the NAS, byte for byte.
+
+        The copy is what was taken of the source, so it says where taking stands: its
+        size, its first line and its last.  Followed by the one rule every follower of a
+        growing file shares (block 31, section 4; THE list item 168): a source written
+        anew is noticed by what it is, not by its size - it used to be read on from the
+        copy's size, so a rewritten, larger source would have put its own tail on the
+        NAS a second time - and none of its lines the copy holds is sent again."""
+        from .follow import as_copied, follow, replaced_words
+
+        target.parent.mkdir(parents=True, exist_ok=True)
+        _, taken = follow(day, as_copied(target))
+        if taken.replaced and (taken.lines or not taken.matched):
+            self.log.info("%s", replaced_words(f"{what} {day.name}", taken))
+        if not taken.data:
+            return 0
+        with target.open("ab") as out:
+            out.write(taken.data)                  # a cut line on the NAS is finished first
+        return taken.data.count(b"\n")
 
     def _forget_the_old_track(self, target_dir: Path) -> None:
         """A NAS day file older than a week that the recorder has taken whole goes."""

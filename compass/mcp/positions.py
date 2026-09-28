@@ -25,37 +25,36 @@ class Positions:
     """Where each character has stood, from Compass's positions (state/positions/<day>.jsonl).
 
     Each day's file is read once and kept; today's, which grows every second
-    while he plays, is read again from where the last read stopped.
+    while he plays, is read again from where the last read stopped - and a day file
+    written anew is read whole again (block 31, section 4).
     """
 
     def __init__(self, folder: str | Path) -> None:
         self.folder = Path(folder)
-        self._days: dict[str, tuple[int, int, dict[str, dict[int, list[str]]]]] = {}
+        self._days: dict[str, tuple[Any, dict[str, dict[int, list[str]]]]] = {}
         self._lock = threading.Lock()
 
     def _read(self, path: Path) -> dict[str, dict[int, list[str]]]:
-        """{character: {map id: [first seen, last seen]}} for one day's file."""
-        try:
-            stat = path.stat()
-        except OSError:
-            return {}
+        """{character: {map id: [first seen, last seen]}} for one day's file.
+
+        Followed by the one rule every follower of a growing file shares (block 31,
+        section 4): only the new whole lines are read, and a file written anew is
+        noticed by what it is, not by its size - its summary is then worked out again
+        from the whole of it."""
+        from ..follow import Place, follow
+
         key = path.name
         with self._lock:
             held = self._days.get(key)
-        start, found = 0, {}
-        if held is not None:
-            if held[1] == stat.st_size:
-                return held[2]
-            if held[1] < stat.st_size:
-                start, found = held[1], {c: {m: list(v) for m, v in maps.items()} for c, maps in held[2].items()}
+        place, found = (held[0], held[1]) if held is not None else (Place(), {})
         try:
-            with path.open("rb") as handle:
-                handle.seek(start)
-                data = handle.read()
+            now, taken = follow(path, place, whole_when_replaced=True)
         except OSError:
-            return held[2] if held else {}
-        end = data.rfind(b"\n") + 1
-        for raw in data[:end].decode("utf-8", "replace").splitlines():
+            return found
+        if held is not None and not taken.lines and not taken.replaced:
+            return found
+        found = {} if taken.replaced else {c: {m: list(v) for m, v in maps.items()} for c, maps in found.items()}
+        for raw in (line.decode("utf-8", "replace") for line in taken.lines):
             who = _CHARACTER.search(raw)
             where = _MAP.search(raw)
             when = _AT.search(raw)
@@ -72,7 +71,7 @@ class Positions:
             if stamp and stamp > seen[1]:
                 seen[1] = stamp
         with self._lock:
-            self._days[key] = (stat.st_mtime_ns, start + end, found)
+            self._days[key] = (now, found)
         return found
 
     def everywhere(self) -> dict[str, dict[int, list[str]]]:

@@ -5930,30 +5930,28 @@ class AppState:
         writes on this PC, from where the file ends when the window opens, and
         puts each new line on the judging's queue the moment it is there - no NAS
         between them, and the following never waits for the judging (block 29,
-        section 1)."""
+        section 1).
+
+        A record written anew under it - the map fill rewrote it 96 KB larger on 27
+        September and its last 96 KB were read again as new (THE list item 168) - is
+        noticed by what it is, not by its size, and none of its old lines is taken
+        again: one rule, ``follow.follow``, with every other follower of a growing file
+        (block 31, section 4)."""
         from .droprecord import record_path
+        from .follow import Follower, replaced_words
 
         path = record_path(self.settings.storage.state_directory)
 
         def run() -> None:
-            where = path.stat().st_size if path.is_file() else 0
-            rest = b""
+            follower = Follower(path)
             while not self._stop.wait(0.25):
                 try:
-                    size = path.stat().st_size if path.is_file() else 0
-                    if size < where:
-                        where = 0                       # a new file: from its start
-                    if size == where:
-                        continue
-                    with path.open("rb") as handle:
-                        handle.seek(where)
-                        chunk = rest + handle.read(size - where)
-                    where = size
+                    taken = follower.read()
                 except OSError:
                     continue
-                lines = chunk.split(b"\n")
-                rest = lines.pop()
-                for raw in lines:
+                if taken.replaced:
+                    self.log.info("%s", replaced_words("the drop record", taken))
+                for raw in taken.lines:
                     try:
                         line = json.loads(raw)
                     except ValueError:
