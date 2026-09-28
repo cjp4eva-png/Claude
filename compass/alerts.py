@@ -33,7 +33,7 @@ from .everywhere import NOT_PRICED
 import datetime as _dt
 import json
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
@@ -273,48 +273,6 @@ def louder(fired: Fired) -> Fired:
     return Fired(**{**fired.to_dict_kwargs(), "rule": None, "sound": "", "silent_because": LOUDER})
 
 
-@dataclass
-class Burst:
-    """The burst a drop heard at once belongs to (block 17, section 6): the drops of
-    it that cleared a threshold so far, in the order they landed."""
-
-    started: _dt.datetime | None = None
-    members: list[tuple[Any, Event]] = field(default_factory=list)
-    landed: int = 0
-
-
-def at_once(events: Sequence[tuple[Event, Verdict]], alerts: Alerts, burst: Burst, *,
-            have_sound: Any = None) -> list[Fired]:
-    """What the alerts do about drops the moment they are heard (block 17, section 6).
-
-    Each row is judged exactly as ``evaluate`` judges it, every silence with its
-    reason, and by ``evaluate``'s own burst rule over the burst as it stands - so what
-    one drop decides the moment it lands is what the day judged whole says of it at
-    that moment (block 29, section 2).  The one that sounds is the most valuable of
-    the burst so far: a louder one interrupts; a quieter one is silent."""
-    ordered = sorted(events, key=lambda pair: (pair[0].occurred_at, pair[0].id))
-    out = [_judge(event, verdict, alerts, have_sound=have_sound) for event, verdict in ordered]
-    mine = []
-    for index, (event, _) in enumerate(ordered):
-        if not out[index].sounded:
-            continue
-        at = event.at()
-        if at is None:
-            continue
-        if burst.started is None or (at - burst.started) > BURST:
-            burst.started, burst.members = at, []
-        burst.landed += 1
-        rank = (burst.landed, index)
-        burst.members.append((rank, event))
-        mine.append((index, rank))
-    if mine:
-        best = loudest(burst.members)
-        for index, rank in mine:
-            if rank != best:
-                out[index] = louder(out[index])
-    return sorted(out, key=lambda one: (one.at, -(one.worth or 0)))
-
-
 #: Why a thing that is not an item never sounds.  "Not a drop: it is not a drop"
 #: told him nothing, and it was what Astral Acclaim, Volatile Magic and Unbound
 #: Magic all read.  Every other reason on that list says something; so does this.
@@ -502,7 +460,7 @@ def read_log(state_dir: str | Path, *, limit: int = 200,
     return out
 
 
-__all__ = ["Alerts", "Rule", "Fired", "evaluate", "at_once", "Burst", "one_item", "bursts", "loudest", "louder",
+__all__ = ["Alerts", "Rule", "Fired", "evaluate", "one_item", "bursts", "loudest", "louder",
            "LogFile", "write_log", "write_watch_met", "read_log",
            "KIND_DROP", "KIND_WATCH", "HOW_MANY", "BURST",
            "OFF", "UNDER", "NO_PRICE", "NOT_TRADABLE", "LOUDER", "NO_SOUND", "NOT_A_DROP",

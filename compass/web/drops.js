@@ -196,9 +196,15 @@
     var have = (d.days || []).some(function (one) { return one.day === day; });
     var q = ["day=" + encodeURIComponent(day), "after=" + encodeURIComponent(state.newest),
              "have=" + (have ? 1 : 0)];
-    if (state.filter) q.push("which=" + encodeURIComponent(state.filter));
-    if (state.search) q.push("search=" + encodeURIComponent(state.search));
-    if (state.worth) q.push("at_least=" + state.worth);
+    // The view the page shows, never the question he has just asked (block 31, section
+    // 6a): while a search of every day ran, its words went up with the old view's append
+    // question and the heading written for the search sat over rows that were not the
+    // search's ("today · 49 of 106,140 recorded" over today's unfiltered rows, for the
+    // 111 s it ran).  The view keeps its own heading until the search's rows replace it.
+    var which = d.which || "", search = d.search || "", worth = d.at_least || 0;
+    if (which) q.push("which=" + encodeURIComponent(which));
+    if (search) q.push("search=" + encodeURIComponent(search));
+    if (worth) q.push("at_least=" + worth);
     q.push("from=" + encodeURIComponent(d.since || ""), "to=" + encodeURIComponent(d.until || ""),
            "shown=" + (d.shown || 0), "drops=" + (d.drops || 0));
     if (d.searched) q.push("every=1");

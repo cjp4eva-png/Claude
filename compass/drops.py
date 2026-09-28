@@ -123,6 +123,9 @@ WENT_INTO_THE_FORGE = "used: it went into the Mystic Forge"
 #: The game names the key by the box: "Black Lion Chest Key" ("This key will unlock
 #: one Black Lion Chest", its own description).
 USED_IT_OPENED = "used: it opened {name}"
+#: A wallet currency that arrived with nothing in its message to say where from (block 31,
+#: section 6c): said in place, never a blank - as a thing that left says it of itself.
+CURRENCY_FROM_NOT_SAID = "the feed does not say where it came from"
 KEY_OF = "{name} Key"
 #: A salvage-o-matic never leaves the bags: its fee does, in the salvage's message
 #: - 3, 30 or 60 copper a piece (Copper-Fed, Runecrafter's, Silver-Fed).
@@ -1539,6 +1542,21 @@ def _currency(event: Event, siblings: Sequence[Event], item_types: Mapping[int, 
         return Verdict(KIND_SPENT, says=f"spent {abs(event.quantity):,} {event.name}")
     if event.source_name:
         return Verdict(kind, says=f"out of {event.source_name}")
+    # Out of the box that opened in its message, in the words the item rows out of that
+    # box use (block 31, section 6c; THE list item 170): +27 Festival Tokens from three
+    # Zephyrite Supply Boxes read "a wallet currency" and nothing after it - the feed
+    # names no source for a currency, and a currency row never asked its message.
+    if event.quantity > 0:
+        made = made_by(event, siblings, item_types, recipes)
+        box = made.container if made is not None and made.how == "opened" else None
+        if box is None:
+            boxes = [s for s in one_message(event, siblings) if s.entity_kind == "item" and s.quantity < 0
+                     and str((item_types or {}).get(int(s.entity_id or 0), "")) == CONTAINER]
+            box = boxes[0] if boxes else None
+        if box is not None:
+            return Verdict(kind, says=f"opened: {box.name or f'item {box.entity_id}'}")
+    if kind == KIND_CURRENCY and event.quantity > 0:
+        return Verdict(kind, says=CURRENCY_FROM_NOT_SAID)        # never a blank: missing data says so
     return Verdict(kind, says="")
 
 

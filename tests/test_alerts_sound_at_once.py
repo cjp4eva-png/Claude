@@ -22,11 +22,10 @@ import unittest
 from types import SimpleNamespace
 
 from compass import drf, droprecord
-from compass.alerts import LOUDER, NOT_YET, Alerts, Burst, Rule, at_once, read_log
+from compass.alerts import LOUDER, NOT_YET, Alerts, Rule, read_log
 from compass.graph.model import Item
 from compass.server import AppState
 from tests.compass_support import make_settings, temp_root
-from tests.test_drop_alerts import a_drop, an_event
 from tests.test_the_drop_record import message
 
 UTC = _dt.timezone.utc
@@ -199,21 +198,24 @@ class AboveAThresholdTests(unittest.TestCase):
 
 
 class OneSoundPerBurstAtOnceTests(unittest.TestCase):
+    # Block 31, section 6b: these ran on alerts.at_once, a second copy of the burst rule the
+    # window no longer called (today's kept day judges every landing).  The first now runs
+    # on the window's own path; the second ("every silence keeps its reason": a drop not
+    # yet confirmed waits and says so) is the third's truth on that path, so it went.
     def test_the_first_sounds_a_quieter_one_is_silent_and_a_louder_one_interrupts(self) -> None:
-        alerts = Alerts([Rule(1, True, 1000)])
-        burst = Burst()
-        first = at_once([(an_event(1, 50000), a_drop())], alerts, burst)
-        quieter = at_once([(an_event(2, 20000), a_drop())], alerts, burst)
-        louder = at_once([(an_event(3, 900000), a_drop())], alerts, burst)
+        app = a_window()
+        extra = {70001: ("Thing worth 500g", 50000000), 70002: ("Thing worth 200g", 20000000),
+                 70003: ("Thing worth 9,000g", 900000000)}
+        for cid, (name, worth) in extra.items():
+            app.graph.reference.items[cid] = Item(id=cid, name=name, type="Trophy", rarity="Exotic", level=0,
+                                                  vendor_value=0, flags=frozenset(), icon="")
+            app.graph.market.prices[cid] = SimpleNamespace(buy_price=worth)
+        first = app.heard_at_once(a_line(message(now_stamp(-3), {70001: 1}), ordinal=1))
+        quieter = app.heard_at_once(a_line(message(now_stamp(-2), {70002: 1}), ordinal=2))
+        louder = app.heard_at_once(a_line(message(now_stamp(-1), {70003: 1}), ordinal=3))
         self.assertTrue(first[0].sounded)
         self.assertEqual(LOUDER, quieter[0].silent_because)
         self.assertTrue(louder[0].sounded, "a louder one interrupts")
-
-    def test_every_silence_keeps_its_reason(self) -> None:
-        alerts = Alerts([Rule(1, True, 1000)])
-        said = at_once([(an_event(1, 50000), a_drop(confirmed=False, waiting="seen in game, not yet confirmed"))],
-                       alerts, Burst())
-        self.assertEqual(NOT_YET, said[0].silent_because)
 
     def test_a_thing_he_already_held_waits_for_the_next_read_and_says_so(self) -> None:
         app = a_window()

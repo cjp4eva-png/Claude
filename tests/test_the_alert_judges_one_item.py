@@ -8,19 +8,26 @@ two pieces salvaged in one breath.  One Glob never reaches 1g.  Every comparison
 of a drop against a threshold, or of one drop against another in a burst, now
 uses the unit of the one pricing (droprecord.drop_price); what is written down
 keeps how many came and what the row is worth.  Each case runs through both
-judges: the day's (``evaluate``) and the one at the moment a drop is heard
-(``at_once``).
+judges: the day's (``evaluate``) and the one at the moment a drop is heard - a
+window hearing each row as a message of the game, judged as it lands in today's
+kept day (``AppState.heard_at_once``; block 31, section 6b: the copy of the burst
+rule the window no longer ran, ``alerts.at_once``, is gone, and this is the path
+that runs).
 """
 
 from __future__ import annotations
 
+import datetime as _dt
 import unittest
+from types import SimpleNamespace
 
-from compass.alerts import LOUDER, UNDER, Alerts, Burst, Rule, at_once, evaluate, one_item
+from compass.alerts import LOUDER, UNDER, Alerts, Rule, evaluate, one_item
 from compass.blackbox import Event
+from compass.graph.model import Item
 from tests.test_drop_alerts import a_drop
 
 ECTO, DUST, RIPPER = 19721, 24277, 36779
+NAMES = {ECTO: "Glob of Ectoplasm", DUST: "Pile of Crystalline Dust", RIPPER: "Apothecary's Krait Ripper"}
 
 
 def his_rules() -> Alerts:
@@ -38,14 +45,54 @@ def a_row(item: int, name: str, quantity: int, unit: int, *, at: str = "2026-09-
                  unit_price_copper=unit, price_basis="what buyers pay")
 
 
+def heard(rows: list[Event]) -> dict:
+    """The same rows heard by a window, one message each, a second apart and in the order
+    given, each priced at its unit; what today's kept day decided for each row at the end."""
+    from compass.server import AppState
+    from tests.compass_support import make_settings, temp_root
+    from tests.test_alerts_sound_at_once import a_ledger_read, a_line, a_read
+    from tests.test_the_drop_record import message
+
+    # One item has one price at a time on the live path: a row of the same item at another
+    # unit (the one glob at 1g beside six at 17s) is heard as an item of its own.
+    live: list[int] = []
+    units: dict[int, int] = {}
+    for n, row in enumerate(rows):
+        cid = row.entity_id if units.get(row.entity_id, row.unit_price_copper) == row.unit_price_copper \
+            else row.entity_id * 100 + n
+        units[cid] = row.unit_price_copper
+        live.append(cid)
+    items = {cid: Item(id=cid, name=NAMES.get(cid, NAMES.get(cid // 100, "")), type="CraftingMaterial",
+                       rarity="Exotic", level=0, vendor_value=0, flags=frozenset(), icon="") for cid in units}
+    app = AppState(make_settings(temp_root()))
+    app.graph = SimpleNamespace(
+        reference=SimpleNamespace(items=items, currencies={1: "Coin"}, currency_icons={}),
+        market=SimpleNamespace(prices={cid: SimpleNamespace(buy_price=unit) for cid, unit in units.items()}),
+        tradable=lambda item: (True, "tradable"))
+    a_read(app, {})                                          # he held none of them
+    a_ledger_read(app)
+    Alerts(his_rules().rules, path=Alerts.file(app.settings.storage.state_directory)).save()
+    sounds = Alerts.sounds_dir(app.settings.storage.state_directory)
+    sounds.mkdir(parents=True, exist_ok=True)
+    for name in ("levelup.wav", "rune.wav", "jewel.wav"):
+        (sounds / name).write_bytes(b"RIFF")
+    start = _dt.datetime.now(tz=_dt.timezone.utc) - _dt.timedelta(seconds=30)
+    for n, row in enumerate(rows):
+        at = start + _dt.timedelta(seconds=n)
+        stamp = at.strftime("%Y-%m-%dT%H:%M:%S.") + f"{at.microsecond:06d}0Z"
+        app.heard_at_once(a_line(message(stamp, {live[n]: row.quantity}), ordinal=n + 1))
+    back = {cid: rows[n].entity_id for n, cid in enumerate(live)}
+    return {(back.get(f.item_id, f.item_id), f.quantity): f for f in app.judge_today()}
+
+
 def both(rows: list[Event]) -> dict[str, list]:
     """What each judge does with the same rows, in the order they are given."""
     pairs = [(row, a_drop()) for row in rows]
     by_key = lambda fired: {(f.item_id, f.quantity): f for f in fired}  # noqa: E731
     day = by_key(evaluate(pairs, his_rules(), have_sound=lambda rule: True))
-    now = by_key(at_once(pairs, his_rules(), Burst(), have_sound=lambda rule: True))
+    now = heard(rows)
     return {"evaluate": [day[(r.entity_id, r.quantity)] for r in rows],
-            "at_once": [now[(r.entity_id, r.quantity)] for r in rows]}
+            "heard at once": [now[(r.entity_id, r.quantity)] for r in rows]}
 
 
 class OneItemNeverAStackTests(unittest.TestCase):
@@ -101,15 +148,20 @@ class OneItemNeverAStackTests(unittest.TestCase):
 
 
 class OneJudgeTests(unittest.TestCase):
-    """Both of the window's judges go through the one _judge; there is no rule for
+    """Both of the window's judges go through the one _judge - the day's (``evaluate``)
+    and today's kept day, which judges a drop as it lands; there is no rule for
     Ectoplasm alone."""
 
     def test_no_item_is_named_in_the_alerts(self) -> None:
         from pathlib import Path
 
-        said = (Path(__file__).resolve().parent.parent / "compass" / "alerts.py").read_text(encoding="utf-8")
+        root = Path(__file__).resolve().parent.parent / "compass"
+        said = (root / "alerts.py").read_text(encoding="utf-8")
         self.assertNotIn("19721", said)
-        self.assertEqual(2, said.count("_judge(event, verdict, alerts, have_sound=have_sound)"))
+        self.assertEqual(1, said.count("_judge(event, verdict, alerts, have_sound=have_sound)"))
+        kept = (root / "keptday.py").read_text(encoding="utf-8")
+        self.assertEqual(2, kept.count("_judge(entry.event, entry.verdict, "))
+        self.assertIn("groups = bursts(ranked)", kept)
 
 
 if __name__ == "__main__":
