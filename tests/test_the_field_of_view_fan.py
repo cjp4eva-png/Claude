@@ -7,6 +7,10 @@ of the game's window: 2 * atan(tan(fov / 2) * width / height), 16:9 where the wi
 not found, and said so.  For his 1.222 at 16:9 that is 102.5 degrees.  A soft wash in
 the mark's own rim colour, fading out at 15 % of the map's width; no fan without a
 facing or without a field of view.
+
+Block 31, section 3 (his pick of 28 September, "i want fan E"): 8 % of the map's width,
+the wash in the mark's own colour (--map-you) from 0.8 at the mark to 0.15 at the edge,
+and a 1.5 px line of the same colour round it.
 """
 
 from __future__ import annotations
@@ -90,11 +94,14 @@ PAGE = """<!doctype html><meta charset="utf-8">
   function look(name) {
     var fan = document.querySelector("#host .mapfan");
     var path = fan ? fan.querySelector("path") : null;
-    var stop = fan ? fan.querySelector("stop") : null;
+    var stops = fan ? fan.querySelectorAll("stop") : [];
+    var stop = stops.length ? stops[0] : null;
     result[name] = { fan: !!fan, shown: !!fan && fan.style.display !== "none", degrees: fan ? fan.dataset.fan : "",
                      d: path ? path.getAttribute("d") : "", transform: fan ? fan.style.transform : "",
                      note: fan ? (fan.getAttribute("data-note") || "") : "",
                      wash: stop ? stop.getAttribute("style") : "",
+                     edge: stops.length > 1 ? stops[1].getAttribute("style") : "",
+                     line: path ? (path.getAttribute("style") || "") : "",
                      under: !!fan && !!fan.nextElementSibling && fan.compareDocumentPosition(
                        document.querySelector("#host .mapyou")) === 4,
                      plain: document.querySelector("#host .mapyou").classList.contains("plain") };
@@ -151,12 +158,16 @@ class ThePageDrawsItTests(unittest.TestCase):
         self.assertEqual("102.5", east["degrees"])
         self.assertIn("rotate(90deg)", east["transform"])
         self.assertEqual("aspect assumed 16:9", east["note"])
-        # 15 % of the 400 px map: 60 px ahead, half of 102.5 degrees either side of straight up.
+        # 8 % of the 400 px map: 32 px ahead, half of 102.5 degrees either side of straight up.
         half = math.radians(102.5 / 2)
-        self.assertIn(f"L{-60 * math.sin(half):.1f},{-60 * math.cos(half):.1f}", east["d"])
+        self.assertIn(f"L{-32 * math.sin(half):.1f},{-32 * math.cos(half):.1f}", east["d"])
 
     def test_in_the_marks_own_colour_under_the_mark(self) -> None:
-        self.assertIn("var(--map-you-rim)", self.said["east"]["wash"])
+        east = self.said["east"]
+        self.assertIn("stop-color: var(--map-you); stop-opacity: 0.8", east["wash"])
+        self.assertEqual("stop-color: var(--map-you); stop-opacity: 0.15", east["edge"])
+        self.assertEqual("stroke: var(--map-you); stroke-width: 1.5px; stroke-linejoin: round", east["line"])
+        self.assertNotIn("--map-you-rim", east["wash"] + east["edge"] + east["line"])
         self.assertTrue(self.said["east"]["under"], "drawn before the mark: under it and its name")
 
     def test_no_fan_without_a_facing_or_a_field_of_view(self) -> None:

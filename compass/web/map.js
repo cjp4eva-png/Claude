@@ -29,11 +29,12 @@
   /* A tile on its way is asked for again this often, this many times (block 26,
      section 1): the window fetches it in its tile lane and answers at once. */
   var TILE_AGAIN_MS = 3000, TILE_TRIES = 20;
-  /* The fan (block 26, section 6): how far ahead it reaches, as a share of the
-     width of the map on screen - the game's wedge fades out about 55 px from the
-     marker on its 385 px minimap - and how strong its wash is at the mark, in the
-     mark's own rim colour, fading to nothing at its edge. */
-  var FAN_REACH = 0.15, FAN_WASH = 0.55;
+  /* The fan (block 26, section 6; his words of 27 September: "make the fan not stick
+     out so far out and the color more visible"): how far ahead it reaches, as a share
+     of the width of the map on screen; how strong its wash is at the mark and at its
+     edge, where it no longer fades to nothing; and how wide the solid line round its
+     edge is (0: none).  Both in the mark's own colour, --map-you. */
+  var FAN_REACH = 0.08, FAN_WASH = 0.8, FAN_WASH_EDGE = 0.15, FAN_EDGE_PX = 1.5;
   var fans = 0;
 
   function node(tag, cls, text) {
@@ -695,8 +696,10 @@
      soft wash from the mark's centre along the way the CHARACTER faces (his words, 23
      September: "it just makes it easier for me to see which way the character is
      facing"), as wide as the game shows him - its own field of view, widened by the
-     shape of his screen - fading to nothing at FAN_REACH of the map's width, in the
-     mark's own rim colour.  Drawn with the mark, turned and moved with it. */
+     shape of his screen - reaching FAN_REACH of the map's width, its wash in the mark's
+     own colour from FAN_WASH at the mark to FAN_WASH_EDGE at its end, with a thin line
+     of the same colour round it (fan E, his pick of 28 September: "i want fan E";
+     block 31, section 3).  Drawn with the mark, turned and moved with it. */
   Engine.prototype.fan = function () {
     var made = svg("svg", "mapfan");
     made.setAttribute("width", "1");
@@ -709,16 +712,20 @@
     wash.setAttribute("gradientUnits", "userSpaceOnUse");
     wash.setAttribute("cx", "0");
     wash.setAttribute("cy", "0");
-    [["0", FAN_WASH], ["1", 0]].forEach(function (stop) {
+    [["0", FAN_WASH], ["1", FAN_WASH_EDGE]].forEach(function (stop) {
       var s = svg("stop");
       s.setAttribute("offset", stop[0]);
-      s.setAttribute("style", "stop-color: var(--map-you-rim); stop-opacity: " + stop[1]);
+      s.setAttribute("style", "stop-color: var(--map-you); stop-opacity: " + stop[1]);
       wash.appendChild(s);
     });
     defs.appendChild(wash);
     made.appendChild(defs);
     var path = svg("path");
     path.setAttribute("fill", "url(#" + id + ")");
+    if (FAN_EDGE_PX > 0) {
+      path.setAttribute("style", "stroke: var(--map-you); stroke-width: " + FAN_EDGE_PX + "px; " +
+                                 "stroke-linejoin: round");
+    }
     made.appendChild(path);
     made.style.display = "none";
     return made;
