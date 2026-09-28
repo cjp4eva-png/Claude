@@ -38,6 +38,16 @@ as the position's own metres - settled on his own data, 95,578 packets of 18 to
 21 September - so the one conversion in ``compass.maps.position`` turns both.  A
 vector of nothing (the game has not said) is no facing at all.
 
+**The reading is the packet** (block 30; list item 172).  The window on the PC he
+plays on read the game here into a Position of its own making - the metres, the
+facing and the continent, and none of what block 16 and block 26 added to the
+packet - so his CHINO-DESKTOP window answered ``"fov": null, "fan": null`` with
+the game running (27 September, 22:4x) while a window fed by packets drew the
+fan.  Now ``look`` makes the packet the window sends (compass.maps.sender's
+``packet_of``, the game window's size from the same ``GameWindow``) and reads it
+as the recorder reads a packet: one rule for what a game block is, wherever it
+is read.
+
 Nothing in this module writes anything, and on a PC where the game is not
 running there is simply no block to read: ``look`` answers None and the screens
 fall back to Black Box's packets exactly as before.
@@ -48,6 +58,7 @@ from __future__ import annotations
 import datetime as _dt
 import json
 import struct
+import time
 from typing import Any, Callable
 
 #: What the whole block is, in bytes.  Windows hands out a page at a time, so a
@@ -108,11 +119,84 @@ UI_BITS: tuple[tuple[str, int], ...] = (
 #: What the card says this position came from.
 FROM_THIS_PC = "this PC's game"
 
+#: How often the game's window is looked for again: its size can change, and a look
+#: walks every window on the PC (block 26, section 6).
+WINDOW_EVERY_SECONDS = 10.0
+
 
 def _utc_now() -> _dt.datetime:
     from gw2api.clock import utc_now
 
     return utc_now()
+
+
+def game_window_size(process_id: int) -> tuple[int | None, int | None]:
+    """The game's own window on this PC - the biggest visible top-level window of the
+    process the shared block names - and its client area in pixels; (None, None)
+    where there is none (block 26, section 6: the fan's width follows the screen's
+    shape)."""
+    import os
+
+    if not process_id or os.name != "nt":
+        return None, None
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        found: list[tuple[int, int, int]] = []
+        each = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+        def look(hwnd, _):  # noqa: ANN001, ANN202
+            owner = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+            if owner.value == int(process_id) and user32.IsWindowVisible(hwnd):
+                rect = wintypes.RECT()
+                if user32.GetClientRect(hwnd, ctypes.byref(rect)):
+                    found.append((rect.right - rect.left, rect.bottom - rect.top, int(hwnd or 0)))
+            return True
+
+        user32.EnumWindows(each(look), 0)
+    except Exception:  # noqa: BLE001 - a window not found is the assumed shape, never a lost packet
+        return None, None
+    best = max(found, default=None, key=lambda f: f[0] * f[1])
+    if best is None or best[0] <= 0 or best[1] <= 0:
+        return None, None
+    return int(best[0]), int(best[1])
+
+
+class GameWindow:
+    """The game's window's client area, looked up again every WINDOW_EVERY_SECONDS or
+    when the block names another process: the one rule the packet the window sends
+    (compass.maps.sender) and the window's own reading (``Reader.look``) both take
+    the fan's width and height from (block 26, section 6; block 30)."""
+
+    def __init__(self, *, clock: Callable[[], float] | None = None) -> None:
+        self.clock = clock or time.monotonic
+        self._kept: tuple[int, float, tuple[int | None, int | None]] | None = None
+
+    def size(self, block: Any) -> tuple[int | None, int | None]:
+        pid = int(getattr(block, "process_id", 0) or 0)
+        kept = self._kept
+        if kept is not None and kept[0] == pid and self.clock() - kept[1] < WINDOW_EVERY_SECONDS:
+            return kept[2]
+        size = game_window_size(pid)
+        self._kept = (pid, self.clock(), size)
+        return size
+
+
+def position_of(block: Any, machine: str, at: _dt.datetime,
+                size: tuple[int | None, int | None] = (None, None)) -> Any:
+    """The game's block as a Position read on this PC: the packet the window sends of
+    it (``packet_of``: every field, the field of view and the window's size among
+    them), read as the recorder reads a packet, and saying it came from this PC's
+    game (block 30).  None where the packet would not be a position either."""
+    from .position import Position
+    from .sender import packet_of
+
+    packet = packet_of(block, machine, at, size)
+    packet["source"] = FROM_THIS_PC
+    return Position.from_payload(packet, arrived_at=packet["at"])
 
 
 class Block:
@@ -403,6 +487,8 @@ class Reader:
         self._map: Any = None
         self._tick = 0
         self._tick_at: _dt.datetime | None = None
+        #: The game's window, for the fan's shape: the packet's own rule (block 30).
+        self.game_window = GameWindow()
         #: What the last read said, for a screen that asks twice in one pass.
         self.last: Any = None
 
@@ -457,28 +543,20 @@ class Reader:
 
         The answer is an ordinary :class:`compass.maps.position.Position`, so every
         screen and every sum that already reads a packet reads this the same way -
-        with ``source`` saying it came from the game on this PC.
+        with ``source`` saying it came from the game on this PC.  It is the packet
+        itself (``position_of``): the facing he asked for on 20 September, and the
+        field of view and the game window's size the fan is drawn from (block 30).
         """
-        from .position import Position
-
         block = self.block()
         if block is None or not block.playing or not self.ticking(block):
             self.last = None
             return None
-        x, y, z = block.metres
-        at = self.now().isoformat()
-        found = block.continent
-        self.last = Position(
-            machine=self.machine(), character=block.character, map_id=block.map_id,
-            x=float(x), y=float(y), z=float(z),
-            facing=block.facing,               # he asked for the arrow on 20 September
-            at=at, arrived_at=at, source=FROM_THIS_PC,
-            continent=found)
+        self.last = position_of(block, self.machine(), self.now(), self.game_window.size(block))
         return self.last
 
     def close(self) -> None:
         self._forget()
 
 
-__all__ = ["TAG", "BLOCK_BYTES", "STOPPED_SECONDS", "FROM_THIS_PC", "UI_BITS", "Block", "Reader", "Opened",
-           "open_block"]
+__all__ = ["TAG", "BLOCK_BYTES", "STOPPED_SECONDS", "FROM_THIS_PC", "UI_BITS", "WINDOW_EVERY_SECONDS", "Block",
+           "Reader", "Opened", "GameWindow", "open_block", "game_window_size", "position_of"]

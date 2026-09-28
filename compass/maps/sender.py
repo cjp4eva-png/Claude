@@ -24,42 +24,13 @@ import threading
 import time
 from typing import Any, Callable
 
+# The game's window and its size live beside the game's block (block 30): the window's
+# own reading takes them from the same place as this packet.
+from .mumble import GameWindow, game_window_size
+
 #: The default destination: the home network's broadcast address.
 BROADCAST = "255.255.255.255"
 EVERY_SECONDS = 1.0
-
-
-def game_window_size(process_id: int) -> tuple[int | None, int | None]:
-    """The game's own window on this PC - the biggest visible top-level window of the
-    process the shared block names - and its client area in pixels; (None, None)
-    where there is none (block 26, section 6: the fan's width follows the screen's
-    shape)."""
-    if not process_id or os.name != "nt":
-        return None, None
-    try:
-        import ctypes
-        from ctypes import wintypes
-
-        user32 = ctypes.WinDLL("user32", use_last_error=True)
-        found: list[tuple[int, int, int]] = []
-        each = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
-
-        def look(hwnd, _):  # noqa: ANN001, ANN202
-            owner = wintypes.DWORD()
-            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
-            if owner.value == int(process_id) and user32.IsWindowVisible(hwnd):
-                rect = wintypes.RECT()
-                if user32.GetClientRect(hwnd, ctypes.byref(rect)):
-                    found.append((rect.right - rect.left, rect.bottom - rect.top, int(hwnd or 0)))
-            return True
-
-        user32.EnumWindows(each(look), 0)
-    except Exception:  # noqa: BLE001 - a window not found is the assumed shape, never a lost packet
-        return None, None
-    best = max(found, default=None, key=lambda f: f[0] * f[1])
-    if best is None or best[0] <= 0 or best[1] <= 0:
-        return None, None
-    return int(best[0]), int(best[1])
 
 
 def packet_of(block: Any, machine: str, at: _dt.datetime,
@@ -128,6 +99,7 @@ class Sender:
         self._after_thread: threading.Thread | None = None
         #: The beats this sender's own schedule missed (a reading later than the next second).
         self.late = 0
+        self._game_window = GameWindow()
         # While the tests' guard names a folder (every test, every scratch window), no
         # packet goes to the real feed ports: his recorder listens there, and a scratch
         # window's packet would be a position in his store (block 26, section 5).
@@ -151,18 +123,10 @@ class Sender:
             return None, None
         return packet_of(block, self.machine(), self.now(), self.window_size(block)), block
 
-    #: How often the game's window is looked for again (its size can change).
-    WINDOW_EVERY_SECONDS = 10.0
-
     def window_size(self, block: Any) -> tuple[int | None, int | None]:
-        """The game's window's client area, looked up every WINDOW_EVERY_SECONDS."""
-        pid = int(getattr(block, "process_id", 0) or 0)
-        kept = getattr(self, "_window", None)
-        if kept is not None and kept[0] == pid and time.monotonic() - kept[1] < self.WINDOW_EVERY_SECONDS:
-            return kept[2]
-        size = game_window_size(pid)
-        self._window = (pid, time.monotonic(), size)
-        return size
+        """The game's window's client area: compass.maps.mumble.GameWindow's rule, the
+        one the window's own reading follows too (block 30)."""
+        return self._game_window.size(block)
 
     def _socket(self) -> socket.socket:
         if self._sock is None:
