@@ -180,7 +180,7 @@ class TheDropRecordFollowerTests(unittest.TestCase):
         self.assertEqual([], judged, "none of the rewritten record's old lines is judged as heard")
         said = [c.args[1] if len(c.args) > 1 else c.args[0] for c in state.log.info.call_args_list]
         self.assertEqual(1, len(said), said)
-        self.assertIn("the drop record was written again: its 300 line(s) already read were matched", said[0])
+        self.assertIn("the drop record was written again: 300 lines already read were matched", said[0])
         started = time.monotonic()
         with path.open("ab") as out:
             out.write(record_line(300))
