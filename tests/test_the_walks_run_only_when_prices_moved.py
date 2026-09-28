@@ -46,8 +46,10 @@ class AGraph:
 
 
 def rates_with(worked_minutes_ago: float, spent: dict | None) -> CurrencyRates:
+    # spent_books={}: a walk that walked no order book (block 31, section 5, keeps those
+    # too; a figure without that record counts as moved, as one without its prices does).
     rate = CurrencyRate(2, "Karma", "derived", [Rung(1000, 987, 21586, ("routes",))], priced_from="sweep 1",
-                        spent_prices=spent,
+                        spent_prices=spent, spent_books={},
                         worked_at=(NOW - _dt.timedelta(minutes=worked_minutes_ago)).isoformat())
     return CurrencyRates({2: rate})
 

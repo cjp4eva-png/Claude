@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import unittest
 from unittest import mock
 
@@ -12,6 +13,24 @@ from compass.market import MarketRecorder
 
 from tests.compass_support import make_settings, temp_root
 from tests.test_graph import build_world
+
+
+def derived(cid: int, priced_from: str, spent: dict) -> "CurrencyRate":
+    """A currency priced from the market, as a walk leaves it."""
+    import datetime as _dt
+
+    from compass.graph.currencies import CurrencyRate, Rung
+
+    return CurrencyRate(cid, f"Token {cid}", "derived", [Rung(1000, 1000, 5000, ("sold",))], priced_from=priced_from,
+                        spent_prices=spent, spent_rates={}, spent_books={},
+                        worked_at=_dt.datetime.now(tz=_dt.timezone.utc).isoformat())
+
+
+def exchange(at: str, coins_per_gem: int):  # noqa: ANN201
+    """A gem exchange as the recorder records it: one rung each way."""
+    from compass.graph.loaders import Exchange, ExchangeRung
+
+    return Exchange((ExchangeRung(100, coins_per_gem + 40, 100),), (ExchangeRung(100, coins_per_gem, 100),), at)
 
 
 class OnDemandRateTests(unittest.TestCase):
@@ -31,9 +50,17 @@ class OnDemandRateTests(unittest.TestCase):
         self.assertFalse(worked_again, "the same prices: the answer is kept, not worked out twice")
         self.assertIs(rates, again)
 
+        # A figure priced from the market (this world's routes price none: one made here,
+        # as a walk leaves it - the prices it spent kept beside it).
+        spent = next(iter(self.market.prices))
+        price = self.market.prices[spent]
+        rates.rates[99] = derived(99, self.market.prices_at, {spent: [price.buy_price, price.sell_price]})
         self.market.prices_at = "2026-09-11T09:00:00+00:00"     # a newer snapshot lands
-        # Asked now (a typed command, a Get more walk), a figure that may have moved is
-        # worked out again; behind the screen, not within the hour (block 26, section 4).
+        self.assertTrue(rates_are_current(self.settings, self.graph, now_asked=True),
+                        "its prices read again, unchanged: it stands (block 31, section 5)")
+        self.market.prices[spent] = dataclasses.replace(price, sell_price=(price.sell_price or 0) + 7)
+        # Asked now (a typed command, a Get more walk), a figure that moved is worked out
+        # again; behind the screen, not within the hour (block 26, section 4).
         self.assertFalse(rates_are_current(self.settings, self.graph, now_asked=True))
         self.assertTrue(rates_are_current(self.settings, self.graph))
         _, worked_after = ensure_rates(self.settings, self.graph)
@@ -112,19 +139,29 @@ class OnlyWhatTheRoadPaysInTests(unittest.TestCase):
                          "coin is gold, and the gem rate comes from the exchange")
 
     def test_only_the_stale_ones_are_worked_out(self) -> None:
+        # The gem is the one this world can re-price: it rests on the gem exchange alone
+        # (block 31, section 5).
+        from compass.graph.currencies import GEM_ID
+
+        self.market.exchange = exchange("2026-09-11T08:50:00+00:00", 2617)
         rates, _ = ensure_rates(self.settings_for(), self.graph)
-        wanted = set(list(self.graph.currency_rates.rates)[:1])
+        wanted = {GEM_ID}
         self.assertEqual(set(), stale_currencies(self.graph, wanted), "just priced")
         self.market.prices_at = "2026-09-11T09:00:00+00:00"
-        self.assertEqual(wanted, stale_currencies(self.graph, wanted, now_asked=True), "new prices: that one is behind")
+        self.assertEqual(set(), stale_currencies(self.graph, wanted, now_asked=True),
+                         "new prices, the same exchange: the gem stands")
+        self.market.exchange = exchange("2026-09-11T09:01:00+00:00", 2584)
+        self.assertEqual(wanted, stale_currencies(self.graph, wanted, now_asked=True),
+                         "a newer exchange recorded: that one is behind")
         before = dict(self.graph.currency_rates.rates)
         ensure_rates(self.settings_for(), self.graph, only=wanted)
         after = self.graph.currency_rates.rates
         self.assertEqual(set(before), set(after), "the others are kept, not dropped")
         for cid in wanted:
-            self.assertEqual("2026-09-11T09:00:00+00:00", after[cid].priced_from)
+            self.assertEqual("2026-09-11T09:01:00+00:00", after[cid].priced_from, "the exchange it rests on")
+            self.assertEqual(2584 * 1000, after[cid].value_of(1000))
         for cid in set(after) - wanted:
-            self.assertNotEqual("2026-09-11T09:00:00+00:00", after[cid].priced_from,
+            self.assertNotEqual("2026-09-11T09:01:00+00:00", after[cid].priced_from,
                                 "an untouched currency keeps its own age")
 
     def settings_for(self):

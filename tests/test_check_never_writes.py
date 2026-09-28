@@ -46,7 +46,10 @@ class NothingIsWrittenWhenNobodyAskedToSaveTests(unittest.TestCase):
         before = (os.stat(path).st_mtime_ns, path.read_bytes())
 
         self.market.prices_at = "2026-09-11T09:00:00+00:00"     # a newer snapshot lands
-        _, worked_out = ensure_rates(self.settings, self.graph, save=False)
+        # Worked out again for certain: this world holds only gold and the gem, and since
+        # block 31 (section 5) gold rests on no price and the gem on the exchange alone, so
+        # a newer prices snapshot makes neither stale by itself.
+        _, worked_out = ensure_rates(self.settings, self.graph, save=False, force=True)
         self.assertTrue(worked_out, "the stale rate really was worked out again")
         self.assertEqual(before, (os.stat(path).st_mtime_ns, path.read_bytes()),
                          "his currency-rates.json was rewritten by a question")

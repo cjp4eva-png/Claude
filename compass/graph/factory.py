@@ -83,6 +83,132 @@ def build_graph(settings: Settings) -> Graph:
 WALK_AGAIN_SECONDS = 3600.0
 
 
+def _current_rungs(graph: Graph, cid: int) -> list[list[int]]:
+    """A currency's ladder as it stands now: the gem's from the exchange recorded last,
+    the others' as this graph holds them."""
+    from .currencies import GEM_ID, exchange_rate, rungs_of
+
+    if int(cid) == GEM_ID:
+        return rungs_of(exchange_rate(graph))
+    rates = graph.currency_rates
+    return rungs_of(rates.get(cid) if rates is not None else None)
+
+
+def gem_moved(graph: Graph) -> bool:
+    """Whether the recorded gem exchange gives the gem another ladder than the saved one
+    (block 31, section 5): the saved rate stood at 11 September's exchange for two weeks,
+    because nothing a sweep changes is a price it spends."""
+    from .currencies import GEM_ID, exchange_rate, rungs_of
+
+    if graph.market.exchange is None:
+        return False
+    rates = graph.currency_rates
+    saved = rates.get(GEM_ID) if rates is not None else None
+    now = exchange_rate(graph)
+    return saved is None or rungs_of(saved) != rungs_of(now) or saved.priced_from != now.priced_from
+
+
+def rates_moved(rate: Any, graph: Graph) -> bool:
+    """Whether a currency this rate is priced through - gems, Karma, Badges of Honor -
+    stands at another ladder now than when this one was worked out (block 31, 5)."""
+    kept = getattr(rate, "spent_rates", None)
+    if not kept:
+        return False
+    return any(_current_rungs(graph, cid) != [list(r) for r in rungs] for cid, rungs in kept.items())
+
+
+def reference_moved(rate: Any, graph: Graph) -> bool:
+    """Whether the game data this rate's routes were found from has changed since (a game
+    update): a rate that read no price and no book rests on that data alone."""
+    from .currencies import fingerprint_key, reference_fingerprint
+
+    kept = getattr(rate, "spent_reference", "")
+    if not kept:
+        return False
+    try:
+        return fingerprint_key(reference_fingerprint(graph)) != kept
+    except Exception:  # noqa: BLE001 - a graph with part of its data: nothing to compare
+        return False
+
+
+def books_moved(rate: Any, graph: Graph) -> bool:
+    """Whether a newer sweep of an order book this rate's routes walked has landed since
+    it was worked out (block 31, section 5): a value routes a book as well as a price, so
+    a new book can move it too.  Never recorded (a figure from before this): unknown,
+    and counted as moved, as a price never kept is."""
+    kept = getattr(rate, "spent_books", None)
+    if kept is None:
+        return True
+    return any((graph.market.depth_at(kind) or stamp) != stamp for kind, stamp in kept.items())
+
+
+def rests_on(rate: Any, graph: Graph, fallback: str = "", *, _seen: frozenset = frozenset()) -> str:
+    """When the newest price or exchange rate this rate rests on was taken - the honest
+    age of its figure (block 31, section 5; THE list item 171).
+
+    A rate kept its first stamp for as long as nothing it spent moved: a plan paying in
+    Badges of Honor said its prices were 12.2 days old while every price under it had
+    been read again, unchanged, five minutes before.  Now:
+    - gold and a figure from his settings rest on no price: they are as fresh as the
+      prices in hand;
+    - the gem rests on the gem exchange: the time of the recording it was worked out
+      from;
+    - a derived rate whose spent prices, the order-book sweeps it walked and the
+      currencies it is priced through all stand as they did rests on the newest prices
+      sweep, which read them again, and on those book sweeps - the older of the two; one
+      whose did not is as old as its own stamp, until it is worked out again;
+    - a rate whose walk read no price and no book (its routes read only the game's own
+      data) rests on that data, and is as fresh as the prices in hand.
+    """
+    from .currencies import GEM_ID
+    from .loaders import prices_moved
+
+    prices_at = graph.market.prices_at or ""
+    own = str(getattr(rate, "priced_from", "") or fallback or "")
+    source = getattr(rate, "source", "")
+    if source in ("coin", "override"):
+        return prices_at or own
+    if getattr(rate, "currency_id", None) == GEM_ID or source != "derived":
+        return own                                  # the gem: the recording it was worked out from
+    spent = getattr(rate, "spent_prices", None)
+    if (spent is None or rates_moved(rate, graph) or books_moved(rate, graph) or reference_moved(rate, graph)
+            or prices_moved(spent, graph.market.prices)):
+        return own
+    newest = max(prices_at, own) if prices_at else own
+    for stamp in (getattr(rate, "spent_books", None) or {}).values():
+        if stamp and stamp < newest:
+            newest = stamp                          # the book sweeps it walked, still the newest
+    # ...and never fresher than a currency it is priced through (a loop is never followed).
+    rates = graph.currency_rates
+    seen = _seen | {getattr(rate, "currency_id", None)}
+    for cid in (getattr(rate, "spent_rates", None) or {}):
+        under = rates.get(cid) if rates is not None else None
+        if under is None or cid in seen:
+            continue
+        theirs = rests_on(under, graph, fallback, _seen=seen)
+        if theirs and theirs < newest:
+            newest = theirs
+    return newest
+
+
+def follow_the_exchange(settings: Settings, graph: Graph, *, save: bool = True) -> Any:
+    """The gem rate worked out again from the exchange the recorder recorded last, when it
+    moved (block 31, section 5); written to the rates file with the rest as they are.
+    Returns the new gem rate, or None when it had not moved."""
+    from .currencies import GEM_ID, exchange_rate
+
+    if not gem_moved(graph):
+        return None
+    rates = graph.currency_rates if graph.currency_rates is not None else CurrencyRates()
+    rate = exchange_rate(graph)
+    rate.worked_at = _dt.datetime.now(tz=_dt.timezone.utc).isoformat()
+    rates.rates[GEM_ID] = rate
+    graph.currency_rates = rates
+    if save:
+        rates.save(rates_path(settings))
+    return rate
+
+
 def stale_currencies(graph: Graph, wanted: Iterable[int] | None = None, *, now_asked: bool = False,
                      now: _dt.datetime | None = None) -> set[int]:
     """Which of ``wanted`` must be worked out again against the prices this graph holds.
@@ -96,6 +222,7 @@ def stale_currencies(graph: Graph, wanted: Iterable[int] | None = None, *, now_a
     Asked per currency rather than per file: a route walk prices only the currencies it
     pays in.  With no ``wanted`` the question is asked of every currency with a rate.
     """
+    from .currencies import GEM_ID
     from .loaders import prices_moved
 
     rates = graph.currency_rates
@@ -112,7 +239,20 @@ def stale_currencies(graph: Graph, wanted: Iterable[int] | None = None, *, now_a
         if rate is None:
             stale.add(cid)
             continue
-        if rate.priced_from == prices_at or not prices_moved(rate.spent_prices, graph.market.prices):
+        if rate.source in ("coin", "override"):
+            continue                                 # they rest on no price: gold, his settings
+        if cid == GEM_ID:
+            # The gem follows the recorded exchange, at once - it is no walk (block 31, 5).
+            if gem_moved(graph):
+                stale.add(cid)
+            continue
+        if rates_moved(rate, graph):
+            stale.add(cid)                           # a currency it is priced through moved
+            continue
+        # A price it spent, a book sweep it walked or the game data its routes came from
+        # (block 31, section 5), newer now.
+        books = books_moved(rate, graph) or reference_moved(rate, graph)
+        if not books and (rate.priced_from == prices_at or not prices_moved(rate.spent_prices, graph.market.prices)):
             continue
         if not now_asked:
             try:
@@ -283,7 +423,7 @@ def ensure_rates(settings: Settings, graph: Graph, *, only: Iterable[int] | None
 
     Returns the rates and whether anything was worked out afresh.
     """
-    from .currencies import price_routes
+    from .currencies import GEM_ID, price_routes
 
     wanted = None if only is None else set(int(c) for c in only)
     if not force:
@@ -299,7 +439,11 @@ def ensure_rates(settings: Settings, graph: Graph, *, only: Iterable[int] | None
     stamp = graph.market.prices_at or ""
     worked = _dt.datetime.now(tz=_dt.timezone.utc).isoformat()
     for rate in priced.rates.values():
-        rate.priced_from = stamp
+        # Each stamped with what it rests on (block 31, section 5): the gem with the
+        # exchange recording it came from, every other with the prices in hand.
+        if not (rate.currency_id == GEM_ID and rate.priced_from):
+            # ...and never fresher than the order-book sweeps its walk read.
+            rate.priced_from = min([stamp] + [s for s in (rate.spent_books or {}).values() if s]) if stamp else stamp
         rate.worked_at = worked
     merged = graph.currency_rates if (wanted is not None and graph.currency_rates is not None) else CurrencyRates()
     merged.rates.update(priced.rates)
@@ -412,8 +556,12 @@ def prices_behind_the_rates(graph: Graph, wanted: Iterable[int] | None = None) -
         asking = set(int(c) for c in wanted) if wanted is not None else set(rates.rates)
         for cid in asking:
             rate = rates.rates.get(cid)
-            if rate is not None:
-                stamps.append(rate.priced_from or rates.priced_from or "")
+            # What each rests on (block 31, section 5): a rate whose prices the newest
+            # sweep read again unchanged is as fresh as that sweep, not as its first
+            # pricing - "prices from 14:49, 12.2 days ago" was that.  A currency with
+            # no figure carries no price into a plan.
+            if rate is not None and rate.known:
+                stamps.append(rests_on(rate, graph, rates.priced_from))
     real = [s for s in stamps if s]
     return min(real) if real else ""
 

@@ -51,7 +51,7 @@ from .drops import ContainerDistribution, DropResearch, UNLOCK_NOTE
 from .gates import read as read_gate, shut_now
 from .pact import PactSupply
 from .gw2app_data import Gw2AppData
-from .loaders import MarketData, ReferenceData
+from .loaders import MarketData, ReferenceData, books_read, noted, prices_read
 from ..everywhere import NOT_KNOWN_COST  # the words live in the one lookup (block 14, 4d)
 from .model import Book, Item, Recipe, Step, worst
 from .places import Places
@@ -395,6 +395,7 @@ class Graph:
         self.account = account if (account is not None and account.loaded) else None
         self._cost_memo.clear()
         self._value_memo.clear()
+        self.__dict__.get("_value_reads", {}).clear()
         self._ledger = _Ledger(self.account, self.spoken_for)
 
     # ------------------------------------------------------------ legality --
@@ -424,9 +425,16 @@ class Graph:
         key = (item.id, quantity, stack)
         cached = self._value_memo.get(key)
         if cached is not None:
+            # What it read when it was worked out, counted for whoever tracks now: a
+            # currency walk that met a kept value said it spent no price (block 31, 5).
+            reads = self.__dict__.get("_value_reads", {}).get(key)
+            if reads is not None:
+                noted(*reads)
             return cached
-        result = self._value_uncached(item, quantity, depth=depth, stack=stack)
+        with prices_read() as ids, books_read() as books:
+            result = self._value_uncached(item, quantity, depth=depth, stack=stack)
         self._value_memo[key] = result
+        self.__dict__.setdefault("_value_reads", {})[key] = (frozenset(ids), dict(books))
         return result
 
     def _value_uncached(self, item: Item, quantity: int, *, depth: int, stack: frozenset[int]) -> ValueResult:

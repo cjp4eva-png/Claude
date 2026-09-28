@@ -104,6 +104,17 @@ class CurrencyRate:
     #: before this, or one not walked - coin, the exchange): it counts as moved.
     spent_prices: dict[int, list[Any]] | None = None
     worked_at: str = ""
+    #: The other currencies its value routes spend, by id, as their ladders stood when it
+    #: was worked out ([[amount, spent, value], ...]): a rate priced through another
+    #: currency - through gems, through Karma - moves when that one does (block 31,
+    #: section 5).  None: never recorded.
+    spent_rates: dict[int, list[list[int]]] | None = None
+    #: The order-book sweeps its value routes walked, by kind, with their times: a newer
+    #: sweep of one of them can move it too (block 31, section 5).  None: never recorded.
+    spent_books: dict[str, str] | None = None
+    #: The game data its routes were found from (the route file's fingerprint, short): a
+    #: game update can move a rate that read no price and no book at all.
+    spent_reference: str = ""
 
     @property
     def known(self) -> bool:
@@ -143,7 +154,11 @@ class CurrencyRate:
                 "waiting": list(self.waiting), "offers_seen": self.offers_seen, "priced_from": self.priced_from,
                 "spent_prices": ({str(k): list(v) for k, v in self.spent_prices.items()}
                                  if self.spent_prices is not None else None),
-                "worked_at": self.worked_at}
+                "worked_at": self.worked_at,
+                "spent_rates": ({str(k): [list(r) for r in v] for k, v in self.spent_rates.items()}
+                                if self.spent_rates is not None else None),
+                "spent_books": dict(self.spent_books) if self.spent_books is not None else None,
+                "spent_reference": self.spent_reference}
 
     @classmethod
     def from_dict(cls, raw: Mapping[str, Any]) -> "CurrencyRate":
@@ -155,7 +170,18 @@ class CurrencyRate:
                    spent_prices=({int(k): list(v) for k, v in raw["spent_prices"].items()
                                   if str(k).lstrip("-").isdigit()}
                                  if isinstance(raw.get("spent_prices"), dict) else None),
-                   worked_at=str(raw.get("worked_at") or ""))
+                   worked_at=str(raw.get("worked_at") or ""),
+                   spent_rates=({int(k): [[int(x) for x in r] for r in v] for k, v in raw["spent_rates"].items()
+                                 if str(k).lstrip("-").isdigit()}
+                                if isinstance(raw.get("spent_rates"), dict) else None),
+                   spent_books=({str(k): str(v) for k, v in raw["spent_books"].items()}
+                                if isinstance(raw.get("spent_books"), dict) else None),
+                   spent_reference=str(raw.get("spent_reference") or ""))
+
+
+def rungs_of(rate: "CurrencyRate | None") -> list[list[int]]:
+    """A ladder in the few numbers that say whether it moved."""
+    return [[r.amount, r.spent, r.value] for r in rate.rungs] if rate is not None else []
 
 
 def mine(path: Path) -> Path:
@@ -332,28 +358,36 @@ def fingerprint_key(fingerprint: Mapping[str, Any]) -> str:
 # Search                                                                         #
 # ----------------------------------------------------------------------------- #
 
+def exchange_rate(graph: "Graph", currencies: Mapping[int, str] | None = None,
+                  ladder: tuple[int, ...] = LADDER) -> CurrencyRate:
+    """The gem's ladder from the gem exchange the recorder recorded last, stamped with
+    that recording's time: the exchange is what it rests on (block 31, section 5)."""
+    currencies = currencies if currencies is not None else dict(graph.reference.currencies)
+    exchange = graph.market.exchange
+    if exchange is None:
+        return CurrencyRate(GEM_ID, currencies.get(GEM_ID, "Gem"), "unknown",
+                            waiting=["the gem exchange rate has not been recorded yet - start the market recorder"])
+    rungs = []
+    for amount in ladder:
+        coins = exchange.coins_for_gems(amount)
+        if coins is not None:
+            rungs.append(Rung(amount, amount, coins, (f"sold on the gem exchange at {format_gold(exchange.sell_rate(amount))} per gem "
+                                                      f"(rate recorded {exchange.observed_at[:16].replace('T', ' ')})",)))
+    return CurrencyRate(GEM_ID, currencies.get(GEM_ID, "Gem"), "exchange", rungs, priced_from=exchange.observed_at,
+                        spent_prices={}, spent_rates={}, spent_books={})
+
+
 def _known_at_start(graph: "Graph", currencies: Mapping[int, str], ladder: tuple[int, ...]) -> dict[int, CurrencyRate]:
     known: dict[int, CurrencyRate] = {}
     known[COIN_ID] = CurrencyRate(COIN_ID, currencies.get(COIN_ID, "Coin"), "coin",
-                                  [Rung(a, a, a, ("gold is gold",)) for a in ladder])
-    exchange = graph.market.exchange
-    if exchange is not None:
-        rungs = []
-        for amount in ladder:
-            coins = exchange.coins_for_gems(amount)
-            if coins is not None:
-                rungs.append(Rung(amount, amount, coins, (f"sold on the gem exchange at {format_gold(exchange.sell_rate(amount))} per gem "
-                                                          f"(rate recorded {exchange.observed_at[:16].replace('T', ' ')})",)))
-        known[GEM_ID] = CurrencyRate(GEM_ID, currencies.get(GEM_ID, "Gem"), "exchange", rungs)
-    else:
-        known[GEM_ID] = CurrencyRate(GEM_ID, currencies.get(GEM_ID, "Gem"), "unknown",
-                                     waiting=["the gem exchange rate has not been recorded yet - start the market recorder"])
+                                  [Rung(a, a, a, ("gold is gold",)) for a in ladder], spent_prices={}, spent_rates={}, spent_books={})
+    known[GEM_ID] = exchange_rate(graph, currencies, ladder)
     for name, copper in graph.currency_overrides.items():
         cid = next((c for c, n in currencies.items() if n.lower() == name.lower()), None)
         if cid is not None:
             known[cid] = CurrencyRate(cid, currencies[cid], "override",
                                       [Rung(a, a, int(round(a * copper)), (f"manual override: {format_gold(copper)} per unit (settings graph.currency_values)",))
-                                       for a in ladder])
+                                       for a in ladder], spent_prices={}, spent_rates={}, spent_books={})
     return known
 
 
@@ -821,13 +855,18 @@ def price_routes(graph: "Graph", routes: CurrencyRoutes, *, only: Iterable[int] 
                 between()
             # Which prices this currency's routes read, kept with its figure: a newer
             # sweep makes it stale only when one of these moved (block 26, section 4).
-            from .loaders import prices_read, spent_prices
+            from .loaders import books_read, prices_read, spent_prices
 
-            with prices_read() as ids:
+            with prices_read() as ids, books_read() as books:
                 known[cid] = _price_currency(graph, cid, currencies.get(cid, str(cid)), routes.routes[cid], ladder,
                                              known)
             known[cid].offers_seen = routes.offers_seen.get(cid, 0)
             known[cid].spent_prices = spent_prices(graph.market.prices, ids)
+            known[cid].spent_books = dict(books)
+            known[cid].spent_reference = fingerprint_key(routes.fingerprint) if routes.fingerprint else ""
+            # ...and the other currencies it is priced through, as they stood (block 31,
+            # section 5): it moves when one of them does.
+            known[cid].spent_rates = {n: rungs_of(known.get(n)) for n in sorted(needs)}
             added += 1
         if not added:
             break

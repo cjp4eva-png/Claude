@@ -1853,6 +1853,7 @@ class AppState:
         marks = self.marks()
         self.stage = "reading item data and prices"
         graph = build_graph(self.settings)
+        self._follow_the_exchange(graph)
         # The order books are not read here at all: the index of a snapshot is made
         # on the first lookup that walks it (block 7, section 2), so a window that
         # opens on the Command Center never pays for a book nobody asked about.
@@ -5140,8 +5141,28 @@ class AppState:
 
         found = _load_exchange(Path(self.settings.storage.directory) / "market" / "exchange")
         with self.lock:
-            if self.graph is not None:
-                self.graph.market.exchange = found
+            graph = self.graph
+            if graph is not None:
+                graph.market.exchange = found
+        # ...and the gem's rate with it, in the rates file every reader shares (block 31,
+        # section 5): it stood at 11 September's exchange for two weeks.
+        if graph is not None:
+            self._follow_the_exchange(graph)
+
+    def _follow_the_exchange(self, graph: Graph) -> None:
+        """The gem rate worked out again when the recorded exchange moved, and said once."""
+        from .graph.factory import follow_the_exchange
+
+        try:
+            moved = follow_the_exchange(self.settings, graph)
+        except Exception as exc:  # noqa: BLE001 - an old gem rate with its age beats none
+            self.log.warning("the gem rate could not follow the exchange: %s", exc)
+            return
+        if moved is not None and moved.rungs:
+            rung = moved.rungs[min(1, len(moved.rungs) - 1)]
+            self.log.info("the gem rate follows the recorded exchange: %s a gem for %s gems (recorded %s)",
+                          format_gold(rung.value // max(1, rung.amount)), f"{rung.amount:,}",
+                          moved.priced_from[:16].replace("T", " "))
 
     def _reload_account(self) -> None:
         """A newer read of what he holds: every costed answer counted it."""

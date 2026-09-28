@@ -391,6 +391,42 @@ def prices_read() -> Iterator[set]:
         _READING.seen = was
 
 
+@contextmanager
+def books_read() -> Iterator[dict]:
+    """The order-book sweeps this thread walks inside the block, as {kind: its time}
+    (block 31, section 5): a currency's value walks the books of what it buys, so a
+    newer book sweep can move it as surely as a newer price."""
+    was = getattr(_READING, "books", None)
+    seen: dict = {}
+    _READING.books = seen
+    try:
+        yield seen
+    finally:
+        if was is not None:
+            for kind, stamp in seen.items():
+                was[kind] = min(was.get(kind) or stamp, stamp)
+        _READING.books = was
+
+
+def noted(ids: Iterable[Any] = (), books: Mapping[str, str] | None = None) -> None:
+    """What a kept answer read when it was worked out, counted again for whoever is
+    tracking now: a value served from the graph's memo reads no price, and the walk
+    that asked for it would otherwise say it spent none (block 31, section 5)."""
+    seen = getattr(_READING, "seen", None)
+    if seen is not None:
+        seen.update(ids)
+    kept = getattr(_READING, "books", None)
+    if kept is not None and books:
+        for kind, stamp in books.items():
+            kept[kind] = min(kept.get(kind) or stamp, stamp)
+
+
+def _book_read(kind: str, stamp: str | None) -> None:
+    kept = getattr(_READING, "books", None)
+    if kept is not None and stamp:
+        kept[kind] = min(kept.get(kind) or stamp, stamp)
+
+
 def spent_prices(prices: Mapping[int, Any], ids: Iterable[Any]) -> dict[int, list[Any]]:
     """What each of these prices is now, in the few numbers that say whether it moved."""
     out: dict[int, list[Any]] = {}
@@ -570,7 +606,18 @@ class MarketData:
 
     def book(self, item_id: int) -> Book | None:
         self.ensure_books([item_id])
-        return self._books.get(int(item_id))
+        found = self._books.get(int(item_id))
+        if found is not None:
+            _book_read(found.snapshot, self.listings_at if found.snapshot == "listings" else self.watch_at)
+        return found
+
+    def depth_at(self, kind: str) -> str | None:
+        """When the newest whole sweep of that kind of book was taken ("listings", the whole
+        market's; "listings-watch", the watch list's), from its header alone."""
+        attr = "listings_at" if kind == "listings" else "watch_at"
+        if getattr(self, attr) is None:
+            self._depth_stamps()
+        return getattr(self, attr)
 
     def book_missing(self, item_id: int) -> bool:
         """True when the last sweep asked for this item's depth and did not get it."""
