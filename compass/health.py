@@ -605,14 +605,21 @@ def _door_row(settings: Settings, now: _dt.datetime) -> Row:
     heartbeat, and the last question comes with the heartbeat.  A door that is
     switched on but has stopped beating is a fault the Compass Recorder mends
     within half a minute (its fourth job, phone 1), said the way the refresh
-    job's is.
+    job's is.  While he has stopped the recording the door is closed with it
+    (phone 2, section 2): switched on, it is a stopped row in the muted colour of
+    the other stopped rows, never red - built here, so every place the row is
+    shown says the same.
     """
     from .mcp.door import read_door, read_health as read_door_health
+    from .recorder_program import DOOR_STOPPED, STOPPED_CHIP, stopped_clock
 
     state = settings.storage.state_directory
     door = read_door(state)
     if not door.get("on"):
         return Row("door", "Door", Chip(DOOR_CLOSED, "ok"), DOOR_CLOSED, [])
+    clock = stopped_clock(settings)
+    if clock:
+        return Row("door", "Door", Chip(STOPPED_CHIP, "muted"), DOOR_STOPPED.format(clock=clock), [], muted=True)
     health = read_door_health(state)
     running = look_at(health.get("pid")) if health.get("alive") else None
     if running is None or _too_quiet(health.get("written_at"), now):
@@ -1521,8 +1528,10 @@ def _as_the_recorder(settings: Settings, built: dict[str, Any], now: _dt.datetim
     name, the menu, both footer sentences - its own first - and - while he has
     stopped the recording - each stopped job's row saying so in the muted colour,
     never red, the header line saying so, and the "Listening to DRF" card stopped
-    with the recorder.  Its three sections side by side (block 24, section 5): a
-    viewer's health window is not this page and is unchanged."""
+    with the recorder.  The door's row comes stopped already from ``_door_row``, as
+    it does everywhere it is shown (phone 2, section 2).  Its three sections side by
+    side (block 24, section 5): a viewer's health window is not this page and is
+    unchanged."""
     from .recorder_program import DRF_STOPPED, FOOTER as RECORDER_FOOTER, HEADING, JOBS, NOTHING_RECORDED, \
         RECORDING_STOPPED, STOPPED_CHIP, job_pid, menu, stopped_clock, stopped_words
 

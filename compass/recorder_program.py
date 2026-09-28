@@ -28,14 +28,24 @@ exits at once, as it always has.
 Every start, end and reason is one line in the log and one line in this program's own
 health file (``state/recorder-program/health.json``).
 
-The door (phone 1, section 5) is its fourth job, kept apart from the three: it follows
-its own switch - ``python -m compass door on`` / ``off``, state/door/door.json - not
-"Stop recording", because it records nothing.  While the door is on and not answering it
-is started as ``pythonw -m compass door run`` (no launcher file, no start-up entry of its
-own: it rides this program's existing logon task); one that stops beating is ended and
-started again; one still running a minute after it was switched off is ended (it closes
-itself within ten seconds, so that is only ever a frozen one).  Its one-copy rule is the
-port it binds; its heartbeat is state/door/health.json, every ten seconds.
+The door (phone 1, section 5) is its fourth job, kept apart from the three.  It runs only
+while its own switch is on - ``python -m compass door on`` / ``off``, state/door/door.json
+- AND the recording is not stopped (phone 2, section 2; his decision of 27 September, THE
+list item 169: "need to keep it consistent, its not like i would ever stop recording
+unless i were to stop playing guild wars 2 all together").  "Stop recording" ends a
+running door at once, with the three; while the recording is stopped the keeper starts
+none and ends one it finds running at its next look, with no grace, because the stop is
+his own act; "Start recording" starts it at once when its switch is on, and none when it
+is off.  Neither ever changes the switch.  While the switch is on, the recording runs and
+the door is not answering it is started as ``pythonw -m compass door run`` (no launcher
+file, no start-up entry of its own: it rides this program's existing logon task); one
+that stops beating is ended and started again; one still running a minute after it was
+switched off is ended (it closes itself within ten seconds, so that is only ever a
+frozen one).  Its one-copy rule is the port it binds; its heartbeat is
+state/door/health.json, every ten seconds.  A pid is ended as the door's only while it
+is still that door: the one in the heartbeat only if its process began before that
+heartbeat was written, the one this program started only if its process began when it
+was started - a pid Windows has handed to another program since is never touched.
 """
 
 from __future__ import annotations
@@ -105,6 +115,9 @@ NOTHING_RECORDED = "nothing is recorded until you start it again"
 #: the header line), and the "Listening to DRF" card (block 24, section 5).
 RECORDING_STOPPED = "recording stopped by you at {clock}"
 DRF_STOPPED = "stopped with the recorder at {clock} · nothing is heard until you start it again"
+#: ...and the door's row while he has stopped the recording with its switch on: the door is
+#: closed with the recording (phone 2, section 2), said in the same muted colour.
+DOOR_STOPPED = "stopped with the recording at {clock} · Claude on your phone gets no answers until you start it again"
 
 #: The door, the fourth job (phone 1, section 5): how long after this program starts it
 #: before it is judged at all - it copies his state and writes its first heartbeat after
@@ -397,15 +410,21 @@ class RecorderProgram:
         return did
 
     def keep_door(self, did: list[str]) -> None:
-        """The fourth job: the door started while door.json says on and it does not answer,
-        ended and started again when its heartbeat stops, ended when it outlives "door off"."""
+        """The fourth job: the door started while door.json says on, the recording runs and it
+        does not answer, ended and started again when its heartbeat stops, ended when it
+        outlives "door off" - and, while he has stopped the recording, never started and
+        ended at once wherever it is found running (phone 2, section 2)."""
         from .cli import door_running
         from .mcp.door import is_on, read_door, read_health as read_door_health
 
         now = self.now()
         running = door_running(self.settings, now)
         health = read_door_health(self.state)
-        pid = int(health.get("pid") or 0) if health.get("alive") else 0
+        if stopped(self.settings) is not None:
+            # Closed with the recording: no grace, because the stop is his own act.
+            self._end_the_door(health, ENDED_BY_YOU.format(name=DOOR_NAME), did)
+            return
+        pid = self._beating_pid(health)
         if not is_on(self.state):
             if running is None:
                 return
@@ -419,19 +438,23 @@ class RecorderProgram:
         if running is not None:
             return
         began = self.started_jobs.get(DOOR_KEY)
-        loading = self.door_pid is not None and self._is_alive(self.door_pid)
+        loading = bool(self._our_door())
         if loading and began is not None and (now - began).total_seconds() < DOOR_GRACE_SECONDS:
             # Started by this program and still loading: its first heartbeat comes after
             # the copy of his state.  One that has died is started again at once.
             return
         words = DOOR_STARTED
-        for frozen in dict.fromkeys(p for p in (pid, self.door_pid) if p):
-            if not self._is_alive(frozen):
-                continue
+        for frozen in dict.fromkeys(p for p in (pid, self._our_door()) if p):
             heard = _clock(str(health.get("written_at") or "")) if health.get("written_at") else "no heartbeat"
             if not self._end_pid(frozen):
                 return
             words = DOOR_FROZEN.format(heard=heard, pid=frozen)
+        self._start_the_door(words, did)
+
+    def _start_the_door(self, words: str, did: list[str]) -> None:
+        """Start the door, said in ``words``; the pid and the moment its process began kept,
+        for its grace and to know it again."""
+        now = self.now()
         try:
             started = self._start_door()
         except Exception as exc:  # noqa: BLE001 - said, and tried again at the next look
@@ -444,12 +467,58 @@ class RecorderProgram:
             did.append(said)
             return
         self.door_pid = int(started)
+        self.door_began = self._began(self.door_pid)
         self.started_jobs[DOOR_KEY] = now
         self._said_of(DOOR_KEY, "started", words, pid=started)
         did.append(words)
 
-    #: The pid of the door this program last started, for its grace.
+    def _end_the_door(self, health: dict[str, Any], words: str, did: list[str]) -> None:
+        """End every process that is still the door - the one in its heartbeat and the one
+        this program last started - each said in ``words``."""
+        for pid in dict.fromkeys(p for p in (self._beating_pid(health), self._our_door()) if p):
+            if self._end_pid(pid):
+                self._said_of(DOOR_KEY, "ended", words, pid=pid)
+                did.append(words)
+
+    def _beating_pid(self, health: dict[str, Any]) -> int:
+        """The pid in the door's heartbeat while that process is still the door, or 0.
+
+        The heartbeat keeps saying "alive" after its process was ended or the PC was shut
+        down, and Windows hands a pid on: after a restart the old one may be any program's.
+        A door writes its heartbeat after it starts, so a process that began after the
+        heartbeat was written is not the door and is never ended as one."""
+        pid = int(health.get("pid") or 0) if health.get("alive") else 0
+        if not pid or not self._is_alive(pid):
+            return 0
+        began, beat = self._began(pid), _parse(health.get("written_at"))
+        return 0 if began is not None and beat is not None and began > beat else pid
+
+    def _our_door(self) -> int:
+        """The door this program last started while that process is still it - alive, and
+        begun when it was started - or 0."""
+        pid = self.door_pid
+        if not pid or not self._is_alive(pid):
+            return 0
+        if self._alive is not None:
+            return pid                                   # a test's stand-in processes
+        began = self._began(pid)
+        if began is None or self.door_began is None or abs((began - self.door_began).total_seconds()) > 1.0:
+            return 0
+        return pid
+
+    def _began(self, pid: int) -> _dt.datetime | None:
+        """When the process holding ``pid`` began, as Windows says; None for a test's stand-in
+        processes or when it cannot tell."""
+        if self._alive is not None:
+            return None
+        from .processes import look_at
+
+        return getattr(look_at(pid), "started_at", None)
+
+    #: The pid of the door this program last started, for its grace, and when its process
+    #: began, to know it again.
     door_pid: int | None = None
+    door_began: _dt.datetime | None = None
 
     def _start_door_detached(self) -> int | None:
         from .cli import start_windowless
@@ -528,16 +597,23 @@ class RecorderProgram:
     # -- stop and start -----------------------------------------------------------------
 
     def stop_recording(self) -> dict[str, Any]:
-        """"Stop recording": the flag first, so the keeper starts nothing, then the three
-        ended - the refresh job, the puller, the recorder - and ended again for up to ten
-        seconds if one comes back (the puller's keeper may start the refresh job in the
-        instant before the puller itself goes)."""
+        """"Stop recording": the flag first, so the keeper starts nothing, then a running
+        door ended at once - it is closed with the recording (phone 2, section 2), its
+        switch left as it is - then the three ended - the refresh job, the puller, the
+        recorder - and ended again for up to ten seconds if one comes back (the puller's
+        keeper may start the refresh job in the instant before the puller itself goes)."""
         import time
+
+        from .mcp.door import read_health as read_door_health
 
         with self._busy:
             self.folder.mkdir(parents=True, exist_ok=True)
             (self.folder / STOPPED_FILENAME).write_text(
                 json.dumps({"at": self.now().isoformat(), "by": "you"}), encoding="utf-8")
+            try:
+                self._end_the_door(read_door_health(self.state), ENDED_BY_YOU.format(name=DOOR_NAME), [])
+            except Exception as exc:  # noqa: BLE001 - the three are ended whatever the door does
+                self.log.warning("the door could not be ended with the recording: %s", exc, exc_info=True)
             ends = time.monotonic() + 10.0
             while True:
                 left = [job for job in JOBS if is_running(job, self.state)]
@@ -552,7 +628,11 @@ class RecorderProgram:
         return self.status()
 
     def start_recording(self) -> dict[str, Any]:
-        """"Start recording": the flag gone, and the three started at once."""
+        """"Start recording": the flag gone, the three started at once, and the door started
+        at once when its switch is on - none when it is off (phone 2, section 2)."""
+        from .cli import door_running
+        from .mcp.door import is_on
+
         with self._busy:
             try:
                 (self.folder / STOPPED_FILENAME).unlink()
@@ -561,6 +641,11 @@ class RecorderProgram:
             for job in START_ORDER:
                 if not is_running(job, self.state):
                     self._start_one(job, STARTED_BY_YOU.format(name=job.name))
+            try:
+                if is_on(self.state) and door_running(self.settings, self.now()) is None and not self._our_door():
+                    self._start_the_door(STARTED_BY_YOU.format(name=DOOR_NAME), [])
+            except Exception as exc:  # noqa: BLE001 - the keeper's next look tries again
+                self.log.warning("the door could not be started with the recording: %s", exc, exc_info=True)
             self.write_health()
         return self.status()
 
@@ -604,5 +689,5 @@ def allow_to_the_front(pid: int) -> None:
 __all__ = ["PROGRAM", "HEADING", "LAUNCHER", "WINDOW_SIZE", "PLACEMENT", "FOOTER", "KEEPER_SECONDS", "GRACE_SECONDS", "JOBS", "Job", "RecorderProgram",
            "DOOR_KEY", "DOOR_GRACE_SECONDS", "DOOR_OFF_GRACE_SECONDS", "DOOR_STARTED", "DOOR_FROZEN", "DOOR_OFF_ENDED",
            "AlreadyOpen", "stopped", "stopped_words", "stopped_clock", "menu", "is_running", "job_pid", "STOP", "START",
-           "STOPPED_CHIP", "RECORDING_STOPPED", "DRF_STOPPED", "MENU_LABEL", "MENU_TITLE_STOP", "MENU_TITLE_START",
+           "STOPPED_CHIP", "RECORDING_STOPPED", "DRF_STOPPED", "DOOR_STOPPED", "MENU_LABEL", "MENU_TITLE_STOP", "MENU_TITLE_START",
            "STOPPED_BY_YOU", "NOTHING_RECORDED", "NOT_RUNNING", "MENU_BUTTON"]

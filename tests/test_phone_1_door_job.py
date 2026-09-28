@@ -3,9 +3,10 @@
 Started as ``pythonw -m compass door run`` while door.json says on and it does
 not answer - no launcher file, no start-up entry of its own - given time to load,
 started again at once when it dies, ended and started again when its heartbeat
-stops, ended when it outlives "door off".  It follows its own switch, not "Stop
-recording".  The real start, kill and off on a scratch store is
-tools/phone_truth_recorder.py, quoted in the report.
+stops, ended when it outlives "door off".  Since phone 2 it runs only while its
+own switch is on and the recording is not stopped: "Stop recording" closes it too
+(tests/test_phone_2_stop_closes_the_door.py).  The real start, kill, off, stop and
+start on a scratch store is tools/phone_truth_recorder.py, quoted in the reports.
 """
 
 from __future__ import annotations
@@ -122,14 +123,16 @@ class TheDoorJob(unittest.TestCase):
         self.assertEqual(len(did), 1)
         self.assertIn("after it was switched off", did[0])
 
-    def test_the_door_follows_its_own_switch_not_stop_recording(self):
+    def test_while_the_recording_is_stopped_no_door_is_started(self):
+        # Phone 1 kept the door on its own switch alone; his decision of 27 September
+        # (phone 2, section 2) closes it with the recording.
         folder = program.program_dir(self.settings)
         folder.mkdir(parents=True, exist_ok=True)
         (folder / program.STOPPED_FILENAME).write_text(json.dumps({"at": NOW.isoformat(), "by": "you"}),
                                                        encoding="utf-8")
         did = self.program.look()
-        self.assertIn(program.DOOR_STARTED, did)
-        self.assertEqual(len(self.started), 1)
+        self.assertNotIn(program.DOOR_STARTED, did)
+        self.assertEqual(self.started, [])
 
     def test_the_door_is_started_as_pythonw_m_compass_door_run_with_no_launcher_file(self):
         from unittest import mock
