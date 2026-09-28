@@ -1027,6 +1027,31 @@
     });
   }
 
+  /* The page's own frames (block 31, section 2).  A stuck web engine goes on asking
+     where he is four times a second and draws nothing (the helper's s3: 98 questions
+     in 29 s, not one frame), so only the time of the page's last drawn frame shows a
+     frozen map.  One frame is asked for with each light read - no loop of its own -
+     and the question carries how long ago the last one was drawn, and whether the
+     page was shown for all of that time: a hidden or minimised page draws nothing by
+     design, and a page shown again after being hidden speaks only once it has had
+     the time to draw.  The window's log says when the map stopped and when it drew
+     again; nothing on the screen. */
+  var PAGE_ID = Math.random().toString(36).slice(2, 10);
+  var lastFrame = null, shownSince = performance.now();
+  var SHOWN_FOR_MS = 10000;
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "visible") shownSince = performance.now();
+  });
+  function drew() { lastFrame = performance.now(); }
+  function drawing(began) {
+    var now = performance.now();
+    var since = Math.round(now - (lastFrame === null ? began : lastFrame));
+    var shownFor = now - shownSince;
+    var shown = document.visibilityState === "visible" && shownFor >= Math.min(since, SHOWN_FOR_MS);
+    requestAnimationFrame(drew);
+    return "drew=" + since + "&shown=" + (shown ? 1 : 0) + "&page=" + PAGE_ID;
+  }
+
   /* The light read (block 12, section 2).  His words, 20 September 20:22: "is
      there a way for the map to update my position and way im looking faster
      than it does now?"  /api/map/you says only where he is and which way he
@@ -1041,6 +1066,7 @@
      Center's panel and by the map window alike. */
   function followHim(engine, keepGoing, wholeRead, drawnStamp) {
     var timer = null, lastMap = null, stopped = false;
+    var began = performance.now();
     function next(ms) {
       if (stopped) return;
       timer = setTimeout(tick, Math.max(50, ms || 1000));
@@ -1048,7 +1074,7 @@
     function tick() {
       timer = null;
       if (stopped || !keepGoing()) { stopped = true; return; }
-      fetch("/api/map/you").then(function (r) { return r.json(); }).then(function (you) {
+      fetch("/api/map/you?" + drawing(began)).then(function (r) { return r.json(); }).then(function (you) {
         if (stopped || !keepGoing()) { stopped = true; return; }
         var eng = typeof engine === "function" ? engine() : engine;
         var moved = !!(wholeRead && drawnStamp && you && you.stamp && you.stamp !== drawnStamp());

@@ -558,6 +558,55 @@ class AppState:
             "fov": dot.get("fov"), "fan": dot.get("fan"), "fan_note": dot.get("fan_note") or "",
         }
 
+    #: The map's own frames (block 31, section 2): a shown page that has drawn nothing for
+    #: this long has stopped drawing, and a page not heard from for the second number is
+    #: left out (its map was closed, or its panel hidden).
+    MAP_STILL_SECONDS = 10.0
+    MAP_PAGE_HEARD_SECONDS = 5.0
+    MAP_STOPPED_LINE = "the map has not drawn for 10 s (since {since})"
+    MAP_AGAIN_LINE = "the map is drawing again after {seconds} s"
+
+    def map_drawing(self, drew_ms: Any, shown: Any, page: str = "", now: _dt.datetime | None = None) -> str | None:
+        """What a light read says of its page's frames: ``drew_ms`` since its last drawn
+        frame, and whether it was shown for all of that time.
+
+        A stuck web engine goes on asking and draws nothing, so this is the only place
+        a frozen map shows (the helper's look, 28 September: 98 questions in 29 s through
+        a frozen gpu-process, not one frame).  ONE line when every shown page has drawn
+        nothing for 10 s, ONE when one draws again - a pair per stop, never a line per
+        question; a hidden page says nothing either way.  The map panel and the map's
+        own window are pages of their own: the map has stopped only when both have.
+        Returns the line written, if any."""
+        now = now or _dt.datetime.now(tz=_dt.timezone.utc)
+        try:
+            drew = max(0.0, float(drew_ms) / 1000.0)
+        except (TypeError, ValueError):
+            return None
+        lock = self.__dict__.setdefault("_map_frames_lock", threading.Lock())
+        line = ""
+        with lock:
+            pages = self.__dict__.setdefault("_map_pages", {})
+            pages[str(page or "")] = (now, drew, str(shown) in ("1", "True", "true"))
+            for key, (at, _, _) in list(pages.items()):
+                if (now - at).total_seconds() > self.MAP_PAGE_HEARD_SECONDS:
+                    del pages[key]
+            looking = [(at, seconds) for at, seconds, seen in pages.values() if seen]
+            if not looking:
+                return None
+            newest = max(at - _dt.timedelta(seconds=seconds) for at, seconds in looking)
+            still = all(seconds >= self.MAP_STILL_SECONDS for _, seconds in looking)
+            stopped = self.__dict__.get("_map_stopped_since")
+            if still and stopped is None:
+                self._map_stopped_since = newest
+                line = self.MAP_STOPPED_LINE.format(since=newest.astimezone().strftime("%H:%M:%S"))
+            elif not still and stopped is not None:
+                self._map_stopped_since = None
+                line = self.MAP_AGAIN_LINE.format(seconds=max(0, round((newest - stopped).total_seconds())))
+        if not line:
+            return None
+        (self.log.warning if line.startswith("the map has not") else self.log.info)(line)
+        return line
+
     def map_stamp(self, position: Any = None, now: _dt.datetime | None = None) -> str:
         """What the whole map payload rests on, in one line (block 26, section 3): his
         trails, the pin, the map he is on, the map he asked for, the closest zooms the
@@ -7319,7 +7368,11 @@ class CompassHandler(BaseHTTPRequestHandler):
                 self._json(state.stamped("map", lambda: state.map_payload(query, now)))
             elif path == "/api/map/you":
                 # The light read: his mark alone, four times a second where the
-                # game runs here (block 12, section 2).
+                # game runs here (block 12, section 2) - and what the page says of its
+                # own frames, for the log (block 31, section 2).
+                if "drew" in query:
+                    state.map_drawing((query.get("drew") or [""])[0], (query.get("shown") or ["0"])[0],
+                                      (query.get("page") or [""])[0])
                 self._json(state.where_you_are(now))
             elif path == "/api/map/list":
                 # Every map by name, for the window's "show this map" control.
