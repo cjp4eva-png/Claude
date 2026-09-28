@@ -73,6 +73,37 @@
   //: Every engine on the page: the Command Center's panel and the map window.
   Engine.all = [];
 
+  /* Whether this map is on the screen: its page shown and its box drawn - the
+     Command Center's panel is no box while another tab is showing, and a page
+     minimised or hidden is not "visible" (block 32, section 3). */
+  Engine.prototype.isShown = function () {
+    if (document.visibilityState !== "visible") return false;
+    var box = this.host.getBoundingClientRect();
+    return !!(box.width && box.height);
+  };
+
+  /* A tile still on its way is asked for again every few seconds - but only while
+     somebody looks (block 32, section 3; THE list item 165): a retry that comes due
+     while the map is not shown waits here, and is made when it is shown again.  The
+     retries used to go on behind the Market and the Drops tabs - 30 to 113 of the
+     map's own tile answers in their stills, 1,563 tile addresses in 40 s on a sealed
+     window.  They ask the window, never the internet. */
+  Engine.prototype.whenShown = function (again) {
+    if (this.isShown()) { again(); return; }
+    (this.waiting = this.waiting || []).push(again);
+  };
+
+  Engine.prototype.retryWaiting = function () {
+    if (!this.waiting || !this.waiting.length || !this.isShown()) return;
+    var waiting = this.waiting;
+    this.waiting = [];
+    waiting.forEach(function (again) { again(); });
+  };
+
+  document.addEventListener("visibilitychange", function () {
+    Engine.all.forEach(function (engine) { engine.retryWaiting(); });
+  });
+
   Engine.prototype.build = function () {
     this.host.classList.add("mapengine");
     this.host.textContent = "";
@@ -114,6 +145,7 @@
     if (!this.data || (!this.data.tiles && !this.data.picture)) return;
     var box = this.host.getBoundingClientRect();
     if (!box.width || !box.height) return;          // hidden: there is nothing to fit to
+    this.retryWaiting();                            // shown again: the tile asks that waited
     if (this.was && this.was.width === box.width && this.was.height === box.height) return;
     this.was = { width: box.width, height: box.height };
     if (!this.hisView) this.fitted = false;
@@ -202,6 +234,7 @@
 
   Engine.prototype.draw = function () {
     if (!this.data || (!this.data.tiles && !this.data.picture)) return;
+    this.retryWaiting();
     if (!this.fitted) this.fit();
     var box = this.host.getBoundingClientRect();
     var self = this;
@@ -270,7 +303,10 @@
             tries += 1;
             if ((said === "here" || (notYet && said === notYet)) && tries <= TILE_TRIES) {
               setTimeout(function () {
-                if (self.tiles[key] === img) img.src = tile.url + "?again=" + tries;
+                // ...made now if the map is on the screen, else when it is shown again.
+                self.whenShown(function () {
+                  if (self.tiles[key] === img) img.src = tile.url + "?again=" + tries;
+                });
               }, said === "here" ? 0 : TILE_AGAIN_MS);
               return;
             }

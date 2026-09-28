@@ -68,7 +68,7 @@ def run_door(settings: Settings, *, stop: "threading.Event | None" = None,
     """The door: the questions over HTTP on 127.0.0.1, while state/door/door.json says on.
 
     It stops by itself within ``beat_seconds`` of the door being switched off,
-    and the puller's keeper stops it as well if it has not.  Binding the port is
+    and the Compass Recorder's keeper stops it as well if it has not.  Binding the port is
     what keeps it to one copy: a second exits at once.
     """
     import threading
