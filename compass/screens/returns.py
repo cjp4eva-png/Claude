@@ -18,6 +18,7 @@ import datetime as _dt
 from typing import Any, Mapping, Sequence
 
 from ..everywhere import NO_KILL_COUNTS, NO_KILLS_OR_POSITIONS, NO_POSITION_FOR_THE_MAP, NO_SPECIES_NAME
+from ..words import counted
 from ..karma.study import (BAR_PX_PER_PCT, CREATURES_SHOWN, RUN_GAP_SECONDS, TABLE_SHOWN, Study, day_hhmm,
                            day_only, prep)
 
@@ -37,6 +38,11 @@ def num(n: Any) -> str:
     return f"{int(n):,}"
 
 
+def kills(n: Any) -> str:
+    """"1 kill", "2 kills", "1,390 kills": every count of one singular (block DR2, section 3)."""
+    return counted(int(n), "kill")
+
+
 def _moment_words(t: float) -> str:
     return day_hhmm(t)
 
@@ -52,7 +58,8 @@ def bars(blocks: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
         out.append({"pct": b["pct"], "drawn": b["pct_of_25"] if filling else b["pct"], "filling": filling,
                     "zero": not filling and b["pct"] == 0,
                     "label": f"{b['n']} of 25 so far" if filling else f"{b['pct']}%",
-                    "title": f"kills {b['first']} to {b['last']}: {b['kr']} Karmic Retribution, {b['pct']}% of full"})
+                    "title": (f"kill {b['first']}" if b["first"] == b["last"] else f"kills {b['first']} to {b['last']}")
+                             + f": {b['kr']} Karmic Retribution, {b['pct']}% of full"})
     return out
 
 
@@ -62,7 +69,7 @@ def the_map_line(character: str, map_name: str, pays: bool) -> str:
 
 def farming(d: Mapping[str, Any]) -> dict[str, Any]:
     """P1: the tab while he farms - one character's run on a map that drops Karmic Retribution."""
-    head = (f"Your {num(d['n_kills_if_under25'])} kills so far dropped " if d["under25"]
+    head = (f"Your {kills(d['n_kills_if_under25'])} so far dropped " if d["under25"]
             else "Your last 25 kills dropped ")
     karma = (f"{num(d['double_clicked'])} double-clicked so far, for {num(d['totals_karma'])} {{karma}}."
              if d["double_clicked"] else
@@ -73,7 +80,7 @@ def farming(d: Mapping[str, Any]) -> dict[str, Any]:
             "headline": f"{head}{num(d['headline_kr'])} {{KR}}. That is {d['headline_pct']}% of full.",
             "fresh": FRESH, "caption": CAPTION, "bars": drawn,
             "area_pct": max((b["pct"] for b in d["blocks"]), default=0), "px_per_pct": BAR_PX_PER_PCT,
-            "totals": f"This run started at {d['run_start_hhmm']}: {num(d['totals_kills'])} kills, "
+            "totals": f"This run started at {d['run_start_hhmm']}: {kills(d['totals_kills'])}, "
                       f"{num(d['totals_kr'])} {{KR}}. {karma}",
             "before": d["before_sentence"] or ""}
 
@@ -88,7 +95,7 @@ def between(d: Mapping[str, Any]) -> dict[str, Any]:
         tail = (", fighting." if d["kills_here"] else ", without fighting.") if d["fights_known"] else "."
         said["here"] = f"Logged in here for {dur_words(d['logged_in_minutes_exact'])} so far{tail}"
     if d.get("last_run_start_dh"):
-        last = (f"Its {num(d['last_run_n_kills_if_under25'])} kills dropped " if d["last_run_under25"]
+        last = (f"Its {kills(d['last_run_n_kills_if_under25'])} dropped " if d["last_run_under25"]
                 else "Its last 25 kills dropped ")
         said["last_run"] = (f"Last run: {d['last_run_start_dh']} {prep(d['last_run_map'])} {d['last_run_map']}. "
                             f"{last}{num(d['last_run_headline_kr'])} {{KR}}, {d['last_run_headline_pct']}% of full.")
@@ -118,12 +125,12 @@ def top(study: Study, now: float) -> dict[str, Any]:
 def table_row(r: Mapping[str, Any]) -> dict[str, Any]:
     if r["no_kill_data"]:
         if r["kind"] == "no_kr_kills":
-            cell: list[Any] = [f"{num(r['kills_since_addon'])} kills since {r['addon_since_day']}, all on maps that drop "
+            cell: list[Any] = [f"{kills(r['kills_since_addon'])} since {r['addon_since_day']}, all on maps that drop "
                                f"no {{KR}}. No run to show."]
         else:
             head = f"Last {{KR}}{r['last_kr_day_hhmm']}{DOT}{num(r['kr_ever'])} ever"
             if r["kind"] == "old_kr_new_kills":
-                cell = [f"{head}{DOT}{num(r['kills_since_addon'])} kills since {r['addon_since_day']}, none on a map "
+                cell = [f"{head}{DOT}{kills(r['kills_since_addon'])} since {r['addon_since_day']}, none on a map "
                         f"that drops {{KR}}."]
             elif r["kind"] == "kr_before_kill_counts":
                 cell = [f"{head} ", {"t": NO_KILL_COUNTS.format(day=r["kill_counts_from_day"]), "c": "notknown"}]
@@ -134,11 +141,11 @@ def table_row(r: Mapping[str, Any]) -> dict[str, Any]:
             else:
                 cell = [head]
         return {"character": r["character"], "run": False, "cell": cell}
-    ended = (f"Only {num(r['n_kills_if_under25'])} kills: " if r["under25"] else "Last 25 kills: ")
+    ended = (f"Only {kills(r['n_kills_if_under25'])}: " if r["under25"] else "Last 25 kills: ")
     return {"character": r["character"], "run": True,
             "last": f"{r['last_run_day_hhmm']}{DOT}{r['last_run_map']}",
             "ended": [f"{ended}{num(r['ended_kr'])} {{KR}}, ", {"t": f"{r['ended_pct']}% of full", "c": "nowrap"}],
-            "whole": [f"{num(r['run_kills'])} kills{DOT}", {"t": f"{num(r['run_kr'])} {{KR}}", "c": "keep"}],
+            "whole": [f"{kills(r['run_kills'])}{DOT}", {"t": f"{num(r['run_kr'])} {{KR}}", "c": "keep"}],
             "since": [r["since_plain"], r["since_detail"]]}
 
 
@@ -183,14 +190,16 @@ def page(study: Study, now: float | None = None) -> dict[str, Any]:
 # ---------------------------------------------------------------- by map, by creature (P4) --
 
 BY_MAP = "By map"
-BY_MAP_SUBLINE = "All your characters since {since} ({names}): {kills} kills, {kr} {{KR}}."
+BY_MAP_SUBLINE = "All your characters since {since} ({names}): {kills}, {kr} {{KR}}."
 BY_MAP_HEADERS = ("Map", "Kills", "{KR}", "Drops for each kill", "{Karma}for each hour of runs")
 NO_RUNS = "no runs"
 UNTIED = ("{n} {{KR}}dropped too long before the next kill to be tied to it. They count for the map but for no "
           "creature.")
+#: ...and for one (block DR2, section 3).
+UNTIED_ONE = "1 {KR}dropped too long before the next kill to be tied to it. It counts for the map but for no creature."
 NO_KARMA_YET = "No karma yet: none of them has been double-clicked. Each one gives {karma} {{karma}}."
 BY_CREATURE = "By creature"
-BY_CREATURE_SUBLINE = "Kills counted by the add-on since {since}: {kills} kills, {kr} {{KR}}tied to a kill."
+BY_CREATURE_SUBLINE = "Kills counted by the add-on since {since}: {kills}, {kr} {{KR}}tied to a kill."
 BY_CREATURE_HEADERS = ("Creature", "Kills", "{KR}", "Drops for each kill")
 NO_SPECIES_ONE = "1 kill, {names}, came without a species number, so it is not in this list."
 NO_SPECIES_MANY = "{n} kills came without a species number, so they are not in this list."
@@ -227,12 +236,12 @@ def by_map_and_creature(study: Study, now: float) -> dict[str, Any]:
         # The drops no position places on a map: in neither the line nor the rows (block DR2, 2).
         notes.append(NO_POSITION_FOR_THE_MAP.format(n=num(t["kr_placeless"]), kr="{KR}"))
     if t["kr_unmatched"]:
-        notes.append(UNTIED.format(n=num(t["kr_unmatched"])))
+        notes.append(UNTIED_ONE if t["kr_unmatched"] == 1 else UNTIED.format(n=num(t["kr_unmatched"])))
     if run_maps and all(m["run_karma"] == 0 for m in run_maps):
         notes.append(NO_KARMA_YET.format(karma=num(d["kr_item_karma"] or 0)))
     by_map = {"title": BY_MAP,
               "subline": BY_MAP_SUBLINE.format(since=d["since"], names=", ".join(d["characters"]),
-                                               kills=num(t["kills"]), kr=num(t["kr_all"])),
+                                               kills=kills(t["kills"]), kr=num(t["kr_all"])),
               "headers": list(BY_MAP_HEADERS),
               "rows": [{"map": m["map"], "kills": num(m["kills"]), "kr": num(m["kr"]), "per": percent(m["per_kill"]),
                         "karma": num(m["karma_per_hour"]) if m["has_runs"] else {"t": NO_RUNS, "c": "muted"}}
@@ -245,7 +254,7 @@ def by_map_and_creature(study: Study, now: float) -> dict[str, Any]:
         notes.append(NO_SPECIES_ONE.format(names=", ".join(d["no_species_names"])) if t["no_species_kills"] == 1
                      else NO_SPECIES_MANY.format(n=num(t["no_species_kills"])))
     by_creature = {"title": BY_CREATURE,
-                   "subline": BY_CREATURE_SUBLINE.format(since=d["since"], kills=num(t["creature_kills"]),
+                   "subline": BY_CREATURE_SUBLINE.format(since=d["since"], kills=kills(t["creature_kills"]),
                                                          kr=num(t["creature_kr"])),
                    "headers": list(BY_CREATURE_HEADERS), "rows": rows, "shown": CREATURES_SHOWN,
                    "fold": more(len(rows) - CREATURES_SHOWN, "creature") if len(rows) > CREATURES_SHOWN else "",
@@ -290,5 +299,5 @@ def character_page(study: Study, name: str, now: float | None = None) -> dict[st
 
 
 __all__ = ["TITLE", "SUBLINE", "FRESH", "CAPTION", "TABLE_SUBLINE", "TABLE_HEADERS", "page", "top", "table",
-           "table_row", "farming", "between", "bars", "icons", "num", "more", "percent", "creature_name",
+           "table_row", "farming", "between", "bars", "icons", "num", "kills", "more", "percent", "creature_name",
            "by_map_and_creature", "character_page", "NO_SPECIES_NAME", "CREATURES_SHOWN"]

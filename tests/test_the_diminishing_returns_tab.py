@@ -103,7 +103,7 @@ class TheCharactersTable(unittest.TestCase):
         self.assertEqual(["Only 5 kills: 0 {KR}, ", {"t": "0% of full", "c": "nowrap"}], ana["ended"])
         self.assertEqual(["5 kills \u00b7 ", {"t": "0 {KR}", "c": "keep"}], ana["whole"])
         self.assertTrue(ana["since"][0].startswith("Since the run: "))
-        self.assertEqual(["1 kills since " + re.search(r"since (\d+ \w+)", said["subline"]).group(1) +
+        self.assertEqual(["1 kill since " + re.search(r"since (\d+ \w+)", said["subline"]).group(1) +
                           ", all on maps that drop no {KR}. No run to show."], remamis["cell"])
         self.assertEqual({"t": "Kills were not counted before " + re.search(r"since (\d+ \w+)", said["subline"]).group(1)
                                + ", so there is no run to show.", "c": "notknown"}, baby["cell"][1])

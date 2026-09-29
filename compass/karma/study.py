@@ -32,6 +32,7 @@ import re
 from typing import Any, Iterable, Mapping, Sequence
 
 from .sources import KR_ITEM, Drops, Karma, Positions, Reference, character_names, fold_accents, is_placeholder
+from ..words import counted
 
 #: THE FIVE MAPS THAT DROP KARMIC RETRIBUTION (his word, 28 Sep 19:45: a known game fact; the wiki's
 #: page for the item, https://wiki.guildwars2.com/wiki/Karmic_Retribution, "Acquisition").  Their ids
@@ -819,16 +820,16 @@ class Study:
                 last_kill_t = kills_since[-1][0] if kills_since else None
                 # Its drops since kills were counted, and those no position places on a map (block
                 # DR2, section 2): what tells "not counted before 23 Sep" from "no kills or positions".
-                counted = [d for d in drops if d.t >= first_kill_count]
-                placeless = sum(d.q for d in counted if self.map_where(ch, d.t) is None)
+                after = [d for d in drops if d.t >= first_kill_count]
+                placeless = sum(d.q for d in after if self.map_where(ch, d.t) is None)
                 all_before = bool(last_kr_t is not None and last_kr_t < first_kill_count)
                 kind = ("no_kr_kills" if kills_since and not ever_kr else
                         "old_kr_new_kills" if kills_since else
                         "kr_before_kill_counts" if all_before else
-                        "kr_no_kills_or_positions" if placeless and placeless == sum(d.q for d in counted) else
+                        "kr_no_kills_or_positions" if placeless and placeless == sum(d.q for d in after) else
                         "kr_no_kills")
                 rows.append({"character": ch, "no_kill_data": True, "kind": kind,
-                             "kr_since_kill_counts": sum(d.q for d in counted), "kr_placeless": placeless,
+                             "kr_since_kill_counts": sum(d.q for d in after), "kr_placeless": placeless,
                              "kills_since_addon": len(kills_since),
                              "kills_since_by_map": {self.map_name(m): n for m, n in self._count_maps(ch, kills_since).items()},
                              "last_kill_day_hhmm": day_hhmm(last_kill_t) if last_kill_t else None,
@@ -876,8 +877,8 @@ class Study:
                 "before_window_from": local(start),
                 "before_plain": before_plain(story), "before_detail": self.detail_sentence(story["parts"]),
                 "before_story": self.story_facts(story),
-                "small_run_text": (f"Only {len(r['kills'])} kills, " + ("no drops." if r["kr_total"] == 0 else
-                                   f"{r['kr_total']} drop{'s' if r['kr_total'] != 1 else ''}.")) if bs["under25"] else None,
+                "small_run_text": (f"Only {counted(len(r['kills']), 'kill')}, " + ("no drops." if r["kr_total"] == 0 else
+                                   f"{counted(r['kr_total'], 'drop')}.")) if bs["under25"] else None,
                 "n_kills": len(r["kills"]), "kr_total": r["kr_total"],
                 "under25": bs["under25"], "n_kills_if_under25": bs.get("n"),
                 "first25_kr": bs["first_kr"], "first25_pct": bs["first_pct"],
@@ -944,7 +945,11 @@ class Study:
                              "kills": v["kills"], "kr": v["kr"], "per_kill": round(per_kill, 4),
                              "runs": v["runs"], "has_runs": has_runs, "run_hours": round(v["run_hours"], 3),
                              "run_karma": v["run_karma"],
-                             "karma_per_hour": round(v["run_karma"] / v["run_hours"]) if has_runs and v["run_hours"] else None})
+                             # A map whose runs are all of one kill has runs with no length: no Karma came in
+                             # within them either (karma_in's window is empty), so it reads 0 - never a
+                             # division by nothing that took the whole tab down (block DR2, section 3).
+                             "karma_per_hour": (round(v["run_karma"] / v["run_hours"]) if v["run_hours"] else 0)
+                             if has_runs else None})
         kr_rows = sorted([m for m in map_rows if m["map_gives_kr"]], key=lambda m: (-m["kr"], -m["kills"]))
         no_kr_rows = sorted([m for m in map_rows if not m["map_gives_kr"]], key=lambda m: (-m["kills"], m["map"]))
         no_species = by_creature.pop(0, {"kills": 0, "kr": 0})
