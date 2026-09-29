@@ -777,6 +777,17 @@ items per kind and source, the earliest and latest day, its size, and what is mi
 python -m compass history status --into "C:\Users\Alvar\GW2Compass\state\market\history"
 ```
 
+`import-gw2ei` reads GW2EI's four price tables (PriceHistoryDaily, PriceHistoryHourly,
+PriceHistoryMinute and PriceHistory) item by item through their index. The database is
+opened read only and nothing is ever written beside it; so it refuses while a GW2EI
+program runs or a `market.db-wal` file lies beside the database. It prints a line every
+500 items and ends each table with its time and size; a stopped run continues where it
+was, and an item already there is skipped. Its log is `logs\import-gw2ei.log` in the store.
+
+```
+python -m compass history import-gw2ei --db "C:\Users\Alvar\AppData\Local\GW2EI\market.db" --into "C:\Users\Alvar\GW2Compass\state\market\history" --nas "N:\GW2 Compass\archive\history"
+```
+
 **What the other PC changed, folded in** - the market recorder does this once a
 minute on its own; this runs the same pass by hand and prints what it merged. A
 window on another PC never writes your files: it writes down what you changed

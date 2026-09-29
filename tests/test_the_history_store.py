@@ -270,6 +270,40 @@ class AStopLosesNothing(unittest.TestCase):
         self.assertTrue(reopened.done("minute", ITEMS[0], "gw2ei"))
 
 
+class OneToolAtATime(unittest.TestCase):
+    def test_a_second_tool_on_the_same_store_is_refused(self) -> None:
+        from compass.history.store import StoreBusy
+
+        root = temp_root() / "history"
+        first = HistoryStore(root)
+        first.lock("the GW2EI import")
+        with self.assertRaises(StoreBusy) as said:
+            HistoryStore(root).lock("the DataWars2 pull")
+        self.assertIn("the GW2EI import is writing this store (process", str(said.exception))
+        self.assertIn("one tool at a time", str(said.exception))
+        first.unlock()
+        second = HistoryStore(root)
+        second.lock("the DataWars2 pull")
+        second.unlock()
+        self.assertFalse((root / "writing.lock").exists())
+
+    def test_a_mark_left_by_a_run_that_ended_is_taken_over(self) -> None:
+        import json
+        import subprocess
+        import sys
+
+        root = temp_root() / "history"
+        root.mkdir(parents=True)
+        ended = subprocess.run([sys.executable, "-c", "import os; print(os.getpid())"], capture_output=True, text=True)
+        (root / "writing.lock").write_text(json.dumps({"tool": "the GW2EI import", "pid": int(ended.stdout),
+                                                       "since": "2026-09-29T20:00:00Z"}), encoding="utf-8")
+        store = HistoryStore(root)
+        store.lock("the DataWars2 pull")
+        self.assertEqual(json.loads((root / "writing.lock").read_text(encoding="utf-8"))["tool"],
+                         "the DataWars2 pull")
+        store.unlock()
+
+
 class TheGuard(unittest.TestCase):
     def test_a_store_or_a_nas_copy_outside_the_test_folder_is_refused(self) -> None:
         self.assertTrue(os.environ.get("COMPASS_PATHS_ONLY_UNDER"))

@@ -2637,6 +2637,50 @@ def cmd_history_status(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_history_import_gw2ei(args: argparse.Namespace) -> int:
+    """GW2EI's price history into the store, once (history 1, section 2): its daily, hourly,
+    minute and raw tables, read only, item by item; resumable.  Run on DEDICATED-PC with
+    GW2EI closed."""
+    from .history.gw2ei import Refused, import_gw2ei
+    from .history.logbook import close, tool_log
+    from .history.store import KINDS, HistoryStore, StoreBusy
+
+    kinds = [k.strip() for k in str(args.kinds).split(",") if k.strip()]
+    unknown = [k for k in kinds if k not in KINDS]
+    if unknown:
+        print(f"{BAD} not a kind of the history store: {', '.join(unknown)} (the kinds are {', '.join(KINDS)})")
+        return 2
+    items = [int(i) for i in str(args.items).split(",") if i.strip()] if args.items else None
+    root = Path(args.into)
+    store = HistoryStore(root, nas=args.nas or None)          # refused outside the tests' folder, before a write
+    try:
+        store.lock("the GW2EI import")
+    except StoreBusy as exc:
+        print(f"{BAD} {exc}")
+        return 1
+    log, say = tool_log(root, "import-gw2ei")
+    store.log = log
+    if store.nas is not None:
+        store.nas.log = log
+    say(f"GW2EI import into {root}" + (f", a copy of every file to {args.nas}" if args.nas else "")
+        + f"; reading {args.db} read only")
+    try:
+        import_gw2ei(args.db, store, kinds=kinds, items=items, say=say)
+    except Refused as exc:
+        say(f"refused: {exc}")
+        print(f"{BAD} {exc}")
+        return 1
+    except KeyboardInterrupt:
+        say("Stopped. Everything written so far is kept; the same line again continues where this stopped.")
+        raise
+    finally:
+        store.checkpoint()
+        store.unlock()
+        close(log)
+    print(f"{OK} the GW2EI import is done; python -m compass history status --into \"{root}\" shows the store")
+    return 0
+
+
 def _clock_of(t: float) -> str:
     import datetime as _dtm
 
@@ -2967,6 +3011,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--into", required=True, help="the store's folder")
     p.add_argument("--nas", help="the NAS copy's folder, to say which files are not there yet")
     p.set_defaults(func=cmd_history_status)
+    p = history.add_parser("import-gw2ei", help="GW2EI's price history into the store, once: its daily, hourly, "
+                                                "minute and raw tables, read only and item by item; resumable")
+    p.add_argument("--db", required=True, help="GW2EI's market.db (opened read only; GW2EI must be closed)")
+    p.add_argument("--into", required=True, help="the store's folder")
+    p.add_argument("--nas", help="a second copy of every file, checked and never shortened (the permanent record)")
+    p.add_argument("--kinds", default="daily,hourly,minute,raw", help="which tables, comma separated "
+                                                                      "(default: all four)")
+    p.add_argument("--items", help="only these item ids, comma separated")
+    p.set_defaults(func=cmd_history_import_gw2ei)
     p = sub.add_parser("recorder-task", help="the Compass Recorder's logon task: --install registers it and removes "
                                              "the three it replaces; --remove removes it")
     which = p.add_mutually_exclusive_group(required=True)
@@ -3117,7 +3170,9 @@ PRODUCERS = {"cmd_market_run": "market recorder", "cmd_market_start": "market re
              "cmd_refresh": "refresh",
              # The karma record's master is DEDICATED-PC's (block DR1, section 3): an import on a
              # viewer would write a record that never travels.
-             "cmd_karma_import_arcdps": "karma record's import"}
+             "cmd_karma_import_arcdps": "karma record's import",
+             # The price history is DEDICATED-PC's, beside GW2EI's database and the NAS (history 1).
+             "cmd_history_import_gw2ei": "GW2EI history import"}
 
 
 def _refused_on_a_viewer(args: argparse.Namespace) -> str:

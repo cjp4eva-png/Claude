@@ -450,6 +450,14 @@ class Written:
     lines: int = 0
 
 
+#: The mark of the one tool writing a store.
+LOCK = "writing.lock"
+
+
+class StoreBusy(RuntimeError):
+    """Another tool is writing this store: two would save their manifests over each other."""
+
+
 class HistoryStore:
     """The store at one root, and its NAS copy when one is named."""
 
@@ -458,6 +466,7 @@ class HistoryStore:
         self.root = refuse_outside_the_guard(root, "a history store")
         self.log = log
         self.now = now
+        self._locked: Path | None = None
         self.manifest = Manifest(self.root, log=log)
         if self.manifest.broken:
             raise ValueError(f"the manifest of the history store at {self.root} does not read and has no whole "
@@ -465,6 +474,47 @@ class HistoryStore:
         self.redo = self._files_behind_their_journal()
         self.nas = NasCopy(refuse_outside_the_guard(nas, "a NAS copy of the history store"), log=log) \
             if nas else None
+
+    def lock(self, tool: str) -> None:
+        """One tool writes a store at a time.
+
+        Each tool holds the manifest in memory and saves it whole: the import and the pull
+        run together on one store would save over each other's writes.  The mark is a file
+        holding the tool, its process and when it started; one left by a run that has ended
+        (its process gone, or the number now another program's) is taken over.
+        """
+        from ..processes import look_at
+
+        self.root.mkdir(parents=True, exist_ok=True)
+        path = self.root / LOCK
+        for _ in range(3):
+            try:
+                handle = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            except FileExistsError:
+                try:
+                    held = json.loads(path.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    held = {}
+                running = look_at(held.get("pid")) if isinstance(held, dict) else None
+                since = _dt.datetime.fromisoformat(str(held.get("since")).replace("Z", "+00:00")) \
+                    if isinstance(held, dict) and held.get("since") else None
+                if running is not None and not (running.started_at and since
+                                                and running.started_at > since + _dt.timedelta(seconds=2)):
+                    raise StoreBusy(f"{held.get('tool') or 'another tool'} is writing this store (process "
+                                    f"{held.get('pid')}, since {held.get('since')}): one tool at a time. Run this "
+                                    f"again when it has finished.")
+                path.unlink(missing_ok=True)                   # a mark left by a run that has ended
+                continue
+            with os.fdopen(handle, "w", encoding="utf-8") as out:
+                json.dump({"tool": tool, "pid": os.getpid(), "since": _now()}, out)
+            self._locked = path
+            return
+        raise StoreBusy(f"could not mark the store at {self.root} as being written")
+
+    def unlock(self) -> None:
+        if self._locked is not None:
+            self._locked.unlink(missing_ok=True)
+            self._locked = None
 
     def _files_behind_their_journal(self) -> list[str]:
         """The files written since the last manifest save that do not hold what the journal says.
