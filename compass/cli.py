@@ -2594,6 +2594,39 @@ def cmd_drops_fill_maps(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_karma_import_arcdps(args: argparse.Namespace) -> int:
+    """The runs before the karma add-on, once, from ArcDPS's saved logs (block DR1, section 3):
+    every .zevtc under the folder into the karma record on this PC, a log already there skipped by
+    its name and size.  Run on DEDICATED-PC, at the install."""
+    from .karma.arcdps import import_logs
+    from .processes import machine_name
+
+    settings = load_settings(args.config)
+    folder = Path(args.folder)
+    if not folder.is_dir():
+        print(f"{BAD} there is no folder {folder}")
+        return 2
+    print(f"reading every saved log under {folder} ...")
+    said = import_logs(settings.storage.state_directory, folder, machine=machine_name().upper(), say=print)
+    print(f"{OK} {said['found']:,} saved logs found: {said['read']:,} read, {said['skipped']:,} already in the "
+          f"karma record, {len(said['unreadable']):,} could not be read")
+    for why in said["unreadable"]:
+        print(f"    could not be read: {why}")
+    print(f"  {said['kills']:,} kills written" + (f", {said['earliest'] and _clock_of(said['earliest'])} to "
+                                                  f"{said['latest'] and _clock_of(said['latest'])}" if said["kills"] else ""))
+    for character, many in sorted(said["by_character"].items(), key=lambda kv: -kv[1]):
+        print(f"    {character}: {many:,}")
+    if said["days"]:
+        print(f"  into the karma record's days {', '.join(said['days'])}")
+    return 0
+
+
+def _clock_of(t: float) -> str:
+    import datetime as _dtm
+
+    return _dtm.datetime.fromtimestamp(t).strftime("%d %b %H:%M:%S")
+
+
 def cmd_recorder_task(args: argparse.Namespace) -> int:
     """The one logon task of the Compass Recorder (block 23, section 3e).
 
@@ -2905,6 +2938,12 @@ def build_parser() -> argparse.ArgumentParser:
                                                "tracks this PC keeps (block 26)")
     p.add_argument("--dry-run", action="store_true", help="count what would be filled, write nothing")
     p.set_defaults(func=cmd_drops_fill_maps)
+    karma = sub.add_parser("karma", help="the diminishing-returns study's karma record").add_subparsers(
+        dest="karma_command")
+    p = karma.add_parser("import-arcdps", help="the runs before the karma add-on, once: every ArcDPS saved log "
+                                               "under a folder into the karma record (block DR1)")
+    p.add_argument("folder", help="the folder holding the saved logs (.zevtc), searched with its subfolders")
+    p.set_defaults(func=cmd_karma_import_arcdps)
     p = sub.add_parser("recorder-task", help="the Compass Recorder's logon task: --install registers it and removes "
                                              "the three it replaces; --remove removes it")
     which = p.add_mutually_exclusive_group(required=True)
@@ -3052,7 +3091,10 @@ PRODUCERS = {"cmd_market_run": "market recorder", "cmd_market_start": "market re
              "cmd_merge": "merge job", "cmd_publish": "publisher",
              "cmd_gw2app_run": "gw2.app puller", "cmd_gw2app_start": "gw2.app puller",
              "cmd_refresh_job_run": "refresh job", "cmd_refresh_job_start": "refresh job",
-             "cmd_refresh": "refresh"}
+             "cmd_refresh": "refresh",
+             # The karma record's master is DEDICATED-PC's (block DR1, section 3): an import on a
+             # viewer would write a record that never travels.
+             "cmd_karma_import_arcdps": "karma record's import"}
 
 
 def _refused_on_a_viewer(args: argparse.Namespace) -> str:
