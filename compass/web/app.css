@@ -1004,6 +1004,14 @@ dialog .err{color:var(--down);font-size:12px}
   image-rendering: auto;
   object-fit: contain;
 }
+/* A world-art map's picture as its ground (block 34, section 6): placed through the
+   measured fit like a tile, everything on top of it. */
+.mapground {
+  position: absolute;
+  display: block;
+  max-width: none;
+  image-rendering: auto;
+}
 /* What a wiki picture says about itself, along the bottom of the map. */
 .mapsaid {
   position: absolute;

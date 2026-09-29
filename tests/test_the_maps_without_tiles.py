@@ -191,9 +191,11 @@ class TheCheckTests(unittest.TestCase):
         self.assertIn("is not a picture", " ".join(source.validate(fetched.path).problems))
 
     def test_it_is_checked_once_and_never_on_a_clock(self) -> None:
+        """No clock.  A game update brings it round since block 34 (section 6) - for its second list, the
+        world art; the no-tile list is carried over as it stands (tests.test_eternitys_garden_on_its_picture)."""
         source = MapsWithoutTilesSource(Service())
         self.assertEqual(0, source.default_cadence_days)
-        self.assertFalse(source.refresh_on_game_build)
+        self.assertTrue(source.refresh_on_game_build)
         self.assertGreaterEqual(source.builder_version, 1, "it is built here, so it says by what")
 
     def test_with_no_map_data_it_says_so_rather_than_writing_an_empty_list(self) -> None:

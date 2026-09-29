@@ -485,6 +485,18 @@ class AppState:
         # (block 4, section 3.7): the wiki's own picture is laid over its
         # rectangle, or it says there is none and draws its places on the ground.
         without = self.maps_without_tiles()
+        ground = without.ground(found.id)
+        if ground is not None:
+            # A map whose tiles are only the world-map art (block 34, section 6: Eternity's Garden): the
+            # wiki's own picture is its GROUND, placed through the measured fit, and everything draws on
+            # top as on a tiled map.  The tile service is never asked for its tiles, and Compass's own
+            # area names are off: the picture carries the game's.
+            payload["tiles"] = None
+            payload["picture"] = self.map_ground_payload(found, ground)
+            payload["this_map"] = {**payload["this_map"], "source": screen.THIS_MAP_SOURCE_WIKI}
+            payload["map"]["places"] = [place for place in payload["map"].get("places") or []
+                                        if place.get("kind") != "sector"]
+            return payload
         if found.id in without:
             payload["tiles"] = None
             payload["picture"] = self.map_picture_payload(found, without)
@@ -780,6 +792,20 @@ class AppState:
         return {"url": f"/map-picture/{int(found.id)}", "words": NOT_TO_THE_GRID,
                 "file": str(row.get("picture_file") or ""),
                 "places": False, "rect": rect}
+
+    @staticmethod
+    def map_ground_payload(found: Any, row: Mapping[str, Any]) -> dict[str, Any]:
+        """A world-art map's picture as its ground (block 34, section 6): where it goes, through the fit -
+        picture pixel = scale * continent pixel + offset, per axis - and its size.  The address carries
+        the picture's version, so a new picture on the wiki is a new address and the old one stays cached."""
+        fitted = row.get("fit") or {}
+        (left, top), (right, bottom) = found.continent_rect
+        return {"url": f"/map-picture/{int(found.id)}?v={str(row.get('picture_sha256') or '')[:12]}",
+                "ground": "wiki", "words": "", "file": str(row.get("picture_file") or ""), "places": True,
+                "rect": {"left": left, "top": top, "right": right, "bottom": bottom},
+                "fit": {key: fitted.get(key) for key in ("scale_x", "scale_y", "offset_x", "offset_y")},
+                "size": {"width": fitted.get("width"), "height": fitted.get("height")},
+                "worst_px": fitted.get("worst")}
 
     def map_picture(self, map_id: Any) -> tuple[bytes, str]:
         """One map picture's bytes and its type, or nothing at all."""

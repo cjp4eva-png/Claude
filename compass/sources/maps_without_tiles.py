@@ -24,6 +24,22 @@ again.
 **The picture is the wiki's, by its own naming.**  A map page carries its
 picture as "<the map's name> map.jpg"; where that file exists it is loaded once
 and kept inside this dataset, and where it does not the map simply has none.
+
+**A second list: the world art** (block 34, section 6; item 182).  Some maps DO
+have tiles - but the service's tiles there are only the blurry teal world-map
+art, the same bytes on every floor, and nothing above zoom 7: Eternity's Garden
+(1622, its first and today only member, a known fact written down by hand in
+``WORLD_ART_MAPS``).  The window drew its places on a fog.  For a member the
+wiki's own picture is the GROUND, lined up by a measured fit to the map's
+waypoints (compass.sources.map_fit) and drawn under everything, as tiles are.
+This list is looked at again at every game update, as every reference source
+is: each member is re-checked (zoom 8 still nothing, the middle tile at zoom 7
+still the same bytes on every floor) with its picture's version on the wiki and
+its fit; a member that gains real tiles leaves the list with a log line; a fit
+whose worst waypoint is over 12 px from its icon fails, and the map draws its
+tiles as before.  A new map that looks like one is LOGGED for the design chat,
+never added by the code.  The first list is carried over as it stands: its pass
+is once, and a game update is still no reason for it.
 """
 
 from __future__ import annotations
@@ -34,6 +50,7 @@ import json
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
+from gw2api.observability import fields, get_logger
 from gw2api.settings import Settings
 
 from ..http import HttpClient, HttpError
@@ -55,6 +72,18 @@ NO_PICTURE = "ArenaNet's tile service has no picture of this map"
 #: on top of a picture: the places are listed beside it with their codes instead.
 NOT_TO_THE_GRID = ("the wiki's own picture of this map · its places cannot be lined up with it, "
                    "so they are listed beside it rather than drawn on it")
+
+#: The second list (block 34, section 6): maps whose service tiles are only the world-map art.  A KNOWN
+#: FACT, written here by hand; the refresh re-checks each member and never adds one.
+WORLD_ART = "world art"
+WORLD_ART_MAPS: dict[int, str] = {1622: "Eternity's Garden"}
+#: The zoom the world art is drawn at; the one above it answers nothing for a member.
+WORLD_ART_ZOOM = 7
+#: How many maps new since the last look are looked at for a candidate, at most.
+CANDIDATES_AT_MOST = 30
+#: The rules of the no-tile pass (``builder_version`` 5): a copy built by them is carried over as it
+#: stands when the world art is looked at again.  Raise it to have the no-tile pass run again.
+NO_TILE_RULES = 5
 
 #: How a map's picture is named on its wiki page, in the order they are tried.
 PICTURE_NAMES: tuple[str, ...] = ("{name} map.jpg", "{name} map.png")
@@ -183,10 +212,12 @@ class MapsWithoutTilesSource(ReferenceSource):
     confidence = "confirmed"
     description = "Maps the tile service has no picture of, with the wiki's own picture where there is one"
     live_filename = FILENAME
-    #: Once: a zone with no tiles today has none tomorrow.
+    #: Once for the no-tile list: a zone with no tiles today has none tomorrow.
     default_cadence_days = 0
     default_auto_adopt = True
-    refresh_on_game_build = False
+    #: ...and at every game update for the world art (block 34, section 6): its members are re-checked
+    #: and fitted again; the no-tile list is carried over as it stands.
+    refresh_on_game_build = True
     #: It is built here, out of the map data on this PC and what the service says,
     #: so a change to how it is built brings it round again.
     builds_from_local_data = True
@@ -199,8 +230,9 @@ class MapsWithoutTilesSource(ReferenceSource):
     #: maps the service really draws.  5 asks about the RECTANGLE'S OWN corners
     #: before the margin's: 4's corners were the covered grid's, a tile outside
     #: the map on every side, and Mother of Stars: Cosmic Observatory is drawn at
-    #: the corner of its rectangle and nowhere else (block 9, section 2).
-    builder_version = 5
+    #: the corner of its rectangle and nowhere else (block 9, section 2).  6 adds the second list, the
+    #: world art, and carries the no-tile rows over (block 34, section 6).
+    builder_version = 6
 
     def __init__(self, http: HttpClient | None = None) -> None:
         self.http = http
@@ -316,6 +348,57 @@ class MapsWithoutTilesSource(ReferenceSource):
         if not maps:
             raise RefreshError("the map data is not on this machine yet, so there is nothing to check "
                                "against the tile service (refresh api-continents first)")
+        live = Path(settings.reference.directory) / self.name / self.live_filename
+        carried = self.carried(live)
+        if carried is None:
+            rows, kept, checked = self.no_tile_pass(http, maps)
+        else:
+            rows, kept, checked = carried
+        log = get_logger("reference")
+        before = {int(row["map_id"]): row for row in read_rows(live) if row.get("list") == WORLD_ART}
+        floors = floors_of(settings.reference.directory)
+        members = []
+        for map_id, name in WORLD_ART_MAPS.items():
+            row = self.world_art_member(http, maps.get(map_id), map_id, name, floors, kept, before.get(map_id),
+                                        staging, log)
+            if row is not None:
+                members.append(row)
+        head_before = read_head(live)
+        candidates = self.candidates(http, maps, floors, head_before.get("map_ids"), log)
+        staging.mkdir(parents=True, exist_ok=True)
+        target = staging / self.live_filename
+        head = {"what": f"Maps the tile service has no picture of, checked once against every map "
+                        f"the API knows ({checked:,} of them). A map here is never asked of the "
+                        f"tile service again. The pictures are the wiki's own, one line each, "
+                        f"because several maps of one name share one picture. And a second list, "
+                        f"the world art (block 34): maps whose tiles are only the world-map art, "
+                        f"drawn on the wiki's picture lined up by a measured fit.",
+                "checked": checked, "maps": len(rows), "pictures": len(kept), "no_tile_rules": NO_TILE_RULES,
+                "world_art_checked": len(WORLD_ART_MAPS), "world_art": len(members),
+                "grounds": len([m for m in members if m.get("ground")]),
+                "candidates": candidates, "map_ids": sorted(int(i) for i in maps)}
+        target.write_text(json.dumps(head) + "\n"
+                          + "".join(json.dumps(picture) + "\n" for picture in kept.values())
+                          + "".join(json.dumps(row) + "\n" for row in rows + members), encoding="utf-8")
+        return Fetched(path=target, origin="the tile service, and the wiki for the pictures",
+                       upstream_version=f"{len(rows)} of {checked} maps; {len(members)} world art")
+
+    def carried(self, live: Path) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]], int] | None:
+        """The no-tile list as the copy in use holds it, when it was built by today's rules: its pass is
+        once, so it is carried over rather than asked of the service again."""
+        if not live.is_file():
+            return None
+        head = read_head(live)
+        if not head.get("checked") or int(head.get("no_tile_rules") or NO_TILE_RULES) != NO_TILE_RULES:
+            return None
+        rows = [row for row in read_rows(live) if row.get("list") != WORLD_ART]
+        named = {str(row.get("picture_file") or "") for row in rows}
+        kept = {name: picture for name, picture in read_pictures(live).items() if name in named}
+        return rows, kept, int(head["checked"])
+
+    def no_tile_pass(self, http: HttpClient, maps: dict[int, Any]
+                     ) -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]], int]:
+        """Every map asked of the tile service once (the first list)."""
         known: dict[tuple[int, int], int | None] = {}
         kept: dict[str, dict[str, Any]] = {}
         rows: list[dict[str, Any]] = []
@@ -341,18 +424,124 @@ class MapsWithoutTilesSource(ReferenceSource):
             }
             row.update(self.picture_of(http, found.name, kept))
             rows.append(row)
-        staging.mkdir(parents=True, exist_ok=True)
-        target = staging / self.live_filename
-        head = {"what": f"Maps the tile service has no picture of, checked once against every map "
-                        f"the API knows ({checked:,} of them). A map here is never asked of the "
-                        f"tile service again. The pictures are the wiki's own, one line each, "
-                        f"because several maps of one name share one picture.",
-                "checked": checked, "maps": len(rows), "pictures": len(kept)}
-        target.write_text(json.dumps(head) + "\n"
-                          + "".join(json.dumps(picture) + "\n" for picture in kept.values())
-                          + "".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
-        return Fetched(path=target, origin="the tile service, and the wiki for the pictures",
-                       upstream_version=f"{len(rows)} of {checked} maps")
+        return rows, kept, checked
+
+    # -- the second list: the world art (block 34, section 6) ------------------
+
+    def tile_body(self, http: HttpClient, continent: int, floor: int, zoom: int, at: tuple[int, int]) -> bytes:
+        """One tile's bytes, or nothing: a 404 is an answer, not a failure."""
+        try:
+            response = http.get(tile_url(continent, floor, zoom, at[0], at[1]), headers={"Accept": "image/jpeg,image/*"})
+        except HttpError:
+            return b""
+        if int(getattr(response, "status", 0) or 0) != 200:
+            return b""
+        return bytes(getattr(response, "body", b"") or b"")
+
+    def world_art_tiles(self, http: HttpClient, found: Any, floors: list[int]) -> dict[str, Any]:
+        """What the service draws for a map: its middle tile at the world art's zoom on every floor, and
+        whether the zoom above answers.  World art: nothing above, the same bytes on every floor."""
+        from ..maps.tiles import tiles_for
+
+        def middle_at(zoom: int) -> tuple[int, int]:
+            # The middle tile of the map's own rectangle at this zoom, a tile being 256 continent
+            # pixels at the world art's zoom and half that at the zoom above.
+            (x0, y0, x1, y1), _ = tiles_for(found.continent_rect, zoom, WORLD_ART_ZOOM, margin=0)
+            return (x0 + x1) // 2, (y0 + y1) // 2
+
+        middle, above = middle_at(WORLD_ART_ZOOM), middle_at(WORLD_ART_ZOOM + 1)
+        higher = bool(self.tile_body(http, found.continent, found.floor, WORLD_ART_ZOOM + 1, above))
+        bodies = {int(floor): self.tile_body(http, found.continent, floor, WORLD_ART_ZOOM, middle) for floor in floors}
+        digests = {floor: hashlib.sha256(body).hexdigest() for floor, body in bodies.items() if body}
+        same = bool(bodies) and len(digests) == len(bodies) and len(set(digests.values())) == 1
+        first = next(iter(bodies.values()), b"")
+        return {"zoom": WORLD_ART_ZOOM, "tile": list(middle), "above": list(above), "floors": [int(f) for f in floors],
+                "bytes": len(first), "sha256": next(iter(digests.values()), ""),
+                "same_on_every_floor": same, "zoom_above_answers": higher,
+                "world_art": same and not higher}
+
+    def world_art_member(self, http: HttpClient, found: Any, map_id: int, name: str, floors: dict[int, list[int]],
+                         kept: dict[str, dict[str, Any]], before: dict[str, Any] | None, staging: Path,
+                         log: Any) -> dict[str, Any] | None:
+        """One member, looked at again: still world art, its picture on the wiki, and its fit."""
+        from . import map_fit
+
+        if found is None:
+            log.info("maps without tiles: %s", fields(world_art=name, map=map_id, said="not in the map data on "
+                                                      "this machine, so not looked at"))
+            return dict(before) if before else None
+        tiles = self.world_art_tiles(http, found, floors.get(int(map_id)) or [int(found.floor)])
+        if not tiles["world_art"]:
+            log.info("maps without tiles: %s", fields(
+                world_art=name, map=map_id, said="left the world-art list: the tile service draws it now "
+                f"(zoom {WORLD_ART_ZOOM + 1} answers: {tiles['zoom_above_answers']}; the middle tile the same "
+                f"on every floor: {tiles['same_on_every_floor']})"))
+            return None
+        row: dict[str, Any] = {
+            "map_id": int(found.id), "name": found.name, "region": found.region,
+            "continent": int(found.continent), "floor": int(found.floor), "list": WORLD_ART,
+            "rect": [list(found.continent_rect[0]), list(found.continent_rect[1])],
+            "why": (f"the tile service draws only the world-map art here: zoom {WORLD_ART_ZOOM + 1} answers "
+                    f"nothing, and the middle tile at zoom {WORLD_ART_ZOOM} ({tiles['tile'][0]}/{tiles['tile'][1]}, "
+                    f"{tiles['bytes']:,} bytes) is the same bytes on floors "
+                    f"{', '.join(str(f) for f in tiles['floors'])}"),
+            "tiles": tiles, "source": "a known fact (block 34), re-checked against the tile service",
+            "confidence": self.confidence, "ground": False}
+        fresh: dict[str, dict[str, Any]] = {}
+        row.update(self.picture_of(http, found.name, fresh))
+        if not row.get("picture_file"):
+            row["fit"] = {"passed": False, "why": "the wiki has no picture of this map"}
+            log.info("maps without tiles: %s", fields(world_art=name, map=map_id, said="no picture on the wiki: "
+                                                      "it keeps drawing its tiles"))
+            return row
+        kept.update(fresh)
+        if before and before.get("picture_sha256") and before.get("picture_sha256") != row.get("picture_sha256"):
+            log.info("maps without tiles: %s", fields(world_art=name, map=map_id, said="a new picture on the wiki",
+                                                      was=str(before.get("picture_sha256"))[:12],
+                                                      now=str(row.get("picture_sha256"))[:12]))
+        waypoints = [{"name": p.get("name", ""), "id": p.get("id"), "x": float(p["x"]), "y": float(p["y"])}
+                     for p in found.payload().get("places", []) if p.get("kind") == "waypoint"]
+        try:
+            picture = map_fit.decode(picture_of_row(fresh[row["picture_file"]]), staging / "fit-work")
+            fitted = map_fit.fit(picture, found.continent_rect, waypoints)
+        except map_fit.FitError as exc:
+            fitted = {"passed": False, "why": str(exc), "way": map_fit.WAY}
+        row["fit"] = fitted
+        row["ground"] = bool(fitted.get("passed"))
+        if row["ground"]:
+            log.info("maps without tiles: %s", fields(
+                world_art=name, map=map_id, said=f"fitted to its {len(waypoints)} waypoints",
+                scale_x=fitted["scale_x"], scale_y=fitted["scale_y"], offset_x=fitted["offset_x"],
+                offset_y=fitted["offset_y"], worst_px=fitted["worst"]))
+        else:
+            log.info("maps without tiles: %s", fields(world_art=name, map=map_id,
+                                                      said=f"the fit failed: {fitted.get('why')}: it keeps "
+                                                           f"drawing its tiles"))
+        return row
+
+    def candidates(self, http: HttpClient, maps: dict[int, Any], floors: dict[int, list[int]],
+                   seen_before: Any, log: Any) -> list[dict[str, Any]]:
+        """Maps new since the last look whose middle tile at the world art's zoom is the same bytes on every
+        floor, with nothing above it: LOGGED for the design chat, never put on the list."""
+        if not isinstance(seen_before, list):
+            log.info("maps without tiles: %s", fields(said="no earlier list of maps on this copy, so no new map "
+                                                      "was looked at for the world-art list this time"))
+            return []
+        new = sorted(set(int(i) for i in maps) - {int(i) for i in seen_before})
+        said = []
+        for map_id in new[:CANDIDATES_AT_MOST]:
+            if map_id in WORLD_ART_MAPS:
+                continue
+            found = maps[map_id]
+            tiles = self.world_art_tiles(http, found, floors.get(map_id) or [int(found.floor)])
+            if tiles["world_art"]:
+                said.append({"map_id": map_id, "name": found.name, "tile": tiles["tile"], "sha256": tiles["sha256"]})
+                log.info("maps without tiles: %s", fields(
+                    candidate=found.name, map=map_id, said=f"its middle tile at zoom {WORLD_ART_ZOOM} is the same "
+                    "bytes on every floor and nothing answers above it - for the design chat; not added"))
+        log.info("maps without tiles: %s", fields(new_maps=len(new), looked_at=min(len(new), CANDIDATES_AT_MOST),
+                                                  candidates=len(said)))
+        return said
 
     # -- what it holds -------------------------------------------------------
 
@@ -369,11 +558,25 @@ class MapsWithoutTilesSource(ReferenceSource):
         for name, picture in pictures.items():
             if not picture_kind(picture_of_row(picture)):
                 result.problems.append(f"{name} is not a picture")
+        members = [row for row in rows if row.get("list") == WORLD_ART]
+        rows = [row for row in rows if row.get("list") != WORLD_ART]
+        from .map_fit import LEAST_WAYPOINTS, WORST_PX
+
+        for row in members:
+            fitted = row.get("fit") or {}
+            if row.get("ground") and not (fitted.get("passed") and fitted.get("worst") is not None
+                                          and float(fitted["worst"]) <= WORST_PX
+                                          and len(fitted.get("waypoints") or ()) >= LEAST_WAYPOINTS):
+                result.problems.append(f"{row.get('name')} is drawn on its picture without a fit that holds")
+        head = read_head(path)
         result.counts = {"maps": len(rows),
                          "with_a_picture": len([r for r in rows if r.get("picture_file")]),
                          "pictures": len(pictures),
-                         "checked": int(read_head(path).get("checked") or 0)}
-        result.version = f"{len(rows)} maps"
+                         "checked": int(head.get("checked") or 0),
+                         "world_art_checked": int(head.get("world_art_checked") or 0),
+                         "world_art": len(members),
+                         "grounds": len([m for m in members if m.get("ground")])}
+        result.version = f"{len(rows)} maps, {len(members)} world art"
         return result
 
 
@@ -443,13 +646,33 @@ def list_path(reference_dir: str | Path) -> Path:
     return Path(reference_dir) / MapsWithoutTilesSource.name / FILENAME
 
 
+def floors_of(reference_dir: str | Path) -> dict[int, list[int]]:
+    """Every map's floors, from the API's map list on this machine (api-maps)."""
+    found: dict[int, list[int]] = {}
+    try:
+        text = (Path(reference_dir) / "api-maps" / "maps.jsonl").read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return found
+    for line in text.splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict) and row.get("id") is not None and isinstance(row.get("floors"), list):
+            found[int(row["id"])] = [int(f) for f in row["floors"]]
+    return found
+
+
 class WithoutTiles:
     """The list on this machine: which maps to draw a picture for, and which to
     draw on a plain ground with one sentence."""
 
     def __init__(self, rows: Iterable[dict[str, Any]] = (),
                  pictures: dict[str, dict[str, Any]] | None = None) -> None:
-        self.rows = {int(row["map_id"]): dict(row) for row in rows if row.get("map_id")}
+        rows = [dict(row) for row in rows if row.get("map_id")]
+        self.rows = {int(row["map_id"]): row for row in rows if row.get("list") != WORLD_ART}
+        #: The second list (block 34, section 6): maps whose tiles are the world art.
+        self.world_art = {int(row["map_id"]): row for row in rows if row.get("list") == WORLD_ART}
         self.pictures = dict(pictures or {})
 
     @classmethod
@@ -472,9 +695,25 @@ class WithoutTiles:
         except (TypeError, ValueError):
             return None
 
+    def ground(self, map_id: Any) -> dict[str, Any] | None:
+        """A world-art map drawn on its picture: its row, when its fit held and its picture is carried."""
+        try:
+            row = self.world_art.get(int(map_id))
+        except (TypeError, ValueError):
+            return None
+        if not row or not row.get("ground") or not (row.get("fit") or {}).get("passed"):
+            return None
+        return row if self.picture(map_id) else None
+
     def _picture_row(self, map_id: Any) -> dict[str, Any]:
-        """The line the picture itself is on, for a map that names one."""
-        row = self.row(map_id) or {}
+        """The line the picture itself is on, for a map that names one - on either list."""
+        row = self.row(map_id)
+        if row is None:
+            try:
+                row = self.world_art.get(int(map_id))
+            except (TypeError, ValueError):
+                row = None
+        row = row or {}
         named = str(row.get("picture_file") or "")
         if not named:
             return {}
@@ -493,6 +732,7 @@ class WithoutTiles:
         return [str(row.get("name") or row.get("map_id")) for row in self.rows.values()]
 
 
-__all__ = ["MapsWithoutTilesSource", "WithoutTiles", "NO_PICTURE", "PICTURE_NAMES", "FILENAME",
+__all__ = ["MapsWithoutTilesSource", "WithoutTiles", "NO_PICTURE", "PICTURE_NAMES", "FILENAME", "WORLD_ART",
+           "WORLD_ART_MAPS", "WORLD_ART_ZOOM", "NO_TILE_RULES", "floors_of",
            "MOST_BYTES", "a_tile_of", "tile_url", "tile_host", "zooms_to_try", "picture_kind",
            "read_rows", "read_head", "read_pictures", "picture_of_row", "list_path"]

@@ -18,6 +18,11 @@
       "name": "pictures",
       "minimum": 2,
       "note": "3 distinct wiki pictures on 18 September, shared between 6 maps. Each is stored once. It was 8 between 15 maps while the list held maps that have tiles."
+    },
+    {
+      "name": "world_art_checked",
+      "minimum": 1,
+      "note": "Block 34, section 6: the second list, the world art - maps whose tiles are only the world-map art, drawn on the wiki's picture lined up by a measured fit. Every refresh looks at each member again (Eternity's Garden, map 1622, the one member on 29 September 2026). A copy that looked at none was built by code that does not know the list. How many stay on it is the golden question's to ask: a member that gains real tiles leaves, rightly."
     }
   ]
 }

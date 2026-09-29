@@ -550,6 +550,17 @@
    ],
    "after_adoption": false,
    "note": "Block DR1, section 2. The Diminishing returns tab's creature table counts only the drops tied to a kill, and its map table says how many were not (12 on his data since 27 Sep 17:41). A rule that tied a drop to a kill further away would move drops onto the wrong creatures without changing a single total, so the rule itself is asked, beside the karma record's own two truths (every line whole, no line taken twice)."
+  },
+  {
+   "id": "eternitys-garden-is-drawn-on-its-picture",
+   "asks": "Is Eternity's Garden drawn on the wiki's own picture of it, lined up to its waypoints by a measured fit?",
+   "answer": "yes: map 1622 is on the world-art list - zoom 8 answers nothing and its middle tile at zoom 7 (17/240) is the same bytes on floors 1, 3, 2 and 0 - with 'Eternity's Garden map.jpg' (2,903 x 3,759) as its ground, fitted to its 4 waypoints: scale 1.172 in x and y, the worst waypoint 0.28 px from its icon (at most 12)",
+   "source": "curated",
+   "needs": [
+    "maps-without-tiles"
+   ],
+   "after_adoption": true,
+   "note": "Measured on 29 September 2026 (block 34, section 6; item 182, his 'yes to the wiki picture fix'): the tile service's zoom-7 tiles of Eternity's Garden are the blurry world-map art and the window drew its places on a fog. The fit finds the game's waypoint icons in the picture by their cyan core and fits a scale and an offset per axis by least squares; a fit over 12 px draws the tiles instead. It answers no while the member has left the list (the service drew it) - then the question is the design chat's to change."
   }
  ]
 }

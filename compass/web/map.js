@@ -11,6 +11,11 @@
    when it opens, and the mouse zooms and drags like the game's map, never past
    the tiles' own size.
 
+   A map whose tiles are only the world-map art (Eternity's Garden) is drawn on
+   the wiki's own picture of it instead, placed through a measured fit to its
+   waypoints (block 34, section 6): the picture is the ground, everything draws
+   on top as on tiles, and it zooms up to the picture's own size.
+
    Nothing here sounds and nothing pops up. */
 (function () {
   "use strict";
@@ -161,7 +166,24 @@
   Engine.prototype.kindOf = function (data) {
     if (!data || !data.map) return "";
     if (data.tiles) return "tiles";
+    if (data.picture && data.picture.ground === "wiki") return "wiki";
     return data.picture && data.picture.url ? "picture" : "ground";
+  };
+
+  /* A world-art map on its fitted picture (block 34, section 6). */
+  Engine.prototype.wikiGround = function () {
+    return !!(this.data && !this.data.tiles && this.data.picture && this.data.picture.ground === "wiki" &&
+              this.data.picture.fit && this.data.picture.fit.scale_x);
+  };
+
+  /* How far in the map may be zoomed: the tiles' own size, or the picture's own size - one picture
+     pixel to one screen pixel, never stretched past it. */
+  Engine.prototype.mostScale = function () {
+    if (this.wikiGround()) {
+      var f = this.data.picture.fit;
+      return Math.min(f.scale_x, f.scale_y);
+    }
+    return 1;
   };
 
   /* Everything the last kind drew, gone: the tiles it kept by key, the picture,
@@ -225,6 +247,8 @@
     var wide = rect.right - rect.left, tall = rect.bottom - rect.top;
     if (!box.width || !box.height || !wide || !tall) return;
     this.scale = Math.min(box.width / wide, box.height / tall);
+    // A picture as the ground is shown at up to its own size, never stretched past it.
+    if (this.wikiGround()) this.scale = Math.min(this.scale, this.mostScale());
     this.at = { x: rect.left - (box.width / this.scale - wide) / 2,
                 y: rect.top - (box.height / this.scale - tall) / 2 };
     this.fitted = true;
@@ -331,6 +355,7 @@
   Engine.prototype.drawPicture = function () {
     var said = this.data.picture || {};
     var rect = said.rect;
+    if (this.wikiGround()) { this.drawGround(said); return; }
     if (!said.url) {
       if (!this.noPicture || this.noPicture.parentNode !== this.picture) {
         this.picture.textContent = "";
@@ -373,6 +398,29 @@
     img.style.top = "";
     img.style.width = "";
     img.style.height = "";
+  };
+
+  /* The wiki's picture of a world-art map as its ground (block 34, section 6), placed through the
+     measured fit: picture pixel = scale * continent pixel + offset, so its top left is at continent
+     (-offset / scale) and it covers (its size / scale) continent pixels.  Made once and moved like a
+     tile; its address carries the picture's version, so the browser keeps it as it keeps tiles. */
+  Engine.prototype.drawGround = function (said) {
+    var img = this.mapPicture;
+    if (!img || img.parentNode !== this.picture || img.dataset.url !== said.url) {
+      this.picture.textContent = "";
+      img = node("img", "mapground");
+      img.alt = "";
+      img.decoding = "async";
+      img.dataset.url = said.url;
+      img.src = said.url;
+      this.picture.appendChild(img);
+      this.mapPicture = img;
+      this.noPicture = null;
+      this.pictureNote = null;
+    }
+    var f = said.fit, size = said.size || {};
+    this.place(img, -f.offset_x / f.scale_x, -f.offset_y / f.scale_y,
+               (size.width || 0) / f.scale_x, (size.height || 0) / f.scale_y);
   };
 
   /* ------------------------------------------------------------- trails --- */
@@ -947,15 +995,16 @@
   Engine.prototype.listen = function () {
     var self = this, dragging = null;
     this.host.addEventListener("wheel", function (event) {
-      if (!self.data || !self.data.tiles) return;
+      if (!self.data || (!self.data.tiles && !self.wikiGround())) return;
       event.preventDefault();
       var box = self.host.getBoundingClientRect();
       var atX = self.at.x + (event.clientX - box.left) / self.scale;
       var atY = self.at.y + (event.clientY - box.top) / self.scale;
       var step = event.deltaY < 0 ? 1.2 : 1 / 1.2;
       // Never past the tiles' own size: beyond that the picture is guesswork
-      // and the game's own map does not do it either.
-      var most = 1, least = self.leastScale();
+      // and the game's own map does not do it either.  A picture as the ground:
+      // never past the picture's own size (block 34, section 6).
+      var most = self.mostScale(), least = self.leastScale();
       self.scale = Math.max(least, Math.min(most, self.scale * step));
       self.at = { x: atX - (event.clientX - box.left) / self.scale,
                   y: atY - (event.clientY - box.top) / self.scale };
@@ -1019,6 +1068,13 @@
   };
 
   Engine.prototype.leastScale = function () {
+    if (this.wikiGround()) {
+      // The whole picture in the box, or the whole map's rectangle, whichever needs less.
+      var b = this.host.getBoundingClientRect(), p = this.data.picture, fit = p.fit;
+      var pw = (p.size.width || 1) / fit.scale_x, ph = (p.size.height || 1) / fit.scale_y;
+      var rw = p.rect.right - p.rect.left, rh = p.rect.bottom - p.rect.top;
+      return Math.min(b.width / pw, b.height / ph, b.width / rw, b.height / rh);
+    }
     if (!this.data || !this.data.tiles) return 0.1;
     var box = this.host.getBoundingClientRect();
     var covered = this.data.tiles.covered;

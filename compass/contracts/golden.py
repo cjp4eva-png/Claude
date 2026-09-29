@@ -1301,6 +1301,38 @@ def _mistlock_is_drawn(ctx: Mapping[str, Any]) -> tuple[bool, str]:
                   f"with the wiki's picture carried")
 
 
+def _eternitys_garden_on_its_picture(ctx: Mapping[str, Any]) -> tuple[bool, str]:
+    """Eternity's Garden on the world-art list, drawn on its picture through a fit that holds (block 34,
+    section 6): every waypoint of the map paired with its icon, at least four, the worst within 12 px, the
+    picture carried."""
+    from ..sources.map_fit import LEAST_WAYPOINTS, WORST_PX
+    from ..sources.maps_without_tiles import WithoutTiles, list_path, read_head
+
+    folder = ctx.get("reference_dir")
+    if not folder:
+        return False, "nobody said where the reference folder is"
+    head = read_head(list_path(folder))
+    if not head.get("world_art_checked"):
+        return False, "the list of maps without tiles on this machine has no world-art list yet"
+    found = WithoutTiles.load(folder)
+    row = found.world_art.get(1622)
+    if row is None:
+        return False, "Eternity's Garden is not on the world-art list: the service may draw it now"
+    fitted = row.get("fit") or {}
+    points = fitted.get("waypoints") or []
+    if not row.get("ground") or not fitted.get("passed"):
+        return False, f"Eternity's Garden is not drawn on its picture: {fitted.get('why') or 'no fit'}"
+    if len(points) < LEAST_WAYPOINTS or fitted.get("worst") is None or float(fitted["worst"]) > WORST_PX:
+        return False, f"its fit has {len(points)} waypoints and a worst of {fitted.get('worst')} px"
+    if found.ground(1622) is None:
+        return False, "its row names a picture the list does not carry"
+    tiles = row.get("tiles") or {}
+    return True, (f"yes: map 1622 on the world-art list (zoom {tiles.get('zoom')} tile {tiles.get('tile')}, "
+                  f"{tiles.get('bytes'):,} bytes, the same on floors {tiles.get('floors')}), '{row.get('picture_file')}' "
+                  f"({fitted.get('width'):,} x {fitted.get('height'):,}) fitted to its {len(points)} waypoints: "
+                  f"scale {fitted.get('scale_x')} x {fitted.get('scale_y')}, the worst {fitted.get('worst')} px")
+
+
 def _rows_of_a_wiki_load(ctx: Mapping[str, Any], folder: str, name: str) -> tuple[list, str]:
     """Every row of one of block 11's wiki loads, or why it could not be read.
 
@@ -1425,6 +1457,7 @@ def _history_bag_slot_expansion(ctx: Mapping[str, Any]) -> tuple[bool, str, str]
 ASKERS: dict[str, Callable[[Mapping[str, Any]], tuple[bool, str]]] = {
     "waypoint-icon-is-the-games-own": _waypoint_icon,
     "mistlock-sanctuary-is-drawn-by-the-service": _mistlock_is_drawn,
+    "eternitys-garden-is-drawn-on-its-picture": _eternitys_garden_on_its_picture,
     "elegy-mosaics-coalescence-needs": _elegy_mosaics,
     "which-mist-band-conflux-uses": _which_mist_band,
     "nothing-in-coalescence-is-blocked": _nothing_blocked_in_coalescence,

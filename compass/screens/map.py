@@ -32,6 +32,11 @@ CARDS: tuple[str, ...] = (TRAILS, THIS_MAP, YOUR_POSITION, TIMED_HERE, PLACES, W
 THIS_MAP_SOURCE = ("switches by itself when you change map · the picture is the game's own map, "
                    "from ArenaNet's tile service at its closest zoom, kept on this PC after the "
                    "first view")
+#: ...and on a map whose tiles are only the world-map art, drawn on the wiki's picture (block 34, section 6):
+#: the card says where that picture comes from and that it is lined up by a measurement.
+THIS_MAP_SOURCE_WIKI = ("switches by itself when you change map · the picture is the wiki's own picture of the "
+                        "game's map - ArenaNet's tile service has only the world-map art here - lined up with "
+                        "the map's waypoints by a measured fit, kept on this PC")
 PLACES_SOURCE = "from the game's own map data, refreshed with the build"
 #: The note under a line the game itself gave us (block 5, section 4).  On
 #: CHINO-DESKTOP at 23:23 the line read "from this PC's game" while the note
@@ -427,7 +432,7 @@ def panel(**parts: Any) -> dict[str, Any]:
 
 
 __all__ = ["TITLE", "SUBLINE", "BUTTON", "WINDOW_TITLE", "CARDS", "THIS_MAP", "YOUR_POSITION", "PICTURE_ON_ITS_WAY",
-           "TIMED_HERE", "PLACES", "WVW", "PIN", "THIS_MAP_SOURCE", "PLACES_SOURCE",
+           "TIMED_HERE", "PLACES", "WVW", "PIN", "THIS_MAP_SOURCE", "THIS_MAP_SOURCE_WIKI", "PLACES_SOURCE",
            "TIMED_SOURCE", "WVW_SOURCE", "PIN_SOURCE", "FROM_THE_GAME_SOURCE",
            "NO_POSITION", "NOTHING_LIVE",
            "NOTHING_LIVE_EVER", "nothing_live", "NOT_WVW", "NOTHING_TIMED",

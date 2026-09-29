@@ -111,7 +111,11 @@ class WhatIsAskedAtTheOtherZoomsTests(unittest.TestCase):
 
     def test_and_the_builder_version_says_a_new_builder_built_the_list(self) -> None:
         """Without it the collapse guard refuses a list that shrank (block 7)."""
-        self.assertEqual(5, MapsWithoutTilesSource.builder_version)
+        # 6 since block 34 (section 6): the second list, the world art.  The no-tile rules are still 5.
+        from compass.sources.maps_without_tiles import NO_TILE_RULES
+
+        self.assertEqual(6, MapsWithoutTilesSource.builder_version)
+        self.assertEqual(5, NO_TILE_RULES)
         self.assertTrue(MapsWithoutTilesSource.builds_from_local_data)
 
 
