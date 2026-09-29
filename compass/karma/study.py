@@ -39,8 +39,13 @@ from ..words import counted
 #: are read from the game's own map list in his reference by name, at start and at a game update
 #: (``Study.kr_map_ids``), never typed; his 7,289 drops agree (the picture's count).
 KR_MAPS: tuple[str, ...] = ("Sandswept Isles", "Domain of Kourna", "Domain of Istan", "Jahai Bluffs", "Dragonfall")
-#: The picture's THIRD PASS rule 3: "in" for exactly these two maps, "on" for every other.
+#: The word before a map's name (block DR2, section 4; the picture's THIRD PASS rule 3 had "in" for
+#: exactly these two and "on" for every other, so 30 story instances read "on On the Threshold:
+#: Camp"): it comes from the map's kind in the game's own list - "on" an open map ("Public"), "in"
+#: every other kind (a story instance, a PvP or WvW map, a home instance) - and these two stay "in"
+#: whatever the list calls them.
 MAP_TAKES_IN = frozenset({"Mistlock Sanctuary", "Armistice Bastion"})
+OPEN_MAP = "Public"
 #: A run: no gap over this between two kills.
 RUN_GAP_SECONDS = 600.0
 #: Logged out: more than this with no reading.
@@ -61,8 +66,12 @@ TABLE_SHOWN = 8
 CREATURES_SHOWN = 15
 
 
-def prep(map_name: str) -> str:
-    return "in" if map_name in MAP_TAKES_IN else "on"
+def prep(map_name: str, map_type: str | None = OPEN_MAP) -> str:
+    """"in" for Mistlock Sanctuary and Armistice Bastion and for every map the game does not call open;
+    "on" an open map.  ``map_type`` None: no kind to read (no map on record) - "on", as before."""
+    if map_name in MAP_TAKES_IN:
+        return "in"
+    return "on" if map_type in (OPEN_MAP, None) else "in"
 
 
 def local(t: float) -> str:
@@ -220,11 +229,27 @@ class Study:
     # ------------------------------------------------------------ maps --
 
     def map_name(self, map_id: int | None) -> str:
+        """The game's name for a map; a map with no name in its list reads "map 1150"."""
         from ..everywhere import NO_MAP
 
         if map_id is None:
             return NO_MAP
         return self.reference.map_names.get(int(map_id)) or f"map {map_id}"
+
+    def at_map(self, map_id: int | None) -> str:
+        """"on Sandswept Isles", "in On the Threshold: Camp", "in Mistlock Sanctuary": the word the
+        map's kind in the game's own list asks for, then its name (block DR2, section 4)."""
+        name = self.map_name(map_id)
+        kind = None if map_id is None else self.reference.map_types.get(int(map_id), "")
+        return f"{prep(name, kind)} {name}"
+
+    def maps_phrase(self, map_ids: Sequence[int | None]) -> str:
+        """'on Caledon Forest and Inner Nayos'; 'in Mistlock Sanctuary'; mixed: 'on X and in Y'."""
+        ids = list(dict.fromkeys(map_ids))
+        words = [self.at_map(m).split(" ", 1) for m in ids]
+        if len({w[0] for w in words}) == 1:
+            return words[0][0] + " " + _join_and([w[1] for w in words])
+        return _join_and([f"{w[0]} {w[1]}" for w in words])
 
     def five_map_ids(self) -> dict[str, list[int]]:
         """The five maps' ids in the game's own list, by name - the open map where a name has more
@@ -498,14 +523,15 @@ class Study:
         for g in fights:
             fs, fe = g[0][0], g[-1][0]
             maps = list(dict.fromkeys(self.map_name(m) for _t, m in g))
+            ids = list(dict.fromkeys(m for _t, m in g))
             if fe - fs < 60:
                 host = next(p for p in pieces if p["kind"] == "in" and p["start"] <= fs <= p["end"])
                 fs, fe = host["start"], host["end"]
-            spans.append((fs, fe, maps))
+            spans.append((fs, fe, maps, ids))
         new = []
         for p in pieces:
             segs = [(p["start"], p["end"])]
-            for fs, fe, _maps in spans:
+            for fs, fe, _maps, _ids in spans:
                 nxt = []
                 for a, b in segs:
                     if fe <= a or fs >= b:
@@ -519,8 +545,8 @@ class Study:
             for a, b in segs:
                 if b > a:
                     new.append({"kind": p["kind"], "start": a, "end": b, "map_id": p["map_id"]})
-        for fs, fe, maps in spans:
-            new.append({"kind": "fight", "start": fs, "end": fe, "map_id": None, "maps": maps})
+        for fs, fe, maps, ids in spans:
+            new.append({"kind": "fight", "start": fs, "end": fe, "map_id": None, "maps": maps, "map_ids": ids})
         new.sort(key=lambda p: p["start"])
         return new
 
@@ -569,6 +595,9 @@ class Study:
                        "map_id": main if kind == "in" else None,
                        "maps": ([self.map_name(main)] if kind == "in" else
                                 list(dict.fromkeys(n for q in group if q["kind"] == "fight" for n in q["maps"]))),
+                       "map_ids": ([main] if kind == "in" else
+                                   list(dict.fromkeys(i for q in group if q["kind"] == "fight"
+                                                      for i in q.get("map_ids", [])))),
                        "login": group[0]["login"], "joined": [], "merged_from": [
                            {"map": self.map_name(q["map_id"]) if q["kind"] == "in" else _join_and(q["maps"]),
                             "minutes": round(q["minutes"], 2)} for q in group]}
@@ -648,7 +677,8 @@ class Study:
             final[0]["last_of_it"] = True
         now_id = self.map_at(character, window_end)
         story = {"played_minutes": played_minutes, "out_minutes": out_minutes, "window_minutes": total,
-                 "now_map": self.map_name(now_id), "now_map_id": now_id, "parts": final,
+                 "now_map": self.map_name(now_id), "now_map_id": now_id, "now_at": self.at_map(now_id),
+                 "parts": final,
                  "all_parts_count": len(stretches), "covered": covered, "notes": notes, "all_pieces": named}
         story["sum_check"] = sum_check(story)
         return story
@@ -660,7 +690,7 @@ class Study:
         panel = verb_form == "panel"
         if p["kind"] == "out":
             parked = self.map_name(p["map_id"])
-            where = f"{prep(parked)} {parked}"
+            where = self.at_map(p["map_id"])
             if prev is not None and not prev.get("joiner") and prev["kind"] != "out" and prev["maps"] == [parked]:
                 where = "there"
             return ("was logged out for " if panel else "logged out ") + f"{d} {where}"
@@ -668,10 +698,9 @@ class Study:
             return ("was in the game for " if panel else "") + d + ("" if panel else " in the game")
         spent = "spent " if panel and not (prev is not None and prev["kind"] != "out" and not prev.get("joiner")) else ""
         if p["kind"] == "fight":
-            return spent + f"{d} fighting {_maps_phrase(p['maps'])}"
-        name = self.map_name(p["map_id"])
+            return spent + f"{d} fighting {self.maps_phrase(p.get('map_ids') or [])}"
         tail = " without fighting" if p["start"] >= self._since() else ""
-        return spent + f"{d} {prep(name)} {name}{tail}"
+        return spent + f"{d} {self.at_map(p['map_id'])}{tail}"
 
     def detail_sentence(self, parts: Sequence[Mapping[str, Any]], verb_form: str = "detail") -> str:
         clauses, prev = [], None
@@ -744,6 +773,7 @@ class Study:
         item = self.kr_item_karma()
         each = item["karma"] or 0
         return {"character": character, "map": self.map_name(run["map_id"]), "map_id": run["map_id"],
+                "map_at": self.at_map(run["map_id"]),
                 "before_sentence": before_sentence, "before_story": self.story_facts(story),
                 "kr_item_karma": item["karma"], "kr_item_description": item["description"],
                 "double_clicked": karma // each if each else 0,
@@ -770,6 +800,7 @@ class Study:
             fights_here = [c for c in self.kill_clusters_for(character, here["start"], as_of)
                            if c["map_id"] == here["map_id"]]
             data.update({"map": self.map_name(here["map_id"]), "map_id": here["map_id"],
+                         "map_at": self.at_map(here["map_id"]),
                          "map_gives_kr": here["map_id"] in self.kr_map_ids(),
                          "here_since": local(here["start"]), "logged_in_minutes": int(minutes + 0.5),
                          "logged_in_minutes_exact": round(minutes, 2), "readings_here": here["readings"],
@@ -779,7 +810,7 @@ class Study:
         if last is not None:
             bs = block_summary(last)
             data.update({"last_run_start": local(last["start"]), "last_run_start_dh": day_hhmm(last["start"]),
-                         "last_run_map": self.map_name(last["map_id"]),
+                         "last_run_map": self.map_name(last["map_id"]), "last_run_map_at": self.at_map(last["map_id"]),
                          "last_run_kills": len(last["kills"]), "last_run_kr": last["kr_total"],
                          "last_run_under25": bs["under25"], "last_run_n_kills_if_under25": bs.get("n"),
                          "last_run_headline_kr": bs["last_kr"], "last_run_headline_pct": bs["last_pct"],
@@ -1076,15 +1107,6 @@ def study_for(settings: Any, *, item: Any = None, currency: Any = None) -> Study
                  account_dir=Path(settings.storage.directory) / "market" / "account")
 
 
-def _maps_phrase(names: Sequence[str]) -> str:
-    """'on Caledon Forest and Inner Nayos'; 'in Mistlock Sanctuary'; mixed: 'on X and in Y'."""
-    names = list(dict.fromkeys(names))
-    preps = [prep(n) for n in names]
-    if len(set(preps)) == 1:
-        return preps[0] + " " + _join_and(names)
-    return _join_and([p + " " + n for p, n in zip(preps, names)])
-
-
 def _dur_shown(p: Mapping[str, Any]) -> str:
     n, unit = p.get("display") or (None, None)
     if n is None:
@@ -1102,7 +1124,8 @@ def since_plain(story: Mapping[str, Any]) -> str:
     bits = ["not played" if p < 1.0 else f"played {dur_text(p)}"]
     if o >= 1.0:
         bits.append(f"logged out {dur_text(o)}")
-    return "Since the run: " + ", ".join(bits) + f". Now {prep(story['now_map'])} {story['now_map']}."
+    now_at = story.get("now_at") or f"{prep(story['now_map'])} {story['now_map']}"
+    return "Since the run: " + ", ".join(bits) + f". Now {now_at}."
 
 
 def before_plain(story: Mapping[str, Any]) -> str:
@@ -1154,6 +1177,6 @@ def sum_check(story: Mapping[str, Any]) -> dict[str, Any]:
             "detail_played_terms": tl, "detail_out_terms": to, "verdict": verdict}
 
 
-__all__ = ["Study", "study_for", "KR_MAPS", "MAP_TAKES_IN", "BAR_PX_PER_PCT", "TABLE_SHOWN", "CREATURES_SHOWN", "KR_ITEM",
+__all__ = ["Study", "study_for", "KR_MAPS", "MAP_TAKES_IN", "OPEN_MAP", "BAR_PX_PER_PCT", "TABLE_SHOWN", "CREATURES_SHOWN", "KR_ITEM",
            "prep", "local", "day_hhmm", "day_only", "hhmm", "dur_text", "dur_words", "blocks_of_25", "full_blocks",
            "block_summary", "since_plain", "before_plain", "sum_check"]

@@ -20,7 +20,7 @@ from typing import Any, Mapping, Sequence
 from ..everywhere import NO_KILL_COUNTS, NO_KILLS_OR_POSITIONS, NO_POSITION_FOR_THE_MAP, NO_SPECIES_NAME
 from ..words import counted
 from ..karma.study import (BAR_PX_PER_PCT, CREATURES_SHOWN, RUN_GAP_SECONDS, TABLE_SHOWN, Study, day_hhmm,
-                           day_only, prep)
+                           day_only)
 
 TITLE = "Diminishing returns"
 SUBLINE = ("How much your kills are paying right now, going by how much {KR}they drop. "
@@ -63,8 +63,10 @@ def bars(blocks: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
-def the_map_line(character: str, map_name: str, pays: bool) -> str:
-    return f"You are {character} {prep(map_name)} {map_name}. This map drops {'' if pays else 'no '}{{KR}}."
+def the_map_line(character: str, at_map: str, pays: bool) -> str:
+    """"You are Roba Vieja on Sandswept Isles. This map drops Karmic Retribution." - ``at_map`` the map
+    with the word its kind asks for (block DR2, section 4)."""
+    return f"You are {character} {at_map}. This map drops {'' if pays else 'no '}{{KR}}."
 
 
 def farming(d: Mapping[str, Any]) -> dict[str, Any]:
@@ -76,7 +78,7 @@ def farming(d: Mapping[str, Any]) -> dict[str, Any]:
              f"None double-clicked yet; each one gives {num(d['kr_item_karma'] or 0)} {{karma}}.")
     drawn = bars(d["blocks"])
     return {"state": "farming", "head": True, "live": True,
-            "line": the_map_line(d["character"], d["map"], d["map_gives_kr"]),
+            "line": the_map_line(d["character"], d["map_at"], d["map_gives_kr"]),
             "headline": f"{head}{num(d['headline_kr'])} {{KR}}. That is {d['headline_pct']}% of full.",
             "fresh": FRESH, "caption": CAPTION, "bars": drawn,
             "area_pct": max((b["pct"] for b in d["blocks"]), default=0), "px_per_pct": BAR_PX_PER_PCT,
@@ -91,13 +93,13 @@ def between(d: Mapping[str, Any]) -> dict[str, Any]:
 
     said: dict[str, Any] = {"state": "between", "head": True, "live": True}
     if d.get("map") is not None:
-        said["line"] = the_map_line(d["character"], d["map"], d["map_gives_kr"])
+        said["line"] = the_map_line(d["character"], d["map_at"], d["map_gives_kr"])
         tail = (", fighting." if d["kills_here"] else ", without fighting.") if d["fights_known"] else "."
         said["here"] = f"Logged in here for {dur_words(d['logged_in_minutes_exact'])} so far{tail}"
     if d.get("last_run_start_dh"):
         last = (f"Its {kills(d['last_run_n_kills_if_under25'])} dropped " if d["last_run_under25"]
                 else "Its last 25 kills dropped ")
-        said["last_run"] = (f"Last run: {d['last_run_start_dh']} {prep(d['last_run_map'])} {d['last_run_map']}. "
+        said["last_run"] = (f"Last run: {d['last_run_start_dh']} {d['last_run_map_at']}. "
                             f"{last}{num(d['last_run_headline_kr'])} {{KR}}, {d['last_run_headline_pct']}% of full.")
     return said
 
@@ -110,9 +112,9 @@ def top(study: Study, now: float) -> dict[str, Any]:
         return {"state": "none", "head": True, "live": False}
     character = on["character"]
     if not on["live"]:
-        name = study.map_name(on["map_id"])
         return {"state": "out", "head": False, "live": False,
-                "line": f"You are not in the game. Last seen {day_hhmm(on['t'])} as {character} {prep(name)} {name}."}
+                "line": f"You are not in the game. Last seen {day_hhmm(on['t'])} as {character} "
+                        f"{study.at_map(on['map_id'])}."}
     runs = study.runs_for(character, 0, now + 0.5)
     last = runs[-1] if runs else None
     if last is not None and now - last["end"] <= RUN_GAP_SECONDS and on["map_id"] == last["map_id"]:
