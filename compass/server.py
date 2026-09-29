@@ -3576,8 +3576,12 @@ class AppState:
         graph = self.graph
         if graph is None:
             return {}
-        return {"code": code_mark(), "reference": fingerprint_key(reference_fingerprint(graph)),
-                "archive": self._archive_marks(), "asked": self.trades_asked_at()}
+        try:
+            return {"code": code_mark(), "reference": fingerprint_key(reference_fingerprint(graph)),
+                    "archive": self._archive_marks(), "asked": self.trades_asked_at()}
+        except Exception as exc:                     # noqa: BLE001 - what cannot be named is read whole
+            self.log.debug("the days' marks cannot be named: %s", exc)
+            return {}
 
     def _ready_day(self, day: str, prices: Mapping[int, Any], shared: Mapping[str, Any] | None = None) -> Any:
         """A past day kept ready (``readyday``), while everything it was judged by is as it was; None and the

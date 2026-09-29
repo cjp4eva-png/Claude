@@ -122,7 +122,8 @@ class TheDayKeptReady(unittest.TestCase):
 class TheWindowUsesIt(unittest.TestCase):
     def test_a_day_not_read_yet_is_taken_ready_and_a_day_read_is_kept_ready(self) -> None:
         server = (ROOT / "compass" / "server.py").read_text(encoding="utf-8")
-        self.assertIn("kept_ready = self._ready_day(day, prices) if not self._day_held(day) else None", server)
+        self.assertIn("kept_ready = self._ready_day(day, prices, shared) if not self._day_held(day) else None", server)
+        self.assertIn("shared = self._ready_marks() if any(", server, "what every day rests on, named once a question")
         self.assertIn("self._keep_ready(day, kept, verdicts, said)", server)
         self.assertIn("prices = self._market_prices()", server[server.index("def drops_screen"):
                                                                 server.index("def currency_values")])
