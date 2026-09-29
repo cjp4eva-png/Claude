@@ -886,6 +886,35 @@ def _a_listing_fee_names_no_container(ctx: Mapping[str, Any]) -> tuple[bool, str
     return True, "no: coin going down never names a container" + held
 
 
+def _a_drop_too_long_before_a_kill_counts_for_no_creature(ctx: Mapping[str, Any]) -> tuple[bool, str]:
+    """A Karmic Retribution dropped 7 seconds before the next kill: which creature does it count for?
+
+    None: a drop goes to the first kill at or after it within 6 seconds (the study's approved rule,
+    block DR1, section 2), so one 4 seconds before a kill is that kill's and one 7 seconds before the
+    next is tied to no creature.  Asked of the product's own rule, and of every line of the karma
+    record on this PC (its two truths).
+    """
+    from ..karma.record import measure
+    from ..karma.sources import Drop
+    from ..karma.study import Study
+
+    class _Drops:
+        def kr_of(self, character: str) -> list[Drop]:
+            return [Drop(96.0, character, 1), Drop(193.0, character, 1)]
+
+    kr_of, untied = Study(None, None, _Drops(), None).match_kr("x", [(100.0, 1, "a"), (200.0, 1, "b")], 100.0, 200.0)
+    if kr_of != [1, 0] or untied != 1:
+        return False, f"the rule gave the kills {kr_of} and left {untied} untied"
+    settings = ctx.get("settings")
+    state = getattr(getattr(settings, "storage", None), "state_directory", "") if settings is not None else ""
+    counts = measure(state) if state else {}
+    if counts and not (counts.get("every line whole") and counts.get("no line taken twice")):
+        return False, "a line of the karma record is not whole, or was taken twice"
+    held = f"; the karma record's {counted(counts.get('lines', 0), 'line')} agree" if counts else ""
+    return True, ("none: a drop goes to the first kill at or after it within 6 seconds; one further from the next "
+                  "kill counts for the map but for no creature" + held)
+
+
 def _a_deep_walk_says_the_book_goes_deeper(ctx: Mapping[str, Any]) -> tuple[bool, str]:
     """The recorder keeps the top market.book_levels levels of each book (block
     18, section 2): when a walk needs more units than those levels hold, does
@@ -1418,6 +1447,7 @@ ASKERS: dict[str, Callable[[Mapping[str, Any]], tuple[bool, str]]] = {
     "a-listing-fee-names-no-container": _a_listing_fee_names_no_container,
     "a-deep-walk-says-the-book-goes-deeper": _a_deep_walk_says_the_book_goes_deeper,
     "no-developer-text-on-any-line": _no_developer_text,
+    "a-drop-too-long-before-a-kill-counts-for-no-creature": _a_drop_too_long_before_a_kill_counts_for_no_creature,
     "item-data-knows-an-ectoplasm": _the_item_data_knows_an_ectoplasm,
     "gw2app-knows-where-an-ectoplasm-comes-from": _gw2app_knows_where_an_ectoplasm_comes_from,
     "the-bifrosts-precursor": _the_bifrosts_precursor,

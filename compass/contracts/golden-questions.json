@@ -539,6 +539,17 @@
    ],
    "after_adoption": false,
    "note": "Since block 18 the recorder keeps each side of a book to its best market.book_levels levels and says how many levels and units lay deeper. A walk that reaches the last recorded level with units still to place says so where the screen shows the walk; a walk that placed every unit, or a book nothing was cut from, says nothing of the kind."
+  },
+  {
+   "id": "a-drop-too-long-before-a-kill-counts-for-no-creature",
+   "asks": "A Karmic Retribution dropped 7 seconds before the next kill: which creature does it count for?",
+   "answer": "none: a drop goes to the first kill at or after it within 6 seconds; one further from the next kill counts for the map but for no creature",
+   "source": "the diminishing-returns study's rule, measured on his data and approved in the picture of 28 September (drlib.match_kr), and every line of the karma record on this PC",
+   "needs": [
+    "karma-record"
+   ],
+   "after_adoption": false,
+   "note": "Block DR1, section 2. The Diminishing returns tab's creature table counts only the drops tied to a kill, and its map table says how many were not (12 on his data since 27 Sep 17:41). A rule that tied a drop to a kill further away would move drops onto the wrong creatures without changing a single total, so the rule itself is asked, beside the karma record's own two truths (every line whole, no line taken twice)."
   }
  ]
 }
