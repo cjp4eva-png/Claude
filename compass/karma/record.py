@@ -59,6 +59,15 @@ NOT_FOUND = "the karma add-on's folder was not found: {where}"
 
 #: Every master line of the add-on carries every one of these (the contract's "every line whole").
 ADDON_FIELDS: tuple[str, ...] = ("kind", "machine", "taken_at", "line")
+#: The lines of ArcDPS's saved logs (section 3), kinds of their own in the same record: one line
+#: per log read - its file name and size, the character who recorded it, how many kills it gave
+#: and every creature's name in it - and one line per kill in it.
+SAVED_LOG = "saved_log"
+SAVED_KILL = "saved_log_kill"
+SAVED_LOG_FIELDS: tuple[str, ...] = ("kind", "machine", "taken_at", "log", "log_size", "character", "kills",
+                                     "names")
+SAVED_KILL_FIELDS: tuple[str, ...] = ("kind", "machine", "taken_at", "log", "character", "t", "at", "species",
+                                      "name", "agent")
 
 
 def master_folder(state_dir: str | os.PathLike[str]) -> Path:
@@ -254,7 +263,8 @@ class Taker:
 # ---------------------------------------------------------------- what check counts --
 
 #: The fields every line of each kind carries, by kind (the contract's "every line whole").
-FIELDS_OF: dict[str, tuple[str, ...]] = {ADDON: ADDON_FIELDS}
+FIELDS_OF: dict[str, tuple[str, ...]] = {ADDON: ADDON_FIELDS, SAVED_LOG: SAVED_LOG_FIELDS,
+                                         SAVED_KILL: SAVED_KILL_FIELDS}
 
 
 def measure(state_dir: str | os.PathLike[str]) -> dict[str, int]:
@@ -284,6 +294,7 @@ def measure(state_dir: str | os.PathLike[str]) -> dict[str, int]:
     return said
 
 
-__all__ = ["KIND", "DIRNAME", "ADDON", "ADDON_FIELDS", "FIELDS_OF", "UNDER_DOCUMENTS", "DAY_GLOB", "NOT_FOUND",
+__all__ = ["KIND", "DIRNAME", "ADDON", "ADDON_FIELDS", "SAVED_LOG", "SAVED_KILL", "SAVED_LOG_FIELDS",
+           "SAVED_KILL_FIELDS", "FIELDS_OF", "UNDER_DOCUMENTS", "DAY_GLOB", "NOT_FOUND",
            "master_folder", "master_path", "lock_of", "day_files", "documents_folder", "addon_folder",
            "marked", "raw_of", "read_master", "taken_place", "append_to_master", "Taker", "measure"]

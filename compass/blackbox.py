@@ -331,6 +331,23 @@ class Archive:
                 found += [_event(row) for row in conn.execute(sql, some)]
         return sorted(found, key=lambda e: (e.occurred_at, e.id))
 
+    def currency_events(self, currency_ids: Iterable[int]) -> list[Event]:
+        """Every row of these wallet currencies, oldest first, moves included - the Karma
+        a Karmic Retribution gives when he double-clicks it, for the diminishing-returns
+        study (block DR1, section 2).  One query per 500 ids, as ``item_events``."""
+        wanted = sorted({int(i) for i in currency_ids if i is not None})
+        if not wanted:
+            return []
+        found: list[Event] = []
+        with self.reading() as conn:
+            for start in range(0, len(wanted), 500):
+                some = wanted[start:start + 500]
+                marks = ",".join("?" * len(some))
+                sql = (_SELECT + f" WHERE e.entity_kind = 'currency' AND e.entity_id IN ({marks})"
+                       " ORDER BY e.occurred_at, e.id")
+                found += [_event(row) for row in conn.execute(sql, some)]
+        return sorted(found, key=lambda e: (e.occurred_at, e.id))
+
     def newest(self) -> Event | None:
         with self.reading() as conn:
             row = conn.execute(_SELECT + " ORDER BY e.occurred_at DESC, e.id DESC LIMIT 1").fetchone()
