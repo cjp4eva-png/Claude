@@ -82,6 +82,12 @@ class TheKeeperTests(unittest.TestCase):
         self.assertIsNone(self.keeper().take([self.feed[0], replace(self.feed[1], quantity=2)]))
         self.assertIsNone(self.keeper().take(self.feed[:1]))
 
+    def test_a_row_added_judges_the_day_again(self) -> None:
+        # A drop line of the day that reaches the record late (block 33, section 4): the day
+        # has a row more, so its key is another and the day is judged whole again.
+        self.keeper().keep(self.feed, list(zip(self.feed, self.verdicts)))
+        self.assertIsNone(self.keeper().take(self.feed + [row(3)]))
+
     def test_a_rows_price_is_not_what_it_was_judged_by(self) -> None:
         # A row of Compass's own record is priced with today's prices: they go on the rows fresh.
         self.keeper().keep(self.feed, list(zip(self.feed, self.verdicts)))

@@ -5854,11 +5854,18 @@ class AppState:
 
     def _judge_one(self, line: Mapping[str, Any]) -> list[Any]:
         """``heard_at_once``'s judging of one line, the reference in and the judging lock
-        held: the line put in today's kept day (``KeptDay.land``) - judged by the day's own
-        reads, ledger and rules, the same function the whole day is built by (block 29,
-        section 2) - its alerts decided, the band and the page told.  What its rows'
-        alerts are comes back; any earlier row whose alert this landing changed (a louder
-        one of its burst) is written to the log here."""
+        held: a line of today's put in today's kept day (``KeptDay.land``) - judged by the
+        day's own reads, ledger and rules, the same function the whole day is built by
+        (block 29, section 2) - its alerts decided, the band and the page told.  What its
+        rows' alerts are comes back; any earlier row whose alert this landing changed (a
+        louder one of its burst) is written to the log here.
+
+        A line whose own time falls on another day never enters today - not its kept day,
+        not its count, not its alerts (block 33, section 4): the log says so and it goes
+        to its own day, which reads the record as it grows and is judged whole again at
+        its next look, its rows changed."""
+        from gw2api.clock import local_day
+
         from .blackbox import today as _today
 
         day = _today()
@@ -5871,8 +5878,27 @@ class AppState:
             self._heard_whole.append(key)
             while len(self._heard_whole) > self.HEARD_KEPT_WHOLE:
                 self._heard[self._heard_whole.popleft()] = None
+        # Registered above whatever its day, so a second copy of the line (a record read
+        # again from its start) is skipped as any is; refused below before today is so much
+        # as built for it.  CHINO-DESKTOP's journal merged hours or days after the play, a
+        # drop heard a moment before midnight and judged after it: a past day's line, the
+        # check of 28 September counted it in today (Finding 9).  Nothing here wakes the
+        # page or the band - nothing landed in today.
+        on = local_day(line.get("at"))
+        if not on:
+            self.log.warning("a drop line with no readable time was not judged: %s", key)
+            return []
+        if on != day:
+            self._say_put_with_its_day(line)
+            return []
         kept = self.kept_today()
         if kept is None:
+            return []
+        if on != kept.day:
+            # Midnight passed between the day taken above and the build: today's kept day
+            # is the new day's, and the line is the old day's - said here, so the kept
+            # day's own refusal (``KeptDay.land``) never stands alone in silence.
+            self._say_put_with_its_day(line)
             return []
         self._rules_now(kept)
         graph = self.graph
@@ -5893,6 +5919,17 @@ class AppState:
         if others:
             self._write_the_alerts_log(others)
         return fired
+
+    def _say_put_with_its_day(self, line: Mapping[str, Any]) -> None:
+        """The log's sentence for a drop line of another day (block 33, section 4), its day
+        in his words - "a drop line for 25 Sep arrived late: put with that day".  One line
+        per drop line: a day of the other PC's play merged late is said once a line."""
+        from .yours import short_day
+
+        at = _dt.datetime.fromisoformat(str(line.get("at")).replace("Z", "+00:00"))
+        if at.tzinfo is None:
+            at = at.replace(tzinfo=_dt.timezone.utc)
+        self.log.info("a drop line for %s arrived late: put with that day", short_day(at))
 
     def _write_the_alerts_log(self, fired: list[Any]) -> None:
         # Only what the log does not hold yet (block 20, section 3): a drop heard
@@ -5944,9 +5981,11 @@ class AppState:
     HEARD_KEPT_WHOLE = 5_000
 
     def heard_today(self) -> list[dict[str, Any]]:
-        """Today's lines heard on this PC (and the record's followed), as they were heard,
-        oldest first: the newest HEARD_KEPT_WHOLE of them - the rest are in the record's
-        file, which is read beside these wherever the day is built."""
+        """Every line heard on this PC (and the record's followed) since the day began,
+        whatever day the line's own time falls on - a late line of a past day is among them
+        (block 33, section 4), and each caller picks its day with ``droprecord.lines_on`` -
+        as they were heard, oldest first: the newest HEARD_KEPT_WHOLE of them - the rest are
+        in the record's file, which is read beside these wherever the day is built."""
         from .blackbox import today as _today
 
         with self._heard_cond:

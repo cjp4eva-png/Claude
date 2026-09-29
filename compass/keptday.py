@@ -32,7 +32,7 @@ import bisect
 import dataclasses
 from typing import Any, Callable, Iterable, Iterator, Mapping, Sequence
 
-from gw2api.clock import utc_now
+from gw2api.clock import local_day, utc_now
 
 from .alerts import BURST, Alerts, Fired, _judge, bursts, loudest, louder, one_item
 from .blackbox import Event
@@ -354,9 +354,17 @@ class KeptDay:
         """One line heard - on this PC, or by the other and read in the record - put in the
         day: a new drop judged, or the other hearing of one already here folded with it.
         ``events(drop)`` names and prices a (folded) drop: ``droprecord.to_events`` with the
-        window's reference.  The rows whose alert this decided or changed come back."""
+        window's reference.  The rows whose alert this decided or changed come back.
+
+        A line whose own time falls on another day is not this day's (block 33, section
+        4): nothing of the day moves for it and nothing comes back."""
         from .droprecord import _one
 
+        # The window's funnel (``AppState._judge_one``) refuses such a line with its reason
+        # first; this is the belt for every other caller - the day built whole re-offers
+        # every line heard since its mark, the refused one among them.
+        if local_day(line.get("at")) != self.day:
+            return []
         if self.heard(str(line.get("key"))):
             return []
         said, machine, n = self._hear(line)
