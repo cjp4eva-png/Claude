@@ -442,6 +442,23 @@
       <div id="dr-rows"></div>
       <div id="dr-table-fold"></div>
     </div>
+    <!-- Under the table: by map, then by creature (section 5). -->
+    <div class="panel" id="dr-by-map" hidden>
+      <div class="panel-head"><h2 id="dr-map-title"></h2><div class="subline" id="dr-map-sub"></div></div>
+      <div id="dr-map-rows"></div>
+    </div>
+    <div class="panel" id="dr-by-creature" hidden>
+      <div class="panel-head"><h2 id="dr-creature-title"></h2><div class="subline" id="dr-creature-sub"></div></div>
+      <div id="dr-creature-rows"></div>
+      <div id="dr-creature-fold"></div>
+      <div id="dr-creature-notes"></div>
+    </div>
+  </section>
+
+  <!-- One character's runs (block DR1, section 5), opened by his name in the characters table;
+       the window's own way back returns to the tab where he was. -->
+  <section id="runs" class="dr-page" hidden>
+    <div id="runs-mount"></div>
   </section>
 
   <section id="settings" hidden>

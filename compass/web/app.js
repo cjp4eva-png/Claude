@@ -234,24 +234,27 @@ window.compassMarks = (function () {
   //
   // A late answer renders into its own screen whether or not that screen is
   // shown.  It never shows it: he left.
-  var SCREENS = ["command", "item", "market", "gemstore", "projects", "drops", "returns", "settings", "welcome",
-                 "loading"];
+  var SCREENS = ["command", "item", "market", "gemstore", "projects", "drops", "returns", "runs", "settings",
+                 "welcome", "loading"];
   var NAV_OF = { command: "nav-command", item: "nav-item", market: "nav-market", gemstore: "nav-gemstore",
-                 projects: "nav-projects", drops: "nav-drops", returns: "nav-returns", settings: "nav-settings",
+                 projects: "nav-projects", drops: "nav-drops", returns: "nav-returns", runs: "nav-returns",
+                 settings: "nav-settings",
                  welcome: "nav-item" };
   var TITLE_OF = { command: "Command Center - GW2 Compass", market: "Market - GW2 Compass",
                    gemstore: "Gem store - GW2 Compass",
                    projects: "Projects - GW2 Compass", drops: "Drops - GW2 Compass",
-                   returns: "Diminishing returns - GW2 Compass",
+                   returns: "Diminishing returns - GW2 Compass", runs: "Diminishing returns - GW2 Compass",
                    settings: "Settings - GW2 Compass" };
   // Every tab has an address of its own and the address follows the screen, so
   // a reload lands on the tab he was on (block 13, section 1d).  Before, the
   // Market, Drops and Settings tabs had none: a reload there opened the Command
   // Center.  An item keeps its own "/item/<id>", which loadItem writes.
+  // One character's runs sits under the tab's own address, so it is looked for first.
   var ADDRESS_OF = { command: "/command", market: "/market", gemstore: "/gem-store", projects: "/projects",
-                     drops: "/drops", returns: "/diminishing-returns", settings: "/settings", welcome: "/item" };
+                     drops: "/drops", runs: "/diminishing-returns/character", returns: "/diminishing-returns",
+                     settings: "/settings", welcome: "/item" };
   var OPENER_OF = { market: "compassMarket", gemstore: "compassGemStore", drops: "compassDrops",
-                    returns: "compassReturns", settings: "compassAlerts" };
+                    returns: "compassReturns", runs: "compassRuns", settings: "compassAlerts" };
   var showing = "";
 
   function screenOfAddress(path) {
@@ -318,7 +321,7 @@ window.compassMarks = (function () {
   //: Every module that keeps a state of its own and is told which screen is showing:
   //: one list, one call.
   var SHOWN_TO = ["compassCommand", "compassMarket", "compassGemStore", "compassDrops", "compassReturns",
-                  "compassAlerts", "compassMap"];
+                  "compassRuns", "compassAlerts", "compassMap"];
 
   function whichScreen() { return showing; }
 

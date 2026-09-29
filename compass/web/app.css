@@ -1271,3 +1271,26 @@ dialog .err{color:var(--down);font-size:12px}
 .dr-t .c-notknown .notknown{cursor:default;margin-left:4px}
 .drow.head .gicon{width:22px;height:22px;flex-basis:22px}
 .dr-page .drow.head{align-items:baseline}
+/* A character's name opens its runs (section 5): the name as it reads, a hand under the pointer. */
+.dr-t .c-char .dr-name{background:none;border:0;padding:0;font:inherit;color:inherit;cursor:pointer;text-align:left}
+.dr-t .c-char .dr-name:hover{text-decoration:underline}
+/* P3: one character's runs. */
+.p3 .r-when{flex:0 0 114px}
+.p3 .r-map{flex:0 0 108px}
+.p3 .r-before{flex:0 0 532px;padding:3px 0}
+.p3 .r-kills{flex:0 0 40px;text-align:right;font-variant-numeric:tabular-nums}
+.p3 .r-kr{flex:0 0 132px;text-align:right;font-variant-numeric:tabular-nums}
+.p3 .r-first,.p3 .r-last{flex:0 0 68px;text-align:right;font-variant-numeric:tabular-nums}
+/* a run under 25 kills gets ONE cell across First 25 and Last 25 (their two widths and the gap between them), on one line */
+.p3 .r-small{flex:0 0 144px;text-align:right;white-space:nowrap}
+.p3 .r-blocks{flex:1 1 150px;min-width:0;padding-left:12px}
+.p3.drow{gap:8px}
+.p3note{color:var(--muted);font-size:12px;padding:0 8px 8px}
+/* P4: by map, by creature. */
+.p4 .x-name{flex:1 1 260px;min-width:0}
+.p4 .x-kills{flex:0 0 110px;text-align:right;font-variant-numeric:tabular-nums}
+.p4 .x-kr{flex:0 0 180px;text-align:right;font-variant-numeric:tabular-nums}
+.p4 .x-per{flex:0 0 150px;text-align:right;font-variant-numeric:tabular-nums}
+.p4 .x-karmahr{flex:0 0 250px;text-align:right;font-variant-numeric:tabular-nums}
+.p4-note{color:var(--muted);font-size:12px;line-height:30px;padding:4px 8px 0;border-top:1px solid var(--line)}
+.p4-note + .p4-note{border-top:0;padding-top:0}

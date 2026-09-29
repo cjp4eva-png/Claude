@@ -89,7 +89,7 @@ class TheTopPanel(unittest.TestCase):
 class TheCharactersTable(unittest.TestCase):
     def test_the_rows_in_the_pages_words(self) -> None:
         world = a_farming_evening()
-        world.be("Remamis", BITTERFROST, T0, T0 + 600)
+        world.be("Remamis", BITTERFROST, T0, T0 + 600, machine="LAPTOP")
         world.kill("Remamis", T0 + 100)
         world.drop("Babyrasta", T0 - 9 * 86400)
         study = world.study()

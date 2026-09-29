@@ -236,7 +236,7 @@ class TheWindowsWords(unittest.TestCase):
 class TheCharactersTable(unittest.TestCase):
     def test_who_is_in_it_and_in_what_order(self) -> None:
         world = a_farming_evening()
-        world.be("Remamis", BITTERFROST, T0, T0 + 600)
+        world.be("Remamis", BITTERFROST, T0, T0 + 600, machine="LAPTOP")
         world.kill("Remamis", T0 + 100)                  # a kill, no Karmic Retribution ever
         world.drop("Babyrasta", T0 - 9 * 86400)          # a drop before any kill was counted
         study = world.study()

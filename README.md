@@ -747,6 +747,20 @@ python -m compass drops-fill-maps --dry-run
 python -m compass drops-fill-maps
 ```
 
+**The runs before the karma add-on, once** (block DR1, section 3) - before 27 September
+17:41 his kills are known only from ArcDPS's saved fight logs, which hold only the
+creatures on his ArcDPS list. This reads every saved log (.zevtc) under a folder and
+writes its kills into the karma record on DEDICATED-PC - one line per log (its name
+and size, the character that recorded it, its kills and every creature's name in it)
+and one per kill - once: a log already in the record is skipped by its name and size,
+and one that cannot be read is named. It prints how many logs it found, read, skipped
+and could not read, and the kills by character. The Diminishing returns tab reads them
+as the runs before the add-on. It refuses on a PC that only views.
+
+```
+python -m compass karma import-arcdps "C:\Users\Alvar\Claude\tools\kr\cache\logs"
+```
+
 **What the other PC changed, folded in** - the market recorder does this once a
 minute on its own; this runs the same pass by hand and prints what it merged. A
 window on another PC never writes your files: it writes down what you changed

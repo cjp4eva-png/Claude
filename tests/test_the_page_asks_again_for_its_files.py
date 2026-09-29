@@ -220,7 +220,8 @@ class ThePageAsksAgainTests(unittest.TestCase):
 
     def test_the_scripts_go_on_the_page_in_their_order_and_boot_waits_for_them(self) -> None:
         html = (WEB / "index.html").read_text(encoding="utf-8")
-        self.assertEqual(17, html.count('<script type="compass/page" src="/static/'))
+        # 18 since block DR1, section 4: the Diminishing returns tab's returns.js.
+        self.assertEqual(18, html.count('<script type="compass/page" src="/static/'))
         self.assertIn("compassPage.start();", html)
         self.assertEqual(2, html.count('onerror="compassPage.again(this)"'))
         app = (WEB / "app.js").read_text(encoding="utf-8")

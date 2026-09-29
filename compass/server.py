@@ -4699,6 +4699,12 @@ class AppState:
 
         return self._returns(lambda study, at: {"top": returns_screen.top(study, at), "as_of": at}, now)
 
+    def returns_character(self, name: str, now: float | None = None) -> dict[str, Any]:
+        """One character's runs, newest first (block DR1, section 5: P3)."""
+        from .screens import returns as returns_screen
+
+        return self._returns(lambda study, at: returns_screen.character_page(study, name, at), now)
+
     def returns_stamp(self, state: Path) -> str:
         """What the tab rests on: the karma record (the master, and on the PC he plays on the add-on's
         own files), the drop record, today's readings, and the clock's minute - "since then" grows
@@ -7621,6 +7627,9 @@ class CompassHandler(BaseHTTPRequestHandler):
             elif path == "/api/returns/top":
                 # ...and its top panel alone, asked once a second while he is in the game.
                 self._json(state.returns_top())
+            elif path == "/api/returns/character":
+                # ...and one character's runs, opened from the characters table (section 5).
+                self._json(state.returns_character((query.get("name") or [""])[0]))
             elif path == "/api/map":
                 self._json(state.stamped("map", lambda: state.map_payload(query, now)))
             elif path == "/api/map/you":

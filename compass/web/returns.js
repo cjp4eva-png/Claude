@@ -14,7 +14,8 @@
 (function () {
   "use strict";
   var $ = function (id) { return document.getElementById(id); };
-  var state = { data: null, stamp: "", open: false, ticking: 0, topDrawn: "", asked: 0, foldOpen: false };
+  var state = { data: null, stamp: "", open: false, ticking: 0, topDrawn: "", asked: 0, foldOpen: false,
+                creaturesOpen: false };
   var icons = { kr: {}, karma: {} };
   //: How often the top panel is asked for while he plays (block DR1, section 4: at most once a second).
   var EVERY_MS = 1000;
@@ -145,7 +146,12 @@
   // ------------------------------------------------------------ the characters table --
   function tableRow(r) {
     var row = el("div", "drow dr-t");
-    row.appendChild(el("span", "c-char", esc(r.character)));
+    var name = el("span", "c-char");
+    var link = el("button", "dr-name", esc(r.character));
+    link.type = "button";
+    link.addEventListener("click", function () { openCharacter(r.character); });
+    name.appendChild(link);
+    row.appendChild(name);
     if (!r.run) {
       row.appendChild(el("span", "c-notknown", parts(r.cell)));
       return row;
@@ -190,6 +196,69 @@
     }
   }
 
+  // ------------------------------------------------------------ by map, by creature (section 5) --
+  function cells(row, pairs) {
+    pairs.forEach(function (pair) { row.appendChild(el("span", pair[0], parts(pair[1]))); });
+    return row;
+  }
+  function drawByMap(m) {
+    var panel = $("dr-by-map");
+    panel.hidden = !m;
+    if (!m) return;
+    $("dr-map-title").textContent = m.title;
+    $("dr-map-sub").innerHTML = words(m.subline);
+    var mount = $("dr-map-rows");
+    mount.innerHTML = "";
+    var classes = ["x-name", "x-kills", "x-kr", "x-per", "x-karmahr"];
+    mount.appendChild(cells(el("div", "drow head p4"), classes.map(function (c, i) { return [c, m.headers[i]]; })));
+    m.rows.forEach(function (r) {
+      mount.appendChild(cells(el("div", "drow p4"), [["x-name", r.map], ["x-kills", r.kills], ["x-kr", r.kr],
+                                                     ["x-per", r.per], ["x-karmahr", [r.karma]]]));
+    });
+    m.notes.forEach(function (note) { mount.appendChild(el("div", "p4-note", words(note))); });
+  }
+  function creatureRow(c) {
+    return cells(el("div", "drow p4"), [["x-name", c.name], ["x-kills", c.kills], ["x-kr", c.kr], ["x-per", c.per]]);
+  }
+  function drawByCreature(b) {
+    var panel = $("dr-by-creature");
+    panel.hidden = !b;
+    if (!b) return;
+    $("dr-creature-title").textContent = b.title;
+    $("dr-creature-sub").innerHTML = words(b.subline);
+    var mount = $("dr-creature-rows");
+    mount.innerHTML = "";
+    var classes = ["x-name", "x-kills", "x-kr", "x-per"];
+    mount.appendChild(cells(el("div", "drow head p4"), classes.map(function (c, i) { return [c, b.headers[i]]; })));
+    b.rows.slice(0, b.shown).forEach(function (c) { mount.appendChild(creatureRow(c)); });
+    var rest = b.rows.slice(b.shown);
+    var holder = $("dr-creature-fold");
+    function drawFold(open) {
+      holder.innerHTML = window.compassFold.html({ key: "dr-creatures", title: b.fold, count: "", open: open,
+                                                   body: function () { return ""; } });
+      if (open) {
+        var box = holder.querySelector(".foldbox");
+        rest.forEach(function (c) { box.appendChild(creatureRow(c)); });
+      }
+    }
+    holder.innerHTML = "";
+    if (rest.length) {
+      drawFold(state.creaturesOpen);
+      if (!holder.dataset.watched) {
+        holder.dataset.watched = "1";
+        window.compassFold.watch(holder, function (key, isOpen) {
+          if (key !== "dr-creatures") return;
+          state.creaturesOpen = isOpen;
+          var drawnOpen = !!holder.querySelector(".foldbox .drow");
+          if (isOpen !== drawnOpen && state.data) drawByCreature(state.data.by_creature);
+        });
+      }
+    }
+    var notes = $("dr-creature-notes");
+    notes.innerHTML = "";
+    b.notes.forEach(function (note) { notes.appendChild(el("div", "p4-note", words(note))); });
+  }
+
   function render(d) {
     icons.kr = d.icons.kr || {};
     icons.karma = d.icons.karma || {};
@@ -197,6 +266,8 @@
     $("dr-sub").innerHTML = words(d.subline);
     drawTop(d.top);
     drawTable(d.table);
+    drawByMap(d.by_map);
+    drawByCreature(d.by_creature);
     labelEvery($("returns"));
   }
 
@@ -233,6 +304,66 @@
       }).catch(function () { follow(); });
     }, EVERY_MS);
   }
+
+  // ------------------------------------------------------------ one character's runs (section 5) --
+  //: Where his runs are kept, by the address the window's way back returns to.
+  var RUNS_AT = "/diminishing-returns/character/";
+
+  function openCharacter(name) {
+    try { history.pushState({ screen: "runs" }, "", RUNS_AT + encodeURIComponent(name)); } catch (e) { /* no history */ }
+    openRuns();
+  }
+  function characterOfTheAddress() {
+    var path = location.pathname;
+    return path.indexOf(RUNS_AT) === 0 ? decodeURIComponent(path.slice(RUNS_AT.length)) : "";
+  }
+  function openRuns() {
+    var name = characterOfTheAddress();
+    window.compassScreens.show("runs");
+    var mount = $("runs-mount");
+    if (!name) { mount.innerHTML = ""; return Promise.resolve(); }
+    var mine = ++state.asked;
+    return api("/api/returns/character?name=" + encodeURIComponent(name)).then(function (d) {
+      if (mine !== state.asked || !d || d.error) return d;
+      drawRuns(d);
+      return d;
+    });
+  }
+  function drawRuns(d) {
+    icons.kr = d.icons.kr || {};
+    icons.karma = d.icons.karma || {};
+    var mount = $("runs-mount");
+    mount.innerHTML = "";
+    var panel = el("div", "panel");
+    panel.dataset.character = d.character;
+    panel.appendChild(el("div", "panel-head", "<h2>" + esc(d.title) + '</h2><div class="subline">' + words(d.subline) +
+                                              "</div>"));
+    var classes = ["r-when", "r-map", "r-before", "r-kills", "r-kr", "r-first", "r-last", "r-blocks"];
+    panel.appendChild(cells(el("div", "drow head p3"), classes.map(function (c, i) { return [c, d.headers[i]]; })));
+    d.runs.forEach(function (r) {
+      var row = el("div", "drow p3");
+      row.appendChild(el("span", "r-when", esc(r.when)));
+      row.appendChild(el("span", "r-map", esc(r.map)));
+      row.appendChild(el("span", "r-before", twoTier(r.before[0], r.before[1])));
+      row.appendChild(el("span", "r-kills", esc(r.kills)));
+      row.appendChild(el("span", "r-kr", esc(r.kr)));
+      if (r.small) {
+        // ONE cell across First 25 and Last 25, on one line.
+        row.appendChild(el("span", "r-small", esc(r.small)));
+      } else {
+        row.appendChild(el("span", "r-first", esc(r.first)));
+        row.appendChild(el("span", "r-last", esc(r.last)));
+      }
+      var cell = el("span", "r-blocks");
+      cell.appendChild(bars(r.bars, d.px_per_pct, d.area_pct, { small: true, fillingLabel: false }));
+      row.appendChild(cell);
+      panel.appendChild(row);
+      if (r.note) panel.appendChild(el("div", "p3note", esc(r.note)));
+    });
+    mount.appendChild(panel);
+    labelEvery(mount);
+  }
+  window.compassRuns = { open: openRuns, shown: function (name) { if (name === "runs") labelEvery($("runs-mount")); } };
 
   function open() {
     window.compassScreens.show("returns");

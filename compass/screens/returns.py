@@ -174,10 +174,112 @@ def page(study: Study, now: float | None = None) -> dict[str, Any]:
     return said
 
 
+# ---------------------------------------------------------------- by map, by creature (P4) --
+
+BY_MAP = "By map"
+BY_MAP_SUBLINE = "All your characters since {since} ({names}): {kills} kills, {kr} {{KR}}."
+BY_MAP_HEADERS = ("Map", "Kills", "{KR}", "Drops for each kill", "{Karma}for each hour of runs")
+NO_RUNS = "no runs"
+UNTIED = ("{n} {{KR}}dropped too long before the next kill to be tied to it. They count for the map but for no "
+          "creature.")
+NO_KARMA_YET = "No karma yet: none of them has been double-clicked. Each one gives {karma} {{karma}}."
+BY_CREATURE = "By creature"
+BY_CREATURE_SUBLINE = "Kills counted by the add-on since {since}: {kills} kills, {kr} {{KR}}tied to a kill."
+BY_CREATURE_HEADERS = ("Creature", "Kills", "{KR}", "Drops for each kill")
+NO_SPECIES_ONE = "1 kill, {names}, came without a species number, so it is not in this list."
+NO_SPECIES_MANY = "{n} kills came without a species number, so they are not in this list."
+
+
+def percent(x: float) -> str:
+    """A share as the pages round it: to the nearest whole percent, a half up."""
+    import math
+
+    return f"{int(math.floor(float(x) * 100 + 0.5))}%"
+
+
+def creature_name(c: Mapping[str, Any]) -> list[Any]:
+    """ArcDPS's real name first, then the add-on's; a species neither names by its number; two
+    creatures of one name told apart by their numbers."""
+    if c["unnamed"]:
+        return [f"species {c['species']} ", {"t": NO_SPECIES_NAME, "c": "muted"}]
+    if c["show_id"]:
+        return [f"{c['name']} ", {"t": str(c["species"]), "c": "muted"}]
+    return [str(c["name"])]
+
+
 def by_map_and_creature(study: Study, now: float) -> dict[str, Any]:
-    """P4 - section 5 fills it."""
-    return {}
+    """P4: every character since the add-on's first day, by map - the maps that pay only (his
+    decision of 28 Sep 19:45) - and by creature, the fold opening in place."""
+    d = study.by_map_and_creature(now)
+    if not d["since"]:
+        return {}
+    t = d["totals"]
+    paying = [m for m in d["by_map"] if m["map_gives_kr"]]
+    run_maps = [m for m in d["by_map"] if m["has_runs"]]
+    notes = []
+    if t["kr_unmatched"]:
+        notes.append(UNTIED.format(n=num(t["kr_unmatched"])))
+    if run_maps and all(m["run_karma"] == 0 for m in run_maps):
+        notes.append(NO_KARMA_YET.format(karma=num(d["kr_item_karma"] or 0)))
+    by_map = {"title": BY_MAP,
+              "subline": BY_MAP_SUBLINE.format(since=d["since"], names=", ".join(d["characters"]),
+                                               kills=num(t["kills"]), kr=num(t["kr_all"])),
+              "headers": list(BY_MAP_HEADERS),
+              "rows": [{"map": m["map"], "kills": num(m["kills"]), "kr": num(m["kr"]), "per": percent(m["per_kill"]),
+                        "karma": num(m["karma_per_hour"]) if m["has_runs"] else {"t": NO_RUNS, "c": "muted"}}
+                       for m in paying],
+              "notes": notes}
+    rows = [{"name": creature_name(c), "kills": num(c["kills"]), "kr": num(c["kr"]), "per": percent(c["per_kill"])}
+            for c in d["by_creature"]]
+    notes = []
+    if t["no_species_kills"]:
+        notes.append(NO_SPECIES_ONE.format(names=", ".join(d["no_species_names"])) if t["no_species_kills"] == 1
+                     else NO_SPECIES_MANY.format(n=num(t["no_species_kills"])))
+    by_creature = {"title": BY_CREATURE,
+                   "subline": BY_CREATURE_SUBLINE.format(since=d["since"], kills=num(t["creature_kills"]),
+                                                         kr=num(t["creature_kr"])),
+                   "headers": list(BY_CREATURE_HEADERS), "rows": rows, "shown": CREATURES_SHOWN,
+                   "fold": more(len(rows) - CREATURES_SHOWN, "creature") if len(rows) > CREATURES_SHOWN else "",
+                   "notes": notes}
+    return {"by_map": by_map, "by_creature": by_creature}
+
+
+# ---------------------------------------------------------------- one character's runs (P3) --
+
+RUNS_SUBLINE = ("{n} newest first. A run is one stretch of kills on a map that drops {{KR}}, with no break longer "
+                "than 10 minutes.")
+RUNS_HEADERS = ("When", "Map", "Before it", "Kills", "{KR}", "First 25", "Last 25", "25 kills at a time")
+FROM_THE_LOGS = ("This run is from before {since}, so its kills come from the ArcDPS saved logs, which count only "
+                 "the creatures on your ArcDPS list.")
+
+
+def character_page(study: Study, name: str, now: float | None = None) -> dict[str, Any]:
+    """P3: one character's runs, newest first - its "before it", its first and last 25 kills, and its
+    blocks of 25 on the one scale; the saved logs' note under a run from before the add-on."""
+    now = _dt.datetime.now().timestamp() if now is None else now
+    found = study.record_name(name) or name
+    d = study.character_runs(found, now)
+    since = study.addon_since
+    runs = []
+    for r in d["runs"]:
+        run = {"when": f"{r['start_day_hhmm']}-{r['end_hhmm']}", "map": r["map"],
+               "before": [r["before_plain"], r["before_detail"]], "kills": num(r["n_kills"]), "kr": num(r["kr_total"]),
+               "bars": bars(r["blocks"])}
+        if r["under25"]:
+            run["small"] = r["small_run_text"]
+        else:
+            run["first"], run["last"] = f"{r['first25_pct']}%", f"{r['last25_pct']}%"
+        if r["before_addon_cutover"] and since is not None:
+            run["note"] = FROM_THE_LOGS.format(since=day_hhmm(since))
+        runs.append(run)
+    area = max((b["pct"] for r in d["runs"] for b in r["blocks"]), default=0)
+    n = d["n_runs"]
+    return {"character": found, "title": found,
+            "subline": RUNS_SUBLINE.format(n=f"{num(n)} run{'' if n == 1 else 's'},"),
+            "headers": list(RUNS_HEADERS), "runs": runs, "area_pct": area, "px_per_pct": BAR_PX_PER_PCT,
+            "icons": icons(study), "as_of": now}
 
 
 __all__ = ["TITLE", "SUBLINE", "FRESH", "CAPTION", "TABLE_SUBLINE", "TABLE_HEADERS", "page", "top", "table",
-           "table_row", "farming", "between", "bars", "icons", "num", "NO_SPECIES_NAME", "CREATURES_SHOWN"]
+           "table_row", "farming", "between", "bars", "icons", "num", "more", "percent", "creature_name",
+           "by_map_and_creature", "character_page", "NO_SPECIES_NAME", "CREATURES_SHOWN"]

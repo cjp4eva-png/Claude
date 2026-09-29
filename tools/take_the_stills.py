@@ -253,6 +253,26 @@ SHOTS = [
         window.compassScreens.show("returns");
         if (window.compassReturns && window.compassReturns.open) window.compassReturns.open();
      """, "document.querySelectorAll('#returns #dr-rows .drow').length > 1 && " + SETTLED),
+    # ...under the table, by map and by creature (section 5): the fold closed, then open in place.
+    ("8-diminishing-returns-by-map.png", "/diminishing-returns", """
+        window.compassScreens.show("returns");
+        if (window.compassReturns && window.compassReturns.open) window.compassReturns.open();
+        const m = document.getElementById("dr-by-map");
+        if (m && !m.hidden) m.scrollIntoView();
+     """, "!document.getElementById('dr-by-map').hidden && window.scrollY > 0 && " + SETTLED),
+    ("8b-diminishing-returns-creatures-open.png", "/diminishing-returns", """
+        window.compassScreens.show("returns");
+        if (window.compassReturns && window.compassReturns.open) window.compassReturns.open();
+        const f = document.querySelector("#dr-creature-fold details");
+        if (f && !f.open) f.open = true;
+        const c = document.getElementById("dr-by-creature");
+        if (c && !c.hidden) c.scrollIntoView();
+     """, "document.querySelectorAll('#dr-creature-fold .foldbox .drow').length > 0 && " + SETTLED),
+    # ...and one character's runs, opened by its name (section 5).
+    ("9-diminishing-returns-roba-vieja.png", "/diminishing-returns/character/Roba%20Vieja", "",
+     "document.querySelectorAll('#runs-mount .drow.p3').length > 1 && " + SETTLED),
+    ("9b-diminishing-returns-don-ramon.png", "/diminishing-returns/character/Don%20Ramon", "",
+     "document.querySelectorAll('#runs-mount .drow.p3').length > 1 && " + SETTLED),
 ]
 
 
