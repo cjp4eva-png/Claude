@@ -5,11 +5,21 @@ judging - so a search of every day took 103 to 112 s for his 31 days and grew wi
 past day's verdicts are kept now (``compass.judged``: <state>/drops/judged/<day>.judged) and
 taken again while everything the day was judged by is as it was; the rows themselves are read
 and priced fresh every time.  Anything different and the day is judged whole again.
+
+Block 33, section 2: a past day's key ignores reads made after that day ended.  The puller lands
+a read of what he holds every ten minutes, all day, in the UTC folder his local day runs into
+until eight in the evening - and every one of them was named in the past day's key, so 27
+September was judged whole again 8 times in three windows (17 to 29 s each) on the check of block
+32.  A past day is now judged by the reads until it has settled - the second read five minutes
+or more after its end (the day's last row judged as any other), the reads of gear to the pair's
+minute after it, the ledger to its first read five minutes or more after the end - and named by
+exactly those, off the folder and the file name.  A later read changes nothing of the day.
 """
 
 from __future__ import annotations
 
 import datetime as dt
+import gzip
 import json
 import os
 import shutil
@@ -18,7 +28,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
-from compass import drops, judged
+from compass import blackbox, drops, judged
 from compass.blackbox import Event
 from compass.drops import Holdings, TradingPost, Verdict, judged_by, read_day
 from tests.compass_support import temp_root
@@ -46,6 +56,32 @@ class AnArchive:
 class APrice:
     def __init__(self, sell: int, buy: int) -> None:
         self.sell_price, self.buy_price = sell, buy
+
+
+#: A day settled as his are, as shifts from the day's end (the machine's zone sets the end,
+#: never a written hour): a read before the end, one 11 s after it, then the two five minutes
+#: or more after it - the second, at 20:18, is the moment the day settled (READS_BEFORE_GIVING_UP
+#: reads GIVE_UP_AFTER_SECONDS after the end; his 28 September: 040011, 041009, 042018).
+SETTLED = (dt.timedelta(minutes=-10), dt.timedelta(seconds=11), dt.timedelta(minutes=10, seconds=9),
+           dt.timedelta(minutes=20, seconds=18))
+
+
+def a_read(path: Path, when: dt.datetime, rows: list[dict], kind: str) -> Path:
+    """One read as the recorder writes it: the header's moment, the rows, the trailer."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with gzip.open(path, "wt", encoding="utf-8") as out:
+        out.write(json.dumps({"_compass": {"kind": kind, "started_at": when.isoformat()}}) + "\n")
+        for one in rows:
+            out.write(json.dumps(one) + "\n")
+        out.write(json.dumps({"_compass_end": {"records": len(rows), "problems": []}}) + "\n")
+    return path
+
+
+def bags_read(archive: Path, when: dt.datetime, held: int, tag: str = "x") -> Path:
+    """A real read of the bags in the archive, named as the recorder names it (the UTC date's
+    folder, HHMMSS-<run>): so many Globs of Ectoplasm."""
+    return a_read(archive / "market" / "holdings" / f"{when:%Y-%m-%d}" / f"{when:%H%M%S}-{tag}.jsonl.gz", when,
+                  [{"item_id": 19721, "count": held, "location": "bank"}], "holdings")
 
 
 class TheKeeperTests(unittest.TestCase):
@@ -164,18 +200,58 @@ class ReadDayTests(unittest.TestCase):
         self.read(None)
         self.assertFalse((self.root / "judged").exists())
 
+    def named(self) -> judged.Keeper:
+        """A keeper named as the window names one: by what the day is judged by (``judged_by``)."""
+        return judged.Keeper(self.root / "judged", DAY, {"code": "c", **judged_by(self.root / "archive", DAY)}, {})
+
+    def test_a_read_after_the_day_settled_takes_the_kept_verdicts(self) -> None:
+        end = drops.day_end(DAY)
+        for shift in SETTLED:
+            bags_read(self.root / "archive", end + shift, 12)
+        self.read(self.named())
+        # The puller's next read, and every one after it: after the day settled.
+        bags_read(self.root / "archive", end + dt.timedelta(minutes=30), 15)
+        with mock.patch.object(drops, "classify_all", side_effect=AssertionError("judged again")):
+            keeper = self.named()
+            self.read(keeper)
+        self.assertTrue(keeper.taken)
+
 
 class JudgedByTests(unittest.TestCase):
     def setUp(self) -> None:
         self.root = temp_root()
         self.addCleanup(shutil.rmtree, self.root, True)
         self.archive = self.root / "archive"
+        self.own = self.root / "state" / "own-reads" / "PC"          # a viewer's own reads (block 18, section 5)
+        self.end = drops.day_end(DAY)
 
     def snapshot(self, kind: str, folder: str, name: str, body: str = "{}") -> Path:
         path = self.archive / "market" / kind / folder / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(body, encoding="utf-8")
         return path
+
+    def at(self, **shift: int) -> dt.datetime:
+        """A moment so far from the day's end."""
+        return self.end + dt.timedelta(**shift)
+
+    def read_at(self, kind: str, when: dt.datetime, tag: str = "x", body: str = "{}") -> Path:
+        """A read of the archive's road, named as the recorder names it: the UTC date's folder, HHMMSS-<run>."""
+        return self.snapshot(kind, f"{when:%Y-%m-%d}", f"{when:%H%M%S}-{tag}.jsonl", body)
+
+    def own_read_at(self, kind: str, when: dt.datetime, tag: str = "x", body: str = "{}") -> Path:
+        """The same read on this PC's own road."""
+        path = self.own / kind / f"{when:%Y-%m-%d}" / f"{when:%H%M%S}-{tag}.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body, encoding="utf-8")
+        return path
+
+    def settled(self) -> None:
+        for shift in SETTLED:
+            self.read_at("holdings", self.end + shift)
+
+    def key(self) -> dict:
+        return judged_by(self.archive, DAY, own=self.own)
 
     def test_a_new_read_of_the_day_changes_it_a_read_of_a_later_day_does_not(self) -> None:
         self.snapshot("holdings", "2026-09-17", "a.jsonl")
@@ -220,6 +296,167 @@ class JudgedByTests(unittest.TestCase):
 
     def test_the_days_end_is_his_midnight(self) -> None:
         self.assertEqual(dt.datetime(2026, 9, 18).astimezone(dt.timezone.utc), drops.day_end(DAY))
+
+    # ---- block 33, section 2: the reads until the day has settled, and no later one ----
+
+    def test_a_holdings_read_after_the_day_settled_changes_nothing(self) -> None:
+        self.settled()
+        was = self.key()
+        self.read_at("holdings", self.at(minutes=30))                 # the puller's next read
+        self.assertEqual(was, self.key())
+
+    def test_a_holdings_read_inside_the_day_changes_it(self) -> None:
+        self.settled()
+        was = self.key()
+        self.read_at("holdings", self.at(hours=-1))
+        inside = self.key()
+        self.assertNotEqual(was, inside)
+        self.read_at("holdings", self.end, tag="end")                 # "at or before": the end itself is the day's
+        self.assertNotEqual(inside, self.key())
+
+    def test_the_reads_until_the_second_five_minutes_after_the_end_count(self) -> None:
+        self.read_at("holdings", self.at(minutes=-10))
+        self.read_at("holdings", self.at(seconds=11))
+        was = self.key()
+        self.read_at("holdings", self.at(minutes=10, seconds=9))      # the first read five minutes or more after
+        first = self.key()
+        self.assertNotEqual(was, first)
+        self.read_at("holdings", self.at(minutes=20, seconds=18))     # the second: the day has settled
+        second = self.key()
+        self.assertNotEqual(first, second)
+        self.read_at("holdings", self.at(minutes=30))
+        self.assertEqual(second, self.key())
+
+    def test_before_the_day_settles_every_later_read_counts(self) -> None:
+        self.read_at("holdings", self.at(minutes=-10))
+        self.read_at("holdings", self.at(seconds=11))
+        was = self.key()
+        self.read_at("holdings", self.at(minutes=3))
+        self.assertNotEqual(was, self.key())
+
+    def test_a_read_landing_late_inside_the_window_still_counts(self) -> None:
+        self.settled()
+        was = self.key()
+        self.read_at("holdings", self.at(minutes=3))                  # landed late (the copy from the NAS), named inside
+        self.assertNotEqual(was, self.key())
+
+    def test_gear_counts_up_to_a_minute_after_the_last_counted_read(self) -> None:
+        self.settled()
+        was = self.key()
+        self.read_at("account", self.at(minutes=20, seconds=18), tag="twin")     # the settling read's own gear half
+        twin = self.key()
+        self.assertNotEqual(was, twin)
+        self.read_at("account", self.at(minutes=21, seconds=18), tag="pair")     # the pair's minute after it, exactly
+        minute = self.key()
+        self.assertNotEqual(twin, minute)
+        self.read_at("account", self.at(minutes=21, seconds=19))                 # one second past it
+        self.assertEqual(minute, self.key())
+
+    def test_with_no_settled_read_of_the_bags_every_read_of_gear_counts(self) -> None:
+        self.read_at("holdings", self.at(minutes=-10))
+        self.read_at("holdings", self.at(seconds=11))
+        was = self.key()
+        self.read_at("account", self.at(hours=9))
+        self.assertNotEqual(was, self.key())
+
+    def test_a_gear_read_with_no_gear_rows_is_only_a_name(self) -> None:
+        # His 2026-09-28/040900-57e343d7: an "account"-job read inside the window with no worn rows.
+        for shift in SETTLED:
+            bags_read(self.archive, self.end + shift, 12)
+        was = self.key()
+        when = self.at(minutes=9)
+        a_read(self.archive / "market" / "account" / f"{when:%Y-%m-%d}" / f"{when:%H%M%S}-x.jsonl.gz", when,
+               [{"kind": "wallet", "id": 1, "value": 5}], "account")
+        self.assertNotEqual(was, self.key())
+        held = Holdings.over(self.archive, [DAY])
+        self.assertEqual(4, held.reads)
+        self.assertEqual([], held.gear_times)
+
+    def test_the_ledgers_first_read_five_minutes_after_the_end_counts_later_ones_do_not(self) -> None:
+        self.read_at("transactions", self.at(minutes=-30))
+        was = self.key()
+        self.read_at("transactions", self.at(minutes=1))
+        soon = self.key()
+        self.assertNotEqual(was, soon)
+        self.read_at("transactions", self.at(minutes=6))              # the first five minutes or more after: settled
+        settled = self.key()
+        self.assertNotEqual(soon, settled)
+        self.read_at("transactions", self.at(minutes=30))
+        self.assertEqual(settled, self.key())
+
+    def test_before_the_ledger_settles_every_later_read_counts(self) -> None:
+        self.read_at("transactions", self.at(minutes=1))
+        was = self.key()
+        self.read_at("transactions", self.at(minutes=2))
+        self.assertNotEqual(was, self.key())
+
+    def test_a_viewers_own_reads_settle_the_day_too(self) -> None:
+        self.read_at("holdings", self.at(minutes=-10))
+        self.read_at("holdings", self.at(seconds=11))
+        self.own_read_at("holdings", self.at(minutes=6))
+        self.own_read_at("holdings", self.at(minutes=12))             # the second five minutes or more after, by both roads together
+        was = self.key()
+        self.read_at("holdings", self.at(minutes=30))
+        self.own_read_at("holdings", self.at(minutes=30))
+        self.assertEqual(was, self.key())
+        self.own_read_at("holdings", self.at(minutes=3))
+        self.assertNotEqual(was, self.key())
+
+    def test_a_read_with_no_time_in_its_name_counts_as_the_days(self) -> None:
+        self.settled()
+        was = self.key()
+        self.snapshot("holdings", f"{self.at(hours=9):%Y-%m-%d}", "a.jsonl")     # the next UTC date's folder
+        self.assertNotEqual(was, self.key())
+
+    def test_a_one_shot_iterable_of_days_is_bounded_the_same(self) -> None:
+        self.settled()
+        self.read_at("holdings", self.at(minutes=30))
+        self.read_at("transactions", self.at(minutes=6))
+        self.read_at("transactions", self.at(minutes=30))
+        files, gear = Holdings.files_over(self.archive, [DAY])
+        self.assertEqual(4, len(files))
+        self.assertEqual((files, gear), Holdings.files_over(self.archive, iter([DAY])))
+        ledger = TradingPost.files_over(self.archive, [DAY])
+        self.assertEqual(1, len(ledger))
+        self.assertEqual(ledger, TradingPost.files_over(self.archive, iter([DAY])))
+
+    def test_the_reader_takes_exactly_the_reads_the_key_names(self) -> None:
+        for shift in SETTLED:
+            bags_read(self.archive, self.end + shift, 12)
+        bags_read(self.archive, self.at(minutes=30), 15)
+        files, _ = Holdings.files_over(self.archive, [DAY])
+        held = Holdings.over(self.archive, [DAY])
+        self.assertEqual(4, len(files))
+        self.assertEqual(len(files), held.reads)
+        self.assertNotIn(self.at(minutes=30), held.times)
+        for shift in (dt.timedelta(minutes=-30), dt.timedelta(minutes=6), dt.timedelta(minutes=30)):
+            when = self.end + shift
+            a_read(self.archive / "market" / "transactions" / f"{when:%Y-%m-%d}" / f"{when:%H%M%S}-x.jsonl.gz",
+                   when, [], "transactions")
+        self.assertEqual(2, len(TradingPost.files_over(self.archive, [DAY])))
+        # The newest read the ledger took is the settling read, not the one after it.
+        self.assertEqual(self.at(minutes=6), TradingPost.over(self.archive, [DAY]).asked_at)
+
+    def test_a_rise_a_day_later_no_longer_confirms_a_drop_of_the_days_last_minutes(self) -> None:
+        for shift in SETTLED:
+            bags_read(self.archive, self.end + shift, 12)
+        bags_read(self.archive, self.at(hours=9), 15)                 # more of it, the next morning
+        drop = replace(row(1), occurred_at=self.at(minutes=-2).isoformat())
+        verdict = drops.classify(drop, holdings=Holdings.over(self.archive, [DAY]))
+        self.assertFalse(verdict.confirmed)
+        self.assertEqual(drops.NOT_IN_THE_READS.format(when=drop.local_time()), verdict.waiting)
+
+    def test_a_rise_within_the_settling_reads_confirms_it(self) -> None:
+        for shift, held in zip(SETTLED, (12, 12, 13, 13)):
+            bags_read(self.archive, self.end + shift, held)
+        drop = replace(row(1), occurred_at=self.at(minutes=-2).isoformat())
+        self.assertTrue(drops.classify(drop, holdings=Holdings.over(self.archive, [DAY])).confirmed)
+
+    def test_todays_reads_are_all_taken(self) -> None:
+        now = dt.datetime.now(tz=dt.timezone.utc).replace(microsecond=0)
+        bags_read(self.archive, now - dt.timedelta(minutes=5), 12)
+        bags_read(self.archive, now, 12)
+        self.assertEqual(2, Holdings.over(self.archive, [blackbox.today()]).reads)
 
 
 class ThePricesLookedAtTests(unittest.TestCase):

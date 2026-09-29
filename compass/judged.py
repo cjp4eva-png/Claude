@@ -10,8 +10,9 @@ while everything the day was judged by is as it was:
 * the day's rows themselves - read again every time (cheap) and compared field by field,
   their prices aside: a row of Compass's own record is priced with today's prices, and those
   are put on the rows fresh, never kept;
-* every read of what he held and wore the day is judged against, and every read of the
-  ledger around it (``drops.judged_by``: names, sizes, write times);
+* every read of what he held and wore up to the day's settling, and every read of the
+  ledger up to its own (``drops.judged_by``: names, sizes, write times) - a read taken
+  after the day settled changes nothing of it, so it is not named (block 33, section 2);
 * when the ledger was last asked, as far as the day can tell (after the day's end it is all
   the same to the day), and his fills up to the day's end;
 * each market price the judging looked at (a thing bought alone in its message);

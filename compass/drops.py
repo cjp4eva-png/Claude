@@ -40,7 +40,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
-from .archive import iter_snapshot
+from .archive import iter_snapshot, snapshot_time
 from .shared import whole_files
 from .blackbox import (COIN_ID, KIND_COIN, KIND_CURRENCY, KIND_DROP, KIND_MOVE, KIND_PURCHASE,
                        KIND_SALE, KIND_SPENT, KIND_USED, Event)
@@ -241,6 +241,72 @@ def utc_folders(days: Iterable[str]) -> list[str]:
     return sorted(out)
 
 
+# The reads a past day is judged by (block 33, section 2): every read up to the day's end
+# and, after it, the reads until the day has settled - the second read five minutes or more
+# after the end (READS_BEFORE_GIVING_UP, GIVE_UP_AFTER_SECONDS), the day's last row judged
+# as any other: two reads five minutes after it have come, and every rise up to then has
+# been seen.  A read taken later changes nothing of the day.  Until this block every read
+# of the day's second UTC folder counted, to eight in the evening of the next day: a past
+# day's key moved with each read the puller landed (block 32's check, Finding 5: 27
+# September judged whole again 8 times across three windows), and a rise the next day
+# confirmed a row the day's own reads never had.  Named off the folder and the file name,
+# as the recorder writes them (``archive.SnapshotWriter.start`` names a read by the same
+# instant its header carries: 683 of 683 of his files); a name without a time counts as
+# the day's.
+
+
+def read_named_at(path: Path) -> _dt.datetime | None:
+    """When a read was taken, off its folder and name (``2026-09-28/042018-509264ff``);
+    None for a name that says no time."""
+    return snapshot_time(Path(path))
+
+
+def _last_day_end(days: Iterable[str]) -> _dt.datetime | None:
+    """The end of the last of those days (``day_end``); None when none of them is a day
+    (``utc_folders`` takes such a name as a folder's, and no bound goes with it)."""
+    ends = []
+    for day in days:
+        try:
+            ends.append(day_end(day))
+        except ValueError:
+            continue
+    return max(ends) if ends else None
+
+
+def settling_read(files: Sequence[Path], end: _dt.datetime, *, nth: int) -> _dt.datetime | None:
+    """When the day settled: of the reads named GIVE_UP_AFTER_SECONDS or more after ``end``,
+    in the order taken (the name's time, then the list's own order - the archive's before
+    this PC's own - then the name), the ``nth`` one's time.  None while fewer have come:
+    the day has not settled, and every read so far counts."""
+    late = end + _dt.timedelta(seconds=GIVE_UP_AFTER_SECONDS)
+    after: list[tuple[_dt.datetime, int, str]] = []
+    for number, path in enumerate(files):
+        when = read_named_at(path)
+        if when is not None and when >= late:
+            after.append((when, number, Path(path).name))
+    if len(after) < nth:
+        return None
+    return sorted(after)[nth - 1][0]
+
+
+def reads_until(files: Sequence[Path], end: _dt.datetime, settled: _dt.datetime | None, *,
+                grace_seconds: float = 0.0) -> list[Path]:
+    """Of those reads, in their order, the ones the day is judged by: every one while the
+    day has not settled (``settled`` None); else every one with no time in its name and
+    every one named no later than ``settled`` and the grace (the day's ``end`` is before
+    it).  The grace is what a read of what is worn gets: it follows its read of the bags
+    by a second or so (``Holdings.PAIR_SECONDS``)."""
+    if settled is None:
+        return list(files)
+    last = settled + _dt.timedelta(seconds=grace_seconds)
+    kept: list[Path] = []
+    for path in files:
+        when = read_named_at(path)
+        if when is None or when <= last:
+            kept.append(path)
+    return kept
+
+
 class Holdings:
     """What the account held, read by read, over the days asked for.
 
@@ -281,7 +347,8 @@ class Holdings:
     @classmethod
     def over(cls, archive_dir: str | Path, days: Iterable[str],
              wanted: Iterable[int] | None = None, *, own: str | Path | None = None) -> "Holdings":
-        """Every holdings read of those days, and the day before the first.
+        """Every holdings read of those days until the last day settled (``files_over``),
+        and the day before the first.
 
         The day before matters: the first event of a morning is measured
         against the last read of the night, not against nothing.
@@ -305,7 +372,10 @@ class Holdings:
                    own: str | Path | None = None) -> tuple[list[Path] | None, list[Path]]:
         """The snapshots ``over`` reads for those days: of what he holds, and of what he
         wears - also what a past day's kept verdicts are checked against (block 32,
-        section 2).  None for the first where the archive holds no read of what he holds."""
+        section 2) - up to the last day's settling (``reads_until``): a past day is
+        judged by the reads until it has settled and by no later one (block 33, section
+        2).  None for the first where the archive holds no read of what he holds."""
+        days = list(days)                  # asked for twice below, never a one-shot iterable
         root = Path(archive_dir) / "market" / "holdings"
         if not root.is_dir():
             return None, []
@@ -333,6 +403,14 @@ class Holdings:
         gear_files = cls._files_under(Path(archive_dir) / "market" / "account", asked)
         if own is not None:
             gear_files += cls._files_under(Path(own) / "account", asked)
+        end = _last_day_end(days)
+        if end is not None:
+            # Both roads merged first: a viewer's own five-minute read can be a settling
+            # read.  The reads of what is worn run to the pair's minute after the last
+            # counted read of the bags.  Today has no read after its end: the rule is inert.
+            settled = settling_read(files, end, nth=READS_BEFORE_GIVING_UP)
+            files = reads_until(files, end, settled)
+            gear_files = reads_until(gear_files, end, settled, grace_seconds=cls.PAIR_SECONDS)
         return files, gear_files
 
     @classmethod
@@ -741,13 +819,23 @@ class TradingPost:
                    own: str | Path | None = None) -> list[Path]:
         """The reads of the ledger ``over`` takes for those days - their UTC dates and the
         one before - in the order it takes them (block 32, section 2: also what a past
-        day's kept verdicts are checked against)."""
+        day's kept verdicts are checked against), up to the last day's settling: the
+        first read five minutes or more after its end, and no later one (block 33,
+        section 2).  One read is enough here where the bags need two: each transactions
+        read holds the fills new since the read before (``transactions.py``; the known ids
+        in transactions-known.json), so the first read after a fill is at or before that
+        settling read, and the reads up to it hold every fill purchased up to the end."""
+        days = list(days)                  # asked for twice below, never a one-shot iterable
         asked = utc_folders(days)
         if asked:
             first = _dt.date.fromisoformat(asked[0]) - _dt.timedelta(days=1)
             asked = [first.isoformat(), *asked]
-        return [Path(path) for root in cls.roots_of(archive_dir, own=own) for day in asked
-                for path in whole_files(root / day, recurse=False)]
+        found = [Path(path) for root in cls.roots_of(archive_dir, own=own) for day in asked
+                 for path in whole_files(root / day, recurse=False)]
+        end = _last_day_end(days)
+        if end is not None:
+            found = reads_until(found, end, settling_read(found, end, nth=1))
+        return found
 
     def asked_after(self, at: _dt.datetime) -> bool:
         """Whether the ledger was read after this moment: until then a thing that
@@ -2066,11 +2154,13 @@ def _fills_until(history: Mapping[int, Sequence[tuple[_dt.datetime, int]]], end:
 def judged_by(archive_dir: str | Path, day: str, *, own: str | Path | None = None,
               asked_at: _dt.datetime | None = None) -> dict[str, Any]:
     """What a past day's verdicts rest on beside its own rows (block 32, section 2; the kept
-    verdicts of ``judged``): every read of what he held and wore the day is judged against
-    and every read of the ledger around it, by name, size and write time; his fills up to the
-    day's end (the prices his newest fill before a row paid); and when the ledger was last
-    asked, as far as the day's rows can tell - a read after the day's end is after every one
-    of them."""
+    verdicts of ``judged``): every read of what he held and wore up to the day's settling
+    (``Holdings.files_over``) and every read of the ledger up to its settling
+    (``TradingPost.files_over``), by name, size and write time - a read taken after that
+    changes nothing of the day, so it is not named (block 33, section 2); his fills up to
+    the day's end (the prices his newest fill before a row paid); and when the ledger was
+    last asked, as far as the day's rows can tell - a read after the day's end is after
+    every one of them."""
     end = day_end(day)
     holdings, gear = Holdings.files_over(archive_dir, [day], own=own)
     asked = ""

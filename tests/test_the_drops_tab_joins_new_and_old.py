@@ -102,7 +102,10 @@ def events_of(lines: list[dict], graph=None) -> list[Event]:  # noqa: ANN001
 
 def a_snapshot(folder: Path, when: str, rows: list[dict], kind: str) -> None:
     folder.mkdir(parents=True, exist_ok=True)
-    name = when.replace(":", "").replace("-", "")[:15]
+    # Named as the recorder names a read, by its own HHMMSS: a past day is judged by the
+    # reads until it settled, off the folder and the name (block 33, section 2), so a
+    # fixture in the next UTC date's folder sits where its content says.
+    name = when[11:19].replace(":", "")
     with gzip.open(folder / f"{name}-{kind}.jsonl.gz", "wt", encoding="utf-8") as out:
         out.write(json.dumps({"_compass": {"kind": kind, "started_at": when}}) + chr(10))
         for row in rows:
