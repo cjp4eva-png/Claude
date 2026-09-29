@@ -243,6 +243,8 @@ class Manifest:
         self._sets: dict[tuple[str, ...], int] = {}
         self.pending = 0
         self.broken = ""
+        #: manifest.json did not read and its last-good copy was used: set it aside at the next save.
+        self._read_from_a_copy = False
         #: The (item, kind) entries the journal gave back: written since the last save, so
         #: the ones a power cut could have left behind their files (see ``HistoryStore``).
         self.from_journal: list[tuple[str, str]] = []
@@ -257,6 +259,7 @@ class Manifest:
             read = read_whole(self.path, what="the price history store's manifest", log=self.log)
             if isinstance(read.data, dict):
                 self.data.update(read.data)
+                self._read_from_a_copy = bool(read.broken)
             elif read.broken:
                 self.broken = read.broken
         for index, names in enumerate(self.data.get("field_sets") or ()):
@@ -334,12 +337,29 @@ class Manifest:
         self._apply(said)
 
     def checkpoint(self) -> None:
-        """The whole manifest saved, and the journal it now holds emptied."""
-        from ..wholefile import save_whole
+        """The whole manifest saved, a last-good copy beside it, and the journal it now holds emptied.
+
+        Written compact, not indented: with every item's four kinds it is tens of megabytes,
+        saved twice every two thousand items and again on the NAS.  A cut file is never read
+        as the whole of it (wholefile.read_whole takes the last-good copy).
+        """
+        from ..wholefile import LAST_GOOD, set_aside
 
         self.data["written_at"] = _now()
         self.root.mkdir(parents=True, exist_ok=True)
-        save_whole(self.path, self.data, log=self.log)
+        text = json.dumps(self.data, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        if self._read_from_a_copy:
+            set_aside(self.path, log=self.log)            # the cut file kept, every byte, before the save
+            self._read_from_a_copy = False
+        for target in (self.path, self.path.with_name(self.path.name + LAST_GOOD)):
+            temporary = target.with_name(target.name + WRITING)
+            with open(temporary, "wb") as out:
+                out.write(text)
+                out.flush()
+                os.fsync(out.fileno())
+            from gw2api.storage import replace_patiently
+
+            replace_patiently(temporary, target)
         if self.journal_path.is_file():
             self.journal_path.unlink()
         self.pending = 0

@@ -1,0 +1,268 @@
+"""History 1, section 3: DataWars2's daily history, pulled once, politely, resumably.
+
+Against a stand-in on 127.0.0.1 that serves the check's saved answers (tests/datawars2_standin.py):
+Ectoplasm and Mystic Coin come in one request, a line a day with every column of each era, the
+manifest right; a run stopped between the two continues at the second; errors are asked again
+after 5, 30 and 120 seconds and five in a row stop the run; nothing is asked faster than once a
+second, and the pull says who it is.  No test here reaches the site.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import datetime as _dt
+import io
+import json
+import os
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from compass.history import datawars2
+from compass.history.datawars2 import AnswerError, fetch, item_list, pull_datawars2, rows_by_item
+from compass.history.store import TWINS, HistoryStore
+
+from tests.compass_support import temp_root
+from tests.datawars2_standin import StandIn, saved_rows
+
+LOCAL = {"NO_PROXY": "127.0.0.1,localhost", "no_proxy": "127.0.0.1,localhost"}
+
+
+class Heard(list):
+    def __call__(self, text: str) -> None:
+        self.append(text)
+
+
+class Waits:
+    """time.sleep, written down and not slept."""
+
+    def __init__(self) -> None:
+        self.waits: list[float] = []
+
+    def __call__(self, seconds: float) -> None:
+        self.waits.append(round(seconds, 3))
+
+
+def saved_count(item: int) -> tuple[int, int]:
+    """(rows, distinct days) in the saved answer for one item."""
+    _, rows = saved_rows()
+    days = {line.split(",")[1][:10] for line in rows[item]}
+    return len(rows[item]), len(days)
+
+
+class ThePull(unittest.TestCase):
+    def setUp(self) -> None:
+        patcher = mock.patch.dict(os.environ, LOCAL)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.root = temp_root() / "history"
+
+    def test_two_items_in_one_request_every_era_the_manifest_right(self) -> None:
+        heard = Heard()
+        with StandIn() as site:
+            said = pull_datawars2(HistoryStore(self.root), [19721, 19976], say=heard, base=site.url)
+        self.assertEqual([path for _, path in site.asked], ["/gw2/v2/history/csv?itemID=19721,19976"])
+        self.assertEqual(site.agents, ["GW2 Compass one-time history load (personal use)"])
+        self.assertEqual((said.requests, said.items_done, said.errors, said.stopped), (1, 2, 0, ""))
+        store = HistoryStore(self.root)
+        for item, (rows, days) in ((19721, (4970, 4961)), (19976, (5001, 4999))):
+            self.assertEqual(saved_count(item), (rows, days))
+            lines = store.lines("daily", item)
+            self.assertEqual(len(lines), days)
+            self.assertEqual(len(lines) + sum(len(l.get(TWINS, ())) for l in lines), rows)
+            by_day = {l["at"]: l for l in lines}
+            first, sold, avg = by_day["2012-10-12"], by_day["2019-03-21"], by_day["2019-07-14"]
+            self.assertIn("buy_price_max", first)
+            self.assertNotIn("buy_price_avg", first)
+            self.assertNotIn("buy_sold", first)
+            self.assertIn("buy_value", by_day["2018-07-23"])
+            self.assertIn("buy_sold", sold)
+            self.assertNotIn("buy_price_avg", sold)
+            self.assertIn("buy_price_avg", avg)
+            self.assertEqual((avg["buy"], avg["sold"], avg["bought"]),
+                             (avg["buy_price_avg"], avg["sell_sold"], avg["buy_sold"]))
+            said_item = store.manifest.source(item, "daily", "datawars2")
+            self.assertEqual((said_item["rows"], said_item["lines"], said_item["first"], said_item["last"]),
+                             (rows, days, "2012-10-12", "2026-09-29"))
+        run = store.manifest.run("datawars2")
+        self.assertEqual((run["items_total"], run["items_done"], run["requests"]), (2, 2, 1))
+        self.assertGreater(run["wire_bytes"], 0)
+        self.assertLess(run["wire_bytes"], run["body_bytes"], "the answer came packed")
+        self.assertIn("DataWars2 pull: 2 of 2 items done", " ".join(heard))
+
+    def test_the_rows_are_the_saved_answers_cell_for_cell(self) -> None:
+        with StandIn() as site:
+            pull_datawars2(HistoryStore(self.root), [19721], say=Heard(), base=site.url)
+            text = site.answer_for([19721]).encode("utf-8")
+        wanted = rows_by_item(text)[19721]
+        lines = HistoryStore(self.root).lines("daily", 19721)
+        kept = [row for line in lines for row in [line, *line.get(TWINS, ())]]
+        self.assertEqual(len(kept), len(wanted))
+        for row in wanted:
+            match = [k for k in kept if k["date"] == row["date"]]
+            self.assertEqual(len(match), 1, row["date"])
+            for name, value in row.items():
+                self.assertEqual(match[0][name], value, f"{row['date']} {name}")
+
+    def test_a_run_stopped_after_the_first_item_continues_at_the_second(self) -> None:
+        first = Heard()
+
+        def say(text: str) -> None:
+            first.append(text)
+            if text.startswith("DataWars2 pull: 1 of 2 items done"):
+                raise KeyboardInterrupt
+
+        with StandIn() as site:
+            with self.assertRaises(KeyboardInterrupt):
+                pull_datawars2(HistoryStore(self.root), [19721, 19976], say=say, base=site.url, every=1)
+            store = HistoryStore(self.root)
+            self.assertEqual([store.done("daily", i, "datawars2") for i in (19721, 19976)], [True, False])
+            again = Heard()
+            said = pull_datawars2(store, [19721, 19976], say=again, base=site.url, every=1)
+        self.assertEqual([path for _, path in site.asked], ["/gw2/v2/history/csv?itemID=19721,19976",
+                                                            "/gw2/v2/history/csv?itemID=19976"])
+        self.assertEqual(again[0], "DataWars2 pull: 2 items on the list, 1 already pulled, 1 to go; 2 a request, "
+                                   "a request at most every 1 s")
+        self.assertEqual((said.already, said.items_done), (1, 1))
+        self.assertEqual(len(HistoryStore(self.root).lines("daily", 19721)), 4961, "the first item untouched")
+
+    def test_errors_are_asked_again_after_5_30_and_120_seconds_and_five_stop_it(self) -> None:
+        waits, heard = Waits(), Heard()
+        with StandIn() as site:
+            site.fail(5, "503")
+            said = pull_datawars2(HistoryStore(self.root), [19721, 19976], say=heard, base=site.url, sleep=waits)
+        self.assertEqual(waits.waits[:1], [5.0])
+        self.assertEqual([w for w in waits.waits if w >= 5], [5.0, 30.0, 120.0, 120.0])
+        self.assertEqual(len(site.asked), 5)
+        self.assertEqual(said.stopped, "stopped after 5 errors in a row (the last: HTTP 503); nothing more was "
+                                       "asked of DataWars2. Run the same line again later to continue.")
+        self.assertIn("DataWars2 pull: the request for 19721, 19976 failed: HTTP 503 (1 error in a row)", heard)
+        self.assertFalse(HistoryStore(self.root).done("daily", 19721, "datawars2"))
+        self.assertEqual(HistoryStore(self.root).manifest.run("datawars2")["stopped"], said.stopped)
+
+    def test_an_error_that_passes_resets_the_count(self) -> None:
+        waits = Waits()
+        with StandIn() as site:
+            site.fail(2, "html")
+            said = pull_datawars2(HistoryStore(self.root), [19721, 19976, 555], per_request=2, say=Heard(),
+                                  base=site.url, sleep=waits)
+        self.assertEqual((said.errors, said.stopped, said.items_done), (2, "", 3))
+        self.assertEqual([w for w in waits.waits if w >= 5], [5.0, 30.0])
+
+    def test_a_timeout_is_an_error(self) -> None:
+        waits, heard = Waits(), Heard()
+        with StandIn() as site:
+            site.hold_seconds = 1.5
+            site.fail(1, "timeout")
+            said = pull_datawars2(HistoryStore(self.root), [19721], say=heard, base=site.url, sleep=waits,
+                                  get=lambda url: fetch(url, timeout=0.5))
+        self.assertEqual((said.errors, said.items_done), (1, 1))
+        self.assertIn("timed out", " ".join(heard))
+
+    def test_an_item_the_site_does_not_know_is_written_down_as_no_rows(self) -> None:
+        heard = Heard()
+        with StandIn() as site:
+            site.fail(2, "404")
+            said = pull_datawars2(HistoryStore(self.root), [19721, 19976], say=heard, base=site.url,
+                                  sleep=Waits())
+        self.assertEqual([p for _, p in site.asked], ["/gw2/v2/history/csv?itemID=19721,19976",
+                                                      "/gw2/v2/history/csv?itemID=19721",
+                                                      "/gw2/v2/history/csv?itemID=19976"])
+        self.assertEqual((said.errors, said.items_done), (0, 2))
+        store = HistoryStore(self.root)
+        self.assertEqual(store.manifest.source(19721, "daily", "datawars2")["rows"], 0)
+        self.assertEqual(store.manifest.source(19976, "daily", "datawars2")["rows"], 5001)
+        self.assertIn("DataWars2 pull: item 19721 is not on DataWars2 (HTTP 404); written down as no rows", heard)
+
+    def test_an_item_with_no_history_is_done_with_no_file(self) -> None:
+        with StandIn() as site:
+            pull_datawars2(HistoryStore(self.root), [555], say=Heard(), base=site.url)
+        store = HistoryStore(self.root)
+        self.assertTrue(store.done("daily", 555, "datawars2"))
+        self.assertFalse(store.file("daily", 555).exists())
+
+    def test_never_faster_than_one_request_a_second(self) -> None:
+        with self.assertRaises(ValueError):
+            pull_datawars2(HistoryStore(self.root), [1], seconds_between=0.5, say=Heard(), base="http://127.0.0.1:9")
+        with StandIn() as site:
+            pull_datawars2(HistoryStore(self.root), [19721, 19976, 555, 556], per_request=1, say=Heard(),
+                           base=site.url)
+        gaps = [b - a for (a, _), (b, _) in zip(site.asked, site.asked[1:])]
+        self.assertEqual(len(gaps), 3)
+        self.assertTrue(all(gap >= 0.99 for gap in gaps), gaps)
+
+    def test_the_answer_must_be_the_history_csv(self) -> None:
+        self.assertEqual(rows_by_item(b""), {})
+        with self.assertRaises(AnswerError):
+            rows_by_item(b"<html>maintenance</html>")
+        header, _ = saved_rows()
+        self.assertEqual(rows_by_item((header + "\n").encode()), {})
+
+
+class TheItemList(unittest.TestCase):
+    def test_the_list_is_the_newest_prices_snapshot(self) -> None:
+        from compass.archive import SnapshotWriter
+
+        prices = temp_root() / "archive" / "market" / "prices"
+        for when, ids in (("2026-09-28T10:00:00", [24, 68]), ("2026-09-29T10:00:00", [24, 68, 19721])):
+            writer = SnapshotWriter.start(prices.parent, "prices", "abcdef12",
+                                          _dt.datetime.fromisoformat(when).replace(tzinfo=_dt.timezone.utc))
+            writer.write_header({"kind": "prices"})
+            writer.write_rows({"id": i, "buys": {}, "sells": {}} for i in ids)
+            writer.finish({"records": len(ids)})
+        items, name = item_list(prices)
+        self.assertEqual(items, [24, 68, 19721])
+        self.assertEqual(name, "2026-09-29/100000-abcdef12.jsonl.gz")
+
+
+class TheCommand(unittest.TestCase):
+    def setUp(self) -> None:
+        patcher = mock.patch.dict(os.environ, LOCAL)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_the_command_pulls_logs_and_shows_the_progress_in_status(self) -> None:
+        from compass.archive import SnapshotWriter
+        from compass.cli import main
+
+        base = temp_root()
+        root, nas = base / "history", base / "nas"
+        prices = base / "archive" / "market" / "prices"
+        writer = SnapshotWriter.start(prices.parent, "prices", "abcdef12",
+                                      _dt.datetime(2026, 9, 29, 10, tzinfo=_dt.timezone.utc))
+        writer.write_header({"kind": "prices"})
+        writer.write_rows({"id": i} for i in (19721, 19976, 555))
+        writer.finish({"records": 3})
+        out = io.StringIO()
+        with StandIn() as site, contextlib.redirect_stdout(out):
+            code = main(["history", "pull-datawars2", "--into", str(root), "--nas", str(nas), "--all",
+                         "--prices", str(prices), "--site", site.url])
+        said = out.getvalue()
+        self.assertEqual(code, 0, said)
+        self.assertIn("the item list: 2026-09-29/100000-abcdef12.jsonl.gz", said)
+        self.assertIn("DataWars2 pull: done - 3 items pulled", said)
+        self.assertIn(f"The NAS copy at {nas}: it holds every file of the store", said)
+        self.assertEqual(json.loads((root / "items.json").read_text(encoding="utf-8"))["items"], [555, 19721, 19976])
+        self.assertIn("DataWars2 pull: 3 items on the list", (root / "logs" / "pull-datawars2.log").read_text(
+            encoding="utf-8"))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            main(["history", "status", "--into", str(root)])
+        page = out.getvalue()
+        self.assertIn("daily from DataWars2: 3 of 3 items read, 0 not", page)
+        self.assertIn("The DataWars2 pull: 3 of 3 items done; nothing left", page)
+        self.assertIn("(+1 item the source had nothing for)", page)
+
+    def test_faster_than_a_second_is_refused(self) -> None:
+        from compass.cli import main
+
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = main(["history", "pull-datawars2", "--into", str(temp_root() / "h"), "--items", "19721",
+                         "--seconds-between", "0.5"])
+        self.assertEqual(code, 2)
+        self.assertIn("never asks faster than one request a second", out.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -113,9 +113,11 @@ def page(store: HistoryStore, *, items: Mapping[str, Any] | None = None) -> list
                              f"{len(wanted) - read:,} not")
     pull = runs.get("datawars2") or {}
     if pull:
-        total = int(pull.get("items_total") or 0)
-        done = sum(1 for item in ((items or {}).get("items") or ()) if store.done("daily", item, "datawars2")) \
-            if items else int(pull.get("items_done") or 0)
+        if items:
+            total = len(items.get("items") or ())
+            done = sum(1 for item in items.get("items") or () if store.done("daily", item, "datawars2"))
+        else:
+            total, done = int(pull.get("items_total") or 0), int(pull.get("items_done") or 0)
         pace = float(pull.get("seconds_per_item") or 0.0)
         left = max(0, total - done)
         hours = f"about {left * pace / 3600:.1f} hours left at {pace:.2f} s an item (measured)" if pace and left \
@@ -129,7 +131,7 @@ def page(store: HistoryStore, *, items: Mapping[str, Any] | None = None) -> list
     imported = runs.get("gw2ei") or {}
     if imported:
         lines.append("")
-        lines.append("  The GW2EI import:")
+        lines.append("  The GW2EI import, the last run of each table:")
         for kind in KINDS:
             said = imported.get(kind)
             if not said:

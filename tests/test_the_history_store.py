@@ -260,6 +260,20 @@ class AStopLosesNothing(unittest.TestCase):
             self.assertTrue(reopened.done("raw", item, "gw2ei", rows=len(gw2ei_rows("raw", item))))
         self.assertEqual(reopened.redo, [])
 
+    def test_a_cut_manifest_is_read_from_its_copy_and_kept_aside(self) -> None:
+        root = temp_root() / "history"
+        store = HistoryStore(root)
+        fill(store, items=ITEMS[:1])
+        store.checkpoint()
+        whole = (root / "manifest.json").read_bytes()
+        self.assertTrue(whole.startswith(b'{"what":'), "written compact")
+        (root / "manifest.json").write_bytes(whole[: len(whole) // 2])         # cut short
+        reopened = HistoryStore(root)
+        self.assertTrue(reopened.done("raw", ITEMS[0], "gw2ei"))
+        reopened.checkpoint()
+        self.assertEqual(len(list(root.glob("manifest.json.broken-*"))), 1, "every byte of the cut one kept")
+        self.assertEqual((root / "manifest.json").read_bytes()[:20], whole[:20])
+
     def test_a_file_that_never_reached_the_disk_is_read_again(self) -> None:
         root = temp_root() / "history"
         fill(HistoryStore(root), items=ITEMS[:1])

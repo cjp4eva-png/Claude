@@ -788,6 +788,19 @@ was, and an item already there is skipped. Its log is `logs\import-gw2ei.log` in
 python -m compass history import-gw2ei --db "C:\Users\Alvar\AppData\Local\GW2EI\market.db" --into "C:\Users\Alvar\GW2Compass\state\market\history" --nas "N:\GW2 Compass\archive\history"
 ```
 
+`pull-datawars2` loads DataWars2's daily history (from 12 October 2012) once - never
+again on a clock. `--all` takes every item of the newest prices snapshot the recorder
+wrote, so no site is asked for the list; `--items` names a few. It asks for two items at
+a time, waits at least a second after every answer, and says who it is. An error or a
+timeout is asked again after 5, 30 and 120 seconds, and five in a row stop it with a
+plain line. Ctrl+C stops it; the same line continues at the next item. It prints a line
+every 100 items with the hours left, and its log `logs\pull-datawars2.log` has a line for
+every item and every answer.
+
+```
+python -m compass history pull-datawars2 --all --into "C:\Users\Alvar\GW2Compass\state\market\history" --nas "N:\GW2 Compass\archive\history"
+```
+
 **What the other PC changed, folded in** - the market recorder does this once a
 minute on its own; this runs the same pass by hand and prints what it merged. A
 window on another PC never writes your files: it writes down what you changed
