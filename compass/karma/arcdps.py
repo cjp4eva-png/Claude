@@ -24,6 +24,13 @@ base64, 12 bytes an entry (the species as an 8-byte little-endian number and a f
 a backup with the time in its name, the newest two kept; the file read back and compared after the
 write.  Never while the game runs: ArcDPS would write its own settings over the change when it
 closed.
+
+Block DR2, section 5: the new list is written beside the old one and put in its place first; only
+when that worked is the backup made (of the list as it was), so a list this PC may not write leaves
+no file behind, makes no backup and throws none away - it says so in ONE line for the life of the
+window, "the ArcDPS list could not be written: <the error as Python gives it>", and is tried again
+only when the window starts again.  The kills read at a game close are those of the add-on's files
+named for today and yesterday, by the date at the close, whatever else lies in its folder.
 """
 
 from __future__ import annotations
@@ -192,6 +199,10 @@ BACKUPS_KEPT = 2
 ADDED = "{count} added to the ArcDPS list: {names}"
 HAS_EVERY = "the ArcDPS list already has every creature of today"
 COULD_NOT_READ = "the ArcDPS list could not be read: {why}"
+#: ...said once for the life of the window, which tries again only when it starts again (block DR2, 5).
+COULD_NOT_WRITE = "the ArcDPS list could not be written: {why}"
+#: The file the new list is written into before it is put in the list's place.
+LANDING = ".compass-new"
 WHILE_IT_RUNS = "the game is running, so the ArcDPS list was not touched"
 
 
@@ -256,14 +267,21 @@ def game_running() -> bool:
         kernel32.CloseHandle(snapshot)
 
 
-def killed_today(folder: str | os.PathLike[str] | None) -> dict[int, str]:
-    """Every species he killed in the add-on's two newest day files (today and yesterday), in the
-    order he first killed it, with the add-on's name for it ("" for a placeholder)."""
-    from .record import day_files
+def killed_today(folder: str | os.PathLike[str] | None, today: _dt.date | None = None) -> dict[int, str]:
+    """Every species he killed in the add-on's day files of today and yesterday - the files named for
+    those two dates (the add-on names a file by its PC's own date), whatever else lies in the folder
+    (block DR2, section 5) - in the order he first killed it, with the add-on's name for it ("" for a
+    placeholder).  ``today``: the date at the game's close, the clock's by default."""
     from .sources import is_placeholder
 
+    if folder is None:
+        return {}
+    day = today or _dt.datetime.now().date()
     found: dict[int, str] = {}
-    for path in day_files(folder)[-2:]:
+    for date in (day - _dt.timedelta(days=1), day):
+        path = Path(folder) / f"{date.isoformat()}.jsonl"
+        if not path.is_file():
+            continue
         try:
             data = path.read_bytes()
         except OSError:
@@ -326,33 +344,54 @@ def add_to_the_list(ini: str | os.PathLike[str], killed: dict[int, str], *,
         return {"done": "nothing", "added": [], "words": HAS_EVERY}
     if running():                                        # it opened while the list was read
         return {"done": "running", "added": [], "words": WHILE_IT_RUNS}
+    # The new list first, beside the old one, then put in its place (block DR2, section 5): a folder or
+    # a list this PC may not write refuses here, before any backup is made or thrown away, and the
+    # file written beside it goes again.
+    landing = path.with_name(path.name + LANDING)
+    try:
+        landing.write_bytes(updated)
+        os.replace(landing, path)
+    except OSError as exc:
+        try:
+            landing.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return {"done": "unwritten", "added": [], "words": COULD_NOT_WRITE.format(why=exc)}
+    # Written: now the backup of the list as it was, and only then the oldest one goes.
     stamp = (now or _dt.datetime.now)().strftime("%Y-%m-%d-%H%M%S")
     backup = path.with_name(BACKUP.format(name=path.name, stamp=stamp))
-    backup.write_bytes(raw)
-    kept = sorted(path.parent.glob(BACKUP.format(name=path.name, stamp="*")), key=lambda b: b.name)
-    for old in kept[:-BACKUPS_KEPT]:
-        old.unlink()
-    landing = path.with_name(path.name + ".compass-new")
-    landing.write_bytes(updated)
-    os.replace(landing, path)
+    backed = ""
+    kept: list[Path] = []
+    try:
+        backup.write_bytes(raw)
+        kept = sorted(path.parent.glob(BACKUP.format(name=path.name, stamp="*")), key=lambda b: b.name)
+        for old in kept[:-BACKUPS_KEPT]:
+            old.unlink()
+    except OSError as exc:
+        backed = f"; the backup of the list before could not be written: {exc}"
     back = path.read_bytes()
     if back != updated:
         return {"done": "differs", "added": added, "backup": str(backup),
-                "words": f"the ArcDPS list read back differs from what was written; the list before is in {backup.name}"}
+                "words": f"the ArcDPS list read back differs from what was written; the list before is in {backup.name}"
+                         + backed}
     names = ", ".join(killed.get(s) or f"species {s}" for s in added)
     count = f"{len(added)} creature{'s' if len(added) != 1 else ''}"
     return {"done": "added", "added": added, "backup": str(backup), "backups": [b.name for b in kept[-BACKUPS_KEPT:]],
-            "words": ADDED.format(count=count, names=names)}
+            "words": ADDED.format(count=count, names=names) + backed}
 
 
 _SAID_UNREAD: dict[str, str] = {}
+#: The lists this window could not write, and why: never tried again while it runs (block DR2, 5).
+_REFUSED: dict[str, str] = {}
 _LIST_LOCK = threading.Lock()
 
 
 def when_the_game_closed(settings: Any, *, log: Any, running: Callable[[], bool] = game_running) -> dict[str, Any] | None:
     """The window saw the game gone (its own rule: the game's block stopped, or its process went):
-    the day's new creatures onto ArcDPS's list, said in the log.  "Could not be read" is said once for
-    each reason.  Nothing when the switch is off, or no list or no add-on folder is found here."""
+    the new creatures of today's and yesterday's kills onto ArcDPS's list, said in the log.  "Could not
+    be read" is said once for each reason; "could not be written" once for the life of the window,
+    which then leaves the list alone until it starts again.  Nothing when the switch is off, or no
+    list or no add-on folder is found here."""
     from .record import addon_folder
 
     if not switched_on(settings):
@@ -362,10 +401,16 @@ def when_the_game_closed(settings: Any, *, log: Any, running: Callable[[], bool]
     if ini is None or folder is None or not folder.is_dir():
         return None
     with _LIST_LOCK:
+        if str(ini) in _REFUSED:
+            return {"done": "unwritten before", "added": [], "words": _REFUSED[str(ini)]}
         try:
             said = add_to_the_list(ini, killed_today(folder), running=running)
         except OSError as exc:
             said = {"done": "unread", "added": [], "words": COULD_NOT_READ.format(why=exc)}
+        if said["done"] == "unwritten":
+            _REFUSED[str(ini)] = said["words"]
+            log.warning("%s", said["words"])
+            return said
         if said["done"] == "unread":
             if _SAID_UNREAD.get(str(ini)) != said["words"]:
                 _SAID_UNREAD[str(ini)] = said["words"]
@@ -381,4 +426,5 @@ def when_the_game_closed(settings: Any, *, log: Any, running: Callable[[], bool]
 
 __all__ = ["read_log", "import_logs", "already_imported", "LOG_GLOB", "ini_ids", "with_added", "game_running",
            "killed_today", "ini_path", "switched_on", "add_to_the_list", "when_the_game_closed", "ListNotRead",
-           "SUFFIX", "USUAL_INI", "ADDED", "HAS_EVERY", "COULD_NOT_READ", "WHILE_IT_RUNS", "BACKUPS_KEPT"]
+           "SUFFIX", "USUAL_INI", "ADDED", "HAS_EVERY", "COULD_NOT_READ", "COULD_NOT_WRITE", "WHILE_IT_RUNS",
+           "BACKUPS_KEPT", "LANDING"]
