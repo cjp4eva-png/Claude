@@ -652,7 +652,10 @@ def fold_accents(name: str) -> str:
 
 def character_names(account_dir: str | os.PathLike[str] | None, *, days_back: int = 4) -> dict[str, dict[str, Any]]:
     """His characters record: the newest "character" row of each name in the account reads, newest
-    days first, stopping once names stop being new (the picture's latest_character_records)."""
+    first, stopping once names stop being new - at the first read holding characters that names no
+    new one (block DR2, section 6).  Every read of his characters holds all of them, so that is the
+    second such read: a few files, never the 682 of four days that the picture's "30 names or more"
+    read for his 28 characters on every first opening of a character's runs (3.95 s of 3.98)."""
     if not account_dir:
         return {}
     root = Path(account_dir)
@@ -663,6 +666,7 @@ def character_names(account_dir: str | os.PathLike[str] | None, *, days_back: in
     out: dict[str, dict[str, Any]] = {}
     for day in days:
         for path in sorted((root / day).glob("*.jsonl.gz"), reverse=True):
+            held = new = 0
             try:
                 with gzip.open(path, "rt", encoding="utf-8") as handle:
                     for line in handle:
@@ -672,12 +676,15 @@ def character_names(account_dir: str | os.PathLike[str] | None, *, days_back: in
                             row = json.loads(line)
                         except ValueError:
                             continue
-                        if row.get("kind") == "character" and row.get("name") and row["name"] not in out:
-                            out[row["name"]] = row
+                        if row.get("kind") == "character" and row.get("name"):
+                            held += 1
+                            if row["name"] not in out:
+                                out[row["name"]] = row
+                                new += 1
             except (OSError, EOFError):
                 continue
-            if len(out) >= 30:
-                break
+            if held and not new:
+                return out                              # names stopped being new
     return out
 
 
