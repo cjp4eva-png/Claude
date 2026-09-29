@@ -281,70 +281,76 @@ class NoRecorderJobWritesHisListTests(unittest.TestCase):
 
 
 class TheRowTheScreenDrawsTests(unittest.TestCase):
-    def row(self, **over):
-        watch = c.Watch(item_id=ECTO, name="Glob of Ectoplasm", kind=c.DEPTH, price=3563,
-                        units=2660, price_from=c.YOUR_BREAK_EVEN, id="x", added_at="2026-09-14")
-        decision = c.decide(watch, book=Book((2007, 1274)))
-        return screen.watch_row(watch, decision, now=NOW, **over)
+    """The row as the Item tab's list draws it (block 34, section 5: the list moved there from the
+    Market screen, sheets A1 and A2)."""
 
-    def test_the_six_columns_of_the_board(self) -> None:
-        """The board's six, and the check-now control between the age and the
-        remove: both are buttons, and neither has a heading."""
-        self.assertEqual(["item", "condition", "now", "what decides it today", "prices read",
-                          "", ""],
-                         [label for _, label in screen.WATCH_COLUMNS])
+    def row(self, **over):
+        from compass.screens import watches
+
+        watch = c.Watch(item_id=ECTO, name="Glob of Ectoplasm", kind=c.DEPTH, price=3563,
+                        units=2660, price_from=c.YOUR_BREAK_EVEN, id="x", added_at="2026-09-19T12:00:00+00:00",
+                        **over)
+        decision = c.decide(watch, book=Book((2007, 1274)))
+        return watches.list_row(watch, decision, now=NOW)
+
+    def test_the_columns_of_the_list(self) -> None:
+        """The picture's four, then the Market's: what decides it today, the prices' age, and the
+        check-now and remove controls, which have no heading."""
+        from compass.screens import watches
+
+        self.assertEqual(["item", "condition", "now", "since", "what decides it today", "prices read", "", ""],
+                         [label for _, label in watches.LIST_COLUMNS])
 
     def test_the_row_carries_every_one_of_them(self) -> None:
         row = self.row()
         self.assertEqual("Glob of Ectoplasm", row["item"])
         self.assertEqual("someone will buy at 35s 63c or more, 2,660 of them at once", row["condition"])
         self.assertEqual("NOT YET", row["now"])
+        self.assertEqual("since 19 Sep, when you set it", row["since"])
         self.assertEqual("buy orders take 0 above that price; the highest is 20s 07c",
                          row["decides"])
-        self.assertEqual("8 min ago", row["read"])
-        self.assertEqual("remove", row["remove"])
+        self.assertEqual(("check now", "remove"), (row["check"], row["remove"]))
+        self.assertEqual("sounds: off", row["sound_line"])
 
-    def test_met_rows_come_first_then_not_yet_newest_last(self) -> None:
-        rows = [{"met": False, "added_at": "1", "id": "a"},
-                {"met": True, "added_at": "3", "id": "b"},
-                {"met": False, "added_at": "2", "id": "c"},
-                {"met": True, "added_at": "1", "id": "d"}]
-        built = screen.watch_box(rows)
-        self.assertEqual(["d", "b", "a", "c"], [r["id"] for r in built["rows"]])
+    def test_its_sound_and_a_watch_switched_off(self) -> None:
+        self.assertEqual("sounds: ding.wav", self.row(sound="ding.wav")["sound_line"])
+        off = self.row(on=False)
+        self.assertEqual(("OFF", "off", False), (off["now"], off["tone"], off["met"]))
+        self.assertEqual("switched off on the Settings tab: it never sounds and is not counted", off["sound_line"])
 
-    def test_ten_rows_and_the_rest_folded(self) -> None:
-        rows = [{"met": False, "added_at": str(n), "id": str(n)} for n in range(14)]
-        built = screen.watch_box(rows)
-        self.assertEqual(10, built["shown"], "ten are drawn")
-        self.assertEqual(14, len(built["rows"]), "and the rest travel with them, for the fold")
-        self.assertEqual(4, built["more"])
-        self.assertIn("4 more", built["more_words"])
+    def test_met_rows_come_first_then_not_yet_then_off_oldest_first(self) -> None:
+        from compass.screens import watches
+
+        rows = [{"id": "a", "met": False, "on": True, "added_at": "2026-09-14T01"},
+                {"id": "b", "met": True, "on": True, "added_at": "2026-09-14T03"},
+                {"id": "c", "met": False, "on": False, "added_at": "2026-09-14T00"},
+                {"id": "d", "met": True, "on": True, "added_at": "2026-09-14T02"},
+                {"id": "e", "met": False, "on": True, "added_at": "2026-09-14T00"}]
+        said = watches.list_payload(rows)
+        self.assertEqual(["d", "b", "e", "a", "c"], [r["id"] for r in said["rows"]])
+        self.assertEqual("5 watches, 2 met", said["count_words"])
+
+    def test_every_row_no_cap(self) -> None:
+        from compass.screens import watches
+
+        rows = [{"id": str(n), "met": False, "on": True, "added_at": f"{n:04d}"} for n in range(25)]
+        self.assertEqual(25, len(watches.list_payload(rows)["rows"]))
 
     def test_removing_asks_in_place(self) -> None:
-        self.assertEqual("Remove?", screen.watch_box([])["remove_asks"])
-        said = (Path(__file__).resolve().parent.parent / "compass" / "web"
-                / "market.js").read_text(encoding="utf-8")
-        self.assertIn("function askToRemove", said)
-        self.assertNotIn("window.confirm", said, "a pop-up hides the row he is deciding about")
+        from compass.screens import watches
 
-    def test_an_example_row_is_labelled_twice(self) -> None:
-        """Once on the row and once in the sentence under it: a made-up row on a
-        screen of real ones is the one thing this list must never carry."""
-        watch = c.Watch(item_id=ECTO, name="Glob of Ectoplasm", kind=c.DEPTH, price=9999,
-                        units=1000)
-        item = type("I", (), {"id": ECTO, "name": "Glob of Ectoplasm", "icon": "", "rarity": ""})()
-        example = screen.example_watch(item, c.decide(watch, book=Book((2007, 1274))),
-                                       watch.words(), NOW)
-        built = screen.watch_box([], example=example)
-        self.assertEqual("example", built["rows"][0]["tag"])
-        self.assertTrue(built["rows"][0]["item"].startswith("if you watched"))
-        self.assertEqual(screen.WATCH_EMPTY, built["empty"])
+        self.assertEqual("Remove?", watches.list_payload([])["remove_asks"])
+        page = (Path(__file__).resolve().parent.parent / "compass" / "web" / "market.js").read_text(encoding="utf-8")
+        self.assertIn("function askToRemove(holder, row, box)", page)
+        self.assertNotIn("confirm(", page, "never a pop-up")
 
-    def test_with_no_example_the_sentence_does_not_point_at_one(self) -> None:
-        built = screen.watch_box([])
-        self.assertEqual(screen.WATCH_EMPTY_PLAIN, built["empty"])
-        self.assertNotIn("example", built["empty"])
+    def test_with_nothing_on_it_the_sentence_says_how_to_start_one(self) -> None:
+        from compass.screens import watches
 
+        said = watches.list_payload([])
+        self.assertEqual("Nothing watched yet: open an item and press Watch this item, or add one on the "
+                         "Settings tab.", said["empty"])
+        self.assertEqual("0 watches, 0 met", said["count_words"])
 
 class AnEmptyReadJudgesNothingTests(unittest.TestCase):
     """The API answers a sweep with both sides empty now and then - 2,674 items

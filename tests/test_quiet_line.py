@@ -55,7 +55,7 @@ class TheLineTests(unittest.TestCase):
 
     def test_each_part_opens_its_own_box(self) -> None:
         parts = screen.quiet_line(last_looked=AT, met=1, store=1)["parts"]
-        self.assertEqual(["watch", "gemstore:watched"], [p["opens"] for p in parts],
+        self.assertEqual(["item:watch-list", "gemstore:watched"], [p["opens"] for p in parts],
                          "the store part opens the Gem store tab with 'watched' on")
 
     def test_the_note_says_it_neither_sounds_nor_pops_up(self) -> None:

@@ -1354,8 +1354,12 @@ def reading_which(project: str = "", done: int = 0, total: int = 0) -> str:
 
 # ------------------------------------------------------- the quiet line --
 # One line under the intro, from his board of 2026-09-14.  It counts what
-# happened while he was not looking and it does nothing else: nothing sounds,
-# nothing pops up, and each part opens its own box on the Market screen.
+# happened while he was not looking and it does nothing else: nothing sounds
+# from it, nothing pops up, and each part opens its own screen - the watch part
+# the Item tab, resting on his watch list (block 34, section 5: the list lives on
+# the Item tab now; it was a box on the Market screen), the store part the Gem
+# store tab.  (A met watch sounds on the PC he plays on since block 34, section
+# 4 - the window's player, not this line; the note's words are his board's.)
 
 SINCE = "Since you last looked, {clock}:"
 #: ...and what it says on a window that has never had this screen open.
@@ -1370,6 +1374,8 @@ STORE_CHANGES = "{count:,} things you watch changed in the gem store"
 QUIET_NOTE = "each part opens its own screen · nothing sounds, nothing pops up"
 #: What the store part opens: the Gem store tab with the "watched" filter on.
 OPENS_THE_WATCHED = "gemstore:watched"
+#: ...and the watch part: the Item tab, resting on his watch list (block 34, section 5).
+OPENS_THE_LIST = "item:watch-list"
 #: How many forges are said before the rest are folded into "and N more".
 FORGES_SHOWN = 3
 
@@ -1399,9 +1405,10 @@ def quiet_line(*, last_looked: str = "", met: int = 0, store: int = 0,
                forged: Sequence[str] = ()) -> dict[str, Any]:
     """"Since you last looked, 23:00: 2 watch conditions met · 1 store change".
 
-    Both halves are links to their own box on the Market screen, and both say
-    so when there is nothing: an empty line would read as a screen that had
-    forgotten to say anything.
+    Both halves are links - the watch half to the Item tab, resting on his watch
+    list, the store half to the Gem store tab - and both say so when there is
+    nothing: an empty line would read as a screen that had forgotten to say
+    anything.
 
     A forge Compass matched to a recipe already on record is said here too, once,
     and then never again: "Gift of Darkness forged at 18:26, matched the known
@@ -1415,7 +1422,7 @@ def quiet_line(*, last_looked: str = "", met: int = 0, store: int = 0,
     said = clock(last_looked)
     forged = [str(s) for s in forged if str(s).strip()]
     parts = [
-        {"key": "watch", "words": met_words(int(met)), "count": int(met), "opens": "watch"},
+        {"key": "watch", "words": met_words(int(met)), "count": int(met), "opens": OPENS_THE_LIST},
         {"key": "gems", "words": store_words(int(store)), "count": int(store),
          "opens": OPENS_THE_WATCHED},
     ]

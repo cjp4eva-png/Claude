@@ -1,12 +1,13 @@
 """The Market screen: where the opportunities are.
 
-Three boxes, in the order the owner's board of 2026-09-14 puts them: what he
-asked to be told about, what the market would pay him for today, and what moved
-in the gem store.  No rare-items box: he took it out.
+What the market would pay him for today: worth flipping now.  The board of
+2026-09-14 put three boxes here; the gem store's went to its own tab (block 13),
+and his watch list went to the Item tab (block 34, section 5; his "A it is" of 29
+September; the watches picture, sheet E) - so Worth flipping now stands at the
+top.  No rare-items box: he took it out.
 
 **Nothing here sounds and nothing pops up.**  It is a list to read when he sits
-down, not an alarm.  A watch condition that comes true is written down and
-counted on the Command Center's one quiet line; it never interrupts him.
+down, not an alarm.
 
 **Every figure carries the age of the read it came from.**  The prices come off
 the recorder's 5-minute sweep and the depth off its listings sweep, and those
@@ -31,40 +32,9 @@ INTRO = ("where the opportunities are · prices from {prices}, the full book fro
 INTRO_NO_READS = ("where the opportunities are · nothing recorded yet, so there is nothing to "
                   "compare · nothing here sounds or pops up: a list to read when you sit down")
 
-WATCH_TITLE = "Your watch list"
-#: The board said "watch an item from its own screen, or search one above";
-#: the owner took the second door out on 15 September, so it says the one way
-#: onto this list and how to get there.
-WATCH_SUB = ("items you named with a condition · met rows first · watch an item from its own "
-             "screen: search it above, open it, press Watch this item · a plain price, what you "
-             "paid plus a margin, or enough buy orders to sell N units above your break-even")
-WATCH_EMPTY = ("Nothing watched yet. The example row shows what a watched item looks like; "
-               "it is not on your list.")
-#: ...and the same thing said without one, on a machine whose recorder has not
-#: read the example item yet.  A sentence pointing at a row that is not there
-#: would be worse than no example.
-WATCH_EMPTY_PLAIN = ("Nothing watched yet. Search an item above, open it, and press Watch this "
-                     "item.")
-#: The columns of a watch row, in the board's order and its words.
-WATCH_COLUMNS: tuple[tuple[str, str], ...] = (
-    ("item", "item"),
-    ("condition", "condition"),
-    ("now", "now"),
-    ("decides", "what decides it today"),
-    ("read", "prices read"),
-    ("check", ""),
-    ("remove", ""),
-)
-#: What the remove control says, and what it asks when he presses it.  In place,
-#: never a pop-up: a dialog over the list hides the row he is deciding about.
-REMOVE = "remove"
-REMOVE_ASKS = "Remove?"
 #: The control on every row that reads that one item from the game this second.
 #: Small, because it costs two requests and he presses it when he means it.
 CHECK_NOW = "check now"
-#: The example row's tag, so it can never be mistaken for one of his.
-EXAMPLE = "example"
-EXAMPLE_ITEM = 19721            # Glob of Ectoplasm, as on his board
 
 FLIPS_TITLE = "Worth flipping now"
 FLIPS_SUB = ("buy low, sell high, only where the market can take it: real buy orders and real "
@@ -183,13 +153,13 @@ def minutes_old(stamp: Any, now: _dt.datetime | None = None) -> float | None:
 
 
 def build(*, prices_at: Any = "", book_at: Any = "", now: _dt.datetime | None = None,
-          watch: dict[str, Any] | None = None, flips: dict[str, Any] | None = None) -> dict[str, Any]:
-    """The whole screen: a title, an intro line, and two boxes in his order.
+          flips: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The whole screen: a title, an intro line, and what is worth flipping now.
 
-    Each box is built by its own part of this module and handed in, so that a
-    box which cannot be built - no archive - can say so by itself without
-    taking the other down with it.  The gem store has a tab of its own since
-    block 13 (section 6); its old box here went with it.
+    The box is built by its own part of this module and handed in, so that a box
+    which cannot be built - no archive - can say so by itself.  The gem store has
+    a tab of its own since block 13 (section 6), and his watch list lives on the
+    Item tab since block 34 (section 5): their old boxes here went with them.
     """
     return {
         "title": TITLE,
@@ -199,81 +169,9 @@ def build(*, prices_at: Any = "", book_at: Any = "", now: _dt.datetime | None = 
         "prices_read": read_words(prices_at, now),
         "book_read": read_words(book_at, now),
         "boxes": [
-            watch or empty_watch(),
             flips or empty_flips(),
         ],
     }
-
-
-def empty_watch() -> dict[str, Any]:
-    return watch_box([])
-
-
-def watch_row(watch: Any, decision: Any, *, item: Any = None,
-              now: _dt.datetime | None = None) -> dict[str, Any]:
-    """One row of his list, in the board's six columns."""
-    from ..conditions import MET
-
-    return {
-        "id": getattr(watch, "id", ""),
-        "item_id": int(getattr(watch, "item_id", 0) or 0),
-        "item": getattr(item, "name", "") or getattr(watch, "name", "") or "",
-        "icon": getattr(item, "icon", "") or "",
-        "rarity": (getattr(item, "rarity", "") or "").lower(),
-        "condition": watch.words(),
-        "now": decision.chip,
-        "tone": "met" if decision.chip == MET else "notyet",
-        "decides": decision.decides,
-        "read": read_words(decision.read_at, now),
-        "read_at": decision.read_at,
-        "remove": REMOVE,
-        "check": CHECK_NOW,
-        "met": bool(decision.met),
-        "known": bool(decision.known),
-        "added_at": getattr(watch, "added_at", ""),
-        "example": False,
-    }
-
-
-def watch_box(rows: Sequence[dict[str, Any]], *, example: dict[str, Any] | None = None,
-              shown: int = SHOWN) -> dict[str, Any]:
-    """His watch list: met rows first, then not-yet, newest last.
-
-    "Newest last" inside each half: a row he added this morning has not had its
-    turn yet, and the ones that have been sitting there for a week are the ones
-    he is really watching.
-    """
-    ordered = sorted(rows, key=lambda r: (0 if r.get("met") else 1, str(r.get("added_at") or "")))
-    empty = ""
-    if not ordered:
-        ordered = [example] if example else []
-        empty = WATCH_EMPTY if example else WATCH_EMPTY_PLAIN
-    more = max(0, len(ordered) - shown)
-    return {"key": "watch", "title": WATCH_TITLE, "subline": WATCH_SUB,
-            "columns": [{"key": k, "label": l} for k, l in WATCH_COLUMNS],
-            "rows": ordered, "shown": shown, "empty": empty, "note": "", "more": more,
-            "more_words": f"{more:,} more · show" if more else "",
-            "remove_asks": REMOVE_ASKS}
-
-
-def example_watch(item: Any, decision: Any, condition: str,
-                  now: _dt.datetime | None = None) -> dict[str, Any]:
-    """The board's labelled example, built from a real read of a real item.
-
-    Labelled, and it says so twice: the tag on the row and the sentence under
-    it.  A made-up row on a screen of real ones is the one thing this list must
-    never carry.
-    """
-    return {"id": "", "item_id": int(getattr(item, "id", 0) or 0),
-            "item": f"if you watched {getattr(item, 'name', '')}",
-            "icon": getattr(item, "icon", "") or "",
-            "rarity": (getattr(item, "rarity", "") or "").lower(),
-            "condition": condition, "now": decision.chip,
-            "tone": "example", "decides": decision.decides,
-            "read": read_words(decision.read_at, now), "read_at": decision.read_at,
-            "remove": "", "check": "", "met": bool(decision.met),
-            "known": bool(decision.known),
-            "added_at": "", "example": True, "tag": EXAMPLE}
 
 
 def empty_flips() -> dict[str, Any]:
@@ -392,12 +290,10 @@ def flips_box(rows: Sequence[dict[str, Any]], looked: Any = None,
                    "measured_until": str(looked.get("until") or "")}, again)
 
 
-__all__ = ["TITLE", "INTRO", "INTRO_NO_READS", "WATCH_TITLE", "WATCH_SUB", "WATCH_EMPTY",
-           "WATCH_EMPTY_PLAIN", "WATCH_COLUMNS", "REMOVE", "REMOVE_ASKS", "EXAMPLE",
-           "EXAMPLE_ITEM", "CHECK_NOW", "watch_row", "watch_box", "example_watch",
+__all__ = ["TITLE", "INTRO", "INTRO_NO_READS", "CHECK_NOW",
            "FLIP_COLUMNS", "FLIPS_NOTE", "FLIPS_EMPTY", "FLIPS_CONTROLS",
            "FLIPS_NO_READS", "FLIPS_MORE", "FLIPS_WORKING", "flip_row", "flips_box",
            "SLOW_COLUMNS", "SLOW_WEEK", "SLOW_LINE", "SLOW_NOTE", "SLOW_EMPTY", "slow_row", "slow_box",
            "FLIPS_TITLE", "FLIPS_SUB",
            "SHOWN", "intro", "read_words", "minutes_old", "build",
-           "empty_watch", "empty_flips"]
+           "empty_flips"]

@@ -2684,9 +2684,9 @@ class AppState:
     # --------------------------------------------------------- the Market --
 
     def market_screen(self) -> dict[str, Any]:
-        """The Market screen: two boxes, in the owner's order.  The third, "What
-        changed in the gem store", went when the store got a tab of its own
-        (block 13, section 6h).
+        """The Market screen: what is worth flipping now.  "What changed in the
+        gem store" went when the store got a tab of its own (block 13, section
+        6h), and his watch list went to the Item tab (block 34, section 5).
 
         The two reads it rests on are not one read: prices come off the
         5-minute sweep and depth off the listings sweep, which the API serves on
@@ -2705,7 +2705,6 @@ class AppState:
         # where it belongs: on the rows that use it.
         book_at = graph.market.listings_at or ""
         return screen.build(prices_at=graph.market.prices_at or "", book_at=book_at, now=now,
-                            watch=self.watch_box(graph, ledger, now),
                             flips=self.flips_box(graph, now))
 
     def skin_names(self) -> dict[str, int]:
@@ -3026,20 +3025,17 @@ class AppState:
             out.append((watch, decision, bool(fresh)))
         return out
 
-    def watch_rows(self, graph: Any, ledger: Any, now: _dt.datetime) -> list[dict[str, Any]]:
-        """Every row of his list, decided against the reads in hand."""
-        from .screens import market as screen
+    def watch_list_screen(self) -> dict[str, Any]:
+        """His watch list as the Item tab shows it (block 34, section 5; sheets A1 and A2): every
+        row decided against the reads in hand, met rows first."""
+        from .screens import watches as screen
 
-        watches = self.watches().watches
-        if not watches:
-            return []
-        rows = []
-        for watch, decision, fresh in self.watch_decisions(graph, ledger, watches):
-            item = graph.reference.items.get(int(watch.item_id))
-            row = screen.watch_row(watch, decision, item=item, now=now)
-            row["checked"] = fresh
-            rows.append(row)
-        return rows
+        graph, ledger = self.snapshot()
+        now = utc_now()
+        rows = [screen.list_row(watch, decision, item=graph.reference.items.get(int(watch.item_id)),
+                                now=now, checked=fresh)
+                for watch, decision, fresh in self.watch_decisions(graph, ledger, self.watches().watches)]
+        return screen.list_payload(rows)
 
     def watch_sound(self) -> dict[str, Any] | None:
         """A watch that has just turned from not met to met, for the page to sound ONCE with
@@ -3099,76 +3095,6 @@ class AppState:
         self.log.info("watch %s %s", "on" if found.on else "off",
                       fields(item=found.name, condition=found.words()))
         return {"ok": True, "id": found.id, "on": found.on}
-
-    def watch_box(self, graph: Any, ledger: Any, now: _dt.datetime) -> dict[str, Any]:
-        from .screens import market as screen
-
-        rows = self.watch_rows(graph, ledger, now)
-        return screen.watch_box(rows,
-                                example=None if rows else self._example_watch(graph, ledger, now))
-
-    def watch_defaults(self, graph: Any, ledger: Any, item: Any,
-                       now: _dt.datetime | None = None) -> dict[str, Any]:
-        """What the watch form fills itself in with for one item.
-
-        His safe-to-sell count and his break-even, worked out the way the Item
-        screen works them out, because that is where the form is opened and
-        those are the figures it shows him.
-        """
-        # The cost basis the Item screen builds, held_now and all: without it the
-        # average is worked out over a different number of units and the
-        # break-even comes out somewhere else, which is how the example row came
-        # to offer 30s 22c while the form offered 35s 63c.
-        account = graph.account
-        held = account.owned(item.id) if account is not None else None
-        transactions = ledger.transactions(item.id) if ledger is not None else []
-        held_total = ((held or 0) + ledger.listed(item.id) + ledger.in_delivery(item.id)
-                      if (ledger is not None and held is not None) else None)
-        basis = (fifo(transactions, held_now=held_total)
-                 if (transactions or held_total) else CostBasis())
-        position = position_payload(graph, ledger, item, basis,
-                                    holdback=self.holdbacks().get(str(item.id)),
-                                    reservations=self.reservations_or_the_last()[0],
-                                    reserved_older=self.reservations_or_the_last()[1],
-                                    material_ids=self.material_ids,
-                                    now=now or _dt.datetime.now(tz=_dt.timezone.utc))
-        return {"units": int(position["committed"]["safe_to_sell"] or 0),
-                "price": position["cost"]["break_even"],
-                "average": basis.average}
-
-    def _example_watch(self, graph: Any, ledger: Any, now: _dt.datetime) -> dict[str, Any] | None:
-        """The board's labelled example, off a real read of a real item.
-
-        The same row the form would fill in for it: the depth kind, his
-        safe-to-sell count, his break-even.  It used to be a round thousand
-        units at twice the top of the book, which is a made-up row on a screen
-        of real ones - the one thing this list must never carry.
-
-        Built only when the recorder has really read that item and he really
-        has a count and a break-even for it; otherwise there is no example and
-        the empty words stand on their own.
-        """
-        from .conditions import DEPTH, YOUR_BREAK_EVEN, Watch, decide
-        from .screens import market as screen
-
-        item = graph.reference.items.get(screen.EXAMPLE_ITEM)
-        if item is None:
-            return None
-        book = graph.market.book(screen.EXAMPLE_ITEM)
-        if book is None or not book.buys:
-            return None
-        try:
-            defaults = self.watch_defaults(graph, ledger, item, now)
-        except Exception as exc:                 # noqa: BLE001 - an example is never a failure
-            # ...but it is never a silence either: this swallowed a missing
-            # argument once and the row simply stopped appearing.
-            self.log.warning("could not work out the example watch row: %s", exc, exc_info=True)
-            return None
-        if not defaults["units"] or not defaults["price"]:
-            return None
-        watch = Watch(item_id=item.id, name=item.name, kind=DEPTH, price=int(defaults["price"]),
-                      units=int(defaults["units"]), price_from=YOUR_BREAK_EVEN)
-        return screen.example_watch(item, decide(watch, book=book), watch.words(), now)
 
     def watch_add(self, body: Mapping[str, Any]) -> dict[str, Any]:
         """One row, from one of his two doors.  Refusals come back as a sentence."""
@@ -4818,7 +4744,7 @@ class AppState:
     # ------------------------------------------------------ what moved --
 
     #: The tabs, and what each one's screen depends on (block 15, section 4a).
-    TABS = ("command", "market", "gemstore", "projects", "drops", "returns", "settings", "map")
+    TABS = ("command", "market", "watches", "gemstore", "projects", "drops", "returns", "settings", "map")
 
     def stamps(self, *, showing: str = "") -> dict[str, Any]:
         """Per tab, the stamp of the newest thing that tab depends on: the
@@ -4870,7 +4796,11 @@ class AppState:
                                  mtime(read("market", "gemstore-changes.jsonl")),
                                  mtime(state / "market" / "gemstore-stars.json"),
                                  mtime(state / "trails" / "trails.json"), on_map)),
-            "market": "|".join((prices, listings, folded, mtime(state / "market" / "watch.json"), checked)),
+            "market": "|".join((prices, listings, folded, checked)),
+            # His watch list on the Item tab (block 34, section 5): the reads its rows are decided
+            # against, the fast lane's books among them, his list, and a read he asked for.
+            "watches": "|".join((prices, listings, str(getattr(market, "watch_at", "") or ""),
+                                 mtime(state / "market" / "watch.json"), checked)),
             "gemstore": "|".join((mtime(read("market", "gemstore-states.json")),
                                   mtime(state / "market" / "gemstore-stars.json"), prices)),
             "projects": "|".join((plans, prices, holdings, mtime(state / "projects" / "projects.json"),
@@ -4879,7 +4809,8 @@ class AppState:
                                str(getattr(market, "transactions_at", "") or ""), mtime(state / "ledger" / "holdbacks.json"),
                                # today's kept rows: a drop heard, a day judged again (block 23, 1)
                                str(getattr(self, "_today_seq", 0)))),
-            "settings": "|".join((mtime(state / "alerts" / "alerts.json"), mtime(state / "alerts" / "log.jsonl"))),
+            "settings": "|".join((mtime(state / "alerts" / "alerts.json"), mtime(state / "alerts" / "log.jsonl"),
+                                  mtime(state / "market" / "watch.json"))),
             "map": self.map_stamp(position),
             # The Diminishing returns tab (block DR1, section 4).
             "returns": AppState.returns_stamp(self, state),
@@ -7682,6 +7613,9 @@ class CompassHandler(BaseHTTPRequestHandler):
                 self._json(state.stamps(showing=(query.get("showing") or [""])[0]))
             elif path == "/api/settings":
                 self._json(state.stamped("settings", lambda: state.settings_screen()))
+            elif path == "/api/watches":
+                # His watch list, on the Item tab (block 34, section 5).
+                self._json(state.stamped("watches", lambda: state.watch_list_screen()))
             elif path == "/api/band":
                 self._json({"band": state.band(), "watch_sound": state.watch_sound()})
             elif path == "/api/heard":

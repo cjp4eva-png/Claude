@@ -118,8 +118,8 @@
          words anybody typed: "a few seconds" was sixty-nine. -->
     <div id="cc-working" class="placeholder" hidden></div>
     <!-- The one quiet line: what happened while he was not looking, counted.
-         Each part opens its own box on the Market screen.  Nothing sounds and
-         nothing pops up; this is the whole of how he is told. -->
+         Each part opens its own screen: the watch part the Item tab, resting on
+         his watch list (block 34, section 5); the store part the Gem store tab. -->
     <div id="cc-quiet" class="quietline" hidden></div>
     <!-- What the game is stopping, above the two columns: a board that lists
          only what can be done now never showed the ninety-six shut steps of a
@@ -201,16 +201,17 @@
       <div class="tile"><h3>Up or down</h3><div class="val" id="t-updown"></div><div class="sub" id="t-updown-sub"></div></div>
     </div>
 
-    <!-- The first of the two doors onto the Market screen's watch list, beside
-         the price tiles, where he is already looking at what it is worth.  The
-         form opens in place under them, never as a pop-up. -->
+    <!-- The first of the two doors onto his watch list, beside the price tiles,
+         where he is already looking at what it is worth (the other is the
+         Settings tab's "add another watch").  The form opens in place under
+         them, never as a pop-up.  The list lives on this tab (block 34, 5). -->
     <div class="watchrow">
       <button type="button" class="btnish" id="watch-this">Watch this item</button>
       <!-- Two requests to the game for this one item, at the moment he asks.
            Nothing is written to the recorder's archive: the window keeps the
            answer for its own screens until the next sweep overtakes it. -->
       <button type="button" class="btnish" id="check-now">Check now</button>
-      <span class="muted" id="check-note">tell me when the market does something, on the Market screen</span>
+      <span class="muted" id="check-note">tell me when the market does something · your watch list is on this tab</span>
     </div>
     <div id="watch-form" hidden></div>
 
@@ -341,6 +342,10 @@
         </div>
       </div>
     </section>
+    <!-- With an item opened, his watch list folded to one line under the Item
+         screen, the product's own fold; it opens in place (block 34, section 5;
+         the watches picture, sheet A2). -->
+    <div class="panel folded watchlist" id="item-watch-fold"></div>
   </section>
 
   <section id="projects" hidden>
@@ -386,9 +391,9 @@
   <!-- Drops: everything Black Box recorded, newest first.  Its own screen
        because it answers its own question and because the answer is thousands
        of rows a week. -->
-  <!-- The Market screen: two boxes in the owner's order - his watch list and
-       what is worth flipping now.  (The gem store has a tab of its own since
-       block 13.)  Nothing on it sounds and nothing pops up: it is a list to read
+  <!-- The Market screen: what is worth flipping now.  (The gem store has a tab
+       of its own since block 13, and his watch list lives on the Item tab since
+       block 34.)  Nothing on it sounds and nothing pops up: it is a list to read
        when he sits down.  Every word of every box comes down in the payload. -->
   <section id="market" hidden>
     <h1 class="screentitle">Market</h1>
@@ -489,7 +494,13 @@
     </div>
   </section>
 
-  <div id="welcome" hidden class="placeholder">Search any item above to open its screen.</div>
+  <!-- The Item tab with nothing opened: his watch list is its content, under the
+       search that stays in the bar at the top (block 34, section 5; the watches
+       picture, sheet A1). -->
+  <section id="welcome" hidden>
+    <div class="placeholder">Search any item above to open its screen.</div>
+    <div class="panel watchlist" id="item-watch"></div>
+  </section>
 </main>
 
 <dialog id="record">

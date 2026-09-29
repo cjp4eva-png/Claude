@@ -257,9 +257,13 @@ class TheRowIsWorkedOutAgainTests(unittest.TestCase):
 
 class ItIsOnEveryRowAndOnTheItemScreenTests(unittest.TestCase):
     def test_both_lists_carry_the_control(self) -> None:
-        self.assertIn("check", [key for key, _ in screen.WATCH_COLUMNS])
+        # His watch list lives on the Item tab since block 34 (section 5), with the control.
+        from compass.screens import watches
+
+        self.assertIn("check", [key for key, _ in watches.LIST_COLUMNS])
         self.assertIn("check", [key for key, _ in screen.FLIP_COLUMNS])
         self.assertEqual("check now", screen.CHECK_NOW)
+        self.assertEqual("check now", watches.CHECK_NOW)
 
     def test_the_item_screens_price_tiles_carry_it_too(self) -> None:
         markup = (WEB / "index.html").read_text(encoding="utf-8")
@@ -272,15 +276,8 @@ class ItIsOnEveryRowAndOnTheItemScreenTests(unittest.TestCase):
             said = (WEB / name).read_text(encoding="utf-8")
             self.assertIn('"/api/check-now"', said, name)
 
-    def test_the_example_row_carries_no_control_at_all(self) -> None:
-        """It is not one of his rows; pressing anything on it would be a lie."""
-        item = type("I", (), {"id": 19721, "name": "Glob of Ectoplasm", "icon": "",
-                              "rarity": ""})()
-        watch = c.Watch(item_id=19721, kind=c.DEPTH, price=1, units=1)
-        row = screen.example_watch(item, c.decide(watch, book=None), watch.words(), NOW)
-        self.assertEqual("", row["check"])
-        self.assertEqual("", row["remove"])
-
+    # test_the_example_row_carries_no_control_at_all left with the Market's example row (block 34,
+    # section 5).
 
 class ItMustNotBreakTheItemScreenTests(unittest.TestCase):
     """The fault: the fresh read was a look-alike carrying two prices and no

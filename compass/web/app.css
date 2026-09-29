@@ -875,6 +875,19 @@ dialog .err{color:var(--down);font-size:12px}
    is not - and the tints are the design session's, not a judgement. */
 .mrow .chip.met{background:var(--t4);border:1px solid var(--t4-line);color:var(--t4-label)}
 .mrow .chip.notyet{background:var(--t3);border:1px solid var(--t3-line);color:var(--t3-label)}
+.mrow .chip.off{background:none;border:1px dashed var(--line);color:var(--muted)}
+/* His watch list on the Item tab (block 34, section 5; the watches picture, sheets
+   A1 and A2): the Market's own rows; the item column as wide as the Market's was,
+   the condition at most as wide as its words; under each row its sound. */
+.watchlist .mrow .m-item{flex:0 0 254px}
+.watchlist .mrow .m-condition{flex:0 1 460px}
+.watchlist .mrow .m-since{flex:0 0 200px;color:var(--muted)}
+.wsound{padding:0 8px 8px 40px;font-size:12px}
+.mrow + .wsound{margin-top:-4px}
+.watchlist .foldbox{border-top:0}
+.watchlist .foldbox > .subline{font-size:12px;padding:0 8px 8px}
+.watchlist.folded{padding-top:4px;padding-bottom:4px}
+.watchlist.lit{box-shadow:inset 3px 0 0 var(--accent)}
 .mrow.example{color:var(--muted);font-style:italic}
 .mrow .tag{font-style:normal;font-size:11px;border:1px dashed var(--line);border-radius:4px;
            padding:1px 6px;margin-right:6px;color:var(--muted)}

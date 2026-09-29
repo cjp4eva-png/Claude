@@ -568,10 +568,13 @@
       var link = el("button", "linkish", part.words);
       link.type = "button";
       link.addEventListener("click", function () {
-        // The store part opens the Gem store tab with "watched" on (block 13, 5e).
+        // The store part opens the Gem store tab with "watched" on (block 13, 5e);
+        // the watch part the Item tab, resting on his watch list (block 34, 5).
         var opens = String(part.opens || "");
         if (opens.indexOf("gemstore") === 0 && window.compassGemStore) {
           window.compassGemStore.open({ filter: opens.split(":")[1] || "" });
+        } else if (opens === "item:watch-list" && window.compassMarket) {
+          window.compassMarket.openWatchList();
         } else if (window.compassMarket) {
           window.compassMarket.open(opens);
         }

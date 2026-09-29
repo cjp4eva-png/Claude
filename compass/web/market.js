@@ -1,16 +1,17 @@
-/* The Market screen: where the opportunities are.
+/* The Market screen, and his watch list.
 
-   Three boxes in the owner's order - his watch list, what is worth flipping
-   now, and what changed in the gem store - and every word of them comes down
-   in the payload, the way every other screen here works.
+   The Market: what is worth flipping now, every word of it in the payload, the
+   way every other screen here works.  Nothing on it sounds and nothing pops
+   up: it is a list to read when he sits down.  The gem store went to a tab of
+   its own (block 13), and his watch list to the Item tab (block 34, section 5).
 
-   Nothing on this screen sounds and nothing pops up.  It is a list to read
-   when he sits down.
-
-   The watch form lives here and is opened from one place: the Item screen's
-   own "Watch this item" button.  There was a second door - a search pick while
-   this screen was open - and the owner took it out on 15 September: the search
-   box does one thing on every screen, and that thing is opening the item. */
+   His watch list lives here too, drawn on the Item tab: its resting content
+   with no item open (the watches picture, sheet A1), folded to one line under
+   the Item screen with one open (sheet A2).  And the watch form, opened from the
+   Item screen's own "Watch this item" and from the Settings tab's "add another
+   watch".  There was a door from a search pick while the Market was open - the
+   owner took it out on 15 September: the search box does one thing on every
+   screen, and that thing is opening the item. */
 (function () {
   "use strict";
   var $ = function (id) { return document.getElementById(id); };
@@ -222,6 +223,7 @@
           state.form = null;
           if (done) done(true);
           if (state.open) load();
+          loadList();
         })
         .catch(function () { err.textContent = "the local server did not answer"; });
     });
@@ -250,11 +252,12 @@
       return holder;
     }
     if (column.key === "now") {
-      if (value) holder.appendChild(el("span", "chip " + (row.met ? "met" : "notyet"), value));
+      // A watch he switched off says so in its own tone (block 34, section 5).
+      if (value) holder.appendChild(el("span", "chip " + (row.tone === "off" ? "off" : row.met ? "met" : "notyet"), value));
       return holder;
     }
     if (column.key === "check" && value) {
-      holder.appendChild(checkNow(row.item_id, value));
+      holder.appendChild(checkNow(row.item_id, value, box.reload || load));
       return holder;
     }
     if (column.key === "remove" && value) {
@@ -279,7 +282,7 @@
   // Two requests to the game for one item, at the moment he asks.  The answer
   // is the window's own: nothing is written to the recorder's archive, and it
   // is kept only until the next sweep overtakes it.
-  function checkNow(itemId, words) {
+  function checkNow(itemId, words, after) {
     var button = el("button", "linkish", words);
     button.type = "button";
     button.addEventListener("click", function () {
@@ -290,7 +293,7 @@
                                 body: JSON.stringify({ item_id: itemId }) })
         .then(function (r) { return r.json(); })
         .then(function (j) {
-          if (j && j.ok) { load(); return; }
+          if (j && j.ok) { (after || load)(); return; }
           // A read that did not happen keeps the figures it had and says why,
           // in place: an empty row would be worse than an old one.
           button.disabled = false;
@@ -319,11 +322,11 @@
     yes.addEventListener("click", function () {
       fetch("/api/watch/remove", { method: "POST", headers: { "Content-Type": "application/json" },
                                    body: JSON.stringify({ id: row.id }) })
-        .then(function () { load(); });
+        .then(function () { (box.reload || load)(); });
     });
     var no = el("button", "linkish", "No");
     no.type = "button";
-    no.addEventListener("click", function () { load(); });
+    no.addEventListener("click", function () { (box.reload || load)(); });
     holder.appendChild(yes);
     holder.appendChild(no);
   }
@@ -556,7 +559,6 @@
       if (box.note) panel.appendChild(el("div", "footnote", box.note));
       return panel;
     }
-    if (box.key === "watch") panel.appendChild(el("div", "formhost"));
     if (box.columns && box.columns.length) {
       var heading = el("div", "mrow head");
       box.columns.forEach(function (column) {
@@ -646,6 +648,108 @@
     }).catch(function () {});
   }
 
+  // ------------------------------------------------ his watch list, Item tab --
+  // Block 34, section 5 (his "A it is" and "yes and yes" of 29 September; the
+  // watches picture, sheets A1 and A2): the list is the Item tab's resting
+  // content, and with an item opened it folds to one line under the Item
+  // screen - the product's own fold - opening in place with the same rows.
+  // Every row as the Market's rows were drawn, and under each its sound.
+  var list = { data: null, stamp: "", open: false, lights: false };
+
+  function listRows(host, data) {
+    var box = { columns: data.columns, remove_asks: data.remove_asks, reload: loadList };
+    var head = el("div", "mrow head");
+    data.columns.forEach(function (column) { head.appendChild(el("span", "m-cell m-" + column.key, column.label)); });
+    host.appendChild(head);
+    (data.rows || []).forEach(function (row) {
+      host.appendChild(rowNode(box, row));
+      host.appendChild(el("div", "wsound muted", row.sound_line));
+    });
+    if (data.empty) host.appendChild(el("div", "empty", data.empty));
+  }
+
+  function drawRest(data) {
+    var panel = $("item-watch");
+    if (!panel) return;
+    panel.innerHTML = "";
+    var head = el("div", "panel-head");
+    head.appendChild(el("h2", null, data.title));
+    head.appendChild(el("div", "subline", data.subline));
+    panel.appendChild(head);
+    listRows(panel, data);
+    window.compassMoney.coinsIn(panel);
+  }
+
+  function foldCount(data) { return data.count_words + " · " + (list.open ? data.hide : data.show); }
+
+  function drawFold(data) {
+    var panel = $("item-watch-fold");
+    if (!panel) return;
+    panel.innerHTML = window.compassFold.html({ key: "watch", title: data.fold_title, count: foldCount(data),
+                                                open: list.open });
+    if (list.open) fillFold(panel.querySelector("details"), data);
+    if (!panel.dataset.told) {
+      panel.dataset.told = "1";
+      window.compassFold.watch(panel, function (key, open, fold) {
+        list.open = open;
+        var data = list.data;
+        if (!data) return;
+        fold.querySelector(".fc").textContent = foldCount(data);
+        Array.prototype.forEach.call(fold.querySelectorAll(".mrow, .wsound, .subline, .empty"), function (n) {
+          n.parentNode.removeChild(n);
+        });
+        if (open) fillFold(fold, data);
+      });
+    }
+  }
+
+  function fillFold(fold, data) {
+    fold.appendChild(el("div", "subline muted", data.subline));
+    listRows(fold, data);
+    window.compassMoney.coinsIn(fold);
+  }
+
+  function loadList() {
+    return fetch("/api/watches", { cache: "no-store" }).then(function (r) { return r.json(); }).then(function (j) {
+      if (j.error) {
+        // The data still loading: said in place, and asked again in a moment.
+        var said = j.error === "loading" ? (j.stage || "") : j.error;
+        [$("item-watch"), $("item-watch-fold")].forEach(function (panel) {
+          if (panel) { panel.innerHTML = ""; panel.appendChild(el("div", "empty", said)); }
+        });
+        window.setTimeout(showList, 2000);
+        return;
+      }
+      list.data = j;
+      list.stamp = j.stamp || "";
+      drawRest(j);
+      drawFold(j);
+      if (list.lights) {
+        list.lights = false;
+        var box = $("item-watch");
+        if (box) {
+          box.classList.add("lit");
+          box.scrollIntoView({ block: "start" });
+          window.setTimeout(function () { box.classList.remove("lit"); }, 2500);
+        }
+      }
+    }).catch(function () {});
+  }
+
+  // Drawn again only when its stamp moved (block 15, section 4a): a read landed, his list changed,
+  // or he asked for a read of one item.
+  function showList() {
+    return window.compassStamps.whenMoved("watches", list.data ? list.stamp : "", loadList);
+  }
+
+  // The Command Center's watch part opens the Item tab resting on the list, and marks it for a
+  // moment (block 34, section 5).
+  function openWatchList() {
+    list.lights = true;
+    window.compassScreens.show("welcome");
+    return loadList();
+  }
+
   // Safe to sell is what he holds, less what he has held back, less what his
   // projects have claimed.  While the plans are being worked out again the
   // count stands on the last claims worked out and says so; until any have been
@@ -702,10 +806,15 @@
   }
 
   // Told by the one function that decides which screen is shown, so what this
-  // module thinks it is doing cannot drift from what is on the page.
-  function shown(name) { state.open = name === "market"; }
+  // module thinks it is doing cannot drift from what is on the page.  The Item
+  // tab, resting or with an item open, carries his watch list.
+  function shown(name) {
+    state.open = name === "market";
+    if ((name === "welcome" || name === "item") && !list.lights) showList();
+  }
 
   $("nav-market").addEventListener("click", function () { open(); });
-  window.compassMarket = { open: open, shown: shown, reload: load,
+  window.compassMarket = { open: open, shown: shown, reload: load, watchList: loadList,
+                           openWatchList: openWatchList,
                            openFormForItem: openFormForItem, closeForm: closeForm };
 })();

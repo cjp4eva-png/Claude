@@ -1,4 +1,8 @@
-"""The Market screen: three boxes, in the owner's order, in his own words.
+"""The Market screen: what is worth flipping now, in his own words.
+
+The board put three boxes here; the gem store's went to its own tab (block 13),
+his watch list to the Item tab (block 34, section 5; the watches picture, sheet
+E: "Worth flipping now moves up to the top; nothing else changes").
 
 Every heading and every subline on it comes off his board of 2026-09-14
 (prompts/mockups/market/Market.png and the HTML beside it).  The board is
@@ -24,39 +28,36 @@ NOW = _dt.datetime(2026, 9, 14, 22, 58, tzinfo=_dt.timezone.utc)
 
 
 class TheThreeBoxesAreTheBoardsTests(unittest.TestCase):
-    """Two boxes since block 13 (section 6h): the third, "What changed in the gem
-    store", went when the store got a tab of its own."""
+    """One box since block 34 (section 5): "What changed in the gem store" went when
+    the store got a tab of its own (block 13, 6h), and his watch list lives on the
+    Item tab."""
 
     def setUp(self) -> None:
         self.built = screen.build(prices_at=PRICES_AT, book_at=BOOK_AT, now=NOW)
 
-    def test_three_boxes_in_his_order(self) -> None:
-        self.assertEqual(["watch", "flips"], [b["key"] for b in self.built["boxes"]])
+    def test_worth_flipping_now_is_at_the_top(self) -> None:
+        self.assertEqual(["flips"], [b["key"] for b in self.built["boxes"]])
 
     def test_the_headings_are_his(self) -> None:
-        self.assertEqual(["Your watch list", "Worth flipping now"],
-                         [b["title"] for b in self.built["boxes"]])
+        self.assertEqual(["Worth flipping now"], [b["title"] for b in self.built["boxes"]])
+
+    def test_the_payload_carries_no_watch_box(self) -> None:
+        self.assertNotIn("watch", [b["key"] for b in self.built["boxes"]])
+        self.assertFalse(hasattr(screen, "WATCH_TITLE") or hasattr(screen, "watch_box"))
+        page = (WEB / "market.js").read_text(encoding="utf-8")
+        self.assertNotIn('box.key === "watch"', page)
 
     def test_there_is_no_rare_items_box(self) -> None:
         """He took it out."""
         said = " ".join(str(b) for b in self.built["boxes"]).lower()
         self.assertNotIn("rare item", said)
 
-    def test_the_watch_list_subline_is_his(self) -> None:
-        """The board said "or search one above"; the owner took that door out on
-        15 September, so the subline says the one way on and how to walk it."""
-        self.assertEqual(
-            "items you named with a condition · met rows first · watch an item from its own "
-            "screen: search it above, open it, press Watch this item · a plain price, what you "
-            "paid plus a margin, or enough buy orders to sell N units above your break-even",
-            self.built["boxes"][0]["subline"])
-
     def test_the_flips_subline_is_his(self) -> None:
         self.assertEqual(
             "buy low, sell high, only where the market can take it: real buy orders and real "
             "listings on both sides, and real movement · fees taken out · buy at = one copper "
             "over the highest buy order, sell at = one copper under the lowest listing",
-            self.built["boxes"][1]["subline"])
+            self.built["boxes"][0]["subline"])
 
     # test_the_gem_store_note_is_his left with the box (block 13, 6h): the words are
     # the store's own foot line now, tests.test_the_gem_store_screen.
@@ -156,26 +157,15 @@ class TheBoardIsWhereTheWordsCameFromTests(unittest.TestCase):
 
     def test_every_heading_is_on_the_board(self) -> None:
         # The board's third heading, "What changed in the gem store", left the Market
-        # tab with its box (block 13, 6h).
-        for title in (screen.WATCH_TITLE, screen.FLIPS_TITLE):
+        # tab with its box (block 13, 6h); its first, "Your watch list", is the Item
+        # tab's list's heading now (block 34, section 5).
+        from compass.screens import watches
+
+        for title in (watches.LIST_TITLE, screen.FLIPS_TITLE):
             self.assertIn(title, self.board, title)
 
     def test_the_flips_subline_is_the_boards_word_for_word(self) -> None:
         self.assertIn(self.text(screen.FLIPS_SUB), self.text(self.board))
-
-    def test_the_watch_sublines_one_changed_clause_is_the_only_change(self) -> None:
-        """The owner changed one clause of it on 15 September and nothing else."""
-        was = ("watch an item from its own screen, or search one above")
-        now = ("watch an item from its own screen: search it above, open it, press "
-               "Watch this item")
-        self.assertIn(self.text(was), self.text(self.board), "the board's clause")
-        self.assertNotIn(was, screen.WATCH_SUB)
-        self.assertIn(now, screen.WATCH_SUB)
-        self.assertEqual(self.text(screen.WATCH_SUB.replace(now, was)),
-                         self.text([line for line in self.board.splitlines()
-                                    if "items you named with a condition" in line][0]
-                                   .replace("<div class=\"subline\">", "")
-                                   .replace("</div>", "")))
 
 
 if __name__ == "__main__":  # pragma: no cover

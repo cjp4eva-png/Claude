@@ -362,7 +362,8 @@ class Questions:
                   "additionalProperties": False},
                  lambda a: self.where_am_i(str(a.get("character") or ""))),
             Tool("market_now", "What is the market doing",
-                 "His watch list rows and the top flips worth doing now, in the Market screen's words.",
+                 "His watch list rows, in the Item tab's words, and the top flips worth doing now, in the "
+                 "Market screen's.",
                  {"type": "object", "properties": {
                      "count": {"type": "integer", "minimum": 1, "maximum": 50, "default": 5,
                                "description": "how many flips to return"}},
@@ -970,17 +971,19 @@ class Questions:
             time.sleep(0.5)
             screen = state.market_screen()
         boxes = {b["key"]: b for b in screen["boxes"]}
-        watch, flips = boxes.get("watch") or {}, boxes.get("flips") or {}
+        flips = boxes.get("flips") or {}
+        # His watch list lives on the Item tab since block 34 (section 5): its rows, as that tab has them.
+        watch = state.watch_list_screen()
         rows: list[dict[str, Any]] = []
         for row in watch.get("rows") or []:
             rows.append({"section": "watch", **{k: row.get(k) for k in (
-                "item", "item_id", "condition", "now", "decides", "read", "met", "example")}})
+                "item", "item_id", "condition", "now", "since", "decides", "read", "met", "on")}})
         flip_rows = list(flips.get("rows") or [])
         for row in flip_rows[:count]:
             rows.append({"section": "flip", **{k: row.get(k) for k in (
                 "item", "item_id", "buy", "sell", "each", "each_note", "aday", "could", "tied", "read")}})
         spoken = []
-        real = [r for r in watch.get("rows") or [] if not r.get("example")]
+        real = list(watch.get("rows") or [])
         if not real:
             spoken.append("Your watch list is empty")
         else:

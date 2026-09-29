@@ -45,81 +45,9 @@ class TheIntroNamesTheFullBooksTimeTests(unittest.TestCase):
         self.assertIn(f"the full book from {clock}", said)
 
 
-class TheExampleRowIsTheFormsOwnRowTests(unittest.TestCase):
-    """(7) It was "sell 1,000 above 40s 30c" - a round thousand at twice the top
-    of the book - while the form already knew his count and his break-even."""
-
-    def test_the_server_builds_it_from_the_forms_defaults(self) -> None:
-        said = (Path(__file__).resolve().parent.parent / "compass" / "server.py").read_text(
-            encoding="utf-8")
-        at = said.index("def _example_watch")
-        body = said[at:said.index(chr(10) + "    def ", at + 10)]
-        self.assertIn("self.watch_defaults(", body)
-        self.assertIn("YOUR_BREAK_EVEN", body)
-        self.assertNotIn("* 2", body, "no round hypothetical")
-
-    def test_with_no_count_or_no_break_even_there_is_no_example(self) -> None:
-        said = (Path(__file__).resolve().parent.parent / "compass" / "server.py").read_text(
-            encoding="utf-8")
-        at = said.index("def _example_watch")
-        body = said[at:said.index(chr(10) + "    def ", at + 10)]
-        self.assertIn('if not defaults["units"] or not defaults["price"]', body)
-
-    def test_and_then_the_empty_words_stand_on_their_own(self) -> None:
-        self.assertEqual(market.WATCH_EMPTY_PLAIN, market.watch_box([])["empty"])
-        self.assertIn("press Watch this item", market.WATCH_EMPTY_PLAIN)
-        self.assertNotIn("search one above", market.WATCH_EMPTY_PLAIN,
-                         "that door is gone; the sentence cannot still point at it")
-
-    def test_it_is_really_built_and_not_only_written_about(self) -> None:
-        """It swallowed a missing argument once and simply stopped appearing."""
-        import datetime as dt
-        import threading
-        from unittest import mock
-
-        from compass.server import AppState
-
-        class Item:
-            id = 19721
-            name = "Glob of Ectoplasm"
-            icon = ""
-            rarity = "Exotic"
-
-        class Tier:
-            def __init__(self, p, q):
-                self.unit_price, self.quantity = p, q
-
-        class Book:
-            buys = (Tier(2007, 4000),)
-            sells = ()
-            observed_at = "2026-09-15T12:00:00+00:00"
-
-        class Market:
-            prices_at = "2026-09-15T12:00:00+00:00"
-            prices: dict = {}
-
-            def book(self, item_id):
-                return Book()
-
-        class Graph:
-            market = Market()
-
-            class reference:
-                items = {19721: Item()}
-
-        state = AppState.__new__(AppState)
-        state.lock = threading.RLock()
-        state.log = mock.Mock()
-        with mock.patch.object(AppState, "watch_defaults",
-                               lambda self, g, l, i, n=None: {"units": 2715, "price": 3563,
-                                                              "average": 2568}):
-            row = state._example_watch(Graph(), None, NOW)
-        self.assertIsNotNone(row, "the example row was swallowed again")
-        self.assertEqual("if you watched Glob of Ectoplasm", row["item"])
-        self.assertEqual("someone will buy at 35s 63c or more, 2,715 of them at once", row["condition"])
-        self.assertEqual("example", row["tag"])
-
-
+# TheExampleRowIsTheFormsOwnRowTests (section 7) left with the Market's watch box and its example
+# row (block 34, section 5): his watch list lives on the Item tab, and with nothing on it a sentence
+# says how to start one (tests.test_the_watch_list_on_the_item_tab).
 class TheWatchFormSaysSoTests(unittest.TestCase):
     #: A sentence written as one string split over two lines of source; the
     #: joins come out before it is read, so it can be pinned as he reads it.

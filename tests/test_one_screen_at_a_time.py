@@ -148,12 +148,14 @@ class TheSearchBoxDoesOneThingTests(unittest.TestCase):
         self.assertIn("openFormForItem", read("market.js"))
         self.assertIn("compassMarket.openFormForItem", read("app.js"))
 
-    def test_the_subline_says_how_to_get_there(self) -> None:
-        from compass.screens.market import WATCH_SUB
+    def test_the_list_says_how_to_get_there(self) -> None:
+        """The Market's watch box said how to get onto the list; the list lives on the Item tab since
+        block 34 (section 5), and with nothing on it it says the same two doors."""
+        from compass.screens.watches import LIST_EMPTY, LIST_SUBLINE
 
-        self.assertIn("watch an item from its own screen: search it above, open it, press "
-                      "Watch this item", WATCH_SUB)
-        self.assertNotIn("or search one above", WATCH_SUB)
+        self.assertIn("open an item and press Watch this item", LIST_EMPTY)
+        self.assertIn("edit them on the Settings tab", LIST_SUBLINE)
+        self.assertNotIn("or search one above", LIST_EMPTY)
 
 
 if __name__ == "__main__":  # pragma: no cover
