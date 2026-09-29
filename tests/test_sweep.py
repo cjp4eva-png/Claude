@@ -34,6 +34,7 @@ def settings_in(directory: Path, **sweep: object) -> Settings:
             allow_delete=bool(sweep.pop("allow_delete", False)),
             nas_directory=base.storage.nas_directory,
             published_directory=base.storage.published_directory,
+            keeper_directory=base.storage.keeper_directory,
         ),
         sweep=SweepSettings(**sweep),  # type: ignore[arg-type]
     )

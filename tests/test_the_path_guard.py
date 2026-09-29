@@ -40,6 +40,8 @@ HIS = {
     "storage.gap_database": r"C:\Users\Alvar\GW2Compass\archive\gaps.sqlite",
     "storage.nas_directory": r"N:\GW2 Compass\archive\market",
     "storage.published_directory": r"N:\GW2 Compass\published",
+    # The NAS archive the keeper writes for ever (block 34, section 12).
+    "storage.keeper_directory": r"N:\GW2 Compass\archive",
     "logging.directory": r"C:\Users\Alvar\GW2Compass\logs",
     "reference.directory": r"C:\Users\Alvar\GW2Compass\reference",
     # The folder two sessions' scratch settings wrote tiles into before it had a
