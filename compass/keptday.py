@@ -223,7 +223,9 @@ class KeptDay:
         self.read_at = read_at
         self.built = built
         #: What the day was read with - Black Box's count, the ledger's read, this PC's own
-        #: reads - for the refresh to tell what moved since.
+        #: reads - for the refresh to tell what moved since; and the mark of the plans'
+        #: currency values the rows were priced by (block 33, section 3b), never newer than
+        #: the values the rows were really worth by.
         self.marks: dict[str, Any] = dict(marks or {})
         #: Oldest first by (time, archive id, the order it came in); the whole day's
         #: order - newest first - is this read backwards.
@@ -529,12 +531,16 @@ class KeptDay:
         self._set_row(entry)
         return True
 
-    def _set_row(self, entry: Entry, *, log: bool = True, gone: str = "") -> None:
+    def _set_row(self, entry: Entry, *, log: bool = True, gone: str = "",
+                 row: Mapping[str, Any] | None = None) -> None:
+        """Its row made by the day's row function - or ``row``, one already made for it
+        (the re-price compares before it sets, and prices no row twice)."""
         before = small(entry)
         verdict = entry.verdict
         if verdict is None:
             return
-        entry.row = None if verdict.kind == KIND_FOLDED else self.row_of(entry.event, verdict)
+        entry.row = row if row is not None else (None if verdict.kind == KIND_FOLDED
+                                                 else self.row_of(entry.event, verdict))
         if entry.waits:
             self.waiting.add(entry)
         else:
@@ -544,6 +550,28 @@ class KeptDay:
         if log:
             self._change(entry.base.dedup_key, gone, before, after)
         entry.seq = self.seq
+
+    def reprice_the_currencies(self) -> int:
+        """Every wallet-currency row (not Coin: its worth is its own amount,
+        ``blackbox.Event.is_coin``) whose row would read differently now - worth, its words
+        or its basis - set again by the day's own row function (``self.row_of``, the
+        window's ``drops_row_of``, which reads the plans' values as they stand), its verdict,
+        event, rule, sound and why untouched (block 33, section 3b).  A change per row moved,
+        so the page is told of those and no other; how many moved.  A judging never touches
+        these rows (``_judge`` sees the same verdict and event), so the values moving is the
+        one thing that can, and this is the one place that does it."""
+        moved = 0
+        for entry in self.asc:
+            verdict = entry.verdict
+            if (verdict is None or verdict.kind == KIND_FOLDED or entry.base.entity_kind != "currency"
+                    or entry.base.is_coin):
+                continue
+            fresh = self.row_of(entry.event, verdict)
+            if all(fresh.get(name) == entry.said(name) for name in ("worth", "worth_text", "basis")):
+                continue
+            self._set_row(entry, row=fresh)          # one change (seq += 1); a row crossing a floor moves the view's counts
+            moved += 1
+        return moved
 
     def _folds(self, verdict: Verdict | None, sign: int) -> None:
         for key in (verdict.folds if verdict is not None else ()):

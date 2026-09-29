@@ -646,11 +646,16 @@
   // at the column's right edge (his words, 28 September: "put the vendor word on the
   // left side of the coin so all the coins line up"); the server's sentence "no buyer
   // waiting · sellers ask ..." in the muted colour where nobody bids; the row's own
-  // words where nothing prices it.
+  // words where nothing prices it.  A wallet currency of more than the plans can spend
+  // today gets the NOT KNOWN box in place of the coins, never a blank (block 33, section 3a).
   function worthCell(d, r) {
     var worth = el("span", "d-worth" + (r.worth === null ? " muted" : ""));
     if (r.basis === "no buyer") {
       worth.appendChild(window.compassMoney.sentence(r.worth_text));
+      return worth;
+    }
+    if (r.basis === "beyond the plans") {           // block 33, section 3a: the box (app.css .notknown), not money.js's muted sentence
+      worth.appendChild(el("span", "notknown", r.worth_text));
       return worth;
     }
     if (r.basis === "vendor" && r.worth !== null) worth.appendChild(el("span", "muted", d.vendor_mark + " "));

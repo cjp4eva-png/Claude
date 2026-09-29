@@ -1542,9 +1542,11 @@ class AppState:
                               len(worked), names[:300], time.monotonic() - started, len(changed))
                 # The plans were built on the old rates: worked out again on the new
                 # ones behind the screen, the kept ones served meanwhile - only when a
-                # rate changed (block 26, section 4).
+                # rate changed (block 26, section 4).  And today's wallet-currency rows on
+                # the Drops tab are worth the new rates at once (block 33, section 3b).
                 if changed:
                     self.plans_are_stale()
+                    self.reprice_today_if_the_values_moved()
         except Exception as exc:                     # noqa: BLE001 - an old rate beats none
             self.log.warning("plan currency rates could not be worked out: %s", exc)
         finally:
@@ -2291,10 +2293,20 @@ class AppState:
         bases: dict[str, Any] = {}
         said = self._read_the_day(day, record=record, elsewhere=len(record), own_seq=own_seq, asked=asked,
                                   inputs=inputs, bases=bases)
-        kept = KeptDay.built_from(day, said["verdicts"], inputs, row_of=self.drops_row_of, lines=lines, bases=bases,
-                                  counted=said.get("counted"), read_at=said.get("read_at"),
-                                  marks={name: said.get(name) for name in ("archive_counted", "trades_asked",
-                                                                          "own_reads", "record")})
+        # The plans' currency values, taken ONCE before the rows and pinned: every row of
+        # this build is worth by exactly this object, and the day's mark is its mark (block
+        # 33, section 3b).  A build of thousands of rows takes seconds while the plan-pricing
+        # thread and the exchange follower move the ladders in memory; a mark taken after the
+        # rows could be newer than the values they were worth by, and the refresh would then
+        # find nothing to re-price for ever.  Older than the rows it can be, at worst: the
+        # next check re-prices and finds them equal.
+        values = self.currency_values(fresh=True)
+        kept = KeptDay.built_from(day, said["verdicts"], inputs, row_of=lambda e, v: screen.row_of(e, v, values),
+                                  lines=lines, bases=bases, counted=said.get("counted"), read_at=said.get("read_at"),
+                                  marks={**{name: said.get(name) for name in ("archive_counted", "trades_asked",
+                                                                             "own_reads", "record")},
+                                         "currency_values": values.mark})
+        kept.row_of = self.drops_row_of          # the rows landing from here on: the values as they stand
         with self.judging_lock():
             graph = self.graph
             for line in self._heard_after(day, mark):
@@ -2324,7 +2336,9 @@ class AppState:
           window follows the record, the other PC's lines with its own;
         * midnight, and a row in Black Box's archive: the day built whole - a new day has
           no rows yet, and the archive answers only a whole day (its rows join by key and
-          are judged with their second's rows)."""
+          are judged with their second's rows);
+        * the plans' currency values moved: the wallet-currency rows worth again by them,
+          their verdicts untouched (``reprice_today_if_the_values_moved``, block 33, 3b)."""
         from .blackbox import today as _today
 
         with self._today_done:
@@ -2335,6 +2349,7 @@ class AppState:
         if kept.day != day:
             self.drops_today_stale("a new day")
             return
+        self.reprice_today_if_the_values_moved()
         for line in self._lines_from_elsewhere(day):
             self.judge_later(line)
         try:
@@ -2347,6 +2362,45 @@ class AppState:
             self.judge_the_waiting("a new read of the ledger", ledger=True)
         if getattr(self, "_own_reads_seq", 0) != (kept.marks.get("own_reads") or 0):
             self.judge_the_waiting("this PC's own read of the account", ledger=True)
+
+    def reprice_today_if_the_values_moved(self, values: Any = None) -> int:
+        """Today's wallet-currency rows are worth the plans' values as they stand (block 33,
+        section 3b): when the mark of the values (``CurrencyValues.mark``) differs from the
+        one the kept day was priced by, every currency row whose worth, words or basis would
+        differ is set again - its verdict, its event and its alert untouched - under the
+        judging lock, and the page is told as a read judged again tells it
+        (``_judge_waiting_part``: the day's number moves, the held question wakes).  The
+        day's judging (``kept.built``) does not move: a re-price is not a judging, and the
+        page takes exactly the changed rows by key.  Called every refresh, before the Drops
+        tab is built, and the moment a ladder moves in this window's memory.  How many rows
+        moved.  ``values``: the values already in hand (the tab's), else read fresh."""
+        from .blackbox import today as _today
+
+        values = values if values is not None else self.currency_values(fresh=True)
+        moved = 0
+        with self.judging_lock():
+            with self._today_done:
+                kept = self._today
+            if kept is None or kept.day != _today():
+                return 0
+            if kept.marks.get("currency_values") == values.mark:
+                return 0
+            # The rows are set through drops_row_of -> currency_values(): it must hand back
+            # THESE values, not older ones kept, or the mark says new over rows worth old.
+            with self.lock:
+                self._currency_values_kept = (time.monotonic(), values)
+            moved = kept.reprice_the_currencies()
+            kept.marks["currency_values"] = values.mark
+            if moved:
+                with self._today_done:
+                    self._today_seq += 1             # the "drops" stamp moves: a page on the stamps poll asks /since
+        if moved:
+            with self._heard_cond:
+                self._heard_seq += 1                 # the page's held question asks /since at once
+                self._heard_cond.notify_all()
+            self.log.info("today's wallet-currency rows are worth the plans' new values: %s priced again",
+                          counted(moved, "row"))
+        return moved
 
     def _lines_from_elsewhere(self, day: str) -> list[dict[str, Any]]:
         """The lines of the record this PC reads that another PC heard, new since the last
@@ -3148,6 +3202,12 @@ class AppState:
         # question called off reads no further day (CalledOff).
         now_counted: dict[str, int] = {}
         days: dict[str, Any] = {}
+        # The plans' currency values the rows are worth by (block 32, section 1; block 33,
+        # section 3): today's kept rows are worth by them first, here - the same place a
+        # past day is assembled again when they move - so the kept day handed back below
+        # holds rows already re-priced, keyed by the number that re-pricing gave it.
+        values = self.currency_values()
+        self.reprice_today_if_the_values_moved(values)
         for day in wanted:
             if still_asked is not None and not still_asked():
                 raise CalledOff(f"the page called off the question for {since} to {until}")
@@ -3177,9 +3237,10 @@ class AppState:
         # what they were built from is the day's read (its verdicts and when), the
         # archive's count taken with them and the record's rows heard elsewhere.
         # Today's are the kept rows, added to as drops are heard (block 23, section 1).
-        # ...and the currencies' values its currency rows were worth by (block 32, section 1).
-        values = self.currency_values()
-        values_mark = hash(tuple(sorted(values.items())))
+        # ...and the mark of the plans' values its currency rows were worth by (block 32,
+        # section 1; block 33, section 3: the whole ladders, the tuple itself - a rung
+        # moving anywhere on a ladder assembles the day again, never only the smallest).
+        values_mark = values.mark
         built_from = {day: (id(said["verdicts"]), said.get("read_at"), said.get("counted"), said.get("record"),
                             said.get("trades_asked"), said.get("own_reads"), values_mark)
                       for day, said in days.items() if day != today}
@@ -3208,22 +3269,26 @@ class AppState:
         built["today_seq"] = days[today]["seq"] if today in days else 0
         return built
 
-    #: How long the currencies' per-unit values are kept before the rates are read again.
+    #: How long the currencies' values are kept before the rates are read again.
     CURRENCY_VALUES_SECONDS = 10.0
 
-    def currency_values(self) -> dict[int, float]:
-        """Copper per unit of each wallet currency, as the plans value it (block 32, section
-        1: ``screens.drops.currency_values``), for the Drops tab's worth column - kept a few
-        seconds, since today's kept day asks it for every row that lands."""
+    def currency_values(self, fresh: bool = False) -> Any:
+        """The plans' own gold values of the wallet currencies, the whole ladders as the
+        plans read them (block 32, section 1; block 33, section 3:
+        ``screens.drops.CurrencyValues``), for the Drops tab's worth column - kept a few
+        seconds, since today's kept day asks it for every row that lands.  ``fresh``: read
+        from the rates now, whatever is kept, and keep the result (a build pins the values
+        its rows are worth by; a re-price must hand the rows the values its mark names).
+        An empty one before the graph is in - never a dict."""
         from .screens.drops import currency_values
 
         now = time.monotonic()
         with self.lock:
             kept = self.__dict__.get("_currency_values_kept")
             graph = self.graph
-        if kept is not None and now - kept[0] < self.CURRENCY_VALUES_SECONDS:
+        if not fresh and kept is not None and now - kept[0] < self.CURRENCY_VALUES_SECONDS:
             return kept[1]
-        values = currency_values(getattr(graph, "currency_rates", None)) if graph is not None else {}
+        values = currency_values(getattr(graph, "currency_rates", None) if graph is not None else None)
         with self.lock:
             self._currency_values_kept = (now, values)
         return values
@@ -5219,6 +5284,10 @@ class AppState:
             self.log.info("the gem rate follows the recorded exchange: %s a gem for %s gems (recorded %s)",
                           format_gold(rung.value // max(1, rung.amount)), f"{rung.amount:,}",
                           moved.priced_from[:16].replace("T", " "))
+        if moved is not None:
+            # ...and today's Gem rows on the Drops tab with it, within the second rather
+            # than at the next refresh (block 33, section 3b); nothing kept yet: nothing to do.
+            self.reprice_today_if_the_values_moved()
 
     def _reload_account(self) -> None:
         """A newer read of what he holds: every costed answer counted it."""

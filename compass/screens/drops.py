@@ -31,7 +31,8 @@ from ..blackbox import LIVE_EVERY_SECONDS
 from gw2api.clock import full_stamp
 from ..drops import KIND_FOLDED, MOVED, NO_WORTH_NOT_A_DROP, NOT_A_DROP_KINDS, Verdict, map_not_known
 from ..droprecord import NO_BUYER_BASIS, VENDOR_BASIS
-from ..everywhere import NO_MAGIC_FIND, NO_MAP, NO_MAP_HEARD
+from ..everywhere import BEYOND_THE_PLANS, NO_MAGIC_FIND, NO_MAP, NO_MAP_HEARD
+from ..graph.currencies import rungs_of
 from ..graph.model import format_gold
 from ..graph.valuation import net_of_a_sale
 
@@ -117,6 +118,10 @@ NOT_PRICED = "not priced"
 #: draws NO_BUYER in the muted colour where the coins would be; "not priced"
 #: draws the row's words ("not priced", "a wallet currency", ...).
 BASIS_BUY_ORDER, BASIS_VENDOR, BASIS_NO_BUYER, BASIS_NOT_PRICED = "buy order", "vendor", "no buyer", "not priced"
+#: ...and a fifth way (block 33, section 3a): a wallet currency's quantity more than the
+#: plans can spend today - the NOT KNOWN box with BEYOND_THE_PLANS in place of the coins.
+#: A basis is a switch for the page, never words on the screen.
+BASIS_BEYOND = "beyond the plans"
 VENDOR_MARK = "vendor"
 #: A thing that can be sold, with no buy order up that minute and nothing the
 #: vendor pays: no worth, and what sellers ask for one.
@@ -283,25 +288,57 @@ def _shared(key: tuple[Any, ...], make: Callable[[], str]) -> str:
     return found
 
 
-def currency_values(rates: Any) -> dict[int, float]:
-    """Copper per unit of every wallet currency the plans value (block 32, section 1;
-    THE list item 174): the smallest rung of each currency's ladder in the rates the
-    plans use (graph/currency-rates.json) - what its first units earn spent today.  The
-    smallest because a drop brings a few, a few hundred at most, and the ladder is read
-    from the bottom up: the first units earn the most, and the plans' own value of that
-    many (``CurrencyRate.value_of``) is exactly this rung's rate times them.  Coin is
-    gold, and a currency with no figure has none here."""
-    out: dict[int, float] = {}
-    for cid, rate in (getattr(rates, "rates", None) or {}).items():
-        if int(cid) == 1 or not getattr(rate, "known", False):
-            continue
-        rungs = sorted((r for r in rate.rungs if r.spent), key=lambda r: r.amount)
-        if rungs:
-            out[int(cid)] = rungs[0].value / rungs[0].spent
-    return out
+class CurrencyValues:
+    """The plans' own gold value of every wallet currency (block 33, section 3a; THE list
+    item 174; his words of 28 September 10:31: "the same gold value the plans give"): the
+    whole ladder of each currency in the rates the plans use (graph/currency-rates.json),
+    read exactly as the plans read it - ``CurrencyRate.value_of``: the first N units earn
+    what the rungs say from the bottom up, marginal inside a rung, and None beyond the most
+    that can be spent today (never an extrapolation, never the smallest rung times N).
+    Block 32 took the smallest rung's rate times the quantity, which is the plans' value
+    only inside that rung: Karma +50,000 read 109g 35s 16c where the plans say 17g 72s 27c.
+    ``value_of`` walks the rungs in file order, as the plans do; no sort here, because the
+    target is equality with the plans.  Coin is gold and is not here; a currency with no
+    figure is not here."""
+
+    def __init__(self, rates: Any) -> None:
+        # ONE copy first: the plan-pricing thread and the exchange follower put new
+        # ladders into that dict in place (graph/factory.py ensure_rates, follow_the_exchange);
+        # dict(d) is one step under the GIL, walking the live dict is not.  A ladder itself
+        # is replaced whole, never changed, so value_of on a held one is safe.
+        held = dict(getattr(rates, "rates", None) or {})
+        self.rates: dict[int, Any] = {int(cid): rate for cid, rate in held.items()
+                                      if int(cid) != 1 and getattr(rate, "known", False)}
+        #: What says the values moved: every known ladder's (amount, spent, value) rungs, by
+        #: currency, in one hashable tuple (``graph.currencies.rungs_of``).  It changes when
+        #: any rung of any currency changes or a currency gains or loses a figure; it does
+        #: not change when only priced_from, worked_at or spent_prices change.
+        self.mark: tuple = tuple((cid, tuple(tuple(rung) for rung in rungs_of(rate)))
+                                 for cid, rate in sorted(self.rates.items()))
+
+    def worth(self, currency_id: Any, quantity: Any) -> int | None:
+        """sign(quantity) times value_of(|quantity|): a spent row below nought, as a Coin
+        row is; None where no figure, or beyond the capacity."""
+        rate = self.rates.get(int(currency_id or 0))
+        if rate is None:
+            return None
+        value = rate.value_of(abs(int(quantity)))
+        return None if value is None else (value if int(quantity) >= 0 else -value)
+
+    def beyond(self, currency_id: Any, quantity: Any) -> bool:
+        """More than the plans can spend today: a figure exists and |quantity| is past
+        ``CurrencyRate.capacity``."""
+        rate = self.rates.get(int(currency_id or 0))
+        return rate is not None and abs(int(quantity)) > rate.capacity
 
 
-def row_of(event: Event, verdict: Verdict, values: Mapping[int, float] | None = None) -> dict[str, Any]:
+def currency_values(rates: Any) -> CurrencyValues:
+    """The plans' values of the wallet currencies (``CurrencyValues``) out of the rates
+    the plans use; an empty one for no rates."""
+    return CurrencyValues(rates)
+
+
+def row_of(event: Event, verdict: Verdict, values: Any = None) -> dict[str, Any]:
     """One row of Black Box's, in the words the board uses."""
     at = event.occurred_at
     return {
@@ -325,12 +362,15 @@ def row_of(event: Event, verdict: Verdict, values: Mapping[int, float] | None = 
         # A row that is not a drop - swapped, taken out of a piece - is not a
         # gain: no amount in the worth column (block 19, section 2).
         # A thing bought on the trading post shows what was paid (block 19, 5).
+        # A wallet currency is worth what the plans say that many are worth (block 33,
+        # section 3a); more than the plans can spend today has no worth, and says so.
         "worth": (verdict.worth if verdict.worth is not None
                   else None if verdict.kind in NOT_A_DROP_KINDS else _worth(event, values)),
         "worth_text": ("" if verdict.worth is not None
                        else NO_WORTH_NOT_A_DROP if verdict.kind in NOT_A_DROP_KINDS else _worth_text(event, values)),
         # The one pricing's basis, said on the row (block 24, section 1): "vendor"
-        # before the coins (block 32, section 1), or no buyer waiting and what sellers ask.
+        # before the coins (block 32, section 1), no buyer waiting and what sellers ask,
+        # or the NOT KNOWN box for a currency beyond the plans (block 33, section 3a).
         "basis": _basis(event, verdict, values),
         "sell": (event.sell_copper if verdict.worth is None and verdict.kind not in NOT_A_DROP_KINDS
                  and event.price_basis == NO_BUYER_BASIS else None),
@@ -361,14 +401,22 @@ def row_of(event: Event, verdict: Verdict, values: Mapping[int, float] | None = 
     }
 
 
-def _currency_worth(event: Any, values: Mapping[int, float] | None) -> int | None:
-    """A wallet currency's worth: how many came, times the gold value the plans give one
-    of it (``currency_values``); None where no figure is on record."""
-    per_unit = (values or {}).get(int(event.entity_id or 0)) if event.entity_kind == "currency" else None
-    return None if per_unit is None else int(round(int(event.quantity) * per_unit))
+def _currency_worth(event: Any, values: Any) -> int | None:
+    """A wallet currency's worth: what the plans say that many are worth
+    (``CurrencyValues.worth``, the whole ladder); None where no figure is on record, or
+    where the quantity is more than the plans can spend today."""
+    if values is None or event.entity_kind != "currency":
+        return None
+    return values.worth(event.entity_id, event.quantity)
 
 
-def _worth(event: Any, values: Mapping[int, float] | None = None) -> int | None:
+def _currency_beyond(event: Any, values: Any) -> bool:
+    """A wallet currency with a figure whose quantity is past the ladder's capacity
+    (block 33, section 3a): the NOT KNOWN box, never the smallest rung times it."""
+    return values is not None and event.entity_kind == "currency" and values.beyond(event.entity_id, event.quantity)
+
+
+def _worth(event: Any, values: Any = None) -> int | None:
     if event.is_coin:
         return int(event.quantity)
     if event.entity_kind == "currency":
@@ -376,19 +424,22 @@ def _worth(event: Any, values: Mapping[int, float] | None = None) -> int | None:
     return event.worth
 
 
-def _worth_text(event: Any, values: Mapping[int, float] | None = None) -> str:
+def _worth_text(event: Any, values: Any = None) -> str:
     if event.is_coin:
         return ""
     if event.entity_kind == "currency":
-        # Just the value in gold (his words, 28 September): nothing after the coins.
-        return "" if _currency_worth(event, values) is not None else A_WALLET_CURRENCY
+        # Just the value in gold (his words, 28 September): nothing after the coins; the
+        # box's words where the plans cannot spend that many today (block 33, section 3a).
+        if _currency_worth(event, values) is not None:
+            return ""
+        return BEYOND_THE_PLANS if _currency_beyond(event, values) else A_WALLET_CURRENCY
     if event.worth is None and event.price_basis == NO_BUYER_BASIS and event.sell_copper:
         return NO_BUYER.format(sell=format_gold(int(event.sell_copper)))
     return NOT_PRICED if event.worth is None else ""
 
 
-def _basis(event: Any, verdict: Verdict, values: Mapping[int, float] | None = None) -> str:
-    """Which of the four ways the worth cell is drawn (block 24, section 1)."""
+def _basis(event: Any, verdict: Verdict, values: Any = None) -> str:
+    """Which of the five ways the worth cell is drawn (block 24, section 1; block 33, 3a)."""
     if verdict.worth is not None:
         return BASIS_BUY_ORDER                       # what was paid: the coins, as ever
     if verdict.kind in NOT_A_DROP_KINDS:
@@ -397,6 +448,8 @@ def _basis(event: Any, verdict: Verdict, values: Mapping[int, float] | None = No
         return BASIS_BUY_ORDER                       # a Coin row is worth its own amount
     if event.entity_kind == "currency" and _currency_worth(event, values) is not None:
         return BASIS_BUY_ORDER                       # the coins and nothing after them (block 32, 1)
+    if _currency_beyond(event, values):
+        return BASIS_BEYOND                          # more than the plans can spend today (block 33, 3a)
     if event.entity_kind == "item" and event.worth is not None:
         return BASIS_VENDOR if event.price_basis == VENDOR_BASIS else BASIS_BUY_ORDER
     if event.entity_kind == "item" and event.price_basis == NO_BUYER_BASIS and event.sell_copper:
@@ -627,7 +680,7 @@ def build(feed: Sequence[tuple[str, Sequence[tuple[Event, Verdict]]]] = (), *,
           swapped: bool = False, bad_date: str = "", unreachable: str = "",
           live: bool = False, assembled: MutableMapping[str, tuple[Any, list[dict[str, Any]]]] | None = None,
           built_from: Mapping[str, Any] | None = None,
-          values: Mapping[int, float] | None = None) -> dict[str, Any]:
+          values: Any = None) -> dict[str, Any]:
     """The whole screen for a range of days and the four controls.
 
     ``feed`` is each day in the range with what Black Box recorded that day,
@@ -635,11 +688,13 @@ def build(feed: Sequence[tuple[str, Sequence[tuple[Event, Verdict]]]] = (), *,
     folded into the day it happened on.
 
     ``assembled`` holds a day's rows as they were put together, by what they were built
-    from (``built_from``, per day): a past day whose reading has not moved is
+    from (``built_from``, per day, and the mark of the plans' values its currency rows
+    were worth by - ``CurrencyValues.mark``): a past day whose reading has not moved is
     not assembled again (block 22, section 4) - 47,812 rows of 16 to 24
     September took 1.7 s on every call - and the filters, the search and the
     floor still run over every row.  A day ``built_from`` does not name (today)
-    is assembled every time.
+    is assembled every time.  ``values``: the plans' values of the wallet currencies
+    (``CurrencyValues``) the rows are worth by.
     """
     since = since or today(now)
     until = until or since
@@ -769,7 +824,8 @@ __all__ = ["SUBLINE_LIVE", "SUBLINE_SWITCH", "COPY_CHIP", "COPY_CHIP_TITLE", "da
            "ON_THIS_PC", "MISSING", "nothing_between", "NOTHING_BETWEEN", "BLACK_BOX_BEGINS",
            "OUR_TRADES_BEGIN", "AFTER_TODAY", "NOT_A_DATE", "WRONG_WAY_ROUND",
            "FILTERS", "COLUMNS", "UNDER", "ALL", "DROPS", "SALES", "COINS", "NOT_PRICED",
-           "BASIS_BUY_ORDER", "BASIS_VENDOR", "BASIS_NO_BUYER", "BASIS_NOT_PRICED", "VENDOR_MARK", "NO_BUYER",
+           "BASIS_BUY_ORDER", "BASIS_VENDOR", "BASIS_NO_BUYER", "BASIS_NOT_PRICED", "BASIS_BEYOND", "VENDOR_MARK",
+           "NO_BUYER", "BEYOND_THE_PLANS", "CurrencyValues",
            "COUNT", "DAY_ALL", "DAY_SOME", "DAY_CAPPED", "READ_AT", "NO_ARCHIVE", "NOTHING_MATCHES", "COMPASS_RECORD",
            "FOLD_AT", "MORE", "FOLDED_TODAY", "FOLDED_THAT_DAY", "USE_THESE_DATES", "more_words", "folded_words",
            "count_words",

@@ -143,6 +143,11 @@ NO_MAP_NAME = "not on record"
 #: plays: nothing said where he stood, so its map goes in the NOT KNOWN box
 #: (block 17, section 7), with this said on the box's hover.
 NO_MAP_HEARD = "heard while the window on the PC that plays was closed: nothing said where you stood"
+#: A Drops row of a wallet currency whose quantity is more than the plans can spend today
+#: through priced routes (``CurrencyRate.value_of`` None): its worth goes in the NOT KNOWN
+#: box in place of the coins (block 33, section 3a) - never a blank, never the smallest
+#: rung times the quantity.  The block's words, exactly.
+BEYOND_THE_PLANS = "more than the plans can spend today"
 #: A Drops row whose magic find nothing recorded - a trade, or a row with no
 #: number - in the "magic find" column (block 17, section 8; his words).
 NO_MAGIC_FIND = "not recorded"

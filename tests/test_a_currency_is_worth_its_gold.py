@@ -4,6 +4,12 @@ and the word "vendor" stands before the coins (THE list items 174 and 176).
 His words, 28 September: "2. Yes" to the same gold value the plans give that currency, then
 "Just the value in gold and that's it."; "Keep the vendor wording", "But you should put the
 vendor word on the left side of the coin so all the coins line up."
+
+Block 33, section 3 made the value the plans' own - the whole ladder through
+``CurrencyRate.value_of``, never the smallest rung's rate times the quantity - so every
+expected number here is ``value_of`` on the fixture, and the fixture's ladders are written
+ASCENDING as his real file is (``value_of`` walks the rungs in file order; the Festival Token
+ladder here listed its 10,000 rung first and answered 2,700 for 27 where the plans say 3,333).
 """
 
 from __future__ import annotations
@@ -23,8 +29,8 @@ ROOT = Path(__file__).resolve().parent.parent
 def rates() -> CurrencyRates:
     return CurrencyRates({
         1: CurrencyRate(1, "Coin", "coin", [Rung(1000, 1000, 1000, ("gold is gold",))]),
-        50: CurrencyRate(50, "Festival Token", "derived", [Rung(10000, 9000, 900000, ("b",)),
-                                                            Rung(1000, 1000, 123456, ("a",))]),
+        50: CurrencyRate(50, "Festival Token", "derived", [Rung(1000, 1000, 123456, ("a",)),
+                                                            Rung(10000, 9000, 900000, ("b",))]),
         2: CurrencyRate(2, "Karma", "derived", [Rung(1000, 987, 21586, ("k",)), Rung(10000, 9870, 200000, ("k",))]),
         30: CurrencyRate(30, "PvP League Ticket", "unknown", [], waiting=["no route"]),
     })
@@ -36,24 +42,26 @@ def a_row(entity: int, quantity: int, name: str, kind: str = "currency") -> Even
 
 
 class TheValuesTests(unittest.TestCase):
-    def test_the_smallest_rung_per_unit_and_no_coin_and_no_unknown(self) -> None:
+    def test_every_known_ladder_and_no_coin_and_no_unknown(self) -> None:
         values = screen.currency_values(rates())
-        self.assertEqual({50, 2}, set(values))
-        self.assertAlmostEqual(123.456, values[50])                     # the 1,000 rung, not the 10,000
-        self.assertAlmostEqual(21586 / 987, values[2])
+        self.assertEqual({50, 2}, set(values.rates))
+        self.assertEqual(123456, values.worth(50, 1000), "the 1,000 rung whole")
+        self.assertEqual(rates().get(50).value_of(27), values.worth(50, 27))
 
     def test_it_is_what_the_plans_value_that_many_at(self) -> None:
         karma = rates().get(2)
-        for quantity in (1, 260, 987):
-            self.assertEqual(karma.value_of(quantity),
-                             int(round(quantity * screen.currency_values(rates())[2])))
+        values = screen.currency_values(rates())
+        for quantity in (1, 260, 987, 5000, 9870):
+            self.assertEqual(karma.value_of(quantity), values.worth(2, quantity), quantity)
+        self.assertEqual(102187, values.worth(2, 5000), "the ladder read up, not 5,000 times the 1,000 rung's rate")
 
 
 class TheRowTests(unittest.TestCase):
     def test_a_festival_token_row_is_its_coins_and_nothing_after(self) -> None:
         row = screen.row_of(a_row(50, 27, "Festival Token"), Verdict(KIND_CURRENCY, says="opened: Zephyrite Supply Box"),
                             screen.currency_values(rates()))
-        self.assertEqual(int(round(27 * 123.456)), row["worth"])
+        self.assertEqual(rates().get(50).value_of(27), row["worth"])
+        self.assertEqual(3333, row["worth"])
         self.assertEqual("", row["worth_text"])
         self.assertEqual(screen.BASIS_BUY_ORDER, row["basis"])
 
@@ -68,7 +76,8 @@ class TheRowTests(unittest.TestCase):
     def test_a_currency_spent_is_worth_its_gold_below_nought_as_coin_is(self) -> None:
         row = screen.row_of(a_row(2, -4998, "Karma"), Verdict(KIND_SPENT, says="spent 4,998 Karma"),
                             screen.currency_values(rates()))
-        self.assertEqual(int(round(-4998 * 21586 / 987)), row["worth"])
+        self.assertEqual(-rates().get(2).value_of(4998), row["worth"])
+        self.assertEqual(-102146, row["worth"])
 
     def test_coin_and_items_are_as_they_were(self) -> None:
         values = screen.currency_values(rates())
@@ -97,7 +106,10 @@ class TheRowTests(unittest.TestCase):
 class TheWindowAndThePageTests(unittest.TestCase):
     def test_every_drops_row_the_window_builds_is_valued(self) -> None:
         source = (ROOT / "compass" / "server.py").read_text(encoding="utf-8")
-        self.assertIn("row_of=self.drops_row_of", source)
+        # The day built whole is worth by the values pinned before its rows; every row
+        # landing after it by the window's values as they stand (block 33, section 3b).
+        self.assertIn("row_of=lambda e, v: screen.row_of(e, v, values)", source)
+        self.assertIn("kept.row_of = self.drops_row_of", source)
         self.assertNotIn("row_of=screen.row_of", source)
         self.assertEqual(2, source.count("values=self.currency_values())") + source.count("values=values,"))
 
