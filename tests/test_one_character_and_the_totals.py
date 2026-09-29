@@ -47,6 +47,11 @@ class OneCharactersRuns(unittest.TestCase):
                           for kind, rows in world.readings.items()}
         world.drops = [dict(row, character="Añá") for row in world.drops]
         study = world.study()
+        # The spelling comes from his characters record: the latest account read's own list (block 34, 1).
+        from tests.test_a_characters_runs_open_at_once import a_read
+
+        study.account_dir = world.root / "account"
+        a_read(study.account_dir / "2026-09-27", "200000", ["Añá", "Remamis"])
         self.assertEqual("Añá", screen.character_page(study, "Ana", T0 + 7200)["title"])
 
     def test_a_run_from_the_saved_logs_says_so(self) -> None:

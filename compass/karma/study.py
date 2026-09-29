@@ -31,7 +31,8 @@ import datetime as _dt
 import re
 from typing import Any, Iterable, Mapping, Sequence
 
-from .sources import KR_ITEM, Drops, Karma, Positions, Reference, character_names, fold_accents, is_placeholder
+from .sources import (KR_ITEM, Drops, Karma, Positions, Reference, character_names, fold_accents, is_placeholder,
+                      latest_account_read)
 from ..words import counted
 
 #: THE FIVE MAPS THAT DROP KARMIC RETRIBUTION (his word, 28 Sep 19:45: a known game fact; the wiki's
@@ -189,7 +190,9 @@ class Study:
         self.reference = reference
         self.account_dir = account_dir
         self._first_paid: dict[int, float] | None = None
-        self._characters: dict[str, dict[str, Any]] | None = None
+        self._characters: list[str] | None = None
+        #: The latest account read the names were read at (``latest_account_read``).
+        self._characters_mark = ""
         #: The moment the entry points work at (``at``): what pays is what the record said by then.
         self._moment = float("inf")
 
@@ -735,14 +738,20 @@ class Study:
         character, t, map_id = found
         return {"character": character, "t": t, "map_id": map_id, "live": (as_of - t) <= live_seconds}
 
+    def characters(self) -> list[str]:
+        """His characters record: every name of his latest account read's own list (THE CHARACTERS
+        RULE, block 34 section 1), read again whenever a later account read has landed - so a
+        character made or deleted shows at the next ask, without a restart."""
+        mark = latest_account_read(self.account_dir)
+        if self._characters is None or mark != self._characters_mark:
+            self._characters = character_names(self.account_dir)
+            self._characters_mark = mark
+        return list(self._characters)
+
     def record_name(self, plain: str) -> str | None:
         """The name exactly as his characters record spells it, found by its letters without accents
         ("Don Ramon" -> the record's own spelling); None when not exactly one name reads so."""
-        if self._characters is None:
-            self._characters = character_names(self.account_dir)
-        names = set(self._characters) | set(self.positions.characters()) | set(self.karma.addon_kills) \
-            | set(self.karma.log_kills) | {d.character for d in self.drops.kr}
-        hits = sorted(n for n in names if fold_accents(n) == fold_accents(plain))
+        hits = sorted(n for n in self.characters() if fold_accents(n) == fold_accents(plain))
         return hits[0] if len(hits) == 1 else None
 
     def kr_item_karma(self) -> dict[str, Any]:

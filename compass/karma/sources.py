@@ -650,43 +650,66 @@ def fold_accents(name: str) -> str:
     return "".join(c for c in unicodedata.normalize("NFKD", str(name)) if not unicodedata.combining(c)).lower()
 
 
-def character_names(account_dir: str | os.PathLike[str] | None, *, days_back: int = 4) -> dict[str, dict[str, Any]]:
-    """His characters record: the newest "character" row of each name in the account reads, newest
-    first, stopping once names stop being new - at the first read holding characters that names no
-    new one (block DR2, section 6).  Every read of his characters holds all of them, so that is the
-    second such read: a few files, never the 682 of four days that the picture's "30 names or more"
-    read for his 28 characters on every first opening of a character's runs (3.95 s of 3.98)."""
+def _account_reads(account_dir: str | os.PathLike[str] | None) -> Iterable[Path]:
+    """His account reads, the latest first: day folder by day folder, file by file."""
     if not account_dir:
-        return {}
+        return
     root = Path(account_dir)
     try:
-        days = sorted((d.name for d in root.iterdir() if d.is_dir()), reverse=True)[:days_back]
+        days = sorted((d for d in root.iterdir() if d.is_dir()), key=lambda d: d.name, reverse=True)
     except OSError:
-        return {}
-    out: dict[str, dict[str, Any]] = {}
+        return
     for day in days:
-        for path in sorted((root / day).glob("*.jsonl.gz"), reverse=True):
-            held = new = 0
-            try:
-                with gzip.open(path, "rt", encoding="utf-8") as handle:
-                    for line in handle:
-                        if '"character"' not in line:
-                            continue
-                        try:
-                            row = json.loads(line)
-                        except ValueError:
-                            continue
-                        if row.get("kind") == "character" and row.get("name"):
-                            held += 1
-                            if row["name"] not in out:
-                                out[row["name"]] = row
-                                new += 1
-            except (OSError, EOFError):
-                continue
-            if held and not new:
-                return out                              # names stopped being new
-    return out
+        try:
+            files = sorted(day.glob("*.jsonl.gz"), key=lambda p: p.name, reverse=True)
+        except OSError:
+            continue
+        yield from files
+
+
+def latest_account_read(account_dir: str | os.PathLike[str] | None) -> str:
+    """The name of his latest account read ("2026-09-29/152415-d9cfaa4b.jsonl.gz"), "" when there is none:
+    what tells the study his characters record may have moved (a directory listing or two)."""
+    for path in _account_reads(account_dir):
+        return f"{path.parent.name}/{path.name}"
+    return ""
+
+
+def _characters_row(path: Path) -> list[str] | None:
+    """The names of a read's own "characters" row (``{"kind": "area", "area": "characters", "observed": true,
+    "names": [...], "count": N}``), or None when the read carries no such row - an account read between
+    two reads of his characters, or one whose characters could not be read."""
+    try:
+        with gzip.open(path, "rt", encoding="utf-8") as handle:
+            for line in handle:
+                if '"area"' not in line or '"characters"' not in line:
+                    continue
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(row, dict) and row.get("kind") == "area" and row.get("area") == "characters":
+                    names = row.get("names")
+                    if row.get("observed") and isinstance(names, list):
+                        return [str(name) for name in names]
+                    return None
+    except (OSError, EOFError):
+        return None
+    return None
+
+
+def character_names(account_dir: str | os.PathLike[str] | None) -> list[str]:
+    """His characters record (THE CHARACTERS RULE, block 34 section 1; his word of 29 Sep 11:01): every name
+    of the "characters" row of his latest account read that carries one - the read holds the whole list
+    of his characters, even when one of its character rows is missing - and nothing else.  The reads
+    are walked from the latest back only until the first that carries the row: no count of days, no
+    count of names, no rule of its own.  No read carries it: no names."""
+    for path in _account_reads(account_dir):
+        names = _characters_row(path)
+        if names is not None:
+            return names
+    return []
 
 
 __all__ = ["KR_ITEM", "KARMA", "Positions", "Reading", "Karma", "Kill", "Drops", "Drop", "Reference",
-           "fold_accents", "character_names", "is_placeholder"]
+           "fold_accents", "character_names", "latest_account_read", "is_placeholder"]
