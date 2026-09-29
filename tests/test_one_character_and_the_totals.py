@@ -98,7 +98,8 @@ class TheTotals(unittest.TestCase):
                          by_map["headers"])
         self.assertEqual(["Sandswept Isles"], [r["map"] for r in by_map["rows"]], "Bitterfrost Frontier pays nothing")
         self.assertEqual(("35", "21", "60%", "0"), tuple(by_map["rows"][0][k] for k in ("kills", "kr", "per", "karma")))
-        self.assertEqual(["1 {KR}dropped too long before the next kill to be tied to it. They count for the map but "
+        # One, singular (block DR2, section 3).
+        self.assertEqual(["1 {KR}dropped too long before the next kill to be tied to it. It counts for the map but "
                           "for no creature.",
                           "No karma yet: none of them has been double-clicked. Each one gives 200 {karma}."],
                          by_map["notes"])
