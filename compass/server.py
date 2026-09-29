@@ -103,7 +103,8 @@ def _maybe_int(value: Any) -> int | None:
 WEB_DIR = Path(__file__).parent / "web"
 #: The addresses of the page's own tabs: each is served the one page, which
 #: opens the tab the address names (block 13, section 1d).
-PAGE_ADDRESSES = ("/item", "/projects", "/command", "/market", "/gem-store", "/drops", "/settings")
+PAGE_ADDRESSES = ("/item", "/projects", "/command", "/market", "/gem-store", "/drops", "/diminishing-returns",
+                  "/settings")
 SPANS: dict[str, _dt.timedelta | None] = {
     "1h": _dt.timedelta(hours=1), "6h": _dt.timedelta(hours=6), "12h": _dt.timedelta(hours=12), "1d": _dt.timedelta(days=1),
     "7d": _dt.timedelta(days=7), "30d": _dt.timedelta(days=30), "1y": _dt.timedelta(days=365), "all": None,
@@ -1923,6 +1924,8 @@ class AppState:
                  ("the plans", self._warm_the_plans),
                  ("the gem store", lambda: self.gemstore_screen()),
                  ("the Drops tab", lambda: self.drops_screen()),
+                 # The Diminishing returns tab: its records read once, behind the screen (block DR1).
+                 ("the Diminishing returns tab", lambda: self.returns_screen()),
                  ("the flips", self._warm_the_flips))
         try:
             while True:
@@ -4656,10 +4659,73 @@ class AppState:
         except OSError as exc:                  # noqa: BLE001 - a line is not the screen
             self.log.debug("could not write when he last looked: %s", exc)
 
+    # ------------------------------------------ the Diminishing returns tab --
+
+    def returns_study(self) -> Any:
+        """The study over the records this PC reads (block DR1, sections 1 and 2), kept for the
+        window's life and read on as the records grow."""
+        with self.lock:
+            found = getattr(self, "_returns_study", None)
+            if found is None:
+                from .karma.study import study_for
+
+                found = self._returns_study = study_for(self.settings)
+                self._returns_lock = threading.Lock()
+            return found
+
+    def _returns(self, build: Callable[[Any, float], Any], now: float | None = None) -> Any:
+        """One answer of the tab, worked out as of the clock (or ``now``) from the records as far as
+        they have grown - one at a time: the study's records are read on while it works."""
+        study = self.returns_study()
+        with self._returns_lock:
+            started = time.perf_counter()
+            moved = study.refresh()
+            if moved and not getattr(self, "_returns_read", False):
+                self._returns_read = True
+                self.log.info("read the records of the Diminishing returns tab in %.1f s",
+                              time.perf_counter() - started)
+            return build(study, _dt.datetime.now().timestamp() if now is None else now)
+
+    def returns_screen(self, now: float | None = None) -> dict[str, Any]:
+        """The whole tab (block DR1, sections 4 and 5)."""
+        from .screens import returns as returns_screen
+
+        return self._returns(lambda study, at: returns_screen.page(study, at), now)
+
+    def returns_top(self, now: float | None = None) -> dict[str, Any]:
+        """The top panel alone: what the tab asks once a second while he is in the game and it is
+        the tab showing - the last 25 kills, the bars and the totals move as kills land."""
+        from .screens import returns as returns_screen
+
+        return self._returns(lambda study, at: {"top": returns_screen.top(study, at), "as_of": at}, now)
+
+    def returns_stamp(self, state: Path) -> str:
+        """What the tab rests on: the karma record (the master, and on the PC he plays on the add-on's
+        own files), the drop record, today's readings, and the clock's minute - "since then" grows
+        with it."""
+        from .karma.record import addon_folder, day_files
+        from .viewer import state_for_reading
+
+        marks = []
+        for folder in (state_for_reading(self.settings, "karma"), addon_folder(self.settings)[0]):
+            files = day_files(folder) if folder is not None else []
+            newest = files[-1] if files else None
+            try:
+                marks.append(f"{len(files)}:{newest.stat().st_size}" if newest is not None else "-")
+            except OSError:
+                marks.append("-")
+        for path in (state / "drops" / "drops.jsonl", state / "positions" / "latest.json"):
+            try:
+                marks.append(str(path.stat().st_mtime_ns))
+            except OSError:
+                marks.append("-")
+        marks.append(_dt.datetime.now().strftime("%Y%m%d%H%M"))
+        return "|".join(marks)
+
     # ------------------------------------------------------ what moved --
 
     #: The tabs, and what each one's screen depends on (block 15, section 4a).
-    TABS = ("command", "market", "gemstore", "projects", "drops", "settings", "map")
+    TABS = ("command", "market", "gemstore", "projects", "drops", "returns", "settings", "map")
 
     def stamps(self, *, showing: str = "") -> dict[str, Any]:
         """Per tab, the stamp of the newest thing that tab depends on: the
@@ -4722,6 +4788,8 @@ class AppState:
                                str(getattr(self, "_today_seq", 0)))),
             "settings": "|".join((mtime(state / "alerts" / "alerts.json"), mtime(state / "alerts" / "log.jsonl"))),
             "map": self.map_stamp(position),
+            # The Diminishing returns tab (block DR1, section 4).
+            "returns": AppState.returns_stamp(self, state),
         }
         said: dict[str, Any] = {"stamps": stamps, "at": _dt.datetime.now(tz=_dt.timezone.utc).isoformat()}
         if showing == "command":
@@ -7547,6 +7615,12 @@ class CompassHandler(BaseHTTPRequestHandler):
                         still_asked=self._still_asked)))
                 except CalledOff as exc:
                     state.log.info("%s", exc)
+            elif path == "/api/returns":
+                # The Diminishing returns tab (block DR1, sections 4 and 5), as of the clock.
+                self._json(state.stamped("returns", lambda: state.returns_screen()))
+            elif path == "/api/returns/top":
+                # ...and its top panel alone, asked once a second while he is in the game.
+                self._json(state.returns_top())
             elif path == "/api/map":
                 self._json(state.stamped("map", lambda: state.map_payload(query, now)))
             elif path == "/api/map/you":

@@ -80,6 +80,7 @@
     <button type="button" id="nav-gemstore">Gem store</button>
     <button type="button" id="nav-projects">Projects</button>
     <button type="button" id="nav-drops">Drops</button>
+    <button type="button" id="nav-returns">Diminishing returns</button>
     <button type="button" id="nav-settings">Settings</button>
   </div>
   <div class="search">
@@ -427,6 +428,22 @@
     </div>
   </section>
 
+  <!-- The Diminishing returns tab (block DR1): how much his kills are paying right now, every
+       character's last run and what it has done since, and under them by map and by creature.
+       Every word comes down in the payload; compass/web/returns.js arranges them. -->
+  <section id="returns" class="dr-page" hidden>
+    <div class="panel" id="dr-top">
+      <div class="panel-head" id="dr-head"><h2 id="dr-title"></h2>
+        <div class="subline" id="dr-sub"></div></div>
+      <div id="dr-body"></div>
+    </div>
+    <div class="panel" id="dr-table">
+      <div class="panel-head nohead"><div class="subline" id="dr-table-sub"></div></div>
+      <div id="dr-rows"></div>
+      <div id="dr-table-fold"></div>
+    </div>
+  </section>
+
   <section id="settings" hidden>
     <div class="panel"><div id="set-logon"></div></div>
     <div class="panel" id="set-keys-panel">
@@ -480,6 +497,7 @@
 <script type="compass/page" src="/static/market.js"></script>
 <script type="compass/page" src="/static/gemstore.js"></script>
 <script type="compass/page" src="/static/drops.js"></script>
+<script type="compass/page" src="/static/returns.js"></script>
 <script type="compass/page" src="/static/alerts.js"></script>
 <script type="compass/page" src="/static/projects.js"></script>
 <script type="compass/page" src="/static/map.js"></script>

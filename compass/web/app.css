@@ -1225,3 +1225,49 @@ dialog .err{color:var(--down);font-size:12px}
 .maplines .mapline.elsewhere { color: var(--map-pin); }
 
 .maplines .mapline.follow { color: var(--map-you); font-weight: 600; }
+
+/* The Diminishing returns tab (block DR1, section 4): the approved pages' own rules (the picture's
+   dr.css, fifth pass), after the product's.  Every colour is a token; nothing is drawn under 11 px. */
+/* "Karmic Retribution" and its icon never split across two lines. */
+.nowrap,.keep{white-space:nowrap}
+.dr-page .gicon{vertical-align:middle}
+/* the icon stands inside words here, so it keeps its 6 px after it - and none when a full stop or comma follows it */
+.dr-page .nowrap > .gicon{margin-right:6px}
+.dr-page .nowrap.tight > .gicon{margin-right:0}
+/* A panel whose description stands without a heading keeps the same line without the pull-up. */
+.panel-head.nohead .subline{margin-top:0}
+/* The top panel's lines: one rhythm - every line the same height and the same gap, with or without an icon. */
+.dr-line{font-size:13px;line-height:30px;min-height:30px;margin:0 0 6px}
+.dr-line.muted{color:var(--muted)}
+.dr-headline{font-size:17px;line-height:30px;margin:4px 0 0}
+.dr-fresh{font-size:12px;color:var(--muted);line-height:18px;margin:0 0 10px}
+.dr-caption{color:var(--muted);font-size:12px;line-height:18px;margin:0 0 6px}
+/* The bars: ONE scale on every row and on the top panel (100% = 50 px, 116% = 58 px).  The labels sit in
+   their own row under the bars at 11 px or more, centred under their bar; when two would touch only every
+   second (or third...) bar is labelled.  The filling block's label runs right from its bar. */
+.drbars{display:flex;align-items:flex-end;gap:6px;border-bottom:1px solid var(--line)}
+.drbars .drbar{flex:1 1 0;min-width:0;max-width:72px;background:var(--accent);border-radius:2px 2px 0 0}
+.drbars .drbar.filling{background:var(--line)}
+.drbars .drbar.zero{background:var(--muted);border-radius:0}
+.drlabels{display:flex;gap:6px;height:18px}
+.drlabels .drlab{flex:1 1 0;min-width:0;max-width:72px;position:relative}
+.drlabels .drlab span{position:absolute;left:50%;top:2px;transform:translateX(-50%);white-space:nowrap;
+                      font-size:12px;line-height:14px;color:var(--muted)}
+.drlabels .drlab.last span{left:0;transform:none}
+.drlabels .drlab.off span{visibility:hidden}
+.small .drbars,.small .drlabels{gap:2px}
+.small .drlabels .drlab span{font-size:11px}
+.dr-totals,.dr-before{font-size:13px;line-height:30px;color:var(--muted);margin:6px 0 0}
+/* The two tiers of "Since then" and "Before it": the plain line in normal text, the detail under it, muted. */
+.tier-plain{color:var(--text);line-height:19px}
+.tier-detail{color:var(--muted);font-size:12px;line-height:18px}
+/* The characters table: the Drops tab's own row (.drow) and header (.drow.head, muted, 12 px). */
+.dr-t .c-char{flex:0 0 122px;font-weight:600}
+.dr-t .c-last{flex:0 0 184px}
+.dr-t .c-ended{flex:0 0 240px;line-height:19px}
+.dr-t .c-run{flex:0 0 186px;line-height:19px}
+.dr-t .c-since{flex:1 1 300px;min-width:0;padding:3px 0}
+.dr-t .c-notknown{flex:1 1 auto;min-width:0;white-space:nowrap;color:var(--muted)}
+.dr-t .c-notknown .notknown{cursor:default;margin-left:4px}
+.drow.head .gicon{width:22px;height:22px;flex-basis:22px}
+.dr-page .drow.head{align-items:baseline}

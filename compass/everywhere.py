@@ -163,6 +163,14 @@ NO_TIME = "no time on record"
 #: ...and a meta the wiki says has no timer at all: players start it.  Never "no
 #: time on record" there, which says a schedule forgot something (block 12, 6d).
 NO_TIMER = "no timer: players start it"
+#: The Diminishing returns tab (block DR1; the approved pages of 28 September): a character
+#: whose Karmic Retribution all came before the first kill any record counted has no run to
+#: show, and the NOT KNOWN box says why.  ``{day}``: the first kill on record ("23 Sep").
+NO_KILL_COUNTS = "Kills were not counted before {day}, so there is no run to show."
+#: ...and a species the game gives no name - ArcDPS's saved logs and the karma add-on name it
+#: only by a placeholder ("ch27033-5399"), and every other source was asked (THE GATE,
+#: tools/design-session/find_everywhere.py): it is said by its number, "species 27033".
+NO_SPECIES_NAME = "(the game gives it no name)"
 
 
 def no_time(meta: str = "", on_a_timer: bool = True) -> str:
@@ -181,7 +189,7 @@ SENTENCES: tuple[str, ...] = (NOT_KNOWN_ROW, NOT_KNOWN_COST, NOT_KNOWN_UNLOCK, C
                               NO_STORE_PRICE, NO_STORE_DATES,
                               NOT_KNOWN_WHERE,
                               "nothing in the data says where this comes from",
-                              NOT_KNOWN_HOW, NOT_KNOWN_ORDINARY)
+                              NOT_KNOWN_HOW, NOT_KNOWN_ORDINARY, NO_KILL_COUNTS, NO_SPECIES_NAME)
 
 def store_price_unknown(asked: Iterable[str]) -> str:
     """"no price on record yet" - said only once every place a price is kept was asked.
@@ -1579,6 +1587,7 @@ def _who(words: str) -> str:
 __all__ = ["Everywhere", "Way", "Ingredient", "SENTENCES", "NOT_KNOWN_ROW", "NOT_KNOWN_COST",
            "PartThatOpens",
            "NOT_KNOWN_UNLOCK", "CANNOT_TELL", "NO_TIME", "NO_TIMER", "no_time", "NO_STORE_PRICE",
+           "NO_KILL_COUNTS", "NO_SPECIES_NAME",
            "NO_STORE_DATES", "NO_DISCOUNT", "STORE_PRICE_SOURCES",
            "STORE_DATE_SOURCES", "store_price_unknown", "store_dates_unknown",
            "NO_BOX_CONTENTS", "BOX_CONTENT_SOURCES", "box_contents_unknown", "BoxContents", "Box", "BoxPart",

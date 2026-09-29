@@ -12,6 +12,7 @@ your data", never a "working out ... plan"), and written as a PNG.
 
     python -m compass --config <scratch settings> serve --port 8791
     python tools/take_the_stills.py http://127.0.0.1:8791 "C:/.../stills"
+    python tools/take_the_stills.py http://127.0.0.1:8791 "C:/.../stills" 7-     (only the stills named so)
 
 Always a scratch settings file, never his own store.
 
@@ -247,6 +248,11 @@ SHOTS = [
         window.compassScreens.show("drops");
         if (window.compassDrops && window.compassDrops.open) window.compassDrops.open();
      """, "document.querySelectorAll('#drops .drow').length > 3 && " + SETTLED),
+    # The Diminishing returns tab (block DR1, section 4): its top panel and the characters table.
+    ("7-diminishing-returns.png", "/diminishing-returns", """
+        window.compassScreens.show("returns");
+        if (window.compassReturns && window.compassReturns.open) window.compassReturns.open();
+     """, "document.querySelectorAll('#returns #dr-rows .drow').length > 1 && " + SETTLED),
 ]
 
 
@@ -419,6 +425,9 @@ def take(base: str, into: Path, shots: list) -> int:
 def main() -> int:
     base = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8791"
     into = Path(sys.argv[2] if len(sys.argv) > 2 else ".")
+    # Only the stills whose names start with these, when any are named (block DR1): "7-" is the
+    # Diminishing returns tab alone.
+    only = tuple(sys.argv[3:])
     into.mkdir(parents=True, exist_ok=True)
     # Somebody already on the port, or an Edge still alive on this tool's own
     # profile, would take this run's pages: a second Edge on the same profile
@@ -441,7 +450,9 @@ def main() -> int:
                              f"--window-size={WIDTH},{HEIGHT}", "about:blank"],
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
-        return take(base, into, the_shots(base))
+        shots = the_shots(base) if not only else [shot for shot in SHOTS if shot is not PROJECTS
+                                                   and shot[0].startswith(only)]
+        return take(base, into, shots)
     finally:
         left = close_what_we_started(edge)
         print(f"the browser this run started is closed: {left} msedge process(es) left with the "
