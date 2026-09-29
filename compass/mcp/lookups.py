@@ -599,7 +599,62 @@ class LookUps:
             wanted = plain_key(filter)
             rows = [r for r in rows if wanted in plain_key(" ".join(str(v) for v in r.values()))]
         spoken = [_plain_sentence(area, rows, readings, self)]
+        # The game updates these lists only while he is logged in (block 34, section 9): before his first
+        # login since the reset they are the day's or the week's before, and nothing is counted yet.
+        stale, account = self.before_the_reset(area)
+        if stale:
+            said = [sentence for sentence, _, _ in stale]
+            older = {track: words_ for _, words_, track in stale}
+            rows = [{"section": "reset", "said": sentence, "last_modified": (account.value or {}).get("last_modified"),
+                     "the_list_is": words_} for sentence, words_, _ in stale] + [
+                {**r, "the_list_is": older[_track_of(r)]} if _track_of(r) in older else r for r in rows]
+            if area == "wizard's vault":
+                spoken = said + [_vault_words(rows, older)]
+            else:
+                words_ = older.get("", "")
+                spoken = said + [f"{words_[0].upper()}{words_[1:]} list: " + _plain_list_words(area, spoken[0])]
+            readings = readings + [account]
         return _answer(spoken, rows, readings)
+
+    #: The areas the game updates only while he is logged in, by the reset that starts them again.
+    DAILY_AREAS = ("world bosses", "map chests", "dungeons", "daily crafting")
+    WEEKLY_AREAS = ("raids",)
+
+    def before_the_reset(self, area: str, now: Any = None) -> tuple[list[tuple[str, str, str]], Reading | None]:
+        """Each reset this area's list starts again at that the account has not been logged in since:
+        (the sentence, "yesterday's" or "last week's", the track - "daily", "weekly", or "" for an area of
+        one list), and the account's reading.  Empty when he has logged in since (the count as ever), or when
+        nothing says when he last did."""
+        from ..everywhere import NOT_SINCE_DAILY_RESET, NOT_SINCE_WEEKLY_RESET
+        from .live import _parse
+        from .unlocks import _now, last_daily_reset, last_weekly_reset
+
+        if area in self.DAILY_AREAS:
+            tracks = [("", False)]
+        elif area in self.WEEKLY_AREAS:
+            tracks = [("", True)]
+        elif area == "wizard's vault":
+            tracks = [("daily", False), ("weekly", True)]
+        else:
+            return [], None
+        account = self.read("account")
+        changed = _parse(str((account.value or {}).get("last_modified") or "")) if isinstance(account.value, Mapping) \
+            else None
+        if changed is None:
+            return [], account
+        now = now or _now()
+        out = []
+        for track, weekly in tracks:
+            reset = last_weekly_reset(now) if weekly else last_daily_reset(now)
+            if changed >= reset:
+                continue
+            local = reset.astimezone()
+            if weekly:
+                out.append((NOT_SINCE_WEEKLY_RESET.format(day=local.strftime("%A"), clock=local.strftime("%H:%M")),
+                            "last week's", track))
+            else:
+                out.append((NOT_SINCE_DAILY_RESET.format(clock=local.strftime("%H:%M")), "yesterday's", track))
+        return out, account
 
     # -- (b) find anything by name ------------------------------------------------------
 
@@ -1343,6 +1398,36 @@ def _plain_rows(area: str, reading: Reading, look: LookUps) -> list[dict[str, An
     if isinstance(value, Mapping):
         return [{"section": area, **{k: v for k, v in value.items()}}]
     return [{"section": area, "value": value}]
+
+
+def _track_of(row: Mapping[str, Any]) -> str:
+    """Which of the Wizard's Vault's tracks a row is ("daily", "weekly"), or "" for any other row."""
+    section = str(row.get("section") or "")
+    for track in ("daily", "weekly"):
+        if section.startswith(f"Wizard's Vault {track}"):
+            return track
+    return ""
+
+
+def _vault_words(rows: Sequence[Mapping[str, Any]], older: Mapping[str, str]) -> str:
+    """The Wizard's Vault's tracks, each stale one said as the list it is (block 34, section 9)."""
+    parts = []
+    for track in ("daily", "weekly"):
+        row = next((r for r in rows if r.get("section") == f"Wizard's Vault {track}"), None)
+        if row:
+            label = f"{track} ({older[track]})" if older.get(track) else track
+            parts.append(f"{label} {row['meta_progress']} of {row['meta_complete']}")
+    return "Wizard's Vault: " + (words.listed(parts) if parts else "no objectives on record")
+
+
+def _plain_list_words(area: str, said: str) -> str:
+    """The list itself, after the reset sentence: "2 map chests, Convergence and Inner Nayos" out of "Done
+    today: 2 map chests, ..." (block 34, section 9)."""
+    for lead in ("Done today: ", "Raid encounters done this week: ", "Wizard's Vault: "):
+        if said.startswith(lead):
+            rest = said[len(lead):]
+            return f"{rest} raid encounters" if lead.startswith("Raid") else rest
+    return said
 
 
 def _plain_sentence(area: str, rows: list[dict[str, Any]], readings: Sequence[Reading], look: LookUps) -> str:

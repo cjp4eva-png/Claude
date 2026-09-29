@@ -820,6 +820,21 @@ def as_unsellable(event: Any) -> Any:
                    sell_copper=priced.sell)
 
 
+def repriced(event: Any, prices: Mapping[int, Any]) -> Any:
+    """A row of Compass's own record priced again from the newest prices read, by the one pricing of a drop -
+    as the record's rows are priced every time a day is read (block 34, section 8: a past day kept ready).  A
+    row of Black Box's archive keeps Black Box's price (its archive's own, with the vendor's); a row priced as
+    a thing that cannot be sold stays so (``tradable`` False: the vendor's price alone)."""
+    from dataclasses import replace
+
+    if getattr(event, "source", "") != COMPASS or event.entity_kind != "item" or event.entity_id is None:
+        return event
+    price = prices.get(int(event.entity_id)) if event.tradable else None
+    priced = drop_price(tradable=event.tradable, buy=getattr(price, "buy_price", None),
+                        sell=getattr(price, "sell_price", None), vendor=event.vendor_copper)
+    return replace(event, unit_price_copper=priced.unit, price_basis=priced.basis, sell_copper=priced.sell)
+
+
 def archive_priced(event: Any, vendor: Any) -> Any:
     """A row of Black Box's archive through the same pricing, ``drop_price`` (block 25,
     section 2, his "Yes" of 25 September): Black Box's own unit stands as what buyers pay

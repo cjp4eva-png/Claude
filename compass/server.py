@@ -3232,11 +3232,22 @@ class AppState:
         # holds rows already re-priced, keyed by the number that re-pricing gave it.
         values = self.currency_values()
         self.reprice_today_if_the_values_moved(values)
+        # The newest prices read, once for the whole question (block 34, section 8): a past day kept
+        # ready has its rows priced again from them.
+        prices = self._market_prices()
+        ready: dict[str, Any] = {}
         for day in wanted:
             if still_asked is not None and not still_asked():
                 raise CalledOff(f"the page called off the question for {since} to {until}")
             if day == today:
                 days[day] = self.today_kept()
+                continue
+            # A past day this window has not read yet, kept ready by a window before it (block 34,
+            # section 8): its index says which rows a search keeps, and nothing else of it is read.
+            kept_ready = self._ready_day(day, prices) if not self._day_held(day) else None
+            if kept_ready is not None:
+                ready[day] = kept_ready
+                days[day] = {"verdicts": [], **kept_ready.said}
                 continue
             try:
                 now_counted[day] = reader.archive.count(day)
@@ -3267,7 +3278,7 @@ class AppState:
         values_mark = values.mark
         built_from = {day: (id(said["verdicts"]), said.get("read_at"), said.get("counted"), said.get("record"),
                             said.get("trades_asked"), said.get("own_reads"), values_mark)
-                      for day, said in days.items() if day != today}
+                      for day, said in days.items() if day != today and day not in ready}
         with self.lock:
             assembled = getattr(self, "_drops_assembled", None)
             if assembled is None:
@@ -3278,6 +3289,7 @@ class AppState:
                 assembled[today] = (built_from[today], kept["rows"])
         built = screen.build(feed, since=since, until=until, which=which, search=search,
                              at_least=at_least, trades=ours, assembled=assembled, built_from=built_from, values=values,
+                             ready=ready, prices=prices,
                             recorded_by_day=recorded, read_at_by_day=read_at,
                             present=reader.archive.present,
                             unreachable=reader.archive.unreachable,
@@ -3508,9 +3520,60 @@ class AppState:
         # What the day holds is Black Box's rows and the record's own beyond the
         # ones both hold (block 17): never "2,584 of 2,578 recorded".
         ours_only = max(0, joined.get("record", 0) - joined.get("shared", 0))
-        return {"verdicts": verdicts, "read_at": now, "record": elsewhere, "archive_counted": counted_now,
+        said = {"verdicts": verdicts, "read_at": now, "record": elsewhere, "archive_counted": counted_now,
                 "own_reads": own_seq, "trades_asked": asked, "kept": bool(kept is not None and kept.taken),
                 "counted": (counted_now + ours_only) if counted_now is not None else (ours_only or None)}
+        if kept is not None and verdicts:
+            # ...and the past day kept ready beside its verdicts (block 34, section 8).
+            self._keep_ready(day, kept, verdicts, said)
+        return said
+
+    def _day_held(self, day: str) -> bool:
+        """Whether this window has read that day already."""
+        with self.lock:
+            return day in (getattr(self, "_drops_days", None) or {})
+
+    def _record_day_mark(self, day: str) -> str:
+        """The day's own lines of Compass's record - this PC's, and the published one on a viewer - as one
+        name, from the lines the window keeps as their bytes (block 34, section 8)."""
+        from .droprecord import record_path
+        from .readyday import record_mark
+
+        places = [(record_path(self.settings.storage.state_directory), "_record_kept")]
+        published = self.published_record_path()
+        if published is not None:
+            places.append((published, "_published_record_kept"))
+        lines = []
+        for path, cache in places:
+            kept = self._grown(path, cache)
+            lines.extend(raw for raw, on in zip(kept[1], kept[4]) if on == day)
+        return record_mark(lines)
+
+    def _ready_day(self, day: str, prices: Mapping[int, Any]) -> Any:
+        """A past day kept ready (``readyday``), while everything it was judged by is as it was; None and the
+        day is read as ever."""
+        from .readyday import key_of, take
+
+        try:
+            keeper = self._keeper(day, self.trades_asked_at(), prices)
+            if keeper is None:
+                return None
+            return take(self.settings.storage.state_directory, day, key_of(keeper.marks, self._record_day_mark(day)),
+                        prices)
+        except Exception as exc:                     # noqa: BLE001 - a day not ready is read as ever
+            self.log.debug("%s is not ready: %s", day, exc)
+            return None
+
+    def _keep_ready(self, day: str, keeper: Any, verdicts: Sequence[Any], said: Mapping[str, Any]) -> None:
+        """A past day just read, kept ready for the next window's first search (block 34, section 8)."""
+        from .readyday import keep, key_of
+
+        try:
+            keep(self.settings.storage.state_directory, day, key_of(keeper.marks, self._record_day_mark(day)),
+                 verdicts, {key: (value.isoformat() if hasattr(value, "isoformat") else value)
+                            for key, value in said.items() if key != "verdicts"}, keeper.looked_at())
+        except Exception as exc:                     # noqa: BLE001 - a day not kept is read whole next time
+            self.log.debug("could not keep %s ready: %s", day, exc)
 
     def _keeper(self, day: str, asked: Any, prices: Mapping[int, Any]) -> Any:
         """A past day's kept verdicts (``compass.judged``), under this PC's state folder: named

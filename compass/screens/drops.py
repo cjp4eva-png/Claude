@@ -338,6 +338,11 @@ def currency_values(rates: Any) -> CurrencyValues:
     return CurrencyValues(rates)
 
 
+def row_name(event: Event) -> str:
+    """The name a row goes by - what a search is matched against."""
+    return event.name or f"{event.entity_kind} {event.entity_id}"
+
+
 def row_of(event: Event, verdict: Verdict, values: Any = None) -> dict[str, Any]:
     """One row of Black Box's, in the words the board uses."""
     at = event.occurred_at
@@ -346,7 +351,7 @@ def row_of(event: Event, verdict: Verdict, values: Any = None) -> dict[str, Any]
         "time_full": _shared(("full", at), event.full_time),
         "day": _shared(("day", at), event.local_day),
         "icon": event.icon_url,
-        "name": event.name or f"{event.entity_kind} {event.entity_id}",
+        "name": row_name(event),
         # A currency has no rarity, and the board draws it with no border.
         "rarity": event.rarity,
         "currency": event.entity_kind == "currency",
@@ -680,7 +685,8 @@ def build(feed: Sequence[tuple[str, Sequence[tuple[Event, Verdict]]]] = (), *,
           swapped: bool = False, bad_date: str = "", unreachable: str = "",
           live: bool = False, assembled: MutableMapping[str, tuple[Any, list[dict[str, Any]]]] | None = None,
           built_from: Mapping[str, Any] | None = None,
-          values: Any = None) -> dict[str, Any]:
+          values: Any = None, ready: Mapping[str, Any] | None = None,
+          prices: Mapping[int, Any] | None = None) -> dict[str, Any]:
     """The whole screen for a range of days and the four controls.
 
     ``feed`` is each day in the range with what Black Box recorded that day,
@@ -695,6 +701,10 @@ def build(feed: Sequence[tuple[str, Sequence[tuple[Event, Verdict]]]] = (), *,
     floor still run over every row.  A day ``built_from`` does not name (today)
     is assembled every time.  ``values``: the plans' values of the wallet currencies
     (``CurrencyValues``) the rows are worth by.
+
+    ``ready`` (block 34, section 8): past days kept ready (``readyday.Ready``), by day - only the rows the
+    kind and the search keep are read, each priced again from ``prices`` (the newest read, one for the
+    whole search) and made a row as ever; the day's counts are the ones it was kept with.
     """
     since = since or today(now)
     until = until or since
@@ -711,20 +721,32 @@ def build(feed: Sequence[tuple[str, Sequence[tuple[Event, Verdict]]]] = (), *,
     # coin rows a fill cost, are not shown again (block 19, section 5) - folded by
     # the rows of their own day, so a day reads the same alone and among others
     # (block 25, section 4).
-    folds_of = {day: {key for _, verdict in verdicts for key in verdict.folds} for day, verdicts in feed}
+    folds_of = {day: ({key for _, verdict in verdicts for key in verdict.folds}
+                      if (ready or {}).get(day) is None else set(ready[day].folds)) for day, verdicts in feed}
     for day in list(ours):
         ours[day] = [row for row in ours[day] if not (row.get("fill") and row["fill"] in folds_of.get(day, ()))]
     for day, verdicts in feed:
+        kept_ready = (ready or {}).get(day)
         mark = (built_from or {}).get(day)
         held = assembled.get(day) if assembled is not None and mark is not None else None
-        if held is not None and held[0] == mark:
+        if kept_ready is not None:
+            # Only the rows the kind and the search keep, priced again from the newest prices read.
+            from ..readyday import repriced
+
+            rows = [row_of(repriced(event, prices or {}), verdict, values)
+                    for event, verdict in kept_ready.pairs(lambda kind: under(kind, which), search)]
+            looked_at = kept_ready.read
+        elif held is not None and held[0] == mark:
             rows = list(held[1])
+            looked_at = len(rows)
         else:
             rows = [row_of(event, verdict, values) for event, verdict in verdicts if verdict.kind != KIND_FOLDED]
+            looked_at = len(rows)
             if assembled is not None and mark is not None:
                 assembled[day] = (mark, list(rows))
         mine = ours.pop(day, [])
         rows.extend(mine)
+        looked_at += len(mine)
         rows.sort(key=lambda r: str(r.get("at") or ""), reverse=True)
         kept = [r for r in rows if matches(r, which=which, search=search, at_least=at_least)]
         if not kept:
@@ -732,14 +754,16 @@ def build(feed: Sequence[tuple[str, Sequence[tuple[Event, Verdict]]]] = (), *,
         drops = sum(1 for r in kept if r["kind"] == KIND_DROP)
         # What the day holds is both records together: counting only Black Box's
         # would put "719 of 706 recorded" on a day nothing was filtered out of.
-        recorded = recorded_on(counted.get(day), verdicts, mine)
+        recorded = (recorded_on(counted.get(day), verdicts, mine) if kept_ready is None else
+                    (int(counted[day]) if counted.get(day) is not None else kept_ready.read + kept_ready.folded)
+                    - kept_ready.folded + len(mine))
         shown_total += len(kept)
         drops_total += drops
         words = _day_words(day, now)
         days.append({
             "day": day, "words": words, "rows": kept, "shown": len(kept),
-            "recorded": recorded, "read": len(rows), "drops": drops,
-            "heading": _heading(words, len(kept), len(rows), recorded, drops,
+            "recorded": recorded, "read": looked_at, "drops": drops,
+            "heading": _heading(words, len(kept), looked_at, recorded, drops,
                                 read_at=str((read_at_by_day or {}).get(day) or "")),
             "read_at": str((read_at_by_day or {}).get(day) or ""),
             **_fold_of(kept, is_today=day == today(now)),
@@ -818,7 +842,8 @@ def waiting(words: str, *, since: str = "", until: str = "", which: str = ALL, s
     return said
 
 
-__all__ = ["SUBLINE_LIVE", "SUBLINE_SWITCH", "COPY_CHIP", "COPY_CHIP_TITLE", "day_heading", "build", "row_of", "waiting",
+__all__ = ["SUBLINE_LIVE", "SUBLINE_SWITCH", "COPY_CHIP", "COPY_CHIP_TITLE", "day_heading", "build", "row_of",
+           "row_name", "waiting",
            "recorded_on", "trade_row", "sale_words", "under", "matches", "subline",
            "source_words", "TITLE", "SUBLINE", "SUBLINE_WHAT", "SUBLINE_WHERE", "ON_THE_NAS",
            "ON_THIS_PC", "MISSING", "nothing_between", "NOTHING_BETWEEN", "BLACK_BOX_BEGINS",

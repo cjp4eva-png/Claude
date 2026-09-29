@@ -1661,7 +1661,10 @@ def _currency(event: Event, siblings: Sequence[Event], item_types: Mapping[int, 
                            says=f"exchanged for {swapped[0].quantity:,} {swapped[0].name}")
         return Verdict(KIND_SPENT, says=f"spent {abs(event.quantity):,} {event.name}")
     if event.source_name:
-        return Verdict(kind, says=f"out of {event.source_name}")
+        # The item rows' own words for what it came out of (block 34, section 8; THE list item 170, his
+        # "one wording" of 28 September): "opened: Zephyrite Supply Box" whether the message opened one
+        # box or several - it said "out of" when the feed named the box, "opened:" when it did not.
+        return Verdict(kind, says=_how_it_arrived(event, item_types))
     # Out of the box that opened in its message, in the words the item rows out of that
     # box use (block 31, section 6c; THE list item 170): +27 Festival Tokens from three
     # Zephyrite Supply Boxes read "a wallet currency" and nothing after it - the feed

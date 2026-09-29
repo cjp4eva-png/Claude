@@ -149,6 +149,8 @@ class Keeper:
         self.taken = False
         #: The market prices the judging looked at.
         self.seen: dict[int, Any] = {}
+        #: ...and, when the verdicts were taken from the file, the ones it names (block 34, section 8).
+        self.named: dict[str, Any] = {}
         self._keys: dict[int, str] = {}
 
     def key(self, feed: Sequence[Any]) -> str:
@@ -181,7 +183,15 @@ class Keeper:
         if len(verdicts) != len(feed):
             return None
         self.taken = True
+        self.named = dict(said.get("prices") or {})
         return [(verdict, n in bound) for n, verdict in enumerate(verdicts)]
+
+    def looked_at(self) -> dict[str, Any]:
+        """The market prices the day's verdicts rest on, by item: the ones the judging looked at, or the
+        ones the kept file names (block 34, section 8: a day kept ready names them too)."""
+        if self.taken:
+            return dict(self.named)
+        return {str(k): v for k, v in sorted(self.seen.items())}
 
     def watching(self, prices: Mapping[int, Any] | None) -> Mapping[int, Any] | None:
         """The prices to judge the day by, noting each one looked at."""

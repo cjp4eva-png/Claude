@@ -42,6 +42,16 @@ def _now() -> _dt.datetime:
     return utc_now()
 
 
+def last_daily_reset(now: _dt.datetime) -> _dt.datetime:
+    """The daily reset this day of the game began with: 00:00 UTC (block 34, section 9)."""
+    return now.astimezone(_dt.timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+def last_weekly_reset(now: _dt.datetime) -> _dt.datetime:
+    """The weekly reset this week of the game began with: Monday 07:30 UTC (block 34, section 9)."""
+    return next_weekly_reset(now) - _dt.timedelta(days=7)
+
+
 def next_daily_reset(now: _dt.datetime) -> _dt.datetime:
     today = now.astimezone(_dt.timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
     return today + _dt.timedelta(days=1)

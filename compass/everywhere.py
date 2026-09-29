@@ -186,6 +186,14 @@ NO_KILL_OF_YOURS = "No kill of yours was on record when it dropped, so there is 
 #: the game shut everywhere - over the line "Your position: last seen at <time> on <map>" (block 34, section
 #: 7; the check of 687be43, Finding 19: "where you are now" stood over a position 14 h 55 min old).
 WHERE_LAST_SEEN = "where you were last seen"
+#: The phone's "done today" / "done this week" when the account has not been logged in since the reset (block
+#: 34, section 9; the design chat's sentences, for his yes): the game updates those lists only while he is logged
+#: in, so until then they are the day or the week before.  ``{clock}``: the reset on his own clock ("20:00"),
+#: ``{day}``: its weekday ("Monday").
+NOT_SINCE_DAILY_RESET = ("Not logged in since the daily reset ({clock}): the game's list is yesterday's, so "
+                         "nothing is counted yet.")
+NOT_SINCE_WEEKLY_RESET = ("Not logged in since the weekly reset ({day} {clock}): the game's list is last week's, "
+                          "so nothing is counted yet.")
 #: ...and a species the game gives no name - ArcDPS's saved logs and the karma add-on name it
 #: only by a placeholder ("ch27033-5399"), and every other source was asked (THE GATE,
 #: tools/design-session/find_everywhere.py): it is said by its number, "species 27033".
@@ -210,7 +218,7 @@ SENTENCES: tuple[str, ...] = (NOT_KNOWN_ROW, NOT_KNOWN_COST, NOT_KNOWN_UNLOCK, C
                               "nothing in the data says where this comes from",
                               NOT_KNOWN_HOW, NOT_KNOWN_ORDINARY, NO_KILL_COUNTS, NO_SPECIES_NAME,
                               NO_KILLS_OR_POSITIONS, NO_POSITION_FOR_THE_MAP, NOTHING_BEFORE_THE_RUN,
-                              NO_KILL_OF_YOURS, WHERE_LAST_SEEN)
+                              NO_KILL_OF_YOURS, WHERE_LAST_SEEN, NOT_SINCE_DAILY_RESET, NOT_SINCE_WEEKLY_RESET)
 
 def store_price_unknown(asked: Iterable[str]) -> str:
     """"no price on record yet" - said only once every place a price is kept was asked.
@@ -1609,7 +1617,8 @@ __all__ = ["Everywhere", "Way", "Ingredient", "SENTENCES", "NOT_KNOWN_ROW", "NOT
            "PartThatOpens",
            "NOT_KNOWN_UNLOCK", "CANNOT_TELL", "NO_TIME", "NO_TIMER", "no_time", "NO_STORE_PRICE",
            "NO_KILL_COUNTS", "NO_SPECIES_NAME", "NO_KILLS_OR_POSITIONS", "NO_POSITION_FOR_THE_MAP",
-           "NOTHING_BEFORE_THE_RUN", "NO_KILL_OF_YOURS", "WHERE_LAST_SEEN",
+           "NOTHING_BEFORE_THE_RUN", "NO_KILL_OF_YOURS", "WHERE_LAST_SEEN", "NOT_SINCE_DAILY_RESET",
+           "NOT_SINCE_WEEKLY_RESET",
            "NO_STORE_DATES", "NO_DISCOUNT", "STORE_PRICE_SOURCES",
            "STORE_DATE_SOURCES", "store_price_unknown", "store_dates_unknown",
            "NO_BOX_CONTENTS", "BOX_CONTENT_SOURCES", "box_contents_unknown", "BoxContents", "Box", "BoxPart",
