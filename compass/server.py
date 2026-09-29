@@ -4710,10 +4710,14 @@ class AppState:
         own files), the drop record, today's readings, and the clock's minute - "since then" grows
         with it."""
         from .karma.record import addon_folder, day_files
-        from .viewer import state_for_reading
+        from .viewer import is_viewer, state_for_reading
 
         marks = []
-        for folder in (state_for_reading(self.settings, "karma"), addon_folder(self.settings)[0]):
+        folders = [state_for_reading(self.settings, "karma"), addon_folder(self.settings)[0]]
+        if is_viewer(self.settings):
+            # ...and DEDICATED-PC's positions as the copy keeps them (block DR2, section 1).
+            folders.append(state_for_reading(self.settings, "positions"))
+        for folder in folders:
             files = day_files(folder) if folder is not None else []
             newest = files[-1] if files else None
             try:

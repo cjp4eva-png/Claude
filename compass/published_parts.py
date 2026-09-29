@@ -112,17 +112,54 @@ def recorder_parts(settings: Any, *, today: Callable[[], _dt.date] = _today) -> 
         # day changed - about 2 MB on a farming day - so every PC's Diminishing returns tab
         # reads the master.  Only the day files: the master's lock never travels.
         Part("karma", lambda: _karma_days(state), prune=(KARMA_PUBLISHED + "/",), yields=False, every=60.0),
+        # The master's positions (block DR2, section 1): what this PC's recorder heard and the
+        # tracks its merge took from the other PCs, today and the last 14 days, so the PC he
+        # plays on reads the track this PC reads - the same runs on both - and keeps it away
+        # from home.  Not a new record kind: the positions record block 16 made.  Today's file
+        # grows a line a second while he plays and is copied whole each time it moved, so it is
+        # looked at every five minutes (the PC he plays on reads its own track live after the
+        # copy's last line), on a lane of its own, and it waits while a sweep runs.
+        Part("positions", lambda: _position_days(state, today()), prune=(POSITIONS_PUBLISHED + "/",),
+             every=300.0, lane="positions"),
     ]
 
 
 #: The karma record under the state folder, and its place in the mirror (block DR1, section 1).
 KARMA_PUBLISHED = "state/karma"
+#: The master's positions under the state folder, and their place in the mirror (block DR2, 1)...
+POSITIONS_PUBLISHED = "state/positions"
+#: ...today and the last 14 days (the block's words).
+POSITIONS_DAYS = 15
 
 
 def _karma_days(state: Path) -> list[tuple[Path, str]]:
     from .karma.record import day_files, master_folder
 
     return [(path, f"{KARMA_PUBLISHED}/{path.name}") for path in day_files(master_folder(state))]
+
+
+def _position_days(state: Path, today: _dt.date) -> list[tuple[Path, str]]:
+    """The positions record's day files - ``state/positions/<day>.jsonl`` - and the tracks the merge
+    took from the other PCs - ``state/positions/own/<MACHINE>/<day>.jsonl`` - of today and the last
+    14 days (the files are named by their UTC day), under the same names in the mirror.  Never
+    latest.json (the "position" part's) or the game's sessions (this PC's own)."""
+    from .karma.record import day_files
+    from .maps.own import OWN_DIRNAME
+    from .maps.position import folder_of
+
+    first = (today - _dt.timedelta(days=POSITIONS_DAYS - 1)).isoformat()
+    last = today.isoformat()
+    folder = folder_of(state)
+
+    def days(where: Path, rel: str) -> list[tuple[Path, str]]:
+        return [(path, f"{rel}/{path.name}") for path in day_files(where) if first <= path.stem <= last]
+
+    found = days(folder, POSITIONS_PUBLISHED)
+    own = folder / OWN_DIRNAME
+    if own.is_dir():
+        for machine in sorted(path for path in own.iterdir() if path.is_dir()):
+            found += days(machine, f"{POSITIONS_PUBLISHED}/{OWN_DIRNAME}/{machine.name}")
+    return found
 
 
 def refresh_parts(settings: Any) -> list[Part]:
@@ -230,4 +267,4 @@ def publishing_health(worker: PublishWorker | None) -> dict[str, Any] | None:
 
 __all__ = ["recorder_parts", "refresh_parts", "puller_parts", "WrittenPages", "start_publishing",
            "publishing_health", "OWNER_FOLDERS", "OWNER_FILES", "OWNER_ELSEWHERE", "RECENT_KINDS", "WHOLE_KINDS",
-           "KIND_DAYS", "days_of", "KARMA_PUBLISHED"]
+           "KIND_DAYS", "days_of", "KARMA_PUBLISHED", "POSITIONS_PUBLISHED", "POSITIONS_DAYS"]

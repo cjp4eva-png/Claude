@@ -1007,16 +1007,18 @@ class Study:
 
 
 def study_for(settings: Any, *, item: Any = None, currency: Any = None) -> Study:
-    """The study over the records THIS PC reads (block DR1, sections 1 and 2): its own positions and
-    tracks; the master karma record - DEDICATED-PC's own, or on a viewer its copy of it (the mirror's
-    when it keeps none) - and, on the PC he plays on, the add-on's own day files; the drop record
-    as the Drops tab reads it, and Black Box's archive; the game's lists in its reference.
+    """The study over the records THIS PC reads (block DR1, sections 1 and 2): the positions - on
+    DEDICATED-PC its own record and the tracks merged into it, on a viewer DEDICATED-PC's as its copy
+    keeps them (the mirror's when it keeps none) with its own live track after the copy's last line
+    (block DR2, section 1); the master karma record - DEDICATED-PC's own, or on a viewer its copy of
+    it - and, on the PC he plays on, the add-on's own day files; the drop record as the Drops tab
+    reads it, and Black Box's archive; the game's lists in its reference.
     ``item`` and ``currency``: the window's own loaded reference rows, by id, when it has them."""
     from pathlib import Path
 
     from ..droprecord import record_path
     from ..local_copy import copy_root
-    from ..published_parts import DROPS_PUBLISHED, KARMA_PUBLISHED
+    from ..published_parts import DROPS_PUBLISHED, KARMA_PUBLISHED, POSITIONS_PUBLISHED
     from ..publish import published_root
     from ..processes import machine_name
     from ..viewer import is_viewer
@@ -1025,16 +1027,18 @@ def study_for(settings: Any, *, item: Any = None, currency: Any = None) -> Study
     state = Path(settings.storage.state_directory)
     viewer = is_viewer(settings)
     records = [record_path(state)]
+    positions = None
     if viewer:
         root = copy_root(settings) or published_root(settings)
         master = Path(root) / KARMA_PUBLISHED if root is not None else None
         if root is not None:
             records.append(Path(root) / DROPS_PUBLISHED)
+            positions = Path(root) / POSITIONS_PUBLISHED
         addon, _ = addon_folder(settings)
     else:
         master = master_folder(state)
         addon = None
-    return Study(Positions(state), Karma(master, addon=addon, machine=machine_name()),
+    return Study(Positions(state, record=positions), Karma(master, addon=addon, machine=machine_name()),
                  Drops(records, settings.drops.archive_path),
                  Reference(settings.reference.directory, item=item, currency=currency),
                  account_dir=Path(settings.storage.directory) / "market" / "account")

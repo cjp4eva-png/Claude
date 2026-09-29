@@ -18,7 +18,9 @@ reads only the copy (the settings point ``reference.directory`` and
   mirror keeps, because the trade history, the Drops tab's check against his bags
   and the account areas a ten-minute read did not ask about are read from all of
   them;
-* the published health files, last-build.json, the position, and published.json.
+* the published health files, last-build.json, the position, and published.json;
+* the merged drop record, the karma record, and the positions record with the tracks
+  merged into it, today and the last 14 days (block DR2, section 1).
 
 The owner's own files are not kept here: they go straight into this PC's own state,
 as block 1 already takes them (``compass.viewer.seed_from_the_mirror``).
@@ -126,6 +128,8 @@ class CopyPart:
     #: Copied after the rest, as the publisher does: a reader never sees a manifest
     #: that names a dataset before the dataset is there.
     last: tuple[str, ...] = ()
+    #: Files directly under ``folders`` that another part keeps.
+    skip_files: tuple[str, ...] = ()
 
     def owns(self, rel: str) -> bool:
         if rel in self.files:
@@ -133,6 +137,8 @@ class CopyPart:
         for folder in self.folders:
             if rel.startswith(folder + "/"):
                 inner = rel[len(folder) + 1:]
+                if inner in self.skip_files:
+                    return False
                 return not any(inner.startswith(skipped + "/") for skipped in self.skip_dirs)
         return False
 
@@ -159,6 +165,10 @@ PARTS: tuple[CopyPart, ...] = (
     # The karma record DEDICATED-PC keeps (block DR1, section 1): the Diminishing returns
     # tab reads it beside the add-on's own files on this PC.
     CopyPart("karma", folders=("state/karma",)),
+    # DEDICATED-PC's positions, today and the last 14 days (block DR2, section 1): the
+    # Diminishing returns tab reads them, and this PC's own track after their last line.
+    # latest.json beside them is the "position" part's.
+    CopyPart("positions", folders=("state/positions",), skip_files=("latest.json",)),
 )
 PARTS_BY_NAME = {part.name: part for part in PARTS}
 #: What the window loads from: it opens once each of these has landed at least once.
@@ -662,6 +672,8 @@ class LocalCopy:
                 rows = nas.look(self.mirror / folder, lambda p, skip=part.skip_dirs: _list_tree(p, skip),
                                 seconds=LIST_SECONDS, again=True)
             for rel, size, mtime in rows:
+                if rel in part.skip_files:
+                    continue
                 found[f"{folder}/{rel}"] = (int(size), int(mtime))
         if part.name == "index":
             kept = earlier.get("archive")

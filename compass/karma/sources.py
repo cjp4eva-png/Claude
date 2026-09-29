@@ -93,23 +93,27 @@ class Reading:
     own: bool
 
 
-class Positions:
-    """Every reading of every character on this PC's disk: the positions record
-    (``state/positions/<day>.jsonl``, what was heard) and the own tracks
-    (``state/positions/own/<MACHINE>/<day>.jsonl``), one reading per machine and second -
+class _Track:
+    """One folder of positions: its day files (``<folder>/<day>.jsonl``, what was heard) and the own
+    tracks under it (``<folder>/own/<MACHINE>/<day>.jsonl``), one reading per machine and second -
     the own row where there is one (compass.maps.own.read_track's rule)."""
 
-    def __init__(self, state_dir: str | os.PathLike[str]) -> None:
+    def __init__(self, folder: str | os.PathLike[str]) -> None:
         from ..maps.own import OWN_DIRNAME
-        from ..maps.position import folder_of
 
-        self.folder = folder_of(state_dir)
+        self.folder = Path(folder)
         self.own_root = self.folder / OWN_DIRNAME
         self._files: dict[Path, _Followed] = {}
         self._by_key: dict[tuple[str, str], tuple[str, Reading]] = {}
         self._chars: dict[str, dict[tuple[str, str], Reading]] = collections.defaultdict(dict)
         self._arrays: dict[str, tuple[list[float], list[int | None], list[bool]]] = {}
         self._dirty: set[str] = set()
+        #: How often each character's readings changed, and how often everything was read again: what
+        #: tells ``Positions`` its joined arrays are old.
+        self.changed: dict[str, int] = collections.defaultdict(int)
+        self.rebuilt = 0
+        #: The newest reading's time, of any character (unix seconds): the copy's last line.
+        self.last: float | None = None
         self._lock = threading.Lock()
 
     def _paths(self) -> list[tuple[Path, bool]]:
@@ -139,6 +143,8 @@ class Positions:
                 self._chars.clear()
                 self._arrays.clear()
                 self._dirty.clear()
+                self.last = None
+                self.rebuilt += 1
                 for path, own in self._paths():
                     followed = self._files[path] = _Followed(path)
                     lines, _ = followed.read()
@@ -170,9 +176,13 @@ class Positions:
             if held is not None and held[0] != character:
                 self._chars[held[0]].pop(key, None)
                 self._dirty.add(held[0])
+                self.changed[held[0]] += 1
             self._by_key[key] = (character, reading)
             self._chars[character][key] = reading
             self._dirty.add(character)
+            self.changed[character] += 1
+            if self.last is None or t > self.last:
+                self.last = t
             taken += 1
         return taken
 
@@ -188,6 +198,68 @@ class Positions:
     def characters(self) -> list[str]:
         with self._lock:
             return sorted(name for name, rows in self._chars.items() if rows)
+
+
+class Positions:
+    """Every reading of every character this PC reads.
+
+    DEDICATED-PC reads its own state: the positions record (``state/positions/<day>.jsonl``, what
+    its recorder heard) and the tracks its merge took from the other PCs
+    (``state/positions/own/<MACHINE>/<day>.jsonl``), one reading per machine and second - the own
+    row where there is one (compass.maps.own.read_track's rule).
+
+    The PC he plays on reads the same track (block DR2, section 1): DEDICATED-PC's, as the mirror
+    carries it and its local copy keeps it (``record``: the copy's ``state/positions``, today and
+    the last 14 days), and its own live track only for the readings newer than the copy's last
+    line.  Its own readings are in the copy too, once merged, so a reading is counted once: the
+    copy's line wins, and its own track fills only after the copy's last moment - away from home
+    (the mirror out of reach) the copy stays as it was and its own track goes on."""
+
+    def __init__(self, state_dir: str | os.PathLike[str], *, record: str | os.PathLike[str] | None = None) -> None:
+        from ..maps.position import folder_of
+
+        self.folder = folder_of(state_dir)
+        self.live = _Track(self.folder)
+        self.own_root = self.live.own_root
+        self.record = _Track(record) if record is not None else None
+        self._joined: dict[str, tuple[Any, tuple[list[float], list[int | None], list[bool]]]] = {}
+        self._lock = threading.Lock()
+
+    def refresh(self) -> int:
+        """Read what grew; returns how many readings were taken in."""
+        taken = self.live.refresh()
+        if self.record is not None:
+            taken += self.record.refresh()
+        return taken
+
+    def copy_last(self) -> float | None:
+        """The copy's last line (unix seconds); None where this PC reads no copy, or it holds none."""
+        return self.record.last if self.record is not None else None
+
+    def arrays(self, character: str) -> tuple[list[float], list[int | None], list[bool]]:
+        """(times, maps, in combat) of one character's readings, oldest first."""
+        if self.record is None:
+            return self.live.arrays(character)
+        record, live = self.record, self.live
+        mark = (record.rebuilt, record.changed.get(character, 0), record.last,
+                live.rebuilt, live.changed.get(character, 0))
+        with self._lock:
+            held = self._joined.get(character)
+            if held is not None and held[0] == mark:
+                return held[1]
+        times, maps, combat = record.arrays(character)
+        own_times, own_maps, own_combat = live.arrays(character)
+        start = bisect.bisect_right(own_times, record.last) if record.last is not None else 0
+        joined = (times + own_times[start:], maps + own_maps[start:], combat + own_combat[start:])
+        with self._lock:
+            self._joined[character] = (mark, joined)
+        return joined
+
+    def characters(self) -> list[str]:
+        names = set(self.live.characters())
+        if self.record is not None:
+            names |= set(self.record.characters())
+        return sorted(names)
 
     def newest(self, as_of: float) -> tuple[str, float, int | None] | None:
         """The newest reading at or before ``as_of``, whoever it belongs to: (character, t, map)."""

@@ -142,7 +142,10 @@ class WhatEachProgramPublishesTests(Base):
             write(reference / rel, "{}")
         written = WrittenPages(reference)
         publisher = Publisher(self.mirror, state / "market", program="recorder", log=self.heard, machine="X")
-        for part in recorder_parts(settings) + refresh_parts(settings) + puller_parts(settings, written):
+        # On the 16th: the positions record's day file of that day is published since block DR2
+        # (section 1: today and the last 14 days, for the PC he plays on).
+        for part in (recorder_parts(settings, today=lambda: _dt.date(2026, 9, 16)) + refresh_parts(settings)
+                     + puller_parts(settings, written)):
             publisher.publish(part)
         got = sorted(p.relative_to(self.mirror).as_posix() for p in self.mirror.rglob("*")
                      if p.is_file() and not p.relative_to(self.mirror).as_posix().startswith("parts/")
@@ -153,7 +156,8 @@ class WhatEachProgramPublishesTests(Base):
             "reference/api-items/items.jsonl", "reference/gw2app/items/1.json", "reference/manifest.json",
             "state/gw2app/health.json", "state/market/index/listings/a.index.json", "state/market/market-health.json",
             "state/market/series/2026-09-16/1.jsonl", "state/market/series/folded.json",
-            "state/positions/latest.json", "state/refresh/health.json", "state/refresh/last-build.json",
+            "state/positions/2026-09-16.jsonl", "state/positions/latest.json", "state/refresh/health.json",
+            "state/refresh/last-build.json",
         ], got)
 
     def test_the_puller_walks_its_pages_once_then_publishes_what_it_wrote(self) -> None:
