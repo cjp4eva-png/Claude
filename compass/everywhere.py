@@ -182,6 +182,10 @@ NOTHING_BEFORE_THE_RUN = "Nothing on record before this run."
 #: it, with no kill of his around it - the add-on not running, or a kill that was not his killing blow
 #: (block 34, section 2; the check of DR2's made "Made Nokill").
 NO_KILL_OF_YOURS = "No kill of yours was on record when it dropped, so there is no run to show."
+#: The map's heading when no PC has said where he is for longer than the position card's five minutes -
+#: the game shut everywhere - over the line "Your position: last seen at <time> on <map>" (block 34, section
+#: 7; the check of 687be43, Finding 19: "where you are now" stood over a position 14 h 55 min old).
+WHERE_LAST_SEEN = "where you were last seen"
 #: ...and a species the game gives no name - ArcDPS's saved logs and the karma add-on name it
 #: only by a placeholder ("ch27033-5399"), and every other source was asked (THE GATE,
 #: tools/design-session/find_everywhere.py): it is said by its number, "species 27033".
@@ -206,7 +210,7 @@ SENTENCES: tuple[str, ...] = (NOT_KNOWN_ROW, NOT_KNOWN_COST, NOT_KNOWN_UNLOCK, C
                               "nothing in the data says where this comes from",
                               NOT_KNOWN_HOW, NOT_KNOWN_ORDINARY, NO_KILL_COUNTS, NO_SPECIES_NAME,
                               NO_KILLS_OR_POSITIONS, NO_POSITION_FOR_THE_MAP, NOTHING_BEFORE_THE_RUN,
-                              NO_KILL_OF_YOURS)
+                              NO_KILL_OF_YOURS, WHERE_LAST_SEEN)
 
 def store_price_unknown(asked: Iterable[str]) -> str:
     """"no price on record yet" - said only once every place a price is kept was asked.
@@ -1605,7 +1609,7 @@ __all__ = ["Everywhere", "Way", "Ingredient", "SENTENCES", "NOT_KNOWN_ROW", "NOT
            "PartThatOpens",
            "NOT_KNOWN_UNLOCK", "CANNOT_TELL", "NO_TIME", "NO_TIMER", "no_time", "NO_STORE_PRICE",
            "NO_KILL_COUNTS", "NO_SPECIES_NAME", "NO_KILLS_OR_POSITIONS", "NO_POSITION_FOR_THE_MAP",
-           "NOTHING_BEFORE_THE_RUN", "NO_KILL_OF_YOURS",
+           "NOTHING_BEFORE_THE_RUN", "NO_KILL_OF_YOURS", "WHERE_LAST_SEEN",
            "NO_STORE_DATES", "NO_DISCOUNT", "STORE_PRICE_SOURCES",
            "STORE_DATE_SOURCES", "store_price_unknown", "store_dates_unknown",
            "NO_BOX_CONTENTS", "BOX_CONTENT_SOURCES", "box_contents_unknown", "BoxContents", "Box", "BoxPart",

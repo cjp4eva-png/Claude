@@ -70,6 +70,12 @@
     this.hisView = false;
     this.tiles = {};                      // "x,y" -> the img on the page
     this.gone = {};                       // ...and the ones the service has not got
+    this.unsure = {};                     // ...and the ones the internet did not give (block 34, 7)
+    //: The Command Center's small map (options.fill, block 34, section 7): the part of the map's
+    //  rectangle its picture really covers, in continent pixels, fitted to the frame; and the
+    //  map's own ground colour behind it, taken from the picture's edge.
+    this.drawnBox = null;
+    this.groundColour = "";
     //: How long each pass over the names took, the newest last (block 14, 6a).
     this.namesMs = [];
     Engine.all.push(this);
@@ -198,6 +204,7 @@
     this.tiles = {};
     // ...and which tiles the service had not got, because those were this map's.
     this.gone = {};
+    this.unsure = {};
     this.picture.textContent = "";
     this.marks.textContent = "";
     // ...and the marks it kept to move rather than make again: they were this
@@ -209,6 +216,10 @@
     this.mapPicture = null;
     this.noPicture = null;
     this.pictureNote = null;
+    // ...and the picture's own box and ground colour, which were this map's (block 34, section 7).
+    this.drawnBox = null;
+    this.groundColour = "";
+    if (this.options.fill) this.host.style.backgroundColor = "";
   };
 
   Engine.prototype.show = function (data) {
@@ -236,21 +247,118 @@
   };
 
   Engine.prototype.rect = function () {
-    if (this.data && this.data.tiles) return this.data.tiles.rect;
-    return (this.data && this.data.picture && this.data.picture.rect) || null;
+    var rect = null;
+    if (this.data && this.data.tiles) rect = this.data.tiles.rect;
+    else rect = (this.data && this.data.picture && this.data.picture.rect) || null;
+    // The small map fits the part of the map's rectangle its picture really covers: Mistlock
+    // Sanctuary's tiles cover the top left of its rectangle only, and its picture sat in 275 x 280 of
+    // the 320 x 320 frame with dark strips at the right and the bottom (block 34, section 7).
+    // A ground picture's box is known from its fit before it is drawn: the first fit is its own.
+    if (this.options.fill && this.wikiGround()) this.drawnBox = this.groundBox();
+    if (rect && this.options.fill && this.drawnBox) {
+      var b = this.drawnBox;
+      var cut = { left: Math.max(rect.left, b.left), top: Math.max(rect.top, b.top),
+                  right: Math.min(rect.right, b.right), bottom: Math.min(rect.bottom, b.bottom) };
+      if (cut.right - cut.left > 1 && cut.bottom - cut.top > 1) return cut;
+    }
+    return rect;
+  };
+
+  /* The small map (block 34, section 7): once the tiles have come in - each loaded, or known to be
+     one the service has not got - the box they really cover, and the map's own ground colour from
+     the tiles along that box's edge; the map is fitted again to the covered part of its rectangle,
+     unless he has put it where he wants it. */
+  Engine.prototype.settled = function () {
+    if (!this.options.fill || !this.data || !this.data.tiles) return;
+    var self = this;
+    if (this.settleTimer) return;
+    this.settleTimer = setTimeout(function () { self.settleTimer = null; self.coverTheFrame(); }, 200);
+  };
+
+  Engine.prototype.coverTheFrame = function () {
+    if (!this.data || !this.data.tiles) return;
+    var size = this.data.tiles.size, self = this, loaded = [], waiting = 0;
+    Object.keys(this.tiles).forEach(function (key) {
+      var img = self.tiles[key];
+      if (img && img.complete && img.naturalWidth && !img.classList.contains("onitsway")) loaded.push(img);
+      else waiting += 1;
+    });
+    // Only once every tile is in - drawn, or known to be one the service has not got: a tile still on
+    // its way would make the covered box look smaller than the picture is.
+    if (waiting || !loaded.length) return;
+    var box = null;
+    loaded.forEach(function (img) {
+      var left = +img.dataset.left, top = +img.dataset.top;
+      if (!box) box = { left: left, top: top, right: left + size, bottom: top + size };
+      box.left = Math.min(box.left, left); box.top = Math.min(box.top, top);
+      box.right = Math.max(box.right, left + size); box.bottom = Math.max(box.bottom, top + size);
+    });
+    var edge = loaded.filter(function (img) {
+      var left = +img.dataset.left, top = +img.dataset.top;
+      return left === box.left || top === box.top || left + size === box.right || top + size === box.bottom;
+    });
+    this.paintGround(edge, false);
+    // ...and one the internet did not give leaves the fit as it is: the picture an outage cut short
+    // is not the map's.
+    if (Object.keys(this.unsure).length) return;
+    var was = this.drawnBox;
+    this.drawnBox = box;
+    var moved = !was || ["left", "top", "right", "bottom"].some(function (k) { return Math.abs(was[k] - box[k]) > 0.5; });
+    if (moved && !this.hisView) { this.fitted = false; this.draw(); }
+  };
+
+  /* A ground picture's own box, in continent pixels, from its fit (block 34, section 6). */
+  Engine.prototype.groundBox = function () {
+    var p = this.data.picture, f = p.fit, size = p.size || {};
+    return { left: -f.offset_x / f.scale_x, top: -f.offset_y / f.scale_y,
+             right: (-f.offset_x + (size.width || 0)) / f.scale_x,
+             bottom: (-f.offset_y + (size.height || 0)) / f.scale_y };
+  };
+
+  /* The map's own ground colour behind its picture, where the picture does not reach: the average of
+     the picture's edge (a single picture: its outer ring; tiles: the edge tiles, each whole). */
+  Engine.prototype.paintGround = function (imgs, ring) {
+    if (!this.options.fill || !imgs.length) return;
+    var canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 16;
+    var ctx = canvas.getContext("2d", { willReadFrequently: true });
+    var r = 0, g = 0, b = 0, n = 0;
+    imgs.forEach(function (img) {
+      try {
+        ctx.clearRect(0, 0, 16, 16);
+        ctx.drawImage(img, 0, 0, 16, 16);
+        var d = ctx.getImageData(0, 0, 16, 16).data;
+        for (var i = 0; i < d.length; i += 4) {
+          var p = i / 4, x = p % 16, y = Math.floor(p / 16);
+          if (ring && x !== 0 && x !== 15 && y !== 0 && y !== 15) continue;
+          if (d[i + 3] < 128) continue;
+          r += d[i]; g += d[i + 1]; b += d[i + 2]; n += 1;
+        }
+      } catch (e) { /* a picture that cannot be read leaves the ground as it is */ }
+    });
+    if (!n) return;
+    // Measured off the picture, never a colour of the page's own: every colour the page knows is a
+    // token in tokens.css; this one is the map's.
+    this.groundColour = "#" + [r / n, g / n, b / n].map(function (v) {
+      return ("0" + Math.round(v).toString(16)).slice(-2);
+    }).join("");
+    this.host.style.backgroundColor = this.groundColour;
   };
 
   Engine.prototype.fit = function () {
     var box = this.host.getBoundingClientRect();
+    // Fitted to the frame's inside, its border left out: the 320 x 320 frame is 318 inside, and a
+    // fit to 320 put the map 2 px past the frame (block 34, section 7).
+    var inside = { width: this.host.clientWidth || box.width, height: this.host.clientHeight || box.height };
     var rect = this.rect();
     if (!rect) return;
     var wide = rect.right - rect.left, tall = rect.bottom - rect.top;
-    if (!box.width || !box.height || !wide || !tall) return;
-    this.scale = Math.min(box.width / wide, box.height / tall);
+    if (!inside.width || !inside.height || !wide || !tall) return;
+    this.scale = Math.min(inside.width / wide, inside.height / tall);
     // A picture as the ground is shown at up to its own size, never stretched past it.
     if (this.wikiGround()) this.scale = Math.min(this.scale, this.mostScale());
-    this.at = { x: rect.left - (box.width / this.scale - wide) / 2,
-                y: rect.top - (box.height / this.scale - tall) / 2 };
+    this.at = { x: rect.left - (inside.width / this.scale - wide) / 2,
+                y: rect.top - (inside.height / this.scale - tall) / 2 };
     this.fitted = true;
     this.hisView = false;                 // a fit is the map's view, not his
     this.was = { width: box.width, height: box.height };
@@ -312,7 +420,7 @@
         // Drawn only once its picture is up (block 27, section 4): between a "no tile
         // yet" and the picture the browser drew its broken-picture frame there - a
         // column and a row of them along the map's edges.  Plain ground meanwhile.
-        img.addEventListener("load", function () { img.classList.remove("onitsway"); });
+        img.addEventListener("load", function () { img.classList.remove("onitsway"); self.settled(); });
         img.addEventListener("error", function () {
           img.classList.add("onitsway");
           // A tile the window is still fetching from the internet answers "no
@@ -335,11 +443,18 @@
               return;
             }
             self.gone[key] = true;
+            // A tile the internet did not give is not one the service has not got: the small map
+            // does not fit itself to a picture cut short (block 34, section 7).
+            var notNow = (self.data && self.data.tiles && self.data.tiles.not_now) || "";
+            if (!said || said === "here" || said === notNow || (notYet && said === notYet)) self.unsure[key] = true;
             img.remove();
             delete self.tiles[key];
+            self.settled();
           });
         });
         img.src = tile.url;
+        img.dataset.left = String(tile.left);
+        img.dataset.top = String(tile.top);
         self.picture.appendChild(img);
         self.tiles[key] = img;
       }
@@ -381,6 +496,8 @@
       img = node("img", "mapwiki");
       img.alt = "";
       img.dataset.url = said.url;
+      var owner = this;
+      img.addEventListener("load", function () { owner.paintGround([img], true); });
       img.src = said.url;
       this.picture.appendChild(img);
       this.mapPicture = img;
@@ -412,6 +529,9 @@
       img.alt = "";
       img.decoding = "async";
       img.dataset.url = said.url;
+      var self = this;
+      // The small map's ground behind it, from the picture's own edge (block 34, section 7).
+      img.addEventListener("load", function () { self.paintGround([img], true); });
       img.src = said.url;
       this.picture.appendChild(img);
       this.mapPicture = img;
@@ -1111,8 +1231,10 @@
     // zooms in here too (block 15, section 5b; list item 88; his "Yes" of 23
     // September).  The button that opens the map in its own window stays.
     if (!state.engine) {
+      // fill: the map's picture fills the 320 x 320 frame, the map's own ground colour behind it
+      // (block 34, section 7).
       state.engine = new Engine(host, { interactive: true, stopNumbers: false,
-                                        chevronEvery: CHEVRON_EVERY_SMALL });
+                                        chevronEvery: CHEVRON_EVERY_SMALL, fill: true });
     }
     read(function (d) {
       var title = document.getElementById("cc-map-title");

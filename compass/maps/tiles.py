@@ -60,6 +60,10 @@ NO_TILE = "no tile"
 #: ...and what it answers for a tile it is fetching from the internet right now: the
 #: page asks again for that tile in a few seconds (block 26, section 1).
 NOT_YET = "no tile yet"
+#: ...and for one the internet did not give in the last FAILED_AGAIN_SECONDS: not the
+#: service's "no tile", so the Command Center's small map does not fit itself to a
+#: picture an outage cut short (block 34, section 7).  Drawn as nothing, like "no tile".
+NOT_NOW = "no tile for now: the internet did not give it"
 #: The tile lane: how many tiles are fetched from the internet at once.  A fetch runs
 #: in one of these threads and never in the window server's own, so the server
 #: answers its page at once whatever the internet does (block 26, section 1: with
@@ -340,6 +344,10 @@ class TileCache:
             return None
         return self._fetch(tile)
 
+    def is_missing(self, tile: Tile) -> bool:
+        """Whether the service itself answered that it has not got this tile."""
+        return tile.url_path in self._missing
+
     def bytes_or_coming(self, tile: Tile) -> tuple[bytes | None, bool]:
         """What the window's tile route answers, at once (block 26, section 1): the
         tile's bytes when they are on disk; else the tile goes into the lane and the
@@ -470,6 +478,7 @@ class Tiles:
             "closest_zoom": self.closest, "tile": TILE, "size": self.size,
             # What the route answers for a tile on its way: the page asks for it again.
             "not_yet": NOT_YET,
+            "not_now": NOT_NOW,
             "covered": {"left": left, "top": top, "right": right, "bottom": bottom},
             "rect": {"left": self.left, "top": self.top,
                      "right": self.right, "bottom": self.bottom},
@@ -483,4 +492,4 @@ class Tiles:
 
 
 __all__ = ["TileCache", "Tile", "Tiles", "tiles_for", "tile_size", "HOSTS", "TILE", "DIRNAME",
-           "ZOOM_FILENAME", "NO_TILE", "NOT_YET", "TRY_ZOOMS", "LANE_THREADS", "FAILED_AGAIN_SECONDS"]
+           "ZOOM_FILENAME", "NO_TILE", "NOT_YET", "NOT_NOW", "TRY_ZOOMS", "LANE_THREADS", "FAILED_AGAIN_SECONDS"]

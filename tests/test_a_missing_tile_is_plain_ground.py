@@ -83,7 +83,9 @@ class TheWordsAreOffTheScreenTests(unittest.TestCase):
         self.assertEqual("no tile", NO_TILE)
         said = (Path(__file__).resolve().parent.parent / "compass" / "server.py").read_text(
             encoding="utf-8")
-        self.assertIn('self._json({"error": NOT_YET if coming else NO_TILE}, 404)', said)
+        # ...and tells the service's own "no tile" from one the internet did not give (block 34, 7).
+        self.assertIn('self._json({"error": NOT_YET if coming else NO_TILE if cache.is_missing(tile) else NOT_NOW}, 404)',
+                      said)
 
 
 class TheLogStillCountsThemTests(unittest.TestCase):

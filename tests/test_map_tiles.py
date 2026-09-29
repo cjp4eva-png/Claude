@@ -298,8 +298,11 @@ class TheServerServesThemTests(unittest.TestCase):
         at = said.index("def _tile")
         body = said[at:said.index(chr(10) + "    def ", at + 10)]
         # ...or on its way from the tile lane, never fetched in the handler (block 26, 1).
-        self.assertIn("state.tiles().bytes_or_coming(tile)", body)
-        self.assertIn('self._json({"error": NOT_YET if coming else NO_TILE}, 404)', body)
+        self.assertIn("body, coming = cache.bytes_or_coming(tile)", body)
+        self.assertIn("cache = state.tiles()", body)
+        # ...and tells the service's own "no tile" from one the internet did not give (block 34, 7).
+        self.assertIn('self._json({"error": NOT_YET if coming else NO_TILE if cache.is_missing(tile) else NOT_NOW}, 404)',
+                      body)
 
     def test_and_kept_by_the_browser_because_a_tile_never_changes(self) -> None:
         said = self.said()

@@ -74,8 +74,19 @@ def which_map(maps: dict[int, Any], *, position: Any = None, pin: Any = None,
     map" control, and the pin's "show" - and last of all the map of his newest
     recorded drop, which is the only thing this PC knows before Black Box ever
     sends a packet.
+
+    "where you are now" only while a PC has said so within the position card's
+    own five minutes (GONE_SECONDS): past that the game is shut everywhere, the
+    line under the heading reads "last seen at <time>", and the heading says
+    "where you were last seen" (block 34, section 7).
     """
     if position is not None and getattr(position, "map_id", None) in maps:
+        from ..everywhere import WHERE_LAST_SEEN
+        from .position import GONE_SECONDS
+
+        seconds = position.seconds_since(now) if now is not None and hasattr(position, "seconds_since") else None
+        if seconds is not None and seconds >= GONE_SECONDS:
+            return maps[position.map_id], WHERE_LAST_SEEN, ""
         return maps[position.map_id], words.BECAUSE_POSITION, ""
     if chosen is not None and int(chosen) in maps:
         return maps[int(chosen)], words.BECAUSE_CHOSEN, ""

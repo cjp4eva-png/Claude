@@ -7414,16 +7414,19 @@ class CompassHandler(BaseHTTPRequestHandler):
         (block 26, section 1): the answer is at once, 404 "no tile yet", and the
         page asks for that tile again in a few seconds.
         """
-        from .maps.tiles import NO_TILE, NOT_YET, Tile
+        from .maps.tiles import NO_TILE, NOT_NOW, NOT_YET, Tile
 
         found = self.A_TILE.match(address)
         if found is None:
             self._json({"error": "not a tile"}, 404)
             return
         tile = Tile(*(int(part) for part in found.groups()))
-        body, coming = state.tiles().bytes_or_coming(tile)
+        cache = state.tiles()
+        body, coming = cache.bytes_or_coming(tile)
         if body is None:
-            self._json({"error": NOT_YET if coming else NO_TILE}, 404)
+            # The service's own "no tile", told apart from one the internet did not give just now
+            # (block 34, section 7).
+            self._json({"error": NOT_YET if coming else NO_TILE if cache.is_missing(tile) else NOT_NOW}, 404)
             return
         self.send_response(200)
         self.send_header("Content-Type", "image/jpeg")
