@@ -4,9 +4,11 @@ The helper's look of 28 September (s3): with the window's own gpu-process frozen
 went on asking /api/map/you four times a second - 98 times in 29 s - and drew not one
 frame, 33 a second again once let go.  So the questions cannot show a frozen map; only
 the page's own frames can.  The light read now carries how long ago the page last drew
-a frame (one frame asked per read, no loop of its own) and whether it was shown for all
-that time; the window writes ONE line when a shown map has drawn nothing for 10 s, and
-ONE when it draws again.  Nothing while the page is hidden, nothing on the screen.
+a frame (a frame loop of the page's own while a map is followed - block 33, section 1;
+it was one frame asked per read, which made a slow answer and a visit to another tab
+look like a stop) and whether it was shown for all that time; the window writes ONE
+line when a shown map has drawn nothing for 10 s, and ONE when it draws again.  Nothing
+while the page is hidden, nothing on the screen.
 """
 
 from __future__ import annotations
@@ -170,12 +172,10 @@ class ThePageAsksWithItsFramesTests(unittest.TestCase):
             self.assertRegex(url, r"^/api/map/you\?drew=\d+&shown=[01]&page=[a-z0-9]+$")
         self.assertEqual(1, len({url.rsplit("page=", 1)[1] for url in self.asked}), "one page, one name")
 
-    def test_a_frame_drawn_takes_the_count_back(self) -> None:
-        # A headless page on a virtual clock draws rarely; the real window's numbers are the
-        # truths' (0.25 s reads, a frame each).  Here: the count grows while no frame comes
-        # and falls back when one does.
-        drew = [int(url.split("drew=")[1].split("&")[0]) for url in self.asked]
-        self.assertTrue(any(b < a for a, b in zip(drew, drew[1:])), drew)
+    # The count falling back when a frame is drawn is proved with frames the page supplies
+    # (tests/test_the_maps_stop_lines_count_only_while_it_is_followed.py): under virtual
+    # time the browser's own frames come as the budget allows (at 0, 12 and 996 ms with a
+    # 4 s budget; one at 14 ms with 16 s), no clock to rest a test on.
 
 
 if __name__ == "__main__":

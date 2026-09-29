@@ -1070,28 +1070,47 @@
     });
   }
 
-  /* The page's own frames (block 31, section 2).  A stuck web engine goes on asking
-     where he is four times a second and draws nothing (the helper's s3: 98 questions
-     in 29 s, not one frame), so only the time of the page's last drawn frame shows a
-     frozen map.  One frame is asked for with each light read - no loop of its own -
-     and the question carries how long ago the last one was drawn, and whether the
-     page was shown for all of that time: a hidden or minimised page draws nothing by
-     design, and a page shown again after being hidden speaks only once it has had
-     the time to draw.  The window's log says when the map stopped and when it drew
+  /* The page's own frames (block 31, section 2; block 33, section 1).  A stuck web
+     engine goes on asking where he is four times a second and draws nothing (the
+     helper's s3: 98 questions in 29 s, not one frame), so only the time of the page's
+     last drawn frame shows a frozen map.  While a map is followed the page keeps a
+     frame loop of its own (followHim's drew, asked for again from every frame), and
+     each question carries how long ago the engine really drew - not how long ago the
+     last question was asked, which is what one frame asked per read used to give:
+     one 9.5 s answer at the packet pace put the next question 10.5 s after its frame,
+     and the log wrote a stop and an again for a map that drew all along (the check of
+     28 September).  A slow answer changes nothing now, the frames go on.  A frozen
+     engine stops the loop and the count climbs from the last real frame (block 31's
+     probe: 0 frames in 1.5 s while frozen, 33 a second before and after); the frames
+     asked for during the freeze are drawn at the let-go, so the loop goes on by
+     itself (block 31's run and the check: the again line within half a second of the
+     let-go, after 112 and 113 questions asked while frozen, a frame asked with each).
+     The loop and its last frame are the following's and end with it: a 20 s visit to
+     the Drops tab used to leave the last frame's time behind, and the first question
+     after the return said the whole absence - a false pair (the check of 28
+     September) - so the first question after a return counts from the return.  The
+     question also says whether the page was shown for all of that time: a hidden or
+     minimised page draws nothing by design, and a page shown again after being
+     hidden, or a following that has not drawn yet, speaks only once it has had the
+     time to draw.  The window's log says when the map stopped and when it drew
      again; nothing on the screen. */
   var PAGE_ID = Math.random().toString(36).slice(2, 10);
-  var lastFrame = null, shownSince = performance.now();
+  var shownSince = performance.now();
   var SHOWN_FOR_MS = 10000;
   document.addEventListener("visibilitychange", function () {
     if (document.visibilityState === "visible") shownSince = performance.now();
   });
-  function drew() { lastFrame = performance.now(); }
-  function drawing(began) {
+  function drawing(began, lastDrawn) {
+    // lastDrawn is the following's clock: when its engine last drew a frame while it
+    // ran, null until the first.  A following that has drawn nothing yet says shown=0
+    // until 10 s have passed, so a return to the Command Center while the engine is
+    // frozen writes no "drawing again" for a map that is not, and no second stop line
+    // while one is open - the true again line comes with the first frame.
     var now = performance.now();
-    var since = Math.round(now - (lastFrame === null ? began : lastFrame));
+    var since = Math.round(now - (lastDrawn === null ? began : lastDrawn));
     var shownFor = now - shownSince;
-    var shown = document.visibilityState === "visible" && shownFor >= Math.min(since, SHOWN_FOR_MS);
-    requestAnimationFrame(drew);
+    var shown = document.visibilityState === "visible" && shownFor >= Math.min(since, SHOWN_FOR_MS)
+                && (lastDrawn !== null || since >= SHOWN_FOR_MS);
     return "drew=" + since + "&shown=" + (shown ? 1 : 0) + "&page=" + PAGE_ID;
   }
 
@@ -1106,19 +1125,38 @@
      follow, the minute - block 26, section 3), the whole payload is asked for at
      once: the whole read is never on a timer of its own any more.  It stops the
      moment keepGoing() says no map is being shown.  One loop, used by the Command
-     Center's panel and by the map window alike. */
+     Center's panel and by the map window alike.  While it runs it keeps the frame
+     loop that clocks the engine's frames (block 33, section 1); the timer, the frame
+     loop and the clock are its own and end together, whichever way it ends. */
   function followHim(engine, keepGoing, wholeRead, drawnStamp) {
     var timer = null, lastMap = null, stopped = false;
+    var lastFrame = null, frame = null;
     var began = performance.now();
+    function drew() {
+      // A frame the engine drew: note the time and ask for the next.  A frame already
+      // on its way when end() ran is let go, so an ended following never moves a clock.
+      if (stopped) return;
+      lastFrame = performance.now();
+      frame = requestAnimationFrame(drew);
+    }
+    function end() {
+      // The one ending for every way the following ends: it clears only its own things,
+      // so an old following's late answer can touch nothing the next one reads.
+      stopped = true;
+      if (timer) clearTimeout(timer);
+      timer = null;
+      if (frame !== null) cancelAnimationFrame(frame);
+      frame = null;
+    }
     function next(ms) {
       if (stopped) return;
       timer = setTimeout(tick, Math.max(50, ms || 1000));
     }
     function tick() {
       timer = null;
-      if (stopped || !keepGoing()) { stopped = true; return; }
-      fetch("/api/map/you?" + drawing(began)).then(function (r) { return r.json(); }).then(function (you) {
-        if (stopped || !keepGoing()) { stopped = true; return; }
+      if (stopped || !keepGoing()) { end(); return; }
+      fetch("/api/map/you?" + drawing(began, lastFrame)).then(function (r) { return r.json(); }).then(function (you) {
+        if (stopped || !keepGoing()) { end(); return; }
         var eng = typeof engine === "function" ? engine() : engine;
         var moved = !!(wholeRead && drawnStamp && you && you.stamp && you.stamp !== drawnStamp());
         if (you && you.map_id !== null && you.map_id !== undefined) {
@@ -1130,8 +1168,9 @@
         next(you && you.pace_ms);
       }).catch(function () { next(1000); });
     }
+    frame = requestAnimationFrame(drew);
     tick();
-    return { stop: function () { stopped = true; if (timer) clearTimeout(timer); timer = null; } };
+    return { stop: end };
   }
 
   // Every line the panel shows says where its fact came from, the way every
@@ -1270,7 +1309,10 @@
     }
   }
 
-  // Told by the one function that decides which screen is shown (app.js).
+  // Told by the one function that decides which screen is shown (app.js).  Stopping
+  // the following stops its clock with it - its frame loop and its last frame go
+  // together - so the following that starts with the return counts from the return,
+  // never from before the visit (block 33, section 1).
   function shown(name) {
     var was = state.open;
     state.open = name === "command";
