@@ -25,7 +25,7 @@ from .contract import Contract
 
 def measure(contract: Contract, *, rows: Mapping[str, Mapping[str, Any]],
             reference_dir: str | Path = "", state_dir: str | Path = "",
-            archive_path: str | Path = "", market_dir: str | Path = "") -> dict[str, int]:
+            archive_path: str | Path = "", market_dir: str | Path = "", settings: Any = None) -> dict[str, int]:
     """What this contract's dataset holds, in the names the contract uses."""
     if contract.unit == "dataset":
         # A group: each requirement names a dataset of its own.
@@ -57,6 +57,11 @@ def measure(contract: Contract, *, rows: Mapping[str, Mapping[str, Any]],
         from ..droprecord import measure as measure_drops
 
         return measure_drops(state_dir) if state_dir else {}
+    if contract.dataset == "nas-keeper":
+        # The keeper's manifest on the NAS archive (block 34, section 12), against this PC and the archive.
+        from ..keeper import measure as measure_keeper
+
+        return measure_keeper(settings) if settings is not None else {}
     if contract.dataset == "karma-record":
         # The karma record (block DR1, section 1): counted from its day files, in lines.
         from ..karma.record import measure as measure_karma

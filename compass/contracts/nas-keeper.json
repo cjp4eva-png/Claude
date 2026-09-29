@@ -1,0 +1,18 @@
+{
+  "dataset": "nas-keeper",
+  "what": "The keeper's manifest on the NAS archive (block 34, section 12; his words of 29 September: \"The NAS is the permanent record not the dedicated pc\"): every record file Compass cannot make again - the positions and the other PCs' tracks, the game's sessions, the drop record, the karma record, his trails, projects and Command Center files, and what he wears and holds, the gem exchange and his trades - with its size, its sha256, the source's time and when its copy was verified.  Nothing there is ever removed or made shorter.  check reads the manifest and the archive's own files; two things must hold, each counted as 1 while it holds: every kind with a file on this PC has its files in the manifest; and no file on the archive is shorter than the source it was verified against.  Empty until the keeper's first round, and on a PC with no keeper.",
+  "unit": "file",
+  "measured_at": "2026-09-29",
+  "requires": [
+    {
+      "name": "every kind present",
+      "minimum": 1,
+      "note": "1 while every kind with a file on this PC (compass.keeper.KINDS) has its files in the manifest."
+    },
+    {
+      "name": "no archive file shorter than its source",
+      "minimum": 1,
+      "note": "1 while every file the manifest names is on the archive at least as long as the source it was verified against: a record only grows."
+    }
+  ]
+}

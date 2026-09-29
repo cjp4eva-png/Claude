@@ -131,6 +131,8 @@ def make_settings(root: Path, *, archive_path: str = "", live_archive_path: str 
             "nas_directory": str(root / "nas-archive"),
             # Never the real NAS: a test that publishes publishes here.
             "published_directory": str(root / "published"),
+            # Never the real NAS archive: a test's keeper keeps here (block 34, section 12).
+            "keeper_directory": str(root / "nas-kept"),
         },
         "logging": {"directory": str(root / "logs"), "console": False},
         "reference": {
@@ -184,7 +186,8 @@ def paths_inside(root: Path) -> dict:
                     "gap_database": str(root / "archive" / "gaps.sqlite"),
                     "state_directory": str(root / "state"),
                     "nas_directory": str(root / "nas-archive"),
-                    "published_directory": str(root / "published")},
+                    "published_directory": str(root / "published"),
+                    "keeper_directory": str(root / "nas-kept")},
         "logging": {"directory": str(root / "logs"), "console": False},
         "reference": {"directory": str(root / "reference"),
                       # Its own setting since block 8, and its default is his own

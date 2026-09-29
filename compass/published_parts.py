@@ -162,6 +162,67 @@ def _position_days(state: Path, today: _dt.date) -> list[tuple[Path, str]]:
     return found
 
 
+#: The keeper's lane (block 34, section 12): its first round carries every record on this PC - about 290 MB on
+#: 29 September - and nothing else waits behind it; it waits while a sweep runs, as the positions part does.
+KEEPER_LANE = "keeper"
+#: How often each of its parts is looked at: today's positions every round of five minutes, as the mirror's
+#: positions part; the rest on the cadence their mirror parts have today.
+KEEPER_EVERY = {"kept-positions": 300.0, "kept-drops": 60.0, "kept-karma": 60.0, "kept-own": 60.0,
+                "kept-market": 300.0}
+#: His own three files, and their names on the archive (under own/).
+KEPT_OWN = ((("trails", "trails.json"), "own/trails.json"), (("projects", "projects.json"), "own/projects.json"),
+            (("command-center", "mine.json"), "own/command-center-mine.json"))
+#: The market kinds the diet keeps for ever, whole.
+KEPT_MARKET = ("account", "holdings", "exchange", "transactions")
+
+
+def keeper_listings(settings: Any) -> dict[str, Callable[[], list[tuple[Path, str]]]]:
+    """What the keeper holds, part by part: (file on this PC, its path on the NAS archive) - the same names as
+    here, every day of each (``compass.keeper``)."""
+    archive = Path(settings.storage.directory) / "market"
+    state = Path(settings.storage.state_directory)
+
+    def positions() -> list[tuple[Path, str]]:
+        from .karma.record import day_files
+        from .maps.own import OWN_DIRNAME
+        from .maps.position import folder_of
+
+        folder = folder_of(state)
+        found = [(path, f"positions/{path.name}") for path in day_files(folder)]
+        own = folder / OWN_DIRNAME
+        if own.is_dir():
+            for machine in sorted(path for path in own.iterdir() if path.is_dir()):
+                found += [(path, f"positions/{OWN_DIRNAME}/{machine.name}/{path.name}") for path in day_files(machine)]
+        return found + one(folder / "game-sessions.jsonl", "positions/game-sessions.jsonl")
+
+    def karma() -> list[tuple[Path, str]]:
+        from .karma.record import day_files, master_folder
+
+        return [(path, f"karma/{path.name}") for path in day_files(master_folder(state))]
+
+    def own_files() -> list[tuple[Path, str]]:
+        found: list[tuple[Path, str]] = []
+        for parts, rel in KEPT_OWN:
+            found += one(state.joinpath(*parts), rel)
+        return found
+
+    def market() -> list[tuple[Path, str]]:
+        found: list[tuple[Path, str]] = []
+        for kind in KEPT_MARKET:
+            found += tree(archive / kind, f"market/{kind}")
+        return found
+
+    return {"kept-positions": positions,
+            "kept-drops": lambda: one(state / DROPS_RECORD[0] / DROPS_RECORD[1], "drops/drops.jsonl"),
+            "kept-karma": karma, "kept-own": own_files, "kept-market": market}
+
+
+def keeper_parts(settings: Any, keeper: Any) -> list[Part]:
+    """The keeper's parts of the recorder's publish, on their own lane (block 34, section 12)."""
+    return [Part(name, listing, every=KEEPER_EVERY[name], lane=KEEPER_LANE, keeper=keeper)
+            for name, listing in keeper_listings(settings).items()]
+
+
 def refresh_parts(settings: Any) -> list[Part]:
     reference = Path(settings.reference.directory)
     state = Path(settings.storage.state_directory)
@@ -267,4 +328,5 @@ def publishing_health(worker: PublishWorker | None) -> dict[str, Any] | None:
 
 __all__ = ["recorder_parts", "refresh_parts", "puller_parts", "WrittenPages", "start_publishing",
            "publishing_health", "OWNER_FOLDERS", "OWNER_FILES", "OWNER_ELSEWHERE", "RECENT_KINDS", "WHOLE_KINDS",
-           "KIND_DAYS", "days_of", "KARMA_PUBLISHED", "POSITIONS_PUBLISHED", "POSITIONS_DAYS"]
+           "KIND_DAYS", "days_of", "KARMA_PUBLISHED", "POSITIONS_PUBLISHED", "POSITIONS_DAYS", "keeper_parts",
+           "keeper_listings", "KEEPER_LANE", "KEEPER_EVERY", "KEPT_OWN", "KEPT_MARKET"]

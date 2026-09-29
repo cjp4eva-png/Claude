@@ -1334,6 +1334,25 @@ def _eternitys_garden_on_its_picture(ctx: Mapping[str, Any]) -> tuple[bool, str]
                   f"scale {fitted.get('scale_x')} x {fitted.get('scale_y')}, the worst {fitted.get('worst')} px")
 
 
+def _the_nas_keeps_every_record(ctx: Mapping[str, Any]) -> tuple[bool, str, str]:
+    """Every kind of record in the keeper's manifest on the NAS archive, and no file there shorter than its
+    source (block 34, section 12).  Waiting while there is no manifest to read."""
+    from ..keeper import measure
+
+    settings = ctx.get("settings")
+    if settings is None:
+        return True, "", "nobody said which settings to read"
+    counts = measure(settings)
+    if not counts:
+        return True, "", "the keeper has not written its manifest on this PC's NAS archive yet"
+    if not counts.get("every kind present"):
+        return False, f"the manifest names {counts.get('kinds', 0)} kinds: a kind with files on this PC is missing", ""
+    if not counts.get("no archive file shorter than its source"):
+        return False, "a file on the archive is shorter than the source it was verified against", ""
+    return True, (f"yes: every kind with a file on this PC is in the keeper's manifest ({counted(counts.get('files', 0), 'file')}), "
+                  f"and no file on the archive is shorter than the source it was verified against"), ""
+
+
 def _rows_of_a_wiki_load(ctx: Mapping[str, Any], folder: str, name: str) -> tuple[list, str]:
     """Every row of one of block 11's wiki loads, or why it could not be read.
 
@@ -1459,6 +1478,7 @@ ASKERS: dict[str, Callable[[Mapping[str, Any]], tuple[bool, str]]] = {
     "waypoint-icon-is-the-games-own": _waypoint_icon,
     "mistlock-sanctuary-is-drawn-by-the-service": _mistlock_is_drawn,
     "eternitys-garden-is-drawn-on-its-picture": _eternitys_garden_on_its_picture,
+    "the-nas-keeps-every-record": _the_nas_keeps_every_record,
     "elegy-mosaics-coalescence-needs": _elegy_mosaics,
     "which-mist-band-conflux-uses": _which_mist_band,
     "nothing-in-coalescence-is-blocked": _nothing_blocked_in_coalescence,

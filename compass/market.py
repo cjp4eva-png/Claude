@@ -261,6 +261,8 @@ class MarketRecorder:
         #: The mirror on the NAS a window on another PC reads.  Started in
         #: run_forever, like the position listener: making a recorder publishes nothing.
         self.publishing: Any = None
+        #: The NAS archive's keeper, once publishing starts (block 34, section 12).
+        self.keeper: Any = None
         #: The merge job: what the other PCs wrote down, folded into his files (block 3).
         self.merging: Any = None
         #: DRF's live feed, heard by the recorder itself (block 17, section 4).
@@ -1636,10 +1638,30 @@ class MarketRecorder:
         try:
             # The last two days on the recorder's own clock, the one its snapshot folders are named by.
             parts = recorder_parts(self.settings, today=lambda: self.clock.now().astimezone(_dt.timezone.utc).date())
+            parts += self._keeper_parts()
             self.publishing = start_publishing(self.settings, "recorder", parts,
                                                log=self.log, may_go_on=lambda: not self.doing)
+            if self.publishing is not None and self.keeper is not None:
+                self.keeper.stop = self.publishing.publisher.stop
         except Exception as exc:  # noqa: BLE001 - publishing is never why the recorder does not start
             self.log.warning("publishing not started %s", fields(error=f"{exc.__class__.__name__}: {exc}"))
+
+    def _keeper_parts(self) -> list[Any]:
+        """The keeper (block 34, section 12): every record Compass cannot make again, kept on the NAS archive
+        for ever, a part of this publish on its own lane.  None where it is turned off."""
+        from .keeper import Keeper
+        from .published_parts import keeper_parts
+
+        root = str(getattr(self.settings.storage, "keeper_directory", "") or "").strip()
+        if not root:
+            return []
+        try:
+            self.keeper = Keeper(root, Path(self.settings.storage.state_directory) / "market", log=self.log,
+                                 may_go_on=lambda: not self.doing)
+        except Exception as exc:  # noqa: BLE001 - the keeper is never why the recorder does not start
+            self.log.warning("the keeper not started %s", fields(error=f"{exc.__class__.__name__}: {exc}"))
+            return []
+        return keeper_parts(self.settings, self.keeper)
 
     def _publish(self, *parts: str) -> None:
         if self.publishing is not None:
@@ -1788,6 +1810,9 @@ class MarketRecorder:
             "log_lines_lost": lost_log_lines(),
             # The mirror on the NAS: "published 10:02", the first copy's progress, or the wait.
             "publishing": self._publishing_health(),
+            # The NAS archive, the permanent record (block 34, section 12): "the NAS holds every record up to
+            # 17:05", or what waits and since when, and what was refused.
+            "keeper": self._keeper_health(),
             # What the other PCs wrote down and this one folded in - and what it
             # could not, because their Compass is newer than this one (block 9, 1).
             "merging": self._merging_health(),
@@ -1822,6 +1847,13 @@ class MarketRecorder:
     def _merging_health(self) -> dict[str, Any] | None:
         try:
             return self.merging.to_health() if self.merging is not None else None
+        except Exception:                        # noqa: BLE001 - a line of the health file is never what fails
+            return None
+
+    def _keeper_health(self) -> dict[str, Any] | None:
+        try:
+            keeper = getattr(self, "keeper", None)
+            return keeper.to_health() if keeper is not None else None
         except Exception:                        # noqa: BLE001 - a line of the health file is never what fails
             return None
 

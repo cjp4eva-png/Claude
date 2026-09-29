@@ -183,7 +183,7 @@
   },
   {
    "id": "no-developer-text-on-any-line",
-   "asks": "Does any line of any plan carry developer text, or say “not priced” without saying why?",
+   "asks": "Does any line of any plan carry developer text, or say \u201cnot priced\u201d without saying why?",
    "answer": "none, on either acceptance plan; and every unpriced cell says why",
    "source": "api",
    "needs": [
@@ -561,6 +561,17 @@
    ],
    "after_adoption": true,
    "note": "Measured on 29 September 2026 (block 34, section 6; item 182, his 'yes to the wiki picture fix'): the tile service's zoom-7 tiles of Eternity's Garden are the blurry world-map art and the window drew its places on a fog. The fit finds the game's waypoint icons in the picture by their cyan core and fits a scale and an offset per axis by least squares; a fit over 12 px draws the tiles instead. It answers no while the member has left the list (the service drew it) - then the question is the design chat's to change."
+  },
+  {
+   "id": "the-nas-keeps-every-record",
+   "asks": "Does the NAS archive hold every record Compass cannot make again - every kind in the keeper's manifest, and no file there shorter than its source?",
+   "answer": "yes: every kind with a file on this PC is in the keeper's manifest, and no file on the archive is shorter than the source it was verified against",
+   "source": "the keeper's manifest on the NAS archive (keeper.json) and the archive's own files",
+   "needs": [
+    "nas-keeper"
+   ],
+   "after_adoption": false,
+   "note": "Block 34, section 12 (THE list item 184; his words of 29 September 13:5x: \"The NAS is the permanent record not the dedicated pc\"). Waiting, not wrong, on a PC whose recorder runs no keeper or before its first round: there is no manifest to read."
   }
  ]
 }

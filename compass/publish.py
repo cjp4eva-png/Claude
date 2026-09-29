@@ -196,6 +196,9 @@ class Part:
     #: Which worker thread publishes it: "big" and "small" by ``yields``, or a lane of
     #: its own, so it never waits behind another part's long first copy.
     lane: str = ""
+    #: Who keeps it, when not the mirror's publisher: the NAS archive's keeper (block 34,
+    #: section 12; ``compass.keeper``), with the publisher's own ``publish`` and ``waiting``.
+    keeper: Any = None
 
     @property
     def lane_name(self) -> str:
@@ -490,16 +493,17 @@ class PublishWorker:
             with self._lock:
                 self._dirty.discard(name)
                 self._looked[name] = time.monotonic()
+            hand = part.keeper or self.publisher
             try:
                 listing = None
-                if part.since is not None and self.publisher.parts.get(name, PartState()).published_at:
+                if part.since is not None and hand.parts.get(name, PartState()).published_at:
                     listing = part.since()
-                self.publisher.publish(part, listing=listing)
+                hand.publish(part, listing=listing)
                 done.append(name)
             except OSError as exc:
                 with self._lock:
                     self._dirty.add(name)
-                self.publisher.waiting(exc)
+                hand.waiting(exc)
                 self._retry_at[lane] = time.monotonic() + WAIT_SECONDS
                 break
             except Exception as exc:  # noqa: BLE001 - publishing is never why a program stops

@@ -86,6 +86,9 @@ DEFAULT_NAS_ARCHIVE_DIR = "N:/GW2 Compass/archive/market"
 #: Where the programs that produce data keep a mirror of what a window on another
 #: PC needs.  Empty turns publishing off.
 DEFAULT_PUBLISHED_DIR = "N:/GW2 Compass/published"
+#: Where the recorder keeps, for ever, every record Compass cannot make again (block 34, section 12): the NAS
+#: archive.  Empty turns the keeper off.
+DEFAULT_KEEPER_DIR = "N:/GW2 Compass/archive"
 #: On a PC that only views: where the window keeps its copy of what it reads from
 #: the mirror, on its own disk.  Empty reads the mirror directly.
 DEFAULT_LOCAL_COPY_DIR = f"{DEFAULT_DATA_ROOT}/copy"
@@ -391,6 +394,12 @@ OPTIONS: tuple[Option, ...] = (
            "(no recorder, puller or refresh job), point this at the same folder and point "
            "storage.directory and reference.directory inside it: the window then reads "
            "everything from there and writes nothing of the other PC's."),
+    Option("storage.keeper_directory", TEXT_OR_NULL, DEFAULT_KEEPER_DIR,
+           "Where the market recorder keeps, for ever, every record Compass cannot make again: the positions "
+           "and the other PCs' tracks, the game's sessions, the drop record, the karma record, his trails, "
+           "projects and Command Center files, and what he wears and holds, the gem exchange and his trades. "
+           "Each file is copied when it changed, whole, and checked (its size and sha256) after; nothing there "
+           "is ever removed or made shorter. Empty turns the keeper off."),
     Option("storage.raw_days", WHOLE_OR_NULL, DEFAULT_RAW_DAYS,
            "How many days of raw order books and prices (listings, listings-watch, prices) "
            "the market recorder keeps on this PC. Every hour, between sweeps, each whole day "
@@ -892,6 +901,8 @@ class StorageSettings:
     raw_days: int | None = DEFAULT_RAW_DAYS
     nas_directory: str = DEFAULT_NAS_ARCHIVE_DIR
     published_directory: str = DEFAULT_PUBLISHED_DIR
+    #: The NAS archive the keeper writes (block 34, section 12); "" turns it off.
+    keeper_directory: str = DEFAULT_KEEPER_DIR
 
 
 @dataclass(frozen=True)
@@ -1200,6 +1211,7 @@ def settings_from_values(
             raw_days=values["storage.raw_days"],
             nas_directory=expand_path(str(values["storage.nas_directory"]), env),
             published_directory=expand_path(str(values["storage.published_directory"] or ""), env),
+            keeper_directory=expand_path(str(values["storage.keeper_directory"] or ""), env),
         ),
         sweep=SweepSettings(
             interval_minutes=values["sweep.interval_minutes"],
@@ -1282,6 +1294,7 @@ PATHS_IN_SETTINGS: tuple[tuple[str, str], ...] = (
     ("storage.gap_database", "the gap database"),
     ("storage.nas_directory", "where the archive moves after seven days"),
     ("storage.published_directory", "the mirror"),
+    ("storage.keeper_directory", "the NAS archive"),
     ("logging.directory", "the log folder"),
     ("reference.directory", "the reference data"),
     ("reference.tiles_directory", "the map's tile cache"),

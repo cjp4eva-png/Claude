@@ -2179,7 +2179,7 @@ def cmd_check(args: argparse.Namespace) -> int:
         counts = measure(contract, rows=rows, reference_dir=settings.reference.directory,
                          state_dir=settings.storage.state_directory,
                          archive_path=settings.drops.archive_path,
-                         market_dir=Path(settings.storage.directory) / "market")
+                         market_dir=Path(settings.storage.directory) / "market", settings=settings)
         row = rows.get(name) or {}
         line = _contract_line(name, counts, row.get("fetched_at") or "",
                               settings.reference.directory)
@@ -2202,6 +2202,10 @@ def cmd_check(args: argparse.Namespace) -> int:
             # Counted as events, not lines (block 17, section 5).
             line = (f"{line} · {int(counts.get('events', 0)):,} events in "
                     f"{int(counts.get('lines', 0)):,} lines")
+        if name == "nas-keeper" and counts:
+            # The keeper's manifest on the NAS archive (block 34, section 12).
+            line = (f"{line} · {int(counts.get('files', 0)):,} files, "
+                    f"{int(counts.get('bytes', 0)) / 1_000_000:,.1f} MB kept, of {int(counts.get('kinds', 0))} kinds")
         if name == "karma-record" and counts:
             # Its lines and its days (block DR1, section 1).
             line = (f"{line} · {int(counts.get('lines', 0)):,} lines in {int(counts.get('days', 0)):,} "

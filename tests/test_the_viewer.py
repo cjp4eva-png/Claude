@@ -40,7 +40,9 @@ def viewer_settings(mirror: Path, root: Path, *, local_copy: str = "", **storage
         "api_key_env": "COMPASS_TEST_VIEWER_HAS_NO_KEY",
         "storage": {"directory": str(mirror / "archive"), "gap_database": str(root / "gaps.sqlite"),
                     "state_directory": str(root / "state"), "published_directory": str(mirror),
-                    "nas_directory": str(root / "nas-archive"), **storage},
+                    "nas_directory": str(root / "nas-archive"),
+                    # A viewer keeps nothing on the NAS archive (block 34, section 12): the recorder does.
+                    "keeper_directory": "", **storage},
         "logging": {"directory": str(root / "logs"), "console": False},
         # The reference folder is the mirror; the tiles are this PC's own and go
         # nowhere near it (block 8, section 8).
@@ -128,7 +130,7 @@ class WhoIsAViewerTests(AMirror):
             "features": [], "api_key": None, "api_key_env": "COMPASS_TEST_VIEWER_HAS_NO_KEY",
             "storage": {"directory": str(self.mirror / "archive"), "state_directory": str(self.viewer_root / "state"),
                         "gap_database": str(self.viewer_root / "gaps.sqlite"), "published_directory": str(self.mirror),
-                        "nas_directory": str(self.viewer_root / "nas-archive")},
+                        "nas_directory": str(self.viewer_root / "nas-archive"), "keeper_directory": ""},
             "logging": {"directory": str(self.viewer_root / "logs"), "console": False},
             "reference": {"directory": str(self.mirror / "reference"),
                           "tiles_directory": str(self.viewer_root / "tiles"),

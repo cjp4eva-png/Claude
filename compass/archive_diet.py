@@ -132,6 +132,8 @@ def places_never_touched(settings: Any) -> list[tuple[str, str]]:
     storage = getattr(settings, "storage", None)
     viewer = getattr(settings, "viewer", None)
     named = [(getattr(storage, "nas_directory", ""), "the NAS"),
+             # The NAS archive, the permanent record (block 34, section 12): nothing there is ever removed.
+             (getattr(storage, "keeper_directory", ""), "the NAS archive"),
              (getattr(storage, "published_directory", ""), "the published mirror"),
              (getattr(viewer, "local_copy_directory", ""), "a viewer's copy"),
              (getattr(viewer, "mirror_archive_directory", ""), "the published mirror"),

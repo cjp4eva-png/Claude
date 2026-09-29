@@ -742,6 +742,9 @@ def _data_cells(settings: Settings, now: _dt.datetime) -> list[Cell]:
 
     cells.append(_reference_cell(settings, now, refresh or {}))
     cells.append(_archive_cell(health))
+    kept = _kept_cell(health)
+    if kept is not None:
+        cells.append(kept)
     published = _published_cell(settings, health, refresh)
     if published is not None:
         cells.append(published)
@@ -792,6 +795,18 @@ def _published_cell(settings: Settings, recorder: Mapping[str, Any] | None,
                        for peer in read_peers(settings) if peer.get("read_mirror_at"))
     value = f"Published to the NAS: {when(max(stamps))}" + (f" · {reads}" if reads else "")
     return Cell("published", "Published", value, detail, wide=True)
+
+
+def _kept_cell(health: Mapping[str, Any] | None) -> Cell | None:
+    """The NAS archive, the permanent record (block 34, section 12): the keeper's own sentence - "the NAS holds
+    every record up to 17:05", or "3 files waiting for the NAS since 17:05", and what was refused - in red while
+    anything waits or was refused.  None where the recorder runs no keeper."""
+    said = (health or {}).get("keeper")
+    if not isinstance(said, Mapping):
+        return None
+    detail = f"{int(said.get('kept') or 0):,} files, {_bytes(int(said.get('kept_bytes') or 0))} · {said.get('to') or ''}"
+    problem = bool(said.get("waiting_since") or said.get("waiting_files") or said.get("refused"))
+    return Cell("kept", "Kept on the NAS", str(said.get("words") or ""), detail, problem=problem, wide=True)
 
 
 def _archive_cell(health: Mapping[str, Any] | None) -> Cell:

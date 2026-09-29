@@ -212,13 +212,21 @@ def no_time(meta: str = "", on_a_timer: bool = True) -> str:
     return f"{meta} \u00b7 {said}" if meta else said
 
 #: Every one of them, for the test that walks the screens.
+#: The keeper's sentence in the health window (block 34, section 12): the NAS archive holds every record Compass
+#: cannot make again, up to a time; or what waits for it and since when; and what it refused.
+KEEPER_HOLDS = "the NAS holds every record up to {clock}"
+KEEPER_WAITING = "{files} waiting for the NAS since {clock}"
+KEEPER_REFUSED = "{files} refused: shorter than the copy on the NAS ({names})"
+KEEPER_NOT_YET = "the keeper has not been to the NAS yet"
+
 SENTENCES: tuple[str, ...] = (NOT_KNOWN_ROW, NOT_KNOWN_COST, NOT_KNOWN_UNLOCK, CANNOT_TELL,
                               NO_STORE_PRICE, NO_STORE_DATES,
                               NOT_KNOWN_WHERE,
                               "nothing in the data says where this comes from",
                               NOT_KNOWN_HOW, NOT_KNOWN_ORDINARY, NO_KILL_COUNTS, NO_SPECIES_NAME,
                               NO_KILLS_OR_POSITIONS, NO_POSITION_FOR_THE_MAP, NOTHING_BEFORE_THE_RUN,
-                              NO_KILL_OF_YOURS, WHERE_LAST_SEEN, NOT_SINCE_DAILY_RESET, NOT_SINCE_WEEKLY_RESET)
+                              NO_KILL_OF_YOURS, WHERE_LAST_SEEN, NOT_SINCE_DAILY_RESET, NOT_SINCE_WEEKLY_RESET,
+                              KEEPER_HOLDS, KEEPER_WAITING, KEEPER_REFUSED, KEEPER_NOT_YET)
 
 def store_price_unknown(asked: Iterable[str]) -> str:
     """"no price on record yet" - said only once every place a price is kept was asked.
@@ -1613,7 +1621,7 @@ def _who(words: str) -> str:
     return said.split(",")[0].strip()
 
 
-__all__ = ["Everywhere", "Way", "Ingredient", "SENTENCES", "NOT_KNOWN_ROW", "NOT_KNOWN_COST",
+__all__ = ["KEEPER_HOLDS", "KEEPER_WAITING", "KEEPER_REFUSED", "KEEPER_NOT_YET", "Everywhere", "Way", "Ingredient", "SENTENCES", "NOT_KNOWN_ROW", "NOT_KNOWN_COST",
            "PartThatOpens",
            "NOT_KNOWN_UNLOCK", "CANNOT_TELL", "NO_TIME", "NO_TIMER", "no_time", "NO_STORE_PRICE",
            "NO_KILL_COUNTS", "NO_SPECIES_NAME", "NO_KILLS_OR_POSITIONS", "NO_POSITION_FOR_THE_MAP",
