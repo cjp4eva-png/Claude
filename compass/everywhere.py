@@ -167,6 +167,14 @@ NO_TIMER = "no timer: players start it"
 #: whose Karmic Retribution all came before the first kill any record counted has no run to
 #: show, and the NOT KNOWN box says why.  ``{day}``: the first kill on record ("23 Sep").
 NO_KILL_COUNTS = "Kills were not counted before {day}, so there is no run to show."
+#: ...a character whose Karmic Retribution since kills were counted all dropped with no kill and no
+#: position of any PC on record around them - no reading in the two minutes before each (block DR2,
+#: section 2; Monitored's two of 28 September, 19:53): no run to show, and not because of the day.
+NO_KILLS_OR_POSITIONS = "No kills or positions were on record when they dropped, so there is no run to show."
+#: ...under the tab's "By map" rows, the drops no position places on a map: no reading of any PC in
+#: the two minutes before them (block DR2, section 2).  ``{n}`` how many, ``{kr}`` the item as the
+#: page draws it.
+NO_POSITION_FOR_THE_MAP = "{n} {kr}dropped where no position says which map."
 #: ...and a species the game gives no name - ArcDPS's saved logs and the karma add-on name it
 #: only by a placeholder ("ch27033-5399"), and every other source was asked (THE GATE,
 #: tools/design-session/find_everywhere.py): it is said by its number, "species 27033".
@@ -189,7 +197,8 @@ SENTENCES: tuple[str, ...] = (NOT_KNOWN_ROW, NOT_KNOWN_COST, NOT_KNOWN_UNLOCK, C
                               NO_STORE_PRICE, NO_STORE_DATES,
                               NOT_KNOWN_WHERE,
                               "nothing in the data says where this comes from",
-                              NOT_KNOWN_HOW, NOT_KNOWN_ORDINARY, NO_KILL_COUNTS, NO_SPECIES_NAME)
+                              NOT_KNOWN_HOW, NOT_KNOWN_ORDINARY, NO_KILL_COUNTS, NO_SPECIES_NAME,
+                              NO_KILLS_OR_POSITIONS, NO_POSITION_FOR_THE_MAP)
 
 def store_price_unknown(asked: Iterable[str]) -> str:
     """"no price on record yet" - said only once every place a price is kept was asked.
@@ -1587,7 +1596,7 @@ def _who(words: str) -> str:
 __all__ = ["Everywhere", "Way", "Ingredient", "SENTENCES", "NOT_KNOWN_ROW", "NOT_KNOWN_COST",
            "PartThatOpens",
            "NOT_KNOWN_UNLOCK", "CANNOT_TELL", "NO_TIME", "NO_TIMER", "no_time", "NO_STORE_PRICE",
-           "NO_KILL_COUNTS", "NO_SPECIES_NAME",
+           "NO_KILL_COUNTS", "NO_SPECIES_NAME", "NO_KILLS_OR_POSITIONS", "NO_POSITION_FOR_THE_MAP",
            "NO_STORE_DATES", "NO_DISCOUNT", "STORE_PRICE_SOURCES",
            "STORE_DATE_SOURCES", "store_price_unknown", "store_dates_unknown",
            "NO_BOX_CONTENTS", "BOX_CONTENT_SOURCES", "box_contents_unknown", "BoxContents", "Box", "BoxPart",

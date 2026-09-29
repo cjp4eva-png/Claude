@@ -17,7 +17,7 @@ from __future__ import annotations
 import datetime as _dt
 from typing import Any, Mapping, Sequence
 
-from ..everywhere import NO_KILL_COUNTS, NO_SPECIES_NAME
+from ..everywhere import NO_KILL_COUNTS, NO_KILLS_OR_POSITIONS, NO_POSITION_FOR_THE_MAP, NO_SPECIES_NAME
 from ..karma.study import (BAR_PX_PER_PCT, CREATURES_SHOWN, RUN_GAP_SECONDS, TABLE_SHOWN, Study, day_hhmm,
                            day_only, prep)
 
@@ -125,8 +125,14 @@ def table_row(r: Mapping[str, Any]) -> dict[str, Any]:
             if r["kind"] == "old_kr_new_kills":
                 cell = [f"{head}{DOT}{num(r['kills_since_addon'])} kills since {r['addon_since_day']}, none on a map "
                         f"that drops {{KR}}."]
-            else:
+            elif r["kind"] == "kr_before_kill_counts":
                 cell = [f"{head} ", {"t": NO_KILL_COUNTS.format(day=r["kill_counts_from_day"]), "c": "notknown"}]
+            elif r["kind"] == "kr_no_kills_or_positions":
+                # Its drops since kills were counted had no kill and no position around them (block
+                # DR2, section 2) - never "not counted before 23 Sep" for a drop after it.
+                cell = [f"{head} ", {"t": NO_KILLS_OR_POSITIONS, "c": "notknown"}]
+            else:
+                cell = [head]
         return {"character": r["character"], "run": False, "cell": cell}
     ended = (f"Only {num(r['n_kills_if_under25'])} kills: " if r["under25"] else "Last 25 kills: ")
     return {"character": r["character"], "run": True,
@@ -217,6 +223,9 @@ def by_map_and_creature(study: Study, now: float) -> dict[str, Any]:
     paying = [m for m in d["by_map"] if m["map_gives_kr"]]
     run_maps = [m for m in d["by_map"] if m["has_runs"]]
     notes = []
+    if t["kr_placeless"]:
+        # The drops no position places on a map: in neither the line nor the rows (block DR2, 2).
+        notes.append(NO_POSITION_FOR_THE_MAP.format(n=num(t["kr_placeless"]), kr="{KR}"))
     if t["kr_unmatched"]:
         notes.append(UNTIED.format(n=num(t["kr_unmatched"])))
     if run_maps and all(m["run_karma"] == 0 for m in run_maps):

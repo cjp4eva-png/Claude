@@ -817,15 +817,24 @@ class Study:
             kills_since = self.kills_for(ch, since, until) if until > since else []
             if not runs:
                 last_kill_t = kills_since[-1][0] if kills_since else None
-                rows.append({"character": ch, "no_kill_data": True,
-                             "kind": ("no_kr_kills" if kills_since and not ever_kr else
-                                      "old_kr_new_kills" if kills_since else "kr_before_kill_counts"),
+                # Its drops since kills were counted, and those no position places on a map (block
+                # DR2, section 2): what tells "not counted before 23 Sep" from "no kills or positions".
+                counted = [d for d in drops if d.t >= first_kill_count]
+                placeless = sum(d.q for d in counted if self.map_where(ch, d.t) is None)
+                all_before = bool(last_kr_t is not None and last_kr_t < first_kill_count)
+                kind = ("no_kr_kills" if kills_since and not ever_kr else
+                        "old_kr_new_kills" if kills_since else
+                        "kr_before_kill_counts" if all_before else
+                        "kr_no_kills_or_positions" if placeless and placeless == sum(d.q for d in counted) else
+                        "kr_no_kills")
+                rows.append({"character": ch, "no_kill_data": True, "kind": kind,
+                             "kr_since_kill_counts": sum(d.q for d in counted), "kr_placeless": placeless,
                              "kills_since_addon": len(kills_since),
                              "kills_since_by_map": {self.map_name(m): n for m, n in self._count_maps(ch, kills_since).items()},
                              "last_kill_day_hhmm": day_hhmm(last_kill_t) if last_kill_t else None,
                              "last_kr_day_hhmm": day_hhmm(last_kr_t) if last_kr_t else None, "last_kr_epoch": last_kr_t,
                              "latest_epoch": max(x for x in (last_kr_t, last_kill_t, 0) if x is not None),
-                             "all_kr_before_first_kill_count": bool(last_kr_t is not None and last_kr_t < first_kill_count),
+                             "all_kr_before_first_kill_count": all_before,
                              "first_kill_count_on_record": local(first_kill_count),
                              "addon_since_day": day_only(since) if since != float("inf") else "",
                              "kill_counts_from_day": day_only(first_kill_count) if first_kill_count != float("inf") else "",
@@ -912,10 +921,21 @@ class Study:
                     cr["kills"] += 1
                     cr["kr"] += krq
         kr_in_window = [d for d in self.drops.kr if since <= d.t < as_of]
+        # A drop is on the map he was IN THE GAME on when it dropped - a reading within the two
+        # minutes before it - or on no map at all, never on the last map seen days before (block
+        # DR2, section 2): the line counts only the drops its rows count.
+        placed: list[Any] = []
+        placeless = 0
         for d in kr_in_window:
-            by_map[self.map_at(d.character, d.t)]["kr"] += d.q
-        kr_all = sum(d.q for d in kr_in_window)
-        unmatched = kr_all - matched_total
+            m = self.map_where(d.character, d.t)
+            if m is None:
+                placeless += d.q
+                continue
+            by_map[m]["kr"] += d.q
+            placed.append(d)
+        kr_all = sum(d.q for d in placed)
+        tied = self._tied_ids(characters, clusters)
+        unmatched = sum(d.q for d in placed if id(d) not in tied)
         map_rows = []
         for map_id, v in by_map.items():
             per_kill = v["kr"] / v["kills"] if v["kills"] else 0
@@ -940,7 +960,7 @@ class Study:
                                   "kills": v["kills"], "kr": v["kr"],
                                   "per_kill": round(v["kr"] / v["kills"], 4) if v["kills"] else 0})
         totals = {"kills": sum(m["kills"] for m in map_rows), "kr_all": kr_all, "kr_matched": matched_total,
-                  "kr_unmatched": unmatched,
+                  "kr_unmatched": unmatched, "kr_placeless": placeless,
                   "creature_kills": sum(c["kills"] for c in creature_rows),
                   "creature_kr": sum(c["kr"] for c in creature_rows),
                   "no_species_kills": no_species["kills"], "no_species_kr": no_species["kr"],
@@ -950,27 +970,34 @@ class Study:
                 "by_map": kr_rows + no_kr_rows, "by_creature": creature_rows, "totals": totals,
                 "shown_creatures": CREATURES_SHOWN,
                 "kr_item_karma": item["karma"], "kr_item_description": item["description"],
-                "unmatched_drops": self.untied_drops(characters, kr_in_window, clusters, as_of),
+                "unmatched_drops": self.untied_drops(characters, placed, clusters, as_of),
                 "no_species_names": [("an " if (n or "?")[0].lower() in "aeiou" else "a ") + (n or "creature with no name")
                                      for n in no_species_names]}
 
-    def untied_drops(self, characters: Sequence[str], kr_in_window: Sequence[Any],
-                     clusters: Mapping[str, list[dict[str, Any]]], as_of: float) -> list[dict[str, Any]]:
-        """Every Karmic Retribution drop the rule tied to no kill, with the seconds to the kill before
-        it and to the kill after it (the same character's)."""
-        since = self._since()
+    def _tied_ids(self, characters: Sequence[str], clusters: Mapping[str, list[dict[str, Any]]]) -> set[int]:
+        """The drops the rule tied to a kill (match_kr's rule, drop by drop)."""
         tied: set[int] = set()
         for ch in characters:
+            drops = self.drops.kr_of(ch)
+            times = [d.t for d in drops]
             for c in clusters.get(ch, []):
                 kt = [k[0] for k in c["kills"]]
-                for n, d in enumerate(self.drops.kr):
-                    if d.character != ch or not (c["start"] - 5 <= d.t <= c["end"] + 5):
-                        continue
-                    if d.t < kt[0] - 5:
+                a = bisect.bisect_left(times, c["start"] - BEFORE_FIRST_SECONDS)
+                b = bisect.bisect_right(times, c["end"] + BEFORE_FIRST_SECONDS)
+                for d in drops[a:b]:
+                    if d.t < kt[0] - BEFORE_FIRST_SECONDS:
                         continue
                     i = bisect.bisect_left(kt, d.t)
                     if i < len(kt) and kt[i] - d.t <= TIE_SECONDS:
                         tied.add(id(d))
+        return tied
+
+    def untied_drops(self, characters: Sequence[str], kr_in_window: Sequence[Any],
+                     clusters: Mapping[str, list[dict[str, Any]]], as_of: float) -> list[dict[str, Any]]:
+        """Every Karmic Retribution drop the rule tied to no kill, with the map it counts for and the
+        seconds to the kill before it and to the kill after it (the same character's)."""
+        since = self._since()
+        tied = self._tied_ids(characters, clusters)
         out = []
         for d in kr_in_window:
             if id(d) in tied:
@@ -978,7 +1005,7 @@ class Study:
             kt = [k[0] for k in self.kills_for(d.character, since, as_of + 0.5)]
             i = bisect.bisect_left(kt, d.t)
             out.append({"character": d.character, "at": local(d.t), "q": d.q,
-                        "map": self.map_name(self.map_at(d.character, d.t)),
+                        "map": self.map_name(self.map_where(d.character, d.t)),
                         "kill_before_s": round(d.t - kt[i - 1], 2) if i > 0 else None,
                         "kill_after_s": round(kt[i] - d.t, 2) if i < len(kt) else None})
         return out
