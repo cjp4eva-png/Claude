@@ -19,6 +19,8 @@ from .store import JOURNAL, KINDS, MANIFEST, SOURCES, HistoryStore, at_key
 ITEMS_FILE = "items.json"
 
 SOURCE_NAMES = {"datawars2": "DataWars2", "gw2ei": "GW2EI"}
+#: The item the page looks at through the reader: Glob of Ectoplasm, the golden question's item.
+LOOKED_AT = 19721
 
 
 def item_list(root: str | Path) -> dict[str, Any] | None:
@@ -99,6 +101,19 @@ def page(store: HistoryStore, *, items: Mapping[str, Any] | None = None) -> list
             lines.append(f"  {kind:<8}{SOURCE_NAMES[source]:<11}{held['items']:>8,}{held['lines']:>15,}   "
                          f"{_day(held['first']):<11} {_day(held['last']):<11}{empty}")
     runs = store.manifest.data.get("runs") or {}
+    if store.manifest.entry(LOOKED_AT, "daily"):
+        # One item through the charts' own door (section 4), so the page shows the store as a chart will read it.
+        from .reader import read
+
+        seen = read(store.root, LOOKED_AT, "daily")
+        by_day: dict[str, set[str]] = {}
+        for line in seen:
+            by_day.setdefault(line["at"], set()).add(line["source"])
+        both = sum(1 for sources in by_day.values() if len(sources) > 1)
+        lines.append("")
+        lines.append(f"  Through the charts' door, Glob of Ectoplasm's daily lines: {counted(len(seen), 'line')} from "
+                     f"{seen[0]['at']} to {seen[-1]['at']}, both sources side by side on {counted(both, 'day')}"
+                     if seen else "  Through the charts' door, Glob of Ectoplasm has no daily line yet")
     if items is not None:
         wanted = [str(i) for i in items.get("items") or ()]
         lines.append("")

@@ -62,6 +62,11 @@ def measure(contract: Contract, *, rows: Mapping[str, Mapping[str, Any]],
         from ..karma.record import measure as measure_karma
 
         return measure_karma(state_dir) if state_dir else {}
+    if contract.dataset == "history":
+        # The price history store (history 1, section 4): counted off its manifest, never its files.
+        from ..history.contract import measure as measure_history
+
+        return measure_history(state_dir) if state_dir else {}
 
     row = rows.get(contract.dataset)
     return dict((row or {}).get("record_counts") or {})

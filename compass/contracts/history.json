@@ -1,0 +1,740 @@
+{
+  "dataset": "history",
+  "what": "The price history store (history 1, section 4): state/market/history, one file per item and kind (daily, hourly, minute, raw), each line one moment of one item from one source - GW2EI's four price tables (28 Jul to 23 Sep 2026) and DataWars2's daily rows (from 12 Oct 2012) - with every field the source gave. check counts it off the store's own manifest, never its files: for every kind and source the items holding lines, the lines, and every field, each field counted as the items whose lines carry it; and 'the manifest reads' is 1 while the manifest reads. The floors are the scratch run's of 29 Sep 2026: GW2EI's daily and hourly tables whole, its minute and raw tables on 303 items each, DataWars2 on the three items of the one live read. A PC whose store was never filled counts nothing and says no data yet.",
+  "unit": "field",
+  "measured_at": "2026-09-29",
+  "requires": [
+    {
+      "name": "daily from DataWars2: field at",
+      "minimum": 3
+    },
+    {
+      "name": "daily from DataWars2: field bought",
+      "minimum": 3
+    },
+    {
+      "name": "daily from DataWars2: field buy",
+      "minimum": 3
+    },
+    {
+      "name": "daily from DataWars2: field buy_delisted",
+      "minimum": 3
+    },
+    {
+      "name": "daily from DataWars2: field buy_listed",
+      "minimum": 3
+    },
+    {
+      "name": "daily from DataWars2: field buy_price_avg",
+      "minimum": 3
+    },
+    {
+      "name": "daily from DataWars2: field buy_price_max",
+      "minimum": 3
+    },
+    {
+      "name": "daily from DataWars2: field buy_price_min",
+      "minimum": 3
+    },
+    {
+      "name": "daily from DataWars2: field buy_price_stdev",
+      "minimum": 3
+    },
+    {
+      "name": "daily from DataWars2: field buy_qty",
+      "minimum": 3
+    },
+    {
+      "name": "daily from DataWars2: field buy_quantity_avg",
+      "minimum": 3
+    },
+    {
+      "name": "daily from DataWars2: field buy_quantity_max",
+      "minimum": 3
+    },
+    {
+      "name": "daily from DataWars2: field buy_quantity_min",
+      "minimum": 3
+    },
+    {
+      "name": "daily from DataWars2: field buy_quantity_stdev",
+      "minimum": 3
+    },
+    {
+      "name": "daily from DataWars2: field buy_sold",
+      "minimum": 3
+    },
+    {
+      "name": "daily from DataWars2: field buy_value",
+      "minimum": 3
+    },
+    {
+      "name": "daily from DataWars2: field count",
+      "minimum": 3
+    },
+    {
+      "name": "daily from DataWars2: field date",
+      "minimum": 3
+    },
+    {
+      "name": "daily from DataWars2: field itemID",
+      "minimum": 3
+    },
+    {
+      "name": "daily from DataWars2: field sell",
+      "minimum": 3
+    },
+    {
+      "name": "daily from DataWars2: field sell_delisted",
+      "minimum": 3
+    },
+    {
+      "name": "daily from DataWars2: field sell_listed",
+      "minimum": 3
+    },
+    {
+      "name": "daily from DataWars2: field sell_price_avg",
+      "minimum": 3
+    },
+    {
+      "name": "daily from DataWars2: field sell_price_max",
+      "minimum": 3
+    },
+    {
+      "name": "daily from DataWars2: field sell_price_min",
+      "minimum": 3
+    },
+    {
+      "name": "daily from DataWars2: field sell_price_stdev",
+      "minimum": 3
+    },
+    {
+      "name": "daily from DataWars2: field sell_qty",
+      "minimum": 3
+    },
+    {
+      "name": "daily from DataWars2: field sell_quantity_avg",
+      "minimum": 3
+    },
+    {
+      "name": "daily from DataWars2: field sell_quantity_max",
+      "minimum": 3
+    },
+    {
+      "name": "daily from DataWars2: field sell_quantity_min",
+      "minimum": 3
+    },
+    {
+      "name": "daily from DataWars2: field sell_quantity_stdev",
+      "minimum": 3
+    },
+    {
+      "name": "daily from DataWars2: field sell_sold",
+      "minimum": 3
+    },
+    {
+      "name": "daily from DataWars2: field sell_value",
+      "minimum": 3
+    },
+    {
+      "name": "daily from DataWars2: field sold",
+      "minimum": 3
+    },
+    {
+      "name": "daily from DataWars2: field source",
+      "minimum": 3
+    },
+    {
+      "name": "daily from DataWars2: field twins",
+      "minimum": 3
+    },
+    {
+      "name": "daily from DataWars2: field type",
+      "minimum": 3
+    },
+    {
+      "name": "daily from DataWars2: items",
+      "minimum": 3
+    },
+    {
+      "name": "daily from DataWars2: lines",
+      "minimum": 13784
+    },
+    {
+      "name": "daily from GW2EI: field BuyHigh",
+      "minimum": 27997
+    },
+    {
+      "name": "daily from GW2EI: field BuyLow",
+      "minimum": 27997
+    },
+    {
+      "name": "daily from GW2EI: field BuyOpen",
+      "minimum": 27997
+    },
+    {
+      "name": "daily from GW2EI: field BuyQuantity",
+      "minimum": 27997
+    },
+    {
+      "name": "daily from GW2EI: field BuySum",
+      "minimum": 27997
+    },
+    {
+      "name": "daily from GW2EI: field BuyUnitPrice",
+      "minimum": 27997
+    },
+    {
+      "name": "daily from GW2EI: field DemandHigh",
+      "minimum": 27997
+    },
+    {
+      "name": "daily from GW2EI: field DemandLow",
+      "minimum": 27997
+    },
+    {
+      "name": "daily from GW2EI: field DemandOpen",
+      "minimum": 27997
+    },
+    {
+      "name": "daily from GW2EI: field DemandSum",
+      "minimum": 27997
+    },
+    {
+      "name": "daily from GW2EI: field IsLegacyCloseOnly",
+      "minimum": 27997
+    },
+    {
+      "name": "daily from GW2EI: field ItemId",
+      "minimum": 27997
+    },
+    {
+      "name": "daily from GW2EI: field PollTier",
+      "minimum": 27997
+    },
+    {
+      "name": "daily from GW2EI: field RecordedAt",
+      "minimum": 27997
+    },
+    {
+      "name": "daily from GW2EI: field SampleCount",
+      "minimum": 27997
+    },
+    {
+      "name": "daily from GW2EI: field SellHigh",
+      "minimum": 27997
+    },
+    {
+      "name": "daily from GW2EI: field SellLow",
+      "minimum": 27997
+    },
+    {
+      "name": "daily from GW2EI: field SellOpen",
+      "minimum": 27997
+    },
+    {
+      "name": "daily from GW2EI: field SellQuantity",
+      "minimum": 27997
+    },
+    {
+      "name": "daily from GW2EI: field SellSum",
+      "minimum": 27997
+    },
+    {
+      "name": "daily from GW2EI: field SellUnitPrice",
+      "minimum": 27997
+    },
+    {
+      "name": "daily from GW2EI: field Source",
+      "minimum": 27997
+    },
+    {
+      "name": "daily from GW2EI: field SpreadClose",
+      "minimum": 27997
+    },
+    {
+      "name": "daily from GW2EI: field SpreadHigh",
+      "minimum": 27997
+    },
+    {
+      "name": "daily from GW2EI: field SpreadLow",
+      "minimum": 27997
+    },
+    {
+      "name": "daily from GW2EI: field SpreadOpen",
+      "minimum": 27997
+    },
+    {
+      "name": "daily from GW2EI: field SpreadSum",
+      "minimum": 27997
+    },
+    {
+      "name": "daily from GW2EI: field SupplyHigh",
+      "minimum": 27997
+    },
+    {
+      "name": "daily from GW2EI: field SupplyLow",
+      "minimum": 27997
+    },
+    {
+      "name": "daily from GW2EI: field SupplyOpen",
+      "minimum": 27997
+    },
+    {
+      "name": "daily from GW2EI: field SupplySum",
+      "minimum": 27997
+    },
+    {
+      "name": "daily from GW2EI: field at",
+      "minimum": 27997
+    },
+    {
+      "name": "daily from GW2EI: field bought",
+      "minimum": 27997
+    },
+    {
+      "name": "daily from GW2EI: field buy",
+      "minimum": 27997
+    },
+    {
+      "name": "daily from GW2EI: field buy_qty",
+      "minimum": 27997
+    },
+    {
+      "name": "daily from GW2EI: field sell",
+      "minimum": 27997
+    },
+    {
+      "name": "daily from GW2EI: field sell_qty",
+      "minimum": 27997
+    },
+    {
+      "name": "daily from GW2EI: field sold",
+      "minimum": 27997
+    },
+    {
+      "name": "daily from GW2EI: field source",
+      "minimum": 27997
+    },
+    {
+      "name": "daily from GW2EI: items",
+      "minimum": 27997
+    },
+    {
+      "name": "daily from GW2EI: lines",
+      "minimum": 1254876
+    },
+    {
+      "name": "hourly from GW2EI: field BuyHigh",
+      "minimum": 27997
+    },
+    {
+      "name": "hourly from GW2EI: field BuyLow",
+      "minimum": 27997
+    },
+    {
+      "name": "hourly from GW2EI: field BuyOpen",
+      "minimum": 27997
+    },
+    {
+      "name": "hourly from GW2EI: field BuyQuantity",
+      "minimum": 27997
+    },
+    {
+      "name": "hourly from GW2EI: field BuySum",
+      "minimum": 27997
+    },
+    {
+      "name": "hourly from GW2EI: field BuyUnitPrice",
+      "minimum": 27997
+    },
+    {
+      "name": "hourly from GW2EI: field DemandHigh",
+      "minimum": 27997
+    },
+    {
+      "name": "hourly from GW2EI: field DemandLow",
+      "minimum": 27997
+    },
+    {
+      "name": "hourly from GW2EI: field DemandOpen",
+      "minimum": 27997
+    },
+    {
+      "name": "hourly from GW2EI: field DemandSum",
+      "minimum": 27997
+    },
+    {
+      "name": "hourly from GW2EI: field IsLegacyCloseOnly",
+      "minimum": 27997
+    },
+    {
+      "name": "hourly from GW2EI: field ItemId",
+      "minimum": 27997
+    },
+    {
+      "name": "hourly from GW2EI: field PollTier",
+      "minimum": 27997
+    },
+    {
+      "name": "hourly from GW2EI: field RecordedAt",
+      "minimum": 27997
+    },
+    {
+      "name": "hourly from GW2EI: field SampleCount",
+      "minimum": 27997
+    },
+    {
+      "name": "hourly from GW2EI: field SellHigh",
+      "minimum": 27997
+    },
+    {
+      "name": "hourly from GW2EI: field SellLow",
+      "minimum": 27997
+    },
+    {
+      "name": "hourly from GW2EI: field SellOpen",
+      "minimum": 27997
+    },
+    {
+      "name": "hourly from GW2EI: field SellQuantity",
+      "minimum": 27997
+    },
+    {
+      "name": "hourly from GW2EI: field SellSum",
+      "minimum": 27997
+    },
+    {
+      "name": "hourly from GW2EI: field SellUnitPrice",
+      "minimum": 27997
+    },
+    {
+      "name": "hourly from GW2EI: field Source",
+      "minimum": 27997
+    },
+    {
+      "name": "hourly from GW2EI: field SpreadClose",
+      "minimum": 27997
+    },
+    {
+      "name": "hourly from GW2EI: field SpreadHigh",
+      "minimum": 27997
+    },
+    {
+      "name": "hourly from GW2EI: field SpreadLow",
+      "minimum": 27997
+    },
+    {
+      "name": "hourly from GW2EI: field SpreadOpen",
+      "minimum": 27997
+    },
+    {
+      "name": "hourly from GW2EI: field SpreadSum",
+      "minimum": 27997
+    },
+    {
+      "name": "hourly from GW2EI: field SupplyHigh",
+      "minimum": 27997
+    },
+    {
+      "name": "hourly from GW2EI: field SupplyLow",
+      "minimum": 27997
+    },
+    {
+      "name": "hourly from GW2EI: field SupplyOpen",
+      "minimum": 27997
+    },
+    {
+      "name": "hourly from GW2EI: field SupplySum",
+      "minimum": 27997
+    },
+    {
+      "name": "hourly from GW2EI: field at",
+      "minimum": 27997
+    },
+    {
+      "name": "hourly from GW2EI: field bought",
+      "minimum": 27997
+    },
+    {
+      "name": "hourly from GW2EI: field buy",
+      "minimum": 27997
+    },
+    {
+      "name": "hourly from GW2EI: field buy_qty",
+      "minimum": 27997
+    },
+    {
+      "name": "hourly from GW2EI: field sell",
+      "minimum": 27997
+    },
+    {
+      "name": "hourly from GW2EI: field sell_qty",
+      "minimum": 27997
+    },
+    {
+      "name": "hourly from GW2EI: field sold",
+      "minimum": 27997
+    },
+    {
+      "name": "hourly from GW2EI: field source",
+      "minimum": 27997
+    },
+    {
+      "name": "hourly from GW2EI: items",
+      "minimum": 27997
+    },
+    {
+      "name": "hourly from GW2EI: lines",
+      "minimum": 14600666
+    },
+    {
+      "name": "minute from GW2EI: field BuyHigh",
+      "minimum": 303
+    },
+    {
+      "name": "minute from GW2EI: field BuyLow",
+      "minimum": 303
+    },
+    {
+      "name": "minute from GW2EI: field BuyOpen",
+      "minimum": 303
+    },
+    {
+      "name": "minute from GW2EI: field BuyQuantity",
+      "minimum": 303
+    },
+    {
+      "name": "minute from GW2EI: field BuySum",
+      "minimum": 303
+    },
+    {
+      "name": "minute from GW2EI: field BuyUnitPrice",
+      "minimum": 303
+    },
+    {
+      "name": "minute from GW2EI: field DemandHigh",
+      "minimum": 303
+    },
+    {
+      "name": "minute from GW2EI: field DemandLow",
+      "minimum": 303
+    },
+    {
+      "name": "minute from GW2EI: field DemandOpen",
+      "minimum": 303
+    },
+    {
+      "name": "minute from GW2EI: field DemandSum",
+      "minimum": 303
+    },
+    {
+      "name": "minute from GW2EI: field IsLegacyCloseOnly",
+      "minimum": 303
+    },
+    {
+      "name": "minute from GW2EI: field ItemId",
+      "minimum": 303
+    },
+    {
+      "name": "minute from GW2EI: field PollTier",
+      "minimum": 303
+    },
+    {
+      "name": "minute from GW2EI: field RecordedAt",
+      "minimum": 303
+    },
+    {
+      "name": "minute from GW2EI: field SampleCount",
+      "minimum": 303
+    },
+    {
+      "name": "minute from GW2EI: field SellHigh",
+      "minimum": 303
+    },
+    {
+      "name": "minute from GW2EI: field SellLow",
+      "minimum": 303
+    },
+    {
+      "name": "minute from GW2EI: field SellOpen",
+      "minimum": 303
+    },
+    {
+      "name": "minute from GW2EI: field SellQuantity",
+      "minimum": 303
+    },
+    {
+      "name": "minute from GW2EI: field SellSum",
+      "minimum": 303
+    },
+    {
+      "name": "minute from GW2EI: field SellUnitPrice",
+      "minimum": 303
+    },
+    {
+      "name": "minute from GW2EI: field Source",
+      "minimum": 303
+    },
+    {
+      "name": "minute from GW2EI: field SpreadClose",
+      "minimum": 303
+    },
+    {
+      "name": "minute from GW2EI: field SpreadHigh",
+      "minimum": 303
+    },
+    {
+      "name": "minute from GW2EI: field SpreadLow",
+      "minimum": 303
+    },
+    {
+      "name": "minute from GW2EI: field SpreadOpen",
+      "minimum": 303
+    },
+    {
+      "name": "minute from GW2EI: field SpreadSum",
+      "minimum": 303
+    },
+    {
+      "name": "minute from GW2EI: field SupplyHigh",
+      "minimum": 303
+    },
+    {
+      "name": "minute from GW2EI: field SupplyLow",
+      "minimum": 303
+    },
+    {
+      "name": "minute from GW2EI: field SupplyOpen",
+      "minimum": 303
+    },
+    {
+      "name": "minute from GW2EI: field SupplySum",
+      "minimum": 303
+    },
+    {
+      "name": "minute from GW2EI: field at",
+      "minimum": 303
+    },
+    {
+      "name": "minute from GW2EI: field bought",
+      "minimum": 303
+    },
+    {
+      "name": "minute from GW2EI: field buy",
+      "minimum": 303
+    },
+    {
+      "name": "minute from GW2EI: field buy_qty",
+      "minimum": 303
+    },
+    {
+      "name": "minute from GW2EI: field sell",
+      "minimum": 303
+    },
+    {
+      "name": "minute from GW2EI: field sell_qty",
+      "minimum": 303
+    },
+    {
+      "name": "minute from GW2EI: field sold",
+      "minimum": 303
+    },
+    {
+      "name": "minute from GW2EI: field source",
+      "minimum": 303
+    },
+    {
+      "name": "minute from GW2EI: items",
+      "minimum": 303
+    },
+    {
+      "name": "minute from GW2EI: lines",
+      "minimum": 1804147
+    },
+    {
+      "name": "raw from GW2EI: field BuyQuantity",
+      "minimum": 303
+    },
+    {
+      "name": "raw from GW2EI: field BuyUnitPrice",
+      "minimum": 303
+    },
+    {
+      "name": "raw from GW2EI: field CollectionRunId",
+      "minimum": 303
+    },
+    {
+      "name": "raw from GW2EI: field ItemId",
+      "minimum": 303
+    },
+    {
+      "name": "raw from GW2EI: field PollTier",
+      "minimum": 303
+    },
+    {
+      "name": "raw from GW2EI: field RecordedAt",
+      "minimum": 303
+    },
+    {
+      "name": "raw from GW2EI: field SellQuantity",
+      "minimum": 303
+    },
+    {
+      "name": "raw from GW2EI: field SellUnitPrice",
+      "minimum": 303
+    },
+    {
+      "name": "raw from GW2EI: field Source",
+      "minimum": 303
+    },
+    {
+      "name": "raw from GW2EI: field Spread",
+      "minimum": 303
+    },
+    {
+      "name": "raw from GW2EI: field at",
+      "minimum": 303
+    },
+    {
+      "name": "raw from GW2EI: field bought",
+      "minimum": 303
+    },
+    {
+      "name": "raw from GW2EI: field buy",
+      "minimum": 303
+    },
+    {
+      "name": "raw from GW2EI: field buy_qty",
+      "minimum": 303
+    },
+    {
+      "name": "raw from GW2EI: field sell",
+      "minimum": 303
+    },
+    {
+      "name": "raw from GW2EI: field sell_qty",
+      "minimum": 303
+    },
+    {
+      "name": "raw from GW2EI: field sold",
+      "minimum": 303
+    },
+    {
+      "name": "raw from GW2EI: field source",
+      "minimum": 303
+    },
+    {
+      "name": "raw from GW2EI: items",
+      "minimum": 303
+    },
+    {
+      "name": "raw from GW2EI: lines",
+      "minimum": 1084504
+    },
+    {
+      "name": "the manifest reads",
+      "minimum": 1
+    }
+  ]
+}
