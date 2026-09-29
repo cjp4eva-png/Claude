@@ -771,7 +771,11 @@ moment from one source with every field the source gave, and a manifest that say
 each file holds. The tools write only into the folder `--into` names, and a second copy
 into `--nas` when it is given: every file is checked there by size and sha256 and never
 removed or replaced by a file holding less. `status` prints the store on one page: the
-items per kind and source, the earliest and latest day, its size, and what is missing.
+items per kind and source, the earliest and latest day, its size, what is missing, and
+Glob of Ectoplasm's daily lines as the charts will read them (`compass.history.read`,
+both sources side by side on the days both hold). `python -m compass check` holds the
+store to its contract and asks it one question: Ectoplasm's first day in 2012 and its
+day of 23 September 2026 from both sources.
 
 ```
 python -m compass history status --into "C:\Users\Alvar\GW2Compass\state\market\history"
