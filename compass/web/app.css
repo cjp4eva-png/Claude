@@ -695,6 +695,14 @@ dialog .err{color:var(--down);font-size:12px}
 .alertrow .lbl{flex:0 0 70px;font-weight:600}
 .alertrow .spacer{flex:1}
 .alertrow input[type=file]{font-size:12px;color:var(--muted);max-width:210px}
+/* His watches, right under them (block 34, section 4; the watches picture, sheet C):
+   the alert rows' shape - the item, the tick, what it waits for, remove, then the
+   sound at the right edge exactly where the alert rows keep theirs. */
+.alertrow .w-item{flex:0 0 250px;display:flex;align-items:center;gap:6px;min-width:0}
+.alertrow .w-item .gicon{margin-right:0}
+.alertrow .w-cond{flex:0 1 440px;min-width:0}
+.alertrow .w-remove{flex:0 0 auto}
+.addwatch{padding:10px 8px 2px;border-top:1px solid var(--line)}
 
 /* The step he came for, lit for a moment when a plan opens from the Command
    Center.  It fades on its own; nothing has to be dismissed. */
@@ -888,6 +896,14 @@ dialog .err{color:var(--down);font-size:12px}
                  color:var(--text);padding:4px 8px;font:inherit;font-size:13px;width:150px}
 .watchform .err{color:var(--down);font-size:12px;min-height:16px}
 .watchform .btns{display:flex;gap:8px}
+/* With nothing chosen (block 34, section 4; sheet D1) the open "when" menu hangs in
+   the room the boxes will take, so it covers nothing; each wording on one line.  The
+   Settings tab's "add another watch" asks the item first, in the top bar's own
+   search control, on the left. */
+.watchform .menu{min-width:340px}
+.watchform .menu .menu-item .label{white-space:nowrap}
+.watchform .formgap{height:140px}
+.watchform .search{margin:0 0 8px}
 #market .fold{background:none;border:0;color:var(--accent);cursor:pointer;font:inherit;
               font-size:12px;padding:8px;text-align:left}
 #market .fold:hover{text-decoration:underline}

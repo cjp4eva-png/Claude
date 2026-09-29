@@ -131,7 +131,7 @@ class EveryPostRouteIsBehindTheOneGuardTests(Served):
 
         ok = {"ok": True}
         stood_in = ("import_sound", "read_account_now", "follow_him", "set_map_pin", "check_now", "star",
-                    "watch_add", "watch_remove", "trails_post", "command_post", "set_alert", "dismiss_band",
+                    "watch_add", "watch_remove", "watch_switch", "trails_post", "command_post", "set_alert", "dismiss_band",
                     "he_is_here", "set_logon", "save_key", "save_token", "answer_forge_question",
                     "record_recipe", "decide_recipe", "set_holdback", "reload_ledger")
         patches = [mock.patch.object(self.state, name, return_value=ok) for name in stood_in]

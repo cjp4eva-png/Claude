@@ -2,12 +2,16 @@
 
    Five rules, each on or off on its own, each with its own threshold and its
    own sound.  They are not tiers - the number beside one is a label.  Every
-   word comes down in the payload. */
+   word comes down in the payload.
+
+   His watches live here too since block 34 (section 4): the Settings tab's
+   Watches section under the five rules, and a met watch's sound, played once
+   by the same player as the alerts' when the band's answer names one. */
 (function () {
   "use strict";
   var $ = function (id) { return document.getElementById(id); };
   var state = { data: null, band: null, played: "", timer: null, open: false, seq: -1, audio: null,
-                refused: "",
+                refused: "", watchPlayed: "", watchRefused: "",
                 // The newest judging of today the held question has heard of (block 28, 6).
                 judged: -1 };
 
@@ -69,15 +73,28 @@
     // of him, not the noise repeating.
     if (b.sound && state.played !== b.key) {
       state.played = b.key;
-      // A louder one interrupts (block 17, section 6): the sound still playing
-      // for this burst stops, and the new one plays.
-      if (state.audio) { try { state.audio.pause(); } catch (e) { /* already done */ } }
-      try {
-        var audio = new Audio("/api/alert-sound/" + encodeURIComponent(b.sound));
-        state.audio = audio;
-        audio.play().catch(function () { /* a window with no sound is not a fault */ });
-      } catch (e) { /* likewise */ }
+      play(b.sound);
     }
+  }
+
+  // The alerts' one player.  A louder one interrupts (block 17, section 6): the
+  // sound still playing stops, and the new one plays.  A met watch plays here too
+  // (block 34, section 4).
+  function play(sound) {
+    if (state.audio) { try { state.audio.pause(); } catch (e) { /* already done */ } }
+    try {
+      var audio = new Audio("/api/alert-sound/" + encodeURIComponent(sound));
+      state.audio = audio;
+      audio.play().catch(function () { /* a window with no sound is not a fault */ });
+    } catch (e) { /* likewise */ }
+  }
+
+  // A watch that has just turned met, named by the band's answer once: its sound,
+  // once (block 34, section 4).
+  function watchSound(w) {
+    if (!w || !w.sound || state.watchPlayed === w.key) return;
+    state.watchPlayed = w.key;
+    play(w.sound);
   }
 
   function showMore(box, b, fold) {
@@ -98,7 +115,8 @@
   }
 
   function checkBand() {
-    return api("/api/band").then(function (r) { renderBand(r.band); }, function () { /* later */ });
+    return api("/api/band").then(function (r) { renderBand(r.band); watchSound(r.watch_sound); },
+                                 function () { /* later */ });
   }
 
   // Heard at once (block 17, section 6): the window holds this question open
@@ -265,6 +283,8 @@
     line.id = "set-alerts-state";
     body.appendChild(line);
 
+    renderWatches(d);
+
     $("set-silence-title").textContent = d.silence.title;
     $("set-silence-sub").textContent = d.silence.subline;
     var log = $("set-silence");
@@ -310,6 +330,124 @@
     did.appendChild(el("span", "ok", r.said));
     row.appendChild(did);
     return row;
+  }
+
+  // ------------------------------------------------------------ the watches --
+  // Right under the five drop alerts (block 34, section 4; the watches picture,
+  // sheet C): one row per watch, built like the alert rows - the item, on/off,
+  // the condition in plain words with its coins, remove, then its sound and the
+  // alert rows' own file input.  As many as he likes: the page grows, no box
+  // scrolls.
+  function renderWatches(d) {
+    var w = d.watches;
+    var rows = $("set-watch-rows");
+    if (!w || !rows) return;
+    $("set-watches-title").textContent = w.title;
+    $("set-watches-sub").textContent = w.subline;
+    rows.innerHTML = "";
+    w.rows.forEach(function (one) { rows.appendChild(watchRow(one, w)); });
+    if (w.empty) rows.appendChild(el("div", "empty", w.empty));
+    if (state.watchRefused) rows.appendChild(el("div", "unconf keystate", state.watchRefused));
+    var add = $("set-watch-add");
+    add.innerHTML = "";
+    add.appendChild(clicky("btnish", w.add, function () { addWatch(w); }));
+  }
+
+  function watchRow(one, w) {
+    var row = el("div", "alertrow watchset");
+    row.dataset.watch = one.id;
+    var item = el("span", "w-item");
+    // The one shared control: the item's icon with its rarity border (block 11, 11).
+    window.compassIcon.before(item, one);
+    item.appendChild(el("span", one.rarity ? "rarity-" + one.rarity : null, one.name));
+    row.appendChild(item);
+    var onoff = el("input");
+    onoff.type = "checkbox";
+    onoff.checked = one.on;
+    onoff.setAttribute("aria-label", one.name + " watch on");
+    onoff.addEventListener("change", function () {
+      onoff.disabled = true;
+      watchSaved(post("/api/watch/on", { id: one.id, on: onoff.checked }));
+    });
+    row.appendChild(onoff);
+    row.appendChild(el("span", "w-cond", one.words));
+    var end = el("span", "w-remove");
+    end.appendChild(clicky("linkish", w.remove, function () { askToRemove(end, one, w); }));
+    row.appendChild(end);
+    row.appendChild(el("span", "spacer"));
+    row.appendChild(el("span", one.sound_missing ? "unconf" : "muted", one.sound_text));
+    var pick = el("input");
+    pick.type = "file";
+    pick.accept = ".wav,audio/wav";
+    pick.setAttribute("aria-label", one.name + " watch sound");
+    pick.addEventListener("change", function () {
+      var file = pick.files && pick.files[0];
+      if (!file) return;
+      // The alert rows' own import: the file as it is, the page's token in the query.
+      window.compassToken.get().then(function (token) {
+        return fetch("/api/alert-sound?watch=" + encodeURIComponent(one.id) + "&name=" + encodeURIComponent(file.name) +
+                     "&token=" + encodeURIComponent(token), { method: "POST", body: file });
+      }).then(function (r) { return r.json(); })
+        .then(function (j) { state.watchRefused = j.error || ""; load(); });
+    });
+    row.appendChild(pick);
+    return row;
+  }
+
+  // In place, never a pop-up: a dialog over the list hides the row he is deciding about.
+  function askToRemove(holder, one, w) {
+    holder.innerHTML = "";
+    holder.appendChild(el("span", "asks", w.remove_asks));
+    holder.appendChild(clicky("linkish", "Yes", function () {
+      watchSaved(post("/api/watch/remove", { id: one.id }));
+    }));
+    holder.appendChild(clicky("linkish", "No", function () { load(); }));
+  }
+
+  function watchSaved(asked) {
+    return asked.then(function (r) { state.watchRefused = (r && r.error) || ""; return load(); },
+                      function (e) { state.watchRefused = String(e && e.message || e); return load(); });
+  }
+
+  // "add another watch": the item first, searched with the top bar's own control,
+  // then the watch form with its "when" menu, in place under the rows.
+  function addWatch(w) {
+    var host = $("set-watch-form");
+    host.hidden = false;
+    host.innerHTML = "";
+    var form = el("div", "watchform addform");
+    var search = el("div", "search");
+    var box = el("input");
+    box.type = "search";
+    box.placeholder = w.search;
+    box.autocomplete = "off";
+    box.spellcheck = false;
+    box.setAttribute("aria-label", w.search);
+    var results = el("ul", "results");
+    results.hidden = true;
+    search.appendChild(box);
+    search.appendChild(results);
+    form.appendChild(search);
+    var err = el("div", "err");
+    form.appendChild(err);
+    var buttons = el("div", "btns");
+    buttons.appendChild(clicky("btn quiet", "Cancel", function () { shut(); }));
+    form.appendChild(buttons);
+    host.appendChild(form);
+    function shut() { host.innerHTML = ""; host.hidden = true; }
+    window.compassItemSearch.attach(box, results, function (id) {
+      err.textContent = "";
+      api("/api/item/" + id).then(function (payload) {
+        if (payload.error) { err.textContent = payload.error === "loading" ? (payload.stage || "") : payload.error; return; }
+        host.innerHTML = "";
+        window.compassMarket.openFormForItem(payload, host, function (made) {
+          host.innerHTML = "";
+          host.hidden = true;
+          if (made) load();
+        });
+      }, function () { err.textContent = "the local server did not answer"; });
+    });
+    box.focus();
   }
 
   function saved(asked, d) {

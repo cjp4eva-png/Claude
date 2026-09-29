@@ -17,14 +17,9 @@
 
   var state = { open: false, data: null, form: null, timer: 0, showAll: {}, lights: "" };
 
-  //: The three kinds of condition, as the menu says them.  The keys are the
-  //  server's own names for them.
-  var KINDS = [
-    { key: "enough_buy_orders", label: "enough buy orders to sell a quantity above a price" },
-    { key: "buy_orders_at_least", label: "buy orders at or above a price" },
-    { key: "listings_at_most", label: "listings at or below a price" },
-    { key: "over_my_cost", label: "above my average cost plus a margin" }
-  ];
+  // The watch form's words - the four kinds as the menu says them, the boxes'
+  // labels, the heading - come down with the item's payload (``watch_form``,
+  // compass/screens/watches.py), in the picture's words (block 34, section 4).
 
   function el(tag, cls, text) {
     var node = document.createElement(tag);
@@ -73,31 +68,38 @@
   document.addEventListener("keydown", function (e) { if (e.key === "Escape") closeMenu(); });
 
   // ------------------------------------------------------- the watch form --
-  // In place, never a pop-up, and the same form from both doors.  It opens on
-  // the depth condition pre-filled with what he holds, because that is the one
-  // the other two cannot say; the other two are one click away on the menu.
-  function watchForm(item, defaults, host, done) {
+  // In place, never a pop-up, and the same form from both doors - the Item
+  // screen's "Watch this item" and the Settings tab's "add another watch".  It
+  // opens with NO kind chosen (block 34, section 4; the watches picture, sheet
+  // D1): the heading, the "when" menu open on the four plain wordings under
+  // "choose one", no boxes and no "Watch it" until one is picked, only Cancel.
+  // It used to open on the depth kind pre-filled with what he holds, and that
+  // pre-fill set his one watch of 19 September on the wrong kind ("it made me set
+  // the wrong option").  A picked kind shows its boxes: the second kind's (a
+  // listing at or under a price) EMPTY - his break-even is never carried into it
+  // (sheet D2); the others
+  // keep the pre-fill where it is right, the fourth what he holds and his
+  // break-even, as before.
+  function watchForm(item, defaults, host, done, words) {
     defaults = defaults || {};
-    var chosen = {
-      kind: defaults.units && defaults.price ? "enough_buy_orders" : "buy_orders_at_least",
-      price: defaults.price || null,
-      units: defaults.units || null,
-      margin: 10,
-      price_from: defaults.price_from || ""
-    };
+    words = words || {};
+    var kinds = words.kinds || [];
+    var chosen = { kind: null, price: null, units: defaults.units || null, margin: 10 };
+    // A price he typed himself is kept if he changes the kind; the break-even
+    // Compass filled in is not his, and goes nowhere it was not asked for.
+    var typed = false;
     var form = el("div", "watchform");
     var head = el("div", "frow");
-    head.appendChild(el("label", null, "Watch"));
-    head.appendChild(el("span", "what", item.name || ("item " + item.id)));
+    head.appendChild(el("span", "what", String(words.heading || "").replace("{item}", item.name || ("item " + item.id))));
     form.appendChild(head);
 
     var kindRow = el("div", "frow");
-    kindRow.appendChild(el("label", null, "when"));
+    kindRow.appendChild(el("label", null, words.when));
     var wrap = el("div", "menuwrap");
     var face = el("button", "btnish", "");
     face.type = "button";
     menu(face, function () {
-      return KINDS.map(function (k) {
+      return kinds.map(function (k) {
         return { label: k.label, chosen: k.key === chosen.kind,
                  pick: function () { chosen.kind = k.key; draw(); } };
       });
@@ -112,21 +114,22 @@
     form.appendChild(err);
 
     var buttons = el("div", "btns");
-    var save = el("button", "btn", "Watch it");
+    var save = el("button", "btn", words.save);
     save.type = "button";
-    var cancel = el("button", "btn quiet", "Cancel");
+    var cancel = el("button", "btn quiet", words.cancel);
     cancel.type = "button";
     cancel.addEventListener("click", function () { shut(); });
-    buttons.appendChild(save);
     buttons.appendChild(cancel);
     form.appendChild(buttons);
 
-    function box(label, value, note) {
+    function box(label, value, note, keep) {
       var holder = el("span", "fieldwrap");
       holder.appendChild(el("span", "flabel", label));
       var input = el("input", "fbox");
       input.type = "text";
       input.value = value === null || value === undefined ? "" : String(value);
+      input.setAttribute("aria-label", label);
+      if (keep) input.addEventListener("input", function () { keep(input.value); });
       holder.appendChild(input);
       if (note) holder.appendChild(el("span", "fnote", note));
       fields.appendChild(holder);
@@ -134,13 +137,14 @@
     }
 
     // A price is typed in the three boxes every screen types money in (block
-    // 12, section 3b), and what he types is kept if he changes the kind.
-    function priceBoxes(label, note) {
+    // 12, section 3b).  ``copper`` is what they open with: what he typed, or the
+    // pre-fill of a kind that takes one, or nothing.
+    function priceBoxes(label, copper, note) {
       var holder = el("span", "fieldwrap");
       holder.appendChild(el("span", "flabel", label));
       var boxes = window.compassMoney.make({
-        copper: chosen.price, label: label,
-        onChange: function (copper) { chosen.price = copper; }
+        copper: copper, label: label,
+        onChange: function (said) { chosen.price = said; typed = true; }
       });
       holder.appendChild(boxes);
       if (note) holder.appendChild(el("span", "fnote", note));
@@ -148,28 +152,46 @@
       return boxes;
     }
 
+    // The break-even Compass worked out, for a kind that is right to open on it -
+    // and said so beside the boxes, so a figure it filled in is never read as his.
+    function filled() { return typed ? chosen.price : (defaults.price || null); }
+    function filledNote() { return !typed && defaults.price ? (defaults.price_from || "") : ""; }
+
     var priceBox = null, unitsBox = null, marginBox = null;
     function draw() {
-      var words = KINDS.filter(function (k) { return k.key === chosen.kind; })[0];
-      face.textContent = (words ? words.label : "") + " ▾";
+      var said = kinds.filter(function (k) { return k.key === chosen.kind; })[0];
+      face.textContent = (said ? said.label : words.choose) + " ▾";
       fields.innerHTML = "";
+      // With nothing chosen the open menu hangs in the room the boxes will take,
+      // so it covers nothing (the picture's own layout).
+      fields.className = chosen.kind ? "frow" : "formgap";
       priceBox = unitsBox = marginBox = null;
+      if (!chosen.kind) {
+        if (save.parentNode) buttons.removeChild(save);
+        return;
+      }
+      if (!save.parentNode) buttons.insertBefore(save, cancel);
       if (chosen.kind === "enough_buy_orders") {
-        unitsBox = box("how many to sell", chosen.units,
-                       defaults.count_note || (defaults.units ? COUNT_IS : ""));
-        priceBox = priceBoxes("above", defaults.price_from || "");
+        unitsBox = box(words.how_many, chosen.units,
+                       defaults.count_note || (defaults.units ? COUNT_IS : ""),
+                       function (v) { chosen.units = v; });
+        priceBox = priceBoxes(words.at_least, filled(), filledNote());
       } else if (chosen.kind === "over_my_cost") {
-        marginBox = box("per cent above your average cost", chosen.margin,
-                        defaults.average ? "you paid " + window.compassMoney.words(defaults.average) : "");
+        marginBox = box(words.percent, chosen.margin,
+                        defaults.average ? String(words.you_paid || "").replace("{money}", window.compassMoney.words(defaults.average)) : "",
+                        function (v) { chosen.margin = v; });
+      } else if (chosen.kind === "buy_orders_at_least") {
+        priceBox = priceBoxes(words.at_least, filled(), filledNote());
       } else {
-        priceBox = priceBoxes(chosen.kind === "buy_orders_at_least" ? "buy orders at or above"
-                                                                   : "listings at or below", "");
+        // The second kind: empty, never his break-even (sheet D2).
+        priceBox = priceBoxes(words.at_most, typed ? chosen.price : null, "");
       }
       window.compassMoney.coinsIn(fields);
     }
     draw();
 
     function shut() {
+      closeMenu();
       if (form.parentNode) form.parentNode.removeChild(form);
       state.form = null;
       if (done) done(false);
@@ -177,19 +199,25 @@
 
     save.addEventListener("click", function () {
       err.textContent = "";
-      var body = { item_id: item.id, kind: chosen.kind, price_from: chosen.price_from };
+      if (!chosen.kind) return;
+      var body = { item_id: item.id, kind: chosen.kind };
       try {
         if (priceBox) body.price = window.compassMoney.read(priceBox);
         if (unitsBox) body.units = parseInt((unitsBox.value || "").replace(/,/g, ""), 10);
         if (marginBox) body.margin = parseFloat(marginBox.value);
       } catch (e) { err.textContent = e.message; return; }
-      if (priceBox && !body.price) { err.textContent = "A price is needed, in gold, silver and copper."; return; }
-      if (unitsBox && !(body.units > 0)) { err.textContent = "How many to sell is needed, and it has to be more than nothing."; return; }
+      if (priceBox && !body.price) { err.textContent = words.no_price; return; }
+      if (unitsBox && !(body.units > 0)) { err.textContent = words.no_quantity; return; }
+      // Where the price came from, kept with the row: his break-even only while the
+      // boxes still hold what Compass filled in.
+      body.price_from = priceBox && !typed && defaults.price && body.price === defaults.price &&
+                        chosen.kind !== "listings_at_most" ? (defaults.price_from || "") : "";
       fetch("/api/watch", { method: "POST", headers: { "Content-Type": "application/json" },
                             body: JSON.stringify(body) })
         .then(function (r) { return r.json(); })
         .then(function (j) {
           if (j.error) { err.textContent = j.error; return; }
+          closeMenu();
           if (form.parentNode) form.parentNode.removeChild(form);
           state.form = null;
           if (done) done(true);
@@ -201,6 +229,8 @@
     if (state.form && state.form.parentNode) state.form.parentNode.removeChild(state.form);
     state.form = form;
     host.appendChild(form);
+    // The "when" menu comes first, open (sheet D1).
+    if (!chosen.kind && kinds.length) face.click();
     return form;
   }
 
@@ -639,12 +669,14 @@
   // for the item on screen, whichever screen asked.
   function openFormForItem(payload, host, done) {
     closeForm();
-    return watchForm(payload.item, defaultsFrom(payload), host, done);
+    return watchForm(payload.item, defaultsFrom(payload), host, done, payload.watch_form);
   }
 
   // ...and closing it is the Item screen's business too: opening another item
   // takes the form off the page and gives the button back (block 10, section 5).
   function closeForm() {
+    // The menu it opened with goes with it, and the scrim that closes the menu.
+    closeMenu();
     if (state.form && state.form.parentNode) state.form.parentNode.removeChild(state.form);
     state.form = null;
   }

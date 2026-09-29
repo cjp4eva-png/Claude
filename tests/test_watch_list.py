@@ -44,26 +44,28 @@ class Price:
         self.buy_price, self.sell_price, self.observed_at = buy, sell, at
 
 
-class TheThreeKindsSayWhatTheyAreTests(unittest.TestCase):
-    """His words, off the board and off the block that named them."""
+class TheFourKindsSayWhatTheyAreTests(unittest.TestCase):
+    """His words, in the watches picture's (block 34, section 4; item 177)."""
 
     def test_a_plain_price_both_ways(self) -> None:
-        self.assertEqual("buy orders at or above 21s 00c",
+        self.assertEqual("someone will buy at 21s 00c or more",
                          c.Watch(item_id=ECTO, kind=c.AT_LEAST, price=2100).words())
-        self.assertEqual("listings at or below 21s 74c",
+        self.assertEqual("someone sells at 21s 74c or less",
                          c.Watch(item_id=ECTO, kind=c.AT_MOST, price=2174).words())
 
     def test_what_he_paid_plus_a_margin(self) -> None:
-        self.assertEqual("above my average cost plus 15%",
+        self.assertEqual("buyers pay 15 percent more than I paid",
                          c.Watch(item_id=ECTO, kind=c.OVER_COST, margin=15).words())
+        self.assertEqual("buyers pay 12.5 percent more than I paid",
+                         c.Watch(item_id=ECTO, kind=c.OVER_COST, margin=12.5).words())
 
-    def test_enough_buy_orders_reads_as_the_board_writes_it(self) -> None:
+    def test_enough_buy_orders_reads_as_the_picture_writes_it(self) -> None:
         said = c.Watch(item_id=ECTO, kind=c.DEPTH, price=3563, units=2660,
                        price_from=c.YOUR_BREAK_EVEN).words()
-        self.assertEqual("sell 2,660 above 35s 63c, your break-even", said)
+        self.assertEqual("someone will buy at 35s 63c or more, 2,660 of them at once", said)
 
-    def test_a_price_he_typed_himself_is_not_called_his_break_even(self) -> None:
-        self.assertEqual("sell 100 above 1g 00s 00c",
+    def test_a_price_he_typed_himself_reads_the_same(self) -> None:
+        self.assertEqual("someone will buy at 1g 00s 00c or more, 100 of them at once",
                          c.Watch(item_id=ECTO, kind=c.DEPTH, price=10000, units=100).words())
 
 
@@ -139,7 +141,7 @@ class HisFileTests(unittest.TestCase):
         with self.assertRaises(ValueError) as caught:
             self.list.add(self.a_watch())
         self.assertEqual("You already watch Glob of Ectoplasm for that: "
-                         "sell 2,660 above 35s 63c, your break-even.", str(caught.exception))
+                         "someone will buy at 35s 63c or more, 2,660 of them at once.", str(caught.exception))
 
     def test_the_same_item_with_a_different_condition_is_a_second_row(self) -> None:
         self.list.add(self.a_watch())
@@ -252,7 +254,7 @@ class NoRecorderJobWritesHisListTests(unittest.TestCase):
         rows = read_log(self.settings.storage.state_directory, kind=KIND_WATCH)
         self.assertEqual(1, len(rows))
         self.assertEqual("Glob of Ectoplasm", rows[0]["name"])
-        self.assertEqual("sell 1,000 above 20s 00c", rows[0]["condition"])
+        self.assertEqual("someone will buy at 20s 00c or more, 1,000 of them at once", rows[0]["condition"])
         self.assertIn("buy orders take 2,174 above that price", rows[0]["decided_by"])
 
     def test_the_same_condition_still_true_is_not_written_down_again(self) -> None:
@@ -295,7 +297,7 @@ class TheRowTheScreenDrawsTests(unittest.TestCase):
     def test_the_row_carries_every_one_of_them(self) -> None:
         row = self.row()
         self.assertEqual("Glob of Ectoplasm", row["item"])
-        self.assertEqual("sell 2,660 above 35s 63c, your break-even", row["condition"])
+        self.assertEqual("someone will buy at 35s 63c or more, 2,660 of them at once", row["condition"])
         self.assertEqual("NOT YET", row["now"])
         self.assertEqual("buy orders take 0 above that price; the highest is 20s 07c",
                          row["decides"])

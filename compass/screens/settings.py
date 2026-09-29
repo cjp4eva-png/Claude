@@ -21,10 +21,12 @@ from .drops import COLUMNS as DROPS_COLUMNS, _day_words
 
 TITLE = "Settings"
 ALERTS_TITLE = "Drop alerts"
+#: The Drop alerts subline (block 34, section 4 (e): the design chat's sentence, for his yes).
+#: Its last part said the sound played on DEDICATED-PC "until Compass runs on the computer you
+#: play on" - stale since block 17, when it came to the PC he plays on.
 ALERTS_SUB = ("five rules, each on or off on its own, each with its own threshold and its own "
               "sound · they are five separate alerts, not tiers: the numbers are labels · "
-              "until Compass runs on the computer you play on, the sound plays here on "
-              "DEDICATED-PC and Black Box keeps sounding its own alerts where you are")
+              "the sound plays on the computer you play on")
 SILENCE_SUB = "the alerts that sounded, newest first"
 SILENCE_TITLE = "What the alerts did"
 #: What the alerts did (block 19, section 6; block 24, section 6, his words of 25
@@ -134,9 +136,12 @@ def state_words(alerts: Alerts, saved_at: Any = None) -> str:
 
 def build(alerts: Alerts, *, sounds: Mapping[str, bool] | None = None,
           log: Sequence[Mapping[str, Any]] = (), logon: Mapping[str, Any] | None = None,
-          saved_at: Any = None) -> dict[str, Any]:
-    """The Settings screen."""
+          saved_at: Any = None, watches: Iterable[Any] = (),
+          items: Mapping[int, Any] | None = None) -> dict[str, Any]:
+    """The Settings screen: the drop alerts, then his watches right under them (block 34,
+    section 4), then what the alerts did."""
     from ..logon import SWITCH
+    from .watches import settings_section
 
     said = dict(logon or {})
     return {
@@ -150,6 +155,7 @@ def build(alerts: Alerts, *, sounds: Mapping[str, bool] | None = None,
                    "threshold_label": THRESHOLD, "sound_label": SOUND,
                    "how_many": HOW_MANY, "state": state_words(alerts, saved_at),
                    "not_saved": NOT_SAVED},
+        "watches": settings_section(watches, items=items, sounds=sounds),
         "silence": {"title": SILENCE_TITLE, "subline": SILENCE_SUB, **what_the_alerts_did(log)},
     }
 

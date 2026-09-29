@@ -4,17 +4,23 @@ Written only by his own clicks.  Nothing Compass fetches ever adds a row here
 and no recorder job ever touches the file: it is his, the way the alert rules
 and the manual ledger entries are his.
 
-**Three kinds of condition, and no more.**  A plain price, what he paid plus a
-margin, and enough buy orders to sell a quantity above a price.  The third is
-the one the other two cannot say: a price with nobody behind it is not an
-opportunity, and the old app's scanner never asked how many were waiting.
+**Four kinds of condition, and no more.**  A plain price either way, what he
+paid plus a margin, and enough buy orders to sell a quantity above a price.  The
+last is the one the others cannot say: a price with nobody behind it is not an
+opportunity, and the old app's scanner never asked how many were waiting.  Since
+block 34 (section 4; item 177, his words of 28 and 29 September) each kind is
+said in the picture's plain words: "someone will buy at 35s 63c or more".
 
 **Append-only, like the ledger.**  Every add and every remove is a line in
 ``watch.jsonl``; ``watch.json`` beside it is the current list, written from
 those lines.  A record that is rewritten is not a record.
 
-**Nothing here sounds.**  A condition coming true is written down and counted
-on the Command Center's one quiet line.  It never interrupts him.
+**A met watch sounds like a drop alert** (block 34, section 4): each watch has a
+sound of its own, which the window on the PC he plays on plays once when the
+watch turns from not met to met (``Sounded``, below), and not again until it
+has turned not met and met again.  The recorder still writes the turn down, and
+the Command Center's one quiet line still counts it.  A watch switched off keeps
+its row and is neither checked nor sounded.
 """
 
 from __future__ import annotations
@@ -37,20 +43,34 @@ FILENAME = "watch.json"
 LOG = "watch.jsonl"
 SEEN = "watch-seen.json"
 
-#: The three kinds, by the name they are written down under.
+#: The four kinds, by the name they are written down under.
 AT_LEAST = "buy_orders_at_least"
 AT_MOST = "listings_at_most"
 OVER_COST = "over_my_cost"
 DEPTH = "enough_buy_orders"
 KINDS = (AT_LEAST, AT_MOST, OVER_COST, DEPTH)
 
-#: What each kind is called on the form, in his words.
+#: What each kind is called where a watch is chosen - the form's "when" menu - in the
+#: picture's words, exactly (block 34, section 4; the watches picture, sheet D1): the
+#: "..." are the boxes, in the menu's order.
 KIND_WORDS: dict[str, str] = {
-    AT_LEAST: "buy orders at or above a price",
-    AT_MOST: "listings at or below a price",
-    OVER_COST: "above my average cost plus a margin",
-    DEPTH: "enough buy orders to sell a quantity above a price",
+    AT_LEAST: "someone will buy at ... or more",
+    AT_MOST: "someone sells at ... or less",
+    OVER_COST: "buyers pay ... percent more than I paid",
+    DEPTH: "... of them can be sold at ... or more, at once",
 }
+#: The menu's order, the picture's.
+MENU_ORDER = (AT_LEAST, AT_MOST, OVER_COST, DEPTH)
+#: The form's boxes, labelled as the picture labels them: a price is "at least" for the
+#: first and the fourth kind and "at most" for the second; the third's box is "percent";
+#: the fourth's count, before its price, is "how many".
+AT_LEAST_LABEL = "at least"
+AT_MOST_LABEL = "at most"
+PERCENT_LABEL = "percent"
+HOW_MANY_LABEL = "how many"
+#: The form's heading and its menu's face before a kind is picked (sheet D1).
+FORM_HEADING = "Watch · {item}"
+CHOOSE_ONE = "choose one"
 
 #: The chip in the NOW column, in the board's words and its two tints.
 MET = "MET"
@@ -67,7 +87,7 @@ ALREADY = "You already watch {name} for that: {condition}."
 #: ...and when the form is filled in with something that cannot be a condition.
 NOT_A_PRICE = "A price is needed, in gold, silver and copper."
 NOT_A_QUANTITY = "How many to sell is needed, and it has to be more than nothing."
-NOT_A_KIND = "{kind} is not one of the three kinds of condition."
+NOT_A_KIND = "{kind} is not one of the four kinds of condition."
 
 #: What the break-even default is called where it is shown, so a figure Compass
 #: worked out is never mistaken for one he typed.
@@ -92,11 +112,16 @@ class Watch:
     price_from: str = ""
     added_at: str = ""
     id: str = ""
+    #: Off keeps the row and stops its checking and its sound (block 34, section 4).
+    on: bool = True
+    #: The .wav he imported for it, by name, inside the alerts' sounds folder; "" = none.
+    sound: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {"id": self.id, "item_id": self.item_id, "name": self.name, "kind": self.kind,
                 "price": self.price, "margin": self.margin, "units": self.units,
-                "price_from": self.price_from, "added_at": self.added_at}
+                "price_from": self.price_from, "added_at": self.added_at,
+                "on": self.on, "sound": self.sound}
 
     @classmethod
     def read(cls, raw: Mapping[str, Any]) -> "Watch":
@@ -104,7 +129,9 @@ class Watch:
                    kind=str(raw.get("kind") or DEPTH), price=int(raw.get("price") or 0),
                    margin=float(raw.get("margin") or 0.0), units=int(raw.get("units") or 0),
                    price_from=str(raw.get("price_from") or ""),
-                   added_at=str(raw.get("added_at") or ""), id=str(raw.get("id") or ""))
+                   added_at=str(raw.get("added_at") or ""), id=str(raw.get("id") or ""),
+                   # A row written before block 34 carries neither: it is on, with no sound.
+                   on=raw.get("on") is not False, sound=str(raw.get("sound") or ""))
 
     @property
     def same_as_key(self) -> tuple[Any, ...]:
@@ -113,21 +140,26 @@ class Watch:
                 int(self.units))
 
     def words(self) -> str:
-        """The condition as he reads it on his own row."""
+        """The condition as he reads it wherever a watch is shown, in the picture's words
+        with its numbers (block 34, section 4): "someone sells at 30s 00c or less",
+        "someone will buy at 35s 63c or more, 681 of them at once"."""
         price = format_gold(self.price)
         if self.kind == AT_LEAST:
-            return f"buy orders at or above {price}"
+            return f"someone will buy at {price} or more"
         if self.kind == AT_MOST:
-            return f"listings at or below {price}"
+            return f"someone sells at {price} or less"
         if self.kind == OVER_COST:
-            return f"above my average cost plus {_percent(self.margin)}"
-        tail = f", {self.price_from}" if self.price_from else ""
-        return f"sell {self.units:,} above {price}{tail}"
+            return f"buyers pay {_margin(self.margin)} percent more than I paid"
+        return f"someone will buy at {price} or more, {self.units:,} of them at once"
+
+
+def _margin(margin: float) -> str:
+    """"10", "12.5": the per cent as he typed it, no trailing noughts."""
+    return f"{float(margin):.1f}".rstrip("0").rstrip(".")
 
 
 def _percent(margin: float) -> str:
-    said = f"{float(margin):.1f}".rstrip("0").rstrip(".")
-    return f"{said}%"
+    return f"{_margin(margin)}%"
 
 
 @dataclass(frozen=True)
@@ -414,6 +446,27 @@ class WatchList:
         self.save()
         return found
 
+    def switch(self, watch_id: str, on: bool, *, now: _dt.datetime | None = None) -> Watch | None:
+        """On or off: the row stays either way (block 34, section 4)."""
+        found = self.find(watch_id)
+        if found is None:
+            return None
+        found.on = bool(on)
+        self._log("switched on" if found.on else "switched off", found,
+                  now or _dt.datetime.now(tz=_dt.timezone.utc))
+        self.save()
+        return found
+
+    def set_sound(self, watch_id: str, sound: str, *, now: _dt.datetime | None = None) -> Watch | None:
+        """The .wav this watch plays when it is met, by its name in the sounds folder."""
+        found = self.find(watch_id)
+        if found is None:
+            return None
+        found.sound = str(sound)
+        self._log("sound", found, now or _dt.datetime.now(tz=_dt.timezone.utc))
+        self.save()
+        return found
+
     def ids(self) -> set[int]:
         """The items on it, for the recorder's fast lane."""
         return {int(w.item_id) for w in self.watches}
@@ -464,6 +517,54 @@ class Seen:
         return flipped
 
 
+#: Where the window keeps which watches it has sounded: under market, which is this PC's
+#: own and never published as his (the alerts folder is his and travels between the PCs).
+SOUNDED = "watch-sounded.json"
+
+
+class Sounded:
+    """Which watches this PC's window has heard met, so each sounds ONCE as it turns from
+    not met to met, and not again until it has turned not met and met again (block 34,
+    section 4) - across a restart too: a watch met all week is not news at every start.
+
+    The recorder's ``Seen`` is the same rule for the quiet line's count, on the recording
+    PC; this is the window's, on whichever PC it runs - the one he plays on.  A watch never
+    heard of before that is met on its first reading counts as turning met, as it does
+    for the recorder."""
+
+    def __init__(self, state_dir: str | Path) -> None:
+        self.path = Path(state_dir) / DIRNAME / SOUNDED
+        self.met: dict[str, bool] = {}
+        self.load()
+
+    def load(self) -> None:
+        self.met = {}
+        try:
+            raw = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        for key, value in (raw.get("met") or {}).items() if isinstance(raw, dict) else ():
+            self.met[str(key)] = bool(value)
+
+    def turned_met(self, met: Mapping[str, bool], *, keep: Iterable[str]) -> list[str]:
+        """The watches that have just turned met; then what is true now is written down.
+        Only a watch whose reading says met or not met is in ``met``: an absence leaves
+        its memory as it was."""
+        turned = [key for key, value in met.items() if value and not self.met.get(key, False)]
+        alive = {str(k) for k in keep}
+        before = dict(self.met)
+        self.met = {k: v for k, v in {**self.met, **{str(k): bool(v) for k, v in met.items()}}.items()
+                    if k in alive}
+        if self.met != before or not self.path.is_file():
+            write_json_atomically(self.path, {
+                "what": "Which of your watches this PC's window has heard met, so each one sounds "
+                        "once as it turns met. Derived: delete it and a watch met now sounds once more.",
+                "written_at": _dt.datetime.now(tz=_dt.timezone.utc).isoformat(),
+                "met": dict(sorted(self.met.items())),
+            })
+        return turned
+
+
 def read_log(state_dir: str | Path, *, limit: int = 500) -> list[dict[str, Any]]:
     """Every add and remove, newest first."""
     path = Path(state_dir) / DIRNAME / LOG
@@ -482,9 +583,11 @@ def read_log(state_dir: str | Path, *, limit: int = 500) -> list[dict[str, Any]]
     return out
 
 
-__all__ = ["Watch", "WatchList", "Seen", "Decision", "decide", "wanted_price", "read_log",
+__all__ = ["Watch", "WatchList", "Seen", "Sounded", "Decision", "decide", "wanted_price", "read_log",
            "Level", "PriceRead", "BookRead", "price_read", "book_read", "carries_a_price",
-           "AT_LEAST", "AT_MOST", "OVER_COST", "DEPTH", "KINDS", "KIND_WORDS",
+           "AT_LEAST", "AT_MOST", "OVER_COST", "DEPTH", "KINDS", "KIND_WORDS", "MENU_ORDER",
+           "AT_LEAST_LABEL", "AT_MOST_LABEL", "PERCENT_LABEL", "HOW_MANY_LABEL", "FORM_HEADING",
+           "CHOOSE_ONE", "SOUNDED",
            "MET", "NOT_YET", "NO_PRICE", "NO_BOOK", "NO_COST", "ALREADY",
            "NOT_A_PRICE", "NOT_A_QUANTITY", "NOT_A_KIND", "YOUR_BREAK_EVEN",
            "YOUR_AVERAGE_COST", "DIRNAME", "FILENAME", "LOG", "SEEN"]

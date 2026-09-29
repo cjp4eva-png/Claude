@@ -34,6 +34,7 @@ import threading
 import unittest
 from pathlib import Path
 
+from compass.screens.watches import form_words
 from tests.page_files import page_files
 from tests.test_the_map_engine_redraws import WEB, edge
 
@@ -44,6 +45,8 @@ ITEM_ONE = {
     "tiles": {}, "freshness": {"prices_text": "just now"}, "book": {"buys": [], "sells": []},
     "projects": ["Warbringer"], "safe_to_sell": 681,
     "position_tab": {"cost": {"break_even": 3563, "average": 3000}, "committed": {}},
+    # The form's words come down with the item (block 34, section 4).
+    "watch_form": form_words(),
 }
 ITEM_TWO = {
     **ITEM_ONE,
@@ -294,7 +297,7 @@ class TheBandAndTheFormBelongToTheItemTests(unittest.TestCase):
     def test_the_form_opens_for_the_item_on_screen(self) -> None:
         open_one = self.step("the watch form is open for it")
         self.assertTrue(open_one["form_on_page"])
-        self.assertEqual("Glob of Ectoplasm", open_one["form_about"])
+        self.assertEqual("Watch · Glob of Ectoplasm", open_one["form_about"])
         self.assertTrue(open_one["watch_disabled"], "the button is its own door and stays shut")
 
     def test_opening_another_item_takes_it_off_the_page(self) -> None:
@@ -305,7 +308,7 @@ class TheBandAndTheFormBelongToTheItemTests(unittest.TestCase):
     def test_the_new_items_own_form_opens_for_the_new_item(self) -> None:
         second = self.step("the watch form on the new item")
         self.assertTrue(second["form_on_page"])
-        self.assertEqual("Ancient Bone", second["form_about"])
+        self.assertEqual("Watch · Ancient Bone", second["form_about"])
 
 
 if __name__ == "__main__":  # pragma: no cover

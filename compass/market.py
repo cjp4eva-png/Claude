@@ -1055,10 +1055,11 @@ class MarketRecorder:
     def _check_his_conditions(self, job_name: str) -> None:
         """His watch list, against the read that has just landed.
 
-        Nothing sounds and nothing pops up.  A condition that has just come true
-        is written to the alert log with the numbers that decided it, so the
-        Command Center's one quiet line can count it; a condition that was
-        already true is not news again five minutes later.
+        Nothing sounds here: the window on the PC he plays on sounds a met watch
+        (block 34, section 4).  A condition that has just come true is written to
+        the alert log with the numbers that decided it, so the Command Center's
+        one quiet line can count it; a condition that was already true is not
+        news again five minutes later.  A watch he switched off is not checked.
 
         His own file is read and never written: the note of what was true last
         time lives beside it, in a file this program owns.
@@ -1079,6 +1080,8 @@ class MarketRecorder:
         numbers: dict[str, Any] = {}
         empty: list[str] = []
         for watch in watches:
+            if not watch.on:
+                continue                          # switched off: kept, never checked (block 34, 4)
             price_row = prices.get(int(watch.item_id))
             book_row = books.get(int(watch.item_id))
             if watch.kind == DEPTH and book_row is None:

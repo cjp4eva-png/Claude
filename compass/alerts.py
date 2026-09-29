@@ -334,18 +334,19 @@ Fired.to_dict_kwargs = _kwargs        # type: ignore[attr-defined]
 #: What a row of the log is about.  Every row written before 2026-09-15 is a
 #: drop, and rows with no kind at all are read as drops for that reason.
 KIND_DROP = "drop"
-#: ...and a watch condition on the Market screen coming true.  The same file
-#: because it is the same question - "what happened while I was not looking" -
-#: and the Command Center's quiet line counts both out of it.
+#: ...and one of his watches coming true.  The same file because it is the same
+#: question - "what happened while I was not looking" - and the Command Center's
+#: quiet line counts both out of it.
 KIND_WATCH = "watch"
 
 
 def write_watch_met(state_dir: str | Path, rows: Sequence[Mapping[str, Any]]) -> Path:
     """Append a watch condition coming true, with the numbers that decided it.
 
-    Nothing sounds and nothing pops up.  This is written down so the Command
-    Center's one quiet line can say "since you last looked, 2 watch conditions
-    met", and for no other reason.
+    Nothing sounds from here: the window on the PC he plays on sounds a met watch
+    with the alerts' own player (block 34, section 4).  This is written down so the
+    Command Center's one quiet line can say "since you last looked, 2 watch
+    conditions met".
     """
     path = Alerts.log_file(state_dir)
     path.parent.mkdir(parents=True, exist_ok=True)

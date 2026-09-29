@@ -116,7 +116,7 @@ class TheExampleRowIsTheFormsOwnRowTests(unittest.TestCase):
             row = state._example_watch(Graph(), None, NOW)
         self.assertIsNotNone(row, "the example row was swallowed again")
         self.assertEqual("if you watched Glob of Ectoplasm", row["item"])
-        self.assertEqual("sell 2,715 above 35s 63c, your break-even", row["condition"])
+        self.assertEqual("someone will buy at 35s 63c or more, 2,715 of them at once", row["condition"])
         self.assertEqual("example", row["tag"])
 
 

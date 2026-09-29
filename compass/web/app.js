@@ -179,49 +179,58 @@ window.compassMarks = (function () {
   }
 
   // ------------------------------------------------------------- search --
-  var searchTimer = null, results = $("results"), searchBox = $("search"), lastMatches = [];
-  searchBox.addEventListener("input", function () {
-    clearTimeout(searchTimer);
-    var q = searchBox.value.trim();
-    if (q.length < 2) { results.hidden = true; return; }
-    searchTimer = setTimeout(function () {
-      api("/api/search?q=" + encodeURIComponent(q)).then(function (j) {
-        if (j.error) { results.innerHTML = '<li class="pick">' + j.error + "</li>"; results.hidden = false; return; }
-        lastMatches = j.matches || [];
-        var exact = lastMatches.filter(function (m) { return m.exact; });
-        results.innerHTML = "";
-        if (exact.length > 1) {
-          var p = document.createElement("li"); p.className = "pick";
-          p.textContent = exact.length + " items are called exactly that. Pick one:"; results.appendChild(p);
-        }
-        if (!lastMatches.length) { results.innerHTML = '<li class="pick">no item name contains that</li>'; }
-        lastMatches.forEach(function (m) {
-          var li = document.createElement("li"); li.dataset.id = m.id;
-          li.dataset.item = String(m.id);
-          li.innerHTML = window.compassIcon.html(m) +
-            '<div><div class="rarity-' + m.rarity.toLowerCase() + '">' + m.name + '</div><div class="sub">' + m.rarity + " · " + m.type + " · id " + m.id +
-            (m.held ? " · you hold " + m.held.toLocaleString() : "") + "</div></div>";
-          li.addEventListener("mousedown", function (e) { e.preventDefault(); open(m.id); });
-          results.appendChild(li);
+  // The top bar's item search, built once and used again wherever an item is
+  // searched for to be picked (block 34, section 4: the Settings tab's "add
+  // another watch"): the same list, the same keys, the same words; ``picked``
+  // decides what a pick does - here, opening the item.
+  function itemSearch(searchBox, results, picked) {
+    var searchTimer = null, lastMatches = [];
+    searchBox.addEventListener("input", function () {
+      clearTimeout(searchTimer);
+      var q = searchBox.value.trim();
+      if (q.length < 2) { results.hidden = true; return; }
+      searchTimer = setTimeout(function () {
+        api("/api/search?q=" + encodeURIComponent(q)).then(function (j) {
+          if (j.error) { results.innerHTML = '<li class="pick">' + j.error + "</li>"; results.hidden = false; return; }
+          lastMatches = j.matches || [];
+          var exact = lastMatches.filter(function (m) { return m.exact; });
+          results.innerHTML = "";
+          if (exact.length > 1) {
+            var p = document.createElement("li"); p.className = "pick";
+            p.textContent = exact.length + " items are called exactly that. Pick one:"; results.appendChild(p);
+          }
+          if (!lastMatches.length) { results.innerHTML = '<li class="pick">no item name contains that</li>'; }
+          lastMatches.forEach(function (m) {
+            var li = document.createElement("li"); li.dataset.id = m.id;
+            li.dataset.item = String(m.id);
+            li.innerHTML = window.compassIcon.html(m) +
+              '<div><div class="rarity-' + m.rarity.toLowerCase() + '">' + m.name + '</div><div class="sub">' + m.rarity + " · " + m.type + " · id " + m.id +
+              (m.held ? " · you hold " + m.held.toLocaleString() : "") + "</div></div>";
+            li.addEventListener("mousedown", function (e) { e.preventDefault(); results.hidden = true; picked(m.id); });
+            results.appendChild(li);
+          });
+          results.hidden = false;
         });
-        results.hidden = false;
-      });
-    }, 160);
-  });
-  searchBox.addEventListener("keydown", function (e) {
-    var items = results.querySelectorAll("li[data-id]"), sel = results.querySelector("li.sel"), idx = Array.prototype.indexOf.call(items, sel);
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      e.preventDefault(); if (!items.length) return;
-      idx = e.key === "ArrowDown" ? Math.min(items.length - 1, idx + 1) : Math.max(0, idx - 1);
-      items.forEach(function (x) { x.classList.remove("sel"); }); items[idx].classList.add("sel"); items[idx].scrollIntoView({ block: "nearest" });
-    } else if (e.key === "Enter") {
-      // Enter opens only an unambiguous choice: the highlighted row, or the single exact match.
-      if (sel) { open(parseInt(sel.dataset.id, 10)); return; }
-      var exact = lastMatches.filter(function (m) { return m.exact; });
-      if (exact.length === 1) open(exact[0].id);
-    } else if (e.key === "Escape") { results.hidden = true; }
-  });
-  searchBox.addEventListener("blur", function () { setTimeout(function () { results.hidden = true; }, 150); });
+      }, 160);
+    });
+    searchBox.addEventListener("keydown", function (e) {
+      var items = results.querySelectorAll("li[data-id]"), sel = results.querySelector("li.sel"), idx = Array.prototype.indexOf.call(items, sel);
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault(); if (!items.length) return;
+        idx = e.key === "ArrowDown" ? Math.min(items.length - 1, idx + 1) : Math.max(0, idx - 1);
+        items.forEach(function (x) { x.classList.remove("sel"); }); items[idx].classList.add("sel"); items[idx].scrollIntoView({ block: "nearest" });
+      } else if (e.key === "Enter") {
+        // Enter opens only an unambiguous choice: the highlighted row, or the single exact match.
+        if (sel) { results.hidden = true; picked(parseInt(sel.dataset.id, 10)); return; }
+        var exact = lastMatches.filter(function (m) { return m.exact; });
+        if (exact.length === 1) { results.hidden = true; picked(exact[0].id); }
+      } else if (e.key === "Escape") { results.hidden = true; }
+    });
+    searchBox.addEventListener("blur", function () { setTimeout(function () { results.hidden = true; }, 150); });
+  }
+  var results = $("results"), searchBox = $("search");
+  itemSearch(searchBox, results, function (id) { open(id); });
+  window.compassItemSearch = { attach: itemSearch };
 
   // --------------------------------------------------------- one screen --
   // Exactly one screen is shown, and one function decides which.  Every module

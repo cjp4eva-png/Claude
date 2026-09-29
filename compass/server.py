@@ -3002,20 +3002,17 @@ class AppState:
         rows = ledger.transactions(item_id)
         return fifo(rows).average if rows else None
 
-    def watch_rows(self, graph: Any, ledger: Any, now: _dt.datetime) -> list[dict[str, Any]]:
-        """Every row of his list, decided against the reads in hand."""
+    def watch_decisions(self, graph: Any, ledger: Any, watches: Iterable[Any]) -> list[tuple[Any, Any, bool]]:
+        """(watch, decision, from a read he asked for) for each of these, against the reads in
+        hand - the one judging of his list, for the rows and for the sound (block 34, 4)."""
         from .conditions import DEPTH, OVER_COST, decide
-        from .screens import market as screen
 
-        watches = self.watches().watches
-        if not watches:
-            return []
+        watches = list(watches)
         wanted = [w.item_id for w in watches if w.kind == DEPTH]
         if wanted:
             graph.market.ensure_books(wanted)        # one pass for all of them
-        rows = []
+        out = []
         for watch in watches:
-            item = graph.reference.items.get(int(watch.item_id))
             # A read he asked for by hand beats the sweep, until the sweep
             # overtakes it: that is the whole point of pressing the button.
             fresh = self.checked(int(watch.item_id))
@@ -3026,10 +3023,82 @@ class AppState:
                       if watch.kind == DEPTH else None),
                 average_cost=(self._average_cost(ledger, int(watch.item_id))
                               if watch.kind == OVER_COST else None))
+            out.append((watch, decision, bool(fresh)))
+        return out
+
+    def watch_rows(self, graph: Any, ledger: Any, now: _dt.datetime) -> list[dict[str, Any]]:
+        """Every row of his list, decided against the reads in hand."""
+        from .screens import market as screen
+
+        watches = self.watches().watches
+        if not watches:
+            return []
+        rows = []
+        for watch, decision, fresh in self.watch_decisions(graph, ledger, watches):
+            item = graph.reference.items.get(int(watch.item_id))
             row = screen.watch_row(watch, decision, item=item, now=now)
-            row["checked"] = bool(fresh)
+            row["checked"] = fresh
             rows.append(row)
         return rows
+
+    def watch_sound(self) -> dict[str, Any] | None:
+        """A watch that has just turned from not met to met, for the page to sound ONCE with
+        the alerts' own player (block 34, section 4: "a met watch sounds like a drop alert").
+
+        Asked with the band, every minute and whenever a drop lands: each watch that is on
+        is judged against the reads in hand, and this PC's own note (conditions.Sounded)
+        says which have just turned met - so a watch sounds once as it turns, not again
+        until it has turned not met and met again, and not at every start of the window.
+        A watch whose reading says nothing (no price, no book) leaves its note alone.  Two
+        turning at once sound once, the last of them - one sound per burst, as the drop
+        alerts.  The turn is logged whether the watch has a sound or not."""
+        from .conditions import Sounded
+
+        try:
+            watches = self.watches().watches
+            graph, ledger = self.snapshot()
+        except NotReady:
+            return None
+        except Exception as exc:                 # noqa: BLE001 - a sound is never a crash
+            self.log.warning("could not judge the watches for their sounds: %s", exc)
+            return None
+        on = [w for w in watches if w.on]
+        turned: list[str] = []
+        decided: list[tuple[Any, Any, bool]] = []
+        if on:
+            try:
+                decided = self.watch_decisions(graph, ledger, on)
+                met = {w.id: bool(d.met) for w, d, _ in decided if d.known}
+                with self.__dict__.setdefault("_watch_sound_lock", threading.Lock()):
+                    turned = Sounded(self.settings.storage.state_directory).turned_met(
+                        met, keep=[w.id for w in watches])
+            except Exception as exc:             # noqa: BLE001
+                self.log.warning("could not judge the watches for their sounds: %s", exc)
+                return None
+        said = None
+        for watch, decision, _ in decided:
+            if watch.id not in turned:
+                continue
+            self.log.info("watch met %s", fields(item=watch.name, condition=watch.words(),
+                                                 decided=decision.decides,
+                                                 sound=watch.sound or "off, no sound imported"))
+            if watch.sound:
+                said = {"key": f"{watch.id}|{utc_now().isoformat()}", "sound": watch.sound,
+                        "name": watch.name, "condition": watch.words()}
+        with self.lock:
+            if said is not None:
+                self._watch_sound_waiting = said
+            said, self._watch_sound_waiting = getattr(self, "_watch_sound_waiting", None), None
+        return said
+
+    def watch_switch(self, body: Mapping[str, Any]) -> dict[str, Any]:
+        """On or off, from the Settings tab: the row stays either way (block 34, section 4)."""
+        found = self.watches().switch(str(body.get("id") or ""), bool(body.get("on")))
+        if found is None:
+            return {"error": "that row is not on your list any more"}
+        self.log.info("watch %s %s", "on" if found.on else "off",
+                      fields(item=found.name, condition=found.words()))
+        return {"ok": True, "id": found.id, "on": found.on}
 
     def watch_box(self, graph: Any, ledger: Any, now: _dt.datetime) -> dict[str, Any]:
         from .screens import market as screen
@@ -3103,7 +3172,7 @@ class AppState:
 
     def watch_add(self, body: Mapping[str, Any]) -> dict[str, Any]:
         """One row, from one of his two doors.  Refusals come back as a sentence."""
-        from .conditions import KINDS, Watch
+        from .conditions import KINDS, NOT_A_KIND, Watch
 
         graph, _ = self.snapshot()
         try:
@@ -3115,7 +3184,7 @@ class AppState:
             return {"error": f"no item with id {item_id}"}
         kind = str(body.get("kind") or "")
         if kind not in KINDS:
-            return {"error": f"{kind or 'that'} is not one of the three kinds of condition."}
+            return {"error": NOT_A_KIND.format(kind=kind or "that")}
         watch = Watch(item_id=item.id, name=item.name, kind=kind,
                       price=_whole(body.get("price")), margin=_a_number(body.get("margin")),
                       units=_whole(body.get("units")),
@@ -4071,9 +4140,14 @@ class AppState:
             logon = self.logon_task().state()
         except Exception as exc:  # noqa: BLE001 - a switch that cannot be asked is said, never a crash
             logon = {"problem": str(exc)}
+        watches = self.watches().watches
+        sounds.update({w.sound: (folder / w.sound).is_file() for w in watches if w.sound})
+        with self.lock:
+            graph = self.graph
         built = screen.build(alerts, sounds=sounds,
                              log=read_log(self.settings.storage.state_directory, limit=20000), logon=logon,
-                             saved_at=screen.saved_at_of(Alerts.file(self.settings.storage.state_directory)))
+                             saved_at=screen.saved_at_of(Alerts.file(self.settings.storage.state_directory)),
+                             watches=watches, items=graph.reference.items if graph is not None else None)
         built["keys"] = self.keys_panel()
         return built
 
@@ -4227,8 +4301,9 @@ class AppState:
                           sound=(str(body["sound"]) if body.get("sound") is not None else None))
         return {"ok": True, "rule": rule.to_dict()}
 
-    def import_sound(self, number: int, name: str, data: bytes) -> dict[str, Any]:
-        """Keep the .wav he chose, and point that alert at it.
+    def import_sound(self, number: int, name: str, data: bytes, *, watch: str = "") -> dict[str, Any]:
+        """Keep the .wav he chose, and point that alert - or that watch (block 34, section
+        4: the same file input as the alert rows) - at it.
 
         Only a .wav, and only into the alerts folder: a sound is a file the
         window plays, and nothing here writes anywhere else.
@@ -4242,6 +4317,14 @@ class AppState:
             raise ValueError("that file is empty")
         folder = Alerts.sounds_dir(self.settings.storage.state_directory)
         folder.mkdir(parents=True, exist_ok=True)
+        if watch:
+            found = self.watches().find(str(watch))
+            if found is None:
+                raise ValueError("that watch is not on your list any more")
+            (folder / clean).write_bytes(data)
+            self.watches().set_sound(found.id, clean)
+            self.log.info("watch sound %s", fields(item=found.name, sound=clean))
+            return {"ok": True, "sound": clean}
         (folder / clean).write_bytes(data)
         alerts = self.alerts()
         alerts.set(int(number), sound=clean)
@@ -7600,7 +7683,7 @@ class CompassHandler(BaseHTTPRequestHandler):
             elif path == "/api/settings":
                 self._json(state.stamped("settings", lambda: state.settings_screen()))
             elif path == "/api/band":
-                self._json({"band": state.band()})
+                self._json({"band": state.band(), "watch_sound": state.watch_sound()})
             elif path == "/api/heard":
                 # Held open until a drop is heard on this PC (block 17, section 6), or
                 # today is judged again (block 28, section 6).
@@ -7734,6 +7817,10 @@ class CompassHandler(BaseHTTPRequestHandler):
                     # is not a project any more is a band about nothing (block 10,
                     # section 4).
                     payload["projects"] = [p.name for p in state.project_store().projects]
+                    # The watch form's words, in the picture's (block 34, section 4).
+                    from .screens.watches import form_words
+
+                    payload["watch_form"] = form_words()
                     self._json(payload)
                 elif sub == "walk":
                     qty = int((query.get("qty") or ["0"])[0])
@@ -7909,7 +7996,8 @@ class CompassHandler(BaseHTTPRequestHandler):
             asked = urllib.parse.parse_qs(parsed.query)
             try:
                 self._json(self.state.import_sound(int((asked.get("number") or ["0"])[0]),
-                                                   (asked.get("name") or [""])[0], raw))
+                                                   (asked.get("name") or [""])[0], raw,
+                                                   watch=(asked.get("watch") or [""])[0]))
             except (KeyError, ValueError, TypeError, OSError) as exc:
                 self._json({"error": str(exc)}, 400)
             return
@@ -7975,6 +8063,12 @@ class CompassHandler(BaseHTTPRequestHandler):
         if parsed.path == "/api/watch/remove":
             try:
                 self._json(self.state.watch_remove(body))
+            except (KeyError, ValueError, TypeError) as exc:
+                self._json({"error": str(exc)}, 400)
+            return
+        if parsed.path == "/api/watch/on":
+            try:
+                self._json(self.state.watch_switch(body))
             except (KeyError, ValueError, TypeError) as exc:
                 self._json({"error": str(exc)}, 400)
             return

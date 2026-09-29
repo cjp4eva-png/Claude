@@ -208,11 +208,14 @@ class TheBandTests(unittest.TestCase):
 
 
 class WhatTheSettingsSectionSaysTests(unittest.TestCase):
-    def test_it_says_where_the_sound_will_play_until_compass_moves(self) -> None:
+    def test_it_says_where_the_sound_plays(self) -> None:
+        """Since block 17 the sound plays on the PC he plays on; the subline said "until Compass
+        runs on the computer you play on, the sound plays here on DEDICATED-PC" until block 34
+        (section 4 (e))."""
         said = screen.build(Alerts())
-        self.assertIn("the sound plays here on DEDICATED-PC", said["alerts"]["subline"])
-        self.assertIn("Black Box keeps sounding its own alerts where you are",
-                      said["alerts"]["subline"])
+        self.assertTrue(said["alerts"]["subline"].endswith(" · the sound plays on the computer you play on"))
+        self.assertNotIn("DEDICATED-PC", said["alerts"]["subline"])
+        self.assertNotIn("Black Box", said["alerts"]["subline"])
 
     def test_it_says_they_are_not_tiers(self) -> None:
         self.assertIn("not tiers", screen.build(Alerts())["alerts"]["subline"])
