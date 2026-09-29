@@ -408,7 +408,37 @@ def books_read() -> Iterator[dict]:
         _READING.books = was
 
 
-def noted(ids: Iterable[Any] = (), books: Mapping[str, str] | None = None) -> None:
+@contextmanager
+def book_marks_read() -> Iterator[dict]:
+    """The order books this thread reads inside the block, each as a mark of its content, by item id
+    (block 34, section 10e; the check of 687be43, Finding 11): a newer sweep moves a currency's value only
+    when a book its walk read has changed, never by its time alone."""
+    was = getattr(_READING, "marks", None)
+    seen: dict = {}
+    _READING.marks = seen
+    try:
+        yield seen
+    finally:
+        if was is not None:
+            for item, mark in seen.items():
+                was.setdefault(item, mark)
+        _READING.marks = was
+
+
+def book_mark(book: Any) -> str:
+    """One book's content as a short name: its levels on both sides and what lies past them."""
+    import hashlib
+
+    if book is None:
+        return "-"
+    said = repr((tuple((t.unit_price, t.quantity) for t in getattr(book, "buys", ()) or ()),
+                 tuple((t.unit_price, t.quantity) for t in getattr(book, "sells", ()) or ()),
+                 repr(getattr(book, "buys_beyond", None)), repr(getattr(book, "sells_beyond", None))))
+    return hashlib.sha1(said.encode("utf-8")).hexdigest()[:16]
+
+
+def noted(ids: Iterable[Any] = (), books: Mapping[str, str] | None = None,
+          marks: Mapping[str, str] | None = None) -> None:
     """What a kept answer read when it was worked out, counted again for whoever is
     tracking now: a value served from the graph's memo reads no price, and the walk
     that asked for it would otherwise say it spent none (block 31, section 5)."""
@@ -419,12 +449,19 @@ def noted(ids: Iterable[Any] = (), books: Mapping[str, str] | None = None) -> No
     if kept is not None and books:
         for kind, stamp in books.items():
             kept[kind] = min(kept.get(kind) or stamp, stamp)
+    kept_marks = getattr(_READING, "marks", None)
+    if kept_marks is not None and marks:
+        for item, mark in marks.items():
+            kept_marks.setdefault(item, mark)
 
 
-def _book_read(kind: str, stamp: str | None) -> None:
+def _book_read(kind: str, stamp: str | None, item_id: Any = None, book: Any = None) -> None:
     kept = getattr(_READING, "books", None)
     if kept is not None and stamp:
         kept[kind] = min(kept.get(kind) or stamp, stamp)
+    marks = getattr(_READING, "marks", None)
+    if marks is not None and item_id is not None:
+        marks.setdefault(str(int(item_id)), book_mark(book))
 
 
 def spent_prices(prices: Mapping[int, Any], ids: Iterable[Any]) -> dict[int, list[Any]]:
@@ -608,8 +645,16 @@ class MarketData:
         self.ensure_books([item_id])
         found = self._books.get(int(item_id))
         if found is not None:
-            _book_read(found.snapshot, self.listings_at if found.snapshot == "listings" else self.watch_at)
+            _book_read(found.snapshot, self.listings_at if found.snapshot == "listings" else self.watch_at,
+                       item_id, found)
         return found
+
+    def peek_books(self, ids: Iterable[int]) -> dict[int, Book | None]:
+        """These books as the newest sweeps hold them, noted nowhere: what a currency's staleness is asked
+        against (block 34, section 10e)."""
+        wanted = [int(i) for i in ids]
+        self.ensure_books(wanted)
+        return {item: self._books.get(item) for item in wanted}
 
     def depth_at(self, kind: str) -> str | None:
         """When the newest whole sweep of that kind of book was taken ("listings", the whole

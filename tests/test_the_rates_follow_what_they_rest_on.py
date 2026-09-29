@@ -177,7 +177,8 @@ class TheBooksItWalkedTests(unittest.TestCase):
         self.assertEqual((set(first_ids), dict(first_books)), (set(ids), dict(books)),
                          "the kept value's own reads are counted again")
         source = (ROOT / "compass" / "graph" / "currencies.py").read_text(encoding="utf-8")
-        self.assertIn("with prices_read() as ids, books_read() as books:", source)
+        # ...and, since block 34 (section 10e), each book's content as a mark beside them.
+        self.assertIn("with prices_read() as ids, books_read() as books, book_marks_read() as marks:", source)
         self.assertIn("known[cid].spent_books = dict(books)", source)
 
 

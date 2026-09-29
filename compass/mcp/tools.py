@@ -467,7 +467,13 @@ class Questions:
             rows.append({"section": "checklist", "list": "your list", **{k: v for k, v in row.items()
                                                                           if isinstance(v, (str, int, float, bool))}})
         account_age = self._account_age(now)
-        read = {"account": account_age, "plans_prices": state.prices_behind_the_plans(
+        # The plans' prices age, as the Command Center gives it (block 34, section 10c): while the plans are
+        # read, or a currency they pay in is being worked out, the words that say so - never a stamp that is
+        # fresher than the truth.
+        from ..screens.ages import BEING_WORKED_OUT
+
+        worked_out = bool(screen.get("reading")) or state.pricing_now()
+        read = {"account": account_age, "plans_prices": BEING_WORKED_OUT if worked_out else state.prices_behind_the_plans(
             state.snapshot()[0], (state.plans_ready() or {}).get("plans") or {})}
         if screen.get("reading"):
             spoken = ["Compass is still working out the plans, so Do next is not ready yet",

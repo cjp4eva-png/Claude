@@ -51,7 +51,7 @@ from .drops import ContainerDistribution, DropResearch, UNLOCK_NOTE
 from .gates import read as read_gate, shut_now
 from .pact import PactSupply
 from .gw2app_data import Gw2AppData
-from .loaders import MarketData, ReferenceData, books_read, noted, prices_read
+from .loaders import MarketData, ReferenceData, book_marks_read, books_read, noted, prices_read
 from ..everywhere import NOT_KNOWN_COST  # the words live in the one lookup (block 14, 4d)
 from .model import Book, Item, Recipe, Step, worst
 from .places import Places
@@ -431,10 +431,10 @@ class Graph:
             if reads is not None:
                 noted(*reads)
             return cached
-        with prices_read() as ids, books_read() as books:
+        with prices_read() as ids, books_read() as books, book_marks_read() as marks:
             result = self._value_uncached(item, quantity, depth=depth, stack=stack)
         self._value_memo[key] = result
-        self.__dict__.setdefault("_value_reads", {})[key] = (frozenset(ids), dict(books))
+        self.__dict__.setdefault("_value_reads", {})[key] = (frozenset(ids), dict(books), dict(marks))
         return result
 
     def _value_uncached(self, item: Item, quantity: int, *, depth: int, stack: frozenset[int]) -> ValueResult:

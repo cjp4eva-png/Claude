@@ -139,7 +139,18 @@ def books_moved(rate: Any, graph: Graph) -> bool:
     kept = getattr(rate, "spent_books", None)
     if kept is None:
         return True
-    return any((graph.market.depth_at(kind) or stamp) != stamp for kind, stamp in kept.items())
+    if not any((graph.market.depth_at(kind) or stamp) != stamp for kind, stamp in kept.items()):
+        return False
+    # A newer sweep landed: it moves the rate only when a book its walk read has changed (block 34, section
+    # 10e; the check of 687be43, Finding 11: 30 of 38 walked rates walk the watch-list books swept every 5
+    # minutes, and a Projects open walked Badge of Honor again to the very same value).
+    marks = getattr(rate, "spent_book_marks", None)
+    if marks is None:
+        return True                                  # a figure from before the marks: its sweeps' times decide
+    from .loaders import book_mark
+
+    held = graph.market.peek_books(int(item) for item in marks)
+    return any(book_mark(held.get(int(item))) != mark for item, mark in marks.items())
 
 
 def rests_on(rate: Any, graph: Graph, fallback: str = "", *, _seen: frozenset = frozenset()) -> str:
@@ -175,9 +186,13 @@ def rests_on(rate: Any, graph: Graph, fallback: str = "", *, _seen: frozenset = 
             or prices_moved(spent, graph.market.prices)):
         return own
     newest = max(prices_at, own) if prices_at else own
-    for stamp in (getattr(rate, "spent_books", None) or {}).values():
-        if stamp and stamp < newest:
-            newest = stamp                          # the book sweeps it walked, still the newest
+    marked = getattr(rate, "spent_book_marks", None) is not None
+    for kind, stamp in (getattr(rate, "spent_books", None) or {}).items():
+        # The book sweeps it walked, still the newest - or, with every walked book's content as it was, the
+        # newer sweep that read them again (block 34, section 10e).
+        current = (graph.market.depth_at(kind) or stamp) if marked else stamp
+        if current and current < newest:
+            newest = current
     # ...and never fresher than a currency it is priced through (a loop is never followed).
     rates = graph.currency_rates
     seen = _seen | {getattr(rate, "currency_id", None)}
@@ -400,6 +415,22 @@ def work_out_and_save_routes(settings: Settings, *, force: bool = False) -> dict
             "at": _dt.datetime.now(tz=_dt.timezone.utc).isoformat()}
 
 
+def stamp_rates(rates: CurrencyRates, graph: Graph, worked: str | None = None) -> CurrencyRates:
+    """Each rate stamped with what it rests on (block 31, section 5): the gem with the exchange recording it
+    came from, every other with the prices in hand - and never fresher than the order-book sweeps its walk
+    read - and when it was worked out.  The one stamping, for the windows and the typed command alike (block
+    34, section 10f: the command stamped every rate, the gem included, with the prices' time)."""
+    from .currencies import GEM_ID
+
+    stamp = graph.market.prices_at or ""
+    worked = worked or _dt.datetime.now(tz=_dt.timezone.utc).isoformat()
+    for rate in rates.rates.values():
+        if not (rate.currency_id == GEM_ID and rate.priced_from):
+            rate.priced_from = min([stamp] + [s for s in (rate.spent_books or {}).values() if s]) if stamp else stamp
+        rate.worked_at = worked
+    return rates
+
+
 def ensure_rates(settings: Settings, graph: Graph, *, only: Iterable[int] | None = None,
                  force: bool = False, save: bool = True,
                  between: Any = None, now_asked: bool = True) -> tuple[CurrencyRates, bool]:
@@ -437,14 +468,7 @@ def ensure_rates(settings: Settings, graph: Graph, *, only: Iterable[int] | None
     routes, _ = routes_for(settings, graph, between=between)
     priced = price_routes(graph, routes, only=wanted, between=between)
     stamp = graph.market.prices_at or ""
-    worked = _dt.datetime.now(tz=_dt.timezone.utc).isoformat()
-    for rate in priced.rates.values():
-        # Each stamped with what it rests on (block 31, section 5): the gem with the
-        # exchange recording it came from, every other with the prices in hand.
-        if not (rate.currency_id == GEM_ID and rate.priced_from):
-            # ...and never fresher than the order-book sweeps its walk read.
-            rate.priced_from = min([stamp] + [s for s in (rate.spent_books or {}).values() if s]) if stamp else stamp
-        rate.worked_at = worked
+    stamp_rates(priced, graph)
     merged = graph.currency_rates if (wanted is not None and graph.currency_rates is not None) else CurrencyRates()
     merged.rates.update(priced.rates)
     merged.computed_at = priced.computed_at

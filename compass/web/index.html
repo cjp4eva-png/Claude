@@ -5,6 +5,17 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>GW2 Compass</title>
 <script>
+/* The page's first frame, said to its window (block 34, section 10a): a window that joined the web
+   engine another Compass program started, and hears of no frame in 5 s, starts an engine of its own. */
+requestAnimationFrame(function () { requestAnimationFrame(function () {
+  (function tell(tries) {
+    fetch("/api/drawn", { cache: "no-store" }).catch(function () {
+      if (tries < 5) setTimeout(function () { tell(tries + 1); }, 500);
+    });
+  })(1);
+}); });
+</script>
+<script>
 /* The page asks again for any file it did not get (block 26, section 1).  After a
    long search the window's server refused 5 to 15 of the page's 18 files at once
    (net::ERR_CONNECTION_REFUSED): without money.js the Drops tab drew half of itself,

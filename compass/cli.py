@@ -1147,10 +1147,11 @@ def cmd_currencies(args: argparse.Namespace) -> int:
           f"and recipes (routes found in passes until stable, then priced against the market)")
     started = _dt.datetime.now()
     _, rates = derive(graph, only=only, progress=lambda text: print(f"  {text}"))
-    # Stamp each figure with the prices behind it, as a route walk does, so the window
-    # can tell which are still current instead of re-pricing all of them.
-    for rate in rates.rates.values():
-        rate.priced_from = graph.market.prices_at or ""
+    # Each figure stamped as the windows stamp it (block 34, section 10f): the gem with the exchange
+    # recording it came from, each walked rate with the older of the prices and the books its walk read.
+    from .graph.factory import stamp_rates
+
+    stamp_rates(rates, graph)
     rates.priced_from = graph.market.prices_at or ""
     print(f"  took {(_dt.datetime.now() - started).total_seconds():.0f} s")
     print(f"  {_freshness_line(graph)}")

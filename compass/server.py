@@ -7610,7 +7610,7 @@ class CompassHandler(BaseHTTPRequestHandler):
     # -- routes ---------------------------------------------------------------
 
     #: What a viewer answers itself whatever the NAS does: its status and its own health.
-    VIEWER_ALWAYS = ("/api/status", "/api/health")
+    VIEWER_ALWAYS = ("/api/status", "/api/health", "/api/drawn")
 
     def do_GET(self) -> None:  # noqa: N802
         parsed = urllib.parse.urlparse(self.path)
@@ -7643,6 +7643,12 @@ class CompassHandler(BaseHTTPRequestHandler):
                 # Its own page and its own window: nothing is added to the
                 # Compass screens, and nothing here loads the item data.
                 self._file(WEB_DIR / "health.html")
+            elif path == "/api/drawn":
+                # The page's first frame (block 34, section 10a): its window stops waiting for it.
+                said = getattr(state, "frame_drawn", None)
+                if said is not None:
+                    said()
+                self._json({"ok": True})
             elif path == "/api/health":
                 from .health import picture
                 program = getattr(state, "recorder_program", None)

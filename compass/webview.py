@@ -23,8 +23,10 @@ import io
 import json
 import os
 import re
+import shutil
 import struct
 import sys
+import sysconfig
 import threading
 import time
 import urllib.request
@@ -81,6 +83,7 @@ SW_SHOWMINNOACTIVE = 7
 #: (block 23, section 3c): WM_APP + 1 is the window's own "show yourself".
 SW_HIDE, SW_RESTORE = 0, 9
 WM_SHOW_AGAIN = 0x8000 + 1
+WM_TIMER = 0x0113
 MONITOR_DEFAULTTONULL = 0
 
 
@@ -98,6 +101,19 @@ ENGINE_STUCK_LINE = "the web engine did not close in 5 s: ending Compass"
 CLOSING_WAIT_SECONDS = 10.0
 LEFTOVER_LINE = "a web engine left by a closed Compass window was ended: pids {pids}"
 CLOSING_WAITED_LINE = "a Compass window still closing was waited for {seconds:.1f} s: pids {pids}"
+#: A window that joins the engine another Compass program started (block 34, section 10a; the check of
+#: 687be43, Finding 3: window B joined window A's stuck engine, drew no frame and stayed white in 96 of 96
+#: points): the seconds it waits, while it is on the screen, for its page's first frame before it starts an
+#: engine of its own on a folder of its own; the timer that counts them; the one line it says.  The other
+#: program's engine is never ended.
+FIRST_FRAME_SECONDS = 5
+ENGINE_TIMER = 34
+OWN_ENGINE_LINE = ("the web engine another Compass program started drew no frame in {seconds} s: this window "
+                   "starts an engine of its own ({folder})")
+#: That engine's folder, beside the shared one, and the note in it that names the window it is for: a
+#: folder whose window has gone is removed at the next window's start.
+OWN_FOLDER = "{name}-own-{pid}"
+OWN_NOTE = "compass-window.json"
 #: The engine's process, by its file name; never ended by its name alone.
 ENGINE_EXE = "msedgewebview2.exe"
 
@@ -176,6 +192,8 @@ def _user32() -> Any:
         u.IsIconic.argtypes = [H]; u.MonitorFromRect.argtypes = [ctypes.c_void_p, ctypes.c_uint]; u.MonitorFromRect.restype = H
         u.LoadCursorW.argtypes = [H, H]; u.LoadCursorW.restype = H          # the arrow cursor is resource 32512
         u.GetMessageW.argtypes = [ctypes.c_void_p, H, U, U]
+        u.SetTimer.argtypes = [H, W, U, ctypes.c_void_p]; u.SetTimer.restype = W
+        u.KillTimer.argtypes = [H, W]; u.IsWindowVisible.argtypes = [H]
         u._compass_typed = True
     return u
 
@@ -410,6 +428,52 @@ def left_behind(user_data_dir: str | Path, *, processes: dict[int, tuple[int, st
     return [(pid, when(pid)) for pid in under(roots, processes)]
 
 
+def joins_another(user_data_dir: str | Path, *, me: int | None = None,
+                  processes: dict[int, tuple[int, str]] | None = None,
+                  read: Callable[[int], str | None] = command_line,
+                  when: Callable[[int], int | None] = began) -> bool:
+    """Whether an engine another running program started is on this folder now: a window started on it
+    joins that engine (block 34, section 10a).  Asked after ``clear_the_way``, so every engine left is one
+    whose program runs."""
+    me = os.getpid() if me is None else me
+    return any(p.browser and p.parent != me
+               for p in engine_processes(user_data_dir, processes=processes, read=read, when=when))
+
+
+def own_folder(user_data_dir: str | Path, pid: int | None = None) -> Path:
+    """The folder of this window's engine of its own, beside the shared one."""
+    base = Path(user_data_dir)
+    return base.with_name(OWN_FOLDER.format(name=base.name, pid=os.getpid() if pid is None else int(pid)))
+
+
+def clear_own_folders(user_data_dir: str | Path, *, when: Callable[[int], int | None] = began,
+                      left: Callable[[Path], list[tuple[int, int | None]]] | None = None,
+                      end: Callable[[int, int | None], bool] = end_if_still) -> list[Path]:
+    """The folders of engines of their own that windows now gone started (block 34, section 10a): an
+    engine still on one is ended - its program is gone - and the folder removed.  A folder whose window
+    still runs, and a folder without this code's note, are never touched.  Returns the folders removed."""
+    base = Path(user_data_dir)
+    left = left or (lambda folder: left_behind(folder))
+    removed: list[Path] = []
+    for folder in base.parent.glob(OWN_FOLDER.format(name=base.name, pid="*")):
+        try:
+            said = json.loads((folder / OWN_NOTE).read_text(encoding="utf-8"))
+            pid, wrote = int(said["pid"]), said.get("began")
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
+        if pid == os.getpid():
+            continue
+        now = when(pid)
+        if now is not None and (wrote is None or int(wrote) == now):
+            continue                                 # its window still runs
+        for engine, engine_began in left(folder):
+            end(engine, engine_began)
+        shutil.rmtree(folder, ignore_errors=True)
+        if not folder.exists():
+            removed.append(folder)
+    return removed
+
+
 class CloseGuard:
     """The X always ends Compass (block 31, section 1).
 
@@ -541,6 +605,166 @@ def clear_the_way(user_data_dir: str | Path, *, log: Any = None, wait: float = C
     return ended
 
 
+# ------------------------------------------------------------ native loop --
+#
+# The X leaves the screen at once, whatever Python is doing (block 34, section 10b; the check of 687be43,
+# Finding 4: 0.80 s while the first plan walk ran, against 0.02 s idle).  Every message the window got went
+# through Python - the loop that fetched it and the procedure that answered it - and each one waited its
+# turn for the interpreter while another thread read the plans.  So the loop, and the first step of the
+# window's procedure, are a few machine instructions of their own: the loop fetches and hands out every
+# message without Python; the procedure answers every message Python has no part in with Windows' own
+# DefWindowProcW, and at WM_CLOSE it hides the window FIRST - then hands the message to Python for the
+# close work, as before.  Only the messages in PYTHON_MESSAGES reach Python.  ATL has hosted windows through
+# such a thunk for decades; the memory is written, then made executable and never writable again.  Where
+# the instructions cannot be made (a Python that is not 64-bit x86), the loop and the procedure are
+# Python's, as before.
+
+#: The messages the window's Python procedure answers; every other one goes to DefWindowProcW directly.
+PYTHON_MESSAGES = (WM_SIZE, WM_MOVE, WM_SETFOCUS, WM_KEYDOWN, WM_CLOSE, WM_DESTROY, WM_TIMER, WM_SHOW_AGAIN)
+MEM_COMMIT, MEM_RESERVE, PAGE_READWRITE, PAGE_EXECUTE_READ = 0x1000, 0x2000, 0x04, 0x20
+
+
+class _Code:
+    """A few x64 instructions, with jumps to named places in them."""
+
+    JE, JLE, JMP = b"\x0f\x84", b"\x0f\x8e", b"\xe9"
+    JMP_RAX, CALL_RAX = b"\xff\xe0", b"\xff\xd0"
+
+    def __init__(self) -> None:
+        self.out = bytearray()
+        self.places: dict[str, int] = {}
+        self.jumps: list[tuple[int, str]] = []
+
+    def put(self, *parts: bytes) -> "_Code":
+        for part in parts:
+            self.out += part
+        return self
+
+    def place(self, name: str) -> "_Code":
+        self.places[name] = len(self.out)
+        return self
+
+    def jump(self, opcode: bytes, name: str) -> "_Code":
+        self.out += opcode
+        self.jumps.append((len(self.out), name))
+        self.out += b"\0\0\0\0"
+        return self
+
+    def address(self, value: int) -> "_Code":
+        """mov rax, value"""
+        self.out += b"\x48\xb8" + struct.pack("<Q", int(value))
+        return self
+
+    def compare(self, message: int) -> "_Code":
+        """cmp edx, message: the message number, the procedure's second argument."""
+        if -128 <= message < 128:
+            self.out += b"\x83\xfa" + struct.pack("<b", message)
+        else:
+            self.out += b"\x81\xfa" + struct.pack("<I", message)
+        return self
+
+    def made(self) -> bytes:
+        for at, name in self.jumps:
+            self.out[at:at + 4] = struct.pack("<i", self.places[name] - (at + 4))
+        return bytes(self.out)
+
+
+def procedure_code(python: int, default: int, show_window: int,
+                   messages: Iterable[int] = PYTHON_MESSAGES) -> bytes:
+    """The window procedure's first step: (hwnd, message, wparam, lparam) arrive in rcx, edx, r8, r9."""
+    code = _Code().compare(WM_CLOSE).jump(_Code.JE, "hide")
+    for message in messages:
+        if message != WM_CLOSE:
+            code.compare(message).jump(_Code.JE, "python")
+    code.address(default).put(_Code.JMP_RAX)                     # everything else: DefWindowProcW's, directly
+    code.place("hide")
+    code.put(b"\x51", b"\x52", b"\x41\x50", b"\x41\x51")          # push rcx, rdx, r8, r9: the message, kept
+    code.put(b"\x48\x83\xec\x28")                                 # sub rsp, 40: the callee's 32 bytes, aligned
+    code.put(b"\x31\xd2")                                         # xor edx, edx: SW_HIDE
+    code.address(show_window).put(_Code.CALL_RAX)                 # ShowWindow(hwnd, SW_HIDE)
+    code.put(b"\x48\x83\xc4\x28")                                 # add rsp, 40
+    code.put(b"\x41\x59", b"\x41\x58", b"\x5a", b"\x59")          # pop r9, r8, rdx, rcx
+    code.place("python")
+    code.address(python).put(_Code.JMP_RAX)                       # the Python procedure, as if called itself
+    return code.made()
+
+
+def loop_code(get: int, translate: int, dispatch: int) -> bytes:
+    """The message loop: GetMessageW, TranslateMessage, DispatchMessageW until WM_QUIT (or an error);
+    returns what GetMessageW last said.  The MSG lives on its own stack, past the callees' 32 bytes."""
+    msg = b"\x48\x8d\x4c\x24\x20"                                 # lea rcx, [rsp + 32]
+    code = _Code().put(b"\x48\x83\xec\x58")                       # sub rsp, 88: aligned
+    code.place("next")
+    code.put(msg, b"\x31\xd2", b"\x45\x31\xc0", b"\x45\x31\xc9")   # &msg, NULL, 0, 0
+    code.address(get).put(_Code.CALL_RAX)
+    code.put(b"\x85\xc0").jump(_Code.JLE, "done")                  # test eax, eax: 0 is WM_QUIT, -1 an error
+    code.put(msg).address(translate).put(_Code.CALL_RAX)
+    code.put(msg).address(dispatch).put(_Code.CALL_RAX)
+    code.jump(_Code.JMP, "next")
+    code.place("done")
+    code.put(b"\x48\x83\xc4\x58", b"\xc3")                         # add rsp, 88; ret
+    return code.made()
+
+
+def _function(module: str, name: str) -> int:
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.GetModuleHandleW.restype = ctypes.c_void_p
+    k.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
+    k.GetProcAddress.restype = ctypes.c_void_p
+    k.GetProcAddress.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+    handle = k.GetModuleHandleW(module)
+    found = k.GetProcAddress(handle, name.encode("ascii")) if handle else None
+    if not found:
+        raise OSError(f"{module} has no {name}")
+    return int(found)
+
+
+def _executable(code: bytes) -> int:
+    """The instructions in memory of their own: written, then executable and never writable again."""
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.VirtualAlloc.restype = ctypes.c_void_p
+    k.VirtualAlloc.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint32, ctypes.c_uint32]
+    k.VirtualProtect.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint32, ctypes.POINTER(ctypes.c_uint32)]
+    k.GetCurrentProcess.restype = ctypes.c_void_p
+    k.FlushInstructionCache.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t]
+    size = max(4096, len(code))
+    at = k.VirtualAlloc(None, size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE)
+    if not at:
+        raise OSError("no memory for the window's instructions")
+    ctypes.memmove(at, code, len(code))
+    was = ctypes.c_uint32(0)
+    if not k.VirtualProtect(at, size, PAGE_EXECUTE_READ, ctypes.byref(was)):
+        raise OSError("the window's instructions could not be made executable")
+    k.FlushInstructionCache(k.GetCurrentProcess(), at, len(code))
+    return int(at)
+
+
+@dataclass(frozen=True)
+class NativeParts:
+    """The window procedure's first step (its address, for the window class) and the message loop."""
+
+    procedure: int
+    loop: Callable[[], int]
+    python: Any                                      # the Python procedure it hands to, kept alive with it
+
+
+def native_parts(python_procedure: Any) -> NativeParts | None:
+    """The procedure and the loop as machine instructions, around ``python_procedure`` (a ctypes window
+    procedure); None where they cannot be made, and the window runs its own Python loop as before."""
+    if sys.platform != "win32" or struct.calcsize("P") != 8 or sysconfig.get_platform() != "win-amd64":
+        return None
+    try:
+        python = ctypes.cast(python_procedure, ctypes.c_void_p).value
+        procedure = _executable(procedure_code(python, _function("user32.dll", "DefWindowProcW"),
+                                               _function("user32.dll", "ShowWindow")))
+        loop = _executable(loop_code(_function("user32.dll", "GetMessageW"),
+                                     _function("user32.dll", "TranslateMessage"),
+                                     _function("user32.dll", "DispatchMessageW")))
+    except (OSError, ValueError, TypeError):
+        return None
+    return NativeParts(procedure, ctypes.CFUNCTYPE(ctypes.c_int)(loop), python_procedure)
+
+
 # ------------------------------------------------------------------ window --
 
 class FLASHWINFO(ctypes.Structure):
@@ -591,6 +815,16 @@ class WebViewWindow:
         self.webview: int | None = None
         self.url = ""
         self._keep: list[Any] = []
+        #: Its page's first frame, said by the page through the server (block 34, section 10a).
+        self.drawn = threading.Event()
+        #: The engine folder in use: the shared one, or this window's own after it gave up on the shared.
+        self.engine_dir = self.user_data_dir
+        #: Which engine start the window is on: an answer from an earlier one is set aside.
+        self._attempt = 0
+        self._waited = 0
+        self._joins_another = False
+        self._set_aside_views: list[int] = []
+        self._ready_said = False
 
     # -- placement ------------------------------------------------------------
 
@@ -631,17 +865,33 @@ class WebViewWindow:
         _user32().GetClientRect(self.hwnd, ctypes.byref(rect))
         return rect
 
-    def _on_environment(self, hr: int, environment: int) -> int:
+    def _start_engine(self, folder: Path) -> int:
+        """An engine on ``folder`` asked for; its answers count only while this is the window's latest
+        start (block 34, section 10a)."""
+        attempt = self._attempt
+        self._environment_handler = _Handler(lambda hr, environment: self._on_environment(hr, environment, attempt))
+        self._keep.append(self._environment_handler)
+        return self._create_environment(None, str(folder), None, self._environment_handler.pointer)
+
+    def _on_environment(self, hr: int, environment: int, attempt: int = 0) -> int:
+        if attempt != self._attempt:
+            return S_OK                              # an engine given up on: nothing is opened on it
         if hr != S_OK or not environment:
             self.error = f"the web engine could not start (code {hr & 0xFFFFFFFF:#010x})"
             _user32().PostMessageW(self.hwnd, WM_CLOSE, 0, 0)
             return S_OK
         create = _method(environment, ENV_CREATE_CONTROLLER, ctypes.c_void_p, ctypes.c_void_p)
-        self._controller_handler = _Handler(self._on_controller)
+        self._controller_handler = _Handler(lambda hr, controller: self._on_controller(hr, controller, attempt))
+        self._keep.append(self._controller_handler)
         create(environment, self.hwnd, self._controller_handler.pointer)
         return S_OK
 
-    def _on_controller(self, hr: int, controller: int) -> int:
+    def _on_controller(self, hr: int, controller: int, attempt: int = 0) -> int:
+        if attempt != self._attempt:
+            if hr == S_OK and controller:
+                _method(controller, 1)(controller)                          # AddRef: kept, out of sight
+                self._set_aside(controller)
+            return S_OK
         if hr != S_OK or not controller:
             self.error = f"the web engine could not open a view (code {hr & 0xFFFFFFFF:#010x})"
             _user32().PostMessageW(self.hwnd, WM_CLOSE, 0, 0)
@@ -660,9 +910,66 @@ class WebViewWindow:
         _method(controller, CTRL_PUT_BOUNDS, RECT)(controller, self._bounds())
         _method(controller, CTRL_PUT_IS_VISIBLE, ctypes.c_int)(controller, 1)
         _method(self.webview, WV_NAVIGATE, wintypes.LPCWSTR)(self.webview, self.url)
-        if self.on_ready is not None:
+        if self.on_ready is not None and not self._ready_said:
+            self._ready_said = True
             self.on_ready()
         return S_OK
+
+    def _set_aside(self, controller: int) -> None:
+        """A view on an engine given up on: out of sight, kept until the program ends - never closed, as a
+        stuck engine holds its Close (block 31, section 1) - and its engine never ended: it is another
+        program's (block 34, section 10a)."""
+        self._set_aside_views.append(controller)
+        try:
+            _method(controller, CTRL_PUT_IS_VISIBLE, ctypes.c_int)(controller, 0)
+        except OSError:
+            pass
+
+    def frame_drawn(self) -> None:
+        """The page says its engine drew it (the server's /api/drawn, from any thread)."""
+        self.drawn.set()
+
+    def _engine_tick(self) -> None:
+        """Each second while this window waits, on the engine another program started, for its page's
+        first frame (block 34, section 10a): counted only while the window is on the screen."""
+        user32 = _user32()
+        if self.drawn.is_set() or self._attempt:
+            user32.KillTimer(self.hwnd, ENGINE_TIMER)
+            return
+        if not user32.IsWindowVisible(self.hwnd) or user32.IsIconic(self.hwnd):
+            return
+        self._waited += 1
+        if self._waited >= FIRST_FRAME_SECONDS:
+            user32.KillTimer(self.hwnd, ENGINE_TIMER)
+            self._own_engine()
+
+    def _own_engine(self) -> None:
+        """An engine of this window's own, on a folder of its own: its one line said, the view on the shared
+        engine set aside, the shared engine itself left alone."""
+        folder = own_folder(self.user_data_dir)
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / OWN_NOTE).write_text(json.dumps({"pid": os.getpid(), "began": began(os.getpid())}),
+                                           encoding="utf-8")
+        except OSError:
+            pass
+        if self.log is not None:
+            try:
+                self.log.warning(OWN_ENGINE_LINE.format(seconds=FIRST_FRAME_SECONDS, folder=folder))
+            except Exception:  # noqa: BLE001 - the line is never why the window stays white
+                pass
+        self._attempt += 1
+        if self.controller:
+            self._set_aside(self.controller)
+            self.controller = self.webview = None
+        self.engine_dir = folder
+        guard = getattr(self, "close_guard", None)
+        if guard is not None:
+            guard.user_data_dir = folder             # its own engine is the one the X may have to end
+        hr = self._start_engine(folder)
+        if hr != S_OK:
+            self.error = f"the web engine could not be started (code {hr & 0xFFFFFFFF:#010x})"
+            _user32().PostMessageW(self.hwnd, WM_CLOSE, 0, 0)
 
     # -- the window -------------------------------------------------------------
 
@@ -684,6 +991,9 @@ class WebViewWindow:
         if message == WM_MOVE and self.controller:
             _method(self.controller, CTRL_NOTIFY_PARENT_MOVED)(self.controller)
             return 0
+        if message == WM_TIMER and wparam == ENGINE_TIMER:
+            self._engine_tick()
+            return 0
         if message == WM_CLOSE and self.hide_on_close:
             self._save_placement()
             _user32().ShowWindow(hwnd, SW_HIDE)
@@ -697,7 +1007,9 @@ class WebViewWindow:
             # The X always ends Compass (block 31, section 1): the guard is counted from
             # this moment and started before anything that could wait; the window goes
             # from the screen at once, whatever the engine does next; then the engine's
-            # Close as before - which a stuck engine held for 35 s and more.
+            # Close as before - which a stuck engine held for 35 s and more.  With the
+            # native procedure the window has already left the screen before Python is
+            # asked anything (block 34, section 10b); this hide is then a no-op.
             guard = getattr(self, "close_guard", None)
             if guard is not None:
                 self._say_closing()
@@ -793,6 +1105,15 @@ class WebViewWindow:
         except Exception as exc:  # noqa: BLE001
             if self.log is not None:
                 self.log.debug("could not look for a web engine left behind: %s", exc)
+        # An engine another running program started is on the folder: this window joins it, and watches
+        # for its page's first frame (block 34, section 10a).  Folders of engines of their own that
+        # windows now gone started are removed first.
+        try:
+            clear_own_folders(self.user_data_dir)
+            self._joins_another = joins_another(self.user_data_dir)
+        except Exception as exc:  # noqa: BLE001
+            if self.log is not None:
+                self.log.debug("could not look for another program's web engine: %s", exc)
         if not self.hide_on_close:
             self.close_guard = CloseGuard(self.user_data_dir, log=self.log, stop=self.stop_data,
                                           gone=self._said_closed)
@@ -815,15 +1136,21 @@ class WebViewWindow:
         WNDPROC = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t, ctypes.c_ssize_t)
         wndproc = WNDPROC(lambda h, m, w, l: self._wndproc(h, m, w, l))
         self._keep.append(wndproc)
+        # The loop and the procedure's first step without Python (block 34, section 10b).
+        native = native_parts(wndproc)
+        self._keep.append(native)
+        if native is None and self.log is not None:
+            self.log.debug("the window's messages go through Python: its native loop could not be made")
 
         class WNDCLASSW(ctypes.Structure):
-            _fields_ = [("style", ctypes.c_uint), ("lpfnWndProc", WNDPROC), ("cbClsExtra", ctypes.c_int),
+            _fields_ = [("style", ctypes.c_uint), ("lpfnWndProc", ctypes.c_void_p), ("cbClsExtra", ctypes.c_int),
                         ("cbWndExtra", ctypes.c_int), ("hInstance", ctypes.c_void_p), ("hIcon", ctypes.c_void_p),
                         ("hCursor", ctypes.c_void_p), ("hbrBackground", ctypes.c_void_p), ("lpszMenuName", wintypes.LPCWSTR),
                         ("lpszClassName", wintypes.LPCWSTR)]
 
         instance = kernel32.GetModuleHandleW(None)
-        wc = WNDCLASSW(0, wndproc, 0, 0, instance, None, user32.LoadCursorW(None, 32512), None, None,
+        procedure = native.procedure if native is not None else ctypes.cast(wndproc, ctypes.c_void_p).value
+        wc = WNDCLASSW(0, procedure, 0, 0, instance, None, user32.LoadCursorW(None, 32512), None, None,
                        "GW2CompassWindow")
         self._keep.append(wc)
         user32.RegisterClassW(ctypes.byref(wc))
@@ -844,12 +1171,18 @@ class WebViewWindow:
         create = library.CreateCoreWebView2EnvironmentWithOptions
         create.restype = ctypes.c_long
         create.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, ctypes.c_void_p, ctypes.c_void_p]
-        self._environment_handler = _Handler(self._on_environment)
-        hr = create(None, str(self.user_data_dir), None, self._environment_handler.pointer)
+        self._create_environment = create
+        hr = self._start_engine(self.user_data_dir)
         if hr != S_OK:
             user32.DestroyWindow(self.hwnd)
             return f"the web engine could not be started (code {hr & 0xFFFFFFFF:#010x}); is the WebView2 runtime installed?"
+        if self._joins_another:
+            # On another program's engine: its page's first frame is waited for, second by second.
+            user32.SetTimer(self.hwnd, ENGINE_TIMER, 1000, None)
 
+        if native is not None:
+            native.loop()
+            return self.error
         msg = wintypes.MSG()
         while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
             user32.TranslateMessage(ctypes.byref(msg))
@@ -860,4 +1193,5 @@ class WebViewWindow:
 __all__ = ["WebViewWindow", "ensure_loader", "loader_path", "runtime_installed", "RuntimeMissing", "LOADER_VERSION",
            "LOADER_SHA256", "RUNTIME_DOWNLOAD", "BROWSER_ARGUMENTS", "CloseGuard", "EngineProcess", "clear_the_way",
            "engine_processes", "left_behind", "own_engine", "still_closing", "ENGINE_STUCK_LINE", "LEFTOVER_LINE",
-           "EXIT_ENGINE_STUCK"]
+           "EXIT_ENGINE_STUCK", "PYTHON_MESSAGES", "NativeParts", "native_parts", "procedure_code", "loop_code",
+           "joins_another", "own_folder", "clear_own_folders", "OWN_ENGINE_LINE", "FIRST_FRAME_SECONDS"]

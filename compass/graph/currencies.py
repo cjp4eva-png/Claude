@@ -112,6 +112,9 @@ class CurrencyRate:
     #: The order-book sweeps its value routes walked, by kind, with their times: a newer
     #: sweep of one of them can move it too (block 31, section 5).  None: never recorded.
     spent_books: dict[str, str] | None = None
+    #: ...and each book its walk read, by item id, as a mark of its content (block 34, section 10e): a newer
+    #: sweep moves it only when one of these changed.  None: never recorded - the sweeps' times decide.
+    spent_book_marks: dict[str, str] | None = None
     #: The game data its routes were found from (the route file's fingerprint, short): a
     #: game update can move a rate that read no price and no book at all.
     spent_reference: str = ""
@@ -158,6 +161,7 @@ class CurrencyRate:
                 "spent_rates": ({str(k): [list(r) for r in v] for k, v in self.spent_rates.items()}
                                 if self.spent_rates is not None else None),
                 "spent_books": dict(self.spent_books) if self.spent_books is not None else None,
+                "spent_book_marks": dict(self.spent_book_marks) if self.spent_book_marks is not None else None,
                 "spent_reference": self.spent_reference}
 
     @classmethod
@@ -176,6 +180,8 @@ class CurrencyRate:
                                 if isinstance(raw.get("spent_rates"), dict) else None),
                    spent_books=({str(k): str(v) for k, v in raw["spent_books"].items()}
                                 if isinstance(raw.get("spent_books"), dict) else None),
+                   spent_book_marks=({str(k): str(v) for k, v in raw["spent_book_marks"].items()}
+                                     if isinstance(raw.get("spent_book_marks"), dict) else None),
                    spent_reference=str(raw.get("spent_reference") or ""))
 
 
@@ -193,6 +199,20 @@ def mine(path: Path) -> Path:
     still means a reader sees the whole file or the old one, never half.
     """
     return path.with_suffix(f"{path.suffix}.{os.getpid()}.tmp")
+
+
+def _worked_later(theirs: "CurrencyRate", ours: "CurrencyRate") -> bool:
+    """Whether the rate on disk was worked out after the one held here, by their own stamps; a rate with no
+    stamp is never the newer one."""
+    def at(rate: "CurrencyRate") -> _dt.datetime | None:
+        try:
+            said = _dt.datetime.fromisoformat(str(rate.worked_at or "").replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        return said if said.tzinfo is not None else said.replace(tzinfo=_dt.timezone.utc)
+
+    theirs_at, ours_at = at(theirs), at(ours)
+    return theirs_at is not None and (ours_at is None or theirs_at > ours_at)
 
 
 @dataclass
@@ -234,10 +254,23 @@ class CurrencyRates:
                    priced_from=str(raw.get("priced_from") or ""))
 
     def save(self, path: Path) -> Path:
+        """Written whole - after reading the file again, under its lock: a rate on disk worked out after the
+        one held here is kept, and taken into this copy too, so a save from an older copy in memory never
+        wipes another program's re-pricing (block 34, section 10d; the check of 687be43, Finding 8: program
+        B's save put three of A's rates back to 15 September's values)."""
+        from ..records import FileLock
+
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = mine(path)
-        tmp.write_text(json.dumps(self.to_dict(), indent=1), encoding="utf-8")
-        replace_patiently(tmp, path)
+        with FileLock(path):
+            disk = CurrencyRates.load(path)
+            if disk is not None:
+                for cid, theirs in disk.rates.items():
+                    ours = self.rates.get(cid)
+                    if ours is None or _worked_later(theirs, ours):
+                        self.rates[cid] = theirs
+            tmp = mine(path)
+            tmp.write_text(json.dumps(self.to_dict(), indent=1), encoding="utf-8")
+            replace_patiently(tmp, path)
         return path
 
     @classmethod
@@ -855,14 +888,15 @@ def price_routes(graph: "Graph", routes: CurrencyRoutes, *, only: Iterable[int] 
                 between()
             # Which prices this currency's routes read, kept with its figure: a newer
             # sweep makes it stale only when one of these moved (block 26, section 4).
-            from .loaders import books_read, prices_read, spent_prices
+            from .loaders import book_marks_read, books_read, prices_read, spent_prices
 
-            with prices_read() as ids, books_read() as books:
+            with prices_read() as ids, books_read() as books, book_marks_read() as marks:
                 known[cid] = _price_currency(graph, cid, currencies.get(cid, str(cid)), routes.routes[cid], ladder,
                                              known)
             known[cid].offers_seen = routes.offers_seen.get(cid, 0)
             known[cid].spent_prices = spent_prices(graph.market.prices, ids)
             known[cid].spent_books = dict(books)
+            known[cid].spent_book_marks = dict(marks)
             known[cid].spent_reference = fingerprint_key(routes.fingerprint) if routes.fingerprint else ""
             # ...and the other currencies it is priced through, as they stood (block 31,
             # section 5): it moves when one of them does.

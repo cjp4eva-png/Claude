@@ -1484,7 +1484,9 @@ def build(store: ProjectStore, plans: Mapping[str, Plan], *, account: Any = None
         # and the panel says how old the oldest of them is rather than leaving
         # him to assume they are of this minute.
         "do_next": {"title": TITLE,
-                    "subline": f"{SUBLINE} · {count} · {price_age(prices_from, now, pricing)}",
+                    # While the plans are first read the prices age would be the sweep's alone, fresher
+                    # than the truth (the check of 687be43, Finding 12): "being worked out" instead (block 34, 10c).
+                    "subline": f"{SUBLINE} · {count} · {price_age(prices_from, now, pricing or reading)}",
                     "columns": [{"key": k, "label": l} for k, l in COLUMNS],
                     "actions": [a.to_dict() for a in actions], "shown": SHOWN, "none": none,
                     "rest": the_rest(actions), "view_the_rest": VIEW_THE_REST,

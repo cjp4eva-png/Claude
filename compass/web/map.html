@@ -3,6 +3,17 @@
 <head>
 <meta charset="utf-8">
 <title>Compass map</title>
+<script>
+/* The page's first frame, said to its window (block 34, section 10a): a window that joined the web
+   engine another Compass program started, and hears of no frame in 5 s, starts an engine of its own. */
+requestAnimationFrame(function () { requestAnimationFrame(function () {
+  (function tell(tries) {
+    fetch("/api/drawn", { cache: "no-store" }).catch(function () {
+      if (tries < 5) setTimeout(function () { tell(tries + 1); }, 500);
+    });
+  })(1);
+}); });
+</script>
 <link rel="stylesheet" href="/static/tokens.css">
 <link rel="stylesheet" href="/static/app.css">
 <style>

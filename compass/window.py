@@ -83,6 +83,8 @@ def run_window(settings: Settings, *, path: str = "/", logger: Any = None, state
             # The page asks for a flash through the server, which is in this
             # process: a page cannot reach a window handle by itself.
             state.flash_the_taskbar = window.flash
+            # ...and says when its engine drew it (block 34, section 10a).
+            state.frame_drawn = window.frame_drawn
             if recorder_program is not None:
                 recorder_program.show_window = window.show
                 recorder_program.window_visible = window.visible
