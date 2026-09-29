@@ -1426,7 +1426,7 @@ def _plain_list_words(area: str, said: str) -> str:
     for lead in ("Done today: ", "Raid encounters done this week: ", "Wizard's Vault: "):
         if said.startswith(lead):
             rest = said[len(lead):]
-            return f"{rest} raid encounters" if lead.startswith("Raid") else rest
+            return _counted(int(rest.replace(",", "")), "raid encounter") if lead.startswith("Raid") else rest
     return said
 
 
