@@ -102,7 +102,8 @@ class OwnRecord:
     def __init__(self, settings: Any, machine: str, *, log: Any = None,
                  now: Callable[[], _dt.datetime] | None = None,
                  process_alive: Callable[[int], bool] | None = None,
-                 started_tick: int | None = None) -> None:
+                 started_tick: int | None = None,
+                 on_closed: Callable[[dict[str, Any]], None] | None = None) -> None:
         self.settings = settings
         self.state_dir = Path(settings.storage.state_directory)
         self.machine = str(machine or "").upper()
@@ -113,6 +114,9 @@ class OwnRecord:
         #: (block 17, section 3c).  A block that still holds that tick is the
         #: last session's, left in the shared memory while the game is shut.
         self.started_tick = started_tick
+        #: Told when a session is closed - the game gone by the window's own rule - with the
+        #: "closed" record (block DR1, section 6: new creatures onto ArcDPS's list then).
+        self.on_closed = on_closed
         self._lock = threading.Lock()
         self.open = False
         self.character = ""
@@ -177,13 +181,19 @@ class OwnRecord:
             if not gone and (now - self.last_seen).total_seconds() < CLOSED_AFTER_SECONDS:
                 return
             self.open = False
-            self._record(CLOSED, self.last_seen, self.character, self.map_id,
-                         because=PROCESS_GONE if gone else STOPPED)
+            row = self._record(CLOSED, self.last_seen, self.character, self.map_id,
+                               because=PROCESS_GONE if gone else STOPPED)
+        if self.on_closed is not None and row is not None:
+            try:
+                self.on_closed(row)
+            except Exception as exc:  # noqa: BLE001 - what the closing sets going is never a crash here
+                if self.log is not None:
+                    self.log.warning("what follows the game's closing could not start: %s", exc)
 
     # -- the record ---------------------------------------------------------------
 
     def _record(self, kind: str, at: _dt.datetime, character: str, map_id: int | None, *,
-                was: str = "", because: str = "") -> None:
+                was: str = "", because: str = "") -> dict[str, Any] | None:
         from .. import records
 
         row: dict[str, Any] = {"kind": kind, "machine": self.machine, "at": _second(at),
@@ -198,9 +208,10 @@ class OwnRecord:
         except Exception as exc:  # noqa: BLE001 - a record that will not write is said, never a crash
             if self.log is not None:
                 self.log.warning("the game-session record could not be written: %s", exc)
-            return
+            return row
         if self.log is not None:
             self.log.info("game %s %s", kind, json.dumps(row))
+        return row
 
 
 def _alive(pid: int) -> bool:

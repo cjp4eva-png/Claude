@@ -196,7 +196,9 @@
     "local_copy_directory": "%UserProfile%/GW2Compass/copy"
   },
   "karma": {
-    "addon_directory": null
+    "addon_directory": null,
+    "arcdps_ini": null,
+    "add_new_creatures": null
   },
   "graph": {
     "currency_values": {}

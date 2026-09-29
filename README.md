@@ -447,6 +447,8 @@ which line to look at and why.
 | Setting | Default | What it does |
 |---|---|---|
 | `addon_directory` | _empty_ | The folder the karma add-on (arcdps_karma.dll) writes its day files in, on the PC you play on. Leave it empty and the window finds it the way the add-on does: Guild Wars 2\addons\karma under your Documents folder. The window copies each new line to the NAS once a minute, and DEDICATED-PC keeps them in the karma record for the Diminishing returns tab. Read, never written. |
+| `arcdps_ini` | _empty_ | ArcDPS's own settings file on the PC you play on, whose creature list decides which fights it saves a log of. Leave it empty for the game's usual place: C:\Program Files\Guild Wars 2\addons\arcdps\arcdps.ini. When the game closes, the window adds to that list every creature you killed that day and ArcDPS does not know yet (see add_new_creatures). |
+| `add_new_creatures` | _empty_ | Whether the window adds the creatures you killed that day to ArcDPS's list when the game closes - never while it runs, a backup kept (the newest two), the file read back after the write. Leave it empty: on where you play (a PC that views), off on DEDICATED-PC. false turns it off; true turns it on. |
 
 <!-- settings-table:end -->
 

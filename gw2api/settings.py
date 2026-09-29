@@ -243,6 +243,7 @@ WHOLE = "a whole number"
 WHOLE_OR_NULL = "a whole number, or left empty"
 NUMBER = "a number"
 YESNO = "true or false"
+YESNO_OR_NULL = "true or false, or left empty"
 TEXT_LIST = "a list of text in [square brackets]"
 NUMBER_LIST = "a list of whole numbers in [square brackets]"
 RESERVE_MAP = "a group of reserves, one per kind of job"
@@ -517,6 +518,16 @@ OPTIONS: tuple[Option, ...] = (
            "under your Documents folder. The window copies each new line to the NAS once a minute, and "
            "DEDICATED-PC keeps them in the karma record for the Diminishing returns tab. Read, never "
            "written."),
+    Option("karma.arcdps_ini", TEXT_OR_NULL, None,
+           "ArcDPS's own settings file on the PC you play on, whose creature list decides which fights it "
+           "saves a log of. Leave it empty for the game's usual place: C:\\Program Files\\Guild Wars "
+           "2\\addons\\arcdps\\arcdps.ini. When the game closes, the window adds to that list every creature "
+           "you killed that day and ArcDPS does not know yet (see add_new_creatures)."),
+    Option("karma.add_new_creatures", YESNO_OR_NULL, None,
+           "Whether the window adds the creatures you killed that day to ArcDPS's list when the game "
+           "closes - never while it runs, a backup kept (the newest two), the file read back after the "
+           "write. Leave it empty: on where you play (a PC that views), off on DEDICATED-PC. false turns "
+           "it off; true turns it on."),
     Option("graph.currency_values", CURRENCY_NUMBER_MAP, {},
            "Manual gold values for wallet currencies, in copper per unit, by currency name "
            "(for example {\"Karma\": 0.02}). Overrides the rate the program derives from the "
@@ -675,6 +686,16 @@ def _check(option: Option, value: Any, source: str) -> Any:
         if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
             raise SettingsError(problem, remedy, path=source)
         return float(value)
+    if kind == YESNO_OR_NULL:
+        if value is None:
+            return None
+        if not isinstance(value, bool):
+            raise SettingsError(
+                f"{source}: the setting '{option.path}' must be true or false, or left empty, "
+                f"but it is {_describe(value)}.",
+                remedy, path=source,
+            )
+        return value
     if kind == YESNO:
         if not isinstance(value, bool):
             raise SettingsError(
@@ -991,6 +1012,11 @@ class KarmaSettings:
     the way the add-on finds its own folder, under his Documents."""
 
     addon_directory: str = ""
+    #: ArcDPS's settings file (section 6); empty: the game's usual place.
+    arcdps_ini: str = ""
+    #: New creatures onto ArcDPS's list when the game closes (section 6); None: on where he plays
+    #: (a PC that views), off on DEDICATED-PC.
+    add_new_creatures: bool | None = None
 
 
 def _inside_by_text(path: str, folder: str) -> bool:
@@ -1231,7 +1257,10 @@ def settings_from_values(
                               position_port=int(values["window.position_port"]),
                               position_send_to=str(values["window.position_send_to"] or "255.255.255.255")),
         karma=KarmaSettings(addon_directory=expand_path(str(values["karma.addon_directory"]), env)
-                            if values["karma.addon_directory"] else ""),
+                            if values["karma.addon_directory"] else "",
+                            arcdps_ini=expand_path(str(values["karma.arcdps_ini"]), env)
+                            if values["karma.arcdps_ini"] else "",
+                            add_new_creatures=values["karma.add_new_creatures"]),
         api_key=api_key,
         api_key_source=key_source,
         config_path=config_path,
@@ -1263,6 +1292,7 @@ PATHS_IN_SETTINGS: tuple[tuple[str, str], ...] = (
     ("market.watchlist_file", "the watchlist"),
     ("viewer.local_copy_directory", "the local copy"),
     ("karma.addon_directory", "the karma add-on's folder"),
+    ("karma.arcdps_ini", "ArcDPS's settings file"),
 )
 
 

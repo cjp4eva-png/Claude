@@ -55,6 +55,8 @@ HIS = {
     "viewer.local_copy_directory": r"C:\Users\Alvar\GW2Compass\copy",
     # The karma add-on's own folder on the PC he plays on (block DR1, section 1).
     "karma.addon_directory": r"C:\Users\Alvaro\Documents\Guild Wars 2\addons\karma",
+    # ...and ArcDPS's own settings file there, whose creature list the window grows (section 6).
+    "karma.arcdps_ini": r"C:\Program Files\Guild Wars 2\addons\arcdps\arcdps.ini",
 }
 
 

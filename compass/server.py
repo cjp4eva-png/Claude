@@ -5669,8 +5669,22 @@ class AppState:
             from .processes import machine_name
 
             found = self._own = OwnRecord(self.settings, machine_name(), log=self.log,
-                                          started_tick=getattr(self, "_started_tick", None))
+                                          started_tick=getattr(self, "_started_tick", None),
+                                          on_closed=self._game_closed)
         return found
+
+    def _game_closed(self, row: Mapping[str, Any]) -> None:
+        """The game gone by the window's own rule (block DR1, section 6): the day's new creatures
+        onto ArcDPS's list, on a thread of its own - never the sender's."""
+        from .karma.arcdps import when_the_game_closed
+
+        def run() -> None:
+            try:
+                when_the_game_closed(self.settings, log=self.log)
+            except Exception as exc:  # noqa: BLE001 - the list is never why the window stops
+                self.log.warning("the ArcDPS list could not be looked at: %s", exc)
+
+        threading.Thread(target=run, name="compass-arcdps-list", daemon=True).start()
 
     def _own_reading(self, packet: Mapping[str, Any]) -> None:
         """The newest reading of the game, the moment it is read: the position a drop
