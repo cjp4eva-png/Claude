@@ -195,6 +195,9 @@
   "viewer": {
     "local_copy_directory": "%UserProfile%/GW2Compass/copy"
   },
+  "karma": {
+    "addon_directory": null
+  },
   "graph": {
     "currency_values": {}
   }

@@ -273,9 +273,10 @@ class TheCopiesTests(unittest.TestCase):
         self.assertEqual([f"line-{n:05d}" for n in range(6)], readable[:6])
         self.assertEqual([f"line-{n:05d}" for n in range(7, 10)], readable[7:])
 
-    def test_both_publishers_use_it(self) -> None:
+    def test_every_publisher_uses_it(self) -> None:
+        # The track, the raw DRF file and - since block DR1, section 1 - the karma add-on's lines.
         source = (Path(__file__).resolve().parent.parent / "compass" / "local_copy.py").read_text(encoding="utf-8")
-        self.assertEqual(2, source.count("return self._append_what_is_new(day, target, "))
+        self.assertEqual(3, source.count("return self._append_what_is_new(day, target, "))
         self.assertNotIn("source.seek(there)", source)
 
     def test_the_other_pcs_track_written_anew_on_the_nas_is_not_taken_twice(self) -> None:

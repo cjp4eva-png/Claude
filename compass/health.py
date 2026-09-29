@@ -1613,15 +1613,68 @@ def _peer_rows(settings: Settings, now: _dt.datetime) -> list[Row]:
         written = parse_time(str(peer.get("written_at") or ""))
         name = f"{machine} window"
         waiting = _changes_waiting(settings, machine, now)
+        files = peer_files_words(settings, machine)
         if written is not None and now - written <= PEER_ALLOWANCE:
             read = peer.get("read_mirror_at") or peer.get("written_at")
             rows.append(Row(f"peer-{machine}", name, Chip("alive"),
                             f"alive, read the mirror at {when(read)}" + waiting,
-                            [str(peer.get("window_words") or "")] if peer.get("window_words") else []))
+                            ([str(peer.get("window_words") or "")] if peer.get("window_words") else [])
+                            + ([files] if files else [])))
         else:
             rows.append(Row(f"peer-{machine}", name, Chip("not heard from", "warn"),
-                            f"not heard from since {when(peer.get('written_at'))}" + waiting, []))
+                            f"not heard from since {when(peer.get('written_at'))}" + waiting,
+                            [files] if files else []))
     return rows
+
+
+#: What each of a PC's files under the mirror's peers folder is called on its row, in the
+#: order the row says them: its journal, then its day files by kind (block DR1, section 1:
+#: the karma add-on's lines are counted with the others).
+PEER_DAY_FILES: tuple[tuple[tuple[str, ...], str, str], ...] = (
+    (("positions",), "????-??-??.jsonl", "of its track"),
+    (("karma",), "????-??-??.jsonl", "of the karma add-on's lines"),
+    (("drf", "raw"), "????-??-??.log", "of raw DRF"),
+)
+_PEER_FILES_SAID: dict[str, tuple[float, str]] = {}
+
+
+def peer_files_words(settings: Settings, machine: str) -> str:
+    """"its files on the NAS: the journal, 7 days of its track, 2 days of the karma add-on's
+    lines, 3 days of raw DRF": what that PC keeps under peers/<MACHINE>/ for this one to take,
+    counted.  Looked at once a minute at most; "" when nothing is there or the NAS is quiet."""
+    import time as _time
+
+    from . import nas
+    from .publish import PEERS_DIRNAME, published_root
+
+    root = published_root(settings)
+    if root is None:
+        return ""
+    folder = root / PEERS_DIRNAME / machine
+    key = str(folder)
+    kept = _PEER_FILES_SAID.get(key)
+    if kept is not None and _time.monotonic() - kept[0] < 60.0:
+        return kept[1]
+
+    def count(path: str) -> str:
+        from .records import JOURNAL_FILENAME
+
+        base = Path(path)
+        said = []
+        if (base / JOURNAL_FILENAME).is_file():
+            said.append("the journal")
+        for parts, pattern, what in PEER_DAY_FILES:
+            days = len(list(base.joinpath(*parts).glob(pattern))) if base.joinpath(*parts).is_dir() else 0
+            if days:
+                said.append(f"{days} day{'s' if days != 1 else ''} {what}")
+        return ("its files on the NAS: " + ", ".join(said)) if said else ""
+
+    try:
+        words = nas.look(folder, count, seconds=10)
+    except OSError:
+        words = ""
+    _PEER_FILES_SAID[key] = (_time.monotonic(), words)
+    return words
 
 
 def _changes_waiting(settings: Settings, machine: str, now: _dt.datetime) -> str:

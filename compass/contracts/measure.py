@@ -57,6 +57,11 @@ def measure(contract: Contract, *, rows: Mapping[str, Mapping[str, Any]],
         from ..droprecord import measure as measure_drops
 
         return measure_drops(state_dir) if state_dir else {}
+    if contract.dataset == "karma-record":
+        # The karma record (block DR1, section 1): counted from its day files, in lines.
+        from ..karma.record import measure as measure_karma
+
+        return measure_karma(state_dir) if state_dir else {}
 
     row = rows.get(contract.dataset)
     return dict((row or {}).get("record_counts") or {})

@@ -511,6 +511,12 @@ OPTIONS: tuple[Option, ...] = (
            "stays about 1.1 GB: a snapshot leaves it when a newer one takes its place. Empty turns it "
            "off and the window reads the mirror on the NAS directly, which is much slower. Not used "
            "on a PC that records."),
+    Option("karma.addon_directory", TEXT_OR_NULL, None,
+           "The folder the karma add-on (arcdps_karma.dll) writes its day files in, on the PC you play "
+           "on. Leave it empty and the window finds it the way the add-on does: Guild Wars 2\\addons\\karma "
+           "under your Documents folder. The window copies each new line to the NAS once a minute, and "
+           "DEDICATED-PC keeps them in the karma record for the Diminishing returns tab. Read, never "
+           "written."),
     Option("graph.currency_values", CURRENCY_NUMBER_MAP, {},
            "Manual gold values for wallet currencies, in copper per unit, by currency name "
            "(for example {\"Karma\": 0.02}). Overrides the rate the program derives from the "
@@ -979,6 +985,14 @@ class ViewerSettings:
         return bool(self.mirror_reference_directory)
 
 
+@dataclass(frozen=True)
+class KarmaSettings:
+    """The karma add-on's files on the PC he plays on (block DR1, section 1).  Empty: found
+    the way the add-on finds its own folder, under his Documents."""
+
+    addon_directory: str = ""
+
+
 def _inside_by_text(path: str, folder: str) -> bool:
     """By the paths as written, never a look at the disk: a share that does not
     answer must not hang reading a settings file."""
@@ -1010,6 +1024,7 @@ class Settings:
     graph: GraphSettings = field(default_factory=GraphSettings)
     window: WindowSettings = field(default_factory=WindowSettings)
     viewer: ViewerSettings = field(default_factory=ViewerSettings)
+    karma: KarmaSettings = field(default_factory=KarmaSettings)
     #: Never logged, never printed, never included in an error message.
     api_key: str | None = None
     #: Where the key came from, for the status line.  Not the key itself.
@@ -1215,6 +1230,8 @@ def settings_from_values(
                               port=int(values["window.port"]),
                               position_port=int(values["window.position_port"]),
                               position_send_to=str(values["window.position_send_to"] or "255.255.255.255")),
+        karma=KarmaSettings(addon_directory=expand_path(str(values["karma.addon_directory"]), env)
+                            if values["karma.addon_directory"] else ""),
         api_key=api_key,
         api_key_source=key_source,
         config_path=config_path,
@@ -1245,6 +1262,7 @@ PATHS_IN_SETTINGS: tuple[tuple[str, str], ...] = (
     ("drops.backups_directory", "Black Box's backups"),
     ("market.watchlist_file", "the watchlist"),
     ("viewer.local_copy_directory", "the local copy"),
+    ("karma.addon_directory", "the karma add-on's folder"),
 )
 
 
@@ -1418,6 +1436,7 @@ def options_table() -> list[tuple[str, str, str]]:
 __all__ = [
     "Settings", "LoggingSettings", "StorageSettings", "SweepSettings", "ReferenceSettings", "MarketSettings", "GraphSettings",
     "ViewerSettings",
+    "KarmaSettings",
     "expand_path", "KNOWN_REFERENCE_SOURCES", "ARENANET_REFERENCE_SOURCES", "WEB_REFERENCE_SOURCES",
     "DEFAULT_DATA_ROOT", "DEFAULT_REFERENCE_DIR", "DEFAULT_TILES_DIR",
     "DEFAULT_CONFIG_DIR", "DEFAULT_LOCAL_FILES_DIR", "DEFAULT_NAS_ARCHIVE_DIR", "DEFAULT_PUBLISHED_DIR", "DEFAULT_LOCAL_COPY_DIR",

@@ -53,6 +53,8 @@ HIS = {
     "drops.live_archive_path": r"C:\Users\Alvaro\AppData\Local\BlackBoxArchive\archive.db",
     "market.watchlist_file": r"C:\Users\Alvar\GW2Compass\config\watchlist.json",
     "viewer.local_copy_directory": r"C:\Users\Alvar\GW2Compass\copy",
+    # The karma add-on's own folder on the PC he plays on (block DR1, section 1).
+    "karma.addon_directory": r"C:\Users\Alvaro\Documents\Guild Wars 2\addons\karma",
 }
 
 

@@ -1,0 +1,18 @@
+{
+  "dataset": "karma-record",
+  "what": "The karma record (block DR1, section 1): the karma add-on's lines from the PC he plays on, carried home by the peers road and kept on DEDICATED-PC one file a day under state/karma - every line as the add-on wrote it, marked with the PC and the time the merge took it - and the kills of ArcDPS's saved logs, imported once. It is empty until the add-on's first day reaches the recorder. check counts its lines and its day files and shows them; two things must hold of every line, each counted as 1 while it holds: every line is of a kind the record knows and carries that kind's fields; and no line of the add-on was taken twice (the same bytes from the same PC in the same day).",
+  "unit": "line",
+  "measured_at": "2026-09-29",
+  "requires": [
+    {
+      "name": "every line whole",
+      "minimum": 1,
+      "note": "1 while every line is of a kind compass.karma.record.FIELDS_OF knows and carries its fields."
+    },
+    {
+      "name": "no line taken twice",
+      "minimum": 1,
+      "note": "1 while no line of the add-on appears twice from the same PC in the same day: the merge reads where taking stands off the master itself."
+    }
+  ]
+}

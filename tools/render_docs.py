@@ -37,6 +37,7 @@ SECTION_TITLES = {
     "window": "`window` — the Compass window: which engine opens it, which port the local server uses",
     "drf": "`drf` — DRF's live feed: the token that lets Compass listen to your drops",
     "viewer": "`viewer` — a PC that only views what another PC publishes: the copy it keeps on its own disk",
+    "karma": "`karma` — the karma add-on's files and ArcDPS's creature list on the PC you play on",
 }
 
 

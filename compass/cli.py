@@ -2198,6 +2198,10 @@ def cmd_check(args: argparse.Namespace) -> int:
             # Counted as events, not lines (block 17, section 5).
             line = (f"{line} · {int(counts.get('events', 0)):,} events in "
                     f"{int(counts.get('lines', 0)):,} lines")
+        if name == "karma-record" and counts:
+            # Its lines and its days (block DR1, section 1).
+            line = (f"{line} · {int(counts.get('lines', 0)):,} lines in {int(counts.get('days', 0)):,} "
+                    f"day files, {int(counts.get('add-on lines', 0)):,} of them the add-on's")
         bad += 0 if mark is OK else 1
         print(f"{mark} {name}: {line}")
     print()

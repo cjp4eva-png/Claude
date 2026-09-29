@@ -156,6 +156,9 @@ PARTS: tuple[CopyPart, ...] = (
     CopyPart("series", folders=("state/market/series",)),
     # The merged drop record (block 18, section 6): the window reads it beside its own.
     CopyPart("drops", files=("state/drops/drops.jsonl",)),
+    # The karma record DEDICATED-PC keeps (block DR1, section 1): the Diminishing returns
+    # tab reads it beside the add-on's own files on this PC.
+    CopyPart("karma", folders=("state/karma",)),
 )
 PARTS_BY_NAME = {part.name: part for part in PARTS}
 #: What the window loads from: it opens once each of these has landed at least once.
@@ -598,6 +601,13 @@ class LocalCopy:
             except OSError as exc:
                 # Nor is the raw DRF file (block 17, section 4c).
                 self.log.warning("the raw DRF file could not be published %s", fields(error=str(exc)))
+            try:
+                said["karma"] = self._publish_the_karma()
+            except nas.NasNotAnswering:
+                raise
+            except OSError as exc:
+                # Nor are the karma add-on's lines (block DR1, section 1).
+                self.log.warning("the karma add-on's lines could not be published %s", fields(error=str(exc)))
         except nas.NasNotAnswering as exc:
             self._nas_down(exc)
             said["problem"] = nas_down_words(self.record)
@@ -838,6 +848,74 @@ class LocalCopy:
         self.record["drf_raw_sent"] = int(self.record.get("drf_raw_sent") or 0) + sent
         return sent
 
+    def _publish_the_karma(self) -> int:
+        """The karma add-on's lines on this PC (block DR1, section 1) to
+        peers/<MACHINE>/karma/<day>.jsonl on the NAS: the track's road - the same pass, the
+        same prefix rule, whole lines only, a cut pass finished by the next.  Today and
+        yesterday (the add-on's two newest day files) are looked at on every pass; an older
+        day file is sent once, when this PC has not sent it whole yet (the days the add-on
+        wrote before this Compass ran, at the install), and a day file the recorder has
+        taken whole goes from the NAS a week after its day, as the track's does.
+
+        The folder is found the way the add-on's README names it, under his Documents, or
+        where ``karma.addon_directory`` says; one that is not there is said in the log once,
+        never a crash.  Returns how many lines were sent."""
+        from . import records
+        from .karma.record import DIRNAME, NOT_FOUND, addon_folder, day_files
+        from .publish import PEERS_DIRNAME
+
+        folder, where = addon_folder(self.settings)
+        if folder is None or not folder.is_dir():
+            if where and self.record.get("karma_not_found") != where:
+                self.log.info("%s", NOT_FOUND.format(where=where))
+                self.record["karma_not_found"] = where
+            return 0
+        if self.record.pop("karma_not_found", None) is not None:
+            self.log.info("the karma add-on's folder is there now: %s", folder)
+        machine = records.machine_now()
+        target_dir = self.mirror / PEERS_DIRNAME / machine / DIRNAME
+        files = day_files(folder)
+        whole = dict(self.record.get("karma_sent_whole") or {})
+        newest = {path.name for path in files[-2:]}
+        sent = 0
+        for day in files:
+            try:
+                size = day.stat().st_size
+            except OSError:
+                continue
+            if day.name not in newest and int(whole.get(day.name) or -1) == size:
+                continue                           # an older day this PC has sent whole already
+            target = target_dir / day.name
+
+            def put(_: str, day: Path = day, target: Path = target) -> int:
+                return self._append_what_is_new(day, target, "the karma add-on's file")
+
+            sent += int(nas.look(target_dir, put, seconds=LIST_SECONDS, again=True) or 0)
+            if day.name not in newest:
+                whole[day.name] = size
+        self.record["karma_sent_whole"] = {name: n for name, n in whole.items()
+                                           if name in {path.name for path in files}}
+        self._forget_the_old_karma(target_dir)
+        self.record["karma_sent"] = int(self.record.get("karma_sent") or 0) + sent
+        return sent
+
+    def _forget_the_old_karma(self, target_dir: Path) -> None:
+        """A NAS karma day file older than a week that the recorder has taken whole goes."""
+        taken = self.record.get("karma_merged") or {}
+        cutoff = (self.now() - _dt.timedelta(days=TRACK_KEPT_DAYS)).strftime("%Y-%m-%d")
+
+        def tidy(_: str) -> None:
+            if not target_dir.is_dir():
+                return
+            for path in target_dir.glob("????-??-??.jsonl"):
+                if path.stem < cutoff and int(taken.get(path.name) or 0) >= path.stat().st_size:
+                    path.unlink()
+
+        try:
+            nas.look(target_dir, tidy, seconds=LIST_SECONDS, again=True)
+        except OSError as exc:
+            self.log.debug("the old karma lines could not be tidied %s", fields(error=str(exc)))
+
     def _append_what_is_new(self, day: Path, target: Path, what: str) -> int:
         """The source's new whole lines appended to its copy on the NAS, byte for byte.
 
@@ -894,6 +972,8 @@ class LocalCopy:
         # How much of each day of this PC's own track the recorder has taken
         # (block 16, section 6): what lets an old NAS day file go.
         self.record["track_merged"] = dict(row.get("track") or {})
+        # ...and of each day of the karma add-on's lines (block DR1, section 1).
+        self.record["karma_merged"] = dict(row.get("karma") or {})
         return int(row.get("seq") or 0)
 
     def _copy_one(self, rel: str, size: int) -> bool:

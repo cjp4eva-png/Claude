@@ -442,6 +442,12 @@ which line to look at and why.
 |---|---|---|
 | `local_copy_directory` | `%UserProfile%/GW2Compass/copy` | On a PC that only views what another PC publishes (storage.published_directory and reference.directory point at the mirror): a copy, on this PC's own disk, of exactly what the window reads from the mirror - the reference data, the gw2.app bundles, the newest snapshots, the price series, the health files - and the window reads only the copy. It is refreshed from the NAS once a minute, only where something was published since, and stays about 1.1 GB: a snapshot leaves it when a newer one takes its place. Empty turns it off and the window reads the mirror on the NAS directly, which is much slower. Not used on a PC that records. |
 
+#### `karma` — the karma add-on's files and ArcDPS's creature list on the PC you play on
+
+| Setting | Default | What it does |
+|---|---|---|
+| `addon_directory` | _empty_ | The folder the karma add-on (arcdps_karma.dll) writes its day files in, on the PC you play on. Leave it empty and the window finds it the way the add-on does: Guild Wars 2\addons\karma under your Documents folder. The window copies each new line to the NAS once a minute, and DEDICATED-PC keeps them in the karma record for the Diminishing returns tab. Read, never written. |
+
 <!-- settings-table:end -->
 
 ---

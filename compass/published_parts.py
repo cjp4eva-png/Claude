@@ -107,7 +107,22 @@ def recorder_parts(settings: Any, *, today: Callable[[], _dt.date] = _today) -> 
         # busiest day; not a new record kind, the one block 17 made.
         Part("drops", lambda: one(state / DROPS_RECORD[0] / DROPS_RECORD[1], DROPS_PUBLISHED),
              yields=False, every=60.0),
+        # The karma record (block DR1, section 1): the add-on's lines the merge took and the
+        # kills of ArcDPS's saved logs, one file a day, published a minute at a time when a
+        # day changed - about 2 MB on a farming day - so every PC's Diminishing returns tab
+        # reads the master.  Only the day files: the master's lock never travels.
+        Part("karma", lambda: _karma_days(state), prune=(KARMA_PUBLISHED + "/",), yields=False, every=60.0),
     ]
+
+
+#: The karma record under the state folder, and its place in the mirror (block DR1, section 1).
+KARMA_PUBLISHED = "state/karma"
+
+
+def _karma_days(state: Path) -> list[tuple[Path, str]]:
+    from .karma.record import day_files, master_folder
+
+    return [(path, f"{KARMA_PUBLISHED}/{path.name}") for path in day_files(master_folder(state))]
 
 
 def refresh_parts(settings: Any) -> list[Part]:
@@ -215,4 +230,4 @@ def publishing_health(worker: PublishWorker | None) -> dict[str, Any] | None:
 
 __all__ = ["recorder_parts", "refresh_parts", "puller_parts", "WrittenPages", "start_publishing",
            "publishing_health", "OWNER_FOLDERS", "OWNER_FILES", "OWNER_ELSEWHERE", "RECENT_KINDS", "WHOLE_KINDS",
-           "KIND_DAYS", "days_of"]
+           "KIND_DAYS", "days_of", "KARMA_PUBLISHED"]

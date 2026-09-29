@@ -102,6 +102,10 @@ class PeerMerge:
         self.state = Path(settings.storage.state_directory)
         self.merged: dict[str, Any] = read_merged(settings)
         self.last_words = ""
+        #: Where taking stands in each PC's karma day files, read off the master (block DR1, 1).
+        from .karma.record import Taker
+
+        self.karma = Taker(self.state)
 
     # -- one pass -----------------------------------------------------------------
 
@@ -124,6 +128,10 @@ class PeerMerge:
             track = self._take_the_track(machine)
             if track:
                 said.setdefault("track", {})[machine] = track
+            # The karma add-on's lines from that PC (block DR1, section 1): the track's road.
+            karma = self._take_the_karma(machine)
+            if karma:
+                said.setdefault("karma", {})[machine] = karma
             path = self.root / PEERS_DIRNAME / machine / records.JOURNAL_FILENAME
             known = int((machines.get(machine) or {}).get("seq") or 0)
             try:
@@ -258,6 +266,65 @@ class PeerMerge:
         if rows:
             self.log.info("track taken %s", fields(machine=machine, rows=rows))
         return rows
+
+    def _take_the_karma(self, machine: str) -> int:
+        """The new whole lines of that PC's karma add-on files, into the master record "karma"
+        (block DR1, section 1): ``peers/<MACHINE>/karma/<day>.jsonl`` on the NAS, taken into
+        ``state/karma/<day>.jsonl`` here - every line as the add-on wrote it, marked with the PC
+        and the time it was taken (compass.karma.record).
+
+        Where taking stands in each NAS day file is read off the master itself, and followed
+        by the one follower rule (block 31, section 4): a NAS file written anew is noticed by
+        what it is, and none of its lines the master holds is taken again.  What has been taken
+        of each NAS file is written down in merged.json under the machine's "karma", in bytes,
+        as the track's is - the viewer reads it to tidy the NAS.  Returns how many lines were
+        taken.  Raises nothing."""
+        from .follow import follow, replaced_words
+        from .karma.record import DAY_GLOB, DIRNAME
+
+        source_dir = self.root / PEERS_DIRNAME / machine / DIRNAME
+
+        def listing(p: str) -> list[tuple[str, int]]:
+            if not Path(p).is_dir():
+                return []
+            return sorted((f.name, f.stat().st_size) for f in Path(p).glob(DAY_GLOB))
+
+        try:
+            days = nas.look(source_dir, listing, seconds=10)
+        except OSError:
+            return 0
+        row = (self.merged.setdefault("machines", {})).setdefault(machine, {})
+        taken: dict[str, int] = {name: int(n) for name, n in (row.get("karma") or {}).items()}
+        lines = 0
+        for name, size in days:
+            place = self.karma.place(machine, name)
+            if size == place.where and taken.get(name) == size:
+                continue
+
+            def read(p: str, place=place):  # noqa: ANN001, ANN202
+                return follow(p, place)
+
+            try:
+                now, got = nas.look(source_dir / name, read, seconds=30)
+            except OSError:
+                continue
+            if got.replaced and (got.lines or not got.matched):
+                self.log.info("%s", replaced_words(f"the karma add-on's file from {machine} {name}", got))
+            if got.lines:
+                try:
+                    self.karma.take(machine, name, got.lines, now, self.now().isoformat())
+                except OSError as exc:
+                    self.log.warning("the karma lines from %s could not be kept %s", machine,
+                                     fields(day=name, error=str(exc)))
+                    continue
+                lines += len(got.lines)
+            taken[name] = now.where
+        present = {name for name, _ in days}
+        if taken or row.get("karma"):
+            row["karma"] = {name: n for name, n in taken.items() if name in present}
+        if lines:
+            self.log.info("karma lines taken %s", fields(machine=machine, lines=lines))
+        return lines
 
     def _waits(self, machine: str, unknown: Any, line: Any, behind: int) -> dict[str, Any]:
         """What waits, when it was first met, and the log line - once an hour.

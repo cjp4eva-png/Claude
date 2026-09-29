@@ -179,6 +179,34 @@ def _name_a_recipe_line(row: Mapping[str, Any]) -> str:
 KIND_NAMES = tuple(KINDS)
 
 
+@dataclass(frozen=True)
+class DayRecord:
+    """A record kind kept as one file a day under the state directory, whose lines never
+    travel by the journal: they come home by the peers road - appended byte for byte on
+    the PC that writes them to ``peers/<MACHINE>/<folder>/<day>.jsonl`` on the NAS
+    (compass.local_copy), folded into the master here by the recorder's merge
+    (compass.peers), and carried to every PC by the mirror (compass.publish)."""
+
+    kind: str
+    #: Under the state directory; the day files sit in it, ``<day>.jsonl``.
+    folder: tuple[str, ...]
+    #: What the record is called in a sentence.
+    what: str = ""
+
+    def path(self, state_dir: str | os.PathLike[str], day: str) -> Path:
+        return Path(state_dir).joinpath(*self.folder) / f"{day}.jsonl"
+
+
+#: The record kinds kept one file a day and carried by the peers road (block DR1,
+#: section 1): the karma add-on's lines from the PC he plays on - every line as the add-on
+#: wrote it, marked with the PC and the time the merge took it - and the kills of ArcDPS's
+#: saved logs, imported once (compass.karma).
+DAY_KINDS: dict[str, DayRecord] = {
+    "karma": DayRecord("karma", ("karma",), what="the karma record: the karma add-on's lines and the "
+                                                  "kills of ArcDPS's saved logs"),
+}
+
+
 def kind_of(path: str | os.PathLike[str]) -> str | None:
     """Which of his files this is, by its folder and name."""
     said = Path(path)
@@ -1246,7 +1274,7 @@ def _words(kind: str, row: Mapping[str, Any], *, was: Mapping[str, Any] | None =
     return f"{what} {name} {', '.join(changes[:3]) or 'changed'} (changed {clock})"
 
 
-__all__ = ["RecordFile", "KINDS", "KIND_NAMES", "Merged", "FileLock", "UnknownKind", "kind_of", "new_id", "records_in",
+__all__ = ["RecordFile", "KINDS", "KIND_NAMES", "DayRecord", "DAY_KINDS", "Merged", "FileLock", "UnknownKind", "kind_of", "new_id", "records_in",
            "read_lines", "lines_in", "payload_of", "append_records",
            "catch_up_from_the_journal", "give_ids", "use", "settings_here",
            "record_key", "tombstones_in", "stamp_record", "merge_record", "save_merged", "read_payload",
