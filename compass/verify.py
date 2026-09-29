@@ -108,6 +108,8 @@ _FILE_ONLY = frozenset({
     "peu-rich-orichalcum-vein",
     "peu-best-node-farm",
     "waypoint-icon-is-the-games-own",
+    # The maps-without-tiles list and the picture it carries (block 34, section 6).
+    "eternitys-garden-is-drawn-on-its-picture",
     "mistlock-sanctuary-is-drawn-by-the-service",
 })
 

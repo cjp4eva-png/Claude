@@ -28,11 +28,36 @@ from compass.verify import questions_about, verifier
 from tests.compass_support import make_settings, temp_root
 from tests.test_the_map_icons import Handed as IconService
 from tests.test_the_maps_without_tiles import AMapWorld, Service as TileService, A_JPEG
+from tests.test_eternitys_garden_on_its_picture import Found as EternitysGarden, a_picture
 
 #: The picture belongs to the map the service draws nothing of.  Since block 7,
 #: section 5 that is not Mistlock Sanctuary: the service draws that one, and the
 #: question about this dataset now asks that it is NOT on the list.
 WIKI_PICTURE = "https://wiki.guildwars2.com/wiki/Special:FilePath/Armistice_Bastion_map.jpg"
+
+
+class WithTheWorldArt:
+    """The made service, and Eternity's Garden as the real service answers for it (block 34, section 6): zoom 8
+    nothing, zoom 7 the same bytes on every floor - the world-map art - and the wiki's own picture."""
+
+    def __init__(self, inner: TileService) -> None:
+        self.inner = inner
+
+    def get(self, url: str, **kwargs):             # noqa: ANN001, ANN201
+        class Answer:
+            pass
+
+        answer = Answer()
+        if "Eternity" in url:
+            answer.status, answer.body = 200, b"\xff\xd8\xff the garden's picture"
+            return answer
+        parts = url.split("/")
+        if url.endswith(".jpg") and len(parts) >= 6 and parts[-4].lstrip("-").isdigit() \
+                and int(parts[-5]) == 1 and int(parts[-3]) in (7, 8) and int(parts[-4]) in (1, 3, 2, 0):
+            zoom = int(parts[-3])
+            answer.status, answer.body = (404, b"") if zoom == 8 else (200, b"world art bytes")
+            return answer
+        return self.inner.get(url, **kwargs)
 
 
 class AMachineWithBothDatasets(unittest.TestCase):
@@ -63,8 +88,17 @@ class AMachineWithBothDatasets(unittest.TestCase):
                                      continent=2, floor=3,
                                      continent_rect=((40_000, 40_000), (40_256, 40_256)),
                                      map_rect=((0, 0), (100, 100)))
-        maps = MapsWithoutTilesSource(TileService(pictures={WIKI_PICTURE: A_JPEG}))
-        with mock.patch("compass.maps.maps_on_disk", return_value=world.maps):
+        # ...and Eternity's Garden, the world-art list's one map (block 34, section 6): its floors from the
+        # API's map list, its waypoints, and the picture the fit finds their icons on.
+        world.maps[1622] = EternitysGarden()
+        api_maps = Path(self.settings.reference.directory) / "api-maps" / "maps.jsonl"
+        api_maps.parent.mkdir(parents=True, exist_ok=True)
+        api_maps.write_text(json.dumps({"id": 1622, "floors": [1, 3, 2, 0]}) + "\n", encoding="utf-8")
+        maps = MapsWithoutTilesSource(WithTheWorldArt(TileService(pictures={WIKI_PICTURE: A_JPEG})))
+        from compass.sources import map_fit
+
+        with mock.patch("compass.maps.maps_on_disk", return_value=world.maps), \
+                mock.patch.object(map_fit, "decode", lambda body, work: a_picture()):
             got = maps.fetch(self.root / "staging-maps", self.settings)
         listed = list_path(self.settings.reference.directory)
         listed.parent.mkdir(parents=True, exist_ok=True)
