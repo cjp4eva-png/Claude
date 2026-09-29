@@ -105,6 +105,16 @@ class Ready:
         self.folded: int = int(index["folded"])
         self.folds: set[str] = set(index["folds"])
         self.said: dict[str, Any] = dict(index["said"])
+        #: The market prices its judging looked at, by item, as it was kept with them.
+        self.looked: dict[str, Any] = dict(index.get("prices") or {})
+        #: The rows read so far, by their place in the day: a window's later searches read them once.
+        self._read: dict[int, tuple[Any, Any]] = {}
+
+    def prices_hold(self, prices: Mapping[int, Any]) -> bool:
+        """Whether every market price its judging looked at is as it was."""
+        from .judged import price_of
+
+        return all(price_of(prices.get(int(item))) == was for item, was in self.looked.items())
 
     def pairs(self, which: Any, search: str) -> list[tuple[Any, Any]]:
         """The (event, verdict) of each row the kind and the search keep, in the day's order; the prices
@@ -114,13 +124,14 @@ class Ready:
                   if which(kind) and (not wanted or wanted in name)]
         if not chosen:
             return []
-        out = []
-        with self.path.with_name(self.path.name + ".lines").open("rb") as lines:
-            for n in chosen:
-                lines.seek(self.starts[n])
-                values = json.loads(lines.readline().decode("utf-8"))
-                out.append((_event(values[0]), _verdict(values[1])))
-        return out
+        missing = [n for n in chosen if n not in self._read]
+        if missing:
+            with self.path.with_name(self.path.name + ".lines").open("rb") as lines:
+                for n in missing:
+                    lines.seek(self.starts[n])
+                    values = json.loads(lines.readline().decode("utf-8"))
+                    self._read[n] = (_event(values[0]), _verdict(values[1]))
+        return [self._read[n] for n in chosen]
 
 
 def folder_of(state_dir: str | Path) -> Path:

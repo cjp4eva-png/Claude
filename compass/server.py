@@ -3236,6 +3236,8 @@ class AppState:
         # ready has its rows priced again from them.
         prices = self._market_prices()
         ready: dict[str, Any] = {}
+        # What every day kept ready rests on alike, worked out once for the whole question.
+        shared = self._ready_marks() if any(day != today and not self._day_held(day) for day in wanted) else None
         for day in wanted:
             if still_asked is not None and not still_asked():
                 raise CalledOff(f"the page called off the question for {since} to {until}")
@@ -3244,7 +3246,7 @@ class AppState:
                 continue
             # A past day this window has not read yet, kept ready by a window before it (block 34,
             # section 8): its index says which rows a search keeps, and nothing else of it is read.
-            kept_ready = self._ready_day(day, prices) if not self._day_held(day) else None
+            kept_ready = self._ready_day(day, prices, shared) if not self._day_held(day) else None
             if kept_ready is not None:
                 ready[day] = kept_ready
                 days[day] = {"verdicts": [], **kept_ready.said}
@@ -3533,9 +3535,10 @@ class AppState:
         with self.lock:
             return day in (getattr(self, "_drops_days", None) or {})
 
-    def _record_day_mark(self, day: str) -> str:
-        """The day's own lines of Compass's record - this PC's, and the published one on a viewer - as one
-        name, from the lines the window keeps as their bytes (block 34, section 8)."""
+    def _record_day_marks(self) -> dict[str, str]:
+        """Every local day's own lines of Compass's record - this PC's, and the published one on a viewer -
+        each as one name, in one pass over the lines the window keeps as their bytes (block 34, section 8);
+        kept until the record grows."""
         from .droprecord import record_path
         from .readyday import record_mark
 
@@ -3543,26 +3546,73 @@ class AppState:
         published = self.published_record_path()
         if published is not None:
             places.append((published, "_published_record_kept"))
-        lines = []
-        for path, cache in places:
-            kept = self._grown(path, cache)
-            lines.extend(raw for raw, on in zip(kept[1], kept[4]) if on == day)
-        return record_mark(lines)
+        grown = [self._grown(path, cache) for path, cache in places]
+        stamp = tuple((kept[0], len(kept[1])) for kept in grown)
+        with self.lock:
+            held = getattr(self, "_record_day_marks_kept", None)
+        if held is not None and held[0] == stamp:
+            return held[1]
+        by_day: dict[str, list[bytes]] = {}
+        for kept in grown:
+            for raw, on in zip(kept[1], kept[4]):
+                by_day.setdefault(on, []).append(raw)
+        marks = {day: record_mark(lines) for day, lines in by_day.items()}
+        with self.lock:
+            self._record_day_marks_kept = (stamp, marks)
+        return marks
 
-    def _ready_day(self, day: str, prices: Mapping[int, Any]) -> Any:
+    def _record_day_mark(self, day: str) -> str:
+        """The day's own lines of Compass's record, as one name (``_record_day_marks``)."""
+        from .readyday import record_mark
+
+        return self._record_day_marks().get(day) or record_mark(())
+
+    def _ready_marks(self) -> dict[str, Any]:
+        """What every past day's kept verdicts rest on alike - Compass's code, the game data, Black Box's
+        archive files - and when the ledger was asked: worked out once for a whole question."""
+        from .graph.currencies import fingerprint_key, reference_fingerprint
+        from .judged import code_mark
+
+        graph = self.graph
+        if graph is None:
+            return {}
+        return {"code": code_mark(), "reference": fingerprint_key(reference_fingerprint(graph)),
+                "archive": self._archive_marks(), "asked": self.trades_asked_at()}
+
+    def _ready_day(self, day: str, prices: Mapping[int, Any], shared: Mapping[str, Any] | None = None) -> Any:
         """A past day kept ready (``readyday``), while everything it was judged by is as it was; None and the
-        day is read as ever."""
+        day is read as ever.  Held in memory once taken, and taken again only when the day's own record
+        lines, or what every day rests on, have moved - its marks named again then."""
+        from .drops import judged_by
         from .readyday import key_of, take
 
+        shared = dict(shared) if shared is not None else self._ready_marks()
+        if not shared:
+            return None
+        record = self._record_day_mark(day)
+        stamp = (record, tuple(shared["archive"]), shared["code"], shared["reference"], str(shared["asked"]))
+        with self.lock:
+            held = (getattr(self, "_drops_ready", None) or {}).get(day)
+        if held is not None and held[0] == stamp and held[1].prices_hold(prices):
+            return held[1]
         try:
-            keeper = self._keeper(day, self.trades_asked_at(), prices)
-            if keeper is None:
-                return None
-            return take(self.settings.storage.state_directory, day, key_of(keeper.marks, self._record_day_mark(day)),
-                        prices)
+            marks = {"code": shared["code"], "reference": shared["reference"], "archive": shared["archive"],
+                     **judged_by(self.settings.storage.directory, day, own=self.own_reads_root(),
+                                 asked_at=shared["asked"]),
+                     "priced": bool(prices)}
+            found = take(self.settings.storage.state_directory, day, key_of(marks, record), prices)
         except Exception as exc:                     # noqa: BLE001 - a day not ready is read as ever
             self.log.debug("%s is not ready: %s", day, exc)
             return None
+        with self.lock:
+            kept = getattr(self, "_drops_ready", None)
+            if kept is None:
+                kept = self._drops_ready = {}
+            if found is None:
+                kept.pop(day, None)
+            else:
+                kept[day] = (stamp, found)
+        return found
 
     def _keep_ready(self, day: str, keeper: Any, verdicts: Sequence[Any], said: Mapping[str, Any]) -> None:
         """A past day just read, kept ready for the next window's first search (block 34, section 8)."""
