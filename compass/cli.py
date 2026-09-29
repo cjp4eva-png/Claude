@@ -2621,6 +2621,22 @@ def cmd_karma_import_arcdps(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_history_status(args: argparse.Namespace) -> int:
+    """The price history store on one page (history 1, section 1): items per kind and source,
+    the earliest and latest day, the store's bytes, what is missing against the item list."""
+    from .history.status import item_list, page
+    from .history.store import HistoryStore
+
+    root = Path(args.into)
+    if not root.is_dir():
+        print(f"{BAD} there is no history store at {root}")
+        return 2
+    store = HistoryStore(root, nas=args.nas or None)
+    for line in page(store, items=item_list(root)):
+        print(line)
+    return 0
+
+
 def _clock_of(t: float) -> str:
     import datetime as _dtm
 
@@ -2944,6 +2960,13 @@ def build_parser() -> argparse.ArgumentParser:
                                                "under a folder into the karma record (block DR1)")
     p.add_argument("folder", help="the folder holding the saved logs (.zevtc), searched with its subfolders")
     p.set_defaults(func=cmd_karma_import_arcdps)
+    history = sub.add_parser("history", help="the price history store: GW2EI's eight weeks and DataWars2's years, "
+                                             "kept per item (history 1)").add_subparsers(dest="history_command")
+    p = history.add_parser("status", help="what the store holds: items per kind and source, the earliest and latest "
+                                          "day, its bytes, and what is missing against the item list")
+    p.add_argument("--into", required=True, help="the store's folder")
+    p.add_argument("--nas", help="the NAS copy's folder, to say which files are not there yet")
+    p.set_defaults(func=cmd_history_status)
     p = sub.add_parser("recorder-task", help="the Compass Recorder's logon task: --install registers it and removes "
                                              "the three it replaces; --remove removes it")
     which = p.add_mutually_exclusive_group(required=True)

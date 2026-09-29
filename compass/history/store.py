@@ -1,0 +1,611 @@
+"""The price history store: every price row that cannot be recreated, kept per item.
+
+    <root>/daily/<item id>.jsonl.gz      one line per UTC day
+    <root>/hourly/<item id>.jsonl.gz     one line per hour
+    <root>/minute/<item id>.jsonl.gz     one line per minute
+    <root>/raw/<item id>.jsonl.gz        one line per reading
+    <root>/manifest.json                 the store's own index
+
+Compass's own price history is the folded series (series.py), which starts on 10
+September 2026, the day the recorder did.  Everything before that exists only
+outside it: GW2EI's eight weeks (28 Jul to 23 Sep 2026) at day, hour, minute and
+reading, and DataWars2's daily rows back to 12 Oct 2012.  Neither can be asked
+for again once it is gone - GW2EI no longer runs, and a site can close - so both
+are written here once and kept (THE list items 184 and 185).
+
+Each line is one moment of one item from one source:
+
+    {"at": "2026-07-28" | "2026-07-28T18:00:00Z", "source": "gw2ei" | "datawars2",
+     "buy": ..., "sell": ..., "buy_qty": ..., "sell_qty": ..., "sold": ..., "bought": ...,
+     ...every field the source gave, under the source's own name, with its own value}
+
+The first eight are the store's own words for what every chart needs; they are
+filled from the source's fields by the tool that reads it and are null where the
+source says nothing.  Everything after them is the source's row as it came:
+nothing thrown away, nothing invented.  A day DataWars2 answered twice keeps the
+row it read more often and carries the other under "twins", whole.
+
+A file holds its lines sorted by moment, one line per ("at", "source"): the two
+sources sit side by side on the days both hold.  Writing again replaces a line
+only with an equal or a richer one (as many source fields or more), never with
+fewer, and a file whose lines did not change is not written at all - a second run
+over the same source leaves every file byte for byte as it was.
+
+The manifest says, per item, kind and source, the first and last moment, the
+lines, the source's row count when it was read, and when; per file, its bytes and
+sha256.  It is saved whole every few hundred items, and every write between two
+saves is appended to manifest.journal.jsonl first, so a run stopped at any moment
+loses nothing it wrote and continues where it was.
+
+With a NAS folder named, every file is copied there as it is finished, beside a
+manifest of its own, checked by size and sha256 before it takes the name, and
+never removed or replaced by a file holding less (item 184: the NAS is the
+permanent record).
+"""
+
+from __future__ import annotations
+
+import datetime as _dt
+import gzip
+import hashlib
+import io
+import json
+import os
+import re
+import shutil
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Iterable, Mapping
+
+from ..words import counted
+
+#: The four resolutions, finest last.
+KINDS = ("daily", "hourly", "minute", "raw")
+#: Where the lines come from.
+SOURCES = ("datawars2", "gw2ei")
+#: The store's own words on every line, in the order they are written.
+COMMON = ("at", "source", "buy", "sell", "buy_qty", "sell_qty", "sold", "bought")
+#: A day DataWars2 answered more than once: the rows not kept as the line, whole.
+TWINS = "twins"
+
+MANIFEST = "manifest.json"
+JOURNAL = "manifest.journal.jsonl"
+#: How many item writes the journal holds before the manifest is saved whole: every write is in the
+#: journal the moment it is made, so this only sets how often 30 MB of manifest is rewritten.
+CHECKPOINT_EVERY = 2000
+#: A file being written; never ".tmp", which the programs' leftover sweeps take away.
+WRITING = ".writing"
+#: A file on its way to the NAS.
+COPYING = ".copying"
+
+GUARD_ENV = "COMPASS_PATHS_ONLY_UNDER"
+
+
+class OutsideTheTestFolder(PermissionError):
+    """A history path outside the folder the tests may touch, while they run."""
+
+
+def refuse_outside_the_guard(path: str | os.PathLike[str], what: str) -> Path:
+    """The path, or a refusal while COMPASS_PATHS_ONLY_UNDER names a folder it is not in.
+
+    The history tools write only where they are told: ``--into`` and ``--nas`` have no
+    default.  While the tests run, even a told path must lie inside their folder - a test
+    of 17 September wrote over the real Black Box archive on the NAS through a default
+    nobody had named (tests-refuse-every-real-path).
+    """
+    path = Path(path)
+    guard = os.environ.get(GUARD_ENV)
+    if guard:
+        inside = os.path.normcase(os.path.abspath(path))
+        folder = os.path.normcase(os.path.abspath(guard))
+        if inside != folder and not inside.startswith(folder.rstrip("\\/") + os.sep):
+            raise OutsideTheTestFolder(f"{what} outside {guard} is refused while the tests run: {path}")
+    return path
+
+
+# ------------------------------------------------------------------ moments --
+
+_STAMP = re.compile(r"^(\d{4}-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}:\d{2})(?:\.(\d+))?)?\s*(Z|[+-]\d{2}:?\d{2})?$")
+
+
+def moment(text: str, *, day: bool = False) -> str:
+    """A source's time as the store's "at": the UTC day for daily lines, else ISO UTC.
+
+    "2026-08-01T03:15:54.6709377+00:00" -> "2026-08-01T03:15:54.6709377Z" (every digit
+    the source gave kept, trailing zeros dropped); "2012-10-13T00:00:01.000Z" with
+    ``day`` -> "2012-10-13".  A time off UTC is moved to UTC first.
+    """
+    text = str(text).strip()
+    found = _STAMP.match(text)
+    if found is None:
+        raise ValueError(f"not a time the history store knows: {text!r}")
+    date, clock, fraction, zone = found.groups()
+    if zone not in (None, "Z", "+00:00", "+0000", "-00:00", "-0000"):
+        parsed = _dt.datetime.fromisoformat(f"{date}T{clock or '00:00:00'}{'.' + fraction[:6] if fraction else ''}"
+                                            f"{zone if ':' in zone else zone[:3] + ':' + zone[3:]}")
+        parsed = parsed.astimezone(_dt.timezone.utc)
+        date, clock = parsed.strftime("%Y-%m-%d"), parsed.strftime("%H:%M:%S")
+        fraction = f"{parsed.microsecond:06d}" if parsed.microsecond else None
+    if day:
+        return date
+    fraction = (fraction or "").rstrip("0")
+    return f"{date}T{clock or '00:00:00'}{'.' + fraction if fraction else ''}Z"
+
+
+def at_key(at: str) -> tuple[str, str]:
+    """The order of two moments of one kind: a plain string sort puts "54Z" after "54.5Z"."""
+    base, _, fraction = str(at).rstrip("Z").partition(".")
+    return base, fraction.ljust(9, "0")
+
+
+def source_fields(line: Mapping[str, Any]) -> list[str]:
+    """The names the source gave on this line: everything but the store's own words."""
+    return [name for name in line if name not in COMMON and name != TWINS]
+
+
+def richness(line: Mapping[str, Any]) -> int:
+    return len(source_fields(line))
+
+
+# -------------------------------------------------------------------- files --
+
+def encode(line: Mapping[str, Any]) -> bytes:
+    return (json.dumps(line, separators=(",", ":"), ensure_ascii=False) + "\n").encode("utf-8")
+
+
+def sha256_of(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for block in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def write_lines(path: Path, lines: Iterable[Mapping[str, Any]]) -> tuple[str, int]:
+    """The lines into ``path``, compressed, whole or not at all.  (sha256, bytes).
+
+    The gzip header carries no time, so the same lines always make the same bytes: a
+    second run that changes nothing can be told apart from one that does by the hash.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + WRITING)
+    digest = hashlib.sha256()
+    with open(temporary, "wb") as raw:
+        with gzip.GzipFile(filename="", mode="wb", fileobj=_Hashing(raw, digest), compresslevel=6,
+                           mtime=0) as packed:
+            chunk: list[bytes] = []
+            held = 0
+            for line in lines:
+                text = encode(line)
+                chunk.append(text)
+                held += len(text)
+                if held >= 1024 * 1024:
+                    packed.write(b"".join(chunk))
+                    chunk, held = [], 0
+            if chunk:
+                packed.write(b"".join(chunk))
+        size = raw.tell()
+    from gw2api.storage import replace_patiently
+
+    replace_patiently(temporary, path)
+    return digest.hexdigest(), size
+
+
+class _Hashing(io.RawIOBase):
+    """A file that hashes what passes through it on the way to the disk."""
+
+    def __init__(self, raw: Any, digest: Any) -> None:
+        super().__init__()
+        self.raw = raw
+        self.digest = digest
+
+    def writable(self) -> bool:
+        return True
+
+    def write(self, data: Any) -> int:
+        self.digest.update(data)
+        return self.raw.write(data)
+
+
+def read_lines(path: Path) -> list[dict[str, Any]]:
+    if not path.is_file():
+        return []
+    with gzip.open(path, "rt", encoding="utf-8") as handle:
+        return [json.loads(line) for line in handle if line.strip()]
+
+
+# ----------------------------------------------------------------- manifest --
+
+def _now() -> str:
+    return _dt.datetime.now(_dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+class Manifest:
+    """The store's index: manifest.json, saved whole, plus the journal of writes since.
+
+    ``items[item][kind]`` = {"file", "sha256", "bytes", "lines", "fields", "written_at",
+    "sources": {source: {"first", "last", "lines", "rows", "field_set", "written_at"}}};
+    ``field_sets`` = the lists of field names the lines carry, shared by index, so 28,000
+    items of one shape cost one list; ``runs`` = what each tool's runs measured.
+    """
+
+    WHAT = ("The price history store's index (compass/history/store.py): per item, kind and source the first "
+            "and last moment, the lines, the source's row count when it was read and when; per file its bytes "
+            "and sha256.")
+
+    def __init__(self, root: Path, *, log: Any = None) -> None:
+        self.root = Path(root)
+        self.log = log
+        self.path = self.root / MANIFEST
+        self.journal_path = self.root / JOURNAL
+        self.data: dict[str, Any] = {"what": self.WHAT, "written_at": None, "items": {}, "field_sets": [],
+                                     "runs": {}}
+        self._sets: dict[tuple[str, ...], int] = {}
+        self.pending = 0
+        self.broken = ""
+        #: The (item, kind) entries the journal gave back: written since the last save, so
+        #: the ones a power cut could have left behind their files (see ``HistoryStore``).
+        self.from_journal: list[tuple[str, str]] = []
+        self._load()
+
+    # -- reading --
+
+    def _load(self) -> None:
+        if self.path.is_file() or self.path.with_name(MANIFEST + ".last-good").is_file():
+            from ..wholefile import read_whole
+
+            read = read_whole(self.path, what="the price history store's manifest", log=self.log)
+            if isinstance(read.data, dict):
+                self.data.update(read.data)
+            elif read.broken:
+                self.broken = read.broken
+        for index, names in enumerate(self.data.get("field_sets") or ()):
+            self._sets[tuple(names)] = index
+        if self.journal_path.is_file():
+            with open(self.journal_path, encoding="utf-8") as handle:
+                for text in handle:
+                    try:
+                        said = json.loads(text)
+                    except ValueError:
+                        continue                   # a line cut by a stop mid-write: the write it names is redone
+                    self._apply(said)
+                    if "item" in said:
+                        self.from_journal.append((str(said["item"]), str(said["kind"])))
+
+    def _apply(self, said: Mapping[str, Any]) -> None:
+        if "field_set" in said:
+            names = list(said["field_set"])
+            if tuple(names) not in self._sets:
+                self._sets[tuple(names)] = len(self.data["field_sets"])
+                self.data["field_sets"].append(names)
+        elif "run" in said:
+            self.data["runs"][str(said["run"])] = said.get("value")
+        elif "item" in said:
+            self.data["items"].setdefault(str(said["item"]), {})[str(said["kind"])] = said["entry"]
+
+    def entry(self, item: int | str, kind: str) -> dict[str, Any] | None:
+        return (self.data["items"].get(str(item)) or {}).get(kind)
+
+    def source(self, item: int | str, kind: str, source: str) -> dict[str, Any] | None:
+        entry = self.entry(item, kind)
+        return (entry or {}).get("sources", {}).get(source)
+
+    def fields_of(self, index: int | None) -> list[str]:
+        sets = self.data.get("field_sets") or []
+        return list(sets[index]) if index is not None and 0 <= index < len(sets) else []
+
+    def run(self, name: str) -> dict[str, Any]:
+        return dict(self.data["runs"].get(name) or {})
+
+    def forget(self, item: int | str, kind: str) -> None:
+        """An entry whose file is not what it says: the next run reads that item again."""
+        kinds = self.data["items"].get(str(item)) or {}
+        kinds.pop(kind, None)
+        if not kinds:
+            self.data["items"].pop(str(item), None)
+        self.pending += 1
+
+    # -- writing --
+
+    def _journal(self, said: Mapping[str, Any]) -> None:
+        self.root.mkdir(parents=True, exist_ok=True)
+        with open(self.journal_path, "ab") as handle:
+            handle.write(encode(said))
+
+    def field_set(self, names: Iterable[str]) -> int:
+        names = tuple(names)
+        index = self._sets.get(names)
+        if index is None:
+            said = {"field_set": list(names)}
+            self._journal(said)
+            self._apply(said)
+            index = self._sets[names]
+        return index
+
+    def set_entry(self, item: int | str, kind: str, entry: Mapping[str, Any]) -> None:
+        said = {"item": str(item), "kind": kind, "entry": dict(entry)}
+        self._journal(said)
+        self._apply(said)
+        self.pending += 1
+
+    def set_run(self, name: str, value: Mapping[str, Any]) -> None:
+        said = {"run": name, "value": dict(value)}
+        self._journal(said)
+        self._apply(said)
+
+    def checkpoint(self) -> None:
+        """The whole manifest saved, and the journal it now holds emptied."""
+        from ..wholefile import save_whole
+
+        self.data["written_at"] = _now()
+        self.root.mkdir(parents=True, exist_ok=True)
+        save_whole(self.path, self.data, log=self.log)
+        if self.journal_path.is_file():
+            self.journal_path.unlink()
+        self.pending = 0
+
+
+# ---------------------------------------------------------------------- NAS --
+
+@dataclass
+class NasCopy:
+    """The NAS's copy of the store: every finished file, never removed, never given less."""
+
+    root: Path
+    log: Any = None
+    manifest: Manifest = field(init=False)
+    copied: int = 0
+    refused: list[str] = field(default_factory=list)
+    failed: list[str] = field(default_factory=list)
+    down: str = ""
+
+    def __post_init__(self) -> None:
+        self.root = Path(self.root)
+        self.manifest = Manifest(self.root, log=self.log)
+
+    def _say(self, level: str, message: str) -> None:
+        if self.log is not None:
+            getattr(self.log, level)("%s", message)
+
+    def held(self, kind: str, item: int | str, target: Path) -> tuple[int, int] | None:
+        """(lines, fields) of the NAS's file, from its manifest while the size agrees, else read."""
+        if not target.is_file():
+            return None
+        entry = self.manifest.entry(item, kind)
+        if entry and int(entry.get("bytes") or -1) == target.stat().st_size:
+            return int(entry.get("lines") or 0), int(entry.get("fields") or 0)
+        lines = read_lines(target)
+        return len(lines), sum(richness(line) for line in lines)
+
+    def copy(self, kind: str, item: int | str, local: Path, entry: Mapping[str, Any]) -> bool:
+        """One finished file to the NAS: refused when the NAS holds more, checked before it takes the name."""
+        if self.down:
+            return False
+        name = f"{kind}/{item}.jsonl.gz"
+        target = self.root / kind / f"{item}.jsonl.gz"
+        try:
+            there = self.held(kind, item, target)
+            if there is not None:
+                lines, fields = there
+                if int(entry["lines"]) < lines or int(entry["fields"]) < fields:
+                    said = (f"refused: the NAS copy of {name} holds {counted(lines, 'line')} and "
+                            f"{counted(fields, 'source field')}; this file holds {counted(int(entry['lines']), 'line')} "
+                            f"and {counted(int(entry['fields']), 'source field')}. The NAS is never given a shorter "
+                            f"file.")
+                    self.refused.append(said)
+                    self._say("warning", said)
+                    return False
+                if there == (int(entry["lines"]), int(entry["fields"])) and \
+                        (self.manifest.entry(item, kind) or {}).get("sha256") == entry.get("sha256"):
+                    return True                    # already there, the same bytes
+            target.parent.mkdir(parents=True, exist_ok=True)
+            moving = target.with_name(target.name + COPYING)
+            shutil.copyfile(local, moving)
+            size, digest = moving.stat().st_size, sha256_of(moving)
+            if size != int(entry["bytes"]) or digest != entry["sha256"]:
+                said = (f"the copy of {name} did not match on the NAS ({size:,} bytes, sha256 {digest[:12]}; "
+                        f"wanted {int(entry['bytes']):,}, {str(entry['sha256'])[:12]}): the NAS's file is untouched")
+                self.failed.append(said)
+                self._say("error", said)
+                moving.unlink(missing_ok=True)
+                return False
+            from gw2api.storage import replace_patiently
+
+            replace_patiently(moving, target)
+            if target.stat().st_size != size:
+                said = f"the NAS's {name} is {target.stat().st_size:,} bytes after the copy, not {size:,}"
+                self.failed.append(said)
+                self._say("error", said)
+                return False
+        except OSError as exc:
+            self.down = f"the NAS at {self.root} did not take {name}: {exc}"
+            self._say("warning", self.down + "; the copies wait for the catch-up at the end of the run")
+            return False
+        self.manifest.set_entry(item, kind, {**entry, "copied_at": _now()})
+        self.copied += 1
+        return True
+
+    def checkpoint(self) -> None:
+        if self.down or not self.manifest.pending:
+            return
+        try:
+            self.manifest.checkpoint()
+        except OSError as exc:
+            self.down = f"the NAS at {self.root} did not take the manifest: {exc}"
+            self._say("warning", self.down)
+
+
+# -------------------------------------------------------------------- store --
+
+@dataclass
+class Written:
+    """What one write did to one file."""
+
+    added: int = 0
+    replaced: int = 0
+    #: Lines a poorer row did not replace.
+    kept: int = 0
+    same: int = 0
+    changed: bool = False
+    lines: int = 0
+
+
+class HistoryStore:
+    """The store at one root, and its NAS copy when one is named."""
+
+    def __init__(self, root: str | os.PathLike[str], *, nas: str | os.PathLike[str] | None = None,
+                 log: Any = None, now: Callable[[], str] = _now) -> None:
+        self.root = refuse_outside_the_guard(root, "a history store")
+        self.log = log
+        self.now = now
+        self.manifest = Manifest(self.root, log=log)
+        if self.manifest.broken:
+            raise ValueError(f"the manifest of the history store at {self.root} does not read and has no whole "
+                             f"copy ({self.manifest.broken}); nothing is written over it")
+        self.redo = self._files_behind_their_journal()
+        self.nas = NasCopy(refuse_outside_the_guard(nas, "a NAS copy of the history store"), log=log) \
+            if nas else None
+
+    def _files_behind_their_journal(self) -> list[str]:
+        """The files written since the last manifest save that do not hold what the journal says.
+
+        A stop - Ctrl+C, a closed window, a crash of the program - loses nothing: every file
+        is renamed into place before its journal line is written.  A power cut can still
+        leave a renamed file whose bytes never reached the disk; its journal line would
+        then call the item done.  So the entries the journal gave back (at most one save's
+        worth) are checked against their files' sha256 when a store opens, and an item whose
+        file does not match is read again by the run.
+        """
+        redo: list[str] = []
+        for item, kind in dict.fromkeys(self.manifest.from_journal):
+            entry = self.manifest.entry(item, kind) or {}
+            if not entry.get("sha256"):
+                continue
+            path = self.root / entry["file"]
+            if path.is_file() and path.stat().st_size == int(entry.get("bytes") or -1)                     and sha256_of(path) == entry["sha256"]:
+                continue
+            self.manifest.forget(item, kind)
+            redo.append(f"{kind}/{item}")
+            if self.log is not None:
+                self.log.warning("%s", f"the history file {kind}/{item} does not hold what the manifest's journal "
+                                       f"says (a stop before it reached the disk); the run reads that item again")
+        return redo
+
+    def file(self, kind: str, item: int | str) -> Path:
+        if kind not in KINDS:
+            raise ValueError(f"not a kind of the history store: {kind}")
+        return self.root / kind / f"{int(item)}.jsonl.gz"
+
+    def lines(self, kind: str, item: int | str) -> list[dict[str, Any]]:
+        return read_lines(self.file(kind, item))
+
+    def done(self, kind: str, item: int | str, source: str, rows: int | None = None) -> bool:
+        """Whether the manifest shows this item read from this source (with ``rows`` rows)."""
+        said = self.manifest.source(item, kind, source)
+        return said is not None and (rows is None or int(said.get("rows", -1)) == int(rows))
+
+    def write(self, kind: str, item: int | str, source: str, lines: Iterable[Mapping[str, Any]], *,
+              rows: int) -> Written:
+        """One source's lines for one item into its file; the manifest and the NAS copy after.
+
+        ``rows`` is how many rows the source held for this item when it was read: the next
+        run compares it with the source's count to know the item is done.
+        """
+        path = self.file(kind, item)
+        merged: list[dict[str, Any]] = read_lines(path)
+        where = {(line["at"], line["source"]): index for index, line in enumerate(merged)}
+        said = Written()
+        for line in lines:
+            line = dict(line)
+            if line.get("source") != source:
+                raise ValueError(f"a {line.get('source')!r} line handed in as {source!r}")
+            key = (line["at"], source)
+            index = where.get(key)
+            if index is None:
+                where[key] = len(merged)
+                merged.append(line)
+                said.added += 1
+            elif merged[index] == line:
+                said.same += 1
+            elif richness(line) >= richness(merged[index]):
+                merged[index] = line
+                said.replaced += 1
+            else:
+                said.kept += 1
+        said.changed = bool(said.added or said.replaced)
+        said.lines = len(merged)
+        before = self.manifest.entry(item, kind) or {}
+        now = self.now()
+        if said.changed:
+            merged.sort(key=lambda line: (at_key(line["at"]), line["source"]))
+            digest, size = write_lines(path, merged)
+            written_at = now
+        elif merged and not before.get("sha256"):
+            digest, size, written_at = sha256_of(path), path.stat().st_size, now
+        else:
+            digest, size, written_at = before.get("sha256"), int(before.get("bytes") or 0), before.get("written_at")
+        sources: dict[str, Any] = {}
+        prior = before.get("sources") or {}
+        for name in sorted({*prior, source, *(line["source"] for line in merged)}):
+            was = prior.get(name) or {}
+            summary = self._summary(merged, name)
+            fresh = name == source and (said.changed or not was or int(was.get("rows", -1)) != int(rows))
+            sources[name] = {**summary, "rows": int(rows) if name == source else was.get("rows"),
+                             "written_at": now if fresh else was.get("written_at")}
+        entry = {"file": f"{kind}/{int(item)}.jsonl.gz" if merged else None,
+                 "sha256": digest if merged else None, "bytes": size if merged else 0, "lines": len(merged),
+                 "fields": sum(richness(line) for line in merged), "written_at": written_at if merged else None,
+                 "sources": sources}
+        if entry != before:
+            self.manifest.set_entry(item, kind, entry)
+        if self.nas is not None and entry["sha256"]:
+            self.nas.copy(kind, item, path, entry)
+        if self.manifest.pending >= CHECKPOINT_EVERY:
+            self.checkpoint()
+        return said
+
+    def _summary(self, merged: list[dict[str, Any]], source: str) -> dict[str, Any]:
+        mine = [line for line in merged if line["source"] == source]
+        names: dict[str, None] = {}
+        for line in mine:
+            for name in line:
+                names.setdefault(name, None)
+        return {"first": mine[0]["at"] if mine else None, "last": mine[-1]["at"] if mine else None,
+                "lines": len(mine), "field_set": self.manifest.field_set(names) if mine else None}
+
+    def checkpoint(self) -> None:
+        self.manifest.checkpoint()
+        if self.nas is not None:
+            self.nas.checkpoint()
+
+    def catch_up_the_nas(self) -> int:
+        """Every file the NAS lacks or holds older, copied (never a shorter one).  Returns how many."""
+        if self.nas is None:
+            return 0
+        self.nas.down = ""
+        copied = 0
+        for item, kinds in list(self.manifest.data["items"].items()):
+            for kind, entry in kinds.items():
+                if not entry.get("sha256"):
+                    continue
+                there = self.nas.manifest.entry(item, kind) or {}
+                if there.get("sha256") == entry["sha256"]:
+                    continue
+                if self.nas.copy(kind, item, self.root / entry["file"], entry):
+                    copied += 1
+                if self.nas.down:
+                    return copied
+        self.nas.checkpoint()
+        return copied
+
+    def waiting_for_the_nas(self) -> int:
+        if self.nas is None:
+            return 0
+        return sum(1 for item, kinds in self.manifest.data["items"].items() for kind, entry in kinds.items()
+                   if entry.get("sha256") and (self.nas.manifest.entry(item, kind) or {}).get("sha256")
+                   != entry["sha256"])
+
+
+__all__ = ["KINDS", "SOURCES", "COMMON", "TWINS", "HistoryStore", "Manifest", "NasCopy", "Written", "moment",
+           "at_key", "source_fields", "richness", "read_lines", "write_lines", "encode", "sha256_of",
+           "refuse_outside_the_guard", "OutsideTheTestFolder", "CHECKPOINT_EVERY", "MANIFEST", "JOURNAL"]

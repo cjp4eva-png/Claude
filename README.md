@@ -763,6 +763,20 @@ as the runs before the add-on. It refuses on a PC that only views.
 python -m compass karma import-arcdps "C:\Users\Alvar\Claude\tools\kr\cache\logs"
 ```
 
+**The price history store** (history 1) - every price row Compass cannot record
+again, kept per item: GW2EI's eight weeks (28 July to 23 September 2026, by the day,
+the hour, the minute and every reading) and DataWars2's daily rows back to 12 October
+2012. One file per item and kind (`daily`, `hourly`, `minute`, `raw`), each line one
+moment from one source with every field the source gave, and a manifest that says what
+each file holds. The tools write only into the folder `--into` names, and a second copy
+into `--nas` when it is given: every file is checked there by size and sha256 and never
+removed or replaced by a file holding less. `status` prints the store on one page: the
+items per kind and source, the earliest and latest day, its size, and what is missing.
+
+```
+python -m compass history status --into "C:\Users\Alvar\GW2Compass\state\market\history"
+```
+
 **What the other PC changed, folded in** - the market recorder does this once a
 minute on its own; this runs the same pass by hand and prints what it merged. A
 window on another PC never writes your files: it writes down what you changed

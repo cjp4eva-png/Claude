@@ -1,0 +1,333 @@
+"""History 1, section 1: the price history store keeps every row it is given.
+
+A made source of three items - DataWars2's rows in every era of its columns, and
+GW2EI's four tables - goes in through the store's own write.  Each file holds one line
+per row (a day DataWars2 answered twice is one line carrying its twin), every field the
+row gave is on its line under its own name with its own value, the lines are in order,
+and the manifest says what each file holds.  A second run changes no byte; a richer row
+replaces exactly its own line and a poorer one replaces nothing; the NAS copy is checked
+and is never given a shorter file.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import gzip
+import io
+import logging
+import os
+import unittest
+from pathlib import Path
+
+from compass.history import datawars2, gw2ei
+from compass.history.store import (COMMON, TWINS, HistoryStore, OutsideTheTestFolder, at_key, moment, read_lines,
+                                   sha256_of)
+
+from tests.compass_support import temp_root
+from tests.history_fixture import ITEMS, dw2_records, gw2ei_rows
+
+KINDS = ("daily", "hourly", "minute", "raw")
+
+
+def dw2_rows(item: int) -> list[dict]:
+    return [datawars2.row_from_csv(r) for r in dw2_records(item, doubled=item == ITEMS[0])]
+
+
+def fill(store: HistoryStore, items=ITEMS) -> None:
+    """The made source through the store, the way the two tools write it."""
+    for item in items:
+        rows = dw2_rows(item)
+        lines, _ = datawars2.lines_from_rows(rows)
+        store.write("daily", item, "datawars2", lines, rows=len(rows))
+        for kind in KINDS:
+            got = gw2ei_rows(kind, item)
+            store.write(kind, item, "gw2ei", [gw2ei.line_from_row(kind, r) for r in got], rows=len(got))
+
+
+def files_of(root: Path) -> dict[str, tuple[str, int]]:
+    return {str(p.relative_to(root)): (sha256_of(p), p.stat().st_mtime_ns)
+            for p in sorted(root.rglob("*.jsonl.gz"))}
+
+
+class EveryRowIsALine(unittest.TestCase):
+    def setUp(self) -> None:
+        self.root = temp_root() / "history"
+        self.store = HistoryStore(self.root)
+        fill(self.store)
+
+    def test_the_line_counts_equal_the_rows_given(self) -> None:
+        for item in ITEMS:
+            for kind in KINDS:
+                lines = self.store.lines(kind, item)
+                gw2ei_lines = [l for l in lines if l["source"] == "gw2ei"]
+                self.assertEqual(len(gw2ei_lines), len(gw2ei_rows(kind, item)), f"{kind}/{item}")
+            dw2 = [l for l in self.store.lines("daily", item) if l["source"] == "datawars2"]
+            twins = sum(len(l.get(TWINS, ())) for l in dw2)
+            self.assertEqual(len(dw2) + twins, len(dw2_rows(item)))
+            self.assertEqual(twins, 1 if item == ITEMS[0] else 0)
+
+    def test_every_source_field_is_on_its_line_under_its_own_name(self) -> None:
+        for item in ITEMS:
+            for kind in KINDS:
+                by_at = {l["at"]: l for l in self.store.lines(kind, item) if l["source"] == "gw2ei"}
+                for row in gw2ei_rows(kind, item):
+                    line = by_at[moment(row["RecordedAt"], day=kind == "daily")]
+                    for name, value in row.items():
+                        self.assertIn(name, line)
+                        self.assertEqual(line[name], value, f"{kind}/{item} {name}")
+                    self.assertEqual(set(line) - set(row), set(COMMON))
+                    self.assertEqual(line["buy"], row["BuyUnitPrice"] or None)
+                    self.assertEqual(line["sell"], row["SellUnitPrice"] or None)
+                    self.assertEqual((line["buy_qty"], line["sell_qty"]), (row["BuyQuantity"], row["SellQuantity"]))
+                    self.assertEqual((line["sold"], line["bought"]), (None, None))
+            kept = {l["at"]: l for l in self.store.lines("daily", item) if l["source"] == "datawars2"}
+            for record in dw2_records(item, doubled=item == ITEMS[0]):
+                line = kept[record["date"][:10]]
+                if record["count"] != str(line["count"]):
+                    line = next(t for t in line[TWINS] if str(t["count"]) == record["count"])
+                for name, cell in record.items():
+                    if cell == "":
+                        self.assertNotIn(name, line, "an empty cell is not a value")
+                        continue
+                    self.assertIn(name, line)
+                    self.assertEqual(line[name], datawars2.value_of(cell), name)
+                    self.assertEqual(str(line[name]) if not isinstance(line[name], float) else repr(line[name]),
+                                     cell if name != "date" else line["date"])
+
+    def test_the_chart_words_follow_the_era(self) -> None:
+        kept = {l["at"]: l for l in self.store.lines("daily", ITEMS[0]) if l["source"] == "datawars2"}
+        old = kept["2012-10-12"]
+        self.assertEqual((old["buy"], old["sell"], old["buy_qty"], old["sell_qty"]),
+                         (old["buy_price_max"], old["sell_price_max"], old["buy_quantity_max"],
+                          old["sell_quantity_max"]))
+        self.assertIsNone(kept["2012-10-13"]["buy"], "a buy price of 0 is no buy orders")
+        self.assertEqual(kept["2012-10-13"]["buy_price_max"], 0, "and the source's own 0 is kept")
+        self.assertEqual(kept["2018-05-29"]["buy"], kept["2018-05-29"]["buy_price_max"])
+        sold = kept["2019-03-21"]
+        self.assertEqual((sold["sold"], sold["bought"]), (sold["sell_sold"], sold["buy_sold"]))
+        self.assertEqual(sold["buy"], sold["buy_price_max"], "no average that day")
+        new = kept["2019-07-13"]
+        self.assertEqual((new["buy"], new["sell"], new["buy_qty"], new["sell_qty"]),
+                         (1620, 1739, 253799, 1489079))
+        self.assertIsNone(old["sold"])
+        twice = kept["2025-08-16"]
+        self.assertEqual(twice["count"], 281, "the day read more often is the line")
+        self.assertEqual([t["count"] for t in twice[TWINS]], [74])
+
+    def test_the_lines_are_in_order_one_per_moment_and_source(self) -> None:
+        for item in ITEMS:
+            for kind in KINDS:
+                lines = self.store.lines(kind, item)
+                keys = [(at_key(l["at"]), l["source"]) for l in lines]
+                self.assertEqual(keys, sorted(keys))
+                self.assertEqual(len(set((l["at"], l["source"]) for l in lines)), len(lines))
+        raw = [l["at"] for l in self.store.lines("raw", ITEMS[0])]
+        self.assertEqual(raw, ["2026-08-01T03:15:54.67Z", "2026-08-01T03:15:54.6709377Z", "2026-08-01T03:15:55Z",
+                               "2026-08-01T03:16:24.1000001Z"])
+
+    def test_the_manifest_says_what_each_file_holds(self) -> None:
+        self.store.checkpoint()
+        reopened = HistoryStore(self.root)
+        for item in ITEMS:
+            for kind in KINDS:
+                entry = reopened.manifest.entry(item, kind)
+                path = self.root / kind / f"{item}.jsonl.gz"
+                self.assertEqual(entry["file"], f"{kind}/{item}.jsonl.gz")
+                self.assertEqual(entry["sha256"], sha256_of(path))
+                self.assertEqual(entry["bytes"], path.stat().st_size)
+                lines = read_lines(path)
+                self.assertEqual(entry["lines"], len(lines))
+                mine = entry["sources"]["gw2ei"]
+                rows = gw2ei_rows(kind, item)
+                self.assertEqual(mine["rows"], len(rows))
+                self.assertEqual(mine["lines"], len(rows))
+                ats = sorted((moment(r["RecordedAt"], day=kind == "daily") for r in rows), key=at_key)
+                self.assertEqual((mine["first"], mine["last"]), (ats[0], ats[-1]))
+                self.assertTrue(mine["written_at"])
+                self.assertIn("BuyUnitPrice", reopened.manifest.fields_of(mine["field_set"]))
+            dw2 = reopened.manifest.source(item, "daily", "datawars2")
+            self.assertEqual((dw2["first"], dw2["last"], dw2["rows"]),
+                             ("2012-10-12", "2026-09-27", len(dw2_rows(item))))
+            self.assertIn("buy_price_avg", reopened.manifest.fields_of(dw2["field_set"]))
+
+
+class ASecondRunAndARicherRow(unittest.TestCase):
+    def setUp(self) -> None:
+        self.root = temp_root() / "history"
+        self.store = HistoryStore(self.root)
+        fill(self.store)
+
+    def test_a_second_run_over_the_same_source_changes_no_file(self) -> None:
+        before = files_of(self.root)
+        self.assertEqual(len(before), len(ITEMS) * len(KINDS))
+        again = HistoryStore(self.root)
+        fill(again)
+        self.assertEqual(files_of(self.root), before, "every sha256 and every write time the same")
+
+    def test_one_richer_row_replaces_exactly_one_line(self) -> None:
+        item = ITEMS[1]
+        rows = gw2ei_rows("hourly", item)
+        lines = [gw2ei.line_from_row("hourly", r) for r in rows]
+        lines[2]["ExtraColumn"] = 7                          # the same moment, one field more
+        before = self.store.lines("hourly", item)
+        said = self.store.write("hourly", item, "gw2ei", lines, rows=len(rows))
+        self.assertEqual((said.replaced, said.added, said.same, said.kept), (1, 0, len(rows) - 1, 0))
+        after = self.store.lines("hourly", item)
+        changed = [n for n, (a, b) in enumerate(zip(before, after)) if a != b]
+        self.assertEqual(changed, [2])
+        self.assertEqual(after[2]["ExtraColumn"], 7)
+
+    def test_a_poorer_row_replaces_nothing(self) -> None:
+        item = ITEMS[2]
+        rows = gw2ei_rows("minute", item)
+        lines = [gw2ei.line_from_row("minute", r) for r in rows]
+        del lines[0]["DemandSum"]                           # one field fewer
+        before = files_of(self.root)
+        said = self.store.write("minute", item, "gw2ei", lines, rows=len(rows))
+        self.assertEqual((said.replaced, said.kept, said.changed), (0, 1, False))
+        self.assertEqual(files_of(self.root), before)
+
+
+class TheNasCopy(unittest.TestCase):
+    def setUp(self) -> None:
+        self.base = temp_root()
+        self.root, self.nas = self.base / "history", self.base / "nas" / "history"
+        self.log = logging.getLogger("compass.history.test-nas")
+
+    def test_every_file_is_copied_and_checked(self) -> None:
+        store = HistoryStore(self.root, nas=self.nas, log=self.log)
+        fill(store)
+        store.checkpoint()
+        for item in ITEMS:
+            for kind in KINDS:
+                local, there = self.root / kind / f"{item}.jsonl.gz", self.nas / kind / f"{item}.jsonl.gz"
+                self.assertEqual(sha256_of(there), sha256_of(local))
+                self.assertEqual(store.nas.manifest.entry(item, kind)["sha256"], sha256_of(local))
+        self.assertTrue((self.nas / "manifest.json").is_file())
+        self.assertEqual(store.waiting_for_the_nas(), 0)
+        self.assertEqual(list(self.nas.rglob("*.copying")), [])
+
+    def test_a_shorter_file_is_refused_and_the_refusal_logged(self) -> None:
+        store = HistoryStore(self.root, nas=self.nas, log=self.log)
+        fill(store)
+        store.checkpoint()
+        kept = sha256_of(self.nas / "daily" / f"{ITEMS[0]}.jsonl.gz")
+        other = HistoryStore(self.base / "another-store", nas=self.nas, log=self.log)
+        rows = gw2ei_rows("daily", ITEMS[0])[:2]
+        with self.assertLogs(self.log, level="WARNING") as heard:
+            other.write("daily", ITEMS[0], "gw2ei", [gw2ei.line_from_row("daily", r) for r in rows], rows=2)
+        self.assertEqual(sha256_of(self.nas / "daily" / f"{ITEMS[0]}.jsonl.gz"), kept, "the NAS file untouched")
+        self.assertEqual(len(other.nas.refused), 1)
+        self.assertIn("refused: the NAS copy of daily/101.jsonl.gz holds 13 lines and 292 source fields; "
+                      "this file holds 2 lines and 62 source fields.", heard.output[0])
+        self.assertIn("The NAS is never given a shorter file.", heard.output[0])
+
+    def test_a_longer_file_replaces_the_nas_copy(self) -> None:
+        store = HistoryStore(self.root, nas=self.nas, log=self.log)
+        fill(store, items=ITEMS[:1])
+        rows = gw2ei_rows("raw", ITEMS[0])
+        more = rows + [dict(rows[-1], RecordedAt="2026-08-01T03:17:00.0000000+00:00")]
+        store.write("raw", ITEMS[0], "gw2ei", [gw2ei.line_from_row("raw", r) for r in more], rows=len(more))
+        self.assertEqual(sha256_of(self.nas / "raw" / f"{ITEMS[0]}.jsonl.gz"),
+                         sha256_of(self.root / "raw" / f"{ITEMS[0]}.jsonl.gz"))
+        self.assertEqual(len(read_lines(self.nas / "raw" / f"{ITEMS[0]}.jsonl.gz")), len(more))
+
+    def test_a_nas_that_does_not_answer_is_caught_up_later(self) -> None:
+        blocked = self.base / "not-a-folder"
+        blocked.write_text("a file where the NAS folder should be", encoding="utf-8")
+        store = HistoryStore(self.root, nas=blocked / "history", log=self.log)
+        with self.assertLogs(self.log, level="WARNING") as heard:
+            fill(store, items=ITEMS[:1])
+        self.assertTrue(store.nas.down)
+        self.assertEqual(len(heard.output), 1, "said once, not once a file")
+        self.assertEqual(store.waiting_for_the_nas(), len(KINDS))
+        store.checkpoint()
+        later = HistoryStore(self.root, nas=self.nas, log=self.log)   # the next run, the share answering
+        self.assertEqual(later.waiting_for_the_nas(), len(KINDS))
+        self.assertEqual(later.catch_up_the_nas(), len(KINDS))
+        self.assertEqual(later.waiting_for_the_nas(), 0)
+        self.assertEqual(HistoryStore(self.root, nas=self.nas).waiting_for_the_nas(), 0, "its manifest saved")
+
+
+class AStopLosesNothing(unittest.TestCase):
+    def test_every_write_is_in_the_journal_before_the_manifest_is_saved(self) -> None:
+        root = temp_root() / "history"
+        fill(HistoryStore(root), items=ITEMS[:2])               # no checkpoint: the run was stopped
+        self.assertFalse((root / "manifest.json").exists())
+        reopened = HistoryStore(root)
+        for item in ITEMS[:2]:
+            self.assertTrue(reopened.done("daily", item, "datawars2", rows=len(dw2_rows(item))))
+            self.assertTrue(reopened.done("raw", item, "gw2ei", rows=len(gw2ei_rows("raw", item))))
+        self.assertEqual(reopened.redo, [])
+
+    def test_a_file_that_never_reached_the_disk_is_read_again(self) -> None:
+        root = temp_root() / "history"
+        fill(HistoryStore(root), items=ITEMS[:1])
+        (root / "hourly" / f"{ITEMS[0]}.jsonl.gz").write_bytes(b"\0" * 64)   # what a power cut can leave
+        reopened = HistoryStore(root)
+        self.assertEqual(reopened.redo, [f"hourly/{ITEMS[0]}"])
+        self.assertFalse(reopened.done("hourly", ITEMS[0], "gw2ei"))
+        self.assertTrue(reopened.done("minute", ITEMS[0], "gw2ei"))
+
+
+class TheGuard(unittest.TestCase):
+    def test_a_store_or_a_nas_copy_outside_the_test_folder_is_refused(self) -> None:
+        self.assertTrue(os.environ.get("COMPASS_PATHS_ONLY_UNDER"))
+        for root, nas in (("C:/Users/Alvar/GW2Compass/state/market/history", None),
+                          (str(temp_root() / "history"), "N:/GW2 Compass/archive/history")):
+            with self.assertRaises(OutsideTheTestFolder):
+                HistoryStore(root, nas=nas)
+        self.assertFalse(Path("C:/Users/Alvar/GW2Compass/state/market/history").exists())
+
+
+class TheStatusPage(unittest.TestCase):
+    def test_status_prints_the_page(self) -> None:
+        from compass.cli import main
+
+        root = temp_root() / "history"
+        store = HistoryStore(root)
+        fill(store)
+        store.checkpoint()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(main(["history", "status", "--into", str(root)]), 0)
+        said = out.getvalue()
+        self.assertIn(f"The price history store at {root}", said)
+        page = said.splitlines()
+        self.assertIn("  daily   DataWars2         3             22   2012-10-12  2026-09-27", page)
+        self.assertIn("  daily   GW2EI             3             15   2026-07-28  2026-09-23", page)
+        self.assertIn("  minute  GW2EI             3              9   2026-07-28  2026-07-28", page)
+        self.assertIn("  raw     GW2EI             3             12   2026-08-01  2026-08-01", page)
+        self.assertIn("in 12 files, and the manifest", said)
+
+
+class Moments(unittest.TestCase):
+    def test_a_source_time_becomes_the_stores_at(self) -> None:
+        self.assertEqual(moment("2026-07-28T00:00:00.0000000+00:00", day=True), "2026-07-28")
+        self.assertEqual(moment("2012-10-13T00:00:01.000Z", day=True), "2012-10-13")
+        self.assertEqual(moment("2026-09-27T00:00:00Z", day=True), "2026-09-27")
+        self.assertEqual(moment("2026-07-28T18:00:00.0000000+00:00"), "2026-07-28T18:00:00Z")
+        self.assertEqual(moment("2026-08-01T03:15:54.6709377+00:00"), "2026-08-01T03:15:54.6709377Z")
+        self.assertEqual(moment("2026-08-01T01:15:54.5+02:00"), "2026-07-31T23:15:54.5Z")
+        with self.assertRaises(ValueError):
+            moment("yesterday")
+
+    def test_order_is_by_time_not_by_spelling(self) -> None:
+        ats = ["2026-08-01T03:15:55Z", "2026-08-01T03:15:54.6709377Z", "2026-08-01T03:15:54.67Z"]
+        self.assertEqual(sorted(ats, key=at_key),
+                         ["2026-08-01T03:15:54.67Z", "2026-08-01T03:15:54.6709377Z", "2026-08-01T03:15:55Z"])
+
+    def test_the_same_lines_make_the_same_bytes(self) -> None:
+        from compass.history.store import write_lines
+
+        root = temp_root()
+        lines = [{"at": "2026-07-28", "source": "gw2ei", "x": 1}]
+        one = write_lines(root / "a.jsonl.gz", lines)
+        two = write_lines(root / "b.jsonl.gz", lines)
+        self.assertEqual(one, two)
+        with gzip.open(root / "a.jsonl.gz", "rt", encoding="utf-8") as handle:
+            self.assertEqual(handle.read(), '{"at":"2026-07-28","source":"gw2ei","x":1}\n')
+
+
+if __name__ == "__main__":
+    unittest.main()
