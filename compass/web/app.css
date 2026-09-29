@@ -39,7 +39,10 @@ a{color:var(--accent)}
 .results .pick{font-size:12px;color:var(--muted);padding:6px 10px}
 
 /* item screen */
-.page{padding:16px 20px 40px;max-width:1400px;margin:0 auto}
+/* Every tab fills the window with its 20 px of padding at each side (block 34, section 3; his word
+   of 29 Sep: "every tab fills the window"): no cap on the page's width.  A panel, dialog, form or
+   box that carries a width of its own keeps it. */
+.page{padding:16px 20px 40px;margin:0 auto}
 .title{display:flex;align-items:center;gap:14px;margin-bottom:14px}
 /* The title's picture is the one shared control at the size a title wants
    (block 11, section 11): the same square, the same rarity border. */
