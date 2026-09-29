@@ -14,7 +14,8 @@ from __future__ import annotations
 
 import unittest
 
-from compass.everywhere import NO_KILL_COUNTS, NO_KILLS_OR_POSITIONS, NO_POSITION_FOR_THE_MAP, SENTENCES
+from compass.everywhere import (NO_KILL_COUNTS, NO_KILL_OF_YOURS, NO_KILLS_OR_POSITIONS, NO_POSITION_FOR_THE_MAP,
+                                SENTENCES)
 from compass.screens import returns
 
 from tests.test_the_study_rules import MISTLOCK, SANDSWEPT, T0, a_farming_evening
@@ -77,9 +78,9 @@ class NoMapForADropNoPositionPlaces(unittest.TestCase):
         self.assertEqual({"t": NO_KILLS_OR_POSITIONS, "c": "notknown"}, cells["Monitored"][1])
         self.assertEqual({"t": NO_KILL_COUNTS.format(day="27 Sep"), "c": "notknown"}, cells["Babyrasta"][1],
                          "every drop before kills were counted: the day's sentence, as before")
-        # Pia's drop had a position and no kill: neither sentence is true of it, so no box at all.
+        # Pia's drop had a position and no kill of hers (block 34, section 2): its own sentence.
         self.assertEqual("kr_no_kills", rows["Pia"]["kind"])
-        self.assertEqual(1, len(cells["Pia"]))
+        self.assertEqual({"t": NO_KILL_OF_YOURS, "c": "notknown"}, cells["Pia"][1])
         # Before her two late drops, Monitored's only drop came before kills were counted.
         earlier = {r["character"]: r for r in self.study.table_rows(T0 + 40 * 60)}
         self.assertEqual("kr_before_kill_counts", earlier["Monitored"]["kind"])
@@ -87,6 +88,8 @@ class NoMapForADropNoPositionPlaces(unittest.TestCase):
     def test_both_sentences_live_in_the_one_lookup(self) -> None:
         self.assertIn(NO_KILLS_OR_POSITIONS, SENTENCES)
         self.assertIn(NO_POSITION_FOR_THE_MAP, SENTENCES)
+        self.assertIn(NO_KILL_OF_YOURS, SENTENCES)
+        self.assertEqual("No kill of yours was on record when it dropped, so there is no run to show.", NO_KILL_OF_YOURS)
         self.assertEqual("No kills or positions were on record when they dropped, so there is no run to show.",
                          NO_KILLS_OR_POSITIONS)
 

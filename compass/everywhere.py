@@ -175,6 +175,13 @@ NO_KILLS_OR_POSITIONS = "No kills or positions were on record when they dropped,
 #: the two minutes before them (block DR2, section 2).  ``{n}`` how many, ``{kr}`` the item as the
 #: page draws it.
 NO_POSITION_FOR_THE_MAP = "{n} {kr}dropped where no position says which map."
+#: ...a character's first run on record with no reading of that character before it (block 34, section 2;
+#: the checks of DR1 and DR2): its before-it cell said "Straight after the run before." with no run before.
+NOTHING_BEFORE_THE_RUN = "Nothing on record before this run."
+#: ...and a character whose Karmic Retribution since kills were counted dropped where a position places
+#: it, with no kill of his around it - the add-on not running, or a kill that was not his killing blow
+#: (block 34, section 2; the check of DR2's made "Made Nokill").
+NO_KILL_OF_YOURS = "No kill of yours was on record when it dropped, so there is no run to show."
 #: ...and a species the game gives no name - ArcDPS's saved logs and the karma add-on name it
 #: only by a placeholder ("ch27033-5399"), and every other source was asked (THE GATE,
 #: tools/design-session/find_everywhere.py): it is said by its number, "species 27033".
@@ -198,7 +205,8 @@ SENTENCES: tuple[str, ...] = (NOT_KNOWN_ROW, NOT_KNOWN_COST, NOT_KNOWN_UNLOCK, C
                               NOT_KNOWN_WHERE,
                               "nothing in the data says where this comes from",
                               NOT_KNOWN_HOW, NOT_KNOWN_ORDINARY, NO_KILL_COUNTS, NO_SPECIES_NAME,
-                              NO_KILLS_OR_POSITIONS, NO_POSITION_FOR_THE_MAP)
+                              NO_KILLS_OR_POSITIONS, NO_POSITION_FOR_THE_MAP, NOTHING_BEFORE_THE_RUN,
+                              NO_KILL_OF_YOURS)
 
 def store_price_unknown(asked: Iterable[str]) -> str:
     """"no price on record yet" - said only once every place a price is kept was asked.
@@ -1597,6 +1605,7 @@ __all__ = ["Everywhere", "Way", "Ingredient", "SENTENCES", "NOT_KNOWN_ROW", "NOT
            "PartThatOpens",
            "NOT_KNOWN_UNLOCK", "CANNOT_TELL", "NO_TIME", "NO_TIMER", "no_time", "NO_STORE_PRICE",
            "NO_KILL_COUNTS", "NO_SPECIES_NAME", "NO_KILLS_OR_POSITIONS", "NO_POSITION_FOR_THE_MAP",
+           "NOTHING_BEFORE_THE_RUN", "NO_KILL_OF_YOURS",
            "NO_STORE_DATES", "NO_DISCOUNT", "STORE_PRICE_SOURCES",
            "STORE_DATE_SOURCES", "store_price_unknown", "store_dates_unknown",
            "NO_BOX_CONTENTS", "BOX_CONTENT_SOURCES", "box_contents_unknown", "BoxContents", "Box", "BoxPart",

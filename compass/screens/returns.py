@@ -17,7 +17,8 @@ from __future__ import annotations
 import datetime as _dt
 from typing import Any, Mapping, Sequence
 
-from ..everywhere import NO_KILL_COUNTS, NO_KILLS_OR_POSITIONS, NO_POSITION_FOR_THE_MAP, NO_SPECIES_NAME
+from ..everywhere import (NO_KILL_COUNTS, NO_KILL_OF_YOURS, NO_KILLS_OR_POSITIONS, NO_POSITION_FOR_THE_MAP,
+                          NO_SPECIES_NAME)
 from ..words import counted
 from ..karma.study import (BAR_PX_PER_PCT, CREATURES_SHOWN, RUN_GAP_SECONDS, TABLE_SHOWN, Study, day_hhmm,
                            day_only)
@@ -141,7 +142,8 @@ def table_row(r: Mapping[str, Any]) -> dict[str, Any]:
                 # DR2, section 2) - never "not counted before 23 Sep" for a drop after it.
                 cell = [f"{head} ", {"t": NO_KILLS_OR_POSITIONS, "c": "notknown"}]
             else:
-                cell = [head]
+                # A drop a position places, with no kill of his around it (block 34, section 2).
+                cell = [f"{head} ", {"t": NO_KILL_OF_YOURS, "c": "notknown"}]
         return {"character": r["character"], "run": False, "cell": cell}
     ended = (f"Only {kills(r['n_kills_if_under25'])}: " if r["under25"] else "Last 25 kills: ")
     return {"character": r["character"], "run": True,

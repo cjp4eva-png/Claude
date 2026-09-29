@@ -97,12 +97,27 @@ class TheMastersPositionsTravel(TwoPCs):
         self.assertFalse(PARTS_BY_NAME["positions"].owns(f"{POSITIONS_PUBLISHED}/latest.json"))
         self.assertTrue(PARTS_BY_NAME["position"].owns(f"{POSITIONS_PUBLISHED}/latest.json"))
         self.assertTrue((self.copy_positions() / "latest.json").is_file(), "the position part keeps it")
-        # A day that leaves the fifteen leaves the mirror and the copy; latest.json stays.
+        # A day that leaves the fifteen leaves the mirror, and this PC KEEPS it (block 34, section 2: the
+        # PC he plays on keeps every positions day it once copied); latest.json stays the position part's.
         self.publish_positions(today=TODAY + _dt.timedelta(days=POSITIONS_DAYS))
         self.refresh_b(minutes=3)
         self.assertFalse((self.mirror / POSITIONS_PUBLISHED / "2026-09-17.jsonl").exists())
-        self.assertFalse((self.copy_positions() / "2026-09-17.jsonl").exists())
+        self.assertEqual(heard.read_bytes(), (self.copy_positions() / "2026-09-17.jsonl").read_bytes())
+        self.assertEqual(merged.read_bytes(),
+                         (self.copy_positions() / "own" / "CHINO-DESKTOP" / "2026-09-17.jsonl").read_bytes())
         self.assertTrue((self.copy_positions() / "latest.json").is_file())
+        from compass.local_copy import read_record
+
+        said = read_record(self.settings)["parts"]["positions"]
+        self.assertEqual([f"{POSITIONS_PUBLISHED}/2026-09-17.jsonl",
+                          f"{POSITIONS_PUBLISHED}/own/CHINO-DESKTOP/2026-09-17.jsonl"], said["kept"],
+                         "the part's record names the files it keeps")
+        self.assertTrue(PARTS_BY_NAME["positions"].keeps and PARTS_BY_NAME["karma"].keeps)
+        self.assertFalse(PARTS_BY_NAME["archive"].keeps, "a snapshot that leaves the mirror still leaves the copy")
+        # And the study there still reads the day it keeps.
+        positions = Positions(self.b_state, record=self.copy_positions())
+        positions.refresh()
+        self.assertEqual(3, len(positions.arrays("Roba Vieja")[0]))
 
     def test_the_copy_wins_and_the_own_track_fills_only_after_its_last_line(self) -> None:
         # DEDICATED-PC's recorder heard 01:00:00 and 01:00:03 (two packets lost between), and its

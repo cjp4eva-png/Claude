@@ -28,7 +28,8 @@ as block 1 already takes them (``compass.viewer.seed_from_the_mirror``).
 How it stays current.  published.json is read from the NAS once a minute, and only
 the parts whose published time moved are looked at, so a quiet NAS costs one small
 read a minute.  A changed file is copied whole, beside its final name, then
-renamed; a file that has left the mirror - an older snapshot - leaves the copy.
+renamed; a file that has left the mirror - an older snapshot - leaves the copy, but a
+record this PC keeps for ever (the positions and the karma record, block 34, section 2) stays.
 One program on the PC refreshes at a time (a lock); any other reads what it wrote
 down.  What it writes down lives under the viewer's own state
 (``viewer/local-copy.json``): each file's size and time in the mirror when it was
@@ -130,6 +131,9 @@ class CopyPart:
     last: tuple[str, ...] = ()
     #: Files directly under ``folders`` that another part keeps.
     skip_files: tuple[str, ...] = ()
+    #: A record this PC keeps for ever (block 34, section 2): a file that leaves the mirror stays in
+    #: the copy, and the part's own record says which ones it keeps.
+    keeps: bool = False
 
     def owns(self, rel: str) -> bool:
         if rel in self.files:
@@ -163,12 +167,15 @@ PARTS: tuple[CopyPart, ...] = (
     # The merged drop record (block 18, section 6): the window reads it beside its own.
     CopyPart("drops", files=("state/drops/drops.jsonl",)),
     # The karma record DEDICATED-PC keeps (block DR1, section 1): the Diminishing returns
-    # tab reads it beside the add-on's own files on this PC.
-    CopyPart("karma", folders=("state/karma",)),
+    # tab reads it beside the add-on's own files on this PC.  Every day of it is published, so
+    # nothing leaves the mirror today; were one to leave, this PC keeps it (block 34, section 2).
+    CopyPart("karma", folders=("state/karma",), keeps=True),
     # DEDICATED-PC's positions, today and the last 14 days (block DR2, section 1): the
     # Diminishing returns tab reads them, and this PC's own track after their last line.
-    # latest.json beside them is the "position" part's.
-    CopyPart("positions", folders=("state/positions",), skip_files=("latest.json",)),
+    # latest.json beside them is the "position" part's.  The mirror holds 15 days; this PC
+    # keeps every day it once copied (block 34, section 2: his pick of 29 Sep 13:23), so a run
+    # older than two weeks never leaves the tab here.
+    CopyPart("positions", folders=("state/positions",), skip_files=("latest.json",), keeps=True),
 )
 PARTS_BY_NAME = {part.name: part for part in PARTS}
 #: What the window loads from: it opens once each of these has landed at least once.
@@ -726,19 +733,28 @@ class LocalCopy:
             if handled % SAVE_EVERY_FILES == 0 or time.monotonic() - self._saved_at >= SAVE_EVERY_SECONDS:
                 self._save_quietly()
         pending = set(self.record.get("to_remove") or [])
-        for rel in [rel for rel in files if part.owns(rel) and rel not in wanted]:
-            files.pop(rel, None)
-            pending.add(rel)
+        gone = [rel for rel in files if part.owns(rel) and rel not in wanted]
+        if part.keeps:
+            # A record this PC keeps: what left the mirror stays here, named in the part's record.
+            kept = sorted(rel for rel in gone if (self.root / rel).is_file())
+        else:
+            kept = []
+            for rel in gone:
+                files.pop(rel, None)
+                pending.add(rel)
         self.record["to_remove"] = sorted(pending)
         removed = self._remove_pending()
         waiting = [rel for rel in held if part.owns(rel)]
-        self.record.setdefault("parts", {})[part.name] = {
+        said = {
             # A part with a file still in use keeps its old published time, so it is
             # looked at again next minute; everything else is already up to date.
             "published_at": published_at if not waiting else
             (self.record.get("parts", {}).get(part.name, {}) or {}).get("published_at"),
             "copied_at": self.now().isoformat(), "in_use": waiting,
             "files": len(wanted), "bytes": sum(stat[0] for stat in wanted.values())}
+        if part.keeps:
+            said["kept"] = kept
+        self.record.setdefault("parts", {})[part.name] = said
         self._save_quietly()
         return copied, removed, size
 

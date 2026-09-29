@@ -602,7 +602,10 @@ class Reference:
                 except ValueError:
                     continue
                 if isinstance(row, dict) and row.get("id") is not None:
-                    names[int(row["id"])] = str(row.get("name") or "")
+                    # The game's list carries two WvW names with a leading space (" Alpine
+                    # Borderlands"): a name is printed without a leading, trailing or double space
+                    # (block 34, section 2).
+                    names[int(row["id"])] = " ".join(str(row.get("name") or "").split())
                     types[int(row["id"])] = str(row.get("type") or "")
         self.map_names, self.map_types = names, types
         return True

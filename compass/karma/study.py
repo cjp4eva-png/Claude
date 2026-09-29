@@ -902,6 +902,8 @@ class Study:
 
     def character_runs(self, character: str, as_of: float) -> dict[str, Any]:
         """P3: one character's runs, newest first, each with its "before it" and its blocks."""
+        from ..everywhere import NOTHING_BEFORE_THE_RUN
+
         self.at(as_of)
         runs = self.runs_for(character, 0, as_of)
         kr_maps = self.kr_map_ids()
@@ -911,11 +913,15 @@ class Study:
             start = self.before_window_start(character, runs, i)
             story = self.window_story(character, start, r["start"])
             bs = block_summary(r)
+            # A first run with no reading of the character before it: nothing is on record before it,
+            # and "Straight after the run before." would name a run that is not there (block 34, 2).
+            first_with_nothing = i == 0 and story["played_minutes"] < 1.0 and story["out_minutes"] < 1.0
             out_runs.append({
                 "start": local(r["start"]), "start_day_hhmm": day_hhmm(r["start"]), "end_hhmm": hhmm(r["end"]),
                 "map": self.map_name(r["map_id"]), "map_gives_kr": r["map_id"] in kr_maps,
                 "before_window_from": local(start),
-                "before_plain": before_plain(story), "before_detail": self.detail_sentence(story["parts"]),
+                "before_plain": NOTHING_BEFORE_THE_RUN if first_with_nothing else before_plain(story),
+                "before_detail": self.detail_sentence(story["parts"]),
                 "before_story": self.story_facts(story),
                 "small_run_text": (f"Only {counted(len(r['kills']), 'kill')}, " + ("no drops." if r["kr_total"] == 0 else
                                    f"{counted(r['kr_total'], 'drop')}.")) if bs["under25"] else None,
