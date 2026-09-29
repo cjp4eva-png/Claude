@@ -24,7 +24,7 @@ table** kept apart from the recorder's own snapshots (external-data spec
 
 from __future__ import annotations
 
-from .words import counted
+from .words import agreeing, counted
 
 import datetime as _dt
 import gzip
@@ -558,7 +558,8 @@ class Gw2AppPuller:
         note = None
         if skipped and seen is not None:
             when = _dt.datetime.fromtimestamp(seen, tz=_dt.timezone.utc).astimezone()
-            note = (f"{counted(skipped, 'page')} were already read after the update was seen on "
+            note = (f"{counted(skipped, 'page')} {agreeing(skipped, 'was', 'were')} already read after the update "
+                    f"was seen on "
                     f"{when.day} {when:%B} at {when:%H:%M}")
         self.log.info("gw2app re-read done %s", fields(
             build=build, pages=self.progress.reread_total, skipped=skipped or None, note=note))

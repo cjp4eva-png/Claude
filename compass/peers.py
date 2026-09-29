@@ -73,6 +73,33 @@ def waiting_words(waiting: Any, machine: str) -> str:
                           machine=machine, clock=_clock(waiting.get("since")))
 
 
+def _place_of(held: Mapping[str, Any]) -> Any:
+    """Where taking stood in a file, as kept in merged.json ("track_held")."""
+    from .follow import Place
+
+    return Place(where=int(held.get("where") or 0), head=str(held.get("head") or "").encode("utf-8"),
+                 last=str(held.get("last") or "").encode("utf-8"), ident=tuple(held.get("ident") or ()))
+
+
+def _held_at(place: Any, size: int, mtime: int, here: int) -> dict[str, Any]:
+    """The identity a file was taken at, for merged.json: its size and time as listed, where taking stands in
+    it, and how big the copy here was after it - a copy found smaller (or gone) is made whole again."""
+    return {"size": int(size), "mtime": int(mtime), "where": int(place.where),
+            "head": place.head.decode("utf-8", "replace"), "last": place.last.decode("utf-8", "replace"),
+            "ident": list(place.ident), "here": int(here)}
+
+
+def _keys_held(path: Path) -> set[bytes]:
+    """What names each line this PC holds of a day file (``follow.line_key``); nothing when there is no copy."""
+    from .follow import line_key
+
+    try:
+        data = path.read_bytes()
+    except OSError:
+        return set()
+    return {line_key(line) for line in data.split(b"\n") if line.strip()}
+
+
 def merged_path(settings: Any) -> Path:
     return Path(settings.storage.state_directory) / MERGED_DIRNAME / MERGED_FILENAME
 
@@ -206,17 +233,34 @@ class PeerMerge:
         ``state/positions/own/<MACHINE>/<day>.jsonl``, beside the track the
         recorder writes from the packets it hears (block 16, section 6).  What has
         been taken of each NAS day file is kept, in bytes, in this PC's merged.json
-        under the machine's "track" - which the viewer reads to tidy the NAS.
-        Returns how many rows were taken.  Raises nothing.
+        under the machine's "track" - which the viewer reads to tidy the NAS - and
+        beside it, under "track_held", the identity each file was taken at: its
+        size, its time, its first line, its last line and its identity on its
+        volume (block 34, section 11a; the check of 687be43, Finding 7: a size-only
+        fallback gave a place with no first line, no last line and no identity, so a
+        day file rewritten twice took 9 duplicate or broken rows, a rewrite of the
+        same size was never looked at, and with the copy gone only the tail was
+        taken).  Now a file whose size, time or identity moved is looked at - a
+        rewrite of the same size too; one that only grew, its first line and the last
+        line taken still where they were, is read on from there; any other change
+        reads the file whole and takes only the lines this PC does not hold yet, by
+        what names each line (``follow.line_key``) - so no line is taken twice and
+        none is lost, the copy here gone or not.  Returns how many rows were taken.
+        Raises nothing.
         """
+        from .follow import Taken, follow, line_key, replaced_words, the_end
         from .maps.own import TRACK_DIRNAME, append_bytes, own_folder
 
         source_dir = self.root / PEERS_DIRNAME / machine / TRACK_DIRNAME
 
-        def listing(p: str) -> list[tuple[str, int]]:
+        def listing(p: str) -> list[tuple[str, int, int]]:
             if not Path(p).is_dir():
                 return []
-            return sorted((f.name, f.stat().st_size) for f in Path(p).glob("????-??-??.jsonl"))
+            found = []
+            for f in Path(p).glob("????-??-??.jsonl"):
+                stat = f.stat()
+                found.append((f.name, stat.st_size, stat.st_mtime_ns))
+            return sorted(found)
 
         try:
             days = nas.look(source_dir, listing, seconds=10)
@@ -224,45 +268,70 @@ class PeerMerge:
             return 0
         row = (self.merged.setdefault("machines", {})).setdefault(machine, {})
         taken: dict[str, int] = {name: int(n) for name, n in (row.get("track") or {}).items()}
+        held: dict[str, dict[str, Any]] = {name: dict(v) for name, v in (row.get("track_held") or {}).items()
+                                           if isinstance(v, Mapping)}
         rows = 0
-        from .follow import Place, as_copied, follow, replaced_words
-
-        for name, size in days:
-            known = int(taken.get(name) or 0)
-            if size == known:
-                continue
-            # Where taking stands: the bytes taken of the NAS file, and this PC's copy of
-            # them - its first line and its last.  A NAS file written anew is noticed by
-            # what it is, not by its size, and none of the lines the copy holds is taken
-            # again (block 31, section 4; THE list item 168): a smaller one was read from
-            # its start, a larger one from the old count.
+        for name, size, mtime in days:
+            was = held.get(name)
             mine = own_folder(self.state, machine) / name
-            copied = as_copied(mine)
-            place = copied if copied.where == known else Place(where=known)
+            try:
+                here = mine.stat().st_size
+            except OSError:
+                here = -1                                # the copy here is gone
+            short = was is not None and here < int(was.get("here") or 0)
+            if was is not None and was.get("size") == size and was.get("mtime") == mtime and not short:
+                continue                                 # not moved since it was taken, the copy here whole
 
-            def read(p: str, place=place):  # noqa: ANN001, ANN202
-                return follow(p, place)
+            def read(p: str, was=None if short else was):  # noqa: ANN001, ANN202
+                if was is not None:
+                    now, got = follow(p, _place_of(was))
+                    if not got.replaced:
+                        return now, got.lines, False     # it only grew: the new lines
+                now = the_end(p)
+                with open(p, "rb") as handle:
+                    whole = handle.read(now.where)
+                return now, (whole[:-1].split(b"\n") if whole else []), True
 
             try:
-                now, got = nas.look(source_dir / name, read, seconds=30)
+                now, lines, whole = nas.look(source_dir / name, read, seconds=30)
             except OSError:
                 continue
-            if got.replaced and (got.lines or not got.matched):
-                self.log.info("%s", replaced_words(f"the track from {machine} {name}", got))
-            if got.data:
+            if whole:
+                have = _keys_held(mine)
+                new, seen = [], set()
+                for line in lines:
+                    key = line_key(line)
+                    if not line.strip() or key in have or key in seen:
+                        continue
+                    seen.add(key)
+                    new.append(line)
+                if was is not None:
+                    self.log.info("%s", replaced_words(f"the track from {machine} {name}",
+                                                       Taken(lines=new, replaced=True, held=len(lines) - len(new))))
+                elif new:
+                    self.log.info("the track from %s %s was read whole: %s already held here, %s new", machine, name,
+                                  counted(len(lines) - len(new), "line"), f"{len(new):,}")
+            else:
+                new = lines
+            if new:
                 try:
-                    append_bytes(mine, got.data)
+                    append_bytes(mine, b"".join(line + b"\n" for line in new))
                 except OSError as exc:
                     self.log.warning("the track from %s could not be kept %s", machine,
                                      fields(day=name, error=str(exc)))
                     continue
-            if now.where == known and not got.data:
-                continue
             taken[name] = now.where
-            rows += got.data.count(b"\n")
-        present = {name for name, _ in days}
+            try:
+                here = mine.stat().st_size
+            except OSError:
+                here = 0
+            held[name] = _held_at(now, size, mtime, here)
+            rows += len(new)
+        present = {name for name, _, _ in days}
         if taken or row.get("track"):
             row["track"] = {name: n for name, n in taken.items() if name in present}
+        if held or row.get("track_held"):
+            row["track_held"] = {name: v for name, v in held.items() if name in present}
         if rows:
             self.log.info("track taken %s", fields(machine=machine, rows=rows))
         return rows

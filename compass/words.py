@@ -22,4 +22,10 @@ def counted(count: float | int, one: str, many: str | None = None) -> str:
     return f"{said} {one if number == 1 else (many or one + 's')}"
 
 
-__all__ = ["counted"]
+def agreeing(count: float | int, one: str, many: str) -> str:
+    """The verb after a counted thing, agreeing with its count - "1 line was", "2 lines were" (block 34, section
+    11f; the check of 687be43, Finding 15: "1 line already read were matched")."""
+    return one if float(count) == 1 else many
+
+
+__all__ = ["counted", "agreeing"]

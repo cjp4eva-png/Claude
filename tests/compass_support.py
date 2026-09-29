@@ -43,6 +43,64 @@ class FakeClock:
         self._mono += delta.total_seconds()
 
 
+#: The built-in datetime class, whatever ``datetime.datetime`` is made to be at this module's import.
+_BUILTIN_DATETIME: Any = next(c for c in _dt.datetime.__mro__ if type(c) is type and c.__name__ == "datetime")
+
+
+class _RealDatetime(type):
+    """isinstance and issubclass answer for the built-in datetime under the midday clock."""
+
+    def __instancecheck__(cls, obj: Any) -> bool:
+        return isinstance(obj, _BUILTIN_DATETIME)
+
+    def __subclasscheck__(cls, sub: Any) -> bool:
+        return issubclass(sub, _BUILTIN_DATETIME)
+
+
+class MiddayDatetime(_BUILTIN_DATETIME, metaclass=_RealDatetime):
+    """``datetime.datetime`` while the midday clock is on: its now is today's noon on this PC, running on from
+    the moment the clock was put on.  Every moment it gives is a plain datetime."""
+
+    _under: Any = _BUILTIN_DATETIME
+    _offset = _dt.timedelta(0)
+
+    @classmethod
+    def now(cls, tz: Any = None) -> Any:  # type: ignore[override]
+        moment = cls._under.now(tz=_dt.timezone.utc) + cls._offset
+        return moment.astimezone().replace(tzinfo=None) if tz is None else moment.astimezone(tz)
+
+    @classmethod
+    def utcnow(cls) -> Any:  # type: ignore[override]
+        return (cls._under.now(tz=_dt.timezone.utc) + cls._offset).replace(tzinfo=None)
+
+    @classmethod
+    def today(cls) -> Any:  # type: ignore[override]
+        return cls.now()
+
+
+_MIDDAY_UNDER: list[Any] = []
+
+
+def midday_clock_on() -> None:
+    """The clock a fixture lands its lines by: today's noon on this PC, running on from there - never the wall
+    clock, so a line landed "minutes ago" is today's at any hour (block 34, section 11e; the check of 3ac3cd2,
+    Finding 6: at a clock of 00:10, 15 tests of the files that land lines "minutes ago" failed).  A module's
+    ``setUpModule``; ``midday_clock_off`` is its ``tearDownModule``."""
+    under = _dt.datetime
+    _MIDDAY_UNDER.append(under)
+    if under is MiddayDatetime:
+        return                                       # on already: a module of it asks again
+    here = under.now(tz=_dt.timezone.utc).astimezone()
+    MiddayDatetime._under = under
+    MiddayDatetime._offset = here.replace(hour=12, minute=0, second=0, microsecond=0) - here
+    _dt.datetime = MiddayDatetime  # type: ignore[misc]
+
+
+def midday_clock_off() -> None:
+    if _MIDDAY_UNDER:
+        _dt.datetime = _MIDDAY_UNDER.pop()  # type: ignore[misc]
+
+
 def make_settings(root: Path, *, archive_path: str = "", live_archive_path: str = "",
                   backups_directory: str = "", **reference_overrides: Any) -> Settings:
     """Settings whose every folder lives under ``root``.

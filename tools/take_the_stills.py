@@ -59,6 +59,12 @@ WIDTH, HEIGHT = 2000, 1090
 #: what its processes are found by afterwards.
 PORT = 9223
 PROFILE = "compass-stills-profile"
+#: The browser's own way to the network: a closed port on this PC (block 34, section 11j; the DR2 check,
+#: Finding 15).  Edge does not take the HTTP(S)_PROXY variables, so a still's browser fetched the icons the
+#: reference names from the game's image server; with this, nothing leaves the PC but the served window's own
+#: address (the browser never sends a loopback address to a proxy).  An icon the reference only names is drawn
+#: as the product draws a missing one.
+SEALED = "--proxy-server=http://127.0.0.1:9"
 
 
 class Devtools:
@@ -208,6 +214,18 @@ def close_what_we_started(edge: subprocess.Popen, wait: float = 30.0) -> int:
         time.sleep(2)
         left = ours_left()
     return len(left)
+
+
+def remove_the_profile(profile: Path, wait: float = 10.0) -> bool:
+    """The run's own profile folder, removed once its browser has let go of it."""
+    import shutil
+
+    until = time.monotonic() + wait
+    while True:
+        shutil.rmtree(profile, ignore_errors=True)
+        if not profile.exists() or time.monotonic() >= until:
+            return not profile.exists()
+        time.sleep(0.5)
 
 
 # -- the stills ------------------------------------------------------------------
@@ -463,9 +481,11 @@ def main() -> int:
               "Close them first; no still was taken.")
         return 1
     # The browser's own profile goes to the machine's temp folder, never beside
-    # the code and never into his store.
-    profile = Path(tempfile.gettempdir()) / PROFILE
-    edge = subprocess.Popen([EDGE, "--headless=new", "--disable-gpu", "--hide-scrollbars",
+    # the code and never into his store - a fresh one each run, removed after (block
+    # 34, section 11j): a kept profile drew pictures a sealed run could not have
+    # fetched, out of its cache.
+    profile = Path(tempfile.mkdtemp(prefix=f"{PROFILE}-"))
+    edge = subprocess.Popen([EDGE, "--headless=new", "--disable-gpu", "--hide-scrollbars", SEALED,
                              f"--remote-debugging-port={PORT}", f"--user-data-dir={profile}",
                              f"--window-size={WIDTH},{HEIGHT}", "about:blank"],
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -475,8 +495,10 @@ def main() -> int:
         return take(base, into, shots)
     finally:
         left = close_what_we_started(edge)
+        gone = remove_the_profile(profile)
         print(f"the browser this run started is closed: {left} msedge process(es) left with the "
-              f"{PROFILE} profile" + ("" if not left else "  (WINDOWS WOULD NOT END THEM)"))
+              f"{PROFILE} profile" + ("" if not left else "  (WINDOWS WOULD NOT END THEM)")
+              + f"; its profile folder {'removed' if gone else 'NOT removed: ' + str(profile)}")
 
 
 if __name__ == "__main__":

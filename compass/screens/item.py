@@ -22,7 +22,7 @@ the market to answer one item):
 
 from __future__ import annotations
 
-from ..words import counted
+from ..words import agreeing, counted
 
 from ..everywhere import NOTHING_BEYOND_THE_TP
 
@@ -379,7 +379,8 @@ def render(view: ItemView) -> list[str]:
             lines.append(f"  vs the market    {'at or under' if tg.beats_market else 'above'} the lowest listing ({format_gold(tg.lowest_listing)})"
                          + ("" if tg.beats_market else ": it waits for the market to come up"))
         if tg.clears_now:
-            lines.append(f"  clears today     {counted(tg.clears_now, 'unit')} have buy orders at or above the required price: "
+            lines.append(f"  clears today     {counted(tg.clears_now, 'unit')} {agreeing(tg.clears_now, 'has', 'have')} "
+                         f"buy orders at or above the required price: "
                          f"{format_gold(tg.clears_now_net)} after fees if sold into them now")
         else:
             lines.append("  clears today     none: no buy order reaches the required price")

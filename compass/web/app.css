@@ -593,8 +593,9 @@ dialog .err{color:var(--down);font-size:12px}
 .drow .d-what{flex:1 1 280px;min-width:0}
 .drow .d-qty{flex:0 0 74px;text-align:right;font-variant-numeric:tabular-nums}
 .drow .d-worth{flex:0 0 150px;text-align:right;font-variant-numeric:tabular-nums}
-/* The words in the worth column - "vendor" after the coins, "not priced" - in
-   the muted colour, a size down (block 24, section 1; the picture's page 3). */
+/* The words in the worth column - "vendor" before the coins (so every row's coins end at
+   the column's right edge; block 32, section 1), "not priced" - in the muted colour, a size
+   down (block 24, section 1; the picture's page 3). */
 .drow .d-worth .muted{font-size:12px}
 .drow .d-from{flex:1 1 240px;min-width:0}
 .drow .d-who{flex:0 0 230px}
@@ -1159,7 +1160,8 @@ dialog .err{color:var(--down);font-size:12px}
    and the shape goes grey with it and keeps the last way he faced. */
 .mapyou.stale .tear .edge, .mapyou.stale .tear .body { fill: var(--map-you-stale); }
 /* The field-of-view fan (block 26, section 6): under the mark and its name, turned
-   and moved with the mark (map.js, Engine.fan); a wash in the mark's rim colour. */
+   and moved with the mark (map.js, Engine.fan); a wash in the mark's own pink (--map-you),
+   with a thin line of the same pink round it (fan E, block 31, section 3). */
 .mapfan {
   position: absolute;
   left: 0; top: 0;

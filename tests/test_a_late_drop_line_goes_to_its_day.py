@@ -29,6 +29,12 @@ from tests.test_alerts_sound_at_once import DAGGER, DUST, a_line, a_window, now_
 from tests.test_each_drop_is_judged_once import lines
 from tests.test_the_drop_record import message
 
+from tests.compass_support import midday_clock_off, midday_clock_on
+
+#: Its lines land "minutes ago" on the clock of today's noon, whatever the hour it runs at (block 34,
+#: section 11e; the check of 3ac3cd2, Finding 6: at 00:10, 15 tests of these files failed).
+setUpModule, tearDownModule = midday_clock_on, midday_clock_off
+
 UTC = _dt.timezone.utc
 
 
@@ -44,9 +50,12 @@ def stamp(at: _dt.datetime) -> str:
     return at.strftime("%Y-%m-%dT%H:%M:%S.") + f"{at.microsecond:06d}0Z"
 
 
-def the_words() -> str:
-    """The log's sentence for the line, its day in the words the window uses."""
-    return f"a drop line for {short_day(yesterday_noon())} arrived late: put with that day"
+def the_words(count: int = 1) -> str:
+    """The log's sentence for the late lines of one pass, its day in the words the window uses: one line a
+    day, with the count (block 34, section 11d)."""
+    from compass.words import counted
+
+    return f"{counted(count, 'drop line')} for {short_day(yesterday_noon())} arrived late: put with that day"
 
 
 def yesterday_line(items: dict, ordinal: int = 1, seconds: float = 0.0) -> dict:
@@ -69,6 +78,8 @@ class TheFunnelTests(unittest.TestCase):
         said: list[str] = []
         with mock.patch.object(self.app.log, "info", lambda words, *a: said.append(words % a)):
             fired = self.app.heard_at_once(line)
+            self.assertEqual([], [w for w in said if "arrived late" in w], "said when its pass ends, not per line")
+            self.app.say_the_late_days()
         self.assertEqual([], fired, "nothing of it sounds")
         self.assertEqual([], self.app.today_kept()["rows"])
         self.assertFalse(self.app._today.heard(line["key"]), "the kept day never took it")
@@ -160,5 +171,40 @@ class TheLineReachesItsOwnDayTests(unittest.TestCase):
         self.assertEqual([], app.today_kept()["rows"], "today never took the line")
 
 
-if __name__ == "__main__":  # pragma: no cover
+class OneLineADayPerPassTests(unittest.TestCase):
+    """A whole late day merged in one pass is said once, with its count (block 34, section 11d; the check of
+    3ac3cd2, Finding 4: 1,940, 1,801 and 6,948 identical lines for CHINO-DESKTOP's 25, 26 and 27 Sep)."""
+
+    def test_a_late_day_of_1801_lines_is_one_line(self) -> None:
+        app = a_window()
+        self.addCleanup(app._stop.set)
+        said: list[str] = []
+        with mock.patch.object(app.log, "info", lambda words, *a: said.append(words % a)):
+            for n in range(1801):
+                app.judge_later(yesterday_line({DAGGER: 1}, ordinal=n + 1, seconds=n))
+            app.end_of_the_pass()
+            ends = time.monotonic() + 60
+            while not app.judging_done() and time.monotonic() < ends:
+                time.sleep(0.05)
+        late = [w for w in said if "arrived late" in w]
+        self.assertEqual([the_words(1801)], late)
+        self.assertEqual("1,801 drop lines for", late[0][:20])
+        self.assertEqual([], app.today_kept()["rows"])
+
+    def test_two_days_in_one_pass_are_two_lines_and_the_next_pass_starts_again(self) -> None:
+        app = a_window()
+        self.addCleanup(app._stop.set)
+        said: list[str] = []
+        before = yesterday_noon() - _dt.timedelta(days=1)
+        with mock.patch.object(app.log, "info", lambda words, *a: said.append(words % a)):
+            app.heard_at_once(yesterday_line({DAGGER: 1}, ordinal=1))
+            app.heard_at_once(a_line(message(stamp(before), {DAGGER: 1}), ordinal=2))
+            app.heard_at_once(yesterday_line({DAGGER: 1}, ordinal=3, seconds=5))
+            app.say_the_late_days()
+            app.say_the_late_days()
+        late = [w for w in said if "arrived late" in w]
+        self.assertEqual([the_words(2), f"1 drop line for {short_day(before)} arrived late: put with that day"], late)
+
+
+if __name__ == "__main__":
     unittest.main()

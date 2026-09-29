@@ -12,7 +12,7 @@ Every command says plainly whether it worked and, if not, what to do.
 
 from __future__ import annotations
 
-from .words import counted
+from .words import agreeing, counted
 
 import argparse
 import datetime as _dt
@@ -1470,7 +1470,8 @@ def cmd_projects_dead_ends(args: argparse.Namespace) -> int:
     settings, graph = _graph(args)
     stale = _stale_walk_sources(settings)
     if stale and not args.even_if_stale:
-        print(f"{BAD} Not walking: {counted(len(stale), 'source')} this depends on are not ready to be read.")
+        print(f"{BAD} Not walking: {counted(len(stale), 'source')} this depends on "
+              f"{agreeing(len(stale), 'is', 'are')} not ready to be read.")
         for name, why in stale:
             print(f"       {name:28} {why}")
         print()
@@ -1742,7 +1743,8 @@ def _report_earned(settings: Settings, earned: "EarnedTable", dead: list,
     earned.rows.sort(key=lambda r: (r.item not in wanted, r.item))
     path = earned.save(settings.storage.state_directory)
     if gone:
-        print(f"{INFO} earned-by-playing: {counted(len(gone), 'row')} dropped - the wiki says they are no "
+        print(f"{INFO} earned-by-playing: {counted(len(gone), 'row')} dropped - the wiki says "
+              f"{agreeing(len(gone), 'it is', 'they are')} no "
               f"longer in the game: " + ", ".join(r.item for r in gone[:4])
               + (f" and {len(gone) - 4} more" if len(gone) > 4 else ""))
     if filled:
@@ -1929,7 +1931,8 @@ def cmd_projects_list(args: argparse.Namespace) -> int:
         print(f"{INFO} No projects yet.  Add one with: python -m compass projects add \"Aurora\"")
         return 0
     plans, reservations = world.plans()
-    print(f"{counted(len(store.active), 'project')}, in the order they are served")
+    print(f"{counted(len(store.active), 'project')}, in the order "
+          f"{agreeing(len(store.active), 'it is', 'they are')} served")
     print()
     for position, project in enumerate(store.active, start=1):
         plan = plans.get(project.name)

@@ -245,8 +245,10 @@ class ADoorOnAFreePort(unittest.TestCase):
         said = json.loads(lines[0])
         self.assertEqual(("whats_next_today", "Claude"), (said["tool"], said["client"]))
         self.assertNotIn("forty two", lines[0])
-        # The time and the random client id can hold any digits; the answer's may not.
-        self.assertNotIn("42", lines[0].replace(said["at"], "").replace(str(said.get("client_id") or ""), ""))
+        # The times - UTC and this PC's own (block 34, section 11i; the DR2 check, Finding 11: its "local" held
+        # 10:43:42) - the seconds taken and the random client id can hold any digits; the answer's may not.
+        kept = {key: value for key, value in said.items() if key not in ("at", "local", "seconds", "client_id")}
+        self.assertNotIn("42", json.dumps(kept))
 
     def test_the_headers_must_match_the_body(self) -> None:
         issued = self.log_in()

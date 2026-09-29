@@ -20,7 +20,7 @@ Two behaviours matter more than speed:
 
 from __future__ import annotations
 
-from ..words import counted
+from ..words import agreeing, counted
 
 import hashlib
 import json
@@ -426,7 +426,7 @@ class ArenaNetSource(ReferenceSource):
         }
         result.version = f"build {header.get('game_build')}"
         if without_id:
-            result.problems.append(f"{counted(without_id, 'record')} have no id")
+            result.problems.append(f"{counted(without_id, 'record')} {agreeing(without_id, 'has', 'have')} no id")
         if records < self.spec.floor:
             result.problems.append(f"only {records} records; at least {self.spec.floor} expected")
         requested = header.get("requested") or 0

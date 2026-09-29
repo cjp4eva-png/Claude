@@ -2379,8 +2379,12 @@ class AppState:
             self.drops_today_stale("a new day")
             return
         self.reprice_today_if_the_values_moved()
+        taken = 0
         for line in self._lines_from_elsewhere(day):
             self.judge_later(line)
+            taken += 1
+        if taken:
+            self.end_of_the_pass()
         try:
             counted = self.reader().archive.count(day)
         except Exception:                            # noqa: BLE001 - a day that will not count
@@ -5516,9 +5520,11 @@ class AppState:
             return
         if moved is not None and moved.rungs:
             rung = moved.rungs[min(1, len(moved.rungs) - 1)]
+            # The recording's time on this PC's clock, as the log's own times are (block 34, section 11g; the
+            # check of 687be43, Finding 16: "recorded 2026-09-28 19:23" for 15:23 here).
             self.log.info("the gem rate follows the recorded exchange: %s a gem for %s gems (recorded %s)",
                           format_gold(rung.value // max(1, rung.amount)), f"{rung.amount:,}",
-                          moved.priced_from[:16].replace("T", " "))
+                          _since(moved.priced_from))
         if moved is not None:
             # ...and today's Gem rows on the Drops tab with it, within the second rather
             # than at the next refresh (block 33, section 3b); nothing kept yet: nothing to do.
@@ -5918,6 +5924,7 @@ class AppState:
         # line is written once the reading after it lands, with its map, or map-less after
         # a minute (block 26, section 5).
         self.judge_later(line)
+        self.end_of_the_pass()                       # a drop heard a moment before midnight: said at once
         hearing_thread = threading.get_ident()
 
         def whole(one: dict[str, Any]) -> None:
@@ -5947,21 +5954,30 @@ class AppState:
             found = self.__dict__.setdefault("_judging_lock", threading.RLock())
         return found
 
-    def judge_later(self, line: Mapping[str, Any], *, map_found: bool = False, again: bool = False) -> None:
+    def judge_later(self, line: Mapping[str, Any], *, map_found: bool = False, again: bool = False,
+                    pass_ends: bool = False) -> None:
         """A drop heard - this PC's own hearing, or a line of the record followed - put
         on the in-order queue the judging thread takes: whoever heard it goes straight
         back to hearing.  ``map_found``: a line judged already whose map was placed
-        after it was heard - its rows take the map, in the same order."""
+        after it was heard - its rows take the map, in the same order.  ``pass_ends``:
+        no line - the lines a pass took are all on the queue before it, and the late ones
+        among them are said once a day when the judging reaches it (block 34, 11d)."""
         with self._counting():
             waiting = self.__dict__.get("_judging_queue")
             if waiting is None:
                 waiting = self._judging_queue = _queue.Queue()
                 self._judging_waiting = [0, 0]
                 threading.Thread(target=self._judge_in_order, name="compass-judge-drops", daemon=True).start()
-            drops = 0 if map_found or again else len(line.get("items") or ()) + len(line.get("currencies") or ())
-            self._judging_waiting[0] += 0 if map_found or again else 1
+            drops = 0 if map_found or again or pass_ends else len(line.get("items") or ()) + len(line.get("currencies") or ())
+            self._judging_waiting[0] += 0 if map_found or again or pass_ends else 1
             self._judging_waiting[1] += drops
-        waiting.put(("again" if again else "map" if map_found else "line", line, time.monotonic(), drops))
+        kind = "pass" if pass_ends else "again" if again else "map" if map_found else "line"
+        waiting.put((kind, line, time.monotonic(), drops))
+
+    def end_of_the_pass(self) -> None:
+        """Every line a pass took is on the judging's queue: the late ones among them are said once a day
+        when the judging reaches this (block 34, section 11d)."""
+        self.judge_later({}, pass_ends=True)
 
     #: How many rows a re-judge takes in one go before the drops heard meanwhile are judged.
     AGAIN_PART = 2000
@@ -6082,6 +6098,8 @@ class AppState:
             try:
                 if kind == "map":
                     self._today_map_found(line)
+                elif kind == "pass":
+                    self.say_the_late_days()
                 elif kind == "again":
                     self._judge_waiting_part(line)
                 elif not self._judged_already(line):
@@ -6239,15 +6257,29 @@ class AppState:
         return fired
 
     def _say_put_with_its_day(self, line: Mapping[str, Any]) -> None:
-        """The log's sentence for a drop line of another day (block 33, section 4), its day
-        in his words - "a drop line for 25 Sep arrived late: put with that day".  One line
-        per drop line: a day of the other PC's play merged late is said once a line."""
+        """A drop line of another day (block 33, section 4), counted by its day in his words, and said
+        once a day when the pass that brought it ends (``say_the_late_days``).  One line per drop line was
+        the rule: a whole day of CHINO-DESKTOP merged late would have written 1,940, 1,801 and 6,948 of the
+        same line (block 34, section 11d; the check of 3ac3cd2, Finding 4)."""
         from .yours import short_day
 
         at = _dt.datetime.fromisoformat(str(line.get("at")).replace("Z", "+00:00"))
         if at.tzinfo is None:
             at = at.replace(tzinfo=_dt.timezone.utc)
-        self.log.info("a drop line for %s arrived late: put with that day", short_day(at))
+        with self._counting():
+            late = self.__dict__.setdefault("_late_days", {})
+            day = short_day(at)
+            late[day] = late.get(day, 0) + 1
+
+    def say_the_late_days(self) -> None:
+        """The drop lines of other days since the last pass ended, one log line a day - "1,801 drop lines
+        for 26 Sep arrived late: put with that day", "1 drop line for 25 Sep ..." (block 34, section 11d)."""
+        from .words import counted
+
+        with self._counting():
+            late, self._late_days = dict(self.__dict__.get("_late_days") or {}), {}
+        for day, count in late.items():
+            self.log.info("%s for %s arrived late: put with that day", counted(count, "drop line"), day)
 
     def _write_the_alerts_log(self, fired: list[Any]) -> None:
         # Only what the log does not hold yet (block 20, section 3): a drop heard
@@ -6385,6 +6417,7 @@ class AppState:
                     continue
                 if taken.replaced:
                     self.log.info("%s", replaced_words("the drop record", taken))
+                put = 0
                 for raw in taken.lines:
                     try:
                         line = json.loads(raw)
@@ -6396,6 +6429,9 @@ class AppState:
                         if str(line.get("key")) in self._heard:
                             continue
                     self.judge_later(line)
+                    put += 1
+                if put:
+                    self.end_of_the_pass()
 
         threading.Thread(target=run, name="compass-follow-drops", daemon=True).start()
 

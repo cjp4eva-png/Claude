@@ -129,6 +129,39 @@ class TheHelperTests(unittest.TestCase):
         self.assertEqual("1 day", counted(1.0, "day"))
 
 
+#: A count followed, in the same words, by a verb written for many (block 34, section 11f; the check of
+#: 687be43, Finding 15: follow.py wrote "1 line already read were matched").
+_PLURAL_VERB_AFTER_A_COUNT = re.compile(r"\{counted\([^{}]*\)\}[^{}\"']{0,40}?\b(were|are|have)\b")
+
+
+class TheVerbAgreesTests(unittest.TestCase):
+    def test_one_and_many(self) -> None:
+        from compass.words import agreeing
+
+        self.assertEqual(("was", "were", "was", "were"),
+                         (agreeing(1, "was", "were"), agreeing(2, "was", "were"), agreeing(1.0, "was", "were"),
+                          agreeing(0, "was", "were")))
+
+    def test_the_follow_line_with_one_line_held(self) -> None:
+        from compass.follow import Taken, replaced_words
+
+        said = replaced_words("the track", Taken(lines=[b"x"], replaced=True, held=1, matched=True))
+        self.assertIn("1 line already read was matched", said)
+        said = replaced_words("the track", Taken(lines=[], replaced=True, held=3, matched=True))
+        self.assertIn("3 lines already read were matched", said)
+
+    def test_no_count_is_followed_by_a_verb_for_many(self) -> None:
+        found = []
+        for path in sorted((ROOT / "compass").rglob("*.py")):
+            if "__pycache__" in path.parts:
+                continue
+            text = path.read_text(encoding="utf-8")
+            for hit in _PLURAL_VERB_AFTER_A_COUNT.finditer(text):
+                found.append(f"{path.relative_to(ROOT).as_posix()}:{text.count(chr(10), 0, hit.start()) + 1}: "
+                             f"{hit.group(0)[:90]}")
+        self.assertEqual([], found, "the verb after a count goes through agreeing()")
+
+
 class NoScreenSaysSTests(unittest.TestCase):
     def test_no_string_a_screen_can_show_carries_it(self) -> None:
         self.assertEqual([], every_hit(), "a '(s)' that can reach a screen: write it through counted()")

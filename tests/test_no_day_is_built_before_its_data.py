@@ -22,6 +22,12 @@ from compass.server import BEING_WORKED_OUT
 from tests.compass_support import rows_of
 from tests.test_alerts_sound_at_once import DAGGER, a_line, a_window, message, now_stamp
 
+from tests.compass_support import midday_clock_off, midday_clock_on
+
+#: Its lines land "minutes ago" on the clock of today's noon, whatever the hour it runs at (block 34,
+#: section 11e; the check of 3ac3cd2, Finding 6: at 00:10, 15 tests of these files failed).
+setUpModule, tearDownModule = midday_clock_on, midday_clock_off
+
 ROOT = Path(__file__).resolve().parent.parent
 
 

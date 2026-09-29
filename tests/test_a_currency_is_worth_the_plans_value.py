@@ -35,6 +35,12 @@ from tests.test_a_days_recorded_count_is_one_number import DAY, at
 from tests.test_alerts_sound_at_once import a_line, a_window, now_stamp
 from tests.test_the_drop_record import message
 
+from tests.compass_support import midday_clock_off, midday_clock_on
+
+#: Its lines land "minutes ago" on the clock of today's noon, whatever the hour it runs at (block 34,
+#: section 11e; the check of 3ac3cd2, Finding 6: at 00:10, 15 tests of these files failed).
+setUpModule, tearDownModule = midday_clock_on, midday_clock_off
+
 ROOT = Path(__file__).resolve().parent.parent
 KARMA, FESTIVAL_TOKEN, LEAGUE_TICKET = 2, 50, 30
 BEYOND = "more than the plans can spend today"

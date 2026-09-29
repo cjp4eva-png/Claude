@@ -171,7 +171,8 @@ class TheDropRecordFollowerTests(unittest.TestCase):
         state._heard = {}
         state.log = mock.MagicMock()
         judged: list[str] = []
-        state.judge_later = lambda line, **kw: judged.append(str(line.get("key")))
+        # A pass's end is no line (block 34, section 11d): the late lines of the pass are said then.
+        state.judge_later = lambda line, **kw: None if kw.get("pass_ends") else judged.append(str(line.get("key")))
         self.addCleanup(state._stop.set)
         state.follow_the_record()
         time.sleep(0.6)

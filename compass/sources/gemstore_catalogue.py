@@ -31,7 +31,7 @@ build changes, like everything a game update is a reason to refresh.
 
 from __future__ import annotations
 
-from ..words import counted
+from ..words import agreeing, counted
 
 import datetime as _dt
 import json
@@ -109,7 +109,8 @@ def measured(document: Any) -> tuple[dict[str, int], list[str]]:
     if in_items != len(schedule):
         problems.append(f"{counted(len(schedule) - in_items, 'schedule row')} name a thing that is not in items")
     if parse != len(schedule):
-        problems.append(f"{counted(len(schedule) - parse, 'schedule row')} have a start or end that is not a UTC time")
+        problems.append(f"{counted(len(schedule) - parse, 'schedule row')} "
+                        f"{agreeing(len(schedule) - parse, 'has', 'have')} a start or end that is not a UTC time")
     if items and named < NAMED_SHARE * len(items):
         problems.append(f"only {named:,} of {len(items):,} things carry a name and a picture "
                         f"(at least {NAMED_SHARE:.0%} expected)")

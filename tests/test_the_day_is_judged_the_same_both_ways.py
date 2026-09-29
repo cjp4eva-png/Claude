@@ -27,6 +27,12 @@ from tests.compass_support import make_settings, temp_root
 from tests.test_alerts_sound_at_once import a_ledger_read, a_read
 from tests.test_the_drop_record import message
 
+from tests.compass_support import midday_clock_off, midday_clock_on
+
+#: Its lines land "minutes ago" on the clock of today's noon, whatever the hour it runs at (block 34,
+#: section 11e; the check of 3ac3cd2, Finding 6: at 00:10, 15 tests of these files failed).
+setUpModule, tearDownModule = midday_clock_on, midday_clock_off
+
 UTC = _dt.timezone.utc
 BOX, KIT, BOOTS, ECTO, DUST, MOTE, INFUSION, TONIC, QUARTZ, ORE, BAG = (
     88145, 23045, 36711, 19721, 24277, 109239, 84882, 103474, 43773, 19700, 46731)

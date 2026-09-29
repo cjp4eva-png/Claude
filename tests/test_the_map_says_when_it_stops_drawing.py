@@ -172,10 +172,13 @@ class ThePageAsksWithItsFramesTests(unittest.TestCase):
             self.assertRegex(url, r"^/api/map/you\?drew=\d+&shown=[01]&page=[a-z0-9]+$")
         self.assertEqual(1, len({url.rsplit("page=", 1)[1] for url in self.asked}), "one page, one name")
 
-    # The count falling back when a frame is drawn is proved with frames the page supplies
-    # (tests/test_the_maps_stop_lines_count_only_while_it_is_followed.py): under virtual
-    # time the browser's own frames come as the budget allows (at 0, 12 and 996 ms with a
-    # 4 s budget; one at 14 ms with 16 s), no clock to rest a test on.
+    def test_a_frame_drawn_takes_the_count_back(self) -> None:
+        # A headless page on a virtual clock draws rarely; the real window's numbers are the
+        # truths' (0.25 s reads, a frame each).  Here: the count grows while no frame comes
+        # and falls back when one does.  (Removed by block 33 and restored by block 34,
+        # section 11c: the check of 3ac3cd2, Finding 3 - it passes 3 of 3 on both codes.)
+        drew = [int(url.split("drew=")[1].split("&")[0]) for url in self.asked]
+        self.assertTrue(any(b < a for a, b in zip(drew, drew[1:])), drew)
 
 
 if __name__ == "__main__":

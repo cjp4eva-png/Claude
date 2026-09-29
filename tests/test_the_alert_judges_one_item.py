@@ -26,6 +26,12 @@ from compass.blackbox import Event
 from compass.graph.model import Item
 from tests.test_drop_alerts import a_drop
 
+from tests.compass_support import midday_clock_off, midday_clock_on
+
+#: Its lines land "minutes ago" on the clock of today's noon, whatever the hour it runs at (block 34,
+#: section 11e; the check of 3ac3cd2, Finding 6: at 00:10, 15 tests of these files failed).
+setUpModule, tearDownModule = midday_clock_on, midday_clock_off
+
 ECTO, DUST, RIPPER = 19721, 24277, 36779
 NAMES = {ECTO: "Glob of Ectoplasm", DUST: "Pile of Crystalline Dust", RIPPER: "Apothecary's Krait Ripper"}
 

@@ -230,11 +230,11 @@ class Follower:
 
 def replaced_words(what: str, taken: Taken) -> str:
     """The one line a follower writes when its file was replaced."""
-    from .words import counted
+    from .words import agreeing, counted
 
     if taken.matched:
-        return (f"{what} was written again: {counted(taken.held, 'line')} already read were matched and not "
-                f"taken again; {len(taken.lines):,} new")
+        return (f"{what} was written again: {counted(taken.held, 'line')} already read "
+                f"{agreeing(taken.held, 'was', 'were')} matched and not taken again; {len(taken.lines):,} new")
     return (f"{what} was written again and the last line read is not in it: none of its "
             f"{counted(taken.held, 'line')} taken; following it from its end")
 

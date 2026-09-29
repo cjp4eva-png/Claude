@@ -13,7 +13,7 @@ says so, and is reported rather than silently skipped.
 
 from __future__ import annotations
 
-from ..words import counted
+from ..words import agreeing, counted
 
 from ..everywhere import NOT_PRICED  # the words live in the one lookup (block 14, 4d)
 
@@ -1259,7 +1259,8 @@ def _waypoint_icon(ctx: Mapping[str, Any]) -> tuple[bool, str]:
     missing = [key_of(kind, region) for kind, region, _ in ICONS
                if not icons.rows.get(key_of(kind, region))]
     if missing:
-        return False, f"{counted(len(missing), 'kind')} have no picture: {', '.join(missing[:4])}"
+        return False, (f"{counted(len(missing), 'kind')} {agreeing(len(missing), 'has', 'have')} no picture: "
+                       f"{', '.join(missing[:4])}")
     return True, f"{row.get('file')}, {len(body):,} bytes, out of {len(icons)} icons"
 
 

@@ -365,7 +365,46 @@ class Holdings:
         times, totals = _read(files, only, gear=False, bound_into=bound)
         where: list[dict[int, str]] = []
         gear_times, gear_totals = _read(gear_files, only, gear=True, where_into=where)
+        if not gear_times:
+            # No read of what is worn in these days at all - they are before the FIRST one on record: a
+            # drop in them is judged by that first read (block 34, section 11b; the check of 3ac3cd2,
+            # Finding 1: six rows of 10 September read "used: it gave <the other tool>" by no read, where
+            # the first gear read, 35 hours later, holds the tool worn - "put into your gear", as they read
+            # before block 33 kept a past day to its own reads).
+            first = cls.first_gear_read(archive_dir, own=own)
+            if first is not None:
+                where = []
+                gear_times, gear_totals = _read([first], only, gear=True, where_into=where)
         return cls(times, totals, gear_times, gear_totals, bound, where)
+
+    #: How long a look that found no gear read on record stands before it is looked for again.
+    NO_GEAR_READ_AGAIN_SECONDS = 600.0
+
+    @classmethod
+    def first_gear_read(cls, archive_dir: str | Path, *, own: str | Path | None = None) -> Path | None:
+        """The first read of what is worn on record - the earliest account snapshot, of the archive's and
+        this PC's own reads, that holds a worn or socketed row - or None while there is none.  Looked for
+        once and kept: a read taken later is never the first."""
+        import time as _time
+
+        key = (str(archive_dir), str(own or ""))
+        held = _FIRST_GEAR_READ.get(key)
+        if held is not None and (held[1] is not None or _time.monotonic() - held[0] < cls.NO_GEAR_READ_AGAIN_SECONDS):
+            return held[1]
+        roots = [Path(archive_dir) / "market" / "account"] + ([Path(own) / "account"] if own is not None else [])
+        taken: list[tuple[str, str, Path]] = []
+        for root in roots:
+            if not root.is_dir():
+                continue
+            for folder in sorted(p for p in root.iterdir() if p.is_dir()):
+                taken += [(folder.name, Path(path).name, Path(path)) for path in whole_files(folder, recurse=False)]
+        found = None
+        for _day, _name, path in sorted(taken, key=lambda one: (one[0], one[1])):
+            if kept_snapshot(path, "gear", lambda one: _one_read(one, True)) is not None:
+                found = path
+                break
+        _FIRST_GEAR_READ[key] = (_time.monotonic(), found)
+        return found
 
     @classmethod
     def files_over(cls, archive_dir: str | Path, days: Iterable[str], *,
@@ -1201,6 +1240,8 @@ _SNAPSHOTS_HELD = [0]
 #: tests and the truths.
 SNAPSHOTS_READ = [0]
 _SNAPSHOT_LOCK = __import__("threading").Lock()
+#: The first gear read on record, by archive (``Holdings.first_gear_read``): (when looked, the file or None).
+_FIRST_GEAR_READ: dict[tuple[str, str], tuple[float, Path | None]] = {}
 
 
 def kept_snapshot(path: Path, kind: str, read: Any) -> Any:
