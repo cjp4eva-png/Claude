@@ -306,6 +306,140 @@ class HisOwnFilesAreDatedCopies(unittest.TestCase):
         self.assertFalse(kept.dated("drops/drops.jsonl"))
 
 
+class TheListIsReadFromTheNAS(unittest.TestCase):
+    """Block 35, section 3 (the check of 5583e8a, Finding 2): with the keeper's record on this PC lost, the list on
+    the NAS dropped from 11,626 files to 25 for 2.7 minutes and forgot every refused file.  At its first round the
+    keeper reads the manifest on the archive first, and it never writes a shorter one."""
+
+    MANY = 60
+
+    def a_store(self) -> AStore:
+        store = AStore()
+        for n in range(self.MANY):
+            store.put(f"archive/market/account/2026-09-28/{n:06d}-made.jsonl.gz", b"made %d" % n)
+        return store
+
+    def counts_written(self, keeper: Keeper) -> list[int]:
+        """Every manifest the keeper writes, by the number of files it names."""
+        written: list[int] = []
+        real = kept.write_json_atomically
+
+        def writing(path, data, *args, **kwargs):  # noqa: ANN001, ANN002, ANN003, ANN202
+            if Path(path).name == MANIFEST and Path(path).parent == keeper.root:
+                written.append(len(data["files"]))
+            return real(path, data, *args, **kwargs)
+
+        patcher = mock.patch.object(kept, "write_json_atomically", side_effect=writing)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return written
+
+    def refused_drops(self, store: AStore, keeper: Keeper) -> None:
+        store.put("state/drops/drops.jsonl", b"{}\n")                         # shorter: refused
+        store.a_round(keeper)
+        self.assertIn("drops/drops.jsonl", keeper.refused)
+
+    def manifest(self, store: AStore) -> dict:
+        return json.loads((store.nas / MANIFEST).read_text(encoding="utf-8"))
+
+    def check_taken_back(self, store: AStore, before: dict, why: str) -> None:
+        again = store.keeper()
+        written = self.counts_written(again)
+        copied = mock.MagicMock(wraps=kept._copy_hashing)
+        with mock.patch.object(kept, "_copy_hashing", copied):
+            store.a_round(again)
+        self.assertTrue(all(n >= len(before["files"]) for n in written), written)
+        after = self.manifest(store)
+        self.assertEqual(sorted(before["files"]), sorted(after["files"]), "not one file forgotten")
+        self.assertEqual(sorted(before["refused"]), sorted(after["refused"]), "the refusal survives")
+        self.assertIn("drops/drops.jsonl", again.refused)
+        self.assertEqual(0, copied.call_count, "nothing on the archive is copied again")
+        said = [str(c) for c in again.log.info.call_args_list if "read its list from the NAS archive" in str(c)]
+        self.assertEqual(1, len(said), again.log.info.call_args_list)
+        self.assertIn(why, said[0])
+        self.assertEqual(len(before["files"]), len(json.loads((store.state / "market" / "keeper.json")
+                                                             .read_text(encoding="utf-8"))["kept"]),
+                         "the record on this PC is whole again")
+
+    def test_a_lost_record_takes_the_list_on_the_nas(self) -> None:
+        store = self.a_store()
+        keeper = store.keeper()
+        store.a_round(keeper)
+        self.refused_drops(store, keeper)
+        before = self.manifest(store)
+        self.assertEqual(13 + self.MANY, len(before["files"]))
+        (store.state / "market" / "keeper.json").unlink()                        # lost: a reinstall
+        self.check_taken_back(store, before, "record_on_this_pc=missing")
+
+    def test_an_unreadable_record_takes_the_list_on_the_nas(self) -> None:
+        store = self.a_store()
+        keeper = store.keeper()
+        store.a_round(keeper)
+        self.refused_drops(store, keeper)
+        before = self.manifest(store)
+        (store.state / "market" / "keeper.json").write_bytes(b"\x00" * 64)       # broken
+        self.check_taken_back(store, before, "record_on_this_pc=unreadable")
+
+    def test_a_record_naming_fewer_files_takes_the_rest(self) -> None:
+        store = self.a_store()
+        keeper = store.keeper()
+        store.a_round(keeper)
+        self.refused_drops(store, keeper)
+        before = self.manifest(store)
+        record = json.loads((store.state / "market" / "keeper.json").read_text(encoding="utf-8"))
+        record["kept"] = dict(list(record["kept"].items())[:25])
+        record["refused"] = {}
+        (store.state / "market" / "keeper.json").write_text(json.dumps(record), encoding="utf-8")
+        self.check_taken_back(store, before, "record_on_this_pc=25 files")
+
+    def test_a_shorter_write_is_refused_said_once_and_the_next_round_writes_the_full_list(self) -> None:
+        store = self.a_store()
+        keeper = store.keeper()
+        store.a_round(keeper)
+        n = len(self.manifest(store)["files"])
+        # Another keeper writes a longer list to the same archive (a second PC's, one day): this one never knew it.
+        other = AStore()
+        other.put("state/positions/own/LAPTOP/2026-09-29.jsonl", b'{"at":"2026-09-29T20:00:02Z"}\n')
+        stranger = Keeper(store.nas, other.state / "market", log=mock.MagicMock())
+        for part in keeper_parts(other.settings, stranger):
+            stranger.publish(part)
+        longer = len(self.manifest(store)["files"])
+        self.assertGreater(longer, n)
+        written = self.counts_written(keeper)
+        grown = store.files["state/positions/2026-09-29.jsonl"] + b'{"x":7}\n'
+        store.put("state/positions/2026-09-29.jsonl", grown)
+        parts = keeper_parts(store.settings, keeper)
+        keeper.publish(parts[0])                                               # kept-positions: its list is shorter
+        self.assertEqual([], written, "no shorter list was written")
+        self.assertEqual(longer, len(self.manifest(store)["files"]))
+        refusals = [c for c in keeper.log.warning.call_args_list if "refused to write a shorter list" in str(c)]
+        self.assertEqual(1, len(refusals))
+        for part in parts[1:]:                                                 # the next round: the full list, once
+            keeper.publish(part)
+        self.assertEqual([longer], written)
+        self.assertIn("positions/own/LAPTOP/2026-09-29.jsonl", self.manifest(store)["files"])
+        self.assertEqual(sha(grown), self.manifest(store)["files"]["positions/2026-09-29.jsonl"]["sha256"],
+                         "and its own change")
+        store.a_round(keeper)
+        self.assertEqual([longer], written, "nothing more to write")
+        self.assertEqual(1, len([c for c in keeper.log.warning.call_args_list
+                                 if "refused to write a shorter list" in str(c)]), "said once")
+
+    def test_nothing_is_written_before_the_list_on_the_nas_is_read(self) -> None:
+        store = self.a_store()
+        store.a_round(store.keeper())
+        before = (store.nas / MANIFEST).read_bytes()
+        (store.state / "market" / "keeper.json").unlink()
+        again = store.keeper()
+        with mock.patch.object(kept.nas, "look", side_effect=OSError("the NAS does not answer")):
+            for part in keeper_parts(store.settings, again):
+                with self.assertRaises(OSError):
+                    again.publish(part)
+        self.assertEqual(before, (store.nas / MANIFEST).read_bytes())
+        store.a_round(again)                                                   # the NAS answers again
+        self.assertEqual(sorted(json.loads(before)["files"]), sorted(self.manifest(store)["files"]))
+
+
 class TheNASAway(unittest.TestCase):
     def test_it_waits_says_it_once_at_each_end_and_the_missed_files_go_first(self) -> None:
         store = AStore()

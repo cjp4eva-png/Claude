@@ -29,6 +29,12 @@ on the archive as a NEW DATED FILE beside the others, ``<archive>/own/<name>.<UT
 renamed in, read back, listed in the manifest; nothing of that kind is ever refused or overwritten, and the newest
 dated copy is the current one (``newest_copy``).  The records that only grow keep the rule as it was.
 
+The keeper's list is read from the NAS (block 35, section 3; the check of 5583e8a, Finding 2): at its first
+round, before anything is written there, the manifest on the archive is read, and when this PC's record is
+missing, unreadable or names fewer files, the archive's list becomes the record - so a lost record neither
+copies every file again nor forgets a refusal.  The manifest there is never written with fewer files than it
+names: such a write is refused, said once, and the next round writes the full list.
+
 Nothing reads the archive in this block: the viewers read the mirror, which stays as it is.
 """
 
@@ -220,6 +226,14 @@ class Keeper:
         self.pending_since: dict[str, str] = {}
         self.held_at: dict[str, str] = dict(said.get("held_at") or {})
         self._catching_up: tuple[float, int] | None = None
+        #: The list on the archive (block 35, section 3): read once, at the first round, before anything is
+        #: written there; how many files the manifest there names (None until read); whether a short write was
+        #: refused and said (once), so the next round writes the full list whether or not it kept anything.
+        self._nas_list_read = False
+        self._on_the_nas: int | None = None
+        self._manifest_mark: tuple[int, int] | None = None
+        self._short_write_said = False
+        self._manifest_owed = False
 
     def _note_dated(self, name: str, entry: dict[str, Any]) -> None:
         """Remember a kept dated copy as its file's newest when it is newer than the one known."""
@@ -245,11 +259,109 @@ class Keeper:
         return self.state_dir / RECORD
 
     def _read_record(self) -> dict[str, Any]:
+        """Its record on this PC; ``record_was`` says "read", "missing" or "unreadable"."""
         try:
             said = json.loads(self._record_path().read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except FileNotFoundError:
+            self.record_was = "missing"
             return {}
+        except (OSError, ValueError):
+            self.record_was = "unreadable"
+            return {}
+        self.record_was = "read" if isinstance(said, dict) else "unreadable"
         return said if isinstance(said, dict) else {}
+
+    # -- the list on the archive (block 35, section 3) -------------------------------------------
+
+    @staticmethod
+    def _mark_of(path: Path) -> tuple[int, int] | None:
+        try:
+            stat = path.stat()
+        except FileNotFoundError:
+            return None
+        return stat.st_size, stat.st_mtime_ns
+
+    def _read_manifest(self) -> dict[str, Any] | None:
+        """The manifest on the archive, or None when there is none yet (or it does not read); OSError when the NAS
+        does not answer.  Remembers how many files it names and its size and time, so a later write knows the
+        list there without reading it again while nobody else has written it."""
+        def read(root: str) -> Any:
+            path = Path(root) / MANIFEST
+            mark = self._mark_of(path)
+            if mark is None:
+                return None, None
+            try:
+                return json.loads(shared.read_text(path)), mark
+            except ValueError as exc:
+                return exc, mark
+
+        said, mark = nas.look(self.root, read, seconds=FILE_SECONDS)
+        if isinstance(said, ValueError):
+            self.log.warning("the keeper's manifest on the NAS archive does not read %s", fields(
+                file=str(self.root / MANIFEST), error=str(said), note="nothing on the archive is changed for it"))
+            said = None
+        said = said if isinstance(said, dict) else None
+        self._on_the_nas = len(said.get("files") or {}) if said is not None else 0
+        self._manifest_mark = mark
+        return said
+
+    def _files_there(self) -> int:
+        """How many files the manifest on the archive names now: the count this keeper read or wrote while the
+        file is as it left it, read again when anything else has written it since."""
+        mark = nas.look(self.root, lambda root: self._mark_of(Path(root) / MANIFEST), seconds=FILE_SECONDS)
+        if mark is None:
+            self._on_the_nas, self._manifest_mark = 0, None
+            return 0
+        if mark == self._manifest_mark and self._on_the_nas is not None:
+            return self._on_the_nas
+        self._read_manifest()
+        return self._on_the_nas or 0
+
+    def _take_the_nas_list(self, said: dict[str, Any], *, newer_too: bool) -> tuple[int, int]:
+        """The archive's list into the record: every file it names that the record lacks - and, with
+        ``newer_too`` (a record lost or behind), every file the record holds from an older verify - and every
+        refusal it names that the record lacks (never one of his own files - section 2).  Answers (files taken,
+        refusals taken)."""
+        files = said.get("files") if isinstance(said.get("files"), dict) else {}
+        refused = said.get("refused") if isinstance(said.get("refused"), dict) else {}
+        took_files = took_refused = 0
+        with self._lock:
+            for rel, entry in files.items():
+                if not isinstance(entry, dict):
+                    continue
+                mine = self.kept.get(rel)
+                if mine is None or (newer_too and str(mine.get("verified_at") or "") < str(entry.get("verified_at") or "")):
+                    self.kept[rel] = dict(entry)
+                    self._note_dated(rel, self.kept[rel])
+                    took_files += 1
+            for rel, entry in refused.items():
+                if isinstance(entry, dict) and not dated(rel) and rel not in self.refused:
+                    self.refused[rel] = dict(entry)
+                    took_refused += 1
+        return took_files, took_refused
+
+    def _from_the_nas(self) -> None:
+        """At the first round, before anything is written there: the list on the archive.  When this PC's record
+        is missing, unreadable or names fewer files than the manifest there, the manifest's list becomes the
+        record (block 35, section 3; the check of 5583e8a, Finding 2: with the record lost, the manifest on the
+        NAS dropped from 11,626 files to 25 for 2.7 minutes and forgot every refused file for good).  Raises
+        OSError when the NAS does not answer: the part waits, and nothing is written."""
+        if self._nas_list_read:
+            return
+        said = self._read_manifest()
+        self._nas_list_read = True
+        if said is None:
+            return
+        files = said.get("files") if isinstance(said.get("files"), dict) else {}
+        held = len(self.kept)
+        if self.record_was == "read" and held >= len(files):
+            return
+        took_files, took_refused = self._take_the_nas_list(said, newer_too=True)
+        self.log.info("the keeper read its list from the NAS archive %s", fields(
+            record_on_this_pc=self.record_was if self.record_was != "read" else f"{held} files",
+            files_there=len(files), taken=took_files, refused_taken=took_refused,
+            note="the list on the NAS is never written shorter"))
+        self._write_record()
 
     def _write_record(self) -> None:
         with self._lock:
@@ -267,6 +379,7 @@ class Keeper:
     def publish(self, part: Any, *, listing: list[tuple[Path, str]] | None = None) -> PartState:
         """Keep what changed of this part's files; raises OSError when the NAS does not answer."""
         started = time.monotonic()
+        self._from_the_nas()
         state = self.parts.setdefault(part.name, PartState())
         listing = part.files() if listing is None else listing
         pending: list[tuple[int, str, Path, int]] = []
@@ -300,6 +413,8 @@ class Keeper:
                 self.pending_since.pop(part.name, None)
                 self.held_at[part.name] = now
         if not pending:
+            if self._manifest_owed:
+                self.write_manifest()                  # a short write was refused: the full list now
             state.state, state.published_at, state.files, state.bytes = "done", now, len(listing), total
             self._ended_waiting()
             return state
@@ -319,7 +434,7 @@ class Keeper:
             same_now += said == SAME
             state.done = index + 1
         self._write_record()
-        if kept_now or refused_now or same_now:
+        if kept_now or refused_now or same_now or self._manifest_owed:
             self.write_manifest()
         now = self.now().isoformat()
         with self._lock:
@@ -463,8 +578,33 @@ class Keeper:
                 "files": files, "refused": refused}
 
     def write_manifest(self) -> None:
+        """The manifest on the archive - never with fewer files than the one already there (block 35, section 3):
+        such a write is refused and said once, the archive's list is taken into the record, and the next round
+        writes the full list."""
+        self._from_the_nas()
+        there = self._files_there()
         said = self.manifest()
-        nas.look(self.root, lambda p: write_json_atomically(Path(p) / MANIFEST, said), seconds=FILE_SECONDS)
+        count = len(said["files"])
+        if count < there:
+            if not self._short_write_said:
+                self._short_write_said = True
+                self.log.warning("the keeper refused to write a shorter list %s", fields(
+                    files=count, on_the_nas=there,
+                    note="the list on the NAS is never written shorter; the next round writes the full list"))
+            fresh = self._read_manifest()
+            if fresh is not None:
+                self._take_the_nas_list(fresh, newer_too=False)
+                self._write_record()
+            self._manifest_owed = True
+            return
+
+        def write(root: str) -> tuple[int, int] | None:
+            write_json_atomically(Path(root) / MANIFEST, said)
+            return self._mark_of(Path(root) / MANIFEST)
+
+        self._manifest_mark = nas.look(self.root, write, seconds=FILE_SECONDS)
+        self._on_the_nas = count
+        self._manifest_owed = False
 
     # -- waiting, and the words -------------------------------------------------------------------
 
