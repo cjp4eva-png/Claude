@@ -772,12 +772,18 @@ class HistoryStore:
         deleted; the manifest forgets the item - for every source whose lines the file held, so no
         tool calls it "already there" - and keeps a record of it, which ``status`` names until the
         item is whole again.  The forgetting and the record reach the journal before the rename: a
-        run that dies between the two finds the item not read, and meets the file again.  The sentence
-        names the file, where it went, whose lines it held and which tool's line puts them back (history
-        1c: any file, named by the journal or not; nobody is ever told to set a file aside by hand).
+        run that dies between the two finds the item not read, and meets the file again - whose lines it
+        held then comes from the earlier records (history 1d).  The sentence names the file, where it
+        went, whose lines it held and which tool's line puts them back (history 1c: any file, named by
+        the journal or not; nobody is ever told to set a file aside by hand).
         """
         entry = self.manifest.entry(item, kind) or {}
         held = self._held(entry)
+        if not any(int((value or {}).get("lines") or 0) > 0 for value in (entry.get("sources") or {}).values()):
+            # The entry names no source with lines: the item was forgotten already - a run stopped between the
+            # record and the rename left the file under its name (the check of 36f4a6e, Finding 3).  Whose lines
+            # it held is what the earlier records say is still missing, so the sentence and the new record say it.
+            held = self._still_missing(kind, item) or held
         name = f"{kind}/{item}"
         aside = self._aside_name(path) if path.is_file() else None
         self.manifest.forget(item, kind, lasting=True)
@@ -801,17 +807,32 @@ class HistoryStore:
                      f"them back (it skips every item already whole, so the rerun is quick).")
         self._tell(said)
 
+    def _records(self) -> dict[tuple[str, str], list[dict[str, Any]]]:
+        """Every record of a file set aside, and a look's own finds, by (kind, item), oldest to newest."""
+        records: dict[tuple[str, str], list[dict[str, Any]]] = {}
+        for record in self.manifest.set_aside_files() + self.unreadable:
+            records.setdefault((str(record["kind"]), str(record["item"])), []).append(record)
+        return records
+
+    def _still_missing(self, kind: str, item: int | str, records: list[dict[str, Any]] | None = None) -> list[str]:
+        """The sources any record of this item held whose lines are not back yet (``done``)."""
+        if records is None:
+            records = self._records().get((kind, str(item)), [])
+        held = {source for record in records for source in record.get("sources") or ()}
+        return sorted(source for source in held if not self.done(kind, item, source))
+
     def not_whole(self) -> list[dict[str, Any]]:
         """The files set aside (or, to a look, not holding what the journal says) whose items still lack
-        some source's lines: {"kind", "item", "aside", "missing": [sources]}, the newest record of each."""
-        newest: dict[tuple[str, str], dict[str, Any]] = {}
-        for record in self.manifest.set_aside_files() + self.unreadable:
-            newest[(str(record["kind"]), str(record["item"]))] = record
+        some source's lines: {"kind", "item", "aside", "missing": [sources]}, the newest record of each.
+
+        ``missing`` is the union over ALL the item's records, oldest to newest, of the sources not back yet:
+        an item is named until every source any record held is back (history 1d: a newer record that held
+        no source - the file met again after a stop between the record and the rename - hid an older one's)."""
         found = []
-        for (kind, item), record in newest.items():
-            missing = [s for s in record.get("sources") or () if not self.done(kind, item, s)]
+        for (kind, item), records in self._records().items():
+            missing = self._still_missing(kind, item, records)
             if missing:
-                found.append({**record, "missing": missing})
+                found.append({**records[-1], "missing": missing})
         return found
 
     @staticmethod

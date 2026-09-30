@@ -385,6 +385,106 @@ class AnyUnreadableFileIsSetAside(CommandLine, unittest.TestCase):
         self.assertEqual([r["item"] for r in reopened.not_whole()], [str(ITEMS[0])])
 
 
+class AStopInsideASetAside(CommandLine, unittest.TestCase):
+    """History 1d, section 2 (the check of 36f4a6e, Finding 3): a run stopped between a set-aside's record and its
+    rename left the damaged file under its name with the item already forgotten; the next pull set it aside again
+    with no word of whose lines and a record holding no source, and status - reading only the newest record - named
+    nothing while GW2EI's lines were gone."""
+
+    def stopped_between_the_record_and_the_rename(self) -> tuple[Path, Path]:
+        """GW2EI's daily rows imported and saved; daily/<first item> zeroed; a pull's write of it stopped by a hook
+        right after the forgetting and the record reached the journal, before the rename (nothing saved)."""
+        from unittest import mock
+
+        import gw2api.storage as storage
+
+        base = temp_root()
+        (base / "GW2EI").mkdir()
+        db = make_market_db(base / "GW2EI" / "market.db")
+        root = base / "history"
+        import_gw2ei(db, HistoryStore(root), kinds=["daily"], say=Heard(), running=nothing_runs)
+        target = root / "daily" / f"{ITEMS[0]}.jsonl.gz"
+        target.write_bytes(b"\0" * target.stat().st_size)
+
+        class Killed(BaseException):
+            pass
+
+        real = storage.replace_patiently
+
+        def killed_at_the_rename(source, aside, *args, **kwargs):
+            if ".damaged-" in str(aside):
+                raise Killed()
+            return real(source, aside, *args, **kwargs)
+
+        writer = HistoryStore(root, writer="the DataWars2 pull", say=Heard())
+        with mock.patch.object(storage, "replace_patiently", killed_at_the_rename), self.assertRaises(Killed):
+            writer.write("daily", ITEMS[0], "datawars2", [], rows=0, extra={"asked": 1})
+        writer.unlock()                                  # the mark of a run that has ended: the next one takes it
+        journal = (root / "manifest.journal.jsonl").read_text(encoding="utf-8")
+        self.assertIn('{"forget":{"item":"%s","kind":"daily"}}' % ITEMS[0], journal)
+        self.assertIn('"set_aside":{"kind":"daily","item":"%s","sources":["gw2ei"]' % ITEMS[0], journal)
+        self.assertTrue(target.is_file(), "the damaged file still under its own name")
+        return db, root
+
+    def records(self, root: Path) -> list[list[str]]:
+        return [r["sources"] for r in HistoryStore(root).manifest.set_aside_files() if r["item"] == str(ITEMS[0])]
+
+    def test_the_next_pull_names_whose_lines_and_status_names_them_until_the_import_line(self) -> None:
+        from tests.datawars2_standin import StandIn
+
+        db, root = self.stopped_between_the_record_and_the_rename()
+        with StandIn() as site:
+            code, said = self.run_cli("history", "pull-datawars2", "--into", str(root), "--items", str(ITEMS[0]),
+                                      "--site", site.url)
+        self.assertEqual(code, 0, said)
+        aside = list((root / "daily").glob(f"{ITEMS[0]}.jsonl.gz.damaged-*"))
+        self.assertEqual(len(aside), 1)
+        self.assertIn(f"The history file daily/{ITEMS[0]} could not be read (not a gzip file): it was set aside as "
+                      f"daily/{aside[0].name} and the item is read again. It held GW2EI's lines: run the GW2EI import "
+                      f"line again to put them back (it skips every item already whole, so the rerun is quick).", said)
+        self.assertEqual(self.records(root), [["gw2ei"], ["gw2ei"]], "the new record says whose lines")
+        named = (f"  1 file set aside or unreadable: daily/{ITEMS[0]} (GW2EI's lines): run the GW2EI import line again "
+                 f"to put them back.")
+        self.assertIn(named, self.status(root))
+        self.assertEqual([(r["item"], r["missing"]) for r in HistoryStore(root).not_whole()],
+                         [(str(ITEMS[0]), ["gw2ei"])], "a look names it too")
+        code, said = self.run_cli("history", "import-gw2ei", "--db", str(db), "--into", str(root), "--kinds", "daily")
+        self.assertEqual(code, 0, said)
+        self.assertIn("GW2EI import, daily: done in 0 s - 1 item written, 2 already there, 5 rows", said)
+        page = self.status(root)
+        self.assertFalse([l for l in page if "set aside or unreadable" in l], "whole: no longer named")
+        self.assertIn("  daily   GW2EI             3             15   2026-07-28  2026-09-23", page)
+        self.assertEqual(self.records(root), [["gw2ei"], ["gw2ei"]], "both records kept, as history")
+
+    def test_the_next_import_reads_them_back_and_says_whose_they_were(self) -> None:
+        db, root = self.stopped_between_the_record_and_the_rename()
+        code, said = self.run_cli("history", "import-gw2ei", "--db", str(db), "--into", str(root), "--kinds", "daily")
+        self.assertEqual(code, 0, said)
+        self.assertIn("and the item is read again. It held GW2EI's lines: the GW2EI import reads them again.", said)
+        self.assertIn("GW2EI import, daily: done in 0 s - 1 item written, 2 already there, 5 rows", said)
+        self.assertEqual(HistoryStore(root).not_whole(), [])
+
+    def test_a_newer_record_holding_no_source_hides_no_older_one(self) -> None:
+        """A store 36f4a6e left this way (the check's f1-k1-followup.txt): the records [gw2ei] then []."""
+        root = temp_root() / "history"
+        store = HistoryStore(root)
+        for item in ITEMS[:2]:
+            rows = gw2ei_rows("daily", item)
+            store.write("daily", item, "gw2ei", [gw2ei.line_from_row("daily", r) for r in rows], rows=len(rows))
+        store.manifest.forget(ITEMS[0], "daily", lasting=True)
+        for sources in (["gw2ei"], []):
+            store.manifest.note_set_aside({"kind": "daily", "item": str(ITEMS[0]), "sources": sources,
+                                           "at": "2026-09-30T04:47:50Z", "aside": None, "why": "not a gzip file"})
+        store.checkpoint()
+        look = HistoryStore(root)
+        self.assertEqual([(r["item"], r["missing"]) for r in look.not_whole()], [(str(ITEMS[0]), ["gw2ei"])])
+        self.assertIn(f"  1 file set aside or unreadable: daily/{ITEMS[0]} (GW2EI's lines): run the GW2EI import "
+                      f"line again to put them back.", self.status(root))
+        rows = gw2ei_rows("daily", ITEMS[0])
+        store.write("daily", ITEMS[0], "gw2ei", [gw2ei.line_from_row("daily", r) for r in rows], rows=len(rows))
+        self.assertEqual(store.not_whole(), [], "every source any record held is back")
+
+
 class TheWordsAfterAPowerCut(CommandLine, unittest.TestCase):
     """History 1c, section 2 (the check of 17706db, Finding 2): the words said it would happen by itself, and
     the NAS's refusal of the shorter file was said twice."""
