@@ -976,6 +976,13 @@ VAULT_META_DONE = "the {which} meta is done, {current} of {complete}"
 
 _NUMBERS = {1: "one", 2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight",
             9: "nine", 10: "ten"}
+#: What the Daily crafts row says when no plan wants the crafts not done yet: today's list names today's...
+NONE_NEEDS_TODAYS = "none of your projects needs today's {count}"
+#: ...and yesterday's list - before his first login since the reset - names the ones it holds, never
+#: today's (block 36, section 3; the check of cef1e4f, Finding 5; his 46): "yesterday's list: 3 of 5 done
+#: · ... · none of your projects needs those two" - and of one left, "that one".
+NONE_NEEDS_THOSE = "none of your projects needs those {count}"
+NONE_NEEDS_THAT_ONE = "none of your projects needs that one"
 
 
 def _count_words(n: int) -> str:
@@ -1004,12 +1011,14 @@ def before_the_reset(row: dict[str, Any], judged: Any) -> dict[str, Any]:
 
 def daily_crafts(account: Any, names: Mapping[int, Any], store: ProjectStore,
                  plans: Mapping[str, Plan], judged: Any = None) -> dict[str, Any]:
-    """The five the game limits to one a day, and which of them a plan wants."""
+    """The five the game limits to one a day, and which of them a plan wants.  The row knows which list
+    it shows before it words it (block 36, section 3): yesterday's names "those two", today's "today's two"."""
     from ..account import DAILY_CRAFT_ITEMS
 
     if account is None or not account.area_observed("dailycrafting"):
         return {"name": "Daily crafts", "state": NOT_READ, "ok": False,
                 "detail": "the account read has not carried the daily crafting list yet"}
+    yesterdays = judged is not None and bool(getattr(judged, "stale", False))
     done, not_yet = [], []
     for slug, item_id in DAILY_CRAFT_ITEMS.items():
         item = names.get(int(item_id))
@@ -1022,7 +1031,9 @@ def daily_crafts(account: Any, names: Mapping[int, Any], store: ProjectStore,
         said.append("not yet: " + ", ".join(sorted(not_yet)))
         wanted = [w for w in (_needs_it(plans, store, n) for n in not_yet) if w]
         said.append("; ".join(dict.fromkeys(wanted)) if wanted
-                    else f"none of your projects needs today's {_count_words(len(not_yet))}")
+                    else NONE_NEEDS_THAT_ONE if yesterdays and len(not_yet) == 1
+                    else (NONE_NEEDS_THOSE if yesterdays else NONE_NEEDS_TODAYS).format(
+                        count=_count_words(len(not_yet))))
     return before_the_reset({"name": "Daily crafts", "state": f"{len(done)} of {len(DAILY_CRAFT_ITEMS)} done",
                              "ok": True, "detail": " · ".join(said)}, judged)
 
@@ -1406,7 +1417,9 @@ MET = "{count:,} watch condition met"
 MET_MANY = "{count:,} watch conditions met"
 STORE_CHANGE = "{count:,} thing you watch changed in the gem store"
 STORE_CHANGES = "{count:,} things you watch changed in the gem store"
-QUIET_NOTE = "each part opens its own screen · nothing sounds, nothing pops up"
+#: Since block 35 a met watch sounds on the PC he plays on, so the line no longer says nothing sounds (block
+#: 36, section 3; the check of cef1e4f, Finding 4; his approval of these words, 30 September 03:4x).
+QUIET_NOTE = "each part opens its own screen · nothing pops up"
 #: What the store part opens: the Gem store tab with the "watched" filter on.
 OPENS_THE_WATCHED = "gemstore:watched"
 #: ...and the watch part: the Item tab, resting on his watch list (block 34, section 5).

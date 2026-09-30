@@ -554,8 +554,9 @@
   function shown(name) { state.showing = name === "command"; }
 
   // "Since you last looked, 23:00: 2 watch conditions met · nothing new on what
-  // you watch in the gem store".  Each part opens its own screen.  Nothing
-  // sounds and nothing pops up: this line is the whole of how he is told.
+  // you watch in the gem store".  Each part opens its own screen.  Nothing pops
+  // up: this line is how he is told (a met watch also sounds, on the PC he plays
+  // on, since block 35).
   function renderQuiet(quiet) {
     var line = $("cc-quiet");
     if (!line) return;

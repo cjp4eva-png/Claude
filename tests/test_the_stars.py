@@ -155,7 +155,7 @@ class TheStripTests(unittest.TestCase):
         self.assertEqual("gemstore:watched", part["opens"])
         two = next(p for p in command_screen.quiet_line(store=2)["parts"] if p["key"] == "gems")
         self.assertEqual("2 things you watch changed in the gem store", two["words"])
-        self.assertEqual("each part opens its own screen · nothing sounds, nothing pops up", none["note"])
+        self.assertEqual("each part opens its own screen · nothing pops up", none["note"])
 
 
 if __name__ == "__main__":

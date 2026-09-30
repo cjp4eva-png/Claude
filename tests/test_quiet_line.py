@@ -58,9 +58,11 @@ class TheLineTests(unittest.TestCase):
         self.assertEqual(["item:watch-list", "gemstore:watched"], [p["opens"] for p in parts],
                          "the store part opens the Gem store tab with 'watched' on")
 
-    def test_the_note_says_it_neither_sounds_nor_pops_up(self) -> None:
+    def test_the_note_says_nothing_pops_up(self) -> None:
+        # Since block 35 a met watch sounds on the PC he plays on: the note no longer says nothing sounds
+        # (block 36, section 3; his approval of these words, 30 September).
         said = screen.quiet_line()["note"]
-        self.assertEqual("each part opens its own screen · nothing sounds, nothing pops up", said)
+        self.assertEqual("each part opens its own screen · nothing pops up", said)
 
     def test_the_screen_carries_it_under_the_intro(self) -> None:
         from compass.projects import ProjectStore
@@ -93,10 +95,12 @@ class TheBoardIsWhereTheWordsCameFromTests(unittest.TestCase):
 
     def test_and_so_is_the_note(self) -> None:
         # "each part opens its box on the Market screen" became "each part opens
-        # its own screen" (block 13, 5e); the rest is the board's.
+        # its own screen" (block 13, 5e); the board's "nothing sounds, nothing pops
+        # up" lost "nothing sounds" when a met watch began to sound (block 36, 3).
         self.assertIn("each part opens its box on the Market screen", self.board)
         self.assertIn("nothing sounds, nothing pops up", self.board)
-        self.assertTrue(screen.QUIET_NOTE.endswith("nothing sounds, nothing pops up"))
+        self.assertTrue(screen.QUIET_NOTE.endswith("nothing pops up"))
+        self.assertNotIn("nothing sounds", screen.QUIET_NOTE)
 
     def test_and_the_shape_of_the_lead(self) -> None:
         self.assertIn("Since you last looked,", self.board)
