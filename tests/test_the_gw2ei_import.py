@@ -139,6 +139,101 @@ class TheImport(unittest.TestCase):
             connection.close()
 
 
+class ADamagedFileIsSetAside(unittest.TestCase):
+    """History 1b, section 1 (the check of caffc04, Finding 2): a power cut's file stopped every later run."""
+
+    SHAPES = (("zeros", lambda b: b"\0" * len(b)), ("half", lambda b: b[: len(b) // 2]), ("empty", lambda b: b""))
+
+    def killed_mid_hourly(self, base: Path) -> tuple[Path, Path, Path]:
+        """A run killed while it wrote the hourly table: daily saved, two hourly items only in the journal."""
+        (base / "GW2EI").mkdir()
+        db = make_market_db(base / "GW2EI" / "market.db")
+        root, nas = base / "history", base / "nas"
+
+        class Killed(Exception):
+            pass
+
+        def say(text: str) -> None:
+            if text.startswith("GW2EI import, hourly: 2 of 3"):
+                raise Killed()                         # no finally runs: nothing saves the manifest
+
+        store = HistoryStore(root, nas=nas, writer="the GW2EI import")
+        with self.assertRaises(Killed):
+            import_gw2ei(db, store, say=say, running=nothing_runs, every=1)
+        self.assertTrue((root / "manifest.journal.jsonl").is_file())
+        # A killed process leaves its mark naming a process that has ended.
+        import json
+        import subprocess
+        import sys
+
+        ended = subprocess.run([sys.executable, "-c", "import os; print(os.getpid())"], capture_output=True, text=True)
+        (root / "writing.lock").write_text(json.dumps({"tool": "the GW2EI import", "pid": int(ended.stdout),
+                                                       "since": "2026-09-29T20:00:00Z"}), encoding="utf-8")
+        return db, root, nas
+
+    def test_each_shape_is_set_aside_and_the_next_run_completes(self) -> None:
+        from unittest import mock
+
+        from compass.cli import main
+
+        for shape, damage in self.SHAPES:
+            with self.subTest(shape=shape):
+                base = temp_root()
+                db, root, nas = self.killed_mid_hourly(base)
+                target = root / "hourly" / f"{ITEMS[1]}.jsonl.gz"
+                nas_before = sha256_of(nas / "hourly" / f"{ITEMS[1]}.jsonl.gz")
+                spoiled = damage(target.read_bytes())
+                target.write_bytes(spoiled)
+                out = io.StringIO()
+                with mock.patch("compass.history.gw2ei.running_programs", nothing_runs), \
+                        contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                    code = main(["history", "import-gw2ei", "--db", str(db), "--into", str(root), "--nas", str(nas)])
+                said = out.getvalue()
+                self.assertEqual(code, 0, said)
+                aside = list((root / "hourly").glob(f"{ITEMS[1]}.jsonl.gz.damaged-*"))
+                self.assertEqual(len(aside), 1)
+                self.assertEqual(aside[0].read_bytes(), spoiled, "its bytes intact")
+                sentence = (f"The history file hourly/{ITEMS[1]} did not hold what the manifest's journal says (a "
+                            f"power cut or a stopped run): it was set aside as hourly/{aside[0].name} and the item is "
+                            f"read again.")
+                self.assertIn(sentence, said)
+                self.assertIn(sentence, (root / "logs" / "import-gw2ei.log").read_text(encoding="utf-8"))
+                self.assertIn("GW2EI import, hourly: 3 of 3 items (1 already there)", said)
+                store = HistoryStore(root)
+                rows = gw2ei_rows("hourly", ITEMS[1])
+                self.assertEqual(len(store.lines("hourly", ITEMS[1])), len(rows), "the item read again")
+                self.assertTrue(store.done("hourly", ITEMS[1], "gw2ei", rows=len(rows)))
+                self.assertEqual(sha256_of(nas / "hourly" / f"{ITEMS[1]}.jsonl.gz"), nas_before,
+                                 "the NAS copy left as it was; the fresh file is the same bytes")
+                self.assertFalse((root / "writing.lock").exists())
+
+    def test_a_damaged_file_the_journal_does_not_name_stops_with_its_name(self) -> None:
+        """Past the journal's net - a file saved in the manifest long ago - the tool stops with a sentence."""
+        from unittest import mock
+
+        from compass.cli import main
+        from tests.datawars2_standin import StandIn
+
+        base = temp_root()
+        (base / "GW2EI").mkdir()
+        db = make_market_db(base / "GW2EI" / "market.db")
+        root = base / "history"
+        import_gw2ei(db, HistoryStore(root), kinds=["daily"], say=Heard(), running=nothing_runs)
+        target = root / "daily" / f"{ITEMS[0]}.jsonl.gz"
+        target.write_bytes(b"\0" * 64)
+        out = io.StringIO()
+        with StandIn() as site, mock.patch.dict(os.environ, {"NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"}), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = main(["history", "pull-datawars2", "--into", str(root), "--items", str(ITEMS[0]),
+                         "--site", site.url])
+        sentence = f"The history file {target} cannot be read (not a gzip file); set it aside and run the line again."
+        self.assertEqual(code, 1)
+        self.assertIn(f"[fail] {sentence}", out.getvalue())
+        self.assertNotIn("Something unexpected", out.getvalue())
+        self.assertIn(sentence, (root / "logs" / "pull-datawars2.log").read_text(encoding="utf-8"))
+        self.assertFalse((root / "writing.lock").exists())
+
+
 class TheRefusals(unittest.TestCase):
     def setUp(self) -> None:
         self.base = temp_root()

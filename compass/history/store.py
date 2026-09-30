@@ -33,14 +33,21 @@ over the same source leaves every file byte for byte as it was.
 
 The manifest says, per item, kind and source, the first and last moment, the
 lines, the source's row count when it was read, and when; per file, its bytes and
-sha256.  It is saved whole every few hundred items, and every write between two
+sha256.  It is saved whole every two thousand items, and every write between two
 saves is appended to manifest.journal.jsonl first, so a run stopped at any moment
 loses nothing it wrote and continues where it was.
+
+A file is forced to the disk before it takes its name, and its journal line comes
+after that, so even a power cut leaves every named file whole (history 1b).  As a
+second net, a tool opening the store checks the files the journal names against
+their sha256; one that does not match is set aside beside itself as
+<name>.damaged-<UTC time>, its bytes kept, and its item is read again into a fresh
+file.  A file that still does not read stops the tool with a sentence naming it.
 
 With a NAS folder named, every file is copied there as it is finished, beside a
 manifest of its own, checked by size and sha256 before it takes the name, and
 never removed or replaced by a file holding less (item 184: the NAS is the
-permanent record).
+permanent record).  A damaged file's NAS copy is left as it is.
 """
 
 from __future__ import annotations
@@ -53,9 +60,12 @@ import json
 import os
 import re
 import shutil
+import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping
+
+from gw2api.errors import GW2Error
 
 from ..words import counted
 
@@ -185,6 +195,8 @@ def write_lines(path: Path, lines: Iterable[Mapping[str, Any]]) -> tuple[str, in
             if chunk:
                 packed.write(b"".join(chunk))
         size = raw.tell()
+        raw.flush()
+        os.fsync(raw.fileno())                     # on the disk before it takes its name (history 1b)
     from gw2api.storage import replace_patiently
 
     replace_patiently(temporary, path)
@@ -207,11 +219,32 @@ class _Hashing(io.RawIOBase):
         return self.raw.write(data)
 
 
+class UnreadableFile(GW2Error):
+    """A history file that is not what the store writes; the sentence names it and says what to do."""
+
+
 def read_lines(path: Path) -> list[dict[str, Any]]:
+    """Every line of one file; no file is no lines.  A file that is not what the store writes
+    (zeros, half a file, an empty file, bad bytes) raises a sentence naming it, never a bare
+    traceback: the store never writes an empty file, since even no lines have a gzip header."""
     if not path.is_file():
         return []
-    with gzip.open(path, "rt", encoding="utf-8") as handle:
-        return [json.loads(line) for line in handle if line.strip()]
+    why = ""
+    try:
+        if path.stat().st_size == 0:
+            why = "it is empty"
+        else:
+            with gzip.open(path, "rt", encoding="utf-8") as handle:
+                return [json.loads(line) for line in handle if line.strip()]
+    except gzip.BadGzipFile as exc:
+        why = "not a gzip file" if "Not a gzipped file" in str(exc) else "its packed bytes are damaged"
+    except EOFError:
+        why = "it ends too soon"
+    except zlib.error:
+        why = "its packed bytes are damaged"
+    except (ValueError, UnicodeDecodeError):
+        why = "a line in it is not whole"
+    raise UnreadableFile(f"The history file {path} cannot be read ({why}); set it aside and run the line again.")
 
 
 # ----------------------------------------------------------------- manifest --
@@ -388,13 +421,26 @@ class NasCopy:
             getattr(self.log, level)("%s", message)
 
     def held(self, kind: str, item: int | str, target: Path) -> tuple[int, int] | None:
-        """(lines, fields) of the NAS's file, from its manifest while the size agrees, else read."""
+        """(lines, fields) of the NAS's file, from its manifest while the size agrees, else read.
+
+        A NAS file that does not read is set aside beside itself (<name>.damaged-<UTC time>,
+        every byte kept) and counts as not there: the NAS is never left holding less than a
+        good copy, and nothing on it is ever deleted."""
         if not target.is_file():
             return None
         entry = self.manifest.entry(item, kind)
         if entry and int(entry.get("bytes") or -1) == target.stat().st_size:
             return int(entry.get("lines") or 0), int(entry.get("fields") or 0)
-        lines = read_lines(target)
+        try:
+            lines = read_lines(target)
+        except UnreadableFile:
+            from gw2api.storage import replace_patiently
+
+            aside = HistoryStore._aside_name(target)
+            replace_patiently(target, aside)
+            self._say("warning", f"The NAS copy of {kind}/{target.name} could not be read: it was set aside as "
+                                 f"{kind}/{aside.name} and a good copy takes its place.")
+            return None
         return len(lines), sum(richness(line) for line in lines)
 
     def copy(self, kind: str, item: int | str, local: Path, entry: Mapping[str, Any]) -> bool:
@@ -472,6 +518,9 @@ class Written:
 
 #: The mark of the one tool writing a store.
 LOCK = "writing.lock"
+#: The tool that writes each source's lines, and the source's name, as a sentence says them.
+TOOL_OF = {"gw2ei": "the GW2EI import", "datawars2": "the DataWars2 pull"}
+SOURCE_WORDS = {"gw2ei": "GW2EI", "datawars2": "DataWars2"}
 
 
 class StoreBusy(RuntimeError):
@@ -482,18 +531,38 @@ class HistoryStore:
     """The store at one root, and its NAS copy when one is named."""
 
     def __init__(self, root: str | os.PathLike[str], *, nas: str | os.PathLike[str] | None = None,
-                 log: Any = None, now: Callable[[], str] = _now) -> None:
+                 log: Any = None, now: Callable[[], str] = _now, writer: str = "",
+                 say: Callable[[str], None] | None = None) -> None:
+        """The store at ``root``.  ``writer`` names the tool that will write it: the store is
+        marked as that tool's before anything is read, and only a writer sets damaged files
+        aside (a look such as ``status`` changes nothing).  ``say`` puts a sentence on the
+        screen and in the tool's log; without it, sentences go to ``log``."""
         self.root = refuse_outside_the_guard(root, "a history store")
+        nas_root = refuse_outside_the_guard(nas, "a NAS copy of the history store") if nas else None
         self.log = log
         self.now = now
+        self.say = say
         self._locked: Path | None = None
-        self.manifest = Manifest(self.root, log=log)
-        if self.manifest.broken:
-            raise ValueError(f"the manifest of the history store at {self.root} does not read and has no whole "
-                             f"copy ({self.manifest.broken}); nothing is written over it")
-        self.redo = self._files_behind_their_journal()
-        self.nas = NasCopy(refuse_outside_the_guard(nas, "a NAS copy of the history store"), log=log) \
-            if nas else None
+        if writer:
+            self.lock(writer)
+        try:
+            self.manifest = Manifest(self.root, log=log)
+            if self.manifest.broken:
+                raise ValueError(f"the manifest of the history store at {self.root} does not read and has no "
+                                 f"whole copy ({self.manifest.broken}); nothing is written over it")
+            #: The files set aside when the store opened: [(kind/item, the name they were given)].
+            self.set_aside: list[tuple[str, str]] = []
+            self.redo = self._files_behind_their_journal()
+            self.nas = NasCopy(nas_root, log=log) if nas_root else None
+        except BaseException:
+            self.unlock()
+            raise
+
+    def _tell(self, sentence: str) -> None:
+        if self.say is not None:
+            self.say(sentence)
+        elif self.log is not None:
+            self.log.warning("%s", sentence)
 
     def lock(self, tool: str) -> None:
         """One tool writes a store at a time.
@@ -540,11 +609,14 @@ class HistoryStore:
         """The files written since the last manifest save that do not hold what the journal says.
 
         A stop - Ctrl+C, a closed window, a crash of the program - loses nothing: every file
-        is renamed into place before its journal line is written.  A power cut can still
-        leave a renamed file whose bytes never reached the disk; its journal line would
-        then call the item done.  So the entries the journal gave back (at most one save's
-        worth) are checked against their files' sha256 when a store opens, and an item whose
-        file does not match is read again by the run.
+        is on the disk and renamed into place before its journal line is written.  Should a
+        power cut or a failing disk still leave a file that does not hold what its journal
+        line says, the entries the journal gave back (at most one save's worth) are checked
+        against their files' sha256 when a store opens.  A writer sets such a file aside,
+        beside itself as <name>.damaged-<UTC time> with every byte kept (history 1b: the
+        re-read used to open the damaged file to merge into it, and stopped there on every
+        run), and forgets the item so it is read again into a fresh file; each source's lines
+        come back when that source's tool runs.  A look (no writer) only leaves the item out.
         """
         redo: list[str] = []
         for item, kind in dict.fromkeys(self.manifest.from_journal):
@@ -552,14 +624,44 @@ class HistoryStore:
             if not entry.get("sha256"):
                 continue
             path = self.root / entry["file"]
-            if path.is_file() and path.stat().st_size == int(entry.get("bytes") or -1)                     and sha256_of(path) == entry["sha256"]:
+            if path.is_file() and path.stat().st_size == int(entry.get("bytes") or -1) \
+                    and sha256_of(path) == entry["sha256"]:
                 continue
             self.manifest.forget(item, kind)
             redo.append(f"{kind}/{item}")
-            if self.log is not None:
-                self.log.warning("%s", f"the history file {kind}/{item} does not hold what the manifest's journal "
-                                       f"says (a stop before it reached the disk); the run reads that item again")
+            if self._locked is None:
+                continue
+            name = f"{kind}/{item}"
+            if path.is_file():
+                aside = self._aside_name(path)
+                from gw2api.storage import replace_patiently
+
+                replace_patiently(path, aside)
+                self.set_aside.append((name, f"{kind}/{aside.name}"))
+                said = (f"The history file {name} did not hold what the manifest's journal says (a power cut or a "
+                        f"stopped run): it was set aside as {kind}/{aside.name} and the item is read again.")
+            else:
+                said = (f"The history file {name} that the manifest's journal names is not there (a power cut or a "
+                        f"stopped run): the item is read again.")
+            sources = [source for source in sorted(entry.get("sources") or {})]
+            if len(sources) == 1:
+                said += f" It held {SOURCE_WORDS.get(sources[0], sources[0])}'s lines: {TOOL_OF.get(sources[0])} " \
+                        f"reads them again."
+            elif sources:
+                said += (f" It held lines from {' and '.join(SOURCE_WORDS.get(s, s) for s in sources)}: "
+                         f"{' and '.join(TOOL_OF.get(s, s) for s in sources)} each read theirs again.")
+            self._tell(said)
         return redo
+
+    @staticmethod
+    def _aside_name(path: Path) -> Path:
+        stamp = _dt.datetime.now(_dt.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        aside = path.with_name(f"{path.name}.damaged-{stamp}")
+        n = 1
+        while aside.exists():
+            n += 1
+            aside = path.with_name(f"{path.name}.damaged-{stamp}-{n}")
+        return aside
 
     def file(self, kind: str, item: int | str) -> Path:
         if kind not in KINDS:

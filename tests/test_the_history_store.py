@@ -21,7 +21,7 @@ from pathlib import Path
 
 from compass.history import datawars2, gw2ei
 from compass.history.store import (COMMON, TWINS, HistoryStore, OutsideTheTestFolder, at_key, moment, read_lines,
-                                   sha256_of)
+                                   sha256_of, write_lines)
 
 from tests.compass_support import temp_root
 from tests.history_fixture import ITEMS, dw2_records, gw2ei_rows
@@ -274,14 +274,64 @@ class AStopLosesNothing(unittest.TestCase):
         self.assertEqual(len(list(root.glob("manifest.json.broken-*"))), 1, "every byte of the cut one kept")
         self.assertEqual((root / "manifest.json").read_bytes()[:20], whole[:20])
 
-    def test_a_file_that_never_reached_the_disk_is_read_again(self) -> None:
+    def test_a_file_that_never_reached_the_disk_is_set_aside_and_read_again(self) -> None:
+        """History 1b, section 1: the re-read used to merge into the damaged file and stop there, every run."""
+        for shape, damage in (("zeros", lambda b: b"\0" * len(b)), ("half", lambda b: b[: len(b) // 2]),
+                              ("empty", lambda b: b"")):
+            with self.subTest(shape=shape):
+                root = temp_root() / "history"
+                fill(HistoryStore(root), items=ITEMS[:1])                   # stopped before the manifest's save
+                damaged = root / "hourly" / f"{ITEMS[0]}.jsonl.gz"
+                spoiled = damage(damaged.read_bytes())
+                damaged.write_bytes(spoiled)                               # what a power cut can leave
+                heard: list[str] = []
+                reopened = HistoryStore(root, writer="the GW2EI import", say=heard.append)
+                self.assertEqual(reopened.redo, [f"hourly/{ITEMS[0]}"])
+                self.assertFalse(reopened.done("hourly", ITEMS[0], "gw2ei"))
+                self.assertTrue(reopened.done("minute", ITEMS[0], "gw2ei"))
+                self.assertFalse(damaged.exists(), "moved aside, not left to be merged into")
+                aside = list((root / "hourly").glob(f"{ITEMS[0]}.jsonl.gz.damaged-*"))
+                self.assertEqual(len(aside), 1)
+                self.assertEqual(aside[0].read_bytes(), spoiled, "every byte kept")
+                self.assertEqual(heard, [
+                    f"The history file hourly/{ITEMS[0]} did not hold what the manifest's journal says (a power cut "
+                    f"or a stopped run): it was set aside as hourly/{aside[0].name} and the item is read again. It "
+                    f"held GW2EI's lines: the GW2EI import reads them again."])
+                rows = gw2ei_rows("hourly", ITEMS[0])                      # the re-read goes through
+                said = reopened.write("hourly", ITEMS[0], "gw2ei", [gw2ei.line_from_row("hourly", r) for r in rows],
+                                      rows=len(rows))
+                self.assertEqual((said.added, said.lines), (len(rows), len(rows)))
+                reopened.checkpoint()
+                reopened.unlock()
+                self.assertTrue(HistoryStore(root).done("hourly", ITEMS[0], "gw2ei", rows=len(rows)))
+
+    def test_a_look_sets_nothing_aside(self) -> None:
         root = temp_root() / "history"
         fill(HistoryStore(root), items=ITEMS[:1])
-        (root / "hourly" / f"{ITEMS[0]}.jsonl.gz").write_bytes(b"\0" * 64)   # what a power cut can leave
-        reopened = HistoryStore(root)
-        self.assertEqual(reopened.redo, [f"hourly/{ITEMS[0]}"])
-        self.assertFalse(reopened.done("hourly", ITEMS[0], "gw2ei"))
-        self.assertTrue(reopened.done("minute", ITEMS[0], "gw2ei"))
+        damaged = root / "raw" / f"{ITEMS[0]}.jsonl.gz"
+        damaged.write_bytes(b"\0" * 64)
+        look = HistoryStore(root)                                          # status, say: no writer
+        self.assertEqual(look.redo, [f"raw/{ITEMS[0]}"])
+        self.assertTrue(damaged.exists())
+        self.assertEqual(list(root.rglob("*.damaged-*")), [])
+
+    def test_a_damaged_file_says_which_file_and_what_to_do(self) -> None:
+        from compass.history.store import UnreadableFile, read_lines
+
+        root = temp_root()
+        good = root / "good.jsonl.gz"
+        write_lines(good, [{"at": "2026-07-28", "source": "gw2ei", "x": 1}] * 50)
+        whole = good.read_bytes()
+        for why, spoiled in (("not a gzip file", b"\0" * 64), ("it ends too soon", whole[: len(whole) // 2]),
+                             ("it is empty", b""), ("a line in it is not whole",
+                                                    gzip.compress(b'{"at": "2026-07-28", "sou', mtime=0))):
+            with self.subTest(why=why):
+                bad = root / "bad.jsonl.gz"
+                bad.write_bytes(spoiled)
+                with self.assertRaises(UnreadableFile) as said:
+                    read_lines(bad)
+                self.assertEqual(str(said.exception), f"The history file {bad} cannot be read ({why}); set it aside "
+                                                      f"and run the line again.")
 
 
 class OneToolAtATime(unittest.TestCase):

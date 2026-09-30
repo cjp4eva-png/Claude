@@ -2643,7 +2643,7 @@ def cmd_history_import_gw2ei(args: argparse.Namespace) -> int:
     GW2EI closed."""
     from .history.gw2ei import Refused, import_gw2ei
     from .history.logbook import close, tool_log
-    from .history.store import KINDS, HistoryStore, StoreBusy
+    from .history.store import KINDS, HistoryStore, StoreBusy, UnreadableFile, refuse_outside_the_guard
 
     kinds = [k.strip() for k in str(args.kinds).split(",") if k.strip()]
     unknown = [k for k in kinds if k not in KINDS]
@@ -2652,22 +2652,28 @@ def cmd_history_import_gw2ei(args: argparse.Namespace) -> int:
         return 2
     items = [int(i) for i in str(args.items).split(",") if i.strip()] if args.items else None
     root = Path(args.into)
-    store = HistoryStore(root, nas=args.nas or None)          # refused outside the tests' folder, before a write
-    try:
-        store.lock("the GW2EI import")
-    except StoreBusy as exc:
-        print(f"{BAD} {exc}")
-        return 1
+    if args.nas:
+        refuse_outside_the_guard(args.nas, "a NAS copy of the history store")
+    # The tool's log first (refused outside the tests' folder before anything is made): what the store
+    # says as it opens - a damaged file set aside - lands in the log as well as on the screen (history 1b).
     log, say = tool_log(root, "import-gw2ei")
-    store.log = log
-    if store.nas is not None:
-        store.nas.log = log
     say(f"GW2EI import into {root}" + (f", a copy of every file to {args.nas}" if args.nas else "")
         + f"; reading {args.db} read only")
+    try:
+        store = HistoryStore(root, nas=args.nas or None, log=log, say=say, writer="the GW2EI import")
+    except StoreBusy as exc:
+        log.error("%s", exc)
+        print(f"{BAD} {exc}")
+        close(log)
+        return 1
     try:
         import_gw2ei(args.db, store, kinds=kinds, items=items, say=say)
     except Refused as exc:
         say(f"refused: {exc}")
+        print(f"{BAD} {exc}")
+        return 1
+    except UnreadableFile as exc:
+        log.error("%s", exc)
         print(f"{BAD} {exc}")
         return 1
     except KeyboardInterrupt:
@@ -2690,7 +2696,7 @@ def cmd_history_pull_datawars2(args: argparse.Namespace) -> int:
     from .history.datawars2 import item_list, pull_datawars2
     from .history.logbook import close, tool_log
     from .history.status import ITEMS_FILE
-    from .history.store import HistoryStore, StoreBusy
+    from .history.store import HistoryStore, StoreBusy, UnreadableFile, refuse_outside_the_guard
 
     if args.seconds_between < 1.0:
         print(f"{BAD} the pull never asks faster than one request a second "
@@ -2700,7 +2706,9 @@ def cmd_history_pull_datawars2(args: argparse.Namespace) -> int:
         print(f"{BAD} at least one item a request (--per-request {args.per_request})")
         return 2
     root = Path(args.into)
-    store = HistoryStore(root, nas=args.nas or None)          # refused outside the tests' folder, before a write
+    refuse_outside_the_guard(root, "a history store")
+    if args.nas:
+        refuse_outside_the_guard(args.nas, "a NAS copy of the history store")
     if args.all:
         prices = Path(args.prices) if args.prices else Path(load_settings(args.config).storage.directory) \
             / "market" / "prices"
@@ -2711,21 +2719,21 @@ def cmd_history_pull_datawars2(args: argparse.Namespace) -> int:
             return 1
     else:
         items, snapshot = [int(i) for i in str(args.items).split(",") if i.strip()], "the items named"
+    # The tool's log first: what the store says as it opens lands in it (history 1b).
+    log, say = tool_log(root, "pull-datawars2")
+    say(f"DataWars2 pull into {root}" + (f", a copy of every file to {args.nas}" if args.nas else "")
+        + f"; the item list: {snapshot}; asking {args.site}")
     try:
-        store.lock("the DataWars2 pull")
+        store = HistoryStore(root, nas=args.nas or None, log=log, say=say, writer="the DataWars2 pull")
     except StoreBusy as exc:
+        log.error("%s", exc)
         print(f"{BAD} {exc}")
+        close(log)
         return 1
     if args.all:
         write_json_atomically(root / ITEMS_FILE, {
             "what": "the item list the DataWars2 pull was pointed at: every item of the newest prices snapshot",
             "snapshot": snapshot, "taken_at": _dtm.datetime.now(_dtm.timezone.utc).isoformat(), "items": items})
-    log, say = tool_log(root, "pull-datawars2")
-    store.log = log
-    if store.nas is not None:
-        store.nas.log = log
-    say(f"DataWars2 pull into {root}" + (f", a copy of every file to {args.nas}" if args.nas else "")
-        + f"; the item list: {snapshot}; asking {args.site}")
     try:
         said = pull_datawars2(store, items, per_request=args.per_request, seconds_between=args.seconds_between,
                               say=say, base=args.site, note=lambda text: log.info("%s", text))
@@ -2737,6 +2745,10 @@ def cmd_history_pull_datawars2(args: argparse.Namespace) -> int:
                    + (f" ({store.nas.down})" if store.nas.down else "")))
             for sentence in store.nas.refused + store.nas.failed:
                 say(f"  {sentence}")
+    except UnreadableFile as exc:
+        log.error("%s", exc)
+        print(f"{BAD} {exc}")
+        return 1
     except KeyboardInterrupt:
         say("Stopped. Every item pulled so far is kept; the same line again continues at the next one.")
         raise
