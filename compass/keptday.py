@@ -180,6 +180,8 @@ class Inputs:
     cannot_sell: Any = None
     alerts: Alerts | None = None
     have_sound: Any = None
+    #: What each thing's own description says is done with it (``drops.way_of``; block 36, section 1).
+    ways: Mapping[int, str] = dataclasses.field(default_factory=dict)
 
 
 def hearing_of(event: Event) -> str | None:
@@ -515,7 +517,7 @@ class KeptDay:
         siblings = [one.base for one in self.by_second.get(entry.at, ())]
         same = _Bases(self.by_thing.get((entry.base.entity_kind, entry.base.entity_id), ()))
         verdict = classify(entry.base, siblings=siblings, holdings=inputs.holdings, item_types=inputs.types,
-                           same_item=same, trading_post=inputs.post, recipes=inputs.recipes)
+                           same_item=same, trading_post=inputs.post, recipes=inputs.recipes, item_ways=inputs.ways)
         event = entry.base
         if inputs.holdings is not None and _arrived_bound(event, inputs.holdings):
             event = as_unsellable(event)

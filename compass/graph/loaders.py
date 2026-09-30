@@ -87,6 +87,12 @@ class ReferenceData:
     mastery_names: list[tuple[str, int, int, str]] = field(default_factory=list)
     versions: dict[str, str] = field(default_factory=dict)
     recipes_by_ingredient: dict[int, list[Recipe]] = field(default_factory=dict)
+    #: What each thing's own description says is done with it, where it says so: "opened" (a chest the
+    #: game files as a Gizmo or a Consumable: "Double-click to open.") or "salvaged" (a Trophy described
+    #: "Salvage Item") - ``drops.way_of``, read in the same pass as the items (block 36, section 1).  Only
+    #: the things whose words say one of the two are held: 1,436 of 74,284 on 30 September (1,342
+    #: Containers, 14 Gizmos, 1 Consumable, 79 Trophies); the load took no longer, and 0.1 MB more.
+    ways: dict[int, str] = field(default_factory=dict)
     _by_name: dict[str, list[int]] = field(default_factory=dict)
 
     def find_mastery(self, requirement: str) -> tuple[int, int, str] | None:
@@ -147,13 +153,19 @@ class ReferenceData:
             raise FileNotFoundError(
                 f"item data is not loaded ({items_file} is missing) - run 'python -m compass refresh api-items'"
             )
+        from ..drops import way_of
+
         items: dict[int, Item] = {}
+        ways: dict[int, str] = {}
         for row in read_rows(items_file):
             try:
                 item = Item.from_payload(row)
             except (KeyError, TypeError, ValueError):
                 continue
             items[item.id] = item
+            way = way_of(row.get("description"))
+            if way:
+                ways[item.id] = way
 
         recipes_by_output: dict[int, list[Recipe]] = {}
         recipes_by_ingredient: dict[int, list[Recipe]] = {}
@@ -217,7 +229,7 @@ class ReferenceData:
                    recipes_by_ingredient=recipes_by_ingredient,
                    currencies=currencies, currency_icons=currency_icons,
                    blacklist=blacklist, daily_slugs=daily_slugs,
-                   mastery_names=mastery_names, versions=versions)
+                   mastery_names=mastery_names, versions=versions, ways=ways)
         for item in items.values():
             data._by_name.setdefault(item.name.lower(), []).append(item.id)
         return data

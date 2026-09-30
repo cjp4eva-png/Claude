@@ -188,6 +188,38 @@ CONTAINER = "Container"
 #: thing whose type is not on record only says what it came out of.
 OPENED_FROM = ("Container",)
 SALVAGED_FROM = ("Weapon", "Armor", "Trinket", "Back", "Bag")
+#: ...and by the record's own words, whatever the type (block 36, section 1; the check of cef1e4f,
+#: Finding 1; his 42): a chest, box or bag the game files as a Gizmo or a Consumable begins its
+#: description "Double-click to open." ("Castora: Hero's Choice Chest", a Gizmo: "Double-click to
+#: open.\nContains materials from Castora."), and a salvage item the game files as a Trophy is
+#: described "Salvage Item" ("Salvageable Hide", 22331; "Mostly-Digested Boots" with a line of flavour
+#: under it).  The first sentence whole: "Double-click to open the Mystic Forge.", "... a rift to the
+#: Mists." and "... a carton of rotten eggs." open no box.
+OPENS_WORDS = "Double-click to open."
+SALVAGE_WORDS = "Salvage Item"
+OPENED, SALVAGED, USED = "opened", "salvaged", "used"
+
+
+def way_of(description: Any) -> str:
+    """What an item's own description says is done with it: OPENED, SALVAGED, or "" (block 36, section 1).
+    Read once for every item, with the reference (``graph.loaders.ReferenceData.ways``)."""
+    first = str(description or "").split("\n", 1)[0].strip()
+    if first == SALVAGE_WORDS:
+        return SALVAGED
+    if first == OPENS_WORDS or first.startswith(OPENS_WORDS + " "):
+        return OPENED
+    return ""
+
+
+def verb_of(kind: str, way: str = "") -> str:
+    """THE rule for the verb of the "from" cell (block 36, section 1): "opened" for a Container and for a
+    thing whose description says it opens; "salvaged" for gear and for a thing described "Salvage Item";
+    "used" for any other thing of a known type; "" where the type is not on record."""
+    if kind in OPENED_FROM or way == OPENED:
+        return OPENED
+    if kind in SALVAGED_FROM or way == SALVAGED:
+        return SALVAGED
+    return USED if kind else ""
 
 #: What a plan line says when the drop feed has seen the thing arrive.
 SEEN_IN_GAME = "seen in game {when}"
@@ -1584,12 +1616,14 @@ def _came_out_of_it(event: Event, siblings: Sequence[Event]) -> list[Event]:
 def classify(event: Event, *, siblings: Sequence[Event] = (), holdings: Holdings | None = None,
              item_types: Mapping[int, str] | None = None,
              now: _dt.datetime | None = None, same_item: Sequence[Event] | None = None,
-             trading_post: "TradingPost | None" = None, recipes: "Makers | None" = None) -> Verdict:
+             trading_post: "TradingPost | None" = None, recipes: "Makers | None" = None,
+             item_ways: Mapping[int, str] | None = None) -> Verdict:
     """What this row is.  Never a guess: where the rows do not say, it says so.
 
     ``siblings`` are the rows around it (at least those of its own second);
     ``same_item`` the day's rows of the same thing, for a slot change's other
-    half - the siblings when not given."""
+    half - the siblings when not given; ``item_ways`` what each thing's own
+    description says is done with it (``way_of``; block 36, section 1)."""
     day_rows = siblings if same_item is None else same_item
     if event.is_move:
         return Verdict(KIND_MOVE, says=MOVED, confirmed=False,
@@ -1602,7 +1636,7 @@ def classify(event: Event, *, siblings: Sequence[Event] = (), holdings: Holdings
         return traded
 
     if event.entity_kind == "currency":
-        return _currency(event, siblings, item_types or {}, recipes)
+        return _currency(event, siblings, item_types or {}, recipes, item_ways)
 
     if event.quantity < 0:
         made = made_by(event, siblings, item_types, recipes)
@@ -1616,7 +1650,7 @@ def classify(event: Event, *, siblings: Sequence[Event] = (), holdings: Holdings
             return Verdict(KIND_USED, says=PUT_INTO.format(piece=piece))
         return _left(event, siblings, item_types or {}, recipes, made)
 
-    return _arrived(event, siblings, holdings, now, item_types, day_rows, trading_post, recipes)
+    return _arrived(event, siblings, holdings, now, item_types, day_rows, trading_post, recipes, item_ways)
 
 
 def key_currencies(reference_dir: str | Path | None) -> frozenset[int]:
@@ -1680,7 +1714,7 @@ def paid_words(paid: Sequence[Event]) -> str:
 
 
 def _currency(event: Event, siblings: Sequence[Event], item_types: Mapping[int, str] | None = None,
-              recipes: "Makers | None" = None) -> Verdict:
+              recipes: "Makers | None" = None, ways: Mapping[int, str] | None = None) -> Verdict:
     kind = KIND_COIN if event.is_coin else KIND_CURRENCY
     if event.is_coin and event.quantity < 0:
         # A salvage-o-matic's fee for the gear salvaged in this message: folded under
@@ -1710,7 +1744,7 @@ def _currency(event: Event, siblings: Sequence[Event], item_types: Mapping[int, 
         # The item rows' own words for what it came out of (block 34, section 8; THE list item 170, his
         # "one wording" of 28 September): "opened: Zephyrite Supply Box" whether the message opened one
         # box or several - it said "out of" when the feed named the box, "opened:" when it did not.
-        return Verdict(kind, says=_how_it_arrived(event, item_types))
+        return Verdict(kind, says=_how_it_arrived(event, item_types, ways))
     # Out of the box that opened in its message, in the words the item rows out of that
     # box use (block 31, section 6c; THE list item 170): +27 Festival Tokens from three
     # Zephyrite Supply Boxes read "a wallet currency" and nothing after it - the feed
@@ -1784,24 +1818,24 @@ def _left(event: Event, siblings: Sequence[Event], item_types: Mapping[int, str]
     return Verdict(KIND_USED, says="left your bags; the feed does not say where it went")
 
 
-def _how_it_arrived(event: Event, item_types: Mapping[int, str] | None = None) -> str:
+def _how_it_arrived(event: Event, item_types: Mapping[int, str] | None = None,
+                    ways: Mapping[int, str] | None = None) -> str:
     """"opened: Zephyrite Supply Box", "salvaged: a greatsword", "used: Karmic
     Retribution", "dropped".
 
     The feed says what it came out of, never how it was got out.  The thing's own
-    type is what decides which verb is true (block 35, section 6): a Container is
-    opened, gear salvaged, anything else of a known type used; where the type is
-    not on record, neither is the verb.
+    type and its own words decide which verb is true (``verb_of``; block 35,
+    section 6 and block 36, section 1): a Container or a thing that says it opens
+    is opened, gear or a salvage item salvaged, anything else of a known type
+    used; where the type is not on record, neither is the verb.  ``ways``: what
+    each thing's description says (the reference's ``ways``).
     """
     if not event.source_name:
         return "dropped"
-    kind = str((item_types or {}).get(int(event.source_entity_id or 0), ""))
-    if kind in OPENED_FROM:
-        return f"opened: {event.source_name}"
-    if kind in SALVAGED_FROM:
-        return f"salvaged: {event.source_name}"
-    if kind:
-        return f"used: {event.source_name}"
+    source = int(event.source_entity_id or 0)
+    verb = verb_of(str((item_types or {}).get(source, "")), str((ways or {}).get(source, "")))
+    if verb:
+        return f"{verb}: {event.source_name}"
     return f"out of {event.source_name}"
 
 
@@ -1930,7 +1964,7 @@ def is_a_swap(event: Event, siblings: Sequence[Event], item_types: Mapping[int, 
 def _arrived(event: Event, siblings: Sequence[Event], holdings: Holdings | None,
              now: _dt.datetime | None, item_types: Mapping[int, str] | None = None,
              day_rows: Sequence[Event] | None = None, trading_post: "TradingPost | None" = None,
-             recipes: "Makers | None" = None) -> Verdict:
+             recipes: "Makers | None" = None, ways: Mapping[int, str] | None = None) -> Verdict:
     """A thing that arrived: a drop, once the account's own reads agree."""
     made = made_by(event, siblings, item_types, recipes)
     if made is not None and made.how == "slotted":
@@ -1973,7 +2007,7 @@ def _arrived(event: Event, siblings: Sequence[Event], holdings: Holdings | None,
         says = SALVAGED_OUT_OF.format(names=", ".join(_names(made.salvaged)))
     elif made is not None and made.how == "opened" and made.container is not None and not event.source_name:
         says = f"opened: {made.container.name or f'item {made.container.entity_id}'}"
-    says = says or _how_it_arrived(event, item_types)
+    says = says or _how_it_arrived(event, item_types, ways)
     at = event.at()
     # No wait for the ledger (block 20, section 1c; his "I absolutely cannot accept
     # that" of 24 September): what Compass could tell was a purchase already said
@@ -2016,7 +2050,8 @@ def classify_all(events: Sequence[Event], *, holdings: Holdings | None = None,
                  item_types: Mapping[int, str] | None = None,
                  now: _dt.datetime | None = None,
                  trading_post: "TradingPost | None" = None,
-                 recipes: "Makers | None" = None) -> list[tuple[Event, Verdict]]:
+                 recipes: "Makers | None" = None,
+                 item_ways: Mapping[int, str] | None = None) -> list[tuple[Event, Verdict]]:
     """Every row of a feed, with what it is.  Siblings are the feed itself.
 
     A thing the account's reads say arrived bound is handed on as not tradable,
@@ -2042,7 +2077,7 @@ def classify_all(events: Sequence[Event], *, holdings: Holdings | None = None,
         verdict = classify(event, siblings=by_second[event.occurred_at], holdings=holdings,
                            item_types=item_types, now=now,
                            same_item=by_thing[(event.entity_kind, event.entity_id)], trading_post=trading_post,
-                           recipes=recipes)
+                           recipes=recipes, item_ways=item_ways)
         if holdings is not None and _arrived_bound(event, holdings):
             event = as_unsellable(event)
         out.append((event, verdict))
@@ -2244,8 +2279,10 @@ def read_day(archive: Any, archive_dir: str | Path, day: str = "",
              holdings: "Holdings | None" = None,
              post: "TradingPost | None" = None,
              bases: dict[str, Event] | None = None,
-             kept: Any = None) -> tuple[list[tuple[Event, Verdict]], Holdings]:
-    """One local day of the feed, classified, with the reads it was judged by.
+             kept: Any = None,
+             item_ways: Mapping[int, str] | None = None) -> tuple[list[tuple[Event, Verdict]], Holdings]:
+    """One local day of the feed, classified, with the reads it was judged by (``item_ways``: what each
+    thing's description says is done with it, block 36, section 1).
 
     Everything the Drops tab, the alerts and a plan line need comes out of this
     one pass: the archive is read once, the account's reads once, and the
@@ -2314,7 +2351,8 @@ def read_day(archive: Any, archive_dir: str | Path, day: str = "",
         # Each row as it was read, before the reads priced a bound one as unsellable: what a
         # row is judged again from (block 29, section 3).
         bases.update((event.dedup_key, event) for event in feed)
-    judged = classify_all(feed, holdings=holdings, item_types=found, now=now, trading_post=post, recipes=recipes)
+    judged = classify_all(feed, holdings=holdings, item_types=found, now=now, trading_post=post, recipes=recipes,
+                          item_ways=item_ways)
     if kept is not None:
         kept.keep(feed, judged)
     if cannot_sell is not None:
@@ -2369,7 +2407,7 @@ def is_an_acquisition(verdict: Verdict | None) -> bool:
 
 def where_you_got_it(archive: Any, item_id: int, *, limit: int = 50,
                      record: Sequence[Event] = (), verdict_of: Any = None,
-                     words: Any = None) -> dict[str, Any]:
+                     words: Any = None, item_ways: Mapping[int, str] | None = None) -> dict[str, Any]:
     """Every time this thing dropped: when, who, where, out of what, how many.
 
     Moves are left out by the reader itself - a ring moved between characters is
@@ -2428,7 +2466,7 @@ def where_you_got_it(archive: Any, item_id: int, *, limit: int = 50,
              "character": e.character,
              "map": e.map_name or (NO_MAP if map_not_known(e) else NO_MAP_NAME),
              "map_not_known": NO_MAP_HEARD if map_not_known(e) else "",
-             "from": said[id(e)][0] if id(e) in said else _how_it_arrived(e, types),
+             "from": said[id(e)][0] if id(e) in said else _how_it_arrived(e, types, item_ways),
              "waiting": said[id(e)][1] if id(e) in said else "", "quantity": e.quantity,
              "worth": e.worth}
             for e in found]
@@ -2454,4 +2492,5 @@ __all__ = ["Verdict", "Holdings", "Seen", "seen_lately", "seen_today", "read_day
            "BOUGHT_ON_TP", "SOLD_ON_TP", "LISTED_ON_TP", "KIND_FOLDED", "Fill", "TradingPost",
            "trading_post_verdict",
            "NO_WORTH_NOT_A_DROP", "taken_out_of", "put_into", "piece_words",
-           "SEEN_IN_GAME", "CONFIRMED_BY_THE_API", "OPENED_FROM", "SALVAGED_FROM"]
+           "SEEN_IN_GAME", "CONFIRMED_BY_THE_API", "OPENED_FROM", "SALVAGED_FROM",
+           "OPENS_WORDS", "SALVAGE_WORDS", "OPENED", "SALVAGED", "USED", "way_of", "verb_of"]

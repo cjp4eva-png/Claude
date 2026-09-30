@@ -3535,7 +3535,8 @@ class AppState:
                                    own=self.own_reads_root(), trades_asked_at=asked, trading_post=True,
                                    prices=prices, recipes=self._makers(), vendor=self._vendor_pays,
                                    holdings=inputs.holdings if inputs is not None else None,
-                                   post=inputs.post if inputs is not None else None, bases=bases, kept=kept)
+                                   post=inputs.post if inputs is not None else None, bases=bases, kept=kept,
+                                   item_ways=self._ways())
         except Exception:                            # noqa: BLE001 - a day that will not read
             verdicts = []
         try:
@@ -3902,7 +3903,8 @@ class AppState:
             self._read_days_later(missing)
             return being_worked_out()
         return {**where_you_got_it(archive, item_id, record=record, verdict_of=self.verdict_on_the_drops_tab(),
-                                   words=lambda event, verdict: _from_and_waiting(row_of(event, verdict))),
+                                   words=lambda event, verdict: _from_and_waiting(row_of(event, verdict)),
+                                   item_ways=self._ways()),
                 "item_id": int(item_id)}
 
     def _read_days_later(self, days: Sequence[str]) -> None:
@@ -3954,7 +3956,8 @@ class AppState:
         except Exception:                            # noqa: BLE001
             types = {}
         types.update({k: v for k, v in self._item_types_of(rows).items() if k not in types})
-        for one, verdict in classify_all(rows, holdings=holdings, item_types=types, recipes=self._makers()):
+        for one, verdict in classify_all(rows, holdings=holdings, item_types=types, recipes=self._makers(),
+                                         item_ways=self._ways()):
             if one.dedup_key == event.dedup_key:
                 return verdict
         return None
@@ -3991,7 +3994,15 @@ class AppState:
         return Inputs(holdings=Holdings.over(root, [day], None, own=own),
                       post=TradingPost.over(root, [day], own=own, asked_at=asked, prices=self._market_prices()),
                       types=self._types_known(), types_of=self._types_of, recipes=self._makers(),
-                      cannot_sell=self._cannot_sell, alerts=self.alerts(), have_sound=self._have_sound)
+                      cannot_sell=self._cannot_sell, alerts=self.alerts(), have_sound=self._have_sound,
+                      ways=self._ways())
+
+    def _ways(self) -> Mapping[int, str]:
+        """What each thing's own description says is done with it - "opened", "salvaged" - read with the
+        reference (``ReferenceData.ways``; block 36, section 1): the verb of a drop's "from" cell is the
+        type's and these words' (``drops.verb_of``).  Empty before the reference is in."""
+        graph = getattr(self, "graph", None)
+        return getattr(getattr(graph, "reference", None), "ways", None) or {}
 
     def _types_known(self) -> dict[int, str]:
         with self.lock:
@@ -7417,7 +7428,9 @@ def item_payload(graph: Graph, ledger: Ledger, series: SeriesStore, item: Item, 
         # Only the places he really got it, each in the Drops tab's own words, off
         # its own verdicts (block 23, section 4): the window's answer, when it gives one.
         "where_you_got_it": (where if where is not None
-                             else where_you_got_it(archive, item.id, record=record) if archive is not None
+                             else where_you_got_it(archive, item.id, record=record,
+                                                   item_ways=getattr(graph.reference, "ways", None))
+                             if archive is not None
                              else {"title": "Where you got it", "rows": [],
                                    "none": "the drop archive is not being read on this computer",
                                    "subline": "", "since": ""}),
