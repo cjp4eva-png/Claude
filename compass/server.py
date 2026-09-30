@@ -4911,6 +4911,25 @@ class AppState:
 
         return self._returns(lambda study, at: returns_screen.character_page(study, name, at), now)
 
+    # ------------------------------------------ the overlay in the game (overlay 1) --
+
+    def overlay_feed(self) -> Any:
+        """What the in-game overlay draws (overlay 1, section 1): kept once a second by a thread of its own
+        from what this window holds, never worked out on the request (compass.overlay.Feed)."""
+        found = self.__dict__.get("_overlay_feed")
+        if found is None:
+            from .overlay import FEED_MADE, Feed
+
+            with FEED_MADE:
+                found = self.__dict__.get("_overlay_feed")
+                if found is None:
+                    found = self._overlay_feed = Feed(self)
+        return found
+
+    def overlay_answer(self) -> dict[str, Any]:
+        """``GET /api/overlay``: the kept answer, handed over."""
+        return self.overlay_feed().answer()
+
     def returns_stamp(self, state: Path) -> str:
         """What the tab rests on: the karma record (the master, and on the PC he plays on the add-on's
         own files), the drop record, today's readings, and the clock's minute - "since then" grows
@@ -5761,6 +5780,8 @@ class AppState:
     def start_background(self) -> None:
         # Every load of the running window is followed by the warm-up (block 22, 2).
         self.warms_up = True
+        # What the in-game overlay draws, kept once a second from the start (overlay 1, section 1).
+        self.overlay_feed().start()
 
         def run() -> None:
             self.remove_leftovers()
@@ -5920,6 +5941,8 @@ class AppState:
 
     def stop(self) -> None:
         self._stop.set()
+        if self.__dict__.get("_overlay_feed") is not None:
+            self._overlay_feed.stop()
         if getattr(self, "_sender", None) is not None:
             self._sender.stop()
         if self._listener is not None:
@@ -7699,7 +7722,8 @@ class CompassHandler(BaseHTTPRequestHandler):
     # -- routes ---------------------------------------------------------------
 
     #: What a viewer answers itself whatever the NAS does: its status and its own health.
-    VIEWER_ALWAYS = ("/api/status", "/api/health", "/api/drawn")
+    #: ...and the in-game overlay's feed, answered from what this window keeps whatever the NAS does (overlay 1).
+    VIEWER_ALWAYS = ("/api/status", "/api/health", "/api/drawn", "/api/overlay")
 
     def do_GET(self) -> None:  # noqa: N802
         parsed = urllib.parse.urlparse(self.path)
@@ -7738,6 +7762,9 @@ class CompassHandler(BaseHTTPRequestHandler):
                 if said is not None:
                     said()
                 self._json({"ok": True})
+            elif path == "/api/overlay":
+                # The in-game overlay's once-a-second ask (overlay 1, section 1): the kept answer, handed over.
+                self._json(state.overlay_answer())
             elif path == "/api/health":
                 from .health import picture
                 program = getattr(state, "recorder_program", None)

@@ -2763,16 +2763,21 @@ def cmd_serve(args: argparse.Namespace) -> int:
     configure_logging(replace(settings.logging, console=False),
                       secrets=[settings.api_key] if settings.api_key else [],
                       filename=log_file_for(role=f"serve-{args.port}"))
+    from .window import note_the_port, unnote_the_port
+
     state = AppState(settings)
     server = make_server(settings, state, port=args.port)
     state.start_background()
     host, port = server.server_address[0], server.server_address[1]
+    # A served window is found by the in-game overlay the way the window is (overlay 1, section 1).
+    note_the_port(settings, port, state)
     print(f"{OK} Serving on http://{host}:{port}/ (this computer only). Ctrl+C to stop.")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
+        unnote_the_port(settings, state)
         state.stop()
         server.server_close()
     print(f"\n{OK} Stopped.")

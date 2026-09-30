@@ -1,0 +1,428 @@
+"""The in-game overlay's feed (overlay 1, section 1; THE list item 186).
+
+The Compass overlay (compass_overlay.dll, a Nexus add-on of its own repository) asks the Compass
+window once a second on 127.0.0.1 and draws only what it answers.  Here: the port note the window
+writes at its start and removes at its exit; ``GET /api/overlay``'s shape on a scratch world - the
+run line of the Diminishing returns tab, the appointment with a target on his map and on another
+map, the kill line from a made karma file, the drop judged keep and judged sell; its words exactly
+the approved picture's (prompts/mockups/overlay-picture/overlay-picture.html); and its time on a
+warmed window, under 50 ms.
+"""
+
+from __future__ import annotations
+
+import base64
+import collections
+import datetime as _dt
+import json
+import logging
+import statistics
+import threading
+import time
+import unittest
+import urllib.request
+from pathlib import Path
+from types import SimpleNamespace
+
+from compass import overlay
+from compass.account import AccountState
+from compass.graph.loaders import Price
+from compass.graph.model import Item
+from compass.maps.places import maps_on_disk
+from compass.sources.estreya import load_events
+
+from tests.compass_support import make_settings, temp_root
+from tests.test_the_study_rules import SANDSWEPT, AWorld
+
+UTC = _dt.timezone.utc
+
+#: The two maps of the needle's numbers, as the overlay picture's build report read them from his map data.
+METRICA = {"id": 35, "name": "Metrica Province", "default_floor": 1,
+           "continent_rect": [[24064, 20064], [27008, 23040]], "map_rect": [[-35328, -35712], [35328, 35712]],
+           "points_of_interest": {"71": {"name": "Muridian Waypoint", "type": "waypoint", "floor": 1,
+                                         "coord": [25500.0, 21500.0], "id": 71, "chat_link": "[&BEcAAAA=]"}},
+           "sectors": {}, "mastery_points": [], "tasks": {}, "skill_challenges": [], "adventures": []}
+HEARTHS_GLOW = {"id": 1558, "name": "Hearth's Glow", "default_floor": 1,
+                "continent_rect": [[33432.0, 20007.0], [35096.0, 21415.0]],
+                "map_rect": [[-18432.0, -15360.0], [21504.0, 18432.0]],
+                "points_of_interest": {"3781": {"name": "Homestead Waypoint", "type": "waypoint", "floor": 1,
+                                                "coord": [34392.8, 20856.2], "id": 3781, "chat_link": "[&BMUOAAA=]"}},
+                "sectors": {}, "mastery_points": [], "tasks": {}, "skill_challenges": [], "adventures": []}
+
+#: The needle's numbers (the overlay picture's build/numbers.json and report section 4): Octavio Mesa on
+#: Hearth's Glow at 11:24:50 on 30 September, facing the pair below; Homestead Waypoint 134.8 m away,
+#: 324.6 degrees on the map from 321.1 degrees of facing: 3.5 degrees to his right.
+HERE = {"character": "Octavio Mesa", "map_id": 1558, "x": 195.60595703125, "z": -159.38975524902344,
+        "facing": [-0.6275081634521484, 0.7786099910736084]}
+
+#: The moment of the picture's numbers: 30 September 14:42:13 his clock (18:42:13 UTC).
+MOMENT = _dt.datetime(2026, 9, 30, 18, 42, 13, tzinfo=UTC)
+
+
+def a_schedule(root: Path) -> Path:
+    """Four entries in the schedule's shape: the Fire Elemental of the picture; a day-night clock that turns
+    before it (never an appointment); a festival that would start before it (left out: no dates); and a boss
+    at Homestead Waypoint an hour later (a target on Hearth's Glow)."""
+    document = {"version": "3.3.0", "eventCategories": [
+        {"key": "dayNightCycle", "name": "Day-Night Cycle", "events": [
+            {"key": "dusk", "name": "Dusk", "offset": "00:40", "repeat": "02:00", "duration": 5,
+             "waypoint": "[&BEcAAAA=]", "location": "Tyria"}]},
+        {"key": "halloween", "name": "Halloween", "events": [
+            {"key": "mad", "name": "Mad King Says", "offset": "00:41", "repeat": "02:00", "duration": 10,
+             "waypoint": "[&BEcAAAA=]", "location": "Lion's Arch"}]},
+        {"key": "worldBosses", "name": "World Bosses", "events": [
+            {"key": "fire", "name": "Fire Elemental", "offset": "00:45", "repeat": "02:00", "duration": 15,
+             "waypoint": "[&BEcAAAA=]", "location": "Metrica Province"},
+            {"key": "home", "name": "Homestead Boss", "offset": "01:45", "repeat": "02:00", "duration": 15,
+             "waypoint": "[&BMUOAAA=]", "location": "Hearth's Glow"}]}]}
+    path = root / "reference" / "estreya" / "events.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(document), encoding="utf-8")
+    return path
+
+
+def the_maps(root: Path) -> None:
+    path = root / "reference" / "api-continents" / "continents.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    rows = [{"_compass": {"endpoint": "continents"}},
+            {"id": 1, "compass_kind": "continent", "name": "Tyria", "continent_dims": [81920, 114688],
+             "min_zoom": 0, "max_zoom": 8},
+            {"id": 1, "compass_kind": "floor", "continent_id": 1,
+             "regions": {"1": {"name": "Kryta", "maps": {"35": METRICA}},
+                         "2": {"name": "Janthir", "maps": {"1558": HEARTHS_GLOW}}}}]
+    path.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+    maps_on_disk.cache_clear()
+    overlay._WAYPOINTS.clear()
+
+
+#: The two drops of the picture: the Mini Blue Guardian he had not unlocked, and a Glob of Ectoplasm
+#: buyers paid 17s 19c for.
+MINI = Item(id=77403, name="Mini Blue Guardian", type="MiniPet", rarity="Exotic", level=0, vendor_value=0,
+            flags=frozenset({"AccountBound", "NoSell"}), icon="https://render.guildwars2.com/file/mini/1.png")
+GLOB = Item(id=19721, name="Glob of Ectoplasm", type="CraftingMaterial", rarity="Exotic", level=0,
+            vendor_value=256, flags=frozenset(), icon="https://render.guildwars2.com/file/glob/2.png")
+USED = Item(id=28780, name="Made From This", type="Container", rarity="Fine", level=0, vendor_value=0,
+            flags=frozenset(), icon="")
+PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 24
+
+
+def the_unlock_lists(root: Path) -> None:
+    """The reference's items (the mini's own row) and the minis list that names its item."""
+    items = root / "reference" / "api-items" / "items.jsonl"
+    items.parent.mkdir(parents=True, exist_ok=True)
+    with items.open("a", encoding="utf-8") as out:
+        out.write(json.dumps({"id": 77403, "name": "Mini Blue Guardian", "type": "MiniPet", "rarity": "Exotic",
+                              "flags": ["AccountBound", "NoSell"], "icon": MINI.icon, "details": {"minipet_id": 385}})
+                  + "\n")
+        out.write(json.dumps({"id": 19721, "name": "Glob of Ectoplasm", "type": "CraftingMaterial",
+                              "rarity": "Exotic", "flags": [], "icon": GLOB.icon}) + "\n")
+    minis = root / "reference" / "api-minis" / "minis.jsonl"
+    minis.parent.mkdir(parents=True, exist_ok=True)
+    minis.write_text(json.dumps({"id": 385, "name": "Mini Blue Guardian", "item_id": 77403}) + "\n", encoding="utf-8")
+
+
+class AGraph:
+    """What the feed reads of the window's graph: the items, the recorder's prices, his account and the
+    trading post's rule."""
+
+    def __init__(self, account: AccountState) -> None:
+        self.reference = SimpleNamespace(items={i.id: i for i in (MINI, GLOB, USED)})
+        self.market = SimpleNamespace(prices={19721: Price(19721, 1719, 10, 1816, 5, MOMENT.isoformat())})
+        self.account = account
+
+    def tradable(self, item: Item) -> tuple[bool, str]:
+        return (not item.bound and item.id in self.market.prices), ""
+
+
+class AWindow:
+    """What the feed reads of the window (compass.server.AppState): its settings and log, the schedule, the
+    Diminishing returns study under the tab's own lock, the plans (none built), his pins, the drops heard,
+    and its newest reading of the game."""
+
+    def __init__(self, root: Path, *, study=None, account: AccountState | None = None) -> None:
+        self.settings = make_settings(root)
+        self.log = logging.getLogger("test-overlay")
+        self._study = study
+        self._returns_lock = threading.Lock()
+        self.graph = AGraph(account or AccountState(unlocks={"minis": set()}))
+        self._heard_cond = threading.Condition()
+        self._heard: dict[str, str | None] = {}
+        self._heard_whole: collections.deque[str] = collections.deque()
+        self._last_own = None
+
+    def events(self):
+        return load_events(self.settings.reference.directory)
+
+    def returns_study(self):
+        return self._study
+
+    def _returns(self, build, now=None):
+        if self._study is None:
+            return None, None                      # a world with no records of kills
+        with self._returns_lock:
+            self._study.refresh()
+            return build(self._study, now)
+
+    def plans_ready(self):
+        return None
+
+    def mine(self):
+        return SimpleNamespace(pins=())
+
+    def playing(self, reading: dict, at: _dt.datetime) -> None:
+        """The game's block, as the position sender reads it each second."""
+        self._last_own = (dict(reading), at)
+
+    def hear(self, key: str, line: dict) -> None:
+        """A drop judged by the window (heard_at_once registers its words first)."""
+        with self._heard_cond:
+            self._heard[key] = json.dumps(line)
+            self._heard_whole.append(key)
+
+
+def a_run_of_175_kills() -> AWorld:
+    """El Chavo's run on Sandswept Isles: 175 kills 10 s apart, a Karmic Retribution 2 s before 140 of the
+    first 150 and 19 of the last 25 - the picture's run: "Last 25 kills: 19 {KR}, 76% of full" and
+    "175 kills · 159 {KR}"."""
+    world = AWorld()
+    start = MOMENT.timestamp() - 3 * 3600
+    world.be("El Chavo Del Ochö", SANDSWEPT, start - 60, start + 175 * 10 + 60)
+    for n in range(175):
+        t = start + 10 * n
+        world.kill("El Chavo Del Ochö", t, species=5175, name="Crab")
+        skipped = (n % 15 == 0) if n < 150 else ((n - 150) % 4 == 0 and n - 150 < 24)     # 10, then 6
+        if not skipped:
+            world.drop("El Chavo Del Ochö", t - 2)
+    return world
+
+
+class ThePortNote(unittest.TestCase):
+    def setUp(self) -> None:
+        self.root = temp_root()
+        self.settings = make_settings(self.root)
+
+    def test_it_is_written_beside_the_windows_other_files_and_says_the_port(self) -> None:
+        said = overlay.write_note(self.settings, 53394, machine="chino-desktop")
+        path = overlay.note_path(self.settings)
+        self.assertEqual(self.root / "state" / "window" / "window.json", path)
+        on_disk = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(said, on_disk)
+        self.assertEqual(["machine", "pid", "port", "started_at"], sorted(on_disk))
+        self.assertEqual(53394, on_disk["port"])
+        self.assertEqual("CHINO-DESKTOP", on_disk["machine"])
+        self.assertTrue(_dt.datetime.fromisoformat(on_disk["started_at"]).tzinfo)
+
+    def test_it_is_removed_at_the_exit_only_when_it_is_this_windows_own(self) -> None:
+        overlay.write_note(self.settings, 53394, pid=4242)
+        self.assertFalse(overlay.remove_note(self.settings, pid=1111), "another window's note stays")
+        self.assertTrue(overlay.note_path(self.settings).is_file())
+        self.assertTrue(overlay.remove_note(self.settings, pid=4242))
+        self.assertFalse(overlay.note_path(self.settings).exists())
+        self.assertFalse(overlay.remove_note(self.settings, pid=4242), "nothing left to remove")
+
+    def test_the_window_writes_it_while_it_serves_and_takes_it_away_when_it_closes(self) -> None:
+        from compass.window import run_window
+
+        seen = {}
+
+        def opened(port: int) -> None:
+            seen["port"] = port
+            seen["note"] = json.loads(overlay.note_path(self.settings).read_text(encoding="utf-8"))
+
+        import dataclasses
+
+        settings = make_settings(self.root)
+        settings = dataclasses.replace(settings, window=dataclasses.replace(
+            settings.window, browser=str(self.root / "no-browser.exe")))
+        error = run_window(settings, on_port=opened)
+        self.assertIn("does not exist", error or "")
+        self.assertEqual(seen["port"], seen["note"]["port"])
+        self.assertFalse(overlay.note_path(settings).exists(), "removed when the window closed")
+
+
+class TheFeed(unittest.TestCase):
+    def setUp(self) -> None:
+        self.root = temp_root()
+        a_schedule(self.root)
+        the_maps(self.root)
+        the_unlock_lists(self.root)
+
+    def a_feed(self, window: AWindow) -> overlay.Feed:
+        return overlay.Feed(window, clock=lambda: MOMENT, fetch=None)
+
+    def test_the_appointment_on_another_map_names_its_map_and_waypoint(self) -> None:
+        window = AWindow(self.root)
+        window.playing(HERE, MOMENT)
+        said = self.a_feed(window).keep()
+        self.assertEqual("Octavio Mesa", said["character"])
+        self.assertEqual(1558, said["map_id"])
+        appointment = said["appointment"]
+        self.assertEqual({"name": "Fire Elemental", "map": "Metrica Province", "when": "next at 14:45, every 2 hours",
+                          "starts_at": "2026-09-30T18:45:00+00:00", "seconds_to_start": 167.0,
+                          "waypoint": "Muridian Waypoint", "link": "[&BEcAAAA=]", "waypoint_map": "Metrica Province",
+                          "map_id": 35, "same_map": False, "target": None,
+                          "project_words": "Plans being read; what they need at a set time is filled in after that."},
+                         appointment, "never the day-night clock, never a festival Compass has no dates for")
+
+    def test_the_appointment_on_his_map_carries_its_place_in_the_games_metres(self) -> None:
+        window = AWindow(self.root)
+        later = MOMENT + _dt.timedelta(minutes=10)            # Fire Elemental has started: the next is at 15:45
+        window.playing(HERE, later)
+        feed = overlay.Feed(window, clock=lambda: later, fetch=None)
+        appointment = feed.keep()["appointment"]
+        self.assertEqual(("Homestead Boss", "Homestead Waypoint", True), (appointment["name"], appointment["waypoint"],
+                                                                         appointment["same_map"]))
+        target = appointment["target"]
+        self.assertEqual({"x_m": 117.531, "z_m": -49.499, "map_id": 1558}, target)
+        # The needle's sum from these metres, as the add-on works it out: the report's numbers to the tenth.
+        import math
+
+        dx, dz = target["x_m"] - HERE["x"], target["z_m"] - HERE["z"]
+        bearing = math.degrees(math.atan2(dx, dz)) % 360
+        facing = math.degrees(math.atan2(*HERE["facing"])) % 360
+        self.assertEqual((134.8, 324.6, 321.1, 3.5),
+                         (round(math.hypot(dx, dz), 1), round(bearing, 1), round(facing, 1),
+                          round((bearing - facing + 540) % 360 - 180, 1)))
+
+    def test_the_seconds_are_counted_from_the_start_when_the_answer_is_handed_over(self) -> None:
+        window = AWindow(self.root)
+        feed = self.a_feed(window)
+        feed.keep()
+        later = feed.answer(MOMENT + _dt.timedelta(seconds=100))
+        self.assertEqual(67.0, later["appointment"]["seconds_to_start"])
+        self.assertIsNone(later["character"], "the game does not run here")
+
+    def test_the_run_line_is_the_tabs_row_in_its_own_words(self) -> None:
+        world = a_run_of_175_kills()
+        window = AWindow(self.root, study=world.study())
+        window.playing({**HERE, "character": "El Chavo Del Ochö", "map_id": SANDSWEPT}, MOMENT)
+        run = self.a_feed(window).keep()["run"]
+        self.assertEqual("Last 25 kills: 19 {KR}, 76% of full", run["ended"])
+        self.assertEqual("175 kills · 159 {KR}", run["whole"])
+        self.assertEqual("El Chavo Del Ochö", run["character"])
+
+    def test_a_character_with_no_run_says_so_in_the_tabs_words(self) -> None:
+        world = a_run_of_175_kills()
+        window = AWindow(self.root, study=world.study())
+        window.playing(HERE, MOMENT)
+        self.assertEqual({"character": "Octavio Mesa", "none": "No run to show."}, self.a_feed(window).keep()["run"])
+
+    def test_the_kill_line_counts_today_and_says_a_first_kill_ever(self) -> None:
+        world = AWorld()
+        midnight = overlay.local_midnight(MOMENT.timestamp())
+        world.kill("Supply Side Jesùs", midnight - 3600, species=6524, name="Fire Elemental")    # yesterday
+        for n in range(4):
+            world.kill("Supply Side Jesùs", midnight + 600 + 60 * n, species=6524, name="Fire Elemental")
+        world.kill("Supply Side Jesùs", midnight + 300, species=21986, name="Branded Human")
+        window = AWindow(self.root, study=world.study())
+        feed = self.a_feed(window)
+        kill = feed.keep()["kill"]
+        self.assertEqual((6524, "Fire Elemental", 4, False), (kill["species"], kill["name"], kill["count_today"],
+                                                            kill["new_ever"]))
+        at_the_first = _dt.datetime.fromtimestamp(midnight + 310, tz=UTC)
+        first = overlay.Feed(window, clock=lambda: at_the_first, fetch=None).keep()["kill"]
+        self.assertEqual((21986, "Branded Human", 1, True), (first["species"], first["name"], first["count_today"],
+                                                           first["new_ever"]))
+        self.assertEqual("Supply Side Jesùs", first["character"])
+
+    def test_a_drop_he_has_not_unlocked_is_kept_and_one_buyers_pay_for_is_sold(self) -> None:
+        window = AWindow(self.root)
+        feed = self.a_feed(window)
+        window.hear("drflive:1", {"key": "drflive:1", "at": "2026-09-30T04:11:17.0435781+00:00",
+                                  "character": "El Chavo Del Ochö", "items": [[26228, 1], [77403, 1]]})
+        drop = feed.keep()["drop"]
+        self.assertEqual("keep: Mini Blue Guardian · a mini · not unlocked yet", drop["words"])
+        self.assertEqual(("keep", "a mini · not unlocked yet", "Exotic", 26), (drop["verdict"], drop["what"],
+                                                                                drop["rarity"], drop["icon_px"]))
+        window.hear("drflive:2", {"key": "drflive:2", "at": "2026-09-30T05:53:21.0535235+00:00",
+                                  "character": "Octavio Mesa", "items": [[19721, 1], [28780, -1]]})
+        drop = feed.keep()["drop"]
+        self.assertEqual("sell: Glob of Ectoplasm · 17s 19c", drop["words"])
+        self.assertEqual({"g": 0, "s": 17, "c": 19}, drop["coins"])
+        self.assertEqual(("sell", "Octavio Mesa", "2026-09-30T05:53:21.0535235+00:00"),
+                         (drop["verdict"], drop["character"], drop["at"]))
+
+    def test_an_unlock_he_owns_is_sold_when_buyers_pay_and_says_nothing_when_it_cannot_be_sold(self) -> None:
+        window = AWindow(self.root, account=AccountState(unlocks={"minis": {385}}))
+        feed = self.a_feed(window)
+        window.hear("drflive:3", {"key": "drflive:3", "at": "2026-09-30T04:11:17+00:00", "items": [[77403, 1]]})
+        self.assertIsNone(feed.keep()["drop"], "his, and bound: nothing to say")
+
+    def test_the_pictures_come_from_this_pcs_own_folder_and_are_fetched_once(self) -> None:
+        asked = []
+
+        def fetch(url: str) -> bytes:
+            asked.append(url)
+            return PNG
+
+        icons = overlay.Icons(self.root / "icons", fetch)
+        self.assertIsNone(icons.data_uri(19721, GLOB.icon), "not on this PC yet: asked for, never waited on")
+        for _ in range(50):
+            if (self.root / "icons" / "19721.png").is_file():
+                break
+            time.sleep(0.05)
+        said = icons.data_uri(19721, GLOB.icon)
+        self.assertEqual("data:image/png;base64," + base64.b64encode(PNG).decode(), said)
+        icons.data_uri(19721, GLOB.icon)
+        self.assertEqual([GLOB.icon], asked, "asked once")
+        self.assertIsNone(overlay.Icons(self.root / "other", fetch).data_uri(1, "https://example.com/x.png"))
+        self.assertEqual([GLOB.icon], asked, "only the game's own render service is ever asked")
+
+    def test_no_picture_is_fetched_while_the_tests_run(self) -> None:
+        self.assertIsNone(overlay.fetch_from_the_render_service(GLOB.icon))
+
+
+class TheRoute(unittest.TestCase):
+    """GET /api/overlay on a served window of the test world: the kept answer, under 50 ms warmed."""
+
+    def setUp(self) -> None:
+        from compass.server import AppState, make_server
+
+        from tests.test_graph import build_world
+
+        self.root = temp_root()
+        build_world(self.root)
+        a_schedule(self.root)
+        the_maps(self.root)
+        self.settings = make_settings(self.root)
+        self.state = AppState(self.settings)
+        self.state.load()
+        self.server = make_server(self.settings, self.state, port=0)
+        self.port = self.server.server_address[1]
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def tearDown(self) -> None:
+        self.state.stop()
+        self.server.shutdown()
+        self.server.server_close()
+
+    def get(self) -> dict:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open(f"http://127.0.0.1:{self.port}/api/overlay", timeout=5) as answer:
+            return json.loads(answer.read())
+
+    def test_it_answers_the_kept_feed_within_50_ms(self) -> None:
+        self.state.overlay_feed().keep()
+        said = self.get()
+        self.assertEqual("open", said["compass"])
+        self.assertEqual({"compass", "ready", "as_of", "character", "map_id", "run", "appointment", "kill", "drop",
+                          "icons", "ms"}, set(said))
+        times = []
+        for _ in range(20):
+            started = time.perf_counter()
+            self.get()
+            times.append((time.perf_counter() - started) * 1000.0)
+        self.assertLess(statistics.median(times), 50.0, times)
+        self.assertLess(said["ms"], 5.0, "handed over, never worked out")
+
+    def test_before_the_first_keep_it_says_the_window_is_open_and_not_ready(self) -> None:
+        self.assertEqual({"compass": "open", "ready": False}, {k: v for k, v in self.get().items() if k != "ms"})
+
+    def test_a_viewer_answers_it_whatever_the_nas_does(self) -> None:
+        from compass.server import CompassHandler
+
+        self.assertIn("/api/overlay", CompassHandler.VIEWER_ALWAYS)
+
+
+if __name__ == "__main__":  # pragma: no cover
+    unittest.main()

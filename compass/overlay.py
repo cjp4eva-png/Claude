@@ -1,0 +1,837 @@
+"""The in-game overlay's feed (overlay 1, section 1; THE list item 186).
+
+The Compass overlay - ``compass_overlay.dll``, a Nexus add-on in its own repository
+(``C:\\Projects\\Compass-overlay``) - draws one small window and a needle inside his game.  It
+draws only what this window hands it, and it asks once a second, on 127.0.0.1 and nowhere else.
+Two things here make that possible:
+
+* THE PORT NOTE.  The window serves its screens on a port chosen at its start (the block-35 live
+  check found it only with netstat).  It now writes ``state/window/window.json`` -
+  ``{"pid", "port", "started_at", "machine"}``, the shape the Compass Recorder's own program.json
+  has - the moment it serves, beside its other window files, and removes it when it closes.  The
+  add-on reads the port there.  The port is chosen once per start, so "every port change" is every
+  start; a note another window wrote is never removed by this one (``remove_note`` checks the pid).
+
+* THE FEED.  ``GET /api/overlay`` answers from what this window already holds, kept once a second
+  by a thread of its own (:class:`Feed`) and never worked out on the request: the request only
+  hands over the kept answer, with the seconds to the appointment counted from its start at that
+  moment.  What is kept:
+
+  - ``character``: the name the game's own block says he is on - this window's newest reading of
+    the game, the one the position sender takes each second; null where the game does not run here;
+  - ``run``: that character's row of the Diminishing returns tab, in the tab's own words
+    (``compass.screens.returns.table``): "Last 25 kills: 19 {KR}, 76% of full" and
+    "175 kills · 159 {KR}", or ``none`` with the tab's own words when the character has no run;
+  - ``appointment``: the next timed event or boss of the schedule after the clock - the
+    Appointments picture's first row - with the Command Center's words for it ("next at 14:45,
+    every 2 hours"), its waypoint and link, whether it is on his map, and where on his map in the
+    game's metres when it is (the needle's target: the build report's formula turned round);
+  - ``kill``: the newest kill of today in the karma record, as the tab counts a kill (the add-on's
+    "tagged" line with his killing blow), with its count today and whether no record held a kill of
+    that creature before today;
+  - ``drop``: the newest drop this window judged since it started, judged against his recorded
+    unlock lists - keep when he has not unlocked what it unlocks, sell with what buyers pay otherwise.
+
+THE WORDS ARE THE PICTURE'S (prompts/mockups/overlay-picture/overlay-picture.html, approved 30 Sep
+15:1x): "keep: Mini Blue Guardian · a mini · not unlocked yet", "sell: Glob of Ectoplasm · 17s 19c".
+The add-on draws them; nothing here draws.
+
+What this window hands the add-on is its own: the phone door and the Compass connector answer
+nothing new (not their business).
+"""
+
+from __future__ import annotations
+
+import base64
+import collections
+import datetime as _dt
+import json
+import math
+import os
+import queue as _queue
+import threading
+import time
+from pathlib import Path
+from typing import Any, Callable, Iterable, Mapping
+
+# ---------------------------------------------------------------- the port note --
+
+#: The note's name, under the state directory's ``window`` folder beside the window's placement files.
+NOTE_FILENAME = "window.json"
+#: The window's own folder under the state directory (compass.window: ``state_path(settings, "window", ...)``).
+WINDOW_DIRNAME = "window"
+
+
+def note_path(settings: Any) -> Path:
+    """Where the port note lives: ``<state directory>/window/window.json``."""
+    return Path(settings.storage.state_directory) / WINDOW_DIRNAME / NOTE_FILENAME
+
+
+def write_note(settings: Any, port: int, *, pid: int | None = None, started_at: str | None = None,
+               machine: str | None = None) -> dict[str, Any]:
+    """The note, written whole (a reader never sees half of it): the pid, the port, when this window
+    started and the PC's name.  Returns what was written."""
+    from gw2api.storage import write_json_atomically
+
+    if machine is None:
+        from .processes import machine_name
+
+        machine = machine_name()
+    said = {"pid": int(pid if pid is not None else os.getpid()), "port": int(port),
+            "started_at": started_at or _dt.datetime.now(tz=_dt.timezone.utc).isoformat(),
+            "machine": str(machine or "").upper()}
+    path = note_path(settings)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_json_atomically(path, said)
+    return said
+
+
+def remove_note(settings: Any, *, pid: int | None = None) -> bool:
+    """The note removed at the window's exit - only when it is this window's own (its pid): a second
+    window opened later wrote its own note, and the first one closing must not take it away."""
+    path = note_path(settings)
+    mine = int(pid if pid is not None else os.getpid())
+    try:
+        said = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    if not isinstance(said, dict) or int(said.get("pid") or -1) != mine:
+        return False
+    try:
+        path.unlink()
+    except OSError:
+        return False
+    return True
+
+
+# ---------------------------------------------------------------- the appointment --
+
+#: Schedule categories that are not an event or a boss: the world's day-night clocks, the reset, the weekly
+#: key, the PvP tournaments (compass/screens/command.py: never the day-night clock; the overlay picture's
+#: numbers left the same ones out).
+NOT_AN_APPOINTMENT: frozenset[str] = frozenset({
+    "Day-Night Cycle", "Cantha: Day-Night Cycle", "Server Reset", "Weekly Black Lion Key", "PvP Automated Tournaments",
+})
+#: The festivals the schedule lists all year: left out, because nothing Compass keeps says when a festival
+#: runs (the picture's numbers took the dates from the design's master list of timed things, which is not
+#: Compass's data).  Named here so the report and a later block find them in one place.
+FESTIVALS: frozenset[str] = frozenset({"Halloween", "Festival of the Four Winds", "Dragon Bash"})
+
+
+def next_start(event: Mapping[str, Any], now: _dt.datetime) -> _dt.datetime | None:
+    """When this event next STARTS after ``now`` (UTC-aware).
+
+    The product's own clock (``compass.sources.estreya.next_window``: the offset from the daily
+    reset, then every repeat), stepped past the moment so an event that is already running gives
+    its next start; a thing that comes once a day at set times gives the first of them after now.
+    An entry carrying its own anchor (``startingDate``: the seven-hour invasions) is counted from
+    that anchor - the product's rule is right for those only on Mondays (the appointments facts
+    file, F2.8), and the overlay picture's numbers counted them so.
+    """
+    from .sources.estreya import minutes_of, next_window
+
+    repeat = minutes_of(event.get("repeat"))
+    if event.get("startingDate"):
+        if repeat <= 0:
+            return None
+        try:
+            day = _dt.date.fromisoformat(str(event["startingDate"])[:10])
+        except ValueError:
+            return None
+        anchor = _dt.datetime(day.year, day.month, day.day, tzinfo=_dt.timezone.utc) \
+            + _dt.timedelta(minutes=minutes_of(event.get("offset")))
+        steps = math.floor((now - anchor).total_seconds() / (repeat * 60)) + 1
+        return anchor + _dt.timedelta(minutes=repeat * steps)
+    if repeat <= 0:
+        offsets = event.get("offsets") or ([event.get("offset")] if str(event.get("offset") or "").strip() else [])
+        if not offsets or int(str(event.get("duration") or 0) or 0) <= 0:
+            return None
+        midnight = now.astimezone(_dt.timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+        starts = sorted(midnight + _dt.timedelta(days=day, minutes=minutes_of(offset))
+                        for day in (0, 1) for offset in offsets)
+        return next((s for s in starts if s > now), None)
+    window = next_window(event, now)
+    if window is None:
+        return None
+    start = window[0]
+    while start <= now:
+        start += _dt.timedelta(minutes=repeat)
+    return start
+
+
+def when_words(event: Mapping[str, Any], start: _dt.datetime) -> str:
+    """"next at 14:45, every 2 hours": the Command Center's words (``estreya.when_words``) for the start
+    the overlay counts down to, in his own clock."""
+    from .sources.estreya import how_often
+
+    said = f"next at {start.astimezone():%H:%M}"
+    often = how_often(event)
+    return f"{said}, {often}" if often else said
+
+
+def next_appointment(events: Mapping[str, Mapping[str, Any]], now: _dt.datetime
+                     ) -> tuple[str, Mapping[str, Any], _dt.datetime] | None:
+    """The first timed event or boss to start after ``now``: events starting the same minute in the order
+    the schedule lists them (the picture's tie rule)."""
+    best: tuple[str, Mapping[str, Any], _dt.datetime] | None = None
+    for name, event in events.items():
+        category = str(event.get("category") or "")
+        if category in NOT_AN_APPOINTMENT or category in FESTIVALS:
+            continue
+        start = next_start(event, now)
+        if start is None:
+            continue
+        if best is None or start < best[2]:
+            best = (name, event, start)
+    return best
+
+
+_WAYPOINTS: dict[str, tuple[tuple[Any, ...], dict[str, tuple[Any, Any]]]] = {}
+
+
+def waypoints(reference_dir: str | Path) -> dict[str, tuple[Any, Any]]:
+    """Every waypoint of ArenaNet's map data by its chat link: (the place, its map).  Kept until the maps
+    file changes."""
+    from .maps import maps_on_disk
+    from .maps.places import WAYPOINT
+
+    root = str(reference_dir)
+    continents = Path(root) / "api-continents"
+    try:
+        stamp = tuple(sorted((p.name, p.stat().st_mtime_ns) for p in continents.glob("*.jsonl")))
+    except OSError:
+        stamp = ()
+    kept = _WAYPOINTS.get(root)
+    if kept is not None and kept[0] == stamp:
+        return kept[1]
+    found: dict[str, tuple[Any, Any]] = {}
+    for one_map in maps_on_disk(root).values():
+        for place in one_map.of(WAYPOINT):
+            if place.chat_link and place.chat_link not in found:
+                found[place.chat_link] = (place, one_map)
+    _WAYPOINTS.clear()
+    _WAYPOINTS[root] = (stamp, found)
+    return found
+
+
+def target_in_metres(place_x: float, place_y: float, one_map: Any) -> tuple[float, float]:
+    """A point of the continent (pixels) in the game's metres on its map - the Mumble frame the add-on
+    reads his own place in (x and z, y up).  The needle formula of the overlay picture's build report,
+    turned round: continent pixels to the map's inches (``maps.places.to_map_coords``), then inches to
+    metres (``INCHES_PER_METRE``, ``Z_SIGN``)."""
+    from .maps.places import to_map_coords
+    from .maps.position import INCHES_PER_METRE, Z_SIGN
+
+    inches_x, inches_y = to_map_coords(place_x, place_y, one_map.map_rect, one_map.continent_rect)
+    return inches_x / INCHES_PER_METRE, inches_y / (INCHES_PER_METRE * Z_SIGN)
+
+
+# ---------------------------------------------------------------- the run --
+
+#: The tab's own words for a character with no row: the last sentence of its "no run" cells.
+NO_RUN_TO_SHOW = "No run to show."
+
+
+def cell_words(cell: Any) -> str:
+    """A cell of the tab as one line: its parts' texts in order (a part is plain text or {"t": text, "c": class})."""
+    if isinstance(cell, str):
+        return cell
+    parts = []
+    for part in cell or ():
+        parts.append(str(part.get("t") or "") if isinstance(part, Mapping) else str(part))
+    return "".join(parts)
+
+
+def run_of(table: Mapping[str, Any] | None, character: str, *, counted: bool = True) -> dict[str, Any]:
+    """The character's row of the characters table, in the tab's words.  ``table`` is
+    ``compass.screens.returns.table``'s answer; ``counted`` is whether any record holds a kill count."""
+    from .everywhere import NO_KILL_COUNTED_YET
+
+    if not counted:
+        return {"character": character, "none": NO_KILL_COUNTED_YET}
+    for row in (table or {}).get("rows") or ():
+        if str(row.get("character") or "").casefold() != character.casefold():
+            continue
+        if row.get("run"):
+            return {"character": row["character"], "ended": cell_words(row.get("ended")),
+                    "whole": cell_words(row.get("whole")), "last": str(row.get("last") or "")}
+        return {"character": row["character"], "none": cell_words(row.get("cell"))}
+    return {"character": character, "none": NO_RUN_TO_SHOW}
+
+
+# ---------------------------------------------------------------- the kill --
+
+def local_midnight(now: float) -> float:
+    """The start of this PC's own day of ``now`` (unix seconds), as the karma add-on's day files split."""
+    day = _dt.datetime.fromtimestamp(now).replace(hour=0, minute=0, second=0, microsecond=0)
+    return day.timestamp()
+
+
+def newest_kill(kills: Mapping[str, Iterable[Any]], log_kills: Mapping[str, Iterable[Any]], now: float,
+                name_of: Callable[[int, str], str]) -> dict[str, Any] | None:
+    """The newest kill of today up to ``now``, of any character: the add-on's tagged lines with his killing
+    blow (``Karma.addon_kills``), as the Diminishing returns tab counts a kill.  Its count is the kills of
+    that creature today, every character; ``new_ever`` says no record held a kill of it before today - the
+    add-on's own days and ArcDPS's saved logs (``Karma.log_kills``), the records' whole reach.
+    ``name_of(species, the line's own name)`` names it."""
+    midnight = local_midnight(now)
+    newest = None
+    for character, rows in kills.items():
+        for kill in rows:
+            if midnight <= kill.t <= now and (newest is None or kill.t > newest[0].t):
+                newest = (kill, character)
+    if newest is None:
+        return None
+    kill, character = newest
+    today = 0
+    before = False
+    for rows in kills.values():
+        for one in rows:
+            if one.species != kill.species or one.t > now:
+                continue
+            if one.t >= midnight:
+                today += 1
+            else:
+                before = True
+    if not before:
+        for rows in log_kills.values():
+            if any(int(row[1]) == kill.species and float(row[0]) < midnight for row in rows):
+                before = True
+                break
+    return {"species": int(kill.species), "name": name_of(int(kill.species), str(kill.name or "")),
+            "count_today": today, "new_ever": not before, "character": character,
+            "at": _dt.datetime.fromtimestamp(kill.t, tz=_dt.timezone.utc).isoformat(), "t": kill.t,
+            "key": f"{character}|{kill.t:.3f}|{kill.species}"}
+
+
+# ---------------------------------------------------------------- the drop --
+
+#: What each unlock list is called on the line, with its article: "a mini", "an outfit".
+KIND_WITH_ARTICLE: Mapping[str, str] = {
+    "skins": "a skin", "outfits": "an outfit", "gliders": "a glider", "minis": "a mini",
+    "mailcarriers": "a mail carrier", "finishers": "a finisher", "novelties": "a novelty", "emotes": "an emote",
+    "jadebots": "a jade bot skin", "mount_skins": "a mount skin", "skiffs": "a skiff skin",
+    "dyes": "a dye", "recipes": "a recipe",
+}
+#: The line's own words (the picture's): "keep: <name> · a mini · not unlocked yet", "sell: <name> · 17s 19c".
+KEEP, SELL = "keep", "sell"
+NOT_UNLOCKED_YET = "not unlocked yet"
+DOT = " · "
+
+
+def coins(copper: int) -> dict[str, int]:
+    """An amount as the money control draws it: gold, silver and copper, whole."""
+    left = abs(int(copper))
+    return {"g": left // 10000, "s": (left % 10000) // 100, "c": left % 100}
+
+
+class UnlockRows:
+    """The raw rows of the items that unlock something - their ``details`` (skins, unlock type, dye colour,
+    recipe ids) are what the unlock join reads, and the window's item data keeps none of them.  Read once
+    from the reference's items file, on the feed's own thread, and only the rows that can unlock anything:
+    10,838 of 74,283 on 30 Sep (a skin list, an unlock type, a mini, or named by an unlock list)."""
+
+    def __init__(self, reference_dir: str | Path, index: Any) -> None:
+        self.rows: dict[int, dict[str, Any]] = {}
+        path = Path(reference_dir) / "api-items" / "items.jsonl"
+        if not path.is_file():
+            return
+        named = set(getattr(index, "by_item", {}) or ())
+        with path.open(encoding="utf-8") as handle:
+            for line in handle:
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(row, dict):
+                    continue
+                row = row.get("data", row) if isinstance(row.get("data"), dict) else row
+                if row.get("id") is None or "_compass" in row:
+                    continue
+                details = row.get("details") if isinstance(row.get("details"), dict) else {}
+                item_id = int(row["id"])
+                if (details.get("skins") or details.get("unlock_type") or row.get("type") == "MiniPet"
+                        or item_id in named):
+                    self.rows[item_id] = {"id": item_id, "name": row.get("name"), "type": row.get("type"),
+                                          "rarity": row.get("rarity"), "icon": row.get("icon"),
+                                          "flags": row.get("flags") or [], "details": {
+                                              k: details[k] for k in ("skins", "unlock_type", "color_id", "recipe_id",
+                                                                      "extra_recipe_ids", "type") if k in details}}
+
+    def get(self, item_id: int) -> dict[str, Any] | None:
+        return self.rows.get(int(item_id))
+
+
+def unlock_answer(row: Mapping[str, Any] | None, account: Any, index: Any) -> tuple[str, bool] | None:
+    """What an item unlocks and whether his recorded lists hold all of it: (his list's kind, owned), or None
+    when it unlocks nothing or no list of his can tell.  The product's own join (``compass.unlocks.owns``:
+    skins, outfits, gliders, minis, mail carriers, finishers, novelties, emotes, jade bots, mount skins,
+    skiffs) and the two lists it does not read, as the overlay picture's numbers judged them: a dye by its
+    colour against his dyes, a recipe sheet by its recipes against his recipes."""
+    from .unlocks import owns
+
+    if not row or account is None:
+        return None
+    answer = owns(row, account, index)
+    if answer is not None:
+        return answer.kind, answer.owned
+    details = row.get("details") or {}
+    if details.get("unlock_type") == "Dye" and details.get("color_id") is not None:
+        dyes = (getattr(account, "unlocks", None) or {}).get("dyes")
+        if dyes is None:
+            return None
+        return "dyes", int(details["color_id"]) in dyes
+    if details.get("unlock_type") == "CraftingRecipe" and details.get("recipe_id") is not None:
+        area = getattr(account, "area_observed", None)
+        if area is not None and not area("recipes"):
+            return None
+        ids = [int(details["recipe_id"])] + [int(x) for x in details.get("extra_recipe_ids") or ()]
+        known = getattr(account, "known_recipes", set()) or set()
+        return "recipes", all(one in known for one in ids)
+    return None
+
+
+def judge_drop(line: Mapping[str, Any], *, item_of: Callable[[int], Any], row_of: Callable[[int], Any],
+               account: Any, index: Any, tradable: Callable[[Any], bool],
+               buyers_pay: Callable[[int], int | None]) -> dict[str, Any] | None:
+    """One heard drop line judged: the first thing in it he has not unlocked yet is a keep; otherwise the
+    first thing buyers pay for on the trading post is a sell, with what they pay.  A line with neither says
+    nothing.  Things used up by the drop (a count below one) and currencies are passed over."""
+    firsts: list[tuple[int, Any]] = []
+    for pair in line.get("items") or ():
+        try:
+            item_id, count = int(pair[0]), int(pair[1])
+        except (TypeError, ValueError, IndexError):
+            continue
+        if count < 1:
+            continue
+        item = item_of(item_id)
+        if item is None:
+            continue
+        firsts.append((item_id, item))
+        said = unlock_answer(row_of(item_id), account, index)
+        if said is not None and not said[1]:
+            what = KIND_WITH_ARTICLE.get(said[0], said[0])
+            return {"verdict": KEEP, "item_id": item_id, "name": item.name, "rarity": item.rarity,
+                    "icon_url": item.icon, "what": f"{what}{DOT}{NOT_UNLOCKED_YET}",
+                    "words": f"{KEEP}: {item.name}{DOT}{what}{DOT}{NOT_UNLOCKED_YET}"}
+    from .graph.model import format_gold
+
+    for item_id, item in firsts:
+        if not tradable(item):
+            continue
+        paid = buyers_pay(item_id)
+        if not paid:
+            continue
+        return {"verdict": SELL, "item_id": item_id, "name": item.name, "rarity": item.rarity,
+                "icon_url": item.icon, "coins": coins(paid), "copper": int(paid),
+                "words": f"{SELL}: {item.name}{DOT}{format_gold(paid)}"}
+    return None
+
+
+# ---------------------------------------------------------------- the icons --
+
+#: The pictures the add-on draws, kept on this PC: ``<state directory>/window/overlay-icons/<item id>.png``.
+ICONS_DIRNAME = "overlay-icons"
+#: How big the add-on draws an item's picture, in pixels: the picture's 26 px square with its rarity border.
+ICON_PX = 26
+#: Only the game's own render service is ever asked for a picture: the address the API gives an item.
+RENDER_HOST = "https://render.guildwars2.com/"
+PNG_START = b"\x89PNG\r\n\x1a\n"
+
+
+class Icons:
+    """Each item's picture as a data address the add-on turns into a texture: read from this PC's own
+    folder, or - once per item, never on a request - asked of the game's render service at the address the
+    API gives the item, on a thread of its own, and kept.  ``fetch`` is what asks (a test's own; None
+    asks nothing at all)."""
+
+    def __init__(self, folder: Path, fetch: Callable[[str], bytes | None] | None, *, log: Any = None) -> None:
+        self.folder = Path(folder)
+        self.fetch = fetch
+        self.log = log
+        self._kept: dict[int, str | None] = {}
+        self._asked: set[int] = set()
+        self._queue: _queue.Queue[tuple[int, str]] = _queue.Queue()
+        self._thread: threading.Thread | None = None
+        self._lock = threading.Lock()
+        self.fetched = 0
+        self.failed = 0
+
+    def data_uri(self, item_id: int, url: str) -> str | None:
+        """The picture as ``data:image/png;base64,...``, or None while it is not on this PC yet."""
+        item_id = int(item_id)
+        with self._lock:
+            if item_id in self._kept and self._kept[item_id] is not None:
+                return self._kept[item_id]
+        path = self.folder / f"{item_id}.png"
+        try:
+            data = path.read_bytes()
+        except OSError:
+            data = b""
+        if data.startswith(PNG_START):
+            said = "data:image/png;base64," + base64.b64encode(data).decode("ascii")
+            with self._lock:
+                self._kept[item_id] = said
+            return said
+        self._ask(item_id, url)
+        return None
+
+    def _ask(self, item_id: int, url: str) -> None:
+        if self.fetch is None or not str(url or "").startswith(RENDER_HOST):
+            return
+        with self._lock:
+            if item_id in self._asked:
+                return
+            self._asked.add(item_id)
+            if self._thread is None:
+                self._thread = threading.Thread(target=self._run, name="compass-overlay-icons", daemon=True)
+                self._thread.start()
+        self._queue.put((item_id, str(url)))
+
+    def _run(self) -> None:
+        while True:
+            item_id, url = self._queue.get()
+            try:
+                data = self.fetch(url) if self.fetch is not None else None
+                if data and data.startswith(PNG_START):
+                    from gw2api.storage import replace_patiently
+
+                    self.folder.mkdir(parents=True, exist_ok=True)
+                    temporary = self.folder / f"{item_id}.png.part"
+                    temporary.write_bytes(data)
+                    replace_patiently(temporary, self.folder / f"{item_id}.png")
+                    self.fetched += 1
+                else:
+                    self.failed += 1
+            except Exception as exc:  # noqa: BLE001 - a picture is never why the feed stops
+                self.failed += 1
+                if self.log is not None:
+                    self.log.debug("the overlay's picture of item %s could not be fetched: %s", item_id, exc)
+
+
+def fetch_from_the_render_service(url: str) -> bytes | None:
+    """One picture from the game's render service: one request, a real User-Agent, 15 s at most.  Refused
+    while the tests run (the one path guard's variable is set): a test hands its own ``fetch``."""
+    from gw2api.settings import PATHS_ONLY_UNDER_ENV
+
+    from .http import HttpClient
+
+    if os.environ.get(PATHS_ONLY_UNDER_ENV) or not str(url).startswith(RENDER_HOST):
+        return None
+    return HttpClient(timeout=15.0, throttle_seconds=1.0, max_attempts=2).get(url).body
+
+
+# ---------------------------------------------------------------- the feed --
+
+#: How often the feed is kept: the add-on asks once a second.
+KEEP_SECONDS = 1.0
+#: A reading of the game older than this is the game not running here (compass.maps.mumble.STOPPED_SECONDS).
+GAME_FRESH_SECONDS = 5.0
+#: The drops judged since the window started that the feed remembers having looked at.
+SEEN_DROPS = 20_000
+
+
+#: Held while a window makes its one feed.
+FEED_MADE = threading.Lock()
+
+
+def _utc_now() -> _dt.datetime:
+    return _dt.datetime.now(tz=_dt.timezone.utc)
+
+
+class Feed:
+    """What the overlay draws, kept once a second on a thread of its own from what the window holds.
+
+    ``keep(now)`` works one answer out; ``answer(now)`` hands the kept one over - the only thing a request
+    does.  ``clock`` gives the moment (a truth pins it; the window's is the PC's clock)."""
+
+    def __init__(self, state: Any, *, clock: Callable[[], _dt.datetime] | None = None,
+                 fetch: Callable[[str], bytes | None] | None = fetch_from_the_render_service) -> None:
+        self.state = state
+        self.clock = clock or _utc_now
+        self.log = getattr(state, "log", None)
+        settings = state.settings
+        self.icons = Icons(Path(settings.storage.state_directory) / WINDOW_DIRNAME / ICONS_DIRNAME, fetch,
+                           log=self.log)
+        self._lock = threading.Lock()
+        self._kept: dict[str, Any] | None = None
+        self._kept_at = 0.0
+        self._thread: threading.Thread | None = None
+        self._stop = threading.Event()
+        self._rows: UnlockRows | None = None
+        self._drop: dict[str, Any] | None = None
+        self._seen: collections.OrderedDict[str, None] = collections.OrderedDict()
+        self._run_stamp: tuple[Any, ...] | None = None
+        self._run: dict[str, Any] | None = None
+        self._projects: tuple[float, Any] = (0.0, None)
+        self.kept_count = 0
+        self.keep_ms: collections.deque[float] = collections.deque(maxlen=120)
+
+    # -- the thread ------------------------------------------------------------
+
+    def start(self) -> None:
+        if self._thread is not None:
+            return
+        self._thread = threading.Thread(target=self._run_forever, name="compass-overlay-feed", daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+
+    def _run_forever(self) -> None:
+        said = ""
+        while not self._stop.is_set():
+            try:
+                self.keep()
+                said = ""
+            except Exception as exc:  # noqa: BLE001 - one second's answer never stops the next
+                # Said once for each new fault, never once a second.
+                if self.log is not None and str(exc) != said:
+                    self.log.warning("the overlay's feed could not be kept: %s", exc, exc_info=True)
+                said = str(exc)
+            self._stop.wait(KEEP_SECONDS)
+
+    # -- the answer ------------------------------------------------------------
+
+    def answer(self, now: _dt.datetime | None = None) -> dict[str, Any]:
+        """The kept answer, handed over: nothing is worked out here but the seconds to the appointment's
+        start and how long ago the kill and the drop were, at this moment."""
+        started = time.perf_counter()
+        with self._lock:
+            kept = self._kept
+        if kept is None:
+            said: dict[str, Any] = {"compass": "open", "ready": False}
+        else:
+            now = now or self.clock()
+            said = dict(kept)
+            appointment = said.get("appointment")
+            if appointment is not None:
+                appointment = dict(appointment)
+                starts = _dt.datetime.fromisoformat(appointment["starts_at"])
+                appointment["seconds_to_start"] = round((starts - now).total_seconds(), 1)
+                said["appointment"] = appointment
+            for part in ("kill", "drop"):
+                if said.get(part) is not None:
+                    one = dict(said[part])
+                    one["seconds_ago"] = round((now - _dt.datetime.fromisoformat(one["at"])).total_seconds(), 1)
+                    said[part] = one
+        said["ms"] = round((time.perf_counter() - started) * 1000.0, 3)
+        return said
+
+    def keep(self, now: _dt.datetime | None = None) -> dict[str, Any]:
+        """One answer worked out from what the window holds, and kept."""
+        started = time.perf_counter()
+        now = now or self.clock()
+        reading = self._game(now)
+        character = str(reading.get("character") or "") if reading else ""
+        said: dict[str, Any] = {"compass": "open", "ready": True, "as_of": now.isoformat(),
+                                "character": character or None,
+                                "map_id": int(reading["map_id"]) if reading and reading.get("map_id") else None}
+        kill, run = self._returns(character, now)
+        said["run"] = run
+        said["appointment"] = self._appointment(reading, now)
+        said["kill"] = kill
+        said["drop"] = self._newest_drop()
+        said["icons"] = self._icons()
+        with self._lock:
+            self._kept = said
+            self._kept_at = time.monotonic()
+        self.kept_count += 1
+        self.keep_ms.append((time.perf_counter() - started) * 1000.0)
+        return said
+
+    # -- its parts --------------------------------------------------------------
+
+    def _game(self, now: _dt.datetime) -> dict[str, Any] | None:
+        """This window's newest reading of the game (the packet its sender took), while it is fresh."""
+        kept = getattr(self.state, "_last_own", None)
+        if not kept:
+            return None
+        packet, at = kept
+        try:
+            age = (now - at).total_seconds()
+        except TypeError:
+            return None
+        if age > GAME_FRESH_SECONDS:
+            return None
+        return packet if isinstance(packet, dict) else None
+
+    def _returns(self, character: str, now: _dt.datetime) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+        """The kill line and the character's run, from the study the Diminishing returns tab keeps - read on
+        under the tab's own lock, as the tab reads it."""
+        state = self.state
+        study_of = getattr(state, "returns_study", None)
+        if study_of is None or getattr(state, "graph", None) is None:
+            # Read once the window's data is in, never beside its first load.
+            return None, None
+        at = now.timestamp()
+
+        def build(study: Any, _at: float) -> tuple[Any, Any]:
+            def name_of(species: int, own: str) -> str:
+                # The tab's rule (Study.species_name): ArcDPS's own name first, the add-on's after; the
+                # kill's own line when neither record names the creature.
+                karma = study.karma
+                if species in karma.log_names or species in karma.addon_names or not own:
+                    return study.species_name(species)
+                return own
+
+            kill = newest_kill(study.karma.addon_kills, study.karma.log_kills, at, name_of)
+            run = None
+            if character:
+                # Worked out again when a kill or a Karmic Retribution of his lands, or the minute turns.
+                stamp = (character, sum(len(v) for v in study.karma.addon_kills.values()),
+                         len(study.drops.kr_of(study.record_name(character) or character)), int(at // 60))
+                if stamp != self._run_stamp:
+                    from .screens import returns as returns_screen
+
+                    counted = study.kills_counted()
+                    table = returns_screen.table(study, at) if counted else None
+                    self._run = run_of(table, study.record_name(character) or character, counted=counted)
+                    self._run_stamp = stamp
+                run = self._run
+            return kill, run
+
+        return state._returns(build, at)
+
+    def _appointment(self, reading: Mapping[str, Any] | None, now: _dt.datetime) -> dict[str, Any] | None:
+        state = self.state
+        events = state.events()
+        found = next_appointment(events, now)
+        if found is None:
+            return None
+        name, event, start = found
+        from .sources.estreya import where_words
+
+        location, link = where_words(event)
+        table = waypoints(state.settings.reference.directory)
+        place, one_map = table.get(link, (None, None))
+        here = int(reading["map_id"]) if reading and reading.get("map_id") else None
+        same = bool(one_map is not None and here is not None and int(one_map.id) == here)
+        said: dict[str, Any] = {
+            "name": name, "map": location or (one_map.name if one_map is not None else ""),
+            "when": when_words(event, start), "starts_at": start.isoformat(),
+            "seconds_to_start": round((start - now).total_seconds(), 1),
+            "waypoint": place.name if place is not None else None, "link": link or None,
+            "waypoint_map": one_map.name if one_map is not None else None,
+            "map_id": int(one_map.id) if one_map is not None else None,
+            "same_map": same, "target": None, "project_words": self._project_words(name)}
+        if same:
+            x_m, z_m = target_in_metres(place.x, place.y, one_map)
+            said["target"] = {"x_m": round(x_m, 3), "z_m": round(z_m, 3), "map_id": int(one_map.id)}
+        return said
+
+    def _project_words(self, name: str) -> str | None:
+        """Whether a plan of his needs this appointment: the Command Center's own join and words, from the
+        plans already worked out - never a plan build started here.  Its "why" when a plan needs this one;
+        "None of your plans needs a timed meta today." when none needs any; null when his plans need other
+        appointments and not this one.  Looked at once a minute."""
+        from .screens import command as command_screen
+
+        when, said = self._projects
+        if said is not None and time.monotonic() - when < 60.0 and said[0] == name:
+            return said[1]
+        state = self.state
+        try:
+            built = state.plans_ready()
+        except Exception:  # noqa: BLE001 - words, never the feed
+            built = None
+        if built is None:
+            words = command_screen.NO_TIMED_META_UNREAD
+        else:
+            box = command_screen.appointments(built["store"], built["plans"], state.mine(), events=state.events())
+            mine = [row for row in box["needed"] if row.get("what") == name]
+            words = mine[0]["why"] if mine else (box["none_needed"] if not box["needed"] else None)
+        self._projects = (time.monotonic(), (name, words))
+        return words
+
+    def _newest_drop(self) -> dict[str, Any] | None:
+        """The newest line this window judged since it started, as the overlay judges it."""
+        state = self.state
+        condition = getattr(state, "_heard_cond", None)
+        if condition is None:
+            return self._drop
+        with condition:
+            keys = list(getattr(state, "_heard_whole", ()))
+            heard = getattr(state, "_heard", {})
+            new = [(key, heard.get(key)) for key in keys if key not in self._seen]
+        if not new:
+            return self._drop
+        graph = getattr(state, "graph", None)
+        if graph is None:
+            return self._drop                          # judged once the data is in: the keys wait
+        for key, words in new:
+            self._seen[key] = None
+            while len(self._seen) > SEEN_DROPS:
+                self._seen.popitem(last=False)
+            if not words:
+                continue
+            try:
+                line = json.loads(words)
+            except ValueError:
+                continue
+            judged = self._judge(line, graph)
+            if judged is not None:
+                judged.update({"key": f"{key}|{judged['item_id']}", "at": str(line.get("at") or ""),
+                               "character": str(line.get("character") or "")})
+                icon = self.icons.data_uri(judged["item_id"], judged.pop("icon_url", ""))
+                judged["icon"] = icon
+                judged["icon_px"] = ICON_PX
+                self._drop = judged
+        if self._drop is not None and self._drop.get("icon") is None:
+            item = graph.reference.items.get(int(self._drop["item_id"]))
+            if item is not None:
+                self._drop["icon"] = self.icons.data_uri(item.id, item.icon)
+        return self._drop
+
+    def _judge(self, line: Mapping[str, Any], graph: Any) -> dict[str, Any] | None:
+        from .unlocks import index_for
+
+        reference = self.state.settings.reference.directory
+        index = index_for(reference)
+        if self._rows is None:
+            self._rows = UnlockRows(reference, index)
+        items = graph.reference.items
+        prices = getattr(graph.market, "prices", None) or {}
+
+        def buyers_pay(item_id: int) -> int | None:
+            price = prices.get(int(item_id))
+            return int(price.buy_price) if price is not None and price.buy_price else None
+
+        def tradable(item: Any) -> bool:
+            try:
+                return bool(graph.tradable(item)[0])
+            except Exception:  # noqa: BLE001 - an item the market cannot judge is not sold here
+                return False
+
+        return judge_drop(line, item_of=lambda i: items.get(int(i)), row_of=self._rows.get, account=graph.account,
+                          index=index, tradable=tradable, buyers_pay=buyers_pay)
+
+    def _icons(self) -> dict[str, Any]:
+        """Karmic Retribution's picture, for the "{KR}" of the run line."""
+        study_of = getattr(self.state, "returns_study", None)
+        graph = getattr(self.state, "graph", None)
+        if graph is None:
+            return {}
+        item_id = None
+        if study_of is not None:
+            try:
+                item_id = study_of().reference.kr_item().get("id")
+            except Exception:  # noqa: BLE001 - a picture, never the feed
+                item_id = None
+        item = graph.reference.items.get(int(item_id or KR_ITEM_ID))
+        if item is None:
+            return {}
+        return {"kr": {"item_id": item.id, "name": item.name, "rarity": item.rarity,
+                       "icon": self.icons.data_uri(item.id, item.icon), "icon_px": ICON_PX}}
+
+
+#: Karmic Retribution, when the study does not name it (compass.karma.sources.Reference.kr_item names it).
+KR_ITEM_ID = 86374
+
+
+__all__ = ["NOTE_FILENAME", "note_path", "write_note", "remove_note", "next_start", "next_appointment", "when_words",
+           "waypoints", "target_in_metres", "run_of", "cell_words", "newest_kill", "local_midnight", "judge_drop",
+           "unlock_answer", "coins", "UnlockRows", "Icons", "Feed", "KEEP_SECONDS", "ICON_PX", "NOT_AN_APPOINTMENT",
+           "FESTIVALS", "NO_RUN_TO_SHOW", "KIND_WITH_ARTICLE", "fetch_from_the_render_service", "KR_ITEM_ID",
+           "FEED_MADE"]
