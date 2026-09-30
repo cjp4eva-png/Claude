@@ -17,8 +17,8 @@ from __future__ import annotations
 import datetime as _dt
 from typing import Any, Mapping, Sequence
 
-from ..everywhere import (NO_KILL_COUNTS, NO_KILL_OF_YOURS, NO_KILLS_OR_POSITIONS, NO_POSITION_FOR_THE_MAP,
-                          NO_SPECIES_NAME)
+from ..everywhere import (NO_KILL_COUNTED_YET, NO_KILL_COUNTS, NO_KILL_OF_YOURS, NO_KILLS_OR_POSITIONS,
+                          NO_POSITION_FOR_THE_MAP, NO_SPECIES_NAME)
 from ..words import counted
 from ..karma.study import (BAR_PX_PER_PCT, CREATURES_SHOWN, RUN_GAP_SECONDS, TABLE_SHOWN, Study, day_hhmm,
                            day_only)
@@ -183,8 +183,16 @@ def icons(study: Study) -> dict[str, Any]:
 
 def page(study: Study, now: float | None = None) -> dict[str, Any]:
     """The whole tab: its heading, the top panel, the characters table, and under it "By map" and
-    "By creature" (section 5)."""
+    "By creature" (section 5).
+
+    With no kill count on any record - between an install and the saved-logs import or the add-on's
+    first day file - there is no run to show: the tab is its heading and ONE sentence, no table, no
+    empty boxes (block 35, section 7a; it answered 500 and drew two empty boxes)."""
     now = _dt.datetime.now().timestamp() if now is None else now
+    if not study.kills_counted():
+        return {"title": TITLE, "subline": SUBLINE, "icons": icons(study), "empty": NO_KILL_COUNTED_YET,
+                "top": {"state": "empty", "head": True, "live": False}, "table": None,
+                "by_map": None, "by_creature": None, "as_of": now}
     said = {"title": TITLE, "subline": SUBLINE, "icons": icons(study), "top": top(study, now),
             "table": table(study, now), "as_of": now}
     said.update(by_map_and_creature(study, now))

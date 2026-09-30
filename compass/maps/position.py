@@ -370,7 +370,8 @@ def ago_words(seconds: float | None, arrived_at: Any = "") -> str:
         return f"{seconds:.0f} s ago"
     minutes = seconds / 60
     if minutes < 90:
-        return f"{minutes:.0f} min ago"
+        from ..words import minutes_ago  # the one rounding: down (block 35, 7c)
+        return minutes_ago(minutes)
     hours = minutes / 60
     if hours < 48:
         return f"{hours:.0f} h ago"

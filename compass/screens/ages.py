@@ -59,7 +59,8 @@ def age_words(minutes: float | None) -> str:
     if minutes < 1.5:
         return "just now"
     if minutes < 90:
-        return f"{minutes:.0f} min ago"
+        from ..words import minutes_ago  # the one rounding: down (block 35, 7c)
+        return minutes_ago(minutes)
     if minutes < 48 * 60:
         return f"{minutes / 60:.1f} h ago"
     return f"{minutes / 1440:.1f} days ago"

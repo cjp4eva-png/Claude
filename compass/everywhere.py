@@ -194,6 +194,10 @@ NOT_SINCE_DAILY_RESET = ("Not logged in since the daily reset ({clock}): the gam
                          "nothing is counted yet.")
 NOT_SINCE_WEEKLY_RESET = ("Not logged in since the weekly reset ({day} {clock}): the game's list is last week's, "
                           "so nothing is counted yet.")
+#: The Diminishing returns tab with no kill count on any record - between an install and the first kill counted
+#: (the saved-logs import, or the add-on's first day file): no run to show, and the tab says only this (block 35,
+#: section 7a; the report of block 34, Finding 1: the tab answered 500 and drew two empty boxes).
+NO_KILL_COUNTED_YET = "No kill has been counted yet, so there is no run to show."
 #: A wallet currency or a coin pickup whose message says nothing of where it came from (block 31, section 6c;
 #: block 35, section 6: a plain coin pickup left the Drops tab's "from" cell empty where Karma said this) - said
 #: in place, never a blank.
@@ -230,7 +234,8 @@ SENTENCES: tuple[str, ...] = (NOT_KNOWN_ROW, NOT_KNOWN_COST, NOT_KNOWN_UNLOCK, C
                               NOT_KNOWN_HOW, NOT_KNOWN_ORDINARY, NO_KILL_COUNTS, NO_SPECIES_NAME,
                               NO_KILLS_OR_POSITIONS, NO_POSITION_FOR_THE_MAP, NOTHING_BEFORE_THE_RUN,
                               NO_KILL_OF_YOURS, WHERE_LAST_SEEN, NOT_SINCE_DAILY_RESET, NOT_SINCE_WEEKLY_RESET,
-                              KEEPER_HOLDS, KEEPER_WAITING, KEEPER_REFUSED, KEEPER_NOT_YET, NOT_SAID_WHERE_FROM)
+                              KEEPER_HOLDS, KEEPER_WAITING, KEEPER_REFUSED, KEEPER_NOT_YET, NOT_SAID_WHERE_FROM,
+                              NO_KILL_COUNTED_YET)
 
 def store_price_unknown(asked: Iterable[str]) -> str:
     """"no price on record yet" - said only once every place a price is kept was asked.
@@ -1630,7 +1635,7 @@ __all__ = ["KEEPER_HOLDS", "KEEPER_WAITING", "KEEPER_REFUSED", "KEEPER_NOT_YET",
            "NOT_KNOWN_UNLOCK", "CANNOT_TELL", "NO_TIME", "NO_TIMER", "no_time", "NO_STORE_PRICE",
            "NO_KILL_COUNTS", "NO_SPECIES_NAME", "NO_KILLS_OR_POSITIONS", "NO_POSITION_FOR_THE_MAP",
            "NOTHING_BEFORE_THE_RUN", "NO_KILL_OF_YOURS", "WHERE_LAST_SEEN", "NOT_SINCE_DAILY_RESET",
-           "NOT_SINCE_WEEKLY_RESET", "NOT_SAID_WHERE_FROM",
+           "NOT_SINCE_WEEKLY_RESET", "NOT_SAID_WHERE_FROM", "NO_KILL_COUNTED_YET",
            "NO_STORE_DATES", "NO_DISCOUNT", "STORE_PRICE_SOURCES",
            "STORE_DATE_SOURCES", "store_price_unknown", "store_dates_unknown",
            "NO_BOX_CONTENTS", "BOX_CONTENT_SOURCES", "box_contents_unknown", "BoxContents", "Box", "BoxPart",

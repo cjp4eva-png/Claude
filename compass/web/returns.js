@@ -264,6 +264,19 @@
     icons.karma = d.icons.karma || {};
     $("dr-title").textContent = d.title;
     $("dr-sub").innerHTML = words(d.subline);
+    // No kill counted on any record yet (block 35, section 7a): the heading and the one sentence,
+    // never a table or an empty box.
+    $("dr-table").hidden = !!d.empty;
+    if (d.empty) {
+      var body = $("dr-body");
+      body.innerHTML = "";
+      $("dr-head").hidden = false;
+      body.appendChild(el("div", "dr-line notknown", words(d.empty)));
+      state.topDrawn = "";
+      drawByMap(null);
+      drawByCreature(null);
+      return;
+    }
     drawTop(d.top);
     drawTable(d.table);
     drawByMap(d.by_map);

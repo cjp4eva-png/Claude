@@ -28,4 +28,13 @@ def agreeing(count: float | int, one: str, many: str) -> str:
     return one if float(count) == 1 else many
 
 
-__all__ = ["counted", "agreeing"]
+def minutes_ago(minutes: float) -> str:
+    """"4 min ago": the whole minutes gone by, rounded DOWN - "4 min ago" until 5:00, then "5 min ago" - wherever
+    an age says its minutes (block 35, section 7c; the check of 5583e8a, Finding 11: rounded to the nearest, the
+    map card said "5 min ago" from 4 min 30 s while its heading turned "where you were last seen" at 5 min)."""
+    import math
+
+    return f"{math.floor(max(0.0, float(minutes))):,} min ago"
+
+
+__all__ = ["counted", "agreeing", "minutes_ago"]

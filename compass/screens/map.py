@@ -37,6 +37,11 @@ THIS_MAP_SOURCE = ("switches by itself when you change map · the picture is the
 THIS_MAP_SOURCE_WIKI = ("switches by itself when you change map · the picture is the wiki's own picture of the "
                         "game's map - ArenaNet's tile service has only the world-map art here - lined up with "
                         "the map's waypoints by a measured fit, kept on this PC")
+#: ...and on the six maps the tile service has no picture of at all, drawn on the wiki's picture WITHOUT a
+#: measured fit (block 35, section 7b; the report of block 34, Finding 7: their card still named the tile
+#: service while the note under the map said the picture was the wiki's).
+THIS_MAP_SOURCE_WIKI_UNFITTED = ("switches by itself when you change map · the picture is the wiki's map, placed as "
+                                 "the wiki drew it.")
 PLACES_SOURCE = "from the game's own map data, refreshed with the build"
 #: The note under a line the game itself gave us (block 5, section 4).  On
 #: CHINO-DESKTOP at 23:23 the line read "from this PC's game" while the note
@@ -434,7 +439,8 @@ def panel(**parts: Any) -> dict[str, Any]:
 
 
 __all__ = ["TITLE", "SUBLINE", "BUTTON", "WINDOW_TITLE", "CARDS", "THIS_MAP", "YOUR_POSITION", "PICTURE_ON_ITS_WAY",
-           "TIMED_HERE", "PLACES", "WVW", "PIN", "THIS_MAP_SOURCE", "THIS_MAP_SOURCE_WIKI", "PLACES_SOURCE",
+           "TIMED_HERE", "PLACES", "WVW", "PIN", "THIS_MAP_SOURCE", "THIS_MAP_SOURCE_WIKI",
+           "THIS_MAP_SOURCE_WIKI_UNFITTED", "PLACES_SOURCE",
            "TIMED_SOURCE", "WVW_SOURCE", "PIN_SOURCE", "FROM_THE_GAME_SOURCE",
            "NO_POSITION", "NOTHING_LIVE",
            "NOTHING_LIVE_EVER", "nothing_live", "NOT_WVW", "NOTHING_TIMED",

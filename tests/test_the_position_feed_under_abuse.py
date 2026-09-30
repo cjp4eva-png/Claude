@@ -108,7 +108,8 @@ class WhatArrivesTests(unittest.TestCase):
 class TheAgesTests(unittest.TestCase):
     def test_minutes_and_hours_never_seconds_above_a_minute(self) -> None:
         self.assertEqual("12 s ago", feed.ago_words(12))
-        self.assertEqual("5 min ago", feed.ago_words(273))
+        # The minutes round down (block 35, section 7c): 4 min 33 s is "4 min ago", never "5".
+        self.assertEqual("4 min ago", feed.ago_words(273))
         self.assertEqual("10 h ago", feed.ago_words(34563))
         arrived = (NOW - _dt.timedelta(seconds=34563)).isoformat()
         where = feed.Position.from_payload(a_packet(), arrived_at=arrived)
@@ -117,7 +118,7 @@ class TheAgesTests(unittest.TestCase):
         stale = feed.Position.from_payload(a_packet(), arrived_at=(NOW - _dt.timedelta(seconds=90)).isoformat())
         maps_on_disk.cache_clear()
         found = map_named(a_folder(BAVA), "Bava Nisos")
-        self.assertEqual("Babyrasta on Bava Nisos, from CHINO-DESKTOP · last seen 2 min ago",
+        self.assertEqual("Babyrasta on Bava Nisos, from CHINO-DESKTOP · last seen 1 min ago",
                          screen.position_card(stale, found, NOW)["line"])
 
 

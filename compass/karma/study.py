@@ -398,9 +398,15 @@ class Study:
         return out
 
     def first_kill_count_on_record(self) -> float:
-        """The earliest kill any record holds: ArcDPS's earliest saved-log kill, or the add-on's first day."""
+        """The earliest kill any record holds: ArcDPS's earliest saved-log kill, or the add-on's first day;
+        infinity while no record holds a kill count at all (``kills_counted``)."""
         earliest = min((w for rows in self.karma.log_kills.values() for w, *_ in rows), default=None)
         return min(x for x in (earliest, self._since()) if x is not None)
+
+    def kills_counted(self) -> bool:
+        """Whether any record holds a kill count (block 35, section 7a): before the saved-logs import or the
+        add-on's first day file there is none, and there is no run to show - the tab says so in one sentence."""
+        return self.first_kill_count_on_record() != float("inf")
 
     # ------------------------------------------------------------ drops, tied to kills --
 
@@ -876,7 +882,9 @@ class Study:
                              "last_kr_day_hhmm": day_hhmm(last_kr_t) if last_kr_t else None, "last_kr_epoch": last_kr_t,
                              "latest_epoch": max(x for x in (last_kr_t, last_kill_t, 0) if x is not None),
                              "all_kr_before_first_kill_count": all_before,
-                             "first_kill_count_on_record": local(first_kill_count),
+                             # No kill count on record is no time at all, never a date out of range (block 35, 7a).
+                             "first_kill_count_on_record": (local(first_kill_count)
+                                                            if first_kill_count != float("inf") else ""),
                              "addon_since_day": day_only(since) if since != float("inf") else "",
                              "kill_counts_from_day": day_only(first_kill_count) if first_kill_count != float("inf") else "",
                              "kr_ever": ever_kr})

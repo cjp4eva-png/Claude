@@ -500,6 +500,9 @@ class AppState:
         if found.id in without:
             payload["tiles"] = None
             payload["picture"] = self.map_picture_payload(found, without)
+            # ...and its card says whose picture it is (block 35, section 7b): never the tile service's.
+            if payload["picture"].get("url"):
+                payload["this_map"] = {**payload["this_map"], "source": screen.THIS_MAP_SOURCE_WIKI_UNFITTED}
             return payload
         cache = self.tiles()
         # The closest zoom is probed behind the read, never in it (block 26, section 1):
@@ -6632,7 +6635,8 @@ def _age_text(minutes: float | None) -> str:
     if minutes < 1.5:
         return "just now"
     if minutes < 90:
-        return f"{minutes:.0f} min ago"
+        from .words import minutes_ago  # the one rounding: down (block 35, 7c)
+        return minutes_ago(minutes)
     if minutes < 48 * 60:
         return f"{minutes / 60:.1f} h ago"
     return f"{minutes / 1440:.1f} days ago"
