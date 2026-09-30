@@ -208,13 +208,9 @@ class ADamagedFileIsSetAside(unittest.TestCase):
                                  "the NAS copy left as it was; the fresh file is the same bytes")
                 self.assertFalse((root / "writing.lock").exists())
 
-class AnyUnreadableFileIsSetAside(unittest.TestCase):
-    """History 1c, section 1 (the check of 17706db, Finding 1): a file saved long ago that turns unreadable
-    stopped the writer with "set it aside and run the line again" - and doing that by hand lost the other
-    tool's lines for good, since the manifest still called them read."""
 
-    SHAPES = (("not a gzip file", lambda b: b"\0" * len(b)), ("it ends too soon", lambda b: b[: len(b) // 2]),
-              ("its packed bytes are damaged", lambda b: b[:10] + b"\xff" * (len(b) - 10)))
+class CommandLine:
+    """The history commands run the way he runs them, their screen caught."""
 
     def run_cli(self, *line: str) -> tuple[int, str]:
         from unittest import mock
@@ -230,8 +226,17 @@ class AnyUnreadableFileIsSetAside(unittest.TestCase):
 
     def status(self, root: Path) -> list[str]:
         code, said = self.run_cli("history", "status", "--into", str(root))
-        self.assertEqual(code, 0, said)
+        self.assertEqual(code, 0, said)       # type: ignore[attr-defined]
         return said.splitlines()
+
+
+class AnyUnreadableFileIsSetAside(CommandLine, unittest.TestCase):
+    """History 1c, section 1 (the check of 17706db, Finding 1): a file saved long ago that turns unreadable
+    stopped the writer with "set it aside and run the line again" - and doing that by hand lost the other
+    tool's lines for good, since the manifest still called them read."""
+
+    SHAPES = (("not a gzip file", lambda b: b"\0" * len(b)), ("it ends too soon", lambda b: b[: len(b) // 2]),
+              ("its packed bytes are damaged", lambda b: b[:10] + b"\xff" * (len(b) - 10)))
 
     def test_the_pull_goes_past_it_and_the_import_line_puts_the_lines_back(self) -> None:
         from tests.datawars2_standin import StandIn
@@ -378,6 +383,48 @@ class AnyUnreadableFileIsSetAside(unittest.TestCase):
         reopened = HistoryStore(root)
         self.assertFalse(reopened.done("daily", ITEMS[0], "gw2ei"), "the forgetting reached the journal")
         self.assertEqual([r["item"] for r in reopened.not_whole()], [str(ITEMS[0])])
+
+
+class TheWordsAfterAPowerCut(CommandLine, unittest.TestCase):
+    """History 1c, section 2 (the check of 17706db, Finding 2): the words said it would happen by itself, and
+    the NAS's refusal of the shorter file was said twice."""
+
+    def test_the_refusal_is_said_once_and_the_line_to_run_is_plain(self) -> None:
+        from tests.datawars2_standin import StandIn
+
+        base = temp_root()
+        (base / "GW2EI").mkdir()
+        db = make_market_db(base / "GW2EI" / "market.db", items=(19721,))
+        root, nas = base / "history", base / "nas"
+        self.run_cli("history", "import-gw2ei", "--db", str(db), "--into", str(root), "--nas", str(nas), "--kinds",
+                     "daily")
+        with StandIn() as site:
+            self.run_cli("history", "pull-datawars2", "--into", str(root), "--nas", str(nas), "--items", "19721",
+                         "--site", site.url)
+        entry = HistoryStore(root).manifest.entry(19721, "daily")
+        with open(root / "manifest.journal.jsonl", "a", encoding="utf-8") as journal:
+            journal.write(json.dumps({"item": "19721", "kind": "daily", "entry": entry}) + "\n")
+        (root / "daily" / "19721.jsonl.gz").write_bytes(b"\0" * 64)
+        log = root / "logs" / "pull-datawars2.log"
+        before = log.read_text(encoding="utf-8").count("refused: the NAS copy of daily/19721.jsonl.gz")
+        with StandIn() as site:
+            code, said = self.run_cli("history", "pull-datawars2", "--into", str(root), "--nas", str(nas),
+                                      "--items", "19721,19976", "--site", site.url)
+        self.assertEqual(code, 0, said)
+        self.assertIn("It held GW2EI's lines too: run the GW2EI import line again to put them back (it skips every "
+                      "item already whole, so the rerun is quick).", said)
+        refusal = "refused: the NAS copy of daily/19721.jsonl.gz holds 4,966 lines"
+        self.assertEqual(said.count(refusal), 1, "once on the screen")
+        self.assertEqual(log.read_text(encoding="utf-8").count(refusal) - before, 1, "once in the log")
+        page = self.status(root)
+        self.assertIn("  1 file set aside or unreadable: daily/19721 (GW2EI's lines): run the GW2EI import line "
+                      "again to put them back.", page)
+        code, said = self.run_cli("history", "import-gw2ei", "--db", str(db), "--into", str(root), "--nas", str(nas),
+                                  "--kinds", "daily")
+        self.assertIn("GW2EI import, daily: done in 0 s - 1 item written, 0 already there, 5 rows", said)
+        page = self.status(root)
+        self.assertFalse([l for l in page if "set aside or unreadable" in l], "whole again")
+        self.assertEqual(sha256_of(root / "daily" / "19721.jsonl.gz"), sha256_of(nas / "daily" / "19721.jsonl.gz"))
 
 
 class TheRefusals(unittest.TestCase):

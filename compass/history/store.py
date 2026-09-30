@@ -460,6 +460,9 @@ class NasCopy:
     refused: list[str] = field(default_factory=list)
     failed: list[str] = field(default_factory=list)
     down: str = ""
+    #: The files refused in this run: a refusal is said once per file per run (history 1c), however many
+    #: times the file is offered - by its write and again by the catch-up at the end.
+    refused_files: set[str] = field(default_factory=set)
 
     #: Set in a NAS manifest whose entries point into its own list of field names.
     OWN_FIELD_SETS = "field_sets_are_its_own"
@@ -543,6 +546,9 @@ class NasCopy:
             if there is not None:
                 lines, fields = there
                 if int(entry["lines"]) < lines or int(entry["fields"]) < fields:
+                    if name in self.refused_files:
+                        return False                   # said once already in this run
+                    self.refused_files.add(name)
                     said = (f"refused: the NAS copy of {name} holds {counted(lines, 'line')} and "
                             f"{counted(fields, 'source field')}; this file holds {counted(int(entry['lines']), 'line')} "
                             f"and {counted(int(entry['fields']), 'source field')}. The NAS is never given a shorter "

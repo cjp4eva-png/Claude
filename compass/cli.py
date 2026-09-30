@@ -2743,8 +2743,10 @@ def cmd_history_pull_datawars2(args: argparse.Namespace) -> int:
             say(f"The NAS copy at {store.nas.root}: " + (f"{counted(caught, 'file')} caught up; " if caught else "")
                 + ("it holds every file of the store" if not waiting else f"{counted(waiting, 'file')} not there yet"
                    + (f" ({store.nas.down})" if store.nas.down else "")))
+            # Each already in the tool's log, written the moment it happened: the screen gets it once
+            # too (history 1c: a refusal was said twice).
             for sentence in store.nas.refused + store.nas.failed:
-                say(f"  {sentence}")
+                print(f"  {sentence}", flush=True)
     except UnreadableFile as exc:
         log.error("%s", exc)
         print(f"{BAD} {exc}")

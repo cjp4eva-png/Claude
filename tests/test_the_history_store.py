@@ -222,6 +222,24 @@ class TheNasCopy(unittest.TestCase):
                       "this file holds 2 lines and 62 source fields.", heard.output[0])
         self.assertIn("The NAS is never given a shorter file.", heard.output[0])
 
+    def test_a_refusal_is_said_once_per_file_per_run(self) -> None:
+        """History 1c, section 2: a file offered by its write and again by the catch-up was refused twice."""
+        store = HistoryStore(self.root, nas=self.nas, log=self.log)
+        fill(store)
+        store.checkpoint()
+        other = HistoryStore(self.base / "another-store", nas=self.nas, log=self.log)
+        rows = gw2ei_rows("daily", ITEMS[0])[:2]
+        with self.assertLogs(self.log, level="WARNING") as heard:
+            other.write("daily", ITEMS[0], "gw2ei", [gw2ei.line_from_row("daily", r) for r in rows], rows=2)
+            other.catch_up_the_nas()
+            other.catch_up_the_nas()
+        self.assertEqual(len(other.nas.refused), 1)
+        self.assertEqual(len([line for line in heard.output if "refused: the NAS copy of daily/101" in line]), 1)
+        next_run = HistoryStore(self.base / "another-store", nas=self.nas, log=self.log)
+        with self.assertLogs(self.log, level="WARNING"):
+            next_run.catch_up_the_nas()
+        self.assertEqual(len(next_run.nas.refused), 1, "and once again in the next run, while it is still shorter")
+
     def test_a_longer_file_replaces_the_nas_copy(self) -> None:
         store = HistoryStore(self.root, nas=self.nas, log=self.log)
         fill(store, items=ITEMS[:1])

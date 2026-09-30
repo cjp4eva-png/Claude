@@ -242,8 +242,10 @@ def import_gw2ei(db: str | os.PathLike[str], store: HistoryStore, *, kinds: Iter
         say(f"The NAS copy at {store.nas.root}: " + (f"{counted(caught, 'file')} caught up; " if caught else "")
             + ("it holds every file of the store" if not waiting else f"{counted(waiting, 'file')} not there yet"
                + (f" ({store.nas.down})" if store.nas.down else "")))
+        # Each already in the tool's log, written the moment it happened: the screen gets it once
+        # too (history 1c: a refusal was said twice).
         for sentence in store.nas.refused + store.nas.failed:
-            say(f"  {sentence}")
+            print(f"  {sentence}", flush=True)
     folder_after = beside(db)
     if folder_after == folder_before:
         say(f"Beside market.db: the same {counted(len(folder_after), 'file')} before and after, sizes and times "
