@@ -53,13 +53,49 @@ def clear_earlier_runs(temp: str, *, now: float | None = None) -> list[str]:
     return removed
 
 
+def close_what_it_holds(folder: str) -> int:
+    """Every database connection, and every file under the run's folder, still open when the run ends, closed: the
+    tests' windows keep their alert logs (state\\alerts\\log.jsonl) and the made Mystic Crafting databases open in
+    caches that outlive every test - 56 files of the whole suite's run on 30 September stayed for that, not for a log
+    handler (block 36, section 6).  The run is over, so nothing reads them again.  How many were closed."""
+    import gc
+    import io
+    import sqlite3
+
+    root = os.path.normcase(os.path.abspath(folder))
+
+    def under(name: object) -> bool:
+        return isinstance(name, str) and bool(name) and os.path.normcase(os.path.abspath(name)).startswith(root)
+
+    closed = 0
+    for thing in gc.get_objects():
+        try:
+            if isinstance(thing, sqlite3.Connection):
+                # Only a database whose file lies under the folder (a closed one, or one another thread
+                # made, will not answer, and stays as it is).
+                if any(under(row[2]) for row in thing.execute("PRAGMA database_list")):
+                    thing.close()
+                    closed += 1
+            elif isinstance(thing, io.IOBase) and not thing.closed:
+                if under(getattr(thing, "name", None)):
+                    thing.close()
+                    closed += 1
+        except Exception:  # noqa: BLE001 - one that will not close stays; the second try below still runs
+            continue
+    return closed
+
+
 def remove_run_folder(folder: str, *, shutdown=None, wait: float = 1.0) -> bool:  # noqa: ANN001
     """The run's own folder at its end (block 36, section 6): what the run holds open is closed first - logging's
-    handlers, which atexit would close only after this, logging having registered its own shutdown first, at import -
-    then the folder goes, and once more after a short wait for what a test's thread let go of late.  True when gone."""
+    handlers, which atexit would close only after this, logging having registered its own shutdown first, at import;
+    and the databases and files the tests' windows keep open (``close_what_it_holds``) - then the folder goes, and
+    once more after a short wait for what a test's thread let go of late.  True when gone."""
     if shutdown is None:
         logging.raiseExceptions = False          # a late line of a daemon thread says nothing now
-        shutdown = logging.shutdown
+
+        def shutdown() -> None:
+            logging.shutdown()
+            close_what_it_holds(folder)
     try:
         shutdown()
     except Exception:  # noqa: BLE001 - the folder goes whatever a handler said

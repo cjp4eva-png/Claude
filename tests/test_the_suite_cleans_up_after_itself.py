@@ -74,6 +74,30 @@ class TheEndClosesFirstThenRemoves(unittest.TestCase):
         self.assertFalse(tests.remove_run_folder(str(folder), shutdown=lambda: None, wait=0.1))
         self.assertTrue((folder / "logs" / "window.log").exists(), "block 35's leftover, made again")
 
+    def test_the_databases_and_files_a_window_keeps_open_are_closed_too(self) -> None:
+        import sqlite3
+
+        folder = temp_root() / "compass-run-holding1"
+        (folder / "state" / "alerts").mkdir(parents=True)
+        (folder / "reference").mkdir()
+        database = sqlite3.connect(folder / "reference" / "mysticcrafting-data.db")
+        database.execute("CREATE TABLE t (x)")
+        database.commit()
+        log = open(folder / "state" / "alerts" / "log.jsonl", "a", encoding="utf-8")   # noqa: SIM115 - held, as a window holds it
+        log.write("{}\n")
+        log.flush()
+        elsewhere = open(temp_root() / "not-under-the-folder.txt", "w", encoding="utf-8")  # noqa: SIM115
+        self.addCleanup(elsewhere.close)
+        other = sqlite3.connect(temp_root() / "not-under-the-folder.db")
+        self.addCleanup(other.close)
+        self.assertEqual(2, tests.close_what_it_holds(str(folder)))
+        self.assertTrue(log.closed)
+        self.assertFalse(elsewhere.closed, "only what lies under the run's folder")
+        self.assertEqual([(1,)], other.execute("SELECT 1").fetchall(), "a database elsewhere stays open")
+        with self.assertRaises(sqlite3.ProgrammingError):
+            database.execute("SELECT 1")
+        self.assertTrue(tests.remove_run_folder(str(folder), shutdown=lambda: None, wait=0.1))
+
     def test_it_is_what_the_package_asks_at_exit(self) -> None:
         source = (Path(tests.__file__)).read_text(encoding="utf-8")
         self.assertIn("atexit.register(remove_run_folder, _RUN_FOLDER)", source)
