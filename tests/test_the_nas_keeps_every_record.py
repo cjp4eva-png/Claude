@@ -425,6 +425,27 @@ class TheListIsReadFromTheNAS(unittest.TestCase):
         self.assertEqual(1, len([c for c in keeper.log.warning.call_args_list
                                  if "refused to write a shorter list" in str(c)]), "said once")
 
+    def test_a_record_that_names_another_archive_is_not_this_archives_list(self) -> None:
+        store = self.a_store()
+        store.a_round(store.keeper())
+        # The same state folder, a keeper pointed at another archive (a copied state, or a moved setting).
+        elsewhere = store.root / "another-nas" / "archive"
+        moved = Keeper(elsewhere, store.state / "market", log=mock.MagicMock())
+        self.assertEqual("of another archive", moved.record_was)
+        self.assertEqual({}, moved.kept, "not one file is kept there yet")
+        for part in keeper_parts(store.settings, moved):
+            moved.publish(part)
+        there = json.loads((elsewhere / MANIFEST).read_text(encoding="utf-8"))
+        records = sorted(rel for rel in self.manifest(store)["files"] if not rel.startswith("own/"))
+        self.assertEqual(records, sorted(rel for rel in there["files"] if not rel.startswith("own/")),
+                         "every record copied there")
+        self.assertEqual(["own/command-center-mine.json", "own/projects.json", "own/trails.json"],
+                         sorted(said["of"] for rel, said in there["files"].items() if rel.startswith("own/")),
+                         "and a dated copy of each of his own files")
+        for rel in there["files"]:
+            self.assertTrue((elsewhere / rel).is_file(), rel)
+        self.assertTrue(any("names another archive" in str(c) for c in moved.log.info.call_args_list))
+
     def test_nothing_is_written_before_the_list_on_the_nas_is_read(self) -> None:
         store = self.a_store()
         store.a_round(store.keeper())

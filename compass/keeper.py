@@ -204,6 +204,9 @@ class Keeper:
         self.parts: dict[str, PartState] = {}
         self._lock = threading.Lock()
         said = self._read_record()
+        if self.record_was == "of another archive":
+            self.log.info("the keeper's record on this PC names another archive %s", fields(
+                this_archive=str(self.root), note="its list is read from this archive's own manifest"))
         #: What is kept, by its path on the archive: size, sha256, the source's time (ns), when verified.
         self.kept: dict[str, dict[str, Any]] = dict(said.get("kept") or {})
         #: What was refused - a source shorter than the copy already there - by its path on the archive.  Never
@@ -259,7 +262,10 @@ class Keeper:
         return self.state_dir / RECORD
 
     def _read_record(self) -> dict[str, Any]:
-        """Its record on this PC; ``record_was`` says "read", "missing" or "unreadable"."""
+        """Its record on this PC; ``record_was`` says "read", "missing", "unreadable" or "of another archive".
+        A record that names another archive is not this archive's list (block 35, section 3): trusted, it would
+        say every file is kept on an archive that has never seen one - a copied state folder did exactly that
+        to a scratch recorder, and so would a keeper folder moved in the settings."""
         try:
             said = json.loads(self._record_path().read_text(encoding="utf-8"))
         except FileNotFoundError:
@@ -268,8 +274,15 @@ class Keeper:
         except (OSError, ValueError):
             self.record_was = "unreadable"
             return {}
-        self.record_was = "read" if isinstance(said, dict) else "unreadable"
-        return said if isinstance(said, dict) else {}
+        if not isinstance(said, dict):
+            self.record_was = "unreadable"
+            return {}
+        root = str(said.get("root") or "")
+        if root and os.path.normcase(os.path.abspath(root)) != os.path.normcase(os.path.abspath(str(self.root))):
+            self.record_was = "of another archive"
+            return {}
+        self.record_was = "read"
+        return said
 
     # -- the list on the archive (block 35, section 3) -------------------------------------------
 
