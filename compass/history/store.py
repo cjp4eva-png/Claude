@@ -730,11 +730,13 @@ class HistoryStore:
         return said is not None and (rows is None or int(said.get("rows", -1)) == int(rows))
 
     def write(self, kind: str, item: int | str, source: str, lines: Iterable[Mapping[str, Any]], *,
-              rows: int) -> Written:
+              rows: int, extra: Mapping[str, Any] | None = None) -> Written:
         """One source's lines for one item into its file; the manifest and the NAS copy after.
 
         ``rows`` is how many rows the source held for this item when it was read: the next
-        run compares it with the source's count to know the item is done.
+        run compares it with the source's count to know the item is done.  ``extra`` is kept
+        on this source's manifest entry until its next write (the pull's "asked" count); the
+        other sources' entries keep theirs.
         """
         path = self.file(kind, item)
         merged: list[dict[str, Any]] = read_lines(path)
@@ -775,8 +777,10 @@ class HistoryStore:
             was = prior.get(name) or {}
             summary = self._summary(merged, name)
             fresh = name == source and (said.changed or not was or int(was.get("rows", -1)) != int(rows))
+            kept = dict(extra or {}) if name == source else {k: v for k, v in was.items() if k not in summary
+                                                                and k not in ("rows", "written_at")}
             sources[name] = {**summary, "rows": int(rows) if name == source else was.get("rows"),
-                             "written_at": now if fresh else was.get("written_at")}
+                             "written_at": now if fresh else was.get("written_at"), **kept}
         entry = {"file": f"{kind}/{int(item)}.jsonl.gz" if merged else None,
                  "sha256": digest if merged else None, "bytes": size if merged else 0, "lines": len(merged),
                  "fields": sum(richness(line) for line in merged), "written_at": written_at if merged else None,

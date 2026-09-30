@@ -235,6 +235,13 @@ class Pulled:
     body_bytes: int = 0
     seconds: float = 0.0
     stopped: str = ""
+    #: The items with no rows asked once more at the end of the run, and those still empty then.
+    asked_again: int = 0
+    still_empty: int = 0
+
+
+#: How many times an item with no rows has been asked (kept on its manifest entry).
+ASKED = "asked"
 
 
 def pull_datawars2(store: HistoryStore, items: Iterable[int], *, per_request: int = 2,
@@ -244,8 +251,16 @@ def pull_datawars2(store: HistoryStore, items: Iterable[int], *, per_request: in
                    note: Callable[[str], None] | None = None) -> Pulled:
     """DataWars2's daily rows for these items into the store, resumable; see the module's words.
 
+    At the end of a run that reached the end of its list - never a stopped one - every item
+    of the list written down with no rows and asked only once so far is asked once more,
+    alone, a second apart as always (history 1b, section 3: a 404 was final, and a site
+    answering 404 for a while would have left items empty for good).  That is this run's
+    empty items and those of an earlier run that was stopped before its end; an item still
+    empty is named, and is not asked a third time.
+
     ``say`` gets the lines for the screen and the log (a progress line every ``every`` items);
     ``note`` a line for the log alone after every answer: the items, their rows, the bytes.
+    Every answer is counted in the run's requests and bytes, a 404 as much as a 200.
     """
     if seconds_between < SLOWEST_GAP:
         raise ValueError(f"the pull never asks faster than one request a second (asked: {seconds_between:g} s)")
@@ -260,7 +275,6 @@ def pull_datawars2(store: HistoryStore, items: Iterable[int], *, per_request: in
     started = clock()
     last_answer: float | None = None
     in_a_row = 0
-    position = 0
     #: Items a 404 split out of their pair, asked alone from then on.
     alone: set[int] = set()
 
@@ -275,11 +289,15 @@ def pull_datawars2(store: HistoryStore, items: Iterable[int], *, per_request: in
             "seconds": round(float(before.get("seconds") or 0.0) + spent, 1),
             "seconds_per_item": round(spent / said.items_done, 3) if said.items_done
             else before.get("seconds_per_item"),
+            "asked_again": said.asked_again, "still_empty": said.still_empty,
             "per_request": per_request, "seconds_between": seconds_between, "at": _now(), "stopped": stopped})
 
-    try:
-        while position < len(pending):
-            batch = pending[position:position + per_request]
+    def ask_through(queue: list[int], size: int, *, again: bool) -> None:
+        """Every item of the queue asked, ``size`` a request, a second apart; stops on five errors in a row."""
+        nonlocal last_answer, in_a_row
+        position = 0
+        while position < len(queue):
+            batch = queue[position:position + size]
             if any(item in alone for item in batch):
                 batch = batch[:1]
             if last_answer is not None:
@@ -290,13 +308,21 @@ def pull_datawars2(store: HistoryStore, items: Iterable[int], *, per_request: in
             try:
                 answer = get(url)
                 last_answer = clock()
+                said.requests += 1
+                said.wire_bytes += answer.wire
+                said.body_bytes += len(answer.body)
+                if note is not None:
+                    note(f"DataWars2 pull: the answer for {', '.join(map(str, batch))}: HTTP {answer.status}, "
+                         f"{answer.wire:,} bytes over the wire, {len(answer.body):,} unpacked, {answer.seconds:.2f} s")
                 grouped: dict[int, list[dict[str, Any]]] = {}
                 if answer.status == 404 and len(batch) > 1:
                     alone.update(batch)
                     say(f"DataWars2 pull: HTTP 404 for {', '.join(map(str, batch))}; asking each of them alone")
                     continue
                 if answer.status == 404:
-                    say(f"DataWars2 pull: item {batch[0]} is not on DataWars2 (HTTP 404); written down as no rows")
+                    if not again:
+                        say(f"DataWars2 pull: item {batch[0]} is not on DataWars2 (HTTP 404); written down as no "
+                            f"rows")
                 elif answer.status != 200:
                     raise AnswerError(f"HTTP {answer.status}")
                 else:
@@ -314,23 +340,29 @@ def pull_datawars2(store: HistoryStore, items: Iterable[int], *, per_request: in
                     said.stopped = (f"stopped after {STOP_AFTER} errors in a row (the last: {exc}); nothing more "
                                     f"was asked of DataWars2. Run the same line again later to continue.")
                     say(f"DataWars2 pull: {said.stopped}")
-                    break
+                    return
                 wait = BACKOFF[min(in_a_row, len(BACKOFF)) - 1]
                 say(f"DataWars2 pull: waiting {wait:g} s before asking again")
                 sleep(wait)
                 continue
             in_a_row = 0
-            said.requests += 1
-            said.wire_bytes += answer.wire
-            said.body_bytes += len(answer.body)
             for item in batch:
                 rows = grouped.get(item, [])
                 lines, _ = lines_from_rows(rows)
-                store.write("daily", item, SOURCE, lines, rows=len(rows))
-                said.items_done += 1
+                store.write("daily", item, SOURCE, lines, rows=len(rows),
+                            extra=None if rows else {ASKED: 2 if again else 1})
+                days = f", {lines[0]['at']} to {lines[-1]['at']}" if lines else ""
                 if note is not None:
-                    days = f", {lines[0]['at']} to {lines[-1]['at']}" if lines else ""
                     note(f"DataWars2 pull: item {item} written, {counted(len(rows), 'row')}{days}")
+                if again:
+                    if rows:
+                        say(f"DataWars2 pull: item {item} answered when asked again: {counted(len(rows), 'row')}"
+                            f"{days}.")
+                    else:
+                        said.still_empty += 1
+                        say(f"DataWars2 had nothing for item {item} (asked twice).")
+                    continue
+                said.items_done += 1
                 done = said.already + said.items_done
                 if done % every == 0 or done == len(wanted):
                     spent = clock() - started
@@ -340,19 +372,34 @@ def pull_datawars2(store: HistoryStore, items: Iterable[int], *, per_request: in
                         + (f", about {left / 3600:.1f} hours left" if done < len(wanted) else "")
                         + f"; {said.wire_bytes / 1e6:,.1f} MB over the wire in this run")
             position += len(batch)
-            if note is not None:
-                note(f"DataWars2 pull: the answer for {', '.join(map(str, batch))}: {answer.wire:,} bytes over the "
-                     f"wire, {len(answer.body):,} unpacked, {answer.seconds:.2f} s")
             record()
+
+    try:
+        ask_through(pending, per_request, again=False)
+        if not said.stopped:
+            empty = [item for item in wanted if _asked_once_and_empty(store, item)]
+            if empty:
+                said.asked_again = len(empty)
+                say(f"DataWars2 pull: {counted(len(empty), 'item')} came back with no rows; each is asked once "
+                    f"more, alone")
+                ask_through(empty, 1, again=True)
     finally:
         said.seconds = round(clock() - started, 1)
         record(said.stopped)
         store.checkpoint()
     if not said.stopped:
+        again = (f"; {counted(said.asked_again, 'item')} with no rows asked again, {said.still_empty:,} of them "
+                 f"still empty" if said.asked_again else "; no item needed asking again")
         say(f"DataWars2 pull: done - {counted(said.items_done, 'item')} pulled in {said.seconds:,.0f} s, "
             f"{counted(said.requests, 'request')}, {said.wire_bytes / 1e6:,.1f} MB over the wire "
-            f"({said.body_bytes / 1e6:,.1f} MB unpacked)")
+            f"({said.body_bytes / 1e6:,.1f} MB unpacked){again}")
     return said
+
+
+def _asked_once_and_empty(store: HistoryStore, item: int) -> bool:
+    """An item written down with no rows and asked only once (History 1's entries say nothing: once)."""
+    said = store.manifest.source(item, "daily", SOURCE)
+    return said is not None and int(said.get("rows", -1)) == 0 and int(said.get(ASKED) or 1) < 2
 
 
 __all__ = ["SOURCE", "CHOSEN", "value_of", "row_from_csv", "line_from_row", "lines_from_rows", "BASE", "HISTORY",

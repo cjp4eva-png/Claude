@@ -159,7 +159,7 @@ class ThePull(unittest.TestCase):
         self.assertEqual((said.errors, said.items_done), (1, 1))
         self.assertIn("timed out", " ".join(heard))
 
-    def test_an_item_the_site_does_not_know_is_written_down_as_no_rows(self) -> None:
+    def test_a_404_pair_is_asked_alone_and_an_empty_item_again_at_the_end(self) -> None:
         heard = Heard()
         with StandIn() as site:
             site.fail(2, "404")
@@ -167,12 +167,15 @@ class ThePull(unittest.TestCase):
                                   sleep=Waits())
         self.assertEqual([p for _, p in site.asked], ["/gw2/v2/history/csv?itemID=19721,19976",
                                                       "/gw2/v2/history/csv?itemID=19721",
-                                                      "/gw2/v2/history/csv?itemID=19976"])
-        self.assertEqual((said.errors, said.items_done), (0, 2))
+                                                      "/gw2/v2/history/csv?itemID=19976",
+                                                      "/gw2/v2/history/csv?itemID=19721"])
+        self.assertEqual((said.errors, said.items_done, said.requests), (0, 2, 4), "every 404 counted")
         store = HistoryStore(self.root)
-        self.assertEqual(store.manifest.source(19721, "daily", "datawars2")["rows"], 0)
+        self.assertEqual(store.manifest.source(19721, "daily", "datawars2")["rows"], 4970, "rows the second time")
         self.assertEqual(store.manifest.source(19976, "daily", "datawars2")["rows"], 5001)
         self.assertIn("DataWars2 pull: item 19721 is not on DataWars2 (HTTP 404); written down as no rows", heard)
+        self.assertIn("DataWars2 pull: item 19721 answered when asked again: 4,970 rows, 2012-10-12 to 2026-09-29.",
+                      heard)
 
     def test_an_item_with_no_history_is_done_with_no_file(self) -> None:
         with StandIn() as site:
@@ -188,7 +191,7 @@ class ThePull(unittest.TestCase):
             pull_datawars2(HistoryStore(self.root), [19721, 19976, 555, 556], per_request=1, say=Heard(),
                            base=site.url)
         gaps = [b - a for (a, _), (b, _) in zip(site.asked, site.asked[1:])]
-        self.assertEqual(len(gaps), 3)
+        self.assertEqual(len(gaps), 5, "four items, and the two with no rows asked again")
         self.assertTrue(all(gap >= 0.99 for gap in gaps), gaps)
 
     def test_the_answer_must_be_the_history_csv(self) -> None:
@@ -197,6 +200,127 @@ class ThePull(unittest.TestCase):
             rows_by_item(b"<html>maintenance</html>")
         header, _ = saved_rows()
         self.assertEqual(rows_by_item((header + "\n").encode()), {})
+
+
+class TheEmptyItemsAreAskedOnceMore(unittest.TestCase):
+    """History 1b, section 3 (the check of caffc04, Finding 5): a 404 was final."""
+
+    def setUp(self) -> None:
+        patcher = mock.patch.dict(os.environ, LOCAL)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.root = temp_root() / "history"
+
+    def test_an_item_that_answers_rows_the_second_time_gets_them(self) -> None:
+        heard = Heard()
+        with StandIn() as site:
+            site.not_found(19721, times=1)
+            said = pull_datawars2(HistoryStore(self.root), [19721, 19976], per_request=1, say=heard, base=site.url)
+        self.assertEqual([p for _, p in site.asked], ["/gw2/v2/history/csv?itemID=19721",
+                                                      "/gw2/v2/history/csv?itemID=19976",
+                                                      "/gw2/v2/history/csv?itemID=19721"])
+        self.assertEqual(heard[-4:], [
+            "DataWars2 pull: 2 of 2 items done, " + heard[-4].split("items done, ")[1],
+            "DataWars2 pull: 1 item came back with no rows; each is asked once more, alone",
+            "DataWars2 pull: item 19721 answered when asked again: 4,970 rows, 2012-10-12 to 2026-09-29.",
+            heard[-1]])
+        self.assertTrue(heard[-1].startswith("DataWars2 pull: done - 2 items pulled in "))
+        self.assertTrue(heard[-1].endswith("; 1 item with no rows asked again, 0 of them still empty"))
+        self.assertEqual((said.asked_again, said.still_empty, said.requests), (1, 0, 3))
+        store = HistoryStore(self.root)
+        entry = store.manifest.source(19721, "daily", "datawars2")
+        self.assertEqual((entry["rows"], entry["lines"]), (4970, 4961))
+        self.assertNotIn("asked", entry)
+
+    def test_an_item_that_answers_404_twice_stays_empty_and_is_named(self) -> None:
+        heard = Heard()
+        with StandIn() as site:
+            site.not_found(555, times=2)
+            said = pull_datawars2(HistoryStore(self.root), [19721, 555], say=heard, base=site.url)
+        self.assertEqual([p for _, p in site.asked], ["/gw2/v2/history/csv?itemID=19721,555",
+                                                      "/gw2/v2/history/csv?itemID=19721",
+                                                      "/gw2/v2/history/csv?itemID=555",
+                                                      "/gw2/v2/history/csv?itemID=555"])
+        self.assertIn("DataWars2 had nothing for item 555 (asked twice).", heard)
+        self.assertTrue(heard[-1].endswith("; 1 item with no rows asked again, 1 of them still empty"))
+        self.assertEqual((said.requests, said.still_empty), (4, 1))
+        store = HistoryStore(self.root)
+        self.assertEqual(store.manifest.source(555, "daily", "datawars2")["asked"], 2)
+        run = store.manifest.run("datawars2")
+        self.assertEqual((run["requests"], run["asked_again"], run["still_empty"]), (4, 1, 1))
+        self.assertEqual(run["wire_bytes"], said.wire_bytes)
+        self.assertGreater(said.wire_bytes, 280_000)
+        # a third run asks it no more
+        with StandIn() as site:
+            pull_datawars2(HistoryStore(self.root), [19721, 555], say=Heard(), base=site.url)
+        self.assertEqual(site.asked, [])
+
+    def test_the_bytes_of_every_404_are_counted(self) -> None:
+        answers: list[int] = []
+
+        def get(url: str):
+            answer = fetch(url)
+            answers.append(answer.wire)
+            return answer
+
+        with StandIn() as site:
+            site.not_found(555, times=5)
+            said = pull_datawars2(HistoryStore(self.root), [555, 19976], per_request=2, say=Heard(), base=site.url,
+                                  get=get)
+        self.assertEqual(len(answers), 4)
+        self.assertEqual((said.requests, said.wire_bytes), (4, sum(answers)))
+
+    def test_a_run_stopped_before_its_end_asks_nothing_again_and_says_nothing(self) -> None:
+        heard: list[str] = []
+
+        def say(text: str) -> None:
+            heard.append(text)
+            if text.startswith("DataWars2 pull: 2 of 3 items done"):
+                raise KeyboardInterrupt
+
+        with StandIn() as site:
+            site.not_found(555, times=9)
+            with self.assertRaises(KeyboardInterrupt):
+                pull_datawars2(HistoryStore(self.root), [555, 19721, 19976], per_request=1, say=say, base=site.url,
+                               every=1)
+        self.assertEqual([p for _, p in site.asked], ["/gw2/v2/history/csv?itemID=555",
+                                                      "/gw2/v2/history/csv?itemID=19721"])
+        self.assertFalse([t for t in heard if "asked once more" in t or "asked twice" in t])
+
+    def test_an_empty_item_of_a_stopped_run_is_asked_at_the_end_of_the_next(self) -> None:
+        """A declared step past "in this run": an item emptied by a run that was stopped would otherwise
+        never have its second ask, since the next run finds it written down and passes it by."""
+        with StandIn() as site:
+            site.not_found(555, times=1)
+            site.fail(0)
+            stopped = Heard()
+
+            def say(text: str) -> None:
+                stopped.append(text)
+                if text.startswith("DataWars2 pull: 1 of 2 items done"):
+                    raise KeyboardInterrupt
+
+            with self.assertRaises(KeyboardInterrupt):
+                pull_datawars2(HistoryStore(self.root), [555, 19721], per_request=1, say=say, base=site.url, every=1)
+            heard = Heard()
+            pull_datawars2(HistoryStore(self.root), [555, 19721], per_request=1, say=heard, base=site.url)
+        self.assertEqual([p for _, p in site.asked], ["/gw2/v2/history/csv?itemID=555",
+                                                      "/gw2/v2/history/csv?itemID=19721",
+                                                      "/gw2/v2/history/csv?itemID=555"])
+        self.assertIn("DataWars2 had nothing for item 555 (asked twice).", heard)
+
+    def test_a_run_stopped_by_errors_asks_nothing_again(self) -> None:
+        with StandIn() as site:
+            site.not_found(555, times=1)
+            said = pull_datawars2(HistoryStore(self.root), [555, 19721], per_request=1, say=Heard(), base=site.url,
+                                  sleep=Waits())
+            self.assertEqual(said.asked_again, 1)
+        with StandIn() as site:
+            site.fail(5, "503")
+            said = pull_datawars2(HistoryStore(self.root), [556], per_request=1, say=Heard(), base=site.url,
+                                  sleep=Waits())
+        self.assertTrue(said.stopped)
+        self.assertEqual((said.asked_again, len(site.asked)), (0, 5))
 
 
 class TheItemList(unittest.TestCase):

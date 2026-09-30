@@ -9,7 +9,8 @@ different.  An item with no saved answer is answered with the header alone.
 A request for several items gets their rows a day at a time, the order the JSON answer for two
 items has.  ``fail(n, how)`` makes the next n requests fail: "503" (a refusal), "timeout" (no
 answer for longer than the client waits), "html" (a page that is not the CSV) or "404"; or
-"slow" - the real answer, after ``hold_seconds``.
+"slow" - the real answer, after ``hold_seconds``.  ``not_found(item, times)`` answers 404 to the
+next ``times`` requests naming that item, and its rows after that.
 """
 
 from __future__ import annotations
@@ -42,6 +43,8 @@ class StandIn:
         self.header, self.rows = saved_rows()
         self.asked: list[tuple[float, str]] = []
         self.agents: list[str] = []
+        #: Items answered "not found" (HTTP 404) the next so many times a request names them.
+        self.missing: dict[int, int] = {}
         self._fail: list[str] = []
         self.hold_seconds = 3.0
         self._server: http.server.ThreadingHTTPServer | None = None
@@ -56,6 +59,10 @@ class StandIn:
 
     def fail(self, n: int, how: str = "503") -> None:
         self._fail.extend([how] * n)
+
+    def not_found(self, item: int, times: int = 1) -> None:
+        """Answer HTTP 404 to the next ``times`` requests that name this item, then its rows (history 1b)."""
+        self.missing[int(item)] = times
 
     # -- the server --
 
@@ -85,6 +92,11 @@ class StandIn:
                 if urlparse(self.path).path != "/gw2/v2/history/csv" or "itemID" not in query:
                     return self._send(404, b"not found", "text/plain")
                 items = [int(i) for i in query["itemID"][0].split(",") if i]
+                missing = [i for i in items if site.missing.get(i, 0) > 0]
+                if missing:
+                    for item in missing:
+                        site.missing[item] -= 1
+                    return self._send(404, b"not found", "text/plain")
                 return self._send(200, site.answer_for(items).encode("utf-8"))
 
             def _send(self, status: int, body: bytes, kind: str = "text/csv; charset=utf-8") -> None:

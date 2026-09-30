@@ -801,7 +801,10 @@ again on a clock. `--all` takes every item of the newest prices snapshot the rec
 wrote, so no site is asked for the list; `--items` names a few. It asks for two items at
 a time, waits at least a second after every answer, and says who it is. An error or a
 timeout is asked again after 5, 30 and 120 seconds, and five in a row stop it with a
-plain line. Ctrl+C stops it; the same line continues at the next item. It prints a line
+plain line. An item that came back with no rows is asked once more, alone, when a run
+reaches the end of its list, and one still empty then is named in the log ("DataWars2
+had nothing for item 12345 (asked twice)."). Ctrl+C stops it; the same line continues
+at the next item. It prints a line
 every 100 items with the hours left, and its log `logs\pull-datawars2.log` has a line for
 every item and every answer.
 
