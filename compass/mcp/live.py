@@ -138,13 +138,16 @@ def clock_words(stamp: Any) -> str:
 
 
 def age_words(minutes: float | None) -> str:
-    """"26 minutes old", "3 hours old", "2 days old" - said, not printed."""
+    """"26 minutes old", "3 hours old", "2 days old" - said, not printed.  The minutes rounded DOWN, as the
+    windows round them ("4 minutes old" until 5:00; block 36, section 4), through the one floor."""
+    from ..words import whole_minutes
+
     if minutes is None:
         return "of an age not recorded"
-    if minutes < 1.5:
+    if minutes < 2:
         return "a minute old"
     if minutes < 90:
-        return f"{round(minutes)} minutes old"
+        return f"{whole_minutes(minutes)} minutes old"
     hours = minutes / 60
     if hours < 36:
         return f"{round(hours)} hours old"

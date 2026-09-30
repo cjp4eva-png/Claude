@@ -229,6 +229,19 @@ class Study:
         since = self.addon_since
         return since if since is not None else float("inf")
 
+    @property
+    def kill_counts_since(self) -> float | None:
+        """Since when kills are counted, for the characters table's line (block 36, section 4; the check of
+        cef1e4f, Finding 13): the add-on's first day when it has one, else the first kill the imported saved
+        logs hold - to the minute, as the add-on's; None while no record holds a kill count at all."""
+        since = self.addon_since
+        if since is not None:
+            return since
+        earliest = min((w for rows in self.karma.log_kills.values() for w, *_ in rows), default=None)
+        if earliest is None:
+            return None
+        return _dt.datetime.fromtimestamp(earliest).replace(second=0, microsecond=0).timestamp()
+
     # ------------------------------------------------------------ maps --
 
     def map_name(self, map_id: int | None) -> str:

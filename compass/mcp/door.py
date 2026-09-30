@@ -561,7 +561,10 @@ def answered_from(answer: Mapping[str, Any] | None) -> str:
             return "the game's servers"
         if kept:
             oldest = max(float(s.get("age_minutes") or 0) for s in kept)
-            said = f"Compass's record, {round(oldest)} minutes old"
+            # Rounded DOWN, as every age's minutes are (block 36, section 4).
+            from ..words import counted, whole_minutes
+
+            said = f"Compass's record, {counted(whole_minutes(oldest), 'minute')} old"
             return f"the game's servers and {said}" if live else said
         return "neither the game's servers nor Compass's records"
     if isinstance(read, Mapping) and read:

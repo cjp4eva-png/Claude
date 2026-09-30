@@ -1176,13 +1176,17 @@ def _checklist_sentences(checklist: Mapping[str, Any]) -> list[str]:
 
 
 def _seconds_words(seconds: float | None) -> str:
+    """"4 minutes ago": the minutes rounded DOWN, as the windows round them ("4 min ago" until 5:00; block 36,
+    section 4), through the one floor."""
+    from ..words import counted, whole_minutes
+
     if seconds is None:
         return "at a time not recorded"
     if seconds < 60:
         return f"{round(seconds)} seconds ago"
     minutes = seconds / 60
     if minutes < 90:
-        return f"{round(minutes)} minutes ago"
+        return f"{counted(whole_minutes(minutes), 'minute')} ago"
     hours = minutes / 60
     if hours < 48:
         return f"{round(hours)} hours ago"

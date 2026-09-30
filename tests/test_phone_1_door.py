@@ -139,7 +139,7 @@ class TheQuestionLog(unittest.TestCase):
         self.assertEqual(line["tool"], "account")
         self.assertEqual(line["looked_for"], {"area": "wallet"})
         self.assertTrue(line["question"].startswith("how much gold do i have?"))
-        self.assertEqual(line["from"], "Compass's record, 10 minutes old")
+        self.assertEqual(line["from"], "Compass's record, 9 minutes old", "9.6 minutes, rounded down (block 36, 4)")
         self.assertEqual((line["rows"], line["seconds"], line["client"], line["client_id"]),
                          (1, 0.25, "Claude", "compass-abc"))
         self.assertIn("local", line)
