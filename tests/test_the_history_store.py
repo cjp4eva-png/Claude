@@ -268,6 +268,112 @@ class TheNasCopy(unittest.TestCase):
         self.assertEqual(HistoryStore(self.root, nas=self.nas).waiting_for_the_nas(), 0, "its manifest saved")
 
 
+class TheNasKeepsEverySource(unittest.TestCase):
+    """History 1e (the check of e981048, Finding 1): the NAS compared files by how many lines they hold, never by
+    whose.  After a disk fault on a GW2EI-only file, the pull's DataWars2-only file - more lines - replaced the NAS's
+    only good copy of GW2EI's days, with nothing said, while status said the NAS held every file."""
+
+    SENTENCE = ("refused: the NAS copy of daily/{item}.jsonl.gz holds GW2EI's lines and this file does not. The NAS is "
+                "never given a file that lacks a source its copy holds.")
+
+    def setUp(self) -> None:
+        import csv
+
+        from tests.datawars2_standin import saved_rows
+
+        self.base = temp_root()
+        self.root, self.nas = self.base / "history", self.base / "nas" / "history"
+        self.log = logging.getLogger("compass.history.test-nas-sources")
+        # The report's own way: the made GW2EI rows of Glob of Ectoplasm, and DataWars2's saved answer for it (4,961
+        # lines, more lines AND more fields than GW2EI's five, so the shorter-file rule alone lets it through).
+        self.item = 19721
+        got = gw2ei_rows("daily", self.item)
+        self.gw2ei = ([gw2ei.line_from_row("daily", r) for r in got], len(got))
+        header, saved = saved_rows()
+        rows = [datawars2.row_from_csv(r) for r in csv.DictReader(io.StringIO("\n".join([header, *saved[self.item]])))]
+        self.dw2 = (datawars2.lines_from_rows(rows)[0], len(rows))
+        store = HistoryStore(self.root, nas=self.nas, log=self.log)
+        store.write("daily", self.item, "gw2ei", self.gw2ei[0], rows=self.gw2ei[1])
+        store.checkpoint()
+        self.there = self.nas / "daily" / f"{self.item}.jsonl.gz"
+        self.kept = self.there.read_bytes()
+
+    def status(self) -> list[str]:
+        from compass.history.status import page
+
+        return page(HistoryStore(self.root, nas=self.nas))
+
+    def test_a_file_lacking_gw2ei_is_refused_until_the_import_line_puts_the_lines_back(self) -> None:
+        target = self.root / "daily" / f"{self.item}.jsonl.gz"
+        target.write_bytes(b"\0" * target.stat().st_size)                 # a disk fault, after the save
+        pull = HistoryStore(self.root, nas=self.nas, log=self.log, writer="the DataWars2 pull", say=lambda s: None)
+        with self.assertLogs(self.log, level="WARNING") as heard:
+            pull.write("daily", self.item, "datawars2", self.dw2[0], rows=self.dw2[1])
+            pull.catch_up_the_nas()                                        # offered a second time in the same run
+        entry = pull.manifest.entry(self.item, "daily")
+        self.assertEqual(sorted(entry["sources"]), ["datawars2"])
+        self.assertGreater(entry["lines"], self.gw2ei[1], "more lines than the NAS's copy: the old rule copied it")
+        sentence = self.SENTENCE.format(item=self.item)
+        self.assertEqual(pull.nas.refused, [sentence], "said once")
+        self.assertEqual([l for l in heard.output if "refused" in l], [f"WARNING:{self.log.name}:{sentence}"])
+        self.assertEqual(self.there.read_bytes(), self.kept, "the NAS's file untouched")
+        self.assertEqual(pull.waiting_for_the_nas(), 1)
+        pull.checkpoint()
+        pull.unlock()
+        page = self.status()
+        self.assertIn(f"  1 file set aside or unreadable: daily/{self.item} (GW2EI's lines): run the GW2EI import line "
+                      f"again to put them back.", page)
+        self.assertIn(f"  The NAS copy at {self.nas}: 1 file not there yet", page)
+        # the import line again: both sources in the file, and the NAS takes it
+        imported = HistoryStore(self.root, nas=self.nas, log=self.log, writer="the GW2EI import", say=lambda s: None)
+        imported.write("daily", self.item, "gw2ei", self.gw2ei[0], rows=self.gw2ei[1])
+        imported.catch_up_the_nas()
+        imported.checkpoint()
+        imported.unlock()
+        self.assertEqual(imported.nas.refused, [])
+        self.assertEqual(self.there.read_bytes(), target.read_bytes(), "both sources on the NAS, byte for byte")
+        self.assertEqual(sorted(imported.nas.manifest.entry(self.item, "daily")["sources"]), ["datawars2", "gw2ei"])
+        self.assertEqual(imported.waiting_for_the_nas(), 0)
+        page = self.status()
+        self.assertIn(f"  The NAS copy at {self.nas}: it holds every file of the store", page)
+        self.assertFalse([l for l in page if "set aside or unreadable" in l])
+
+    def test_a_file_with_every_source_and_more_lines_is_copied(self) -> None:
+        store = HistoryStore(self.root, nas=self.nas, log=self.log)
+        store.write("daily", self.item, "datawars2", self.dw2[0], rows=self.dw2[1])
+        self.assertEqual(store.nas.refused, [])
+        self.assertEqual(self.there.read_bytes(), (self.root / "daily" / f"{self.item}.jsonl.gz").read_bytes())
+        self.assertEqual(sorted(store.nas.manifest.entry(self.item, "daily")["sources"]), ["datawars2", "gw2ei"])
+
+    def test_a_file_with_the_same_sources_and_fewer_lines_is_refused_as_before(self) -> None:
+        other = HistoryStore(self.base / "another-store", nas=self.nas, log=self.log)
+        with self.assertLogs(self.log, level="WARNING"):
+            other.write("daily", self.item, "gw2ei", self.gw2ei[0][:2], rows=2)
+        self.assertEqual(len(other.nas.refused), 1)
+        self.assertIn("this file holds 2 lines", other.nas.refused[0])
+        self.assertIn("The NAS is never given a shorter file.", other.nas.refused[0])
+        self.assertEqual(self.there.read_bytes(), self.kept)
+
+    def test_a_nas_entry_without_each_sources_lines_is_read_from_the_file(self) -> None:
+        """An entry naming its sources without their lines: the NAS's file is read and counted per source."""
+        from compass.history.store import NasCopy
+
+        store = HistoryStore(self.root, nas=self.nas, log=self.log)
+        entry = store.nas.manifest.entry(self.item, "daily")
+        store.nas.manifest.set_entry(self.item, "daily", {**entry, "sources": {
+            source: {k: v for k, v in said.items() if k != "lines"} for source, said in entry["sources"].items()}})
+        store.nas.checkpoint()
+        nas = NasCopy(self.nas, log=self.log)
+        self.assertIsNone(nas._source_lines(nas.manifest.entry(self.item, "daily")))
+        lines, fields, sources = nas.held("daily", self.item, self.there)
+        self.assertEqual((lines, sources), (self.gw2ei[1], {"gw2ei": self.gw2ei[1]}), "counted from the file")
+        other = HistoryStore(self.base / "another-store", nas=self.nas, log=self.log)
+        with self.assertLogs(self.log, level="WARNING"):
+            other.write("daily", self.item, "datawars2", self.dw2[0], rows=self.dw2[1])
+        self.assertEqual(other.nas.refused, [self.SENTENCE.format(item=self.item)])
+        self.assertEqual(self.there.read_bytes(), self.kept)
+
+
 class AStopLosesNothing(unittest.TestCase):
     def test_every_write_is_in_the_journal_before_the_manifest_is_saved(self) -> None:
         root = temp_root() / "history"

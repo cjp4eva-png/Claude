@@ -54,7 +54,10 @@ moves a file and never stops on one.
 With a NAS folder named, every file is copied there as it is finished, beside a
 manifest of its own (with its own list of field names), both checked by size and
 sha256, and never removed or replaced by a file holding less (item 184: the NAS
-is the permanent record).  A damaged file's NAS copy is left as it is.
+is the permanent record) - nor by one lacking a source whose lines its copy holds,
+however many more lines it has (history 1e): such a file waits, named by ``status``
+as not there yet, until the other tool's line puts those lines back.  A damaged
+file's NAS copy is left as it is.
 """
 
 from __future__ import annotations
@@ -452,7 +455,8 @@ class Manifest:
 
 @dataclass
 class NasCopy:
-    """The NAS's copy of the store: every finished file, never removed, never given less."""
+    """The NAS's copy of the store: every finished file, never removed, never given less - fewer lines, or
+    a file lacking a source its copy holds."""
 
     root: Path
     log: Any = None
@@ -515,8 +519,9 @@ class NasCopy:
             self.manifest.pending += 1
         data[self.OWN_FIELD_SETS] = True
 
-    def held(self, kind: str, item: int | str, target: Path) -> tuple[int, int] | None:
-        """(lines, fields) of the NAS's file, from its manifest while the size agrees, else read.
+    def held(self, kind: str, item: int | str, target: Path) -> tuple[int, int, dict[str, int]] | None:
+        """(lines, fields, {source: lines}) of the NAS's file, from its manifest while the size agrees and
+        the entry names each source's lines, else read from the file and counted per source.
 
         A NAS file that does not read is set aside beside itself (<name>.damaged-<UTC time>,
         every byte kept) and counts as not there: the NAS is never left holding less than a
@@ -525,7 +530,9 @@ class NasCopy:
             return None
         entry = self.manifest.entry(item, kind)
         if entry and int(entry.get("bytes") or -1) == target.stat().st_size:
-            return int(entry.get("lines") or 0), int(entry.get("fields") or 0)
+            sources = self._source_lines(entry)
+            if sources is not None:
+                return int(entry.get("lines") or 0), int(entry.get("fields") or 0), sources
         try:
             lines = read_lines(target)
         except UnreadableFile:
@@ -536,10 +543,28 @@ class NasCopy:
             self._say("warning", f"The NAS copy of {kind}/{target.name} could not be read: it was set aside as "
                                  f"{kind}/{aside.name} and a good copy takes its place.")
             return None
-        return len(lines), sum(richness(line) for line in lines)
+        by_source: dict[str, int] = {}
+        for line in lines:
+            by_source[str(line.get("source"))] = by_source.get(str(line.get("source")), 0) + 1
+        return len(lines), sum(richness(line) for line in lines), by_source
+
+    @staticmethod
+    def _source_lines(entry: Mapping[str, Any]) -> dict[str, int] | None:
+        """{source: lines} as a NAS entry says it; None when it does not say it whole - a source without its
+        lines, or sources whose lines do not add up to the entry's - and the NAS's file is read instead."""
+        sources = entry.get("sources")
+        if not isinstance(sources, Mapping) or not sources:
+            return None
+        said: dict[str, int] = {}
+        for source, value in sources.items():
+            if not isinstance(value, Mapping) or not isinstance(value.get("lines"), int):
+                return None
+            said[str(source)] = int(value["lines"])
+        return said if sum(said.values()) == int(entry.get("lines") or 0) else None
 
     def copy(self, kind: str, item: int | str, local: Path, entry: Mapping[str, Any]) -> bool:
-        """One finished file to the NAS: refused when the NAS holds more, checked before it takes the name."""
+        """One finished file to the NAS: refused when the NAS holds more, or holds a source's lines this file
+        lacks (history 1e); checked before it takes the name."""
         if self.down:
             return False
         name = f"{kind}/{item}.jsonl.gz"
@@ -547,19 +572,29 @@ class NasCopy:
         try:
             there = self.held(kind, item, target)
             if there is not None:
-                lines, fields = there
+                lines, fields, sources = there
+                mine = {str(s): int((v or {}).get("lines") or 0) for s, v in (entry.get("sources") or {}).items()}
+                # A file with more lines can still lack a source: after a disk fault the pull's DataWars2-only
+                # file would have replaced the NAS's only good copy of GW2EI's days (the check of e981048,
+                # Finding 1).  Whose lines are compared, not only how many.
+                lacking = sorted(s for s, n in sources.items() if n > 0 and mine.get(s, 0) <= 0)
+                said = ""
                 if int(entry["lines"]) < lines or int(entry["fields"]) < fields:
-                    if name in self.refused_files:
-                        return False                   # said once already in this run
-                    self.refused_files.add(name)
                     said = (f"refused: the NAS copy of {name} holds {counted(lines, 'line')} and "
                             f"{counted(fields, 'source field')}; this file holds {counted(int(entry['lines']), 'line')} "
                             f"and {counted(int(entry['fields']), 'source field')}. The NAS is never given a shorter "
                             f"file.")
+                elif lacking:
+                    said = (f"refused: the NAS copy of {name} holds {whose_lines(lacking)} and this file does not. "
+                            f"The NAS is never given a file that lacks a source its copy holds.")
+                if said:
+                    if name in self.refused_files:
+                        return False                   # said once already in this run
+                    self.refused_files.add(name)
                     self.refused.append(said)
                     self._say("warning", said)
                     return False
-                if there == (int(entry["lines"]), int(entry["fields"])) and \
+                if (lines, fields) == (int(entry["lines"]), int(entry["fields"])) and \
                         (self.manifest.entry(item, kind) or {}).get("sha256") == entry.get("sha256"):
                     return True                    # already there, the same bytes
             target.parent.mkdir(parents=True, exist_ok=True)
