@@ -17,8 +17,59 @@ import logging
 import os
 import shutil
 import tempfile
+import time
 
 logging.lastResort = logging.NullHandler()
+
+#: The name every run's own folder starts with - the only folders of the Temp folder this package ever removes.
+RUN_PREFIX = "compass-run-"
+#: A folder of an earlier run written to more recently than this may be a run still going - another chat's suite -
+#: and stays: a running suite makes a folder in its own every few seconds, and the whole suite takes about ten minutes.
+LIVE_RUN_SECONDS = 30 * 60
+
+
+def clear_earlier_runs(temp: str, *, now: float | None = None) -> list[str]:
+    """Every compass-run-* folder an earlier run left in the Temp folder, removed at the start of a run (block 36,
+    section 6; THE list item 189): each run left about 2 MB behind - its windows' log files were still open when its
+    folder went - and 506 of them had gathered by 30 September.  A folder written to in the last half hour may be a
+    run still going and stays; nothing in Temp but this package's own folders is ever looked at.  The names removed."""
+    removed: list[str] = []
+    try:
+        entries = list(os.scandir(temp))
+    except OSError:
+        return removed
+    now = time.time() if now is None else now
+    for entry in entries:
+        try:
+            if not entry.name.startswith(RUN_PREFIX) or not entry.is_dir(follow_symlinks=False):
+                continue
+            if now - entry.stat(follow_symlinks=False).st_mtime < LIVE_RUN_SECONDS:
+                continue
+        except OSError:
+            continue
+        shutil.rmtree(entry.path, ignore_errors=True)
+        if not os.path.exists(entry.path):
+            removed.append(entry.name)
+    return removed
+
+
+def remove_run_folder(folder: str, *, shutdown=None, wait: float = 1.0) -> bool:  # noqa: ANN001
+    """The run's own folder at its end (block 36, section 6): what the run holds open is closed first - logging's
+    handlers, which atexit would close only after this, logging having registered its own shutdown first, at import -
+    then the folder goes, and once more after a short wait for what a test's thread let go of late.  True when gone."""
+    if shutdown is None:
+        logging.raiseExceptions = False          # a late line of a daemon thread says nothing now
+        shutdown = logging.shutdown
+    try:
+        shutdown()
+    except Exception:  # noqa: BLE001 - the folder goes whatever a handler said
+        pass
+    shutil.rmtree(folder, ignore_errors=True)
+    if os.path.exists(folder):
+        time.sleep(wait)
+        shutil.rmtree(folder, ignore_errors=True)
+    return not os.path.exists(folder)
+
 
 # One folder for this run, and everything a test makes goes inside it: tempfile is
 # pointed at it, so every mkdtemp and mkstemp lands there, and so are TMP and TEMP,
@@ -27,10 +78,11 @@ logging.lastResort = logging.NullHandler()
 # Before this each run left its folders behind: 398,402 of them had gathered in his
 # temporary folder by 17 September, and making one more folder in a directory that
 # size is slow, so the suite was paying for every run it had ever done.
-_RUN_FOLDER = tempfile.mkdtemp(prefix="compass-run-")
+EARLIER_RUNS_REMOVED = clear_earlier_runs(tempfile.gettempdir())
+_RUN_FOLDER = tempfile.mkdtemp(prefix=RUN_PREFIX)
 tempfile.tempdir = _RUN_FOLDER
 os.environ["TMP"] = os.environ["TEMP"] = _RUN_FOLDER
-atexit.register(shutil.rmtree, _RUN_FOLDER, ignore_errors=True)
+atexit.register(remove_run_folder, _RUN_FOLDER)
 
 # And every path a test's settings resolve to - the archive, the state, the reference,
 # the mirror, the copy, Black Box's archive and its backups, the logs, the watchlist -
