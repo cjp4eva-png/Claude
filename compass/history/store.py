@@ -45,9 +45,9 @@ their sha256; one that does not match is set aside beside itself as
 file.  A file that still does not read stops the tool with a sentence naming it.
 
 With a NAS folder named, every file is copied there as it is finished, beside a
-manifest of its own, checked by size and sha256 before it takes the name, and
-never removed or replaced by a file holding less (item 184: the NAS is the
-permanent record).  A damaged file's NAS copy is left as it is.
+manifest of its own (with its own list of field names), both checked by size and
+sha256, and never removed or replaced by a file holding less (item 184: the NAS
+is the permanent record).  A damaged file's NAS copy is left as it is.
 """
 
 from __future__ import annotations
@@ -369,8 +369,9 @@ class Manifest:
         self._journal(said)
         self._apply(said)
 
-    def checkpoint(self) -> None:
-        """The whole manifest saved, a last-good copy beside it, and the journal it now holds emptied.
+    def checkpoint(self) -> tuple[int, str]:
+        """The whole manifest saved, a last-good copy beside it, and the journal it now holds emptied;
+        (bytes, sha256) of what was written.
 
         Written compact, not indented: with every item's four kinds it is tens of megabytes,
         saved twice every two thousand items and again on the NAS.  A cut file is never read
@@ -396,6 +397,7 @@ class Manifest:
         if self.journal_path.is_file():
             self.journal_path.unlink()
         self.pending = 0
+        return len(text), hashlib.sha256(text).hexdigest()
 
 
 # ---------------------------------------------------------------------- NAS --
@@ -406,19 +408,61 @@ class NasCopy:
 
     root: Path
     log: Any = None
+    #: The store's own manifest, whose field-name lists the entries point into.
+    local: Manifest | None = None
     manifest: Manifest = field(init=False)
     copied: int = 0
     refused: list[str] = field(default_factory=list)
     failed: list[str] = field(default_factory=list)
     down: str = ""
 
+    #: Set in a NAS manifest whose entries point into its own list of field names.
+    OWN_FIELD_SETS = "field_sets_are_its_own"
+
     def __post_init__(self) -> None:
         self.root = Path(self.root)
         self.manifest = Manifest(self.root, log=self.log)
+        self._repair_field_sets()
 
     def _say(self, level: str, message: str) -> None:
         if self.log is not None:
             getattr(self.log, level)("%s", message)
+
+    def own(self, entry: Mapping[str, Any]) -> dict[str, Any]:
+        """A store entry as the NAS manifest keeps it: its field-name list numbered in the NAS's own list.
+
+        The store's entries say "field_set": <number> into the store manifest's list, which
+        28,000 items share.  History 1 copied the numbers but not the list, so the NAS copy
+        alone could not name a single field (the check of caffc04, Finding 3).
+        """
+        mine = dict(entry)
+        sources = {}
+        for source, said in (entry.get("sources") or {}).items():
+            said = dict(said)
+            if said.get("field_set") is not None and self.local is not None:
+                said["field_set"] = self.manifest.field_set(self.local.fields_of(said["field_set"]))
+            sources[source] = said
+        mine["sources"] = sources
+        return mine
+
+    def _repair_field_sets(self) -> None:
+        """A NAS manifest made before its entries had their own field lists: numbered again from the store's
+        manifest where the file is the same file (the same sha256); an entry whose file differs is copied again
+        by the catch-up, which writes it anew."""
+        data = self.manifest.data
+        if data.get(self.OWN_FIELD_SETS) or self.local is None:
+            return
+        if data["items"]:
+            for item, kinds in data["items"].items():
+                for kind, entry in list(kinds.items()):
+                    local = self.local.entry(item, kind) or {}
+                    if local.get("sha256") == entry.get("sha256"):
+                        kinds[kind] = {**self.own(local), "copied_at": entry.get("copied_at")}
+                    else:
+                        kinds[kind] = {**entry, "sources": {s: {**v, "field_set": None}
+                                                            for s, v in (entry.get("sources") or {}).items()}}
+            self.manifest.pending += 1
+        data[self.OWN_FIELD_SETS] = True
 
     def held(self, kind: str, item: int | str, target: Path) -> tuple[int, int] | None:
         """(lines, fields) of the NAS's file, from its manifest while the size agrees, else read.
@@ -487,15 +531,24 @@ class NasCopy:
             self.down = f"the NAS at {self.root} did not take {name}: {exc}"
             self._say("warning", self.down + "; the copies wait for the catch-up at the end of the run")
             return False
-        self.manifest.set_entry(item, kind, {**entry, "copied_at": _now()})
+        self.manifest.set_entry(item, kind, {**self.own(entry), "copied_at": _now()})
         self.copied += 1
         return True
 
     def checkpoint(self) -> None:
+        """The NAS's manifest saved whole - its own field lists in it - and checked like every other file:
+        both copies read back, their size and sha256 the bytes written."""
         if self.down or not self.manifest.pending:
             return
+        self.manifest.data[self.OWN_FIELD_SETS] = True
         try:
-            self.manifest.checkpoint()
+            size, digest = self.manifest.checkpoint()
+            for path in (self.manifest.path, self.manifest.path.with_name(MANIFEST + ".last-good")):
+                if path.stat().st_size != size or sha256_of(path) != digest:
+                    said = (f"the NAS's {path.name} did not read back as written ({path.stat().st_size:,} bytes; "
+                            f"wanted {size:,})")
+                    self.failed.append(said)
+                    self._say("error", said)
         except OSError as exc:
             self.down = f"the NAS at {self.root} did not take the manifest: {exc}"
             self._say("warning", self.down)
@@ -553,7 +606,7 @@ class HistoryStore:
             #: The files set aside when the store opened: [(kind/item, the name they were given)].
             self.set_aside: list[tuple[str, str]] = []
             self.redo = self._files_behind_their_journal()
-            self.nas = NasCopy(nas_root, log=log) if nas_root else None
+            self.nas = NasCopy(nas_root, log=log, local=self.manifest) if nas_root else None
         except BaseException:
             self.unlock()
             raise

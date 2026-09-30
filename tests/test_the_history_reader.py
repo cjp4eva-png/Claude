@@ -151,6 +151,64 @@ class TheContract(unittest.TestCase):
         self.assertEqual(set(), required - counted_names, "the contract names what the store no longer counts")
         self.assertEqual(set(), counted_names - required, "the store counts what the contract does not name")
 
+    def test_the_nas_copy_alone_counts_what_the_store_counts(self) -> None:
+        """History 1b, section 2 (the check of caffc04, Finding 3): the NAS manifest had the numbers of the
+        field lists but not the lists, so a store rebuilt from the NAS counted 0 field names."""
+        import shutil
+
+        from tests.test_the_history_store import fill
+
+        base = temp_root()
+        root, nas = base / "state" / "market" / "history", base / "nas" / "history"
+        store = HistoryStore(root, nas=nas)
+        fill(store)
+        store.checkpoint()
+        fresh = base / "rebuilt" / "state"
+        shutil.copytree(nas, fresh / "market" / "history")
+        here, there = measure(base / "state"), measure(fresh)
+        fields = [name for name in here if ": field " in name]
+        self.assertGreater(len(fields), 100)
+        self.assertEqual(there, here, "the same names and the same counts off the NAS copy alone")
+        self.assertTrue(check(load_contracts()["history"], there).missing == [])
+
+    def test_a_nas_manifest_made_before_is_numbered_again(self) -> None:
+        """A NAS manifest of History 1's making (its list of field lists empty) is put right at the next save."""
+        from tests.test_the_history_store import fill
+
+        base = temp_root()
+        root, nas = base / "state" / "market" / "history", base / "nas" / "history"
+        store = HistoryStore(root, nas=nas)
+        fill(store)
+        store.checkpoint()
+        raw = json.loads((nas / "manifest.json").read_text(encoding="utf-8"))
+        raw["field_sets"] = []                                   # as History 1 wrote it
+        raw.pop("field_sets_are_its_own", None)
+        raw["items"]["101"]["raw"]["sha256"] = "not the local file's"
+        for name in ("manifest.json", "manifest.json.last-good"):
+            (nas / name).write_text(json.dumps(raw), encoding="utf-8")
+        again = HistoryStore(root, nas=nas, writer="the GW2EI import")
+        self.assertEqual(again.catch_up_the_nas(), 1, "the one whose file differs is copied again")
+        again.checkpoint()
+        again.unlock()
+        fresh = base / "rebuilt" / "state"
+        import shutil
+
+        shutil.copytree(nas, fresh / "market" / "history")
+        self.assertEqual(measure(fresh), measure(base / "state"))
+
+    def test_the_nas_manifest_is_read_back_after_its_save(self) -> None:
+        from unittest import mock
+
+        from tests.test_the_history_store import fill
+
+        base = temp_root()
+        store = HistoryStore(base / "history", nas=base / "nas")
+        fill(store, items=(101,))
+        with mock.patch("compass.history.store.sha256_of", return_value="0" * 64):
+            store.checkpoint()
+        self.assertEqual(len(store.nas.failed), 2)
+        self.assertIn("the NAS's manifest.json did not read back as written", store.nas.failed[0])
+
     def test_a_store_never_filled_counts_nothing_and_a_broken_manifest_fails(self) -> None:
         state = temp_root() / "state"
         self.assertEqual(measure(state), {})
