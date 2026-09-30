@@ -192,10 +192,11 @@ class AMetWatchSoundsOnceAsItTurns(unittest.TestCase):
         self.assertNotIn("market", OWNER_FOLDERS)
         self.assertNotIn(("market", c.SOUNDED), OWNER_FILES)
 
-    def a_window(self, watches: list[c.Watch], price: Price) -> object:
+    def a_window(self, watches: list[c.Watch], price: Price, *, game_here: bool = True,
+                 root: Path | None = None) -> object:
         from compass.server import AppState
 
-        settings = make_settings(self.root)
+        settings = make_settings(root or self.root)
         mine = c.WatchList(settings.storage.state_directory)
         for w in watches:
             mine.add(w)
@@ -218,6 +219,8 @@ class AMetWatchSoundsOnceAsItTurns(unittest.TestCase):
         state.log = mock.Mock()
         state.settings = settings
         state.graph, state.ledger = Graph(), object()
+        # The game running on this PC or not (block 35, section 5): its own MumbleLink, made here.
+        state._mumble = mock.Mock(look=mock.Mock(return_value=object() if game_here else None))
         return state
 
     def test_the_window_hands_the_page_its_sound_once(self) -> None:
@@ -229,6 +232,44 @@ class AMetWatchSoundsOnceAsItTurns(unittest.TestCase):
         self.assertIsNone(state.watch_sound(), "the next minute: not again")
         logged = [call.args for call in state.log.info.call_args_list if call.args and call.args[0] == "watch met %s"]
         self.assertEqual(1, len(logged))
+        self.assertIn("sound=ding.wav", logged[0][1])
+
+    def test_only_where_the_game_runs_and_each_quiet_line_counts_its_own(self) -> None:
+        """Block 35, section 5 (the check of 5583e8a, Findings 6 and 7): two windows at once - the PC he plays on,
+        the game running there, and DEDICATED-PC's, the game elsewhere - one sound, on the PC he plays on; each
+        window writes the turn in its own note, and its quiet line counts it."""
+        watch = c.Watch(item_id=ECTO, name="Glob of Ectoplasm", kind=c.AT_MOST, price=3000, sound="ding.wav")
+        playing_root, dedicated_root = temp_root(), temp_root()
+        playing = self.a_window([watch], Price(buy=2000, sell=2500), game_here=True, root=playing_root)
+        dedicated = self.a_window([watch], Price(buy=2000, sell=2500), game_here=False, root=dedicated_root)
+        self.assertEqual("ding.wav", playing.watch_sound()["sound"])
+        self.assertIsNone(dedicated.watch_sound(), "DEDICATED-PC's window: the game runs elsewhere")
+        said = [call.args[1] for call in dedicated.log.info.call_args_list if call.args and call.args[0] == "watch met %s"]
+        self.assertEqual(1, len(said))
+        self.assertIn("heard_here=no", said[0])
+        self.assertNotIn("sound=", said[0])
+        for state in (playing, dedicated):
+            self.assertEqual(1, c.Sounded(state.settings.storage.state_directory).turned_since(""))
+            self.assertEqual(1, c.Sounded(state.settings.storage.state_directory).turned_since(
+                "2026-09-29T00:00:00+00:00"))
+        self.assertIsNone(playing.watch_sound(), "the same watch still met: nothing more")
+        self.assertEqual(1, c.Sounded(playing.settings.storage.state_directory).turned_since(""))
+
+    def test_the_quiet_line_counts_this_windows_own_turns(self) -> None:
+        import datetime as dt
+
+        said = c.Sounded(self.root)
+        said.turned_met({"w1": True}, keep=["w1", "w2"], now=dt.datetime(2026, 9, 30, 1, 0, tzinfo=dt.timezone.utc))
+        said.turned_met({"w2": True}, keep=["w1", "w2"], now=dt.datetime(2026, 9, 30, 2, 0, tzinfo=dt.timezone.utc))
+        again = c.Sounded(self.root)
+        self.assertEqual(2, again.turned_since(""))
+        self.assertEqual(1, again.turned_since("2026-09-30T01:30:00+00:00"))
+        self.assertEqual(0, again.turned_since("2026-09-30T02:00:00+00:00"))
+        server = (ROOT / "compass" / "server.py").read_text(encoding="utf-8")
+        body = server[server.index("    def quiet_line(self, *, looked"):]
+        body = body[:body.index("    def he_is_here")]
+        self.assertIn("Sounded(self.settings.storage.state_directory).turned_since(since)", body)
+        self.assertNotIn("read_log(", body, "the recorder's count never travelled to the PC he plays on")
 
     def test_a_watch_that_is_off_or_has_no_sound_plays_nothing(self) -> None:
         state = self.a_window([c.Watch(item_id=ECTO, name="Glob of Ectoplasm", kind=c.AT_MOST, price=3000,

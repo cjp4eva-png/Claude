@@ -938,6 +938,12 @@ class AppState:
             self.log.debug("could not read the position: %s", exc)
             return None
 
+    def game_runs_here(self) -> bool:
+        """Whether the game runs on THIS PC: its own MumbleLink ticking here (block 35, section 5).
+        The PC he plays on reads it; DEDICATED-PC, where the game never runs, hears his position only
+        from the feed - that is "elsewhere"."""
+        return self.from_the_game() is not None
+
     def from_the_game(self) -> Any:
         """The game's own position on this PC, or None when it is not running here."""
         from .maps import mumble
@@ -3077,7 +3083,13 @@ class AppState:
         until it has turned not met and met again, and not at every start of the window.
         A watch whose reading says nothing (no price, no book) leaves its note alone.  Two
         turning at once sound once, the last of them - one sound per burst, as the drop
-        alerts.  The turn is logged whether the watch has a sound or not."""
+        alerts.  The turn is logged whether the watch has a sound or not.
+
+        The sound plays only on the window of the PC the game runs on (block 35, section 5;
+        the check of 5583e8a, Finding 6: DEDICATED-PC's window sounded at the same second as
+        the playing PC's): the game's own MumbleLink ticking here, the test the position card
+        uses - never on DEDICATED-PC's window while the game runs elsewhere.  Every window
+        still writes the turn down in its own note, which its quiet line counts."""
         from .conditions import Sounded
 
         try:
@@ -3102,8 +3114,15 @@ class AppState:
                 self.log.warning("could not judge the watches for their sounds: %s", exc)
                 return None
         said = None
+        here = self.game_runs_here() if turned else False
         for watch, decision, _ in decided:
             if watch.id not in turned:
+                continue
+            if not here:
+                self.log.info("watch met %s", fields(item=watch.name, condition=watch.words(),
+                                                     decided=decision.decides,
+                                                     heard_here="no: the game is not running on this PC, "
+                                                                "so it sounds nothing here"))
                 continue
             self.log.info("watch met %s", fields(item=watch.name, condition=watch.words(),
                                                  decided=decision.decides,
@@ -4739,13 +4758,15 @@ class AppState:
         against every poll while it is still reading, or the count would be
         wiped before he had read it.
         """
-        from .alerts import KIND_WATCH, read_log
+        from .conditions import Sounded
         from .gemstore import changes_for
 
         from .recipes import forged_words, matched_forges
 
         since = self.last_looked()
-        met = len(read_log(self.settings.storage.state_directory, kind=KIND_WATCH, since=since))
+        # The watches this PC's own window heard turn met (block 35, section 5; the check of 5583e8a,
+        # Finding 7): the recorder's count was written on DEDICATED-PC and never reached the PC he plays on.
+        met = Sounded(self.settings.storage.state_directory).turned_since(since)
         # Of what moved in the store since he last looked, only what he watches,
         # and only arrivals, returns, sales and departures (block 13, 5e).
         try:

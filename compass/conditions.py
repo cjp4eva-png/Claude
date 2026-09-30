@@ -527,42 +527,72 @@ class Sounded:
     not met to met, and not again until it has turned not met and met again (block 34,
     section 4) - across a restart too: a watch met all week is not news at every start.
 
-    The recorder's ``Seen`` is the same rule for the quiet line's count, on the recording
-    PC; this is the window's, on whichever PC it runs - the one he plays on.  A watch never
-    heard of before that is met on its first reading counts as turning met, as it does
-    for the recorder."""
+    It also keeps WHEN each turn was heard (block 35, section 5): the Command Center's
+    quiet line on each PC counts the turns its own window heard since he last looked -
+    the recorder's count was written on DEDICATED-PC and never reached the PC he plays on
+    (the check of 5583e8a, Finding 7).  A watch never heard of before that is met on its
+    first reading counts as turning met, as it does for the recorder."""
+
+    #: How many turns are kept for the quiet line: the newest - plenty for "since you last looked".
+    TURNS_KEPT = 500
 
     def __init__(self, state_dir: str | Path) -> None:
         self.path = Path(state_dir) / DIRNAME / SOUNDED
         self.met: dict[str, bool] = {}
+        self.turns: list[dict[str, str]] = []
         self.load()
 
     def load(self) -> None:
-        self.met = {}
+        self.met, self.turns = {}, []
         try:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return
-        for key, value in (raw.get("met") or {}).items() if isinstance(raw, dict) else ():
+        if not isinstance(raw, dict):
+            return
+        for key, value in (raw.get("met") or {}).items():
             self.met[str(key)] = bool(value)
+        self.turns = [{"id": str(t.get("id")), "at": str(t.get("at"))} for t in raw.get("turns") or ()
+                      if isinstance(t, Mapping) and t.get("id") and t.get("at")]
 
-    def turned_met(self, met: Mapping[str, bool], *, keep: Iterable[str]) -> list[str]:
-        """The watches that have just turned met; then what is true now is written down.
-        Only a watch whose reading says met or not met is in ``met``: an absence leaves
-        its memory as it was."""
+    def turned_met(self, met: Mapping[str, bool], *, keep: Iterable[str],
+                   now: _dt.datetime | None = None) -> list[str]:
+        """The watches that have just turned met; then what is true now is written down, with
+        when each turn was heard.  Only a watch whose reading says met or not met is in
+        ``met``: an absence leaves its memory as it was."""
         turned = [key for key, value in met.items() if value and not self.met.get(key, False)]
         alive = {str(k) for k in keep}
         before = dict(self.met)
         self.met = {k: v for k, v in {**self.met, **{str(k): bool(v) for k, v in met.items()}}.items()
                     if k in alive}
-        if self.met != before or not self.path.is_file():
+        if turned:
+            heard = (now or _dt.datetime.now(tz=_dt.timezone.utc)).astimezone(_dt.timezone.utc).isoformat()
+            self.turns = (self.turns + [{"id": str(key), "at": heard} for key in turned])[-self.TURNS_KEPT:]
+        if self.met != before or turned or not self.path.is_file():
             write_json_atomically(self.path, {
                 "what": "Which of your watches this PC's window has heard met, so each one sounds "
-                        "once as it turns met. Derived: delete it and a watch met now sounds once more.",
+                        "once as it turns met, and when each turned - the Command Center's quiet line "
+                        "on this PC counts them. Derived: delete it and a watch met now sounds once more.",
                 "written_at": _dt.datetime.now(tz=_dt.timezone.utc).isoformat(),
                 "met": dict(sorted(self.met.items())),
+                "turns": self.turns,
             })
         return turned
+
+    def turned_since(self, since: str = "") -> int:
+        """How many turns this PC's window heard after ``since`` (an ISO time; every kept one when empty)."""
+        after = _parse_time(since) if since else None
+        if after is None:
+            return len(self.turns) if not since else sum(1 for t in self.turns if t["at"] > since)
+        return sum(1 for t in self.turns if (_parse_time(t["at"]) or after) > after)
+
+
+def _parse_time(stamp: str) -> _dt.datetime | None:
+    try:
+        moment = _dt.datetime.fromisoformat(str(stamp).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return moment if moment.tzinfo is not None else moment.replace(tzinfo=_dt.timezone.utc)
 
 
 def read_log(state_dir: str | Path, *, limit: int = 500) -> list[dict[str, Any]]:
