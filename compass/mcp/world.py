@@ -45,13 +45,22 @@ OWNER_FILE = "owner.pid"
 #: His state folders that are never copied.  The window's browser profiles are
 #: a web engine's own cache, and the listings index is rebuilt here from the
 #: archive (it is a cache of it): copying 226 MB of it at every top-up would
-#: cost more than building it once.
+#: cost more than building it once.  The price history store (market\history,
+#: THE list item 185) holds 9 to 14 GB in about 87,500 files once his run has
+#: filled it: copied, it would fill the temporary folder at every start, and
+#: walked, it would take 8 to 10 s of every 30-second top-up (block 35).  No
+#: question reads it from this copy; a reader of it reads it where it is.
 SKIPPED_FOLDERS = (("window", "engine-profile"), ("window", "profile"),
-                   ("window", "browser-profile"), ("market", "index"))
+                   ("window", "browser-profile"), ("market", "index"), ("market", "history"))
 
 #: Files that belong to a running program, never to the data: its lock, its
-#: pid, and a write in progress.
-SKIPPED_SUFFIXES = (".lock", ".pid", ".tmp")
+#: pid, and a write in progress (``.tmp``; ``.writing``, the history store's and
+#: the key rows' name for a file still being written).
+SKIPPED_SUFFIXES = (".lock", ".pid", ".tmp", ".writing")
+
+#: A file set aside as damaged, ``<name>.damaged-<UTC time>`` (the history
+#: store's way), is kept for him to look at, never data a question reads.
+SKIPPED_MARKS = (".damaged-",)
 
 #: How often the copy is topped up and the resident data asked whether it is
 #: out of date.  The recorder's fastest job is every five minutes; the position
@@ -142,7 +151,15 @@ class StateCopy:
     def _skipped(self, relative: tuple[str, ...]) -> bool:
         if any(relative[:len(folder)] == folder for folder in SKIPPED_FOLDERS):
             return True
-        return relative[-1].endswith(SKIPPED_SUFFIXES)
+        name = relative[-1]
+        return name.endswith(SKIPPED_SUFFIXES) or any(mark in name for mark in SKIPPED_MARKS)
+
+    @staticmethod
+    def skipping() -> str:
+        """What the copy leaves out, in one line for the log."""
+        folders = ", ".join("\\".join(folder) for folder in SKIPPED_FOLDERS)
+        files = ", ".join([f"*{suffix}" for suffix in SKIPPED_SUFFIXES] + [f"*{mark}*" for mark in SKIPPED_MARKS])
+        return f"folders={folders} files={files}"
 
     def top_up(self, *only: str) -> int:
         """Copy what changed; ``only`` limits it to those top-level folders.
@@ -156,7 +173,7 @@ class StateCopy:
                 return 0
             tops = [self.source / name for name in only] if only else [self.source]
             for top in tops:
-                if not top.exists():
+                if not top.exists() or (top != self.source and self._skipped(top.relative_to(self.source).parts)):
                     continue
                 walker = [(str(top.parent), [], [top.name])] if top.is_file() else os.walk(top)
                 for folder, dirs, files in walker:
@@ -221,6 +238,8 @@ class World:
 
     def start(self) -> None:
         """Copy his state, load the data, and keep both current, behind the caller."""
+        self.log.info("the copy of his state skips %s note=never copied, never walked at a top-up",
+                      StateCopy.skipping())
         self.copy.top_up()
         self.state = self._state_factory(self.settings)
         self._thread = threading.Thread(target=self._run, name="compass-questions-world", daemon=True)
@@ -308,4 +327,4 @@ class World:
 
 
 __all__ = ["World", "StateCopy", "scratch_settings", "remove_abandoned", "PREFIX", "OWNER_FILE",
-           "SKIPPED_FOLDERS", "TOP_UP_SECONDS"]
+           "SKIPPED_FOLDERS", "SKIPPED_SUFFIXES", "SKIPPED_MARKS", "TOP_UP_SECONDS"]

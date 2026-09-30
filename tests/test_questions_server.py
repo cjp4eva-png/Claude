@@ -19,6 +19,7 @@ import shutil
 import threading
 import time
 import unittest
+import unittest.mock
 from pathlib import Path
 
 from compass.mcp.protocol import (INVALID_PARAMS, LEGACY, METHOD_NOT_FOUND, MODERN, UNSUPPORTED_VERSION,
@@ -232,6 +233,121 @@ class TheCopyOfHisState(unittest.TestCase):
         self.copy.top_up()
         after = {p: (p.stat().st_mtime_ns, p.read_bytes()) for p in self.his.rglob("*") if p.is_file()}
         self.assertEqual(before, after)
+
+
+class TheHistoryStoreIsNeverCopied(unittest.TestCase):
+    """Block 35, section 1 (the check of caffc04, Finding 1): his History run fills state\\market\\history
+    with 9 to 14 GB in about 87,500 files; the door's copy must hold none of it and never walk it, and a
+    file still being written (".writing") or set aside as damaged (".damaged-<time>") is never copied."""
+
+    MADE = 10_000
+
+    @classmethod
+    def setUpClass(cls):
+        cls.root = temp_root()
+        cls.his = cls.root / "his" / "state"
+        history = cls.his / "market" / "history"
+        kinds = ("daily", "hourly", "minute", "raw")
+        for kind in kinds:
+            (history / kind).mkdir(parents=True)
+        for n in range(cls.MADE):
+            with open(history / kinds[n % 4] / f"{n}.jsonl.gz", "wb") as made:
+                made.write(b"x")
+        (history / "manifest.json").write_text("{}", encoding="utf-8")
+        (cls.his / "projects").mkdir(parents=True)
+        (cls.his / "projects" / "projects.json").write_text('{"projects": []}', encoding="utf-8")
+        (cls.his / "projects" / "projects.json.writing").write_text("half", encoding="utf-8")
+        (cls.his / "market" / "keyrows.jsonl.writing").write_text("half", encoding="utf-8")
+        (cls.his / "trails").mkdir(parents=True)
+        (cls.his / "trails" / "trails.json.damaged-20260929T230000Z").write_text("bad", encoding="utf-8")
+        (cls.his / "trails" / "trails.json").write_text("{}", encoding="utf-8")
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.root, True)
+
+    def setUp(self):
+        self.target = Path(temp_root()) / "copy" / "state"
+        self.addCleanup(shutil.rmtree, self.target.parent.parent, True)
+        self.copy = StateCopy(self.his, self.target)
+
+    def test_the_copy_holds_none_of_the_history_store(self):
+        self.assertEqual(self.copy.top_up(), 2)                           # projects.json and trails.json
+        self.assertFalse((self.target / "market" / "history").exists())
+        held = sorted("/".join(p.relative_to(self.target).parts) for p in self.target.rglob("*") if p.is_file())
+        self.assertEqual(["projects/projects.json", "trails/trails.json"], held)
+
+    def test_the_top_up_never_enters_the_history_folder(self):
+        from compass.mcp import world as world_module
+
+        entered: list[str] = []
+        real_walk = os.walk
+
+        def walking(top, *args, **kwargs):
+            for folder, dirs, files in real_walk(top, *args, **kwargs):
+                entered.append(folder)
+                yield folder, dirs, files
+
+        stats: list[str] = []
+        real_stat = Path.stat
+
+        def stat(path, *args, **kwargs):
+            stats.append(str(path))
+            return real_stat(path, *args, **kwargs)
+
+        with unittest.mock.patch.object(world_module.os, "walk", walking), \
+                unittest.mock.patch.object(Path, "stat", stat):
+            self.copy.top_up()
+            self.copy.top_up()                                             # a second top-up, as every 30 s
+            self.copy.top_up("market")                                     # and one asked by name
+        history = os.path.normcase(str(self.his / "market" / "history"))
+        self.assertTrue(entered)
+        self.assertEqual([], [f for f in entered if os.path.normcase(f).startswith(history)])
+        self.assertEqual([], [s for s in stats if os.path.normcase(s).startswith(history)])
+
+    def test_a_file_being_written_or_set_aside_is_never_copied_anywhere(self):
+        self.copy.top_up()
+        self.assertFalse((self.target / "projects" / "projects.json.writing").exists())
+        self.assertFalse((self.target / "market" / "keyrows.jsonl.writing").exists())
+        self.assertFalse((self.target / "trails" / "trails.json.damaged-20260929T230000Z").exists())
+        self.assertTrue((self.target / "trails" / "trails.json").is_file())
+
+    def test_the_log_says_once_at_start_what_is_skipped(self):
+        settings = make_settings(self.root / "his-world")
+        (Path(settings.storage.state_directory) / "market" / "history" / "daily").mkdir(parents=True)
+
+        class FakeState:
+            loaded = True
+
+            def __init__(self, settings):
+                pass
+
+            def load(self):
+                pass
+
+            def refresh_if_changed(self):
+                return False
+
+        said: list[str] = []
+
+        class Log:
+            def info(self, message, *args):
+                said.append(message % args)
+
+            warning = debug = info
+
+        temp = self.root / "world-temp"
+        temp.mkdir(exist_ok=True)
+        world = World(settings, logger=Log(), scratch_root=temp, state_factory=FakeState, top_up_seconds=0.05)
+        world.start()
+        self.assertTrue(world.wait_ready(5))
+        time.sleep(0.3)                                                    # several top-ups
+        world.close()
+        skips = [line for line in said if line.startswith("the copy of his state skips")]
+        self.assertEqual(1, len(skips), said)
+        self.assertEqual("the copy of his state skips folders=window\\engine-profile, window\\profile, "
+                         "window\\browser-profile, market\\index, market\\history files=*.lock, *.pid, *.tmp, "
+                         "*.writing, *.damaged-* note=never copied, never walked at a top-up", skips[0])
 
 
 class TheWorld(unittest.TestCase):
