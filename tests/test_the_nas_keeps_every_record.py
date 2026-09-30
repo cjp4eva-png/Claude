@@ -81,10 +81,17 @@ class TheFirstRoundAndAfter(unittest.TestCase):
                   "positions/own/CHINO-DESKTOP/2026-09-29.jsonl": "state/positions/own/CHINO-DESKTOP/2026-09-29.jsonl",
                   "positions/game-sessions.jsonl": "state/positions/game-sessions.jsonl",
                   "drops/drops.jsonl": "state/drops/drops.jsonl", "karma/2026-09-29.jsonl": "state/karma/2026-09-29.jsonl",
-                  "own/trails.json": "state/trails/trails.json", "own/projects.json": "state/projects/projects.json",
-                  "own/command-center-mine.json": "state/command-center/mine.json",
                   **{f"market/{k}/2026-09-29/120000-abcd.jsonl.gz": f"archive/market/{k}/2026-09-29/120000-abcd.jsonl.gz"
                      for k in ("account", "holdings", "exchange", "transactions")}}
+        # His own three files land as dated copies (block 35, section 2), each the newest of its name.
+        for rel, source in (("own/trails.json", "state/trails/trails.json"),
+                            ("own/projects.json", "state/projects/projects.json"),
+                            ("own/command-center-mine.json", "state/command-center/mine.json")):
+            newest = kept.newest_copy(store.nas, rel)
+            self.assertIsNotNone(newest, rel)
+            self.assertRegex(newest.name, r"^[a-z\-]+\.\d{8}T\d{6}Z\.json$")
+            wanted[newest.relative_to(store.nas).as_posix()] = source
+            self.assertEqual(rel, manifest["files"][newest.relative_to(store.nas).as_posix()]["of"])
         self.assertEqual(sorted(wanted), sorted(manifest["files"]))
         for rel, source in wanted.items():
             self.assertEqual(store.files[source], (store.nas / rel).read_bytes(), rel)
@@ -152,6 +159,151 @@ class NeverShorter(unittest.TestCase):
         self.assertEqual(["landing.unlink(missing_ok=True)"], [line.strip().split("  ")[0] for line in source.splitlines()
                                                                 if "unlink" in line or "rmtree" in line])
         self.assertNotIn("prune", inspect.getsource(keeper_parts))
+
+
+class HisOwnFilesAreDatedCopies(unittest.TestCase):
+    """Block 35, section 2 (the check of 5583e8a, Finding 1; his 19): his trails, projects and pins get shorter by
+    design - a deleted trail becomes a small note - so every change of one lands on the archive as a NEW DATED
+    FILE beside the others; nothing of that kind is refused or overwritten; the newest is the current one."""
+
+    def setUp(self) -> None:
+        import datetime as dt
+
+        self.store = AStore()
+        self.clock = [dt.datetime(2026, 9, 30, 3, 15, 0, tzinfo=dt.timezone.utc)]
+        self.keeper = self.store.keeper(now=lambda: self.clock[0])
+
+    def later(self, seconds: int = 60) -> None:
+        import datetime as dt
+
+        self.clock[0] += dt.timedelta(seconds=seconds)
+
+    def own_files(self) -> dict[str, bytes]:
+        folder = self.store.nas / "own"
+        return {path.name: path.read_bytes() for path in sorted(folder.iterdir()) if path.is_file()}
+
+    def test_a_trail_deleted_lands_as_a_new_dated_copy_and_the_older_one_stays(self) -> None:
+        from compass.trails import Trail, Trails
+
+        trails = Trails(self.store.state)
+        for n in range(3):
+            trails.add(Trail(map_id=1206, name=f"made {n}", points=[[1.0 + i, 2.0 + n * i] for i in range(40)]))
+        self.store.a_round(self.keeper)
+        first = self.own_files()["trails.20260930T031500Z.json"]
+        self.later()
+        trails = Trails(self.store.state)                                       # read fresh, as the window does
+        trails.remove(trails.trails[0].id)                                      # the product's own delete
+        now = (self.store.state / "trails" / "trails.json").read_bytes()
+        self.assertLess(len(now), len(first), "a delete makes the file shorter")
+        self.store.a_round(self.keeper)
+        files = self.own_files()
+        self.assertEqual(first, files["trails.20260930T031500Z.json"], "the older copy is still there, untouched")
+        self.assertEqual(now, files["trails.20260930T031600Z.json"], "the change is a new dated copy")
+        self.assertEqual(self.store.nas / "own" / "trails.20260930T031600Z.json",
+                         kept.newest_copy(self.store.nas, "own/trails.json"), "the newest is the current one")
+        self.assertEqual({}, self.keeper.refused)
+        self.assertEqual({}, json.loads((self.store.nas / MANIFEST).read_text(encoding="utf-8"))["refused"])
+        self.assertRegex(self.keeper.words(), r"^the NAS holds every record up to \d\d:\d\d$")
+        manifest = json.loads((self.store.nas / MANIFEST).read_text(encoding="utf-8"))["files"]
+        self.assertEqual({"own/trails.20260930T031500Z.json", "own/trails.20260930T031600Z.json"},
+                         {rel for rel, said in manifest.items() if said.get("of") == "own/trails.json"})
+        self.assertEqual(sha(now), manifest["own/trails.20260930T031600Z.json"]["sha256"])
+        self.assertTrue(any("kept a dated copy" in str(c) for c in self.keeper.log.info.call_args_list))
+
+    def test_a_project_removed_and_a_pin_removed_land_the_same_way(self) -> None:
+        self.store.put("state/projects/projects.json", b'{"projects":[{"name":"Aurora"},{"name":"Conflux"}]}')
+        self.store.put("state/command-center/mine.json", b'{"pins":[{"id":"p1"},{"id":"p2"}]}')
+        self.store.a_round(self.keeper)
+        self.later()
+        self.store.put("state/projects/projects.json", b'{"projects":[{"name":"Conflux"}]}')
+        self.store.put("state/command-center/mine.json", b'{"pins":[{"id":"p2"}]}')
+        self.store.a_round(self.keeper)
+        files = self.own_files()
+        self.assertIn(b"Aurora", files["projects.20260930T031500Z.json"])
+        self.assertEqual(b'{"projects":[{"name":"Conflux"}]}', files["projects.20260930T031600Z.json"])
+        self.assertIn(b"p1", files["command-center-mine.20260930T031500Z.json"])
+        self.assertEqual(b'{"pins":[{"id":"p2"}]}', files["command-center-mine.20260930T031600Z.json"])
+        self.assertEqual({}, self.keeper.refused)
+        self.assertNotIn("refused", self.keeper.words())
+
+    def test_emptied_is_kept_too_never_refused(self) -> None:
+        self.store.a_round(self.keeper)
+        self.later()
+        self.store.put("state/trails/trails.json", b"")
+        self.store.a_round(self.keeper)
+        self.assertEqual(b"", self.own_files()["trails.20260930T031600Z.json"])
+        self.assertEqual({}, self.keeper.refused)
+
+    def test_the_same_bytes_under_a_new_time_make_no_new_copy(self) -> None:
+        import os
+        import time as _time
+
+        self.store.a_round(self.keeper)
+        self.later()
+        path = self.store.state / "trails" / "trails.json"
+        os.utime(path, (_time.time() + 5, _time.time() + 5))
+        self.store.a_round(self.keeper)
+        self.assertEqual(["command-center-mine.20260930T031500Z.json", "projects.20260930T031500Z.json",
+                          "trails.20260930T031500Z.json"], sorted(self.own_files()))
+        with mock.patch.object(kept, "_hash_shared", side_effect=AssertionError("read again")):
+            self.store.a_round(self.keeper)                                  # nothing moved since: not even read
+
+    def test_two_changes_in_one_second_never_overwrite_each_other(self) -> None:
+        self.store.a_round(self.keeper)
+        self.store.put("state/trails/trails.json", b'{"trails":["one"]}')
+        self.store.a_round(self.keeper)                                      # the same clock second as the first
+        self.store.put("state/trails/trails.json", b'{"trails":["two"]}')
+        self.store.a_round(self.keeper)
+        files = self.own_files()
+        self.assertEqual(b'{"trails":[]}', files["trails.20260930T031500Z.json"])
+        self.assertEqual(b'{"trails":["one"]}', files["trails.20260930T031501Z.json"])
+        self.assertEqual(b'{"trails":["two"]}', files["trails.20260930T031502Z.json"])
+        self.assertEqual("trails.20260930T031502Z.json", kept.newest_copy(self.store.nas, "own/trails.json").name)
+
+    def test_block_34s_plain_copy_and_its_refusal_are_let_go_never_touched(self) -> None:
+        # What block 34's keeper left: the plain own/trails.json on the archive, and a refusal of it in its record.
+        (self.store.nas / "own").mkdir(parents=True)
+        (self.store.nas / "own" / "trails.json").write_bytes(b'{"trails":["old","deleted later"]}')
+        record = {"kept": {"own/trails.json": {"size": 34, "sha256": sha(b'{"trails":["old","deleted later"]}'),
+                                               "source_mtime": 1, "verified_at": "2026-09-29T22:30:00+00:00"}},
+                  "refused": {"own/trails.json": {"source_size": 13, "source_mtime": 2, "on_the_nas": 34,
+                                                  "at": "2026-09-29T23:00:00+00:00"}}}
+        (self.store.state / "market").mkdir(parents=True, exist_ok=True)
+        (self.store.state / "market" / "keeper.json").write_text(json.dumps(record), encoding="utf-8")
+        keeper = self.store.keeper(now=lambda: self.clock[0])
+        self.assertEqual({}, keeper.refused, "a refusal of his own file is let go at the start")
+        self.store.a_round(keeper)
+        self.assertEqual(b'{"trails":["old","deleted later"]}', (self.store.nas / "own" / "trails.json").read_bytes())
+        self.assertEqual(b'{"trails":[]}', self.own_files()["trails.20260930T031500Z.json"])
+        self.assertEqual("trails.20260930T031500Z.json", kept.newest_copy(self.store.nas, "own/trails.json").name)
+        self.assertIn("own/trails.json", keeper.kept, "block 34's plain copy stays listed: it is still there")
+        self.assertNotIn("refused", keeper.words())
+
+    def test_before_any_dated_copy_the_plain_copy_is_the_current_one(self) -> None:
+        (self.store.nas / "own").mkdir(parents=True)
+        (self.store.nas / "own" / "projects.json").write_bytes(b"{}")
+        self.assertEqual(self.store.nas / "own" / "projects.json", kept.newest_copy(self.store.nas, "own/projects.json"))
+        self.assertIsNone(kept.newest_copy(self.store.nas, "own/trails.json"))
+
+    def test_the_records_that_only_grow_keep_the_never_shorter_rule(self) -> None:
+        self.store.a_round(self.keeper)
+        self.store.put("state/positions/2026-09-29.jsonl", b"{}\n")
+        self.store.a_round(self.keeper)
+        self.assertIn("positions/2026-09-29.jsonl", self.keeper.refused)
+        self.assertFalse(any(kept.dated_of(rel) for rel in self.keeper.kept if not rel.startswith("own/")))
+
+    def test_the_names(self) -> None:
+        import datetime as dt
+
+        at = dt.datetime(2026, 9, 30, 3, 15, 0, tzinfo=dt.timezone.utc)
+        self.assertEqual("own/trails.20260930T031500Z.json", kept.dated_name("own/trails.json", at))
+        self.assertEqual("own/command-center-mine.20260930T031500Z.json",
+                         kept.dated_name("own/command-center-mine.json", at))
+        self.assertEqual(("own/trails.json", "20260930T031500Z"), kept.dated_of("own/trails.20260930T031500Z.json"))
+        self.assertIsNone(kept.dated_of("own/trails.json"))
+        self.assertIsNone(kept.dated_of("own/trails.20260930T031500Z.json.publishing"))
+        self.assertTrue(kept.dated("own/trails.json"))
+        self.assertFalse(kept.dated("drops/drops.jsonl"))
 
 
 class TheNASAway(unittest.TestCase):

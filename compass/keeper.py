@@ -22,6 +22,13 @@ names:
 - its manifest, ``<archive>/keeper.json``: every file, its size, its sha256, the source's time, when it was
   verified; and the recorder's health carries its state in one sentence, which the health window shows.
 
+His own three files are kept another way (block 35, section 2; the check of 5583e8a, Finding 1): they get
+SHORTER BY DESIGN - a deleted trail becomes a small note, and the notes go after 30 days - so the "never shorter"
+rule refused every copy after his first delete, and his changes never reached the NAS.  Every change of one lands
+on the archive as a NEW DATED FILE beside the others, ``<archive>/own/<name>.<UTC stamp>.json``: written beside,
+renamed in, read back, listed in the manifest; nothing of that kind is ever refused or overwritten, and the newest
+dated copy is the current one (``newest_copy``).  The records that only grow keep the rule as it was.
+
 Nothing reads the archive in this block: the viewers read the mirror, which stays as it is.
 """
 
@@ -31,6 +38,7 @@ import datetime as _dt
 import hashlib
 import json
 import os
+import re
 import threading
 import time
 from pathlib import Path
@@ -49,8 +57,14 @@ RECORD = "keeper.json"
 #: The kinds it keeps, by the first part of their name on the archive - what the manifest must hold.
 KINDS = ("positions", "positions/own", "positions/game-sessions", "drops", "karma", "own", "market/account",
          "market/holdings", "market/exchange", "market/transactions")
-#: What one file's turn came to.
-KEPT, REFUSED_NOW, REFUSED, UNVERIFIED, GONE = "kept", "refused now", "refused", "unverified", "gone"
+#: The kinds kept as dated copies, one new file per change, never refused, never overwritten (block 35,
+#: section 2): his own three files, which get shorter by design.
+DATED_KINDS = ("own",)
+#: The UTC stamp in a dated copy's name - it sorts as it reads: own/trails.20260930T031500Z.json.
+DATED_STAMP = "%Y%m%dT%H%M%SZ"
+_DATED = re.compile(r"^(?P<stem>.+)\.(?P<stamp>\d{8}T\d{6}Z)(?P<suffix>\.[^./]+)?$")
+#: What one file's turn came to (SAME: a dated kind's file whose time moved with the same bytes - nothing new).
+KEPT, REFUSED_NOW, REFUSED, UNVERIFIED, GONE, SAME = "kept", "refused now", "refused", "unverified", "gone", "same"
 #: A copy's pace floor on the NAS, for the time it may take (1 MB a second, well under the NAS's).
 SLOWEST_BYTES_PER_SECOND = 1_000_000
 CHUNK = 1 << 20
@@ -63,6 +77,65 @@ def kind_of(rel: str) -> str:
         if (rel == kind or rel.startswith(kind + "/") or rel.startswith(kind + ".")) and len(kind) > len(found):
             found = kind
     return found
+
+
+def dated(rel: str) -> bool:
+    """Whether a file of this path on the archive is kept as dated copies (his own three files)."""
+    return kind_of(rel) in DATED_KINDS
+
+
+def dated_name(rel: str, at: _dt.datetime) -> str:
+    """own/trails.json changed at 30 Sep 03:15:00 UTC -> own/trails.20260930T031500Z.json."""
+    folder, _, name = rel.rpartition("/")
+    stem, dot, suffix = name.rpartition(".")
+    if not dot:
+        stem, suffix = name, ""
+    stamp = at.astimezone(_dt.timezone.utc).strftime(DATED_STAMP)
+    stamped = f"{stem}.{stamp}" + (f".{suffix}" if suffix else "")
+    return f"{folder}/{stamped}" if folder else stamped
+
+
+def dated_of(name: str) -> tuple[str, str] | None:
+    """A dated copy's name -> (the file's own path on the archive, its stamp); None for any other name."""
+    folder, _, base = name.rpartition("/")
+    found = _DATED.match(base)
+    if found is None:
+        return None
+    rel = found.group("stem") + (found.group("suffix") or "")
+    return (f"{folder}/{rel}" if folder else rel), found.group("stamp")
+
+
+def newest_copy(root: str | Path, rel: str) -> Path | None:
+    """The current copy on the archive of one of his own files (``own/trails.json``): its newest dated copy, or -
+    before its first change since block 35 - the one copy block 34 kept under the plain name; None when neither
+    is there.  A reader of the archive takes this one."""
+    folder = Path(root) / Path(rel).parent
+    prefix = "" if Path(rel).parent == Path(".") else Path(rel).parent.as_posix() + "/"
+    best: tuple[str, Path] | None = None
+    try:
+        names = os.listdir(folder)
+    except OSError:
+        return None
+    for name in names:
+        said = dated_of(prefix + name)
+        if said is not None and said[0] == rel and (best is None or said[1] > best[0]):
+            best = (said[1], folder / name)
+    if best is not None:
+        return best[1]
+    plain = Path(root) / rel
+    return plain if plain.is_file() else None
+
+
+def _hash_shared(path: Path) -> tuple[str, int]:
+    """(sha256, size) of a file somebody else may be saving over, read in pieces."""
+    digest, size = hashlib.sha256(), 0
+    with shared.open_shared(path) as handle:
+        while True:
+            chunk = handle.read(CHUNK)
+            if not chunk:
+                return digest.hexdigest(), size
+            digest.update(chunk)
+            size += len(chunk)
 
 
 def _utc_now() -> _dt.datetime:
@@ -127,8 +200,16 @@ class Keeper:
         said = self._read_record()
         #: What is kept, by its path on the archive: size, sha256, the source's time (ns), when verified.
         self.kept: dict[str, dict[str, Any]] = dict(said.get("kept") or {})
-        #: What was refused - a source shorter than the copy already there - by its path on the archive.
-        self.refused: dict[str, dict[str, Any]] = dict(said.get("refused") or {})
+        #: What was refused - a source shorter than the copy already there - by its path on the archive.  Never
+        #: one of his own files: those are kept as dated copies (block 35, section 2), and a refusal block 34's
+        #: code wrote down for one is let go - its next change lands as a dated copy.
+        self.refused: dict[str, dict[str, Any]] = {rel: entry for rel, entry in dict(said.get("refused") or {}).items()
+                                                   if not dated(rel)}
+        #: His own files' newest dated copy on the archive, by the file's own path there (own/trails.json ->
+        #: own/trails.20260930T031500Z.json) - read from what is kept, so a record read again says it too.
+        self.dated: dict[str, str] = {}
+        for name, entry in self.kept.items():
+            self._note_dated(name, entry)
         #: Files whose copy did not verify, said once each until they do.
         self.unverified: set[str] = set(said.get("unverified") or ())
         #: When the NAS stopped answering (None while it answers), and why.
@@ -139,6 +220,24 @@ class Keeper:
         self.pending_since: dict[str, str] = {}
         self.held_at: dict[str, str] = dict(said.get("held_at") or {})
         self._catching_up: tuple[float, int] | None = None
+
+    def _note_dated(self, name: str, entry: dict[str, Any]) -> None:
+        """Remember a kept dated copy as its file's newest when it is newer than the one known."""
+        of = str(entry.get("of") or "")
+        said = dated_of(name)
+        if not of or said is None or said[0] != of:
+            return
+        known = self.dated.get(of)
+        if known is None or dated_of(known)[1] < said[1]:
+            self.dated[of] = name
+
+    def _newest_kept(self, rel: str) -> dict[str, Any] | None:
+        """What a change of one of his own files is measured against: the entry of its newest dated copy, or the
+        one copy block 34 kept under the plain name before the dated copies began."""
+        name = self.dated.get(rel)
+        if name is not None and name in self.kept:
+            return self.kept[name]
+        return self.kept.get(rel)
 
     # -- its own record on this PC ------------------------------------------------------------
 
@@ -180,10 +279,13 @@ class Keeper:
             except OSError:
                 continue
             total += stat.st_size
-            was = self.kept.get(rel)
+            was = self._newest_kept(rel) if dated(rel) else self.kept.get(rel)
             if was is not None and was.get("size") == stat.st_size and was.get("source_mtime") == stat.st_mtime_ns \
                     and rel not in self.unverified:
                 continue
+            if dated(rel):
+                pending.append((stat.st_mtime_ns, rel, source, stat.st_size))
+                continue                                 # his own files: never refused (block 35, section 2)
             refused = self.refused.get(rel)
             if refused is not None and refused.get("source_size") == stat.st_size \
                     and refused.get("source_mtime") == stat.st_mtime_ns:
@@ -204,7 +306,7 @@ class Keeper:
         # The files waiting longest first - what the NAS missed while it did not answer.
         pending.sort(key=lambda item: (item[0], item[1]))
         state.state, state.done, state.total = "keeping", 0, len(pending)
-        kept_now = refused_now = 0
+        kept_now = refused_now = same_now = 0
         for index, (_mtime, rel, source, _size) in enumerate(pending):
             if part.yields:
                 while not self.may_go_on() and not self.stop.is_set():
@@ -214,9 +316,10 @@ class Keeper:
             said = self._keep_one(source, rel)
             kept_now += said == KEPT
             refused_now += said == REFUSED_NOW
+            same_now += said == SAME
             state.done = index + 1
         self._write_record()
-        if kept_now or refused_now:
+        if kept_now or refused_now or same_now:
             self.write_manifest()
         now = self.now().isoformat()
         with self._lock:
@@ -233,7 +336,10 @@ class Keeper:
 
     def _keep_one(self, source: Path, rel: str) -> str:
         """One file onto the archive, verified - or refused when it is shorter than the copy there.  Says which:
-        KEPT, REFUSED_NOW (a refusal said for the first time), REFUSED, UNVERIFIED or GONE."""
+        KEPT, REFUSED_NOW (a refusal said for the first time), REFUSED, UNVERIFIED or GONE; his own files go
+        to ``_keep_dated`` (KEPT, SAME, UNVERIFIED or GONE - never refused)."""
+        if dated(rel):
+            return self._keep_dated(source, rel)
         try:
             stat = source.stat()
         except OSError:
@@ -274,6 +380,60 @@ class Keeper:
             self.refused.pop(rel, None)
         return KEPT
 
+    def _keep_dated(self, source: Path, rel: str) -> str:
+        """One of his own files onto the archive as a NEW DATED COPY beside the others (block 35, section 2):
+        own/trails.json changed at 03:15:00 UTC lands as own/trails.20260930T031500Z.json - written beside,
+        renamed in, read back - and becomes the newest.  Never refused, never over another file: a name
+        already on the archive (a second change in the same second) takes the next free second.  The same
+        bytes under a new time are nothing new to keep (SAME)."""
+        try:
+            stat = source.stat()
+            digest, size = _hash_shared(source)
+        except OSError:
+            return GONE
+        was = self._newest_kept(rel)
+        if was is not None and was.get("sha256") == digest and was.get("size") == size and rel not in self.unverified:
+            with self._lock:
+                was["source_mtime"] = stat.st_mtime_ns
+            return SAME
+        at = self.now()
+
+        def put(_: str) -> tuple[str, str, int, str, int]:
+            moment = at
+            name = dated_name(rel, moment)
+            while (self.root / name).exists() or (self.root / (name + LANDING)).exists():
+                moment += _dt.timedelta(seconds=1)
+                name = dated_name(rel, moment)
+            target = self.root / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            landing = target.with_name(target.name + LANDING)
+            copied, copied_size = _copy_hashing(source, landing)
+            replace_patiently(landing, target, tries=4, seconds=2.0)
+            back, back_size = hashed(target)
+            return name, copied, copied_size, back, back_size
+
+        name, copied, copied_size, back, back_size = nas.look(
+            self.root, put, seconds=FILE_SECONDS + stat.st_size / SLOWEST_BYTES_PER_SECOND)
+        if (back, back_size) != (copied, copied_size):
+            with self._lock:
+                first = rel not in self.unverified
+                self.unverified.add(rel)
+            if first:
+                self.log.warning("the keeper's copy did not verify %s", fields(
+                    file=name, read=f"{copied_size} bytes {copied[:12]}", on_the_nas=f"{back_size} bytes {back[:12]}",
+                    note="a new dated copy is written at the next round"))
+            return UNVERIFIED
+        entry = {"size": copied_size, "sha256": copied, "source_mtime": stat.st_mtime_ns,
+                 "verified_at": self.now().isoformat(), "of": rel}
+        with self._lock:
+            self.kept[name] = entry
+            self.unverified.discard(rel)
+            self.refused.pop(rel, None)
+            self._note_dated(name, entry)
+        self.log.info("the keeper kept a dated copy %s", fields(file=rel, kept_as=name, size=f"{copied_size} bytes",
+                                                                note="the copies before it stay as they are"))
+        return KEPT
+
     def _refuse(self, rel: str, stat: os.stat_result, on_nas: int) -> bool:
         """Kept in the record and said once; True the first time."""
         with self._lock:
@@ -295,7 +455,9 @@ class Keeper:
         return {"what": "Every record file Compass cannot make again, kept on the NAS for ever: its size, its "
                         "sha256, the source's time on DEDICATED-PC and when its copy was verified (block 34, section "
                         "12).  Nothing here is ever removed or shortened; a shorter source is refused, under "
-                        "\"refused\".",
+                        "\"refused\".  His own three files (own/) are kept as dated copies, one new file per change, "
+                        "never refused - \"of\" names the file a dated copy is of, and the newest is the current "
+                        "one (block 35, section 2).",
                 "written_at": self.now().isoformat(), "kinds": {kind: sum(1 for rel in files if kind_of(rel) == kind)
                                                                 for kind in KINDS},
                 "files": files, "refused": refused}
@@ -414,4 +576,5 @@ def listing_of(settings: Any) -> list[tuple[Path, str]]:
 
 
 __all__ = ["Keeper", "KINDS", "MANIFEST", "measure", "listing_of", "kind_of", "hashed", "KEPT", "REFUSED",
-           "REFUSED_NOW", "UNVERIFIED", "GONE"]
+           "REFUSED_NOW", "UNVERIFIED", "GONE", "SAME", "DATED_KINDS", "dated", "dated_name", "dated_of",
+           "newest_copy"]
