@@ -255,6 +255,27 @@ class AMetWatchSoundsOnceAsItTurns(unittest.TestCase):
         self.assertIsNone(playing.watch_sound(), "the same watch still met: nothing more")
         self.assertEqual(1, c.Sounded(playing.settings.storage.state_directory).turned_since(""))
 
+    def test_one_look_is_one_count_the_pages_second_ask_gets_the_same(self) -> None:
+        """Block 35, section 5, a follow-up: the stamps' answer marked the look and the page's own ask a moment later
+        counted from it - "1 watch condition met" was never drawn."""
+        import time as _time
+
+        from compass import server
+
+        state = self.a_window([c.Watch(item_id=ECTO, name="Glob of Ectoplasm", kind=c.AT_MOST, price=3000,
+                                       sound="ding.wav")], Price(buy=2000, sell=2500))
+        state.waiting_for_him = False
+        state.store_view = mock.Mock(side_effect=RuntimeError("no gem store on this made window"))
+        state.watch_sound()
+        first = state.quiet_line(looked=True)                      # the stamps' answer: the look is marked
+        second = state.quiet_line(looked=True)                     # the page's own ask right after it
+        self.assertEqual("1 watch condition met", first["parts"][0]["words"])
+        self.assertEqual(first, second)
+        later = _time.monotonic() + state.ONE_LOOK_SECONDS + 1
+        with mock.patch.object(server.time, "monotonic", return_value=later):
+            third = state.quiet_line(looked=True)                  # the next look: counted from the one before
+        self.assertEqual("nothing on your watch list", third["parts"][0]["words"])
+
     def test_the_quiet_line_counts_this_windows_own_turns(self) -> None:
         import datetime as dt
 

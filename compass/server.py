@@ -4754,6 +4754,12 @@ class AppState:
             return ""
         return str(said.get("at") or "")
 
+    #: One look at the Command Center (block 35, section 5): its stamps are asked, and when they moved the page asks
+    #: the screen itself a moment later - both answers carry the quiet line of the same look, never the second a count
+    #: from the look the first had just marked (the served truth of section 5: "1 watch condition met" in the stamps'
+    #: answer, "nothing on your watch list" in the screen's, which the page drew).
+    ONE_LOOK_SECONDS = 10.0
+
     def quiet_line(self, *, looked: bool = True) -> dict[str, Any]:
         """What happened while he was not looking, counted and never announced.
 
@@ -4761,6 +4767,9 @@ class AppState:
         against every poll while it is still reading, or the count would be
         wiped before he had read it.
         """
+        held = self.__dict__.get("_quiet_held")         # one tuple, set whole: no lock needed to read it
+        if held is not None and time.monotonic() - held[0] < self.ONE_LOOK_SECONDS:
+            return dict(held[1])
         from .conditions import Sounded
         from .gemstore import changes_for
 
@@ -4802,6 +4811,7 @@ class AppState:
             line["note"] = f"{line.get('note') or ''} · {carried}".strip(" ·")
         if looked and not self.waiting_for_him:
             self._looked_now()
+            self._quiet_held = (time.monotonic(), dict(line))
         return line
 
     def he_is_here(self) -> dict[str, Any]:
