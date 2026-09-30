@@ -787,10 +787,13 @@ opened read only and nothing is ever written beside it; so it refuses while a GW
 program runs or a `market.db-wal` file lies beside the database. It prints a line every
 500 items and ends each table with its time and size; a stopped run continues where it
 was, and an item already there is skipped. Its log is `logs\import-gw2ei.log` in the store.
-Every file is on the disk before it takes its name. Should a power cut still leave one
-damaged, the next run sets it aside beside itself (`<name>.damaged-<time>`, every byte
-kept), says so on the screen and in the log, and reads the item again; a file that
-still does not read stops the tool with a sentence naming it.
+Every file is on the disk before it takes its name. Should one still be damaged - a power
+cut, a failing disk - the tool that meets it sets it aside beside itself
+(`<name>.damaged-<time>`, every byte kept), says so on the screen and in the log, reads
+the item again and goes on. When the file also held the other tool's lines, the sentence
+says which line to run again to put them back, and `status` says it too until the item
+is whole ("1 file set aside or unreadable: daily/2394 (GW2EI's lines): run the GW2EI
+import line again to put them back.").
 
 ```
 python -m compass history import-gw2ei --db "C:\Users\Alvar\AppData\Local\GW2EI\market.db" --into "C:\Users\Alvar\GW2Compass\state\market\history" --nas "N:\GW2 Compass\archive\history"

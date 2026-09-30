@@ -315,23 +315,28 @@ class AStopLosesNothing(unittest.TestCase):
         self.assertTrue(damaged.exists())
         self.assertEqual(list(root.rglob("*.damaged-*")), [])
 
-    def test_a_damaged_file_says_which_file_and_what_to_do(self) -> None:
-        from compass.history.store import UnreadableFile, read_lines
+    def test_a_damaged_file_is_named_and_never_left_to_him_to_move(self) -> None:
+        """History 1c: the sentence names the file and why; no one is told to set it aside by hand."""
+        from compass.history.store import UnreadableFile, read_lines, read_what_it_can
 
         root = temp_root()
         good = root / "good.jsonl.gz"
-        write_lines(good, [{"at": "2026-07-28", "source": "gw2ei", "x": 1}] * 50)
+        lines = [{"at": f"2026-07-{d:02d}", "source": "gw2ei", "x": d, "pad": "p" * 400} for d in range(1, 29)]
+        write_lines(good, lines)
         whole = good.read_bytes()
-        for why, spoiled in (("not a gzip file", b"\0" * 64), ("it ends too soon", whole[: len(whole) // 2]),
-                             ("it is empty", b""), ("a line in it is not whole",
-                                                    gzip.compress(b'{"at": "2026-07-28", "sou', mtime=0))):
+        for why, spoiled in (("not a gzip file", b"\0" * 64), ("it ends too soon", whole[: len(whole) * 3 // 4]),
+                             ("it is empty", b""), ("its packed bytes are damaged", whole[:10] + b"\xff" * 200),
+                             ("a line in it is not whole", gzip.compress(b'{"at": "2026-07-28", "sou', mtime=0))):
             with self.subTest(why=why):
                 bad = root / "bad.jsonl.gz"
                 bad.write_bytes(spoiled)
                 with self.assertRaises(UnreadableFile) as said:
                     read_lines(bad)
-                self.assertEqual(str(said.exception), f"The history file {bad} cannot be read ({why}); set it aside "
-                                                      f"and run the line again.")
+                self.assertEqual(str(said.exception), f"The history file {bad} cannot be read ({why}).")
+                self.assertNotIn("set it aside", str(said.exception))
+                kept, reason = read_what_it_can(bad)
+                self.assertEqual(reason, why)
+                self.assertEqual(kept, lines[: len(kept)], "the lines before the damage, as they were")
 
 
 class OneToolAtATime(unittest.TestCase):

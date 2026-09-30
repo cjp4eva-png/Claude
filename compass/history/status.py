@@ -13,7 +13,7 @@ from typing import Any, Mapping
 
 from ..archive import human_bytes
 from ..words import counted
-from .store import JOURNAL, KINDS, MANIFEST, SOURCES, HistoryStore, at_key
+from .store import JOURNAL, KINDS, MANIFEST, SOURCES, HistoryStore, at_key, lines_to_run, whose_lines
 
 #: The item list a pull was pointed at, kept beside the manifest (section 3).
 ITEMS_FILE = "items.json"
@@ -79,16 +79,35 @@ def _clock(stamp: str | None) -> str:
         return stamp
 
 
+def not_whole_lines(store: HistoryStore) -> list[str]:
+    """The files set aside or unreadable whose items still lack some source's lines, and the line to run.
+
+    "1 file set aside or unreadable: daily/2394 (GW2EI's lines): run the GW2EI import line again to
+    put them back." - said on every page until the item is whole again (history 1c)."""
+    found = store.not_whole()
+    if not found:
+        return []
+    said = [f"{r['kind']}/{r['item']} ({whose_lines(r['missing'])}): run {lines_to_run(r['missing'])} again to "
+            f"put them back." for r in found]
+    if len(said) == 1:
+        return [f"  1 file set aside or unreadable: {said[0]}"]
+    return [f"  {counted(len(said), 'file')} set aside or unreadable:"] + [f"    {s}" for s in said]
+
+
 def page(store: HistoryStore, *, items: Mapping[str, Any] | None = None) -> list[str]:
     """The status page's lines."""
     lines: list[str] = [f"The price history store at {store.root}"]
     size, files = store_bytes(store)
     manifest_bytes = sum(p.stat().st_size for p in (store.root / MANIFEST, store.root / JOURNAL) if p.is_file())
+    missing = not_whole_lines(store)
     if not store.manifest.data["items"]:
+        if missing:
+            return lines + ["  It holds no item it can read yet."] + missing
         lines.append("  It is empty: nothing has been imported or pulled into it yet.")
         return lines
     lines.append(f"  {human_bytes(size)} in {counted(files, 'file')}, and the manifest "
                  f"({human_bytes(manifest_bytes)}, saved {_clock(store.manifest.data.get('written_at'))})")
+    lines.extend(missing)
     lines.append("")
     lines.append(f"  {'kind':<8}{'source':<11}{'items':>8}{'lines':>15}   {'earliest':<11} {'latest':<11}")
     found = coverage(store)
@@ -105,7 +124,8 @@ def page(store: HistoryStore, *, items: Mapping[str, Any] | None = None) -> list
         # One item through the charts' own door (section 4), so the page shows the store as a chart will read it.
         from .reader import read
 
-        seen = read(store.root, LOOKED_AT, "daily")
+        damaged: list[str] = []
+        seen = read(store.root, LOOKED_AT, "daily", said=damaged)
         by_day: dict[str, set[str]] = {}
         for line in seen:
             by_day.setdefault(line["at"], set()).add(line["source"])
@@ -114,6 +134,7 @@ def page(store: HistoryStore, *, items: Mapping[str, Any] | None = None) -> list
         lines.append(f"  Through the charts' door, Glob of Ectoplasm's daily lines: {counted(len(seen), 'line')} from "
                      f"{seen[0]['at']} to {seen[-1]['at']}, both sources side by side on {counted(both, 'day')}"
                      if seen else "  Through the charts' door, Glob of Ectoplasm has no daily line yet")
+        lines.extend(f"    {sentence}" for sentence in damaged)
     if items is not None:
         wanted = [str(i) for i in items.get("items") or ()]
         lines.append("")

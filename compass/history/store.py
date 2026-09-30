@@ -40,9 +40,13 @@ loses nothing it wrote and continues where it was.
 A file is forced to the disk before it takes its name, and its journal line comes
 after that, so even a power cut leaves every named file whole (history 1b).  As a
 second net, a tool opening the store checks the files the journal names against
-their sha256; one that does not match is set aside beside itself as
-<name>.damaged-<UTC time>, its bytes kept, and its item is read again into a fresh
-file.  A file that still does not read stops the tool with a sentence naming it.
+their sha256, and a tool about to write into a file that does not read - named by the
+journal or saved long ago (history 1c) - meets it there: either way the file is set
+aside beside itself as <name>.damaged-<UTC time>, its bytes kept, the manifest forgets
+the item for every source whose lines it held, and the item is read again into a fresh
+file while the run goes on.  The manifest keeps a record of each file set aside, and
+``status`` names it, with the line to run, until the item is whole again.  A look never
+moves a file and never stops on one.
 
 With a NAS folder named, every file is copied there as it is finished, beside a
 manifest of its own (with its own list of field names), both checked by size and
@@ -220,31 +224,50 @@ class _Hashing(io.RawIOBase):
 
 
 class UnreadableFile(GW2Error):
-    """A history file that is not what the store writes; the sentence names it and says what to do."""
+    """A history file that is not what the store writes.  A writer sets it aside itself and reads
+    its item again (history 1c); nothing tells anyone to do that by hand."""
+
+    def __init__(self, path: Path, why: str) -> None:
+        super().__init__(f"The history file {path} cannot be read ({why}).")
+        self.path = Path(path)
+        self.why = why
+
+
+def read_what_it_can(path: Path) -> tuple[list[dict[str, Any]], str]:
+    """(the lines one file holds, "" or why the rest cannot be read).  No file is no lines.
+
+    A file that is not what the store writes - zeros, half a file, an empty file, bad bytes -
+    gives the lines before the damage and the reason: "not a gzip file", "it ends too soon",
+    "it is empty", "its packed bytes are damaged", "a line in it is not whole".  The store never
+    writes an empty file: even no lines have a gzip header."""
+    lines: list[dict[str, Any]] = []
+    if not path.is_file():
+        return lines, ""
+    try:
+        if path.stat().st_size == 0:
+            return lines, "it is empty"
+        with gzip.open(path, "rt", encoding="utf-8") as handle:
+            for text in handle:
+                if text.strip():
+                    lines.append(json.loads(text))
+        return lines, ""
+    except gzip.BadGzipFile as exc:
+        return lines, "not a gzip file" if "Not a gzipped file" in str(exc) else "its packed bytes are damaged"
+    except EOFError:
+        return lines, "it ends too soon"
+    except zlib.error:
+        return lines, "its packed bytes are damaged"
+    except (ValueError, UnicodeDecodeError):
+        return lines, "a line in it is not whole"
 
 
 def read_lines(path: Path) -> list[dict[str, Any]]:
-    """Every line of one file; no file is no lines.  A file that is not what the store writes
-    (zeros, half a file, an empty file, bad bytes) raises a sentence naming it, never a bare
-    traceback: the store never writes an empty file, since even no lines have a gzip header."""
-    if not path.is_file():
-        return []
-    why = ""
-    try:
-        if path.stat().st_size == 0:
-            why = "it is empty"
-        else:
-            with gzip.open(path, "rt", encoding="utf-8") as handle:
-                return [json.loads(line) for line in handle if line.strip()]
-    except gzip.BadGzipFile as exc:
-        why = "not a gzip file" if "Not a gzipped file" in str(exc) else "its packed bytes are damaged"
-    except EOFError:
-        why = "it ends too soon"
-    except zlib.error:
-        why = "its packed bytes are damaged"
-    except (ValueError, UnicodeDecodeError):
-        why = "a line in it is not whole"
-    raise UnreadableFile(f"The history file {path} cannot be read ({why}); set it aside and run the line again.")
+    """Every line of one file; no file is no lines; a file that is not what the store writes
+    raises UnreadableFile, a sentence naming it (never a bare traceback)."""
+    lines, why = read_what_it_can(path)
+    if why:
+        raise UnreadableFile(path, why)
+    return lines
 
 
 # ----------------------------------------------------------------- manifest --
@@ -318,6 +341,16 @@ class Manifest:
             self.data["runs"][str(said["run"])] = said.get("value")
         elif "item" in said:
             self.data["items"].setdefault(str(said["item"]), {})[str(said["kind"])] = said["entry"]
+        elif "forget" in said:
+            self._drop(said["forget"]["item"], said["forget"]["kind"])
+        elif "set_aside" in said:
+            self.data.setdefault("set_aside", []).append(dict(said["set_aside"]))
+
+    def _drop(self, item: int | str, kind: str) -> None:
+        kinds = self.data["items"].get(str(item)) or {}
+        kinds.pop(kind, None)
+        if not kinds:
+            self.data["items"].pop(str(item), None)
 
     def entry(self, item: int | str, kind: str) -> dict[str, Any] | None:
         return (self.data["items"].get(str(item)) or {}).get(kind)
@@ -333,13 +366,25 @@ class Manifest:
     def run(self, name: str) -> dict[str, Any]:
         return dict(self.data["runs"].get(name) or {})
 
-    def forget(self, item: int | str, kind: str) -> None:
-        """An entry whose file is not what it says: the next run reads that item again."""
-        kinds = self.data["items"].get(str(item)) or {}
-        kinds.pop(kind, None)
-        if not kinds:
-            self.data["items"].pop(str(item), None)
+    def forget(self, item: int | str, kind: str, *, lasting: bool = False) -> None:
+        """An entry whose file is not what it says: the item is read again.  ``lasting``: a writer's
+        forgetting, written to the journal first, so a run that dies before the manifest's next save
+        never brings the entry back (history 1c: an entry saved long ago would call the set-aside
+        item done again).  A look forgets in memory only: it writes nothing."""
+        if lasting:
+            self._journal({"forget": {"item": str(item), "kind": kind}})
+        self._drop(item, kind)
         self.pending += 1
+
+    def note_set_aside(self, record: Mapping[str, Any]) -> None:
+        """A file a writer set aside: kept in the manifest, so ``status`` names it until its item is whole."""
+        said = {"set_aside": dict(record)}
+        self._journal(said)
+        self._apply(said)
+        self.pending += 1
+
+    def set_aside_files(self) -> list[dict[str, Any]]:
+        return list(self.data.get("set_aside") or ())
 
     # -- writing --
 
@@ -574,6 +619,18 @@ LOCK = "writing.lock"
 #: The tool that writes each source's lines, and the source's name, as a sentence says them.
 TOOL_OF = {"gw2ei": "the GW2EI import", "datawars2": "the DataWars2 pull"}
 SOURCE_WORDS = {"gw2ei": "GW2EI", "datawars2": "DataWars2"}
+#: The line he runs to put a source's lines back.
+LINE_OF = {"gw2ei": "the GW2EI import line", "datawars2": "the DataWars2 pull line"}
+
+
+def whose_lines(sources: Iterable[str]) -> str:
+    """"GW2EI's lines", "DataWars2's and GW2EI's lines"."""
+    return " and ".join(f"{SOURCE_WORDS.get(s, s)}'s" for s in sources) + " lines"
+
+
+def lines_to_run(sources: Iterable[str]) -> str:
+    """"the GW2EI import line", "the DataWars2 pull line and the GW2EI import line"."""
+    return " and ".join(LINE_OF.get(s, s) for s in sources)
 
 
 class StoreBusy(RuntimeError):
@@ -595,6 +652,8 @@ class HistoryStore:
         self.log = log
         self.now = now
         self.say = say
+        #: The source whose lines the writing tool reads ("gw2ei", "datawars2"; "" for a look).
+        self.writer_source = next((s for s, tool in TOOL_OF.items() if tool == writer), "")
         self._locked: Path | None = None
         if writer:
             self.lock(writer)
@@ -603,8 +662,10 @@ class HistoryStore:
             if self.manifest.broken:
                 raise ValueError(f"the manifest of the history store at {self.root} does not read and has no "
                                  f"whole copy ({self.manifest.broken}); nothing is written over it")
-            #: The files set aside when the store opened: [(kind/item, the name they were given)].
+            #: The files set aside by this store: [(kind/item, the name they were given)].
             self.set_aside: list[tuple[str, str]] = []
+            #: What a look found not holding what the journal says: named by status, never renamed by a look.
+            self.unreadable: list[dict[str, Any]] = []
             self.redo = self._files_behind_their_journal()
             self.nas = NasCopy(nas_root, log=log, local=self.manifest) if nas_root else None
         except BaseException:
@@ -665,11 +726,9 @@ class HistoryStore:
         is on the disk and renamed into place before its journal line is written.  Should a
         power cut or a failing disk still leave a file that does not hold what its journal
         line says, the entries the journal gave back (at most one save's worth) are checked
-        against their files' sha256 when a store opens.  A writer sets such a file aside,
-        beside itself as <name>.damaged-<UTC time> with every byte kept (history 1b: the
-        re-read used to open the damaged file to merge into it, and stopped there on every
-        run), and forgets the item so it is read again into a fresh file; each source's lines
-        come back when that source's tool runs.  A look (no writer) only leaves the item out.
+        against their files' sha256 when a store opens.  A writer sets such a file aside
+        (``_set_aside``) and its item is read again into a fresh file.  A look (no writer)
+        renames nothing: it leaves the item out of what it counts and names it (``not_whole``).
         """
         redo: list[str] = []
         for item, kind in dict.fromkeys(self.manifest.from_journal):
@@ -680,31 +739,71 @@ class HistoryStore:
             if path.is_file() and path.stat().st_size == int(entry.get("bytes") or -1) \
                     and sha256_of(path) == entry["sha256"]:
                 continue
-            self.manifest.forget(item, kind)
             redo.append(f"{kind}/{item}")
             if self._locked is None:
+                self.unreadable.append({"kind": kind, "item": str(item), "sources": self._held(entry),
+                                        "aside": None, "why": "it does not hold what the manifest's journal says"})
+                self.manifest.forget(item, kind)
                 continue
-            name = f"{kind}/{item}"
-            if path.is_file():
-                aside = self._aside_name(path)
-                from gw2api.storage import replace_patiently
-
-                replace_patiently(path, aside)
-                self.set_aside.append((name, f"{kind}/{aside.name}"))
-                said = (f"The history file {name} did not hold what the manifest's journal says (a power cut or a "
-                        f"stopped run): it was set aside as {kind}/{aside.name} and the item is read again.")
-            else:
-                said = (f"The history file {name} that the manifest's journal names is not there (a power cut or a "
-                        f"stopped run): the item is read again.")
-            sources = [source for source in sorted(entry.get("sources") or {})]
-            if len(sources) == 1:
-                said += f" It held {SOURCE_WORDS.get(sources[0], sources[0])}'s lines: {TOOL_OF.get(sources[0])} " \
-                        f"reads them again."
-            elif sources:
-                said += (f" It held lines from {' and '.join(SOURCE_WORDS.get(s, s) for s in sources)}: "
-                         f"{' and '.join(TOOL_OF.get(s, s) for s in sources)} each read theirs again.")
-            self._tell(said)
+            self._set_aside(kind, item, path, "did not hold what the manifest's journal says (a power cut or a "
+                                              "stopped run)")
         return redo
+
+    @staticmethod
+    def _held(entry: Mapping[str, Any]) -> list[str]:
+        """The sources whose lines a file held, by its manifest entry."""
+        sources = entry.get("sources") or {}
+        held = sorted(s for s, v in sources.items() if int((v or {}).get("lines") or 0) > 0)
+        return held or sorted(sources)
+
+    def _set_aside(self, kind: str, item: int | str, path: Path, how: str) -> None:
+        """A writer's answer to a file that does not hold what the store says, or does not read at all.
+
+        The file is moved aside beside itself as <name>.damaged-<UTC time>, every byte kept, never
+        deleted; the manifest forgets the item - for every source whose lines the file held, so no
+        tool calls it "already there" - and keeps a record of it, which ``status`` names until the
+        item is whole again.  The forgetting and the record reach the journal before the rename: a
+        run that dies between the two finds the item not read, and meets the file again.  The sentence
+        names the file, where it went, whose lines it held and which tool's line puts them back (history
+        1c: any file, named by the journal or not; nobody is ever told to set a file aside by hand).
+        """
+        entry = self.manifest.entry(item, kind) or {}
+        held = self._held(entry)
+        name = f"{kind}/{item}"
+        aside = self._aside_name(path) if path.is_file() else None
+        self.manifest.forget(item, kind, lasting=True)
+        self.manifest.note_set_aside({"kind": kind, "item": str(item), "sources": held, "at": _now(),
+                                      "aside": f"{kind}/{aside.name}" if aside else None, "why": how})
+        if aside is not None:
+            from gw2api.storage import replace_patiently
+
+            replace_patiently(path, aside)
+            self.set_aside.append((name, f"{kind}/{aside.name}"))
+            said = f"The history file {name} {how}: it was set aside as {kind}/{aside.name} and the item is read again."
+        else:
+            said = (f"The history file {name} that the manifest's journal names is not there (a power cut or a "
+                    f"stopped run): the item is read again.")
+        mine = [s for s in held if s == self.writer_source]
+        others = [s for s in held if s != self.writer_source]
+        if mine:
+            said += f" It held {whose_lines(mine)}: {TOOL_OF.get(mine[0], mine[0])} reads them again."
+        if others:
+            said += (f" It held {whose_lines(others)}{' too' if mine else ''}: run {lines_to_run(others)} again to put "
+                     f"them back (it skips every item already whole, so the rerun is quick).")
+        self._tell(said)
+
+    def not_whole(self) -> list[dict[str, Any]]:
+        """The files set aside (or, to a look, not holding what the journal says) whose items still lack
+        some source's lines: {"kind", "item", "aside", "missing": [sources]}, the newest record of each."""
+        newest: dict[tuple[str, str], dict[str, Any]] = {}
+        for record in self.manifest.set_aside_files() + self.unreadable:
+            newest[(str(record["kind"]), str(record["item"]))] = record
+        found = []
+        for (kind, item), record in newest.items():
+            missing = [s for s in record.get("sources") or () if not self.done(kind, item, s)]
+            if missing:
+                found.append({**record, "missing": missing})
+        return found
 
     @staticmethod
     def _aside_name(path: Path) -> Path:
@@ -739,7 +838,13 @@ class HistoryStore:
         other sources' entries keep theirs.
         """
         path = self.file(kind, item)
-        merged: list[dict[str, Any]] = read_lines(path)
+        try:
+            merged: list[dict[str, Any]] = read_lines(path)
+        except UnreadableFile as exc:
+            if self._locked is None:
+                raise                                  # only a writer moves files; a bare store says why
+            self._set_aside(kind, item, path, f"could not be read ({exc.why})")
+            merged = []
         where = {(line["at"], line["source"]): index for index, line in enumerate(merged)}
         said = Written()
         for line in lines:

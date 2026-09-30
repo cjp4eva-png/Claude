@@ -11,6 +11,7 @@ beside it.
 from __future__ import annotations
 
 import contextlib
+import json
 import io
 import os
 import sqlite3
@@ -207,31 +208,176 @@ class ADamagedFileIsSetAside(unittest.TestCase):
                                  "the NAS copy left as it was; the fresh file is the same bytes")
                 self.assertFalse((root / "writing.lock").exists())
 
-    def test_a_damaged_file_the_journal_does_not_name_stops_with_its_name(self) -> None:
-        """Past the journal's net - a file saved in the manifest long ago - the tool stops with a sentence."""
+class AnyUnreadableFileIsSetAside(unittest.TestCase):
+    """History 1c, section 1 (the check of 17706db, Finding 1): a file saved long ago that turns unreadable
+    stopped the writer with "set it aside and run the line again" - and doing that by hand lost the other
+    tool's lines for good, since the manifest still called them read."""
+
+    SHAPES = (("not a gzip file", lambda b: b"\0" * len(b)), ("it ends too soon", lambda b: b[: len(b) // 2]),
+              ("its packed bytes are damaged", lambda b: b[:10] + b"\xff" * (len(b) - 10)))
+
+    def run_cli(self, *line: str) -> tuple[int, str]:
         from unittest import mock
 
         from compass.cli import main
+
+        out = io.StringIO()
+        with mock.patch("compass.history.gw2ei.running_programs", nothing_runs), \
+                mock.patch.dict(os.environ, {"NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"}), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = main(list(line))
+        return code, out.getvalue()
+
+    def status(self, root: Path) -> list[str]:
+        code, said = self.run_cli("history", "status", "--into", str(root))
+        self.assertEqual(code, 0, said)
+        return said.splitlines()
+
+    def test_the_pull_goes_past_it_and_the_import_line_puts_the_lines_back(self) -> None:
         from tests.datawars2_standin import StandIn
+
+        for why, damage in self.SHAPES:
+            with self.subTest(why=why):
+                base = temp_root()
+                (base / "GW2EI").mkdir()
+                db = make_market_db(base / "GW2EI" / "market.db")
+                root = base / "history"
+                import_gw2ei(db, HistoryStore(root), kinds=["daily"], say=Heard(), running=nothing_runs)
+                self.assertFalse((root / "manifest.journal.jsonl").exists(), "saved: the journal names nothing")
+                target = root / "daily" / f"{ITEMS[0]}.jsonl.gz"
+                spoiled = damage(target.read_bytes())
+                target.write_bytes(spoiled)
+                with StandIn() as site:
+                    code, said = self.run_cli("history", "pull-datawars2", "--into", str(root), "--items",
+                                              f"{ITEMS[0]},{ITEMS[1]}", "--site", site.url)
+                self.assertEqual(code, 0, said)
+                self.assertIn("DataWars2 pull: done - 2 items pulled", said, "the run goes on past it")
+                aside = list((root / "daily").glob(f"{ITEMS[0]}.jsonl.gz.damaged-*"))
+                self.assertEqual(len(aside), 1)
+                self.assertEqual(aside[0].read_bytes(), spoiled, "every byte kept")
+                sentence = (f"The history file daily/{ITEMS[0]} could not be read ({why}): it was set aside as "
+                            f"daily/{aside[0].name} and the item is read again. It held GW2EI's lines: run the GW2EI "
+                            f"import line again to put them back (it skips every item already whole, so the rerun "
+                            f"is quick).")
+                self.assertIn(sentence, said)
+                self.assertIn(sentence, (root / "logs" / "pull-datawars2.log").read_text(encoding="utf-8"))
+                self.assertNotIn("set it aside and run", said)
+                page = self.status(root)
+                self.assertIn(f"  1 file set aside or unreadable: daily/{ITEMS[0]} (GW2EI's lines): run the GW2EI "
+                              f"import line again to put them back.", page)
+                code, said = self.run_cli("history", "import-gw2ei", "--db", str(db), "--into", str(root),
+                                          "--kinds", "daily")
+                self.assertEqual(code, 0, said)
+                self.assertIn("GW2EI import, daily: done in 0 s - 1 item written, 2 already there, 5 rows", said)
+                rows = gw2ei_rows("daily", ITEMS[0])
+                store = HistoryStore(root)
+                self.assertEqual(len([l for l in store.lines("daily", ITEMS[0]) if l["source"] == "gw2ei"]),
+                                 len(rows), "GW2EI's lines are back")
+                self.assertTrue(store.done("daily", ITEMS[0], "gw2ei", rows=len(rows)))
+                page = self.status(root)
+                self.assertFalse([l for l in page if "set aside or unreadable" in l], "whole again: no longer named")
+                self.assertIn("  daily   GW2EI             3             15   2026-07-28  2026-09-23", page)
+
+    def test_a_two_source_file_damaged_during_the_pull(self) -> None:
+        """The pull puts DataWars2's lines back; status names the GW2EI line until it is run (the check, Finding 2)."""
+        from tests.datawars2_standin import StandIn
+
+        base = temp_root()
+        (base / "GW2EI").mkdir()
+        db = make_market_db(base / "GW2EI" / "market.db", items=(19721,))
+        root, nas = base / "history", base / "nas"
+        code, said = self.run_cli("history", "import-gw2ei", "--db", str(db), "--into", str(root), "--nas", str(nas),
+                                  "--kinds", "daily")
+        self.assertEqual(code, 0, said)
+        with StandIn() as site:
+            code, said = self.run_cli("history", "pull-datawars2", "--into", str(root), "--nas", str(nas),
+                                      "--items", "19721", "--site", site.url)
+        self.assertEqual(code, 0, said)
+        target = root / "daily" / "19721.jsonl.gz"
+        store = HistoryStore(root)
+        entry = store.manifest.entry(19721, "daily")
+        self.assertEqual(sorted(entry["sources"]), ["datawars2", "gw2ei"])
+        # the pull's run as a power cut leaves it: its last write in the journal, the file's bytes never on the disk
+        with open(root / "manifest.journal.jsonl", "a", encoding="utf-8") as journal:
+            journal.write(json.dumps({"item": "19721", "kind": "daily", "entry": entry}) + "\n")
+        target.write_bytes(b"\0" * 64)
+        page = self.status(root)
+        self.assertIn("  1 file set aside or unreadable: daily/19721 (DataWars2's and GW2EI's lines): run the "
+                      "DataWars2 pull line and the GW2EI import line again to put them back.", page)
+        with StandIn() as site:
+            code, said = self.run_cli("history", "pull-datawars2", "--into", str(root), "--nas", str(nas),
+                                      "--items", "19721", "--site", site.url)
+        self.assertEqual(code, 0, said)
+        aside = list((root / "daily").glob("19721.jsonl.gz.damaged-*"))
+        self.assertIn(f"The history file daily/19721 did not hold what the manifest's journal says (a power cut or a "
+                      f"stopped run): it was set aside as daily/{aside[0].name} and the item is read again. It held "
+                      f"DataWars2's lines: the DataWars2 pull reads them again. It held GW2EI's lines too: run the "
+                      f"GW2EI import line again to put them back (it skips every item already whole, so the rerun is "
+                      f"quick).", said)
+        store = HistoryStore(root)
+        self.assertEqual(sorted(store.manifest.entry(19721, "daily")["sources"]), ["datawars2"])
+        page = self.status(root)
+        self.assertIn("  1 file set aside or unreadable: daily/19721 (GW2EI's lines): run the GW2EI import line "
+                      "again to put them back.", page)
+        code, said = self.run_cli("history", "import-gw2ei", "--db", str(db), "--into", str(root), "--nas", str(nas),
+                                  "--kinds", "daily")
+        self.assertEqual(code, 0, said)
+        page = self.status(root)
+        self.assertFalse([l for l in page if "set aside or unreadable" in l])
+        self.assertEqual(sha256_of(target), sha256_of(nas / "daily" / "19721.jsonl.gz"),
+                         "whole again: the same bytes as the NAS copy, left as it was")
+
+    def test_a_reader_never_stops_and_names_what_it_cannot_read(self) -> None:
+        from compass.history import read
 
         base = temp_root()
         (base / "GW2EI").mkdir()
         db = make_market_db(base / "GW2EI" / "market.db")
         root = base / "history"
+        import_gw2ei(db, HistoryStore(root), kinds=["daily", "raw"], say=Heard(), running=nothing_runs)
+        target = root / "raw" / f"{ITEMS[2]}.jsonl.gz"
+        target.write_bytes(b"\0" * 80)
+        said: list[str] = []
+        self.assertEqual(read(root, ITEMS[2], "raw", said=said), [])
+        self.assertEqual(said, [f"The history file raw/{ITEMS[2]} cannot be read (not a gzip file): none of its "
+                                f"lines can be read. The next run of the line that wrote it sets it aside and reads "
+                                f"the item again."])
+        self.assertEqual(len(read(root, ITEMS[1], "raw")), len(gw2ei_rows("raw", ITEMS[1])), "the rest answered")
+
+    def test_status_names_a_file_the_journal_says_is_not_what_it_wrote(self) -> None:
+        """Right after a power cut, before any tool has run again (the check's Finding 4)."""
+        base = temp_root()
+        (base / "GW2EI").mkdir()
+        db = make_market_db(base / "GW2EI" / "market.db", items=(ITEMS[0],))
+        root = base / "history"
+        store = HistoryStore(root, writer="the GW2EI import")
+        import_gw2ei(db, store, kinds=["daily"], say=Heard(), running=nothing_runs)
+        # as a power cut would leave it: the last write in the journal, its bytes never on the disk
+        entry = store.manifest.entry(ITEMS[0], "daily")
+        with open(root / "manifest.journal.jsonl", "a", encoding="utf-8") as journal:
+            journal.write(json.dumps({"item": str(ITEMS[0]), "kind": "daily", "entry": entry}) + "\n")
+        store.unlock()
+        (root / "daily" / f"{ITEMS[0]}.jsonl.gz").write_bytes(b"\0" * 64)
+        page = self.status(root)
+        self.assertEqual(page[1:3], ["  It holds no item it can read yet.",
+                                     f"  1 file set aside or unreadable: daily/{ITEMS[0]} (GW2EI's lines): run the "
+                                     f"GW2EI import line again to put them back."])
+        self.assertTrue((root / "daily" / f"{ITEMS[0]}.jsonl.gz").exists(), "a look moves nothing")
+
+    def test_a_set_aside_outlives_a_run_that_dies_before_the_save(self) -> None:
+        base = temp_root()
+        (base / "GW2EI").mkdir()
+        db = make_market_db(base / "GW2EI" / "market.db")
+        root = base / "history"
         import_gw2ei(db, HistoryStore(root), kinds=["daily"], say=Heard(), running=nothing_runs)
-        target = root / "daily" / f"{ITEMS[0]}.jsonl.gz"
-        target.write_bytes(b"\0" * 64)
-        out = io.StringIO()
-        with StandIn() as site, mock.patch.dict(os.environ, {"NO_PROXY": "127.0.0.1", "no_proxy": "127.0.0.1"}), \
-                contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
-            code = main(["history", "pull-datawars2", "--into", str(root), "--items", str(ITEMS[0]),
-                         "--site", site.url])
-        sentence = f"The history file {target} cannot be read (not a gzip file); set it aside and run the line again."
-        self.assertEqual(code, 1)
-        self.assertIn(f"[fail] {sentence}", out.getvalue())
-        self.assertNotIn("Something unexpected", out.getvalue())
-        self.assertIn(sentence, (root / "logs" / "pull-datawars2.log").read_text(encoding="utf-8"))
-        self.assertFalse((root / "writing.lock").exists())
+        (root / "daily" / f"{ITEMS[0]}.jsonl.gz").write_bytes(b"\0" * 64)
+        writer = HistoryStore(root, writer="the DataWars2 pull", say=Heard())
+        writer.write("daily", ITEMS[0], "datawars2", [], rows=0)
+        # the run dies here: no save of the manifest, the mark left behind
+        writer._locked = None
+        reopened = HistoryStore(root)
+        self.assertFalse(reopened.done("daily", ITEMS[0], "gw2ei"), "the forgetting reached the journal")
+        self.assertEqual([r["item"] for r in reopened.not_whole()], [str(ITEMS[0])])
 
 
 class TheRefusals(unittest.TestCase):
