@@ -269,12 +269,14 @@ def places_card(found: Any) -> dict[str, Any]:
         return {"title": PLACES, "waypoints": [], "counts": [], "source": PLACES_SOURCE}
     counts = found.counts()
     rest = []
-    for kind, many in ((VISTA, "vistas"), (LANDMARK, "landmarks"), (MASTERY, "mastery points"),
-                       (SECTOR, "sectors"), (HEART, "hearts"), (HERO, "hero challenges"),
-                       (ADVENTURE, "adventures")):
+    # Each kind's one and many, both written (block 35, section 4c: a singular is never a letter cut off).
+    for kind, one, many in ((VISTA, "vista", "vistas"), (LANDMARK, "landmark", "landmarks"),
+                            (MASTERY, "mastery point", "mastery points"), (SECTOR, "sector", "sectors"),
+                            (HEART, "heart", "hearts"), (HERO, "hero challenge", "hero challenges"),
+                            (ADVENTURE, "adventure", "adventures")):
         n = counts.get(kind, 0)
         if n:
-            rest.append(f"{n} {many if n != 1 else many.rstrip('s')}")
+            rest.append(f"{n} {many if n != 1 else one}")
         elif kind in (HERO,):
             rest.append(f"{many}: none on this map")
     return {

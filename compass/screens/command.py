@@ -750,11 +750,13 @@ def appointments(store: ProjectStore, plans: Mapping[str, Plan], mine: Any,
                  events: Mapping[str, Mapping[str, Any]] | None = None,
                  now: _dt.datetime | None = None, reading: bool = False,
                  account: Any = None, lists: Any = None,
-                 watched: Sequence[Mapping[str, Any]] | None = None) -> dict[str, Any]:
+                 watched: Sequence[Mapping[str, Any]] | None = None,
+                 judged: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """What today asks of him at a set time: his plans' needs, and his pins.
 
     A pinned world boss or map chest carries both halves: the time from the
-    schedule's entry for the same thing, and the game's own tick for today.
+    schedule's entry for the same thing, and the game's own tick for today -
+    ``judged`` (compass.resets) says when that tick is still yesterday's.
     """
     now = now or _dt.datetime.now(tz=_dt.timezone.utc)
     events = events or {}
@@ -818,7 +820,7 @@ def appointments(store: ProjectStore, plans: Mapping[str, Plan], mine: Any,
                "where": where, "waypoint": code}
         # ...and the game's own tick for it, read the way the checklist reads it.
         if pin.kind in ("world boss", "map chest") and ":" in str(pin.key or ""):
-            row["tick"], row["done"] = api_progress(account, pin, lists)
+            row["tick"], row["done"] = api_progress(account, pin, lists, judged)
         pinned.append(row)
     return {"title": APPOINTMENTS_TITLE, "subline": APPOINTMENTS_SUBLINE,
             "needed": needed, "pinned": pinned,
@@ -990,8 +992,18 @@ def _needs_it(plans: Mapping[str, Plan], store: ProjectStore, what: str) -> str:
     return ""
 
 
+def before_the_reset(row: dict[str, Any], judged: Any) -> dict[str, Any]:
+    """A row of the game's lists before his first login since the reset (block 35, section 4b; the check of
+    5583e8a, Finding 4): the reset sentence where the ticks were - the same words the phone says, through the one
+    rule (compass.resets.judge) and the one lookup - and the list itself as yesterday's or last week's."""
+    if judged is None or not getattr(judged, "stale", False):
+        return row
+    older = f"{judged.older} list: {row.get('state')}" + (f" · {row['detail']}" if row.get("detail") else "")
+    return {**row, "state": judged.sentence(), "ok": False, "detail": older, "reset": True}
+
+
 def daily_crafts(account: Any, names: Mapping[int, Any], store: ProjectStore,
-                 plans: Mapping[str, Plan]) -> dict[str, Any]:
+                 plans: Mapping[str, Plan], judged: Any = None) -> dict[str, Any]:
     """The five the game limits to one a day, and which of them a plan wants."""
     from ..account import DAILY_CRAFT_ITEMS
 
@@ -1011,11 +1023,11 @@ def daily_crafts(account: Any, names: Mapping[int, Any], store: ProjectStore,
         wanted = [w for w in (_needs_it(plans, store, n) for n in not_yet) if w]
         said.append("; ".join(dict.fromkeys(wanted)) if wanted
                     else f"none of your projects needs today's {_count_words(len(not_yet))}")
-    return {"name": "Daily crafts", "state": f"{len(done)} of {len(DAILY_CRAFT_ITEMS)} done",
-            "ok": True, "detail": " · ".join(said)}
+    return before_the_reset({"name": "Daily crafts", "state": f"{len(done)} of {len(DAILY_CRAFT_ITEMS)} done",
+                             "ok": True, "detail": " · ".join(said)}, judged)
 
 
-def vault_row(account: Any, which: str) -> dict[str, Any]:
+def vault_row(account: Any, which: str, judged: Any = None) -> dict[str, Any]:
     """The Wizard's Vault's own daily or weekly panel, as it reads it."""
     name = f"Wizard's Vault, {which}"
     panel = getattr(account, f"wizardsvault_{which}", None) if account is not None else None
@@ -1034,8 +1046,8 @@ def vault_row(account: Any, which: str) -> dict[str, Any]:
     if complete:
         words = VAULT_META_DONE if current >= complete else VAULT_META
         said.append(words.format(which=which, current=current, complete=complete))
-    return {"name": name, "state": f"{len(done)} of {len(objectives)} done", "ok": True,
-            "detail": " · ".join(said)}
+    return before_the_reset({"name": name, "state": f"{len(done)} of {len(objectives)} done", "ok": True,
+                             "detail": " · ".join(said)}, judged)
 
 
 #: What an activity the API ticks says instead of a tick box.  A wing is many
@@ -1059,15 +1071,26 @@ def _seen(account: Any, area: str) -> set[str] | None:
     return set(getattr(account, area, ()) or ())
 
 
-def api_progress(account: Any, activity: Any, lists: Any = None) -> tuple[str, bool]:
+#: Which reset starts each API-ticked kind's list again (compass.resets): the raids weekly, the rest daily.
+_TRACK_OF_KIND = {"wing": "weekly", "encounter": "weekly", "dungeon": "daily", "path": "daily",
+                  "worldboss": "daily", "mapchest": "daily"}
+
+
+def api_progress(account: Any, activity: Any, lists: Any = None,
+                 judged: Mapping[str, Any] | None = None) -> tuple[str, bool]:
     """What an API-ticked activity says in the state column, and whether it
     is finished, from the account.
 
     Never a zero standing in for an unread area: an area the recorder has not
-    reached says so, here as everywhere else.
+    reached says so, here as everywhere else.  Before his first login since the
+    reset that starts its list again, the reset sentence, never yesterday's tick
+    (block 35, section 4b).
     """
     key = str(getattr(activity, "key", "") or "")
     what, _, which = key.partition(":")
+    track = (judged or {}).get(_TRACK_OF_KIND.get(what, ""))
+    if track is not None and getattr(track, "stale", False) and account is not None:
+        return track.sentence(), False
     if what == "wing":
         wing = next((w for w in (lists or {}).get("wings", ()) if w.id == which), None)
         done = _seen(account, "raids")
@@ -1254,15 +1277,24 @@ def checklist(account: Any, mine: Any, store: ProjectStore, plans: Mapping[str, 
               names: Mapping[int, Any] | None = None, now: _dt.datetime | None = None,
               lists: Mapping[str, Any] | None = None,
               spots: Mapping[str, Any] | None = None, graph: Any = None,
-              archive: Any = None, reading: bool = False) -> dict[str, Any]:
-    """Today, in two halves: what the game keeps a list of, and what he does."""
+              archive: Any = None, reading: bool = False,
+              judged: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """Today, in two halves: what the game keeps a list of, and what he does.
+
+    Before his first login since a reset the game's lists of that reset are
+    yesterday's (or last week's): their rows say the reset sentence instead of
+    the ticks, by the one rule the phone uses (compass.resets, block 35,
+    section 4b), and ``reset`` carries each sentence once for the phone."""
+    from ..resets import account_judged
+
     now = now or _dt.datetime.now(tz=_dt.timezone.utc)
+    judged = judged if judged is not None else account_judged(account, archive, now)
     # "Saturday 13 September": the day without a leading zero, which Windows
     # and Linux spell differently, so it is trimmed rather than formatted.
     local = now.astimezone()
     day = f"{local:%A} {local.day} {local:%B}"
-    rows = [daily_crafts(account, names or {}, store, plans),
-            vault_row(account, "daily"), vault_row(account, "weekly")]
+    rows = [daily_crafts(account, names or {}, store, plans, judged.get("daily")),
+            vault_row(account, "daily", judged.get("daily")), vault_row(account, "weekly", judged.get("weekly"))]
     yours = []
     for activity in getattr(mine, "activities", ()):
         ticked = activity.ticked(now)
@@ -1275,7 +1307,7 @@ def checklist(account: Any, mine: Any, store: ProjectStore, plans: Mapping[str, 
         needs = _needs_it(plans, store, activity.what)
         if needs:
             detail.append(needs)
-        state, ok = (api_progress(account, activity, lists) if by_api
+        state, ok = (api_progress(account, activity, lists, judged) if by_api
                      else ((YOUR_TICKED if ticked else YOUR_TICK), ticked))
         row = {"id": activity.id, "name": activity.what, "state": state, "ok": ok,
                "by_api": by_api, "ticked": ticked, "detail": " · ".join(detail)}
@@ -1313,9 +1345,12 @@ def checklist(account: Any, mine: Any, store: ProjectStore, plans: Mapping[str, 
         read = failed
     if getattr(account, "not_read_for_want_of_a_key", False):
         read = NO_KEY_NOT_READ
+    stale = [one for one in (judged.get("daily"), judged.get("weekly")) if one is not None and one.stale]
     return {"title": CHECKLIST_TITLE,
             "subline": f"{CHECKLIST_SUBLINE.format(day=day)} · {read}",
             "game_lists": GAME_LISTS, "your_list": YOUR_LIST, "rows": rows, "yours": yours,
+            # Each reset sentence once, for a reader that says the rows in a sentence (the phone's Do next).
+            "reset": [one.sentence() for one in stale] if account is not None else [],
             "note": OWN_WORDS_NOTE, "add_box": ADD_BOX,
             "parking": parking(mine, store, plans, spots, graph, reading)}
 
@@ -1455,8 +1490,12 @@ def build(store: ProjectStore, plans: Mapping[str, Plan], *, account: Any = None
     what it is doing instead of standing empty.  A plan is a minute's work and
     he watched it as five blank boxes.
     """
+    from ..resets import account_judged
+
     now = now or _dt.datetime.now(tz=_dt.timezone.utc)
     quiet = quiet if quiet is not None else quiet_line()
+    # The reset rule once for the screen: the checklist's rows and the pins' ticks (block 35, section 4b).
+    judged = account_judged(account, archive, now)
     actions = actions_for(store, plans, account, reading_seconds if reading else None)
     looting = loot_your_spots(mine, spots, graph, now, archive)
     if looting is not None:
@@ -1503,9 +1542,9 @@ def build(store: ProjectStore, plans: Mapping[str, Plan], *, account: Any = None
         # section 9).
         "shut": what_is_shut(store, plans),
         "appointments": appointments(store, plans, mine, events, now, reading,
-                                     account=account, lists=lists, watched=watched),
+                                     account=account, lists=lists, watched=watched, judged=judged),
         "checklist": checklist(account, mine, store, plans, names, now, lists, spots, graph,
-                               archive, reading),
+                               archive, reading, judged=judged),
     }
 
 

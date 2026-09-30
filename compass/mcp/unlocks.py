@@ -31,9 +31,9 @@ from .names import plain_key
 
 MOUNTS_FILE = Path(__file__).resolve().parent.parent / "curated" / "mount_unlocks.json"
 
-#: Daily reset is 00:00 UTC; the weekly reset is Monday 07:30 UTC (the wiki's "Server reset").
-DAILY_RESET = _dt.time(0, 0)
-WEEKLY_RESET = (0, _dt.time(7, 30))
+#: Daily reset is 00:00 UTC; the weekly reset is Monday 07:30 UTC (the wiki's "Server reset") - kept in one
+#: place with the reset rule itself (compass.resets, block 35, section 4).
+from ..resets import DAILY_RESET, WEEKLY_RESET, last_daily_reset, last_weekly_reset, next_weekly_reset  # noqa: E402,F401
 
 
 def _now() -> _dt.datetime:
@@ -42,29 +42,8 @@ def _now() -> _dt.datetime:
     return utc_now()
 
 
-def last_daily_reset(now: _dt.datetime) -> _dt.datetime:
-    """The daily reset this day of the game began with: 00:00 UTC (block 34, section 9)."""
-    return now.astimezone(_dt.timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
-
-
-def last_weekly_reset(now: _dt.datetime) -> _dt.datetime:
-    """The weekly reset this week of the game began with: Monday 07:30 UTC (block 34, section 9)."""
-    return next_weekly_reset(now) - _dt.timedelta(days=7)
-
-
 def next_daily_reset(now: _dt.datetime) -> _dt.datetime:
-    today = now.astimezone(_dt.timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
-    return today + _dt.timedelta(days=1)
-
-
-def next_weekly_reset(now: _dt.datetime) -> _dt.datetime:
-    now = now.astimezone(_dt.timezone.utc)
-    weekday, at = WEEKLY_RESET
-    days = (weekday - now.weekday()) % 7
-    candidate = (now + _dt.timedelta(days=days)).replace(hour=at.hour, minute=at.minute, second=0, microsecond=0)
-    if candidate <= now:
-        candidate += _dt.timedelta(days=7)
-    return candidate
+    return last_daily_reset(now) + _dt.timedelta(days=1)
 
 
 def when_words(moment: _dt.datetime, now: _dt.datetime) -> str:

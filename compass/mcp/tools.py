@@ -477,12 +477,12 @@ class Questions:
             state.snapshot()[0], (state.plans_ready() or {}).get("plans") or {})}
         if screen.get("reading"):
             spoken = ["Compass is still working out the plans, so Do next is not ready yet",
-                      _checklist_sentence(checklist), f"Your account was read {account_age}",
+                      *_checklist_sentences(checklist), f"Your account was read {account_age}",
                       "Ask again in a minute for Do next"]
             return answer(spoken, rows, read, reading=True)
         if not shown:
             spoken = ["Do next is empty: none of your projects has a step to do today",
-                      _checklist_sentence(checklist), f"Your account was read {account_age}"]
+                      *_checklist_sentences(checklist), f"Your account was read {account_age}"]
             return answer(spoken, rows, read)
         first = shown[0]
         spoken = [f"Do next has {len(actions):,} lines, {len(shown)} shown",
@@ -492,7 +492,7 @@ class Questions:
                                                   for a in shown[1:3]]))
         if len(shown) > 3:
             spoken.append(f"After that, {words.listed([_one_thing(a.get('what')) for a in shown[3:6]])}")
-        spoken.append(_checklist_sentence(checklist))
+        spoken.extend(_checklist_sentences(checklist))
         spoken.append(f"Your account was read {account_age}")
         return answer(spoken, rows, read, shown=len(shown), in_all=len(actions))
 
@@ -1158,15 +1158,21 @@ def _prices_sentence(said: str) -> str:
     return said[0].upper() + said[1:] if said else ""
 
 
-def _checklist_sentence(checklist: Mapping[str, Any]) -> str:
+def _checklist_sentences(checklist: Mapping[str, Any]) -> list[str]:
+    """The checklist in sentences.  Before his first login since a reset, that reset's sentence - once - and only
+    the rows still counted (block 35, section 4b: the phone said "Daily crafts 5 of 5 done" after the 20:00
+    reset, yesterday's ticks, while its own crafting answer said the reset sentence)."""
     rows = list(checklist.get("rows") or [])
     if not rows:
-        return "Today's checklist has nothing on it yet"
+        return ["Today's checklist has nothing on it yet"]
+    said = [str(s) for s in checklist.get("reset") or [] if s]
     # "Wizard's Vault, daily" is one name; said with its comma it would sound like two things.
-    parts = [f"{str(r.get('name')).replace(', ', ' ')} {r.get('state')}" for r in rows[:3]]
+    parts = [f"{str(r.get('name')).replace(', ', ' ')} {r.get('state')}" for r in rows[:3] if not r.get("reset")]
     yours = list(checklist.get("yours") or [])
-    tail = f"; your list has {_counted(len(yours), 'row')}" if yours else ""
-    return f"On today's checklist: {words.listed(parts)}{tail}"
+    if parts:
+        tail = f"; your list has {_counted(len(yours), 'row')}" if yours else ""
+        return said + [f"On today's checklist: {words.listed(parts)}{tail}"]
+    return said + ([f"Your list has {_counted(len(yours), 'row')}"] if yours else [])
 
 
 def _seconds_words(seconds: float | None) -> str:

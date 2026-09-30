@@ -177,6 +177,31 @@ AREA_WORDS: dict[str, tuple[str, ...]] = {
     "skiffs": ("skiffs", "skiff skins"), "pvp heroes": ("pvp heroes",),
 }
 
+#: One of an area's things, for a count and a "called" - the table's own singular of each area it counts or
+#: names one of (block 35, section 4c): never a letter cut off, which said "1 world bosse", and would have said
+#: "noveltie" and "pvp heroe".  The raids list counts encounters, and daily crafting counts crafts.
+ONE_OF = {"world bosses": "world boss", "map chests": "map chest", "dungeons": "dungeon",
+          "daily crafting": "daily craft", "raids": "raid encounter",
+          "skins": "skin", "dyes": "dye", "minis": "mini", "outfits": "outfit", "gliders": "glider",
+          "mail carriers": "mail carrier", "finishers": "finisher", "novelties": "novelty", "emotes": "emote",
+          "titles": "title", "mounts": "mount", "mount skins": "mount skin", "jade bots": "jade bot",
+          "skiffs": "skiff", "pvp heroes": "pvp hero"}
+
+
+#: ...and its many, where that is not the area's own name.
+MANY_OF = {"daily crafting": "daily crafts", "raids": "raid encounters"}
+
+
+def one_of(area: str) -> str:
+    """"world boss" for "world bosses": the table's singular (ONE_OF); an area it does not hold is said whole."""
+    return ONE_OF.get(area, area)
+
+
+def counted_of(n: int, area: str) -> str:
+    """"1 world boss", "2 world bosses", "1 raid encounter": a count of an area's things, both words from the
+    table."""
+    return _counted(n, one_of(area), MANY_OF.get(area, area))
+
 #: Unlock lists: the address, and the reference list its ids name.
 UNLOCKS: dict[str, tuple[str, str]] = {
     "skins": ("account/skins", "skin"), "dyes": ("account/dyes", "dye"), "minis": ("account/minis", "mini"),
@@ -529,7 +554,7 @@ class LookUps:
             elif missing:
                 spoken = [f"You have not unlocked {words.listed([m['name'] for m in missing[:3]])}"]
             else:
-                spoken = [f"Compass knows no {area[:-1] if area.endswith('s') else area} called {filter}"]
+                spoken = [f"Compass knows no {one_of(area)} called {filter}"]
             return _answer(spoken, have + [{"section": "not unlocked", **m} for m in missing], [reading])
         spoken = [f"You have {len(rows):,} {area} unlocked" + (f" of the {total:,} the game lists" if total else "")]
         return _answer(spoken, rows, [reading], unlocked=len(rows), in_the_game=total or None)
@@ -620,41 +645,50 @@ class LookUps:
     DAILY_AREAS = ("world bosses", "map chests", "dungeons", "daily crafting")
     WEEKLY_AREAS = ("raids",)
 
+    #: Where each track's lists are read, by the recorder's own row kind (compass.resets.TRACK_LISTS).
+    TRACK_ADDRESSES = {"dailycrafting_done": "account/dailycrafting", "worldbosses": "account/worldbosses",
+                       "mapchests": "account/mapchests", "dungeons": "account/dungeons",
+                       "wizardsvault_daily": "account/wizardsvault/daily", "raids": "account/raids",
+                       "wizardsvault_weekly": "account/wizardsvault/weekly"}
+
     def before_the_reset(self, area: str, now: Any = None) -> tuple[list[tuple[str, str, str]], Reading | None]:
-        """Each reset this area's list starts again at that the account has not been logged in since:
-        (the sentence, "yesterday's" or "last week's", the track - "daily", "weekly", or "" for an area of
-        one list), and the account's reading.  Empty when he has logged in since (the count as ever), or when
-        nothing says when he last did."""
-        from ..everywhere import NOT_SINCE_DAILY_RESET, NOT_SINCE_WEEKLY_RESET
-        from .live import _parse
-        from .unlocks import _now, last_daily_reset, last_weekly_reset
+        """Each reset this area's list starts again at whose lists are still the ones before it: (the sentence,
+        "yesterday's" or "last week's", the track - "daily", "weekly", or "" for an area of one list), and the
+        account's reading.  Empty when the lists count (the count as ever), or when nothing says when he last
+        logged in.  The one rule (compass.resets.judge, block 35, section 4): the account's last_modified before
+        the reset, or none of the track's lists changed since the last read before it."""
+        from .. import resets
+        from .unlocks import _now
 
         if area in self.DAILY_AREAS:
-            tracks = [("", False)]
+            tracks = [("", resets.DAILY)]
         elif area in self.WEEKLY_AREAS:
-            tracks = [("", True)]
+            tracks = [("", resets.WEEKLY)]
         elif area == "wizard's vault":
-            tracks = [("daily", False), ("weekly", True)]
+            tracks = [("daily", resets.DAILY), ("weekly", resets.WEEKLY)]
         else:
             return [], None
         account = self.read("account")
-        changed = _parse(str((account.value or {}).get("last_modified") or "")) if isinstance(account.value, Mapping) \
-            else None
-        if changed is None:
-            return [], account
+        last_modified = (account.value or {}).get("last_modified") if isinstance(account.value, Mapping) else None
         now = now or _now()
         out = []
-        for track, weekly in tracks:
-            reset = last_weekly_reset(now) if weekly else last_daily_reset(now)
-            if changed >= reset:
-                continue
-            local = reset.astimezone()
-            if weekly:
-                out.append((NOT_SINCE_WEEKLY_RESET.format(day=local.strftime("%A"), clock=local.strftime("%H:%M")),
-                            "last week's", track))
-            else:
-                out.append((NOT_SINCE_DAILY_RESET.format(clock=local.strftime("%H:%M")), "yesterday's", track))
+        for name, track in tracks:
+            lists = {}
+            for kind in resets.TRACK_LISTS[track]:
+                reading = self.read(self.TRACK_ADDRESSES[kind])
+                if reading.found and reading.value is not None:
+                    lists[kind] = reading.value
+            judged = resets.judge(track, now, last_modified=last_modified, lists_now=lists,
+                                  lists_before=resets.lists_before(self._archive(), track, now) if lists else None)
+            if judged.stale:
+                out.append((judged.sentence(), judged.older, name))
         return out, account
+
+    def _archive(self) -> Any:
+        """The archive the records are read from (the account reads the rule compares), or None."""
+        records = getattr(getattr(self, "servers", None), "records", None)
+        root = getattr(records, "root", None)
+        return root.parent if root is not None else None
 
     # -- (b) find anything by name ------------------------------------------------------
 
@@ -1426,7 +1460,7 @@ def _plain_list_words(area: str, said: str) -> str:
     for lead in ("Done today: ", "Raid encounters done this week: ", "Wizard's Vault: "):
         if said.startswith(lead):
             rest = said[len(lead):]
-            return _counted(int(rest.replace(",", "")), "raid encounter") if lead.startswith("Raid") else rest
+            return counted_of(int(rest.replace(",", "")), "raids") if lead.startswith("Raid") else rest
     return said
 
 
@@ -1437,7 +1471,7 @@ def _plain_sentence(area: str, rows: list[dict[str, Any]], readings: Sequence[Re
     if area == "legendary armory":
         return f"Your Legendary Armory holds {_counted(len(rows), 'legendary', 'legendaries')}"
     if area in ("world bosses", "map chests", "dungeons", "daily crafting"):
-        return (f"Done today: {_counted(len(rows), area.rstrip('s') if area != 'daily crafting' else 'daily craft')}"
+        return (f"Done today: {counted_of(len(rows), area)}"
                 + (f", {words.listed([r['name'] for r in rows[:3]])}" if rows else ""))
     if area == "raids":
         return f"Raid encounters done this week: {len(rows):,}"
