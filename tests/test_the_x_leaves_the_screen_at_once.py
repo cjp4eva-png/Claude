@@ -108,11 +108,13 @@ class TheRealThingWithTheInterpreterHeld(unittest.TestCase):
         self.assertEqual(0, child.returncode, out)
         return hidden, json.loads(out.strip().splitlines()[-1])
 
-    #: What the hide may take here.  On a quiet machine it is 1 to 2 ms (the section's truths: 1.4 to 1.6 ms on
-    #: real windows during the first plan walk, 1.0 to 1.5 ms here); a whole suite running beside other work
-    #: measured 0.94 s once - the machine's own scheduling, not the interpreter, which the order below proves.
-    #: Python's own loop took 2.6 to 3.7 s with the interpreter held so.
-    QUIET_ENOUGH = 2.0
+    #: What the hide may take here: the block's 0.1 s with room for a busy machine (block 35, section 8; the
+    #: check of 5583e8a, Finding 12: 5583e8a had widened it to 2.0 s).  On a quiet machine it is 1 to 2 ms (block
+    #: 34's truths: 1.4 to 1.6 ms on real windows during the first plan walk, 1.0 to 1.5 ms here); a whole suite
+    #: running beside other work measured 0.94 s once - the machine's own scheduling, not the interpreter, which
+    #: the order below proves.  Python's own loop took 2.6 to 3.7 s with the interpreter held so: 0.5 s still tells
+    #: the two apart five times over.
+    QUIET_ENOUGH = 0.5
 
     def test_a_close_hides_before_python_is_asked(self) -> None:
         hidden, said = self.closed(webview.WM_CLOSE, 0)

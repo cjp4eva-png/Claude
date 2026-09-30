@@ -57,15 +57,20 @@ class TheStillsBrowserIsSealed(unittest.TestCase):
     def test_a_profile_of_its_own_each_run_removed_after(self) -> None:
         body = inspect.getsource(self.tool.main)
         self.assertIn('profile = Path(tempfile.mkdtemp(prefix=f"{PROFILE}-"))', body)
-        self.assertLess(body.index("close_what_we_started(edge)"), body.index("remove_the_profile(profile)"))
+        self.assertLess(body.index("close_what_we_started(edge, profile=profile)"),
+                        body.index("remove_the_profile(profile)"))
         folder = temp_root() / f"{self.tool.PROFILE}-x"
         (folder / "Default" / "Cache").mkdir(parents=True)
         (folder / "Default" / "Cache" / "f_000001").write_bytes(b"an icon kept from an earlier run")
         self.assertTrue(self.tool.remove_the_profile(folder, wait=2.0))
         self.assertFalse(folder.exists())
 
-    def test_its_processes_are_still_found_by_the_profiles_name(self) -> None:
-        self.assertIn("*{PROFILE}*", inspect.getsource(self.tool.ours_left))
+    def test_its_processes_are_found_by_its_own_folders_whole_path(self) -> None:
+        # Block 35, section 8: by the profile's name alone, two runs at once ended each other's browsers.
+        body = inspect.getsource(self.tool.ours_left)
+        self.assertIn("names_the_profile(command, profile)", body)
+        self.assertTrue(self.tool.names_the_profile("msedge.exe --user-data-dir=C:\\t\\p-1 x", "C:\\t\\p-1"))
+        self.assertFalse(self.tool.names_the_profile("msedge.exe --user-data-dir=C:\\t\\p-12 x", "C:\\t\\p-1"))
 
 
 if __name__ == "__main__":

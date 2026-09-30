@@ -15,6 +15,7 @@ each fix in place:
 
 from __future__ import annotations
 
+import inspect
 import socket
 import sys
 import time
@@ -105,30 +106,35 @@ class NoTestReachesTheTileServiceTests(unittest.TestCase):
 
 
 class TheStillsToolClosesWhatItStartedTests(unittest.TestCase):
-    def test_a_taken_port_stops_it_before_anything_starts(self) -> None:
+    """Block 35, section 8 (the check of 5583e8a, Finding 16): two stills runs at once ended each other's browsers
+    - a fixed port, and every msedge whose command line held the profile folders' shared name.  Each run now has
+    its own folder, its own port (Edge's choice, read back from the folder), and ends only its own processes."""
+
+    def test_another_runs_browser_is_never_its_own(self) -> None:
         from tools import take_the_stills as stills
 
-        with mock.patch.object(stills, "who_holds", return_value="msedge.exe (pid 4242) is listening"), \
-                mock.patch.object(stills.subprocess, "Popen", side_effect=AssertionError("started")), \
-                mock.patch.object(sys, "argv", ["take_the_stills.py", "http://127.0.0.1:1",
-                                                str(temp_root())]), \
-                mock.patch("builtins.print") as said:
-            self.assertEqual(1, stills.main())
-        words = " ".join(str(a) for call in said.call_args_list for a in call.args)
-        self.assertIn("stopped before starting: msedge.exe (pid 4242) is listening", words)
+        mine = str(temp_root() / "compass-stills-profile-abc")
+        other = mine + "d"                                         # another run's folder, whose name begins the same
+        listed = "\n".join([f"11\tmsedge.exe --headless=new --user-data-dir={mine} about:blank",
+                            f"12\tmsedge.exe --type=renderer --user-data-dir=\"{mine}\" --x",
+                            f"21\tmsedge.exe --headless=new --user-data-dir={other} about:blank",
+                            "31\tmsedge.exe --user-data-dir=C:\\Users\\Alvar\\AppData\\Local\\Temp\\compass-stills-profile"])
+        with mock.patch.object(stills, "_powershell", return_value=listed):
+            self.assertEqual([11, 12], [pid for pid, _ in stills.ours_left(mine)])
+            self.assertEqual([21], [pid for pid, _ in stills.ours_left(other)])
+            self.assertEqual([], stills.ours_left(None), "no folder named: nothing is anybody's to end")
 
-    def test_an_earlier_runs_browser_stops_it_too(self) -> None:
+    def test_its_port_is_read_back_from_its_own_folder(self) -> None:
         from tools import take_the_stills as stills
 
-        with mock.patch.object(stills, "who_holds", return_value=""), \
-                mock.patch.object(stills, "ours_left", return_value=[(77, "msedge.exe --user-data-dir=x")]), \
-                mock.patch.object(stills.subprocess, "Popen", side_effect=AssertionError("started")), \
-                mock.patch.object(sys, "argv", ["take_the_stills.py", "http://127.0.0.1:1",
-                                                str(temp_root())]), \
-                mock.patch("builtins.print") as said:
-            self.assertEqual(1, stills.main())
-        words = " ".join(str(a) for call in said.call_args_list for a in call.args)
-        self.assertIn("still alive on the compass-stills-profile profile (pid 77)", words)
+        folder = temp_root()
+        (folder / "DevToolsActivePort").write_text("51234\n/devtools/browser/x\n", encoding="utf-8")
+        self.assertEqual(51234, stills.port_of(folder, wait=1.0))
+        self.assertIsNone(stills.port_of(temp_root(), wait=0.3))
+        body = inspect.getsource(stills.main)
+        self.assertIn('"--remote-debugging-port=0"', body)
+        self.assertNotIn("who_holds(PORT)", body, "no fixed port to find taken")
+        self.assertNotIn("stale = ours_left()", body, "another run's browser is not a reason to stop")
 
     def test_whose_process_holds_a_port_is_said_by_name(self) -> None:
         from tools import take_the_stills as stills
@@ -147,7 +153,7 @@ class TheStillsToolClosesWhatItStartedTests(unittest.TestCase):
 
     def test_the_last_line_says_how_many_are_left(self) -> None:
         source = (ROOT / "tools" / "take_the_stills.py").read_text(encoding="utf-8")
-        self.assertIn("left = close_what_we_started(edge)", source)
+        self.assertIn("left = close_what_we_started(edge, profile=profile)", source)
         self.assertIn("the browser this run started is closed:", source)
 
 

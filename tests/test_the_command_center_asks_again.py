@@ -95,16 +95,33 @@ LOOK = """
 </script>
 """
 
+#: Each step waits for the page to say it, never a fixed time (block 35, section 8; the check of 5583e8a,
+#: Finding 13): fixed waits of 0.4 s and 2.4 s looked before a busy machine had loaded the modules, and three of
+#: these tests failed alone in 3 of 4 runs.  Each wait has a ceiling; a step that never came is looked at all
+#: the same, and its test says what was on the page.
+CEILING_MS = 15000
+
 DRIVE = """
 <script>
   function after(ms) { return new Promise(function (go) { setTimeout(go, ms); }); }
+  async function until(test, most) {
+    for (var waited = 0; waited < most; waited += 50) {
+      try { if (test()) return true; } catch (e) { /* not there yet */ }
+      await after(50);
+    }
+    return false;
+  }
+  function rows() { return Array.prototype.slice.call(document.querySelectorAll("#cc-actions .ccaction")); }
   (async function () {
     try {
-      await after(400);
+      await until(function () { return window.__asked() >= 1 && rows().length > 0; }, __CEILING__);
       window.__look("shown, and it asked at once");
-      await after(2400);
+      var first = window.__asked();
+      await until(function () { return window.__asked() > first; }, __CEILING__);
       window.__look("still being worked out");
-      await after(2400);
+      await until(function () {
+        return rows().some(function (r) { return /Burn Razor/.test(r.textContent); });
+      }, __CEILING__);
       window.__look("the plan is there, nobody clicked anything");
     } catch (e) {
       window.__said.push({ step: "threw", error: String(e) });
@@ -112,7 +129,7 @@ DRIVE = """
     document.getElementById("out").textContent = JSON.stringify(window.__said);
   })();
 </script>
-"""
+""".replace("__CEILING__", str(CEILING_MS))
 
 
 def a_page(folder: Path) -> None:
@@ -141,7 +158,7 @@ class TheThreeStagesTests(unittest.TestCase):
         with served(folder) as where:
             out = subprocess.run(
                 [str(found), "--headless=new", "--disable-gpu", "--no-first-run", "--no-sandbox",
-                 "--disable-extensions", "--virtual-time-budget=12000",
+                 "--disable-extensions", f"--virtual-time-budget={3 * CEILING_MS + 5000}",
                  f"--user-data-dir={folder / 'profile'}", "--dump-dom", f"{where}/"],
                 capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180)
         printed = out.stdout

@@ -34,8 +34,12 @@ still alive on port 9223, and the next run would have handed its pages to that
 old browser: a second Edge on the same profile passes its work to the first and
 leaves.  So the browser is asked to close, its processes are waited for until
 none is left, anything still there is ended, and the last line says how many
-are left.  And a run that finds the port already taken says whose process holds
-it and stops, instead of talking to a stranger.
+are left.
+
+Each run is its own (block 35, section 8; the check of 5583e8a, Finding 16): a
+fresh profile folder, a port Edge chooses and writes in that folder, and its
+processes found by that folder's exact path - so two runs at once each drive
+their own browser and end only their own, never another's.
 """
 import base64
 import json
@@ -55,8 +59,9 @@ from compass.maps.tiles import NOT_YET as TILE_NOT_YET  # noqa: E402
 
 EDGE = r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
 WIDTH, HEIGHT = 2000, 1090
-#: The browser's own port for being driven, and the name of its profile folder:
-#: what its processes are found by afterwards.
+#: The browser's own port for being driven - this run's, Edge's own choice read back from the run's profile
+#: folder (``port_of``) - and the start of every run's profile folder's name; a run's processes are found by
+#: its own folder's whole path (``ours_left``).
 PORT = 9223
 PROFILE = "compass-stills-profile"
 #: The browser's own way to the network: a closed port on this PC (block 34, section 11j; the DR2 check,
@@ -151,8 +156,26 @@ def _powershell(script: str) -> str:
     return done.stdout or ""
 
 
-def ours_left() -> list:
-    """Every msedge process whose command line names this tool's profile, as (pid, command)."""
+def names_the_profile(command: str, profile: str | Path) -> bool:
+    """Whether a command line runs on exactly this profile folder: its --user-data-dir is the folder's own
+    path, whole - never another run's folder whose name only begins the same."""
+    folder = str(Path(profile))
+    for form in (f"--user-data-dir={folder}", f'--user-data-dir="{folder}"'):
+        at = command.find(form)
+        while at >= 0:
+            end = at + len(form)
+            if end == len(command) or command[end] in ' "':
+                return True
+            at = command.find(form, end)
+    return False
+
+
+def ours_left(profile: str | Path | None = None) -> list:
+    """Every msedge process of THIS run's own profile folder - its exact path in the command line - as (pid,
+    command); never another run's browser (block 35, section 8; the check of 5583e8a, Finding 16: two stills
+    runs at once ended each other's browsers, found by the profile folders' shared name)."""
+    if profile is None:
+        return []
     said = _powershell(
         "Get-CimInstance Win32_Process -Filter \"Name='msedge.exe'\" | "
         f"Where-Object {{ $_.CommandLine -like '*{PROFILE}*' }} | "
@@ -160,9 +183,25 @@ def ours_left() -> list:
     found = []
     for line in said.splitlines():
         pid, _, command = line.partition("\t")
-        if pid.strip().isdigit():
+        if pid.strip().isdigit() and names_the_profile(command, profile):
             found.append((int(pid), command.strip()))
     return found
+
+
+def port_of(profile: str | Path, wait: float = 30.0) -> int | None:
+    """The port Edge chose for this run's browser (--remote-debugging-port=0), read back from the file it
+    writes in the run's own profile: never a fixed port another run holds."""
+    marker = Path(profile) / "DevToolsActivePort"
+    until = time.monotonic() + wait
+    while time.monotonic() < until:
+        try:
+            first = marker.read_text(encoding="utf-8").splitlines()[0].strip()
+            if first.isdigit():
+                return int(first)
+        except (OSError, IndexError):
+            pass
+        time.sleep(0.25)
+    return None
 
 
 def who_holds(port: int) -> str:
@@ -183,8 +222,9 @@ def who_holds(port: int) -> str:
     return f"{name or 'a process'} (pid {pid}) is listening on port {port}: {command.strip()[:160]}"
 
 
-def close_what_we_started(edge: subprocess.Popen, wait: float = 30.0) -> int:
-    """Close the browser this run started, and wait until none of it is left.
+def close_what_we_started(edge: subprocess.Popen, wait: float = 30.0, *, profile: str | Path | None = None) -> int:
+    """Close the browser this run started, and wait until none of it is left - its own processes only, by its
+    own profile folder (``ours_left``), never another run's (block 35, section 8).
 
     Answers how many of its processes are still there at the end: 0, unless
     Windows refused to end one.
@@ -204,15 +244,17 @@ def close_what_we_started(edge: subprocess.Popen, wait: float = 30.0) -> int:
     except subprocess.TimeoutExpired:
         pass
     until = time.monotonic() + wait
-    left = ours_left()
+    left = ours_left(profile)
     while left and time.monotonic() < until:
         time.sleep(1)
-        left = ours_left()
+        left = ours_left(profile)
     for pid, _ in left:
         subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True)
+    if edge.poll() is None:                             # the one process it started, whatever its folder says
+        subprocess.run(["taskkill", "/PID", str(edge.pid), "/T", "/F"], capture_output=True)
     if left:
         time.sleep(2)
-        left = ours_left()
+        left = ours_left(profile)
     return len(left)
 
 
@@ -467,37 +509,34 @@ def main() -> int:
     # Diminishing returns tab alone.
     only = tuple(sys.argv[3:])
     into.mkdir(parents=True, exist_ok=True)
-    # Somebody already on the port, or an Edge still alive on this tool's own
-    # profile, would take this run's pages: a second Edge on the same profile
-    # hands its work to the first and leaves.  Say who, and stop.
-    holder = who_holds(PORT)
-    if holder:
-        print(f"stopped before starting: {holder}.  Close it first; no still was taken.")
-        return 1
-    stale = ours_left()
-    if stale:
-        print(f"stopped before starting: {len(stale)} msedge process(es) of an earlier run are still "
-              f"alive on the {PROFILE} profile (pid {', '.join(str(p) for p, _ in stale)}).  "
-              "Close them first; no still was taken.")
-        return 1
     # The browser's own profile goes to the machine's temp folder, never beside
     # the code and never into his store - a fresh one each run, removed after (block
     # 34, section 11j): a kept profile drew pictures a sealed run could not have
-    # fetched, out of its cache.
+    # fetched, out of its cache.  Its port is Edge's own choice, read back from that
+    # folder, and its processes are found by that folder's exact path: two runs at
+    # once each drive and end only their own browser (block 35, section 8; the check
+    # of 5583e8a, Finding 16 - a fixed port and the folders' shared name let one run
+    # end the other's).
+    global PORT
     profile = Path(tempfile.mkdtemp(prefix=f"{PROFILE}-"))
     edge = subprocess.Popen([EDGE, "--headless=new", "--disable-gpu", "--hide-scrollbars", SEALED,
-                             f"--remote-debugging-port={PORT}", f"--user-data-dir={profile}",
+                             "--remote-debugging-port=0", f"--user-data-dir={profile}",
                              f"--window-size={WIDTH},{HEIGHT}", "about:blank"],
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
+        port = port_of(profile)
+        if port is None:
+            print("the browser this run started never said its port; no still was taken")
+            return 1
+        PORT = port
         shots = the_shots(base) if not only else [shot for shot in SHOTS if shot is not PROJECTS
                                                    and shot[0].startswith(only)]
         return take(base, into, shots)
     finally:
-        left = close_what_we_started(edge)
+        left = close_what_we_started(edge, profile=profile)
         gone = remove_the_profile(profile)
-        print(f"the browser this run started is closed: {left} msedge process(es) left with the "
-              f"{PROFILE} profile" + ("" if not left else "  (WINDOWS WOULD NOT END THEM)")
+        print(f"the browser this run started is closed: {left} msedge process(es) left on its own profile "
+              f"folder" + ("" if not left else "  (WINDOWS WOULD NOT END THEM)")
               + f"; its profile folder {'removed' if gone else 'NOT removed: ' + str(profile)}")
 
 
