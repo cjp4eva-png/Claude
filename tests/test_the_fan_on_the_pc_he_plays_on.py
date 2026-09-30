@@ -25,7 +25,7 @@ from compass.maps import mumble, sender
 from compass.maps.position import ASPECT_ASSUMED, NEW_FIELDS, Position, fan_degrees
 from compass.maps.sender import Sender, packet_of
 from tests.compass_support import make_settings
-from tests.test_the_games_own_position import AFakeMapping, a_block
+from tests.test_the_games_own_position import AFakeMapping, a_block, a_ticking_game
 from tests.test_the_position_record_grows import a_whole_block
 
 NOW = _dt.datetime(2026, 9, 27, 22, 45, 0, tzinfo=_dt.timezone.utc)
@@ -48,7 +48,10 @@ def with_identity(raw: bytes, **identity) -> bytes:  # noqa: ANN003
 
 
 def a_reader(raw: bytes) -> mumble.Reader:
-    return mumble.Reader(now=lambda: NOW, open_it=lambda tag: AFakeMapping([raw]), machine="CHINO-DESKTOP")
+    """A reader of the made game's block; the game ticks between a first look's two reads (block 36, 2)."""
+    blocks = [raw]
+    return mumble.Reader(now=lambda: NOW, open_it=lambda tag: AFakeMapping(blocks), machine="CHINO-DESKTOP",
+                         pause=a_ticking_game(blocks))
 
 
 def the_packets_position(raw: bytes, size=(None, None)) -> Position:  # noqa: ANN001

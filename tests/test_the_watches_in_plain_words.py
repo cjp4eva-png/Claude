@@ -31,6 +31,24 @@ ECTO = 19721
 READ = "2026-09-29T10:00:00+00:00"
 FOUR = ["someone will buy at ... or more", "someone sells at ... or less",
         "buyers pay ... percent more than I paid", "... of them can be sold at ... or more, at once"]
+GAME_PID = 4242
+
+
+def an_open_session(settings):  # noqa: ANN001, ANN201
+    """The window's own game session, opened by one second of a made game's block on this PC (block 36, section 2):
+    the record and the switch that says whether the game's process is still there."""
+    import datetime as dt
+
+    from compass.maps import mumble, own
+    from compass.maps.sender import packet_of
+    from tests.test_the_playing_pc_keeps_its_own_track import a_game_block
+
+    alive = [True]
+    record = own.OwnRecord(settings, "B36-PLAYING-PC", process_alive=lambda pid: alive[0])
+    block = mumble.Block(a_game_block(tick=5, character="Made Player"))
+    record.packet(packet_of(block, "B36-PLAYING-PC", dt.datetime.now(tz=dt.timezone.utc)), block)
+    assert record.open and record.pid == GAME_PID, (record.open, record.pid)
+    return record, alive
 
 
 class Tier:
@@ -219,8 +237,9 @@ class AMetWatchSoundsOnceAsItTurns(unittest.TestCase):
         state.log = mock.Mock()
         state.settings = settings
         state.graph, state.ledger = Graph(), object()
-        # The game running on this PC or not (block 35, section 5): its own MumbleLink, made here.
-        state._mumble = mock.Mock(look=mock.Mock(return_value=object() if game_here else None))
+        # The game running on this PC or not (block 36, section 2): the window's own game session, opened
+        # by a made game's block here; DEDICATED-PC's shape has none.
+        state._own = an_open_session(settings)[0] if game_here else None
         return state
 
     def test_the_window_hands_the_page_its_sound_once(self) -> None:

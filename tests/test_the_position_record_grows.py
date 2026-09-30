@@ -22,7 +22,7 @@ from pathlib import Path
 from compass.maps import mumble, position
 from compass.maps.sender import Sender, packet_of
 from tests.compass_support import temp_root
-from tests.test_the_games_own_position import AFakeMapping, a_block
+from tests.test_the_games_own_position import AFakeMapping, a_block, a_ticking_game
 
 ROOT = Path(__file__).resolve().parents[1]
 UTC = _dt.timezone.utc
@@ -103,7 +103,9 @@ class ASentPacketIsHeardAndWrittenTests(unittest.TestCase):
                                 share_port=False)
         self.assertTrue(ear.open())
         try:
-            reader = mumble.Reader(open_it=lambda tag: AFakeMapping([a_whole_block()]), machine="CHINO-DESKTOP")
+            blocks = [a_whole_block()]              # a game that runs: it ticks between two reads (block 36, 2)
+            reader = mumble.Reader(open_it=lambda tag: AFakeMapping(blocks), machine="CHINO-DESKTOP",
+                                   pause=a_ticking_game(blocks))
             mouth = Sender(reader=reader, send_to="127.0.0.1", port=port)
             sent = mouth.once()
             self.assertIsNotNone(sent)

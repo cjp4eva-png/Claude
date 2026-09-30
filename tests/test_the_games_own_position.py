@@ -76,6 +76,19 @@ class AFakeMapping:
         pass
 
 
+def a_ticking_game(blocks: list):  # noqa: ANN201
+    """A reader's pause while the made game runs: the game ticks during it.  A look that cannot trust
+    the tick it remembers reads the block twice, a tenth of a second apart (block 36, section 2), and
+    a game that runs has moved between them - a made block that stands still is a closed game."""
+
+    def pause(seconds: float) -> None:
+        raw = bytearray(blocks[0])
+        struct.pack_into("<I", raw, mumble.UI_TICK_AT, struct.unpack_from("<I", raw, mumble.UI_TICK_AT)[0] + 1)
+        blocks[0] = bytes(raw)
+
+    return pause
+
+
 class TheBlockReadsTests(unittest.TestCase):
     def block(self, **over) -> mumble.Block:   # type: ignore[no-untyped-def]
         return mumble.Block(a_block(**over))
@@ -132,15 +145,17 @@ class TheBlockReadsTests(unittest.TestCase):
 
 
 class WhatTheWindowReadsTests(unittest.TestCase):
-    def reader(self, blocks, at=NOW):           # type: ignore[no-untyped-def]
-        """A reader over a list of blocks, one per read, and a clock we move."""
+    def reader(self, blocks, at=NOW, *, running=True):  # type: ignore[no-untyped-def]
+        """A reader over a list of blocks, one per read, and a clock we move; the made game
+        ticks while the reader pauses between two reads, unless it is not ``running``."""
         self.clock = [at]
         self.blocks = list(blocks)
 
         def open_it(tag):                       # noqa: ANN001
             return AFakeMapping(self.blocks)
 
-        reader = mumble.Reader(now=lambda: self.clock[0], open_it=open_it, machine="CHINO-DESKTOP")
+        reader = mumble.Reader(now=lambda: self.clock[0], open_it=open_it, machine="CHINO-DESKTOP",
+                               pause=a_ticking_game(self.blocks) if running else (lambda seconds: None))
         return reader
 
     def test_it_reads_the_game_as_an_ordinary_position(self) -> None:
@@ -193,11 +208,11 @@ class WhatTheWindowReadsTests(unittest.TestCase):
         self.assertIsNotNone(reader.look(), "the first read is live")
         self.clock[0] = NOW + _dt.timedelta(seconds=mumble.STOPPED_SECONDS + 1)
         self.assertIsNone(reader.look(), "the game was closed and left its block behind")
-        self.blocks[0] = a_block(tick=8)
+        self.blocks[0] = a_block(tick=100)
         self.assertIsNotNone(reader.look(), "and it comes back the moment the tick moves")
 
     def test_nothing_is_ever_written(self) -> None:
-        reader = self.reader([a_block()])
+        reader = self.reader([a_block()], running=False)          # no made game writing either
         before = bytes(self.blocks[0])
         reader.look()
         self.assertEqual(before, self.blocks[0])
@@ -307,7 +322,7 @@ class WhichOneTheWindowShowsTests(unittest.TestCase):
             return AFakeMapping(self.blocks)
 
         self.state._mumble = mumble.Reader(now=lambda: self.clock[0], open_it=open_it,
-                                           machine="CHINO-DESKTOP")
+                                           machine="CHINO-DESKTOP", pause=a_ticking_game(self.blocks))
 
     def a_packet(self, at: _dt.datetime) -> None:
         from compass.maps.position import keep

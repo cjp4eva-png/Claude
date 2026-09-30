@@ -942,10 +942,14 @@ class AppState:
             return None
 
     def game_runs_here(self) -> bool:
-        """Whether the game runs on THIS PC: its own MumbleLink ticking here (block 35, section 5).
-        The PC he plays on reads it; DEDICATED-PC, where the game never runs, hears his position only
-        from the feed - that is "elsewhere"."""
-        return self.from_the_game() is not None
+        """Whether the game runs on THIS PC, for a watch's sound (block 35, section 5): this window's
+        own game session open - the test the drop alerts use (``_game_runs_here``; block 36, section
+        2).  The session opens when the game's block ticks here and closes when the game's process is
+        gone or the block has not ticked for 30 s, kept every second by the sender - never the window's
+        own reader, asked only when a screen asks, whose first look after a close took the closed game's
+        frozen block for a live one (the check of cef1e4f, Finding 2: a watch sounded 7 min 48 s after
+        the game closed).  DEDICATED-PC, where the game never runs, has no session: "elsewhere"."""
+        return self._game_runs_here()
 
     def from_the_game(self) -> Any:
         """The game's own position on this PC, or None when it is not running here."""
@@ -3090,9 +3094,10 @@ class AppState:
 
         The sound plays only on the window of the PC the game runs on (block 35, section 5;
         the check of 5583e8a, Finding 6: DEDICATED-PC's window sounded at the same second as
-        the playing PC's): the game's own MumbleLink ticking here, the test the position card
-        uses - never on DEDICATED-PC's window while the game runs elsewhere.  Every window
-        still writes the turn down in its own note, which its quiet line counts."""
+        the playing PC's): this window's own game session open (``game_runs_here``; block 36,
+        section 2) - never on DEDICATED-PC's window while the game runs elsewhere, and nowhere
+        after the game has closed.  Every window still writes the turn down in its own note,
+        which its quiet line counts."""
         from .conditions import Sounded
 
         try:

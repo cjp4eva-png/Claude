@@ -26,7 +26,7 @@ from compass.maps import mumble, own, position
 from compass.maps.sender import Sender
 from compass.screens import map as screen
 from tests.compass_support import temp_root
-from tests.test_the_games_own_position import AFakeMapping
+from tests.test_the_games_own_position import AFakeMapping, a_ticking_game
 from tests.test_the_playing_pc_keeps_its_own_track import a_game_block
 from tests.test_the_position_record_grows import a_free_port
 
@@ -50,13 +50,17 @@ class AWindow:
             self.machine = processes.machine_name()
         self.own = own.OwnRecord(settings_in(root), self.machine, now=lambda: self.at,
                                  process_alive=lambda pid: self.alive, started_tick=started_tick)
+        # The made game ticks between a look's two reads only in a second it moves (block 36, section 2).
+        self.running = False
+        ticks = a_ticking_game(self.blocks)
         reader = mumble.Reader(open_it=lambda tag: AFakeMapping(self.blocks), now=lambda: self.at,
-                               machine=self.machine)
+                               machine=self.machine, pause=lambda seconds: ticks(seconds) if self.running else None)
         self.mouth = Sender(reader=reader, send_to="127.0.0.1", port=a_free_port(), machine=self.machine,
                             now=lambda: self.at, on_packet=self.own.packet, on_quiet=self.own.quiet)
         self.packets: list[dict] = []
 
     def second(self, tick: int | None = None) -> None:
+        self.running = tick is not None
         if tick is not None:
             self.blocks[0] = a_game_block(tick=tick, character="Babyrasta")
         sent = self.mouth.once()

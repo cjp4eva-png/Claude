@@ -105,6 +105,10 @@ CONTEXT_MOUNT_AT = 84
 #: running, or it is sitting at a loading screen.  Two seconds of a game that
 #: ticks every frame is a long time.
 STOPPED_SECONDS = 5.0
+#: How long a look that cannot trust the tick it remembers waits before it reads
+#: the block again (block 36, section 2): a game that runs ticks every frame, so a
+#: tenth of a second is several ticks; a closed game's block does not move at all.
+SECOND_READ_SECONDS = 0.1
 
 #: uiState's bits by name, numbered as the wiki's API:MumbleLink page numbers
 #: them (read 23 September 2026): "Bitmask: Bit 1 = IsMapOpen, Bit 2 =
@@ -476,17 +480,32 @@ class Reader:
     game that has been closed leaves its last block behind with the tick frozen,
     so the tick is watched rather than trusted: when it has not moved for
     ``STOPPED_SECONDS`` this PC has no live position and the packets answer.
+
+    A tick that differs from the one remembered is proof only when the last look
+    was a moment ago (block 36, section 2; the check of cef1e4f, Finding 2): a
+    reader that has never looked, or last looked ``STOPPED_SECONDS`` or more ago,
+    remembers a tick the frozen block of a game closed since has moved past - the
+    window's reader, asked only when a screen or a watch asks, said "the game runs
+    here" 10 s after a made game had ended.  Such a look reads the block again
+    ``SECOND_READ_SECONDS`` later, and the game is moving only if the tick moved
+    between the two reads.  ``pause`` is how it waits (a test's game ticks in it).
     """
 
     def __init__(self, *, tag: str = TAG, now: Callable[[], _dt.datetime] | None = None,
-                 open_it: Callable[[str], Any] | None = None, machine: str = "") -> None:
+                 open_it: Callable[[str], Any] | None = None, machine: str = "",
+                 pause: Callable[[float], None] | None = None) -> None:
         self.tag = tag
         self.now = now or _utc_now
         self.open_it = open_it or open_block
+        self.pause = pause or time.sleep
         self._machine = machine
         self._map: Any = None
-        self._tick = 0
+        self._tick: int | None = None
         self._tick_at: _dt.datetime | None = None
+        #: When ``ticking`` last looked: a tick newer than a look this old is not proof.
+        self._looked_at: _dt.datetime | None = None
+        #: The two reads of the last look that could not trust the tick it remembered.
+        self.second_read: tuple[int, int] | None = None
         #: The game's window, for the fan's shape: the packet's own rule (block 30).
         self.game_window = GameWindow()
         #: What the last read said, for a screen that asks twice in one pass.
@@ -523,13 +542,36 @@ class Reader:
         if block is None or not block.playing:
             return False
         now = self.now()
+        looked, self._looked_at = self._looked_at, now
         if block.ui_tick != self._tick:
+            if looked is None or (now - looked).total_seconds() >= STOPPED_SECONDS:
+                return self._read_again(block)
             self._tick, self._tick_at = block.ui_tick, now
             return True
         if self._tick_at is None:
             self._tick_at = now
             return True
         return (now - self._tick_at).total_seconds() < STOPPED_SECONDS
+
+    def _read_again(self, first: Block) -> bool:
+        """A look that cannot trust the tick it remembers (block 36, section 2): the block read
+        again ``SECOND_READ_SECONDS`` later - moving only if the tick moved between the two."""
+        self.pause(SECOND_READ_SECONDS)
+        again = self.block()
+        now = self.now()
+        self._looked_at = now
+        if again is None or not again.playing:
+            self.second_read = (first.ui_tick, -1)
+            self._tick, self._tick_at = first.ui_tick, now - _dt.timedelta(seconds=STOPPED_SECONDS)
+            return False
+        self.second_read = (first.ui_tick, again.ui_tick)
+        if again.ui_tick == first.ui_tick:
+            # Frozen: remembered as stopped, so a look a moment from now that finds the
+            # same tick says so too, and one that finds it moved says the game is back.
+            self._tick, self._tick_at = again.ui_tick, now - _dt.timedelta(seconds=STOPPED_SECONDS)
+            return False
+        self._tick, self._tick_at = again.ui_tick, now
+        return True
 
     def machine(self) -> str:
         if not self._machine:
@@ -558,5 +600,5 @@ class Reader:
         self._forget()
 
 
-__all__ = ["TAG", "BLOCK_BYTES", "STOPPED_SECONDS", "FROM_THIS_PC", "UI_BITS", "WINDOW_EVERY_SECONDS", "Block",
+__all__ = ["TAG", "BLOCK_BYTES", "STOPPED_SECONDS", "SECOND_READ_SECONDS", "FROM_THIS_PC", "UI_BITS", "WINDOW_EVERY_SECONDS", "Block",
            "Reader", "Opened", "GameWindow", "open_block", "game_window_size", "position_of"]

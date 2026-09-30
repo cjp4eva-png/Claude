@@ -21,7 +21,7 @@ from unittest import mock
 from compass import peers, records
 from compass.maps import mumble, own, position
 from compass.maps.sender import Sender
-from tests.test_the_games_own_position import AFakeMapping
+from tests.test_the_games_own_position import AFakeMapping, a_ticking_game
 from tests.test_the_position_record_grows import a_free_port, a_whole_block
 from tests.test_the_two_pcs_merge import NOW, TwoPCs, clock
 
@@ -46,13 +46,17 @@ class AGameEvening:
         self.blocks = [a_game_block(tick=1, character="Babyrasta")]
         self.alive = alive
         self.own = own.OwnRecord(settings, MACHINE, now=lambda: self.at, process_alive=lambda pid: self.alive)
+        # The made game ticks between a look's two reads only in a second it moves (block 36, section 2).
+        self.running = False
+        ticks = a_ticking_game(self.blocks)
         reader = mumble.Reader(open_it=lambda tag: AFakeMapping(self.blocks), now=lambda: self.at,
-                               machine=MACHINE)
+                               machine=MACHINE, pause=lambda seconds: ticks(seconds) if self.running else None)
         self.mouth = Sender(reader=reader, send_to="127.0.0.1", port=a_free_port(), machine=MACHINE,
                             now=lambda: self.at, on_packet=self.own.packet, on_quiet=self.own.quiet)
         self.sent = 0
 
     def second(self, *, tick: int | None, character: str = "Babyrasta") -> None:
+        self.running = tick is not None
         if tick is not None:
             self.blocks[0] = a_game_block(tick=tick, character=character)
         if self.mouth.once() is not None:
