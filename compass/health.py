@@ -805,6 +805,9 @@ def _kept_cell(health: Mapping[str, Any] | None) -> Cell | None:
     said = (health or {}).get("keeper")
     if not isinstance(said, Mapping):
         return None
+    if said.get("none_named"):
+        # No keeper folder named in the settings (block 36, section 5): the sentence, in red, the row's own box.
+        return Cell("kept", "Kept on the NAS", str(said.get("words") or ""), "", problem=True, wide=True)
     detail = f"{int(said.get('kept') or 0):,} files, {_bytes(int(said.get('kept_bytes') or 0))} · {said.get('to') or ''}"
     problem = bool(said.get("waiting_since") or said.get("waiting_files") or said.get("refused"))
     return Cell("kept", "Kept on the NAS", str(said.get("words") or ""), detail, problem=problem, wide=True)

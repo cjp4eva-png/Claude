@@ -226,6 +226,10 @@ KEEPER_HOLDS = "the NAS holds every record up to {clock}"
 KEEPER_WAITING = "{files} waiting for the NAS since {clock}"
 KEEPER_REFUSED = "{files} refused: shorter than the copy on the NAS ({names})"
 KEEPER_NOT_YET = "the keeper has not been to the NAS yet"
+#: ...and where the settings name no keeper folder: no keeper, said in the health window's row and by `check`
+#: (block 36, section 5; the check of cef1e4f, Finding 15; his 56: the default pointed at his real archive).
+KEEPER_NONE_NAMED = "No NAS keeper folder is named in the settings: nothing is kept on the NAS."
+KEEPER_NONE_NAMED_CHECK = "no keeper folder is named in the settings - nothing is kept on the NAS"
 
 SENTENCES: tuple[str, ...] = (NOT_KNOWN_ROW, NOT_KNOWN_COST, NOT_KNOWN_UNLOCK, CANNOT_TELL,
                               NO_STORE_PRICE, NO_STORE_DATES,
@@ -235,7 +239,7 @@ SENTENCES: tuple[str, ...] = (NOT_KNOWN_ROW, NOT_KNOWN_COST, NOT_KNOWN_UNLOCK, C
                               NO_KILLS_OR_POSITIONS, NO_POSITION_FOR_THE_MAP, NOTHING_BEFORE_THE_RUN,
                               NO_KILL_OF_YOURS, WHERE_LAST_SEEN, NOT_SINCE_DAILY_RESET, NOT_SINCE_WEEKLY_RESET,
                               KEEPER_HOLDS, KEEPER_WAITING, KEEPER_REFUSED, KEEPER_NOT_YET, NOT_SAID_WHERE_FROM,
-                              NO_KILL_COUNTED_YET)
+                              NO_KILL_COUNTED_YET, KEEPER_NONE_NAMED, KEEPER_NONE_NAMED_CHECK)
 
 def store_price_unknown(asked: Iterable[str]) -> str:
     """"no price on record yet" - said only once every place a price is kept was asked.
@@ -1630,7 +1634,8 @@ def _who(words: str) -> str:
     return said.split(",")[0].strip()
 
 
-__all__ = ["KEEPER_HOLDS", "KEEPER_WAITING", "KEEPER_REFUSED", "KEEPER_NOT_YET", "Everywhere", "Way", "Ingredient", "SENTENCES", "NOT_KNOWN_ROW", "NOT_KNOWN_COST",
+__all__ = ["KEEPER_HOLDS", "KEEPER_WAITING", "KEEPER_REFUSED", "KEEPER_NOT_YET", "KEEPER_NONE_NAMED",
+           "KEEPER_NONE_NAMED_CHECK", "Everywhere", "Way", "Ingredient", "SENTENCES", "NOT_KNOWN_ROW", "NOT_KNOWN_COST",
            "PartThatOpens",
            "NOT_KNOWN_UNLOCK", "CANNOT_TELL", "NO_TIME", "NO_TIMER", "no_time", "NO_STORE_PRICE",
            "NO_KILL_COUNTS", "NO_SPECIES_NAME", "NO_KILLS_OR_POSITIONS", "NO_POSITION_FOR_THE_MAP",

@@ -87,8 +87,10 @@ DEFAULT_NAS_ARCHIVE_DIR = "N:/GW2 Compass/archive/market"
 #: PC needs.  Empty turns publishing off.
 DEFAULT_PUBLISHED_DIR = "N:/GW2 Compass/published"
 #: Where the recorder keeps, for ever, every record Compass cannot make again (block 34, section 12): the NAS
-#: archive.  Empty turns the keeper off.
-DEFAULT_KEEPER_DIR = "N:/GW2 Compass/archive"
+#: archive - named by the settings, or none (block 36, section 5; the check of cef1e4f, Finding 15; his 56): a
+#: settings file that named no folder pointed the keeper at his real archive on the NAS.  The example settings
+#: file shows DEDICATED-PC's line; the default is no keeper.
+KEEPER_DIR_ON_DEDICATED_PC = "N:/GW2 Compass/archive"
 #: On a PC that only views: where the window keeps its copy of what it reads from
 #: the mirror, on its own disk.  Empty reads the mirror directly.
 DEFAULT_LOCAL_COPY_DIR = f"{DEFAULT_DATA_ROOT}/copy"
@@ -394,12 +396,13 @@ OPTIONS: tuple[Option, ...] = (
            "(no recorder, puller or refresh job), point this at the same folder and point "
            "storage.directory and reference.directory inside it: the window then reads "
            "everything from there and writes nothing of the other PC's."),
-    Option("storage.keeper_directory", TEXT_OR_NULL, DEFAULT_KEEPER_DIR,
+    Option("storage.keeper_directory", TEXT_OR_NULL, None,
            "Where the market recorder keeps, for ever, every record Compass cannot make again: the positions "
            "and the other PCs' tracks, the game's sessions, the drop record, the karma record, his trails, "
            "projects and Command Center files, and what he wears and holds, the gem exchange and his trades. "
            "Each file is copied when it changed, whole, and checked (its size and sha256) after; nothing there "
-           "is ever removed or made shorter. Empty turns the keeper off."),
+           "is ever removed or made shorter. Not named, or empty: no keeper - nothing is kept on the NAS, and "
+           "the recorder, the health window and 'check' say so. DEDICATED-PC's names N:/GW2 Compass/archive."),
     Option("storage.raw_days", WHOLE_OR_NULL, DEFAULT_RAW_DAYS,
            "How many days of raw order books and prices (listings, listings-watch, prices) "
            "the market recorder keeps on this PC. Every hour, between sweeps, each whole day "
@@ -901,8 +904,8 @@ class StorageSettings:
     raw_days: int | None = DEFAULT_RAW_DAYS
     nas_directory: str = DEFAULT_NAS_ARCHIVE_DIR
     published_directory: str = DEFAULT_PUBLISHED_DIR
-    #: The NAS archive the keeper writes (block 34, section 12); "" turns it off.
-    keeper_directory: str = DEFAULT_KEEPER_DIR
+    #: The NAS archive the keeper writes (block 34, section 12); "" - the default since block 36 - turns it off.
+    keeper_directory: str = ""
 
 
 @dataclass(frozen=True)
@@ -1450,6 +1453,9 @@ def example_config() -> dict[str, Any]:
         default = option.default
         if option.path == "api_key":
             default = "PASTE-YOUR-API-KEY-HERE"
+        if option.path == "storage.keeper_directory":
+            # DEDICATED-PC's line, shown in the example; the default is no keeper (block 36, section 5).
+            default = KEEPER_DIR_ON_DEDICATED_PC
         if option.section:
             out.setdefault(option.section, {})[option.name] = default
         else:

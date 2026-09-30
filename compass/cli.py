@@ -2194,6 +2194,12 @@ def cmd_check(args: argparse.Namespace) -> int:
             if problem:
                 line = f"contract NOT satisfied - {problem}"
         mark, line = contract_verdict(name, counts, line, settings.reference.directory)
+        if name == "nas-keeper" and not str(getattr(settings.storage, "keeper_directory", "") or "").strip():
+            # No keeper folder named in the settings (block 36, section 5; the check of cef1e4f, Finding 15): nothing
+            # is kept on the NAS - not satisfied, and said so, never a quiet empty count.
+            from .everywhere import KEEPER_NONE_NAMED_CHECK
+
+            mark, line = BAD, KEEPER_NONE_NAMED_CHECK
         if name == "book-levels" and counts:
             # Block 18, section 2: how many books were held to their levels, and
             # the files from before the cut, on which it is silent.

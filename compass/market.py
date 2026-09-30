@@ -1654,6 +1654,10 @@ class MarketRecorder:
 
         root = str(getattr(self.settings.storage, "keeper_directory", "") or "").strip()
         if not root:
+            # No keeper unless the settings name its folder (block 36, section 5; the check of cef1e4f, Finding
+            # 15): said once, here at the start - and by the health file's row, and by `check`.
+            self.log.warning("no NAS keeper folder is named in the settings %s",
+                             fields(note="nothing is kept on the NAS", setting="storage.keeper_directory"))
             return []
         try:
             self.keeper = Keeper(root, Path(self.settings.storage.state_directory) / "market", log=self.log,
@@ -1853,6 +1857,11 @@ class MarketRecorder:
     def _keeper_health(self) -> dict[str, Any] | None:
         try:
             keeper = getattr(self, "keeper", None)
+            if keeper is None and not str(getattr(self.settings.storage, "keeper_directory", "") or "").strip():
+                # No keeper folder named (block 36, section 5): the health window's row says so, in red.
+                from .everywhere import KEEPER_NONE_NAMED
+
+                return {"words": KEEPER_NONE_NAMED, "none_named": True}
             return keeper.to_health() if keeper is not None else None
         except Exception:                        # noqa: BLE001 - a line of the health file is never what fails
             return None

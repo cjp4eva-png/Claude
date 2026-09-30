@@ -528,7 +528,9 @@ class TheSettingTheDietAndTheWords(unittest.TestCase):
     def test_the_setting_its_default_and_its_guard(self) -> None:
         from gw2api import settings as gs
 
-        self.assertEqual("N:/GW2 Compass/archive", gs.DEFAULT_KEEPER_DIR)
+        # No default folder since block 36 (section 5): a settings file must name it, or there is no keeper.
+        self.assertFalse(hasattr(gs, "DEFAULT_KEEPER_DIR"))
+        self.assertIsNone(next(o for o in gs.OPTIONS if o.path == "storage.keeper_directory").default)
         self.assertIn(("storage.keeper_directory", "the NAS archive"), gs.PATHS_IN_SETTINGS)
 
     def test_the_diet_never_touches_the_archive(self) -> None:
