@@ -123,9 +123,10 @@ WENT_INTO_THE_FORGE = "used: it went into the Mystic Forge"
 #: The game names the key by the box: "Black Lion Chest Key" ("This key will unlock
 #: one Black Lion Chest", its own description).
 USED_IT_OPENED = "used: it opened {name}"
-#: A wallet currency that arrived with nothing in its message to say where from (block 31,
-#: section 6c): said in place, never a blank - as a thing that left says it of itself.
-CURRENCY_FROM_NOT_SAID = "the feed does not say where it came from"
+#: A wallet currency - or a coin pickup (block 35, section 6) - that arrived with nothing in its
+#: message to say where from (block 31, section 6c): said in place, never a blank - as a thing that
+#: left says it of itself.  The sentence lives in the one lookup.
+from .everywhere import NOT_SAID_WHERE_FROM as CURRENCY_FROM_NOT_SAID  # noqa: E402
 KEY_OF = "{name} Key"
 #: A salvage-o-matic never leaves the bags: its fee does, in the salvage's message
 #: - 3, 30 or 60 copper a piece (Copper-Fed, Runecrafter's, Silver-Fed).
@@ -179,9 +180,13 @@ NO_WORTH_NOT_A_DROP = "not a drop"
 CONTAINER = "Container"
 
 #: What the kinds of thing a drop can have come out of are called, in the words
-#: the owner's board uses.  A container is opened; gear is salvaged; anything
-#: else only says what it came out of, because the feed does not say how.
-OPENED_FROM = ("Container", "Consumable")
+#: the owner's board uses, by the item's own type in the API's record (reference
+#: api-items): a container is opened; gear is salvaged; a Consumable - Karmic
+#: Retribution, the Liquid Karma, a Tome of Knowledge, a Transmutation Charge -
+#: or any other thing of a known type is used (block 35, section 6; the check of
+#: 5583e8a, Finding 8: "opened: Karmic Retribution" named a thing he uses).  A
+#: thing whose type is not on record only says what it came out of.
+OPENED_FROM = ("Container",)
 SALVAGED_FROM = ("Weapon", "Armor", "Trinket", "Back", "Bag")
 
 #: What a plan line says when the drop feed has seen the thing arrive.
@@ -1719,8 +1724,10 @@ def _currency(event: Event, siblings: Sequence[Event], item_types: Mapping[int, 
             box = boxes[0] if boxes else None
         if box is not None:
             return Verdict(kind, says=f"opened: {box.name or f'item {box.entity_id}'}")
-    if kind == KIND_CURRENCY and event.quantity > 0:
-        return Verdict(kind, says=CURRENCY_FROM_NOT_SAID)        # never a blank: missing data says so
+    if kind in (KIND_CURRENCY, KIND_COIN) and event.quantity > 0:
+        # Never a blank: missing data says so - a coin pickup as a currency does (block 35, section 6; the
+        # check of 5583e8a, Finding 15: 18 of one day's 33 coin rows had an empty "from" cell).
+        return Verdict(kind, says=CURRENCY_FROM_NOT_SAID)
     return Verdict(kind, says="")
 
 
@@ -1778,11 +1785,13 @@ def _left(event: Event, siblings: Sequence[Event], item_types: Mapping[int, str]
 
 
 def _how_it_arrived(event: Event, item_types: Mapping[int, str] | None = None) -> str:
-    """"opened: Torn Page", "salvaged: a greatsword", "dropped".
+    """"opened: Zephyrite Supply Box", "salvaged: a greatsword", "used: Karmic
+    Retribution", "dropped".
 
-    The feed says what it came out of, never how it was got out.  The archive's
-    own word for that thing is what decides which verb is true; where it does
-    not say, neither does this.
+    The feed says what it came out of, never how it was got out.  The thing's own
+    type is what decides which verb is true (block 35, section 6): a Container is
+    opened, gear salvaged, anything else of a known type used; where the type is
+    not on record, neither is the verb.
     """
     if not event.source_name:
         return "dropped"
@@ -1791,6 +1800,8 @@ def _how_it_arrived(event: Event, item_types: Mapping[int, str] | None = None) -
         return f"opened: {event.source_name}"
     if kind in SALVAGED_FROM:
         return f"salvaged: {event.source_name}"
+    if kind:
+        return f"used: {event.source_name}"
     return f"out of {event.source_name}"
 
 

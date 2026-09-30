@@ -55,13 +55,14 @@ class FromTheBoxTests(unittest.TestCase):
         tokens = row(400, "currency", TOKEN, 5, "Festival Token", source="Zephyrite Supply Box")
         self.assertEqual("out of Zephyrite Supply Box", says(tokens, [tokens]))
 
-    def test_coin_out_of_a_box_names_it_and_other_coin_reads_as_before(self) -> None:
+    def test_coin_out_of_a_box_names_it_and_other_coin_says_the_feed_does_not_say(self) -> None:
         coin = row(500, "currency", 1, 125, "Coin")
         boxes = row(501, "item", BOX, -1, "Zephyrite Supply Box")
         verdict = classify(coin, siblings=[coin, boxes], item_types=TYPES)
         self.assertEqual((KIND_COIN, "opened: Zephyrite Supply Box"), (verdict.kind, verdict.says))
+        # A plain coin pickup: never a blank "from" cell, as a Karma row says it (block 35, section 6).
         alone = row(600, "currency", 1, 125, "Coin")
-        self.assertEqual("", says(alone, [alone]))
+        self.assertEqual(CURRENCY_FROM_NOT_SAID, says(alone, [alone]))
 
 
 if __name__ == "__main__":
