@@ -10,10 +10,11 @@ lay them side by side.  ``since`` and ``until`` take a day ("2026-07-28"), a mom
 ``until`` for the hourly, minute or raw kind keeps the whole of that day.
 
 A file that cannot be read never stops the reader (history 1c): it answers the lines before the
-damage (none for a file of zeros), writes the reason to Compass's log, and adds a sentence to
-``said`` when the caller passes a list, so a chart can show it: "The history file daily/2394
-cannot be read (not a gzip file): these are the lines before the damage. The next run of the
-line that wrote it sets it aside and reads the item again."
+damage (none for a file of zeros) and says why once (history 1d): into ``said`` when the caller
+passes a list, so a chart shows it, or else to Compass's log - never both, so ``status`` prints it
+once: "The history file daily/2394 cannot be read (it ends too soon): these are the lines before
+the damage. No run sets it aside by itself yet: that comes with the read-back check of a later
+block."  (A writer sets aside only a file it meets, and a finished item is met by no run.)
 
 Nothing here writes, and nothing is drawn yet: the charts block reads through this.
 """
@@ -50,17 +51,19 @@ def _bound(value: Any, kind: str, *, end: bool) -> tuple[str, str] | None:
 def read(root: str | os.PathLike[str], item_id: int | str, kind: str, since: Any = None,
          until: Any = None, *, said: list[str] | None = None) -> list[dict[str, Any]]:
     """One item's lines of one kind, in order of moment, both sources kept; ``said`` gets a sentence
-    for a file that cannot be read (the lines before the damage are answered)."""
+    for a file that cannot be read (the lines before the damage are answered).  Without ``said`` the
+    sentence goes to the log, its only voice; with it, the caller shows it and nothing is logged."""
     if kind not in KINDS:
         raise ValueError(f"not a kind of the history store: {kind} (the kinds are {', '.join(KINDS)})")
     lines, why = read_what_it_can(Path(root) / kind / f"{int(item_id)}.jsonl.gz")
     if why:
         sentence = (f"The history file {kind}/{int(item_id)} cannot be read ({why}): "
                     f"{'these are the lines before the damage' if lines else 'none of its lines can be read'}. "
-                    f"The next run of the line that wrote it sets it aside and reads the item again.")
-        logging.getLogger("compass.history").warning("%s", sentence)
+                    f"No run sets it aside by itself yet: that comes with the read-back check of a later block.")
         if said is not None:
             said.append(sentence)
+        else:
+            logging.getLogger("compass.history").warning("%s", sentence)
     low, high = _bound(since, kind, end=False), _bound(until, kind, end=True)
     if low is None and high is None:
         return lines

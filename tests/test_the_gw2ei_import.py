@@ -345,8 +345,8 @@ class AnyUnreadableFileIsSetAside(CommandLine, unittest.TestCase):
         said: list[str] = []
         self.assertEqual(read(root, ITEMS[2], "raw", said=said), [])
         self.assertEqual(said, [f"The history file raw/{ITEMS[2]} cannot be read (not a gzip file): none of its "
-                                f"lines can be read. The next run of the line that wrote it sets it aside and reads "
-                                f"the item again."])
+                                f"lines can be read. No run sets it aside by itself yet: that comes with the read-back "
+                                f"check of a later block."])
         self.assertEqual(len(read(root, ITEMS[1], "raw")), len(gw2ei_rows("raw", ITEMS[1])), "the rest answered")
 
     def test_status_names_a_file_the_journal_says_is_not_what_it_wrote(self) -> None:

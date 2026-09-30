@@ -118,6 +118,57 @@ class TheDoor(unittest.TestCase):
             read(self.root, ECTO, "weekly")
 
 
+class TheDoorSaysItOnce(unittest.TestCase):
+    """History 1d, section 3 (the check of 36f4a6e, Findings 5 and 2): the door logged its sentence AND gave it to
+    ``said``, so ``status`` printed it twice - the second time on stderr, through Python's last resort; and it
+    promised that the next run would set the file aside, which no run does for a finished item."""
+
+    SENTENCE = (f"The history file daily/{ECTO} cannot be read (it ends too soon): these are the lines before the "
+                f"damage. No run sets it aside by itself yet: that comes with the read-back check of a later block.")
+
+    def setUp(self) -> None:
+        self.root = temp_root() / "history"
+        a_store(self.root)
+        target = self.root / "daily" / f"{ECTO}.jsonl.gz"
+        whole = target.read_bytes()
+        target.write_bytes(whole[: len(whole) * 3 // 4])                # it ends too soon
+
+    def test_with_said_the_caller_shows_it_and_nothing_is_logged(self) -> None:
+        said: list[str] = []
+        with self.assertNoLogs("compass.history"):
+            lines = read(self.root, ECTO, "daily", said=said)
+        self.assertTrue(lines, "the lines before the damage")
+        self.assertEqual(said, [self.SENTENCE])
+
+    def test_without_said_the_log_is_its_only_voice(self) -> None:
+        with self.assertLogs("compass.history", level="WARNING") as heard:
+            read(self.root, ECTO, "daily")
+        self.assertEqual(heard.output, [f"WARNING:compass.history:{self.SENTENCE}"], "the warning once")
+
+    def test_status_prints_it_once_and_nothing_on_stderr(self) -> None:
+        import contextlib
+        import io
+        import subprocess
+        import sys
+
+        from compass.cli import main
+
+        out, err = io.StringIO(), io.StringIO()
+        with self.assertNoLogs("compass.history"), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            self.assertEqual(main(["history", "status", "--into", str(self.root)]), 0)
+        self.assertEqual(out.getvalue().count(self.SENTENCE), 1)
+        self.assertIn(f"    {self.SENTENCE}", out.getvalue().splitlines(), "under the Ectoplasm line")
+        self.assertEqual(err.getvalue(), "")
+        # And as he runs it, in a process of its own: there Python's last resort prints on stderr any warning that
+        # reaches a logger with no handler (the suite silences it, tests/__init__.py).
+        done = subprocess.run([sys.executable, "-X", "utf8", "-m", "compass", "history", "status", "--into",
+                               str(self.root)], cwd=str(Path(__file__).resolve().parents[1]), capture_output=True,
+                              text=True, encoding="utf-8", errors="replace")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(done.stdout.count(self.SENTENCE), 1)
+        self.assertEqual(done.stderr, "", "nothing on stderr")
+
+
 class TheContract(unittest.TestCase):
     def test_the_contract_names_what_measure_counts(self) -> None:
         contract = load_contracts()["history"]
