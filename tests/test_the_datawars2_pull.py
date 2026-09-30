@@ -388,5 +388,111 @@ class TheCommand(unittest.TestCase):
         self.assertIn("never asks faster than one request a second", out.getvalue())
 
 
+#: The check's driver (prompts/history-1c-runs/check/x2-a-stop-after-the-rename.txt), kept in the test: the pull run
+#: in a process of its own and killed the way a power cut or a kill stops it - no finally, nothing saved - right after
+#: daily/19721 took its name and before its journal line.  The code under test is not touched.
+KILLED_AFTER_THE_RENAME = """
+import os, sys
+sys.path.insert(0, {code!r})
+from compass.history import store as store_module
+real = store_module.write_lines
+def write_lines(path, lines):
+    said = real(path, lines)
+    if path.name == "19721.jsonl.gz":
+        os._exit(9)
+    return said
+store_module.write_lines = write_lines
+from compass.cli import main
+sys.exit(main(sys.argv[1:]))
+"""
+
+
+class AStopAfterTheRename(unittest.TestCase):
+    """History 1d, section 1 (the check of 36f4a6e, Finding 1): the pull stopped right after a two-source file took
+    its name and before its journal line; the same line again said "done", left the entry with the old file's size
+    and sha256 and the NAS without DataWars2's years, while status said the NAS held every file."""
+
+    def setUp(self) -> None:
+        patcher = mock.patch.dict(os.environ, LOCAL)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def run_cli(self, *line: str) -> tuple[int, str]:
+        from compass.cli import main
+
+        out = io.StringIO()
+        with mock.patch("compass.history.gw2ei.running_programs", lambda: []), contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(out):
+            code = main(list(line))
+        return code, out.getvalue()
+
+    def test_the_same_line_again_heals_the_entry_and_the_nas_copy(self) -> None:
+        import subprocess
+        import sys
+
+        from compass.history import store as store_module
+        from compass.history.store import sha256_of
+        from tests.history_fixture import make_market_db
+
+        for how in ("ctrl-c", "kill"):
+            with self.subTest(how=how):
+                base = temp_root()
+                (base / "GW2EI").mkdir()
+                db = make_market_db(base / "GW2EI" / "market.db", items=(19721,))
+                root, nas = base / "history", base / "nas"
+                code, said = self.run_cli("history", "import-gw2ei", "--db", str(db), "--into", str(root), "--nas",
+                                          str(nas), "--kinds", "daily")
+                self.assertEqual(code, 0, said)
+                old = HistoryStore(root).manifest.entry(19721, "daily")
+                target, there = root / "daily" / "19721.jsonl.gz", nas / "daily" / "19721.jsonl.gz"
+                with StandIn() as site:
+                    pull = ["history", "pull-datawars2", "--into", str(root), "--nas", str(nas), "--items", "19721",
+                            "--site", site.url]
+                    if how == "ctrl-c":
+                        real = store_module.write_lines
+
+                        def stopped(path: Path, lines) -> tuple[str, int]:
+                            said = real(path, lines)
+                            if path.name == "19721.jsonl.gz":
+                                raise KeyboardInterrupt           # the key, right after the rename
+                            return said
+
+                        with mock.patch.object(store_module, "write_lines", stopped):
+                            code, said = self.run_cli(*pull)
+                        self.assertIn("Stopped. Every item pulled so far is kept", said)
+                    else:
+                        driver = base / "killed_after_the_rename.py"
+                        driver.write_text(KILLED_AFTER_THE_RENAME.format(code=str(Path(__file__).resolve().parents[1])),
+                                          encoding="utf-8")
+                        done = subprocess.run([sys.executable, str(driver), *pull], capture_output=True, text=True,
+                                              encoding="utf-8", errors="replace")
+                        self.assertEqual(done.returncode, 9, done.stdout + done.stderr)
+                    stopped_entry = HistoryStore(root).manifest.entry(19721, "daily")
+                    self.assertEqual((stopped_entry["sha256"], stopped_entry["bytes"]), (old["sha256"], old["bytes"]),
+                                     "the entry still the old file's")
+                    self.assertNotEqual(sha256_of(target), old["sha256"], "the two-source file took its name")
+                    code, said = self.run_cli(*pull)                   # the same line again
+                self.assertEqual(code, 0, said)
+                self.assertIn("DataWars2 pull: done - 1 item pulled", said)
+                self.assertNotIn("did not match on the NAS", said)
+                store = HistoryStore(root, nas=nas)
+                entry = store.manifest.entry(19721, "daily")
+                self.assertEqual((entry["sha256"], entry["bytes"]), (sha256_of(target), target.stat().st_size),
+                                 "the entry is the file's own")
+                self.assertEqual(sorted(entry["sources"]), ["datawars2", "gw2ei"])
+                self.assertEqual(there.read_bytes(), target.read_bytes(), "the NAS copy is the store's file")
+                on_the_nas = store.nas.manifest.entry(19721, "daily")
+                self.assertEqual((on_the_nas["sha256"], on_the_nas["lines"]), (entry["sha256"], entry["lines"]))
+                self.assertEqual(sorted(on_the_nas["sources"]), ["datawars2", "gw2ei"])
+                self.assertEqual(store.waiting_for_the_nas(), 0)
+                code, page = self.run_cli("history", "status", "--into", str(root), "--nas", str(nas))
+                self.assertIn(f"  The NAS copy at {nas}: it holds every file of the store", page.splitlines(),
+                              "and it is true: the bytes are the same")
+                code, said = self.run_cli("history", "import-gw2ei", "--db", str(db), "--into", str(root), "--nas",
+                                          str(nas), "--kinds", "daily")
+                self.assertIn("GW2EI import, daily: done in 0 s - 0 items written, 1 already there", said)
+                self.assertEqual(HistoryStore(root).manifest.entry(19721, "daily"), entry, "nothing changes")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -14,6 +14,7 @@ from __future__ import annotations
 import contextlib
 import gzip
 import io
+import json
 import logging
 import os
 import unittest
@@ -355,6 +356,102 @@ class AStopLosesNothing(unittest.TestCase):
                 kept, reason = read_what_it_can(bad)
                 self.assertEqual(reason, why)
                 self.assertEqual(kept, lines[: len(kept)], "the lines before the damage, as they were")
+
+
+class AStopAfterTheRename(unittest.TestCase):
+    """History 1d, section 1 (the check of 36f4a6e, Finding 1): a stop between a file's rename and its journal line
+    left the entry with the old file's size and sha256 for good, and the NAS refused the whole file while every
+    screen said it held every file."""
+
+    def stopped_after_the_rename(self, how: str) -> tuple[Path, Path, dict, list, list]:
+        """GW2EI's daily lines of one item saved, with a NAS copy; DataWars2's lines added by a write stopped right
+        after the two-source file took its name and before its journal line - by a kill (nothing saved) or by
+        Ctrl+C (the tool's own finally saves the manifest)."""
+        from unittest import mock
+
+        from compass.history import store as store_module
+
+        base = temp_root()
+        root, nas = base / "history", base / "nas" / "history"
+        item = ITEMS[0]
+        store = HistoryStore(root, nas=nas, now=lambda: "2026-09-29T20:00:00Z")
+        got = gw2ei_rows("daily", item)
+        store.write("daily", item, "gw2ei", [gw2ei.line_from_row("daily", r) for r in got], rows=len(got))
+        store.checkpoint()
+        old = dict(store.manifest.entry(item, "daily"))
+        rows = dw2_rows(item)
+        lines, _ = datawars2.lines_from_rows(rows)
+        real = store_module.write_lines
+
+        def stopped(path: Path, merged) -> tuple[str, int]:
+            real(path, merged)
+            raise KeyboardInterrupt                   # right after the rename, before the journal line
+
+        with mock.patch.object(store_module, "write_lines", stopped), self.assertRaises(KeyboardInterrupt):
+            store.write("daily", item, "datawars2", lines, rows=len(rows))
+        if how == "ctrl-c":
+            store.checkpoint()
+        return root, nas, old, lines, rows
+
+    def test_the_next_write_of_the_same_lines_takes_the_files_own_size_and_sha256(self) -> None:
+        item = ITEMS[0]
+        for how in ("kill", "ctrl-c"):
+            with self.subTest(how=how):
+                root, nas, old, lines, rows = self.stopped_after_the_rename(how)
+                path = root / "daily" / f"{item}.jsonl.gz"
+                self.assertEqual(sorted({l["source"] for l in read_lines(path)}), ["datawars2", "gw2ei"],
+                                 "the whole two-source file took its name")
+                again = HistoryStore(root, nas=nas, now=lambda: "2026-09-30T06:00:00Z")
+                self.assertEqual(again.manifest.entry(item, "daily"), old, "the entry still the old file's")
+                self.assertNotEqual(sha256_of(path), old["sha256"])
+                self.assertEqual(again.redo, [], "a whole file: nothing set aside")
+                said = again.write("daily", item, "datawars2", lines, rows=len(rows))
+                self.assertFalse(said.changed, "the same lines: the file is not written again")
+                entry = again.manifest.entry(item, "daily")
+                self.assertEqual((entry["sha256"], entry["bytes"]), (sha256_of(path), path.stat().st_size))
+                self.assertEqual(entry["written_at"], "2026-09-30T06:00:00Z", "written_at moves")
+                self.assertEqual(entry["lines"], len(read_lines(path)))
+                self.assertEqual(sorted(entry["sources"]), ["datawars2", "gw2ei"])
+                journal = [json.loads(t) for t in (root / "manifest.journal.jsonl").read_text(encoding="utf-8")
+                           .splitlines()]
+                self.assertIn({"item": str(item), "kind": "daily", "entry": entry}, journal, "the journal holds it")
+                # (b) the NAS copy follows in that same write
+                there = nas / "daily" / f"{item}.jsonl.gz"
+                self.assertEqual(there.read_bytes(), path.read_bytes(), "the NAS's file is the store's, byte for byte")
+                on_the_nas = again.nas.manifest.entry(item, "daily")
+                self.assertEqual((on_the_nas["sha256"], on_the_nas["lines"]), (entry["sha256"], entry["lines"]))
+                self.assertEqual(sorted(on_the_nas["sources"]), ["datawars2", "gw2ei"])
+                self.assertEqual((again.nas.failed, again.nas.refused), ([], []))
+                self.assertEqual(again.waiting_for_the_nas(), 0)
+                again.checkpoint()
+                reopened = HistoryStore(root, nas=nas)
+                self.assertEqual(reopened.manifest.entry(item, "daily"), entry, "and so it stays")
+                self.assertEqual(reopened.waiting_for_the_nas(), 0)
+
+    def test_an_unchanged_write_on_a_whole_file_changes_nothing(self) -> None:
+        """(c): the entry equal, no journal line, written_at kept - and the pull's empty answer for an item whose
+        file holds GW2EI's lines alone leaves the file's size, sha256 and written_at as they were."""
+        root = temp_root() / "history"
+        store = HistoryStore(root, now=lambda: "2026-09-29T20:00:00Z")
+        fill(store, items=ITEMS[:1])
+        got = gw2ei_rows("daily", ITEMS[1])
+        store.write("daily", ITEMS[1], "gw2ei", [gw2ei.line_from_row("daily", r) for r in got], rows=len(got))
+        store.checkpoint()
+        files = files_of(root)
+        later = HistoryStore(root, now=lambda: "2026-09-30T06:00:00Z")
+        before = {kind: dict(later.manifest.entry(ITEMS[0], kind)) for kind in KINDS}
+        fill(later, items=ITEMS[:1])
+        self.assertFalse((root / "manifest.journal.jsonl").exists(), "no journal line: every entry is equal")
+        for kind in KINDS:
+            self.assertEqual(later.manifest.entry(ITEMS[0], kind), before[kind])
+            self.assertEqual(later.manifest.entry(ITEMS[0], kind)["written_at"], "2026-09-29T20:00:00Z")
+        only_gw2ei = dict(later.manifest.entry(ITEMS[1], "daily"))
+        later.write("daily", ITEMS[1], "datawars2", [], rows=0, extra={"asked": 1})
+        entry = later.manifest.entry(ITEMS[1], "daily")
+        self.assertEqual({k: entry[k] for k in ("file", "sha256", "bytes", "lines", "written_at")},
+                         {k: only_gw2ei[k] for k in ("file", "sha256", "bytes", "lines", "written_at")})
+        self.assertEqual(entry["sources"]["datawars2"]["asked"], 1)
+        self.assertEqual(files_of(root), files, "no file written")
 
 
 class OneToolAtATime(unittest.TestCase):

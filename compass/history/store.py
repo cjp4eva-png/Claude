@@ -38,7 +38,10 @@ saves is appended to manifest.journal.jsonl first, so a run stopped at any momen
 loses nothing it wrote and continues where it was.
 
 A file is forced to the disk before it takes its name, and its journal line comes
-after that, so even a power cut leaves every named file whole (history 1b).  As a
+after that, so even a power cut leaves every named file whole (history 1b).  A stop
+between the two leaves the entry with the old file's size and sha256: the same line
+again brings the same lines, and a write whose lines did not change takes the file's
+own size and sha256, so the manifest and the NAS copy follow the file (history 1d).  As a
 second net, a tool opening the store checks the files the journal names against
 their sha256, and a tool about to write into a file that does not read - named by the
 journal or saved long ago (history 1c) - meets it there: either way the file is set
@@ -878,8 +881,18 @@ class HistoryStore:
             merged.sort(key=lambda line: (at_key(line["at"]), line["source"]))
             digest, size = write_lines(path, merged)
             written_at = now
-        elif merged and not before.get("sha256"):
-            digest, size, written_at = sha256_of(path), path.stat().st_size, now
+        elif merged:
+            # The lines did not change, so the file on the disk says its own size and sha256, never the entry
+            # (history 1d; the check of 36f4a6e, Finding 1).  A stop between a file's rename and its journal
+            # line - Ctrl+C, a kill, a power cut, about 18 ms of every item written - leaves the whole new file
+            # under its name and the entry with the old file's size and sha256; the same line again brings the
+            # same lines, and without this the entry kept the old ones for good and the NAS refused the file.
+            # A stat and one sha256 of this one file: reached only by an item a stopped run had already
+            # written, and by the pull's empty answer for an item whose file holds GW2EI's lines alone (a few
+            # KB, asked twice) - never by an item written in the ordinary way, so the cost is nothing.
+            digest, size = sha256_of(path), path.stat().st_size
+            same = digest == before.get("sha256") and size == int(before.get("bytes") or 0)
+            written_at = before.get("written_at") if same else now
         else:
             digest, size, written_at = before.get("sha256"), int(before.get("bytes") or 0), before.get("written_at")
         sources: dict[str, Any] = {}
