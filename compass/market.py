@@ -1633,14 +1633,18 @@ class MarketRecorder:
 
     def _start_publishing(self) -> None:
         """Beside the sweeps, never in their way: a big copy waits while a sweep runs."""
-        from .published_parts import recorder_parts, start_publishing
+        from .published_parts import recorder_parts, start_keeping, start_publishing
 
         try:
             # The last two days on the recorder's own clock, the one its snapshot folders are named by.
             parts = recorder_parts(self.settings, today=lambda: self.clock.now().astimezone(_dt.timezone.utc).date())
-            parts += self._keeper_parts()
-            self.publishing = start_publishing(self.settings, "recorder", parts,
+            keeping = self._keeper_parts()
+            self.publishing = start_publishing(self.settings, "recorder", parts + keeping,
                                                log=self.log, may_go_on=lambda: not self.doing)
+            if self.publishing is None:
+                # No mirror is named: the keeper's parts on a worker of their own (block 40, section 1j; the block-36
+                # check's Finding 3) - the recorder keeps its records whether or not it publishes a mirror.
+                self.publishing = start_keeping(self.settings, keeping, keeper=self.keeper, log=self.log)
             if self.publishing is not None and self.keeper is not None:
                 self.keeper.stop = self.publishing.publisher.stop
         except Exception as exc:  # noqa: BLE001 - publishing is never why the recorder does not start

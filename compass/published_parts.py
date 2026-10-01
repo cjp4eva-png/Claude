@@ -322,6 +322,33 @@ def start_publishing(settings: Any, program: str, parts: list[Part], *, log: Any
     return worker
 
 
+class KeeperOnly:
+    """What a worker of the keeper's parts alone asks of its publisher: the program's name and its stop - the keeper
+    publishes each part itself (``Part.keeper``) - and no health of a mirror there is not."""
+
+    def __init__(self, keeper: Any, program: str) -> None:
+        self.keeper = keeper
+        self.program = program
+        self.stop = keeper.stop
+
+    def to_health(self) -> dict[str, Any] | None:
+        return None
+
+
+def start_keeping(settings: Any, parts: list[Part], *, keeper: Any, log: Any) -> PublishWorker | None:
+    """The keeper's parts on a worker of their own, for a recorder whose settings name a keeper folder and no mirror
+    (block 40, section 1j; the block-36 check's Finding 3): the parts rode on the publishing worker alone, which is
+    not started without a mirror, so such a recorder said "the keeper has not been to the NAS yet" for ever and kept
+    nothing.  None where there is nothing to keep, or this PC only views (a viewer keeps nothing)."""
+    from .viewer import is_viewer
+
+    if keeper is None or not parts or is_viewer(settings):
+        return None
+    worker = PublishWorker(KeeperOnly(keeper, "recorder"), parts, log=log)
+    worker.start()
+    return worker
+
+
 def _state_folder(program: str) -> str:
     return {"recorder": "market", "refresh": "refresh", "puller": "gw2app"}.get(program, program)
 
@@ -333,4 +360,4 @@ def publishing_health(worker: PublishWorker | None) -> dict[str, Any] | None:
 __all__ = ["recorder_parts", "refresh_parts", "puller_parts", "WrittenPages", "start_publishing",
            "publishing_health", "OWNER_FOLDERS", "OWNER_FILES", "OWNER_ELSEWHERE", "RECENT_KINDS", "WHOLE_KINDS",
            "KIND_DAYS", "days_of", "KARMA_PUBLISHED", "POSITIONS_PUBLISHED", "POSITIONS_DAYS", "keeper_parts",
-           "keeper_listings", "KEEPER_LANE", "KEEPER_EVERY", "KEPT_OWN", "KEPT_MARKET"]
+           "keeper_listings", "KEEPER_LANE", "KEEPER_EVERY", "KEPT_OWN", "KEPT_MARKET", "start_keeping", "KeeperOnly"]

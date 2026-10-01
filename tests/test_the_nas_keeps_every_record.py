@@ -582,7 +582,10 @@ class TheWorkerAndTheParts(unittest.TestCase):
 
         body = inspect.getsource(market.MarketRecorder._start_publishing) if hasattr(market, "MarketRecorder") else \
             (Path(market.__file__).read_text(encoding="utf-8"))
-        self.assertIn("parts += self._keeper_parts()", body)
+        self.assertIn("keeping = self._keeper_parts()", body)
+        self.assertIn('start_publishing(self.settings, "recorder", parts + keeping,', body)
+        # ...and on a worker of their own where no mirror is named (block 40, section 1j).
+        self.assertIn("self.publishing = start_keeping(self.settings, keeping, keeper=self.keeper, log=self.log)", body)
         self.assertIn('"keeper": self._keeper_health(),', Path(market.__file__).read_text(encoding="utf-8"))
 
 
