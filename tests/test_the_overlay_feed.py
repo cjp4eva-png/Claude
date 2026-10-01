@@ -13,9 +13,11 @@ from __future__ import annotations
 
 import base64
 import collections
+import contextlib
 import datetime as _dt
 import json
 import logging
+import os
 import statistics
 import threading
 import time
@@ -235,10 +237,67 @@ def a_run_of_175_kills() -> AWorld:
     return world
 
 
+@contextlib.contextmanager
+def the_environment(**said: str | None):
+    """Variables set (or, with None, taken away) for the length of a test, then put back as they were."""
+    before = {name: os.environ.get(name) for name in said}
+    try:
+        for name, value in said.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+        yield
+    finally:
+        for name, value in before.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+
+
 class ThePortNote(unittest.TestCase):
     def setUp(self) -> None:
         self.root = temp_root()
         self.settings = make_settings(self.root)
+
+    def test_the_same_note_is_written_in_the_add_ons_own_folder_and_goes_with_the_window(self) -> None:
+        """His 95 (overlay 1b, section 3): the add-on reads only its own folder, never Compass's settings."""
+        folder = self.root / "Documents" / "Guild Wars 2" / "addons" / "compass-overlay"
+        with the_environment(COMPASS_OVERLAY_DIR=str(folder), COMPASS_PATHS_ONLY_UNDER=str(self.root)):
+            self.assertEqual((folder / "compass-window.json", ""), overlay.addon_note_path())
+            said = overlay.write_note(self.settings, 53394, pid=4242, machine="chino-desktop")
+            self.assertTrue(folder.is_dir(), "the folder made when it is missing")
+            self.assertEqual(said, json.loads((folder / "compass-window.json").read_text(encoding="utf-8")))
+            self.assertEqual(said, json.loads(overlay.note_path(self.settings).read_text(encoding="utf-8")))
+            self.assertEqual(["machine", "pid", "port", "started_at"], sorted(said), "the note's shape unchanged")
+            self.assertFalse(overlay.remove_note(self.settings, pid=1111), "another window's notes stay")
+            self.assertTrue((folder / "compass-window.json").is_file())
+            self.assertTrue(overlay.remove_note(self.settings, pid=4242))
+            self.assertFalse((folder / "compass-window.json").exists(), "removed at the exit with the other")
+            self.assertFalse(overlay.note_path(self.settings).exists())
+
+    def test_while_the_tests_run_his_documents_are_never_written_and_the_log_says_so_once(self) -> None:
+        with the_environment(COMPASS_OVERLAY_DIR=None, COMPASS_PATHS_ONLY_UNDER=str(self.root)):
+            self.assertEqual((None, "no folder of his is written while the tests run"), overlay.addon_note_path())
+            with self.assertLogs("gw2api.window", level="INFO") as said:
+                overlay.write_note(self.settings, 53394)
+            self.assertEqual(["the overlay's port note is not written in the add-on's folder: no folder of his is "
+                              "written while the tests run"], [r.getMessage() for r in said.records])
+            self.assertTrue(overlay.note_path(self.settings).is_file(), "the state note is still written")
+        with the_environment(COMPASS_OVERLAY_DIR=str(self.root.parent / "elsewhere"),
+                             COMPASS_PATHS_ONLY_UNDER=str(self.root)):
+            self.assertIsNone(overlay.addon_note_path()[0], "a folder outside the guard's is refused")
+
+    def test_a_folder_that_cannot_be_written_is_one_line_in_the_log_and_the_window_goes_on(self) -> None:
+        (self.root / "a-file").write_text("not a folder", encoding="utf-8")
+        with the_environment(COMPASS_OVERLAY_DIR=str(self.root / "a-file" / "compass-overlay"),
+                             COMPASS_PATHS_ONLY_UNDER=str(self.root)):
+            with self.assertLogs("gw2api.window", level="INFO") as said:
+                written = overlay.write_note(self.settings, 53394)
+            self.assertEqual(1, len(said.records))
+            self.assertIn("could not be written in the add-on's folder", said.records[0].getMessage())
+            self.assertEqual(written, json.loads(overlay.note_path(self.settings).read_text(encoding="utf-8")))
 
     def test_it_is_written_beside_the_windows_other_files_and_says_the_port(self) -> None:
         said = overlay.write_note(self.settings, 53394, machine="chino-desktop")

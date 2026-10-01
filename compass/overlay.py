@@ -11,6 +11,9 @@ Two things here make that possible:
   has - the moment it serves, beside its other window files, and removes it when it closes.  The
   add-on reads the port there.  The port is chosen once per start, so "every port change" is every
   start; a note another window wrote is never removed by this one (``remove_note`` checks the pid).
+  Since overlay 1b the same note is also written in the add-on's own folder,
+  ``Documents\\Guild Wars 2\\addons\\compass-overlay\\compass-window.json``, and that is the one the
+  add-on reads: it never opens Compass's settings file to find the state folder.
 
 * THE FEED.  ``GET /api/overlay`` answers from what this window already holds, kept once a second
   by a thread of its own (:class:`Feed`) and never worked out on the request: the request only
@@ -65,16 +68,64 @@ NOTE_FILENAME = "window.json"
 #: The window's own folder under the state directory (compass.window: ``state_path(settings, "window", ...)``).
 WINDOW_DIRNAME = "window"
 
+#: THE NOTE IN THE ADD-ON'S OWN FOLDER (overlay 1b, section 3): the same note, also written where the add-on
+#: keeps its log and its settings - ``Documents\Guild Wars 2\addons\compass-overlay\compass-window.json`` -
+#: so the add-on reads only its own folder and never opens Compass's settings file (which holds his API key
+#: and DRF token) to learn where the state folder is.
+ADDON_UNDER_DOCUMENTS = ("Guild Wars 2", "addons", "compass-overlay")
+ADDON_NOTE_FILENAME = "compass-window.json"
+#: Names the add-on's folder instead (the add-on reads the same variable): the tests' and the truths' hook,
+#: never set on his PCs.
+ADDON_DIR_ENV = "COMPASS_OVERLAY_DIR"
+
 
 def note_path(settings: Any) -> Path:
     """Where the port note lives: ``<state directory>/window/window.json``."""
     return Path(settings.storage.state_directory) / WINDOW_DIRNAME / NOTE_FILENAME
 
 
+def addon_note_path() -> tuple[Path | None, str]:
+    """Where the add-on reads the port note - ``<its own folder>\\compass-window.json`` - and, when there is
+    none, why.  Its own folder is ``COMPASS_OVERLAY_DIR`` when that is set, else
+    ``Guild Wars 2\\addons\\compass-overlay`` under his Documents, found as the add-on finds it (Windows' own
+    known folder, ``compass.karma.record.documents_folder``).  While the tests run (the one path guard,
+    gw2api.settings.PATHS_ONLY_UNDER_ENV) only a folder the variable names inside the guard's folder is
+    used: his own Documents is never written by a test."""
+    from gw2api.settings import PATHS_ONLY_UNDER_ENV
+
+    named = os.environ.get(ADDON_DIR_ENV, "").strip()
+    guard = os.environ.get(PATHS_ONLY_UNDER_ENV, "").strip()
+    if named:
+        folder = Path(named)
+        if guard:
+            inside = Path(guard).resolve()
+            if folder.resolve() != inside and inside not in folder.resolve().parents:
+                return None, f"{folder} is outside {inside}, the only folder written while the tests run"
+        return folder / ADDON_NOTE_FILENAME, ""
+    if guard:
+        return None, "no folder of his is written while the tests run"
+    from .karma.record import documents_folder
+
+    documents = documents_folder()
+    if documents is None:
+        return None, "his Documents folder could not be found"
+    return documents.joinpath(*ADDON_UNDER_DOCUMENTS) / ADDON_NOTE_FILENAME, ""
+
+
+def _say(line: str) -> None:
+    """One line in the window's log (the window's own logger)."""
+    from gw2api.observability import get_logger
+
+    get_logger("window").info("%s", line)
+
+
 def write_note(settings: Any, port: int, *, pid: int | None = None, started_at: str | None = None,
                machine: str | None = None) -> dict[str, Any]:
     """The note, written whole (a reader never sees half of it): the pid, the port, when this window
-    started and the PC's name.  Returns what was written."""
+    started and the PC's name - beside the window's other files, and the same note in the add-on's own
+    folder (made when it is missing).  When that folder cannot be found or written the window's log says
+    so in one line and the window goes on: the state note is written first and stays.  Returns what was
+    written."""
     from gw2api.storage import write_json_atomically
 
     if machine is None:
@@ -87,14 +138,19 @@ def write_note(settings: Any, port: int, *, pid: int | None = None, started_at: 
     path = note_path(settings)
     path.parent.mkdir(parents=True, exist_ok=True)
     write_json_atomically(path, said)
+    there, why = addon_note_path()
+    if there is None:
+        _say(f"the overlay's port note is not written in the add-on's folder: {why}")
+        return said
+    try:
+        there.parent.mkdir(parents=True, exist_ok=True)
+        write_json_atomically(there, said)
+    except Exception as exc:  # noqa: BLE001 - the add-on's copy is never why a window does not open
+        _say(f"the overlay's port note could not be written in the add-on's folder {there.parent}: {exc}")
     return said
 
 
-def remove_note(settings: Any, *, pid: int | None = None) -> bool:
-    """The note removed at the window's exit - only when it is this window's own (its pid): a second
-    window opened later wrote its own note, and the first one closing must not take it away."""
-    path = note_path(settings)
-    mine = int(pid if pid is not None else os.getpid())
+def _remove_if_mine(path: Path, mine: int) -> bool:
     try:
         said = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -106,6 +162,21 @@ def remove_note(settings: Any, *, pid: int | None = None) -> bool:
     except OSError:
         return False
     return True
+
+
+def remove_note(settings: Any, *, pid: int | None = None) -> bool:
+    """The note removed at the window's exit - only when it is this window's own (its pid): a second
+    window opened later wrote its own note, and the first one closing must not take it away.  The copy in
+    the add-on's folder goes the same way.  True when the state note was this window's and is gone."""
+    mine = int(pid if pid is not None else os.getpid())
+    removed = _remove_if_mine(note_path(settings), mine)
+    there, _ = addon_note_path()
+    if there is not None:
+        try:
+            _remove_if_mine(there, mine)
+        except Exception:  # noqa: BLE001 - never why a window does not close
+            pass
+    return removed
 
 
 # ---------------------------------------------------------------- the appointment --
@@ -909,7 +980,8 @@ class Feed:
 KR_ITEM_ID = 86374
 
 
-__all__ = ["NOTE_FILENAME", "note_path", "write_note", "remove_note", "next_start", "next_appointment",
+__all__ = ["NOTE_FILENAME", "note_path", "write_note", "remove_note", "addon_note_path", "ADDON_NOTE_FILENAME",
+           "ADDON_UNDER_DOCUMENTS", "ADDON_DIR_ENV", "next_start", "next_appointment",
            "an_appointment", "needed_appointment", "when_words",
            "waypoints", "target_in_metres", "run_of", "cell_words", "newest_kill", "local_midnight", "judge_drop",
            "unlock_answer", "coins", "UnlockRows", "Icons", "Feed", "KEEP_SECONDS", "ICON_PX", "NOT_AN_APPOINTMENT",
