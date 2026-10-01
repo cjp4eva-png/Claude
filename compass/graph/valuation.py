@@ -375,7 +375,7 @@ class Graph:
         ones are read only and are shared; nothing costed is, because every memo
         was worked out from the part that has just moved.
         """
-        return Graph(self.reference, market if market is not None else self.market,
+        made = Graph(self.reference, market if market is not None else self.market,
                      account if account is not None else self.account,
                      curated=self.curated, places=self.places, research=self.research,
                      promotions=self.promotions, drops=self.drops, salvage=self.salvage,
@@ -384,6 +384,10 @@ class Graph:
                      currency_overrides=self.currency_overrides,
                      yours=self.yours, disagreements=self.disagreements,
                      max_depth=self.max_depth, journal=self.journal)
+        # The folder its reference data was read from goes with it (block 40, section 1c).
+        if getattr(self, "reference_dir", ""):
+            made.reference_dir = self.reference_dir
+        return made
 
     def account_changed(self, account: "AccountState | None") -> None:
         """A newer read of the account.

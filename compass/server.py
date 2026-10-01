@@ -1764,7 +1764,7 @@ class AppState:
                 payload: dict[str, Any] = {"error": f"no item with id {item_id}"}
             else:
                 with self._engine_lock:
-                    payload = getmore_payload(graph, item, quantity)
+                    payload = getmore_payload(graph, item, quantity, reference_dir=self.settings.reference.directory)
                     # Working out what a currency is worth walks a value route for it,
                     # so pricing all 79 costs a couple of minutes.  Only the ones this
                     # answer actually pays in are worked out, and only when their own
@@ -1773,7 +1773,8 @@ class AppState:
                     stale = stale_currencies(graph, currencies_paid_in(payload, graph))
                     if stale:
                         self._price_currencies(graph, stale)
-                        payload = getmore_payload(graph, item, quantity)
+                        payload = getmore_payload(graph, item, quantity,
+                                                  reference_dir=self.settings.reference.directory)
                 payload["seconds"] = round(time.monotonic() - started, 1)
                 self.log.info("get more worked out item=%s qty=%s seconds=%.1f", item.name, quantity, time.monotonic() - started)
         except Exception as exc:  # noqa: BLE001 - the tab shows the message rather than spinning for ever
@@ -7208,8 +7209,10 @@ def currencies_paid_in(payload: dict[str, Any], graph: Graph) -> set[int]:
     return found
 
 
-def getmore_payload(graph: Graph, item: Item, quantity: int) -> dict[str, Any]:
-    """The Get more tab: the cost engine's answer for obtaining ``quantity`` more.
+def getmore_payload(graph: Graph, item: Item, quantity: int, *,
+                    reference_dir: str | Path | None = None) -> dict[str, Any]:
+    """The Get more tab: the cost engine's answer for obtaining ``quantity`` more.  ``reference_dir``: the
+    window's own reference folder, handed in (block 40, section 1c).
 
     The units already held are deliberately not set against the need - the question
     the tab asks is how to get *more* - but everything else owned still counts,
@@ -7289,25 +7292,26 @@ def getmore_payload(graph: Graph, item: Item, quantity: int) -> dict[str, Any]:
     if cheapest.get("true_cost") is None and cheapest.get("kind") == "unknown":
         # Only the one lookup may say Compass does not know (block 11, section
         # 1), and Get more had its own way of saying it.
-        cheapest["known_ways"] = _ways_anyone_knows(graph, item)
+        cheapest["known_ways"] = _ways_anyone_knows(graph, item, reference_dir)
     return {"quantity": quantity, "held": graph.account.owned(item.id) if graph.account is not None else None,
             "yields": yields, "cheapest": cheapest, "fastest": fastest, "others": others,
             "ways_on_record": on_record, "yours": mine, "disagreement": disagreement,
             "notes": list(result.notes)}
 
 
-def _ways_anyone_knows(graph: Graph, item: Item) -> list[str]:
+def _ways_anyone_knows(graph: Graph, item: Item, reference_dir: str | Path | None = None) -> list[str]:
     """Every way any source on his disk knows of getting this, in words.
 
     Get more printed "no known way" whenever the cost model had no gold figure,
     which is a different question: the lookup of block 11, section 1 asks every
-    source and the box says what they answer.
+    source and the box says what they answer.  In the folder the window's own settings name, handed in - never
+    a settings file looked for on its own (block 40, section 1c).
     """
     try:
         from .everywhere import Everywhere
         from .projects.plan import _reference_folder
 
-        look = Everywhere(reference_dir=_reference_folder(graph), graph=graph,
+        look = Everywhere(reference_dir=reference_dir or _reference_folder(graph), graph=graph,
                           curated=getattr(graph, "curated", None),
                           recipes=getattr(graph, "yours", None),
                           account=getattr(graph, "account", None))

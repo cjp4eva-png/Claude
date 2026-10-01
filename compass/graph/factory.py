@@ -71,10 +71,16 @@ def build_graph(settings: Settings) -> Graph:
     rates = CurrencyRates.load(rates_path(settings))
     yours = RecipeBook.load(settings.storage.state_directory)
     disagreements = Disagreements.load(settings.storage.state_directory)
-    return Graph(reference, market, account, curated=curated, places=places, research=research, promotions=promotions, drops=drops,
-                 salvage=salvage, pact=pact, vault=vault, gw2app=gw2app, currency_rates=rates, yours=yours, disagreements=disagreements,
-                 currency_overrides=settings.graph.currency_values,
-                 journal=state_path(settings, "graph", "pays-for-itself.jsonl"))
+    graph = Graph(reference, market, account, curated=curated, places=places, research=research, promotions=promotions,
+                  drops=drops, salvage=salvage, pact=pact, vault=vault, gw2app=gw2app, currency_rates=rates, yours=yours,
+                  disagreements=disagreements, currency_overrides=settings.graph.currency_values,
+                  journal=state_path(settings, "graph", "pays-for-itself.jsonl"))
+    # The folder its reference data was read from, from the settings the program was given: whatever asks a graph
+    # where its data lives (projects.plan._reference_folder) is answered from these settings and never looks for a
+    # settings file of its own - a window given --config read his config.local.json from the default place for the
+    # Item tab's Get more (block 40, section 1c; the check of f77132c, Finding 4).
+    graph.reference_dir = str(settings.reference.directory)
+    return graph
 
 
 #: A currency whose spent prices moved is worked out again at most this often
