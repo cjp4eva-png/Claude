@@ -272,7 +272,8 @@ class Questions:
                  lambda a: self.look.market(_text(a, "item"))),
             Tool("drops", "My drops",
                  "Compass's drop record, as the Drops tab judges it: for a day or a range of days, and optionally one "
-                 "character, one map or one item. Days are YYYY-MM-DD; leave out for today.",
+                 "character, one map or one item. Days are YYYY-MM-DD; leave out for today, or with an item for every "
+                 "recorded day.",
                  {"type": "object", "properties": {
                      **text("day", "the first day, YYYY-MM-DD; today when left out"),
                      **text("until", "the last day, YYYY-MM-DD"),

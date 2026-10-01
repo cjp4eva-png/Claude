@@ -1164,11 +1164,16 @@ class LookUps:
         waiting = self._not_loaded()
         if waiting:
             return waiting
-        screen = self.state.drops_screen(since=day, until=until or day, search=item)
+        # A day asked for is that day's rows only (block 40, section 1d; the check of f77132c, Finding 7): with an
+        # item, the tab's own search looks across every recorded day unless its dates are set, and the phone
+        # answered 106 Box of Lab Equipment rows of 10 to 29 September when asked for 20 September.  Every recorded
+        # day only when no day is asked, and the answer says so.
+        dates_set = bool(day or until)
+        screen = self.state.drops_screen(since=day, until=until or day, search=item, dates_set=dates_set)
         deadline = time.monotonic() + 25
         while screen.get("working") and time.monotonic() < deadline:
             time.sleep(0.5)
-            screen = self.state.drops_screen(since=day, until=until or day, search=item)
+            screen = self.state.drops_screen(since=day, until=until or day, search=item, dates_set=dates_set)
         from ..screens.drops import KIND_DROP
 
         rows = []
@@ -1192,16 +1197,20 @@ class LookUps:
         drops_only = [r for r in rows if r["section"] == "drop"]
         since, until = screen.get("since") or day or "today", screen.get("until") or ""
         span = f"{since} to {until}" if until and until != since else since
-        others = sorted({r["section"] for r in rows if r["section"] != "drop"})
+        if screen.get("searched"):
+            span = f"every recorded day, {span},"
         spoken = [f"Compass's drop record for {span} has {_counted(len(drops_only), 'drop')}"]
         if len(rows) > len(drops_only):
-            spoken.append(f"It also has {len(rows) - len(drops_only):,} other lines: {words.listed(others)}")
+            from ..words import counted
+
+            spoken.append(f"It also has {counted(len(rows) - len(drops_only), 'other line')}: "
+                          f"{_by_their_own_verbs(r for r in rows if r['section'] != 'drop')}")
         worth = [r for r in drops_only if isinstance(r.get("worth"), (int, float))]
         if worth:
             spoken.append(f"The drops are worth about {words.gold(sum(r['worth'] for r in worth))} at Compass's prices")
             biggest = sorted(worth, key=lambda r: -r["worth"])[:3]
-            spoken.append("The biggest are " + words.listed([f"{r['thing']} for {words.gold(r['worth'])}"
-                                                            for r in biggest]))
+            spoken.append(("The biggest is " if len(biggest) == 1 else "The biggest are ")
+                          + words.listed([f"{r['thing']} for {words.gold(r['worth'])}" for r in biggest]))
         elif not rows:
             spoken.append("Nothing in Compass's drop record matches")
         return _answer(spoken, rows, [], read={"drops": words.plain(str(screen.get("subline") or ""))},
@@ -1228,6 +1237,39 @@ class LookUps:
 
 
 # -------------------------------------------------------------- small helpers --
+
+#: The verbs a Drops row's own words begin with where they carry no "verb:" - "bought 100 on the trading post ...",
+#: "sold to a vendor", "spent 1,250 Ursus Oblige", "dropped".
+_FIRST_WORD_VERBS = frozenset({"bought", "sold", "spent", "moved", "dropped", "swapped", "salvaged", "forged",
+                               "crafted", "made", "listed", "collected", "opened", "used"})
+
+
+def own_verb(row: Mapping[str, Any]) -> str:
+    """The verb a row of the Drops tab says itself with (block 40, section 1d): "opened" of "opened: it gave Ursus
+    Oblige", "used" of "used: it went into the Mystic Forge", "bought" of "bought 100 on the trading post"; the row's
+    kind where its words carry no verb ("the feed does not say where it came from")."""
+    said = str(row.get("from") or "").strip()
+    head, colon, _ = said.partition(": ")
+    if colon and head.isalpha():
+        return head
+    first = said.split(" ", 1)[0] if said else ""
+    if first in _FIRST_WORD_VERBS:
+        return first
+    return str(row.get("section") or row.get("kind") or "other")
+
+
+def _by_their_own_verbs(rows: Iterable[Mapping[str, Any]]) -> str:
+    """"40 opened, 16 used": the drop record's other lines counted by the verbs they say themselves with, the most
+    first (block 40, section 1d; the check of f77132c, Finding 7: "It also has 56 other lines: used." over rows that
+    each said "opened: it gave ..."); three at most in one breath."""
+    counts: dict[str, int] = {}
+    for row in rows:
+        verb = own_verb(row)
+        counts[verb] = counts.get(verb, 0) + 1
+    said = [f"{n:,} {verb}" for verb, n in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))]
+    shown, rest = said[:words.MOST_LISTED], len(said) - words.MOST_LISTED
+    return ", ".join(shown) + (f" and {rest:,} more" if rest > 0 else "")
+
 
 def _a(noun: str) -> str:
     return "an" if str(noun)[:1].lower() in "aeiou" else "a"
