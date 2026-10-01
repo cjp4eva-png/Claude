@@ -1447,11 +1447,29 @@ python -m compass mcp
 
 answers questions for the Claude app: a Model Context Protocol server over
 standard input and output, started by the app itself from `.mcp.json` in the
-chat's folder, never by hand. Nine tools, each answering in plain words to be
-read aloud and then in rows: what to do today, how the projects stand, the
-next steps of one, a plan for a goal that is not a project (never saved), what
-you hold of an item and where, where you are, the market, the health of the
-programs, and what the Item screen says about an item. Every tool only reads:
+chat's folder, never by hand. 18 tools, each answering in plain words to be
+read aloud and then in rows:
+
+- `whats_next_today` - What do I do today
+- `project_status` - How are my projects
+- `next_steps` - Next steps on a project
+- `plan_goal` - Plan a goal that is not a project
+- `do_i_hold` - Do I hold this
+- `where_am_i` - Where am I
+- `market_now` - What is the market doing
+- `health` - Is Compass working
+- `about_item` - Tell me about an item
+- `account` - Anything about my account
+- `find` - Find anything by name
+- `item` - Everything about one item
+- `trades` - My trading post trades
+- `market` - The market for an item
+- `drops` - My drops
+- `unlock` - What do I need to unlock this
+- `story` - My story progress
+- `game_api` - Read any address of the game's API
+
+Every tool only reads:
 the data it answers from sits on a copy of the state folder that goes when
 the server goes, and it holds no API key. `tools\ask_compass.py` asks it a
 question by hand.
@@ -1464,7 +1482,7 @@ python -m compass door status
 python -m compass door run
 ```
 
-**The door** is the same nine questions over HTTP, for the claude.ai site and
+**The door** is the same 18 questions over HTTP, for the claude.ai site and
 its phone app, on this computer only: it listens on 127.0.0.1:8800 and
 nowhere else, and nothing in Compass writes, installs or starts a tunnel to
 it. `door setup` turns it on in its own file, `state\door\door.json` - nothing
