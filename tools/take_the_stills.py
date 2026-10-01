@@ -285,6 +285,14 @@ DO_NEXT_SAYS_WHY = ("Array.from(document.querySelectorAll('#cc-actions .placehol
 #: Where the Projects stills go in SHOTS, one per plan the store holds (the_shots).
 PROJECTS = ("projects", "", "", "")
 
+#: The Drops tab is drawn when its own line above the days says how many rows it shows - "2 shown today · ..." - and
+#: that many are on the page, or the 300 its fold shows of a longer day (block 40, section 1h; the block-35 check's
+#: Finding 9: the tool waited 7 minutes, 427.7 s, on a day of fewer than 4 rows, for a fourth row that never came).
+DROPS_DRAWN = ("(() => { const c = document.getElementById('drops-count');"
+               " const m = c && /^([0-9,]+) shown /.exec(c.textContent || ''); if (!m) return false;"
+               " const n = parseInt(m[1].replace(/,/g, ''), 10);"
+               " return document.querySelectorAll('#drops-rows .drow').length >= Math.min(n, 300); })()")
+
 #: (file name, url, what to do once it is open, what says it is ready)
 SHOTS = [
     ("1-command-center.png", "/", """
@@ -307,7 +315,7 @@ SHOTS = [
     ("6-drops.png", "/", """
         window.compassScreens.show("drops");
         if (window.compassDrops && window.compassDrops.open) window.compassDrops.open();
-     """, "document.querySelectorAll('#drops .drow').length > 3 && " + SETTLED),
+     """, DROPS_DRAWN + " && " + SETTLED),
     # The Diminishing returns tab (block DR1, section 4): its top panel and the characters table.
     ("7-diminishing-returns.png", "/diminishing-returns", """
         window.compassScreens.show("returns");
