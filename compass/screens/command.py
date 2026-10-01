@@ -767,6 +767,24 @@ def _when_the_meta_runs(line: Any, now: _dt.datetime, events: Mapping[str, Mappi
     return _the_meta_s_clock(line, now, events)[0]
 
 
+def _the_entry_s_clock(event: Mapping[str, Any], now: _dt.datetime) -> str:
+    """"on now, every 3 hours" while a run of the entry is on, then "next at 20:00, every 3 hours": a pinned row's
+    words, and a plan row's that names its event - through the rule the meta rows and the overlay's "Next" count
+    from (``compass.overlay.run_or_next``: the run is on from its start to its start plus the schedule's duration),
+    never a clock of their own.  His pinned Convergence said "next at 17:00, every 3 hours" at 17:05, in its run,
+    while the overlay drew "now" (block 40, section 1a; the check of f77132c, Finding 2)."""
+    from ..overlay import run_or_next
+    from ..sources.estreya import how_often
+
+    clock = run_or_next(event, now)
+    if clock is None:
+        return NO_TIME
+    start, on = clock
+    said = "on now" if on else f"next at {start.astimezone():%H:%M}"
+    often = how_often(event)
+    return f"{said}, {often}" if often else said
+
+
 def appointments(store: ProjectStore, plans: Mapping[str, Plan], mine: Any,
                  events: Mapping[str, Mapping[str, Any]] | None = None,
                  now: _dt.datetime | None = None, reading: bool = False,
@@ -808,7 +826,7 @@ def appointments(store: ProjectStore, plans: Mapping[str, Plan], mine: Any,
             # "schedule": the schedule's entry the row's time is worked out from (the overlay's "Next" counts from
             # the same one, block 38, section 4); "" where the time is the plan's own.
             needed.append({"what": name, "project": project.name,
-                           "when": when_words(event, now),
+                           "when": _the_entry_s_clock(event, now),
                            "where": where, "waypoint": code,
                            "why": f"{project.name} needs {line.step}", "schedule": name})
     # The metas his plans actually need, from the rows themselves: a material
@@ -853,7 +871,7 @@ def appointments(store: ProjectStore, plans: Mapping[str, Plan], mine: Any,
         where, code = where_words(event)
         where = the_games_map_name(code, reference_dir, where)
         row = {"id": pin.id, "what": pin.what, "kind": pin.kind,
-               "when": when_words(event, now) if event else _no_time_for(pin, lists),
+               "when": _the_entry_s_clock(event, now) if event else _no_time_for(pin, lists),
                "where": where, "waypoint": code, "schedule": timed_by}
         # ...and the game's own tick for it, read the way the checklist reads it.
         if pin.kind in ("world boss", "map chest") and ":" in str(pin.key or ""):
