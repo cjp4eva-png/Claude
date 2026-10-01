@@ -60,13 +60,12 @@ class TheLinesDate(unittest.TestCase):
         study = a_study(addon_first=addon, log_kills={"Don Rámón": [(IMPORTED, 1, "x")]})
         self.assertEqual(study.addon_since, study.kill_counts_since)
 
-    def test_with_neither_no_since_and_never_an_empty_date(self) -> None:
+    def test_with_neither_no_kill_is_counted_so_the_tab_shows_no_table(self) -> None:
+        # No date, and no kill counted: the two read the same records, so the table - and its line with its date -
+        # is never built without one (block 37, section 5: the line for this case could never show, and is gone).
         study = a_study(addon_first=None, log_kills={})
         self.assertIsNone(study.kill_counts_since)
-        table = returns.table(SimpleNamespace(table_rows=lambda now: [], kill_counts_since=None), IMPORTED)
-        self.assertEqual("Every character that has had {KR}drop: how its last run ended and what it has done since.",
-                         table["subline"])
-        self.assertEqual(returns.TABLE_SUBLINE_NO_KILLS, table["subline"])
+        self.assertFalse(study.kills_counted())
 
 
 class ThePhonesMinutes(unittest.TestCase):

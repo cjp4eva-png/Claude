@@ -2267,9 +2267,17 @@ def cmd_check(args: argparse.Namespace) -> int:
         if answer.question.disagrees_with_the_brief:
             print(f"       note:  {answer.question.disagrees_with_the_brief}")
     print()
-    print(f"{OK if not bad else BAD} {counted(len(contracts), 'contract')}, {passed} of {counted(len(answers), 'question')} answered as written down."
-          + ("" if not bad else f"  {counted(bad, 'need')} attention."))
+    print(check_summary(len(contracts), passed, len(answers), bad))
     return 0 if not bad else 1
+
+
+def check_summary(contracts: int, passed: int, questions: int, bad: int) -> str:
+    """check's last line: "[ ok ] 32 contracts, 52 of 52 questions answered as written down.", and with any that
+    failed "[fail] ...  1 needs attention." / "2 need attention." - the verb agreeing with the count (block 37,
+    section 5; the check of f5bae75, Finding 7: it said "1 need" and "2 needs")."""
+    said = (f"{OK if not bad else BAD} {counted(contracts, 'contract')}, {passed} of {counted(questions, 'question')} "
+            f"answered as written down.")
+    return said if not bad else f"{said}  {bad:,} {agreeing(bad, 'needs', 'need')} attention."
 
 
 def contract_verdict(name: str, counts: dict, line: str,

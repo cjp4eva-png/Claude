@@ -30,9 +30,6 @@ FRESH = "Full is about one drop for each kill, before the rate wears down."
 CAPTION = "This run, 25 kills at a time"
 TABLE_SUBLINE = ("Every character that has had {KR}drop, or has killed anything since {since}: how its last run "
                  "ended and what it has done since.")
-#: ...with no kill count on any record: never an empty date (block 36, section 4; the check of cef1e4f, Finding 13:
-#: "... or has killed anything since : how its last run ended ...").
-TABLE_SUBLINE_NO_KILLS = "Every character that has had {KR}drop: how its last run ended and what it has done since."
 TABLE_HEADERS = ("Character", "Last run", "How it ended", "The whole run", "Since then")
 DOT = " · "
 
@@ -160,9 +157,12 @@ def table(study: Study, now: float) -> dict[str, Any]:
     """Every character with a drop ever or a kill since the add-on's first day: how its last run
     ended and what it has done since - at most eight rows, the rest in a fold that opens in place."""
     rows = [table_row(r) for r in study.table_rows(now)]
+    # Built only once a kill is counted - before that the tab says NO_KILL_COUNTED_YET and shows no table - and
+    # kills are counted exactly when the records name a day they are counted since, so the date is always there
+    # (block 36, section 4: never "since :"; the line for no kill count at all, which could never show, is gone:
+    # block 37, section 5).
     since = study.kill_counts_since
-    return {"subline": (TABLE_SUBLINE.format(KR="{KR}", since=day_hhmm(since)) if since is not None
-                        else TABLE_SUBLINE_NO_KILLS.format(KR="{KR}")),
+    return {"subline": TABLE_SUBLINE.format(KR="{KR}", since=day_hhmm(since)),
             "headers": list(TABLE_HEADERS), "rows": rows, "shown": TABLE_SHOWN,
             "fold": more(len(rows) - TABLE_SHOWN, "character") if len(rows) > TABLE_SHOWN else ""}
 
@@ -314,7 +314,7 @@ def character_page(study: Study, name: str, now: float | None = None) -> dict[st
             "icons": icons(study), "as_of": now}
 
 
-__all__ = ["TITLE", "SUBLINE", "FRESH", "CAPTION", "TABLE_SUBLINE", "TABLE_SUBLINE_NO_KILLS", "TABLE_HEADERS", "page",
+__all__ = ["TITLE", "SUBLINE", "FRESH", "CAPTION", "TABLE_SUBLINE", "TABLE_HEADERS", "page",
            "top", "table",
            "table_row", "farming", "between", "bars", "icons", "num", "kills", "more", "percent", "creature_name",
            "by_map_and_creature", "character_page", "NO_SPECIES_NAME", "CREATURES_SHOWN"]

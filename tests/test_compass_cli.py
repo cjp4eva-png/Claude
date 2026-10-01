@@ -93,6 +93,14 @@ class CliTests(unittest.TestCase):
 
     # -- status / refresh ---------------------------------------------------------
 
+    def test_check_s_last_line_agrees_with_its_count(self) -> None:
+        # Block 37, section 5 (the check of f5bae75, Finding 7): "1 need attention" and "2 needs attention".
+        from compass.cli import check_summary
+
+        self.assertTrue(check_summary(32, 52, 52, 0).endswith("32 contracts, 52 of 52 questions answered as written down."))
+        self.assertTrue(check_summary(32, 51, 52, 1).endswith("answered as written down.  1 needs attention."))
+        self.assertTrue(check_summary(32, 51, 52, 2).endswith("answered as written down.  2 need attention."))
+
     def test_status_before_any_refresh_says_never_loaded(self) -> None:
         code, out, _ = self.run_cli("status")
         self.assertEqual(0, code)

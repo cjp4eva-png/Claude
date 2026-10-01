@@ -11,6 +11,7 @@ from __future__ import annotations
 import datetime as _dt
 import json
 import os
+import tempfile
 import threading
 import time
 import unittest
@@ -364,13 +365,24 @@ class ThirtyDaysOfWhatHeHoldsTests(Base):
     the prices, listings, listings-watch and exchange, as before; the trades whole."""
 
     DAYS = [(_dt.date(2026, 9, 25) - _dt.timedelta(days=n)).isoformat() for n in range(40)]
+    #: Each day's one snapshot file, under its kind and its day.  Short names for what these tests make (block 37,
+    #: section 5; the check of f5bae75, Finding 14): from a Temp folder 124 characters deep the mirror's landing
+    #: ".../compass-test-37_8jrph/published/archive/market/listings-watch/2026-09-24/010000-listings-watch.jsonl.gz
+    #: .publishing" was 260 characters, Windows' old limit, and two of these tests failed.  The mirror's own layout
+    #: (archive/market/<kind>/<day>/ and ".publishing") and the suite's run folder are not theirs to shorten.
+    SNAPSHOT = "s.gz"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.root = Path(tempfile.mkdtemp(prefix="p"))
+        self.mirror = Path(tempfile.mkdtemp(prefix="m"))
 
     def a_forty_day_archive(self):  # noqa: ANN201
         settings = make_settings(self.root)
         archive = Path(settings.storage.directory) / "market"
         for kind in ("prices", "listings", "listings-watch", "exchange", "transactions", "holdings", "account"):
             for day in self.DAYS:
-                write(archive / kind / day / f"010000-{kind}.jsonl.gz", day)
+                write(archive / kind / day / self.SNAPSHOT, day)
         return settings
 
     def days_in_the_mirror(self, kind: str) -> list[str]:
@@ -399,13 +411,13 @@ class ThirtyDaysOfWhatHeHoldsTests(Base):
         parts = {p.name: p for p in recorder_parts(settings, today=lambda: today["d"])}
         publisher = Publisher(self.mirror, self.root / "state", program="recorder", log=self.heard, machine="X")
         publisher.publish(parts["archive"])
-        oldest = self.mirror / "archive/market/holdings/2026-08-27/010000-holdings.jsonl.gz"
+        oldest = self.mirror / "archive/market/holdings/2026-08-27" / self.SNAPSHOT
         self.assertTrue(oldest.is_file())
         today["d"] = _dt.date(2026, 9, 26)
         state = publisher.publish(parts["archive"])
         self.assertFalse(oldest.exists(), "the 31st day back is gone")
-        self.assertFalse((self.mirror / "archive/market/account/2026-08-27/010000-account.jsonl.gz").exists())
-        self.assertTrue((self.mirror / "archive/market/holdings/2026-08-28/010000-holdings.jsonl.gz").is_file())
+        self.assertFalse((self.mirror / "archive/market/account/2026-08-27" / self.SNAPSHOT).exists())
+        self.assertTrue((self.mirror / "archive/market/holdings/2026-08-28" / self.SNAPSHOT).is_file())
         # holdings and account one day each, and prices, listings, listings-watch and exchange one each.
         self.assertEqual(6, state.removed)
 
@@ -413,7 +425,7 @@ class ThirtyDaysOfWhatHeHoldsTests(Base):
         settings = self.a_forty_day_archive()
         state = Path(settings.storage.state_directory)
         write(state / "market" / "series" / "folded.json", "{}")
-        write(state / "market" / "index" / "listings" / "010000-l.index.json", "{}")
+        write(state / "market" / "index" / "listings" / "i.json", "{}")
         write(state / "projects" / "projects.json", '{"projects": []}')
         publisher = Publisher(self.mirror, self.root / "state", program="recorder", log=self.heard, machine="X")
         copying, let_go = threading.Event(), threading.Event()
@@ -433,7 +445,7 @@ class ThirtyDaysOfWhatHeHoldsTests(Base):
         try:
             self.assertTrue(copying.wait(5))
             wanted = [self.mirror / "state/market/series/folded.json",
-                      self.mirror / "state/market/index/listings/010000-l.index.json",
+                      self.mirror / "state/market/index/listings/i.json",
                       self.mirror / "owner/projects/projects.json"]
             deadline = time.monotonic() + 10
             while not all(p.is_file() for p in wanted) and time.monotonic() < deadline:
