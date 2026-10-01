@@ -32,8 +32,9 @@ Two things here make that possible:
     kept until it ends ("seconds_to_start" 0: the add-on draws "now"); then his pinned appointment
     when no plan needs one; and only when none of the box's rows has a clock, the next timed event or
     boss of the schedule after the clock - with the Command Center's words for it ("next at 14:45,
-    every 2 hours"), its waypoint and link, whether it is on his map, and where on his map in the
-    game's metres when it is (the needle's target: the build report's formula turned round);
+    every 2 hours"; while its run is on, only "every 2 hours": block 39), its waypoint and link,
+    whether it is on his map, and where on his map in the game's metres when it is (the needle's
+    target: the build report's formula turned round);
   - ``kill``: the newest kill of today in the karma record, as the tab counts a kill (the add-on's
     "tagged" line with his killing blow), with its count today and whether no record held a kill of
     that creature before today;
@@ -265,13 +266,43 @@ def current_run(event: Mapping[str, Any], now: _dt.datetime) -> tuple[_dt.dateti
     return start, start + length
 
 
-def when_words(event: Mapping[str, Any], start: _dt.datetime) -> str:
+def run_or_next(event: Mapping[str, Any], now: _dt.datetime) -> tuple[_dt.datetime, bool] | None:
+    """THE start the Command Center's Appointments box and the overlay's "Next" both count from (block 39,
+    section 3; his 125 and 126): while a run of the event is on - from its start to its start plus the schedule's
+    duration (``current_run``) - that run's start, and True; after it, the schedule's next start, and False; None
+    where the schedule puts no clock on it.  So the box's "on now" ends with the run, whatever the age of the plans."""
+    run = current_run(event, now)
+    if run is not None:
+        return run[0], True
+    start = next_start(event, now)
+    return None if start is None else (start, False)
+
+
+def schedule_entry(events: Mapping[str, Mapping[str, Any]], what: str,
+                   schedule: str = "") -> tuple[str, Mapping[str, Any]] | None:
+    """The schedule's entry a row of the Appointments box is clocked by: the entry the row names ("schedule"), else
+    the entry of its own name, else the meta a daily chest pays, by the wiki's name, which the product's own matcher
+    pairs (``compass.schedule.for_meta``: "The " and the punctuation set aside, so "The Defense of Amnytas" is the
+    schedule's "Defense of Amnytas").  One pairing for the box and the overlay's "Next" (block 39, section 3)."""
+    from .schedule import for_meta
+
+    for name in (schedule, what):
+        if name and events.get(name) is not None:
+            return name, events[name]
+    return for_meta(events, what) if what else None
+
+
+def when_words(event: Mapping[str, Any], start: _dt.datetime, now: _dt.datetime | None = None) -> str:
     """"next at 14:45, every 2 hours": the Command Center's words (``estreya.when_words``) for the start
-    the overlay counts down to, in his own clock."""
+    the overlay counts down to, in his own clock.  While that run is on (``start`` not after ``now``) only how
+    often it comes round - "every 2 hours" - beside the add-on's "now": the run's own start is not a next one
+    (block 39, section 3; his 126)."""
     from .sources.estreya import how_often
 
-    said = f"next at {start.astimezone():%H:%M}"
     often = how_often(event)
+    if now is not None and start <= now:
+        return often
+    said = f"next at {start.astimezone():%H:%M}"
     return f"{said}, {often}" if often else said
 
 
@@ -311,21 +342,16 @@ def box_appointment(rows: Iterable[Mapping[str, Any]], events: Mapping[str, Mapp
     record) is passed over; so is a festival, as everywhere in the overlay.
 
     While its event runs, the start is this run's - the box says "on now" - and the row is kept until the run ends
-    (``current_run``; the seconds to it are handed over as 0, so the add-on draws "now"); after that, its next start."""
-    from .schedule import for_meta
-
+    (``run_or_next``, the box's own clock since block 39; the seconds to it are handed over as 0, so the add-on draws
+    "now"); after that, its next start."""
     for row in rows:
-        what = str(row.get("what") or "")
-        event = events.get(str(row.get("schedule") or "")) or events.get(what)
-        if event is None:
-            paired = for_meta(events, what)
-            event = paired[1] if paired is not None else None
+        entry = schedule_entry(events, str(row.get("what") or ""), str(row.get("schedule") or ""))
+        event = entry[1] if entry is not None else None
         if event is None or not an_appointment(event):
             continue
-        run = current_run(event, now)
-        start = run[0] if run is not None else next_start(event, now)
-        if start is not None:
-            return row, event, start
+        clock = run_or_next(event, now)
+        if clock is not None:
+            return row, event, clock[0]
     return None
 
 
@@ -887,7 +913,8 @@ class Feed:
             # waypoint of the game's map data is known for the event: the Command Center's box names it by the
             # same function (block 38, section 5).
             "name": name, "map": the_games_map_name(link, state.settings.reference.directory, location),
-            "when": when_words(event, start), "starts_at": start.isoformat(),
+            # "every 2 hours" while the run is on - the add-on draws "now" before it (block 39, section 3; his 126).
+            "when": when_words(event, start, now), "starts_at": start.isoformat(),
             "seconds_to_start": max(0.0, round((start - now).total_seconds(), 1)),
             "waypoint": place.name if place is not None else None, "link": link or None,
             "waypoint_map": one_map.name if one_map is not None else None,
@@ -1031,8 +1058,8 @@ KR_ITEM_ID = 86374
 
 
 __all__ = ["NOTE_FILENAME", "note_path", "write_note", "remove_note", "addon_note_path", "ADDON_NOTE_FILENAME",
-           "ADDON_UNDER_DOCUMENTS", "ADDON_DIR_ENV", "NO_GAME_FOLDER", "next_start", "current_run", "next_appointment",
-           "an_appointment", "box_appointment", "when_words",
+           "ADDON_UNDER_DOCUMENTS", "ADDON_DIR_ENV", "NO_GAME_FOLDER", "next_start", "current_run", "run_or_next",
+           "schedule_entry", "next_appointment", "an_appointment", "box_appointment", "when_words",
            "waypoints", "target_in_metres", "run_of", "cell_words", "newest_kill", "local_midnight", "judge_drop",
            "unlock_answer", "coins", "UnlockRows", "Icons", "Feed", "KEEP_SECONDS", "ICON_PX", "NOT_AN_APPOINTMENT",
            "FESTIVALS", "NO_RUN_TO_SHOW", "KIND_WITH_ARTICLE", "fetch_from_the_render_service", "KR_ITEM_ID",

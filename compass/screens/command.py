@@ -735,16 +735,36 @@ def _no_time_for(pin: Any, lists: Any) -> str:
     return no_time(str(getattr(facts, "meta", "") or ""), bool(getattr(facts, "on_a_timer", True)))
 
 
-def _when_the_meta_runs(line: Any, now: _dt.datetime) -> str:
-    """"on now" or "next at 22:30", from the time the row carries."""
+def _the_meta_s_clock(line: Any, now: _dt.datetime,
+                      events: Mapping[str, Mapping[str, Any]] | None = None) -> tuple[str, str]:
+    """"on now" or "next at 22:30", and the schedule's entry it is worked out from.
+
+    From the schedule's own clock wherever the schedule has the meta - the function the overlay's "Next"
+    counts from (``compass.overlay.run_or_next``, the box's entry paired as the overlay pairs it): "on now"
+    exactly while a run is on, its start plus the schedule's duration, then "next at" the next start, whatever
+    the age of the plans (block 39, section 3; his 125: a window whose plans were worked out at 15:58 said
+    "The Defense of Amnytas · on now" at 16:30, after the 25-minute run).  From the time the row carries
+    only where the schedule has no entry for it."""
+    from ..overlay import run_or_next, schedule_entry
+
+    entry = schedule_entry(events or {}, str(getattr(line, "meta", "") or ""))
+    clock = run_or_next(entry[1], now) if entry is not None else None
+    if clock is not None:
+        start, on = clock
+        return ("on now" if on else f"next at {start.astimezone():%H:%M}"), entry[0]
     said = str(getattr(line, "meta_at", "") or "")
     if not said:
-        return NO_TIME
+        return NO_TIME, ""
     try:
         start = _dt.datetime.fromisoformat(said)
     except ValueError:
-        return NO_TIME
-    return "on now" if start <= now else f"next at {start.astimezone():%H:%M}"
+        return NO_TIME, ""
+    return ("on now" if start <= now else f"next at {start.astimezone():%H:%M}"), ""
+
+
+def _when_the_meta_runs(line: Any, now: _dt.datetime, events: Mapping[str, Mapping[str, Any]] | None = None) -> str:
+    """"on now" or "next at 22:30" (``_the_meta_s_clock``)."""
+    return _the_meta_s_clock(line, now, events)[0]
 
 
 def appointments(store: ProjectStore, plans: Mapping[str, Plan], mine: Any,
@@ -807,11 +827,13 @@ def appointments(store: ProjectStore, plans: Mapping[str, Plan], mine: Any,
             if line.meta in already:
                 continue
             already.add(line.meta)
-            needed.append({"what": line.meta, "project": project.name,
-                           "when": (NO_TIMER if getattr(line, "meta_no_timer", False)
-                                    else _when_the_meta_runs(line, now)),
+            # The schedule's own clock where the schedule has the meta - "on now" ends with the run (block 39,
+            # section 3) - and its entry named, as the overlay's "Next" counts from it.
+            when, timed_by = ((NO_TIMER, "") if getattr(line, "meta_no_timer", False)
+                              else _the_meta_s_clock(line, now, events))
+            needed.append({"what": line.meta, "project": project.name, "when": when,
                            "where": "", "waypoint": line.meta_waypoint or "",
-                           "why": f"{project.name} needs {line.step}", "schedule": ""})
+                           "why": f"{project.name} needs {line.step}", "schedule": timed_by})
     pinned = []
     for pin in getattr(mine, "pins", ()):
         event = events.get(pin.what, {})

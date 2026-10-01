@@ -503,7 +503,8 @@ class TheFeed(unittest.TestCase):
         at = _dt.datetime(2026, 9, 30, 20, 10, tzinfo=UTC)                  # 16:10 his clock
         feed = overlay.Feed(window, clock=lambda: at, fetch=None)
         appointment = feed.keep()["appointment"]
-        self.assertEqual(("The Defense of Amnytas", "2026-09-30T20:00:00+00:00", 0.0, "next at 16:00, every 2 hours",
+        # While it runs, only how often it comes round (block 39, section 3; his 126): "... · now · every 2 hours".
+        self.assertEqual(("The Defense of Amnytas", "2026-09-30T20:00:00+00:00", 0.0, "every 2 hours",
                           "Obsidian Light Pants needs Pouch of Stardust"),
                          (appointment["name"], appointment["starts_at"], appointment["seconds_to_start"],
                           appointment["when"], appointment["project_words"]))
@@ -520,6 +521,63 @@ class TheFeed(unittest.TestCase):
         after = overlay.Feed(window, clock=lambda: over, fetch=None).keep()["appointment"]
         self.assertEqual(("The Defense of Amnytas", "2026-09-30T22:00:00+00:00", 5700.0, "next at 18:00, every 2 hours"),
                          (after["name"], after["starts_at"], after["seconds_to_start"], after["when"]))
+
+    def test_while_the_run_is_on_the_feed_says_only_how_often_it_comes_round(self) -> None:
+        """Block 39, section 3 (his 126; the block-38 check's T30): at 16:10 the add-on's line read "The Defense of
+        Amnytas · Amnytas · now · next at 16:00, every 2 hours" - the run's own start said as a next one.  While
+        the run is on, "when" is the repeat words alone; after it, "next at 18:00, every 2 hours" as before."""
+        window = AWindow(self.root)
+        window.plans_need(("Obsidian Light Pants", a_meta_row("Pouch of Stardust", "The Defense of Amnytas",
+                                                              "[&BDQOAAA=]")))
+        for minute, seconds in ((0, 0.0), (10, 0.0), (24, 0.0)):
+            at = _dt.datetime(2026, 9, 30, 20, minute, 59 if minute == 24 else 0, tzinfo=UTC)
+            said = overlay.Feed(window, clock=lambda at=at: at, fetch=None).keep()["appointment"]
+            self.assertEqual(("every 2 hours", seconds), (said["when"], said["seconds_to_start"]), at)
+        after = overlay.Feed(window, clock=lambda: _dt.datetime(2026, 9, 30, 20, 30, tzinfo=UTC),
+                             fetch=None).keep()["appointment"]
+        self.assertEqual(("next at 18:00, every 2 hours", 5400.0), (after["when"], after["seconds_to_start"]))
+        event = window.events()["Defense of Amnytas"]
+        start = _dt.datetime(2026, 9, 30, 20, 0, tzinfo=UTC)
+        self.assertEqual("every 2 hours", overlay.when_words(event, start, start + _dt.timedelta(minutes=10)))
+        self.assertEqual("next at 16:00, every 2 hours", overlay.when_words(event, start, start - _dt.timedelta(minutes=2)))
+        self.assertEqual("next at 16:00, every 2 hours", overlay.when_words(event, start), "with no clock: as before")
+
+    def test_the_box_s_on_now_ends_with_the_run_whatever_the_age_of_the_plans(self) -> None:
+        """Block 39, section 3 (his 125; the block-38 check's T32): a window whose plans were worked out at 15:58
+        still said "The Defense of Amnytas · on now" at 16:30, after the 25-minute run, until the plans were worked
+        out again.  The box's "on now" now lasts the run - its start plus the schedule's duration - and then says
+        the next start, by the function the overlay's "Next" counts from (overlay.run_or_next)."""
+        from compass.screens import command as command_screen
+
+        window = AWindow(self.root)
+        # The plans of 15:58: the row's own time is the 16:00 start.
+        window.plans_need(("Obsidian Light Pants", a_meta_row("Pouch of Stardust", "The Defense of Amnytas",
+                                                              "[&BDQOAAA=]")))
+        built = window.plans_ready()
+
+        def the_row(at: _dt.datetime) -> dict:
+            box = command_screen.appointments(built["store"], built["plans"], window.mine(), events=window.events(),
+                                              now=at)
+            return box["needed"][0]
+
+        moments = [_dt.datetime(2026, 9, 30, 19, 58, tzinfo=UTC), _dt.datetime(2026, 9, 30, 20, 0, tzinfo=UTC),
+                   _dt.datetime(2026, 9, 30, 20, 10, tzinfo=UTC), _dt.datetime(2026, 9, 30, 20, 24, 59, tzinfo=UTC),
+                   _dt.datetime(2026, 9, 30, 20, 25, tzinfo=UTC), _dt.datetime(2026, 9, 30, 20, 30, tzinfo=UTC)]
+        rows = [the_row(at) for at in moments]
+        self.assertEqual([("The Defense of Amnytas", said) for said in ("next at 16:00", "on now", "on now", "on now",
+                                                                         "next at 18:00", "next at 18:00")],
+                         [(row["what"], row["when"]) for row in rows], "15:58, 16:00, 16:10, 16:24:59, 16:25, 16:30")
+        self.assertEqual({"Defense of Amnytas"}, {row["schedule"] for row in rows}, "the schedule's entry it is clocked by")
+        at = _dt.datetime(2026, 9, 30, 20, 30, tzinfo=UTC)
+        feed = overlay.Feed(window, clock=lambda: at, fetch=None).keep()["appointment"]
+        self.assertEqual("next at 18:00", the_row(at)["when"])
+        self.assertTrue(feed["when"].startswith(the_row(at)["when"] + ","), "the box and the overlay: the same next")
+        self.assertEqual(overlay.run_or_next(window.events()["Defense of Amnytas"], at),
+                         (_dt.datetime(2026, 9, 30, 22, 0, tzinfo=UTC), False))
+        # A meta the schedule has no entry for keeps the time its row carries.
+        window.plans_need(("Players Start It", a_meta_row("Gift of Waiting", "A Meta Nobody Times", "")))
+        built = window.plans_ready()
+        self.assertEqual(("on now", ""), (the_row(at)["when"], the_row(at)["schedule"]))
 
     def test_when_no_plan_needs_a_timed_event_next_is_his_pin_as_the_box_shows_it(self) -> None:
         """Block 38, section 4 (his 107): the box shows "None of your plans needs a timed meta today." and then
