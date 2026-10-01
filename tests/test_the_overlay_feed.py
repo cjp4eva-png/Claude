@@ -163,6 +163,11 @@ class AWindow:
         self._heard_whole: collections.deque[str] = collections.deque()
         self._last_own = None
         self._built = None
+        self.warming_now = ""
+
+    def warming(self) -> str:
+        """The part of the warm-up the window is on, or "" (compass.server.AppState.warming)."""
+        return self.warming_now
 
     def events(self):
         return load_events(self.settings.reference.directory)
@@ -381,6 +386,17 @@ class TheFeed(unittest.TestCase):
         later = feed.answer(MOMENT + _dt.timedelta(seconds=100))
         self.assertEqual(67.0, later["appointment"]["seconds_to_start"])
         self.assertIsNone(later["character"], "the game does not run here")
+
+    def test_while_the_window_warms_up_the_answer_says_so_in_its_own_words(self) -> None:
+        """His 95 (overlay 1b, section 2): the add-on is patient while Compass is starting."""
+        window = AWindow(self.root)
+        feed = self.a_feed(window)
+        window.warming_now = "the plans"
+        feed.keep()
+        self.assertEqual("the plans", feed.answer(MOMENT)["warming"])
+        window.warming_now = ""
+        feed.keep()
+        self.assertNotIn("warming", feed.answer(MOMENT), "settled: no word at all")
 
     def test_the_run_line_is_the_tabs_row_in_its_own_words(self) -> None:
         world = a_run_of_175_kills()

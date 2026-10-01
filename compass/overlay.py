@@ -32,7 +32,9 @@ Two things here make that possible:
     "tagged" line with his killing blow), with its count today and whether no record held a kill of
     that creature before today;
   - ``drop``: the newest drop this window judged since it started, judged against his recorded
-    unlock lists - keep when he has not unlocked what it unlocks, sell with what buyers pay otherwise.
+    unlock lists - keep when he has not unlocked what it unlocks, sell with what buyers pay otherwise;
+  - ``warming``: only while the window warms up, the part it is on in its own words ("the plans") -
+    the add-on is patient while it is there (overlay 1b).
 
 THE WORDS ARE THE PICTURE'S (prompts/mockups/overlay-picture/overlay-picture.html, approved 30 Sep
 15:1x): "keep: Mini Blue Guardian · a mini · not unlocked yet", "sell: Glob of Ectoplasm · 17s 19c".
@@ -599,6 +601,7 @@ class Feed:
         self._run_stamp: tuple[Any, ...] | None = None
         self._run: dict[str, Any] | None = None
         self._projects: tuple[float, Any] = (0.0, None)
+        self._warming = ""
         self.kept_count = 0
         self.keep_ms: collections.deque[float] = collections.deque(maxlen=120)
 
@@ -630,7 +633,9 @@ class Feed:
 
     def answer(self, now: _dt.datetime | None = None) -> dict[str, Any]:
         """The kept answer, handed over: nothing is worked out here but the seconds to the appointment's
-        start and how long ago the kill and the drop were, at this moment."""
+        start and how long ago the kill and the drop were, at this moment.  While the window is warming up
+        (its first reads, the plans: up to 1.6 s an answer in its first minute and a half), the answer says
+        so in the window's own words - "warming": "the plans" - and the add-on is patient (overlay 1b)."""
         started = time.perf_counter()
         with self._lock:
             kept = self._kept
@@ -650,12 +655,29 @@ class Feed:
                     one = dict(said[part])
                     one["seconds_ago"] = round((now - _dt.datetime.fromisoformat(one["at"])).total_seconds(), 1)
                     said[part] = one
+        said.pop("warming", None)
+        warming = self._warming
+        if warming:
+            said["warming"] = warming
         said["ms"] = round((time.perf_counter() - started) * 1000.0, 3)
         return said
+
+    def _window_warming(self) -> str:
+        """The part of its warm-up the window is on (``AppState.warming``: "starting", "the first reads",
+        "the plans", ...), or "" once it has settled."""
+        warming = getattr(self.state, "warming", None)
+        if not callable(warming):
+            return ""
+        try:
+            return str(warming() or "")
+        except Exception:  # noqa: BLE001 - a word, never the feed
+            return ""
 
     def keep(self, now: _dt.datetime | None = None) -> dict[str, Any]:
         """One answer worked out from what the window holds, and kept."""
         started = time.perf_counter()
+        # First, before anything slow: the answers handed over meanwhile say the window is warming.
+        self._warming = self._window_warming()
         now = now or self.clock()
         reading = self._game(now)
         character = str(reading.get("character") or "") if reading else ""
