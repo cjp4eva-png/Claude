@@ -55,9 +55,10 @@ With a NAS folder named, every file is copied there as it is finished, beside a
 manifest of its own (with its own list of field names), both checked by size and
 sha256, and never removed or replaced by a file holding less (item 184: the NAS
 is the permanent record) - nor by one lacking a source whose lines its copy holds,
-however many more lines it has (history 1e): such a file waits, named by ``status``
-as not there yet, until the other tool's line puts those lines back.  A damaged
-file's NAS copy is left as it is.
+however many more lines it has (history 1e), nor by one holding fewer lines of any
+one source than its copy (block 38): such a file waits, named by ``status`` as not
+there yet, until the other tool's line puts those lines back.  A damaged file's NAS
+copy is left as it is.
 """
 
 from __future__ import annotations
@@ -455,8 +456,8 @@ class Manifest:
 
 @dataclass
 class NasCopy:
-    """The NAS's copy of the store: every finished file, never removed, never given less - fewer lines, or
-    a file lacking a source its copy holds."""
+    """The NAS's copy of the store: every finished file, never removed, never given less - fewer lines, a
+    file lacking a source its copy holds, or fewer lines of any one source."""
 
     root: Path
     log: Any = None
@@ -564,7 +565,8 @@ class NasCopy:
 
     def copy(self, kind: str, item: int | str, local: Path, entry: Mapping[str, Any]) -> bool:
         """One finished file to the NAS: refused when the NAS holds more, or holds a source's lines this file
-        lacks (history 1e); checked before it takes the name."""
+        lacks (history 1e), or holds more lines of any one source than this file (block 38); checked before it
+        takes the name."""
         if self.down:
             return False
         name = f"{kind}/{item}.jsonl.gz"
@@ -578,6 +580,10 @@ class NasCopy:
                 # file would have replaced the NAS's only good copy of GW2EI's days (the check of e981048,
                 # Finding 1).  Whose lines are compared, not only how many.
                 lacking = sorted(s for s, n in sources.items() if n > 0 and mine.get(s, 0) <= 0)
+                # ...and a file holding every source can still hold fewer lines of one of them: a later pull's file
+                # with more DataWars2 days than the copy and fewer of GW2EI's (block 38, section 3; the check of
+                # fd67704, his 60).  Checked after the two rules above, so a file is refused by one sentence only.
+                fewer = sorted(s for s, n in sources.items() if 0 < mine.get(s, 0) < n)
                 said = ""
                 if int(entry["lines"]) < lines or int(entry["fields"]) < fields:
                     said = (f"refused: the NAS copy of {name} holds {counted(lines, 'line')} and "
@@ -587,6 +593,11 @@ class NasCopy:
                 elif lacking:
                     said = (f"refused: the NAS copy of {name} holds {whose_lines(lacking)} and this file does not. "
                             f"The NAS is never given a file that lacks a source its copy holds.")
+                elif fewer:
+                    source = fewer[0]
+                    said = (f"refused: the NAS copy of {name} holds {sources[source]:,} "
+                            f"{SOURCE_WORDS.get(source, source)} lines and this file {mine[source]:,}. The NAS is never "
+                            f"given a file that holds fewer lines of a source than its copy.")
                 if said:
                     if name in self.refused_files:
                         return False                   # said once already in this run

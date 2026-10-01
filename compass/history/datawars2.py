@@ -393,6 +393,12 @@ def pull_datawars2(store: HistoryStore, items: Iterable[int], *, per_request: in
         say(f"DataWars2 pull: done - {counted(said.items_done, 'item')} pulled in {said.seconds:,.0f} s, "
             f"{counted(said.requests, 'request')}, {said.wire_bytes / 1e6:,.1f} MB over the wire "
             f"({said.body_bytes / 1e6:,.1f} MB unpacked){again}")
+        # After the done line, status's own lines for a file set aside, with the line to run (block 38, section 3;
+        # his 59): the moment it was set aside can be hours up the screen of a pull of eight.  Nothing when nothing is.
+        from .status import not_whole_lines
+
+        for line in not_whole_lines(store):
+            say(line)
     return said
 
 

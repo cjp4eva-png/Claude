@@ -354,6 +354,64 @@ class TheNasKeepsEverySource(unittest.TestCase):
         self.assertIn("The NAS is never given a shorter file.", other.nas.refused[0])
         self.assertEqual(self.there.read_bytes(), self.kept)
 
+    FEWER = ("refused: the NAS copy of daily/{item}.jsonl.gz holds {n} GW2EI lines and this file {m}. The NAS is never "
+             "given a file that holds fewer lines of a source than its copy.")
+
+    def both_sources_on_the_nas(self) -> bytes:
+        """The NAS holds the two-source file: GW2EI's five lines and DataWars2's 4,961."""
+        store = HistoryStore(self.root, nas=self.nas, log=self.log)
+        store.write("daily", self.item, "datawars2", self.dw2[0], rows=self.dw2[1])
+        store.checkpoint()
+        self.assertEqual(store.nas.manifest.entry(self.item, "daily")["sources"]["gw2ei"]["lines"], self.gw2ei[1])
+        return self.there.read_bytes()
+
+    def a_file_of(self, root: Path, gw2ei_lines: list, dw2_lines: list) -> dict:
+        """The same item written in another store (no NAS), as a later run's file would be; its manifest entry."""
+        other = HistoryStore(root, log=self.log)
+        other.write("daily", self.item, "gw2ei", gw2ei_lines, rows=len(gw2ei_lines))
+        other.write("daily", self.item, "datawars2", dw2_lines, rows=len(dw2_lines))
+        other.checkpoint()
+        return other.manifest.entry(self.item, "daily")
+
+    def test_a_file_holding_fewer_lines_of_one_source_is_refused_once_and_waits(self) -> None:
+        """Block 38, section 3 (the check of fd67704, his 60): every source there and more lines in all - a later
+        pull's two new days - but GW2EI's lines one fewer than the NAS copy holds.  The old rules let it through."""
+        both = self.both_sources_on_the_nas()
+        later = [dict(self.dw2[0][-1], at=day, date=f"{day}T00:00:00Z") for day in ("2026-09-30", "2026-10-01")]
+        other_root = self.base / "another-store"
+        entry = self.a_file_of(other_root, self.gw2ei[0][:-1], self.dw2[0] + later)
+        there = HistoryStore(self.root, nas=self.nas).nas.manifest.entry(self.item, "daily")
+        self.assertGreater(entry["lines"], there["lines"], "not a shorter file")
+        self.assertGreaterEqual(entry["fields"], there["fields"], "nor poorer")
+        self.assertEqual(sorted(entry["sources"]), ["datawars2", "gw2ei"], "nor lacking a source")
+        offered = HistoryStore(other_root, nas=self.nas, log=self.log)
+        with self.assertLogs(self.log, level="WARNING") as heard:
+            offered.catch_up_the_nas()
+            offered.catch_up_the_nas()                                      # offered twice in one run
+        sentence = self.FEWER.format(item=self.item, n=self.gw2ei[1], m=self.gw2ei[1] - 1)
+        self.assertEqual(offered.nas.refused, [sentence], "said once")
+        self.assertEqual([l for l in heard.output if "refused" in l], [f"WARNING:{self.log.name}:{sentence}"])
+        self.assertEqual(self.there.read_bytes(), both, "the NAS's file untouched")
+        self.assertEqual(offered.waiting_for_the_nas(), 1)
+        from compass.history.status import page
+
+        self.assertIn(f"  The NAS copy at {self.nas}: 1 file not there yet", page(HistoryStore(other_root, nas=self.nas)))
+
+    def test_the_three_rules_speak_once_for_one_file_and_the_shorter_file_rule_first(self) -> None:
+        """One source's lines cut by one and nothing added is a shorter file: its sentence alone, as before."""
+        both = self.both_sources_on_the_nas()
+        other_root = self.base / "another-store"
+        self.a_file_of(other_root, self.gw2ei[0][:-1], self.dw2[0])
+        offered = HistoryStore(other_root, nas=self.nas, log=self.log)
+        with self.assertLogs(self.log, level="WARNING"):
+            offered.catch_up_the_nas()
+            offered.catch_up_the_nas()
+        self.assertEqual(len(offered.nas.refused), 1)
+        self.assertIn("this file holds 4,965 lines", offered.nas.refused[0])
+        self.assertIn("The NAS is never given a shorter file.", offered.nas.refused[0])
+        self.assertNotIn("fewer lines of a source", offered.nas.refused[0])
+        self.assertEqual(self.there.read_bytes(), both)
+
     def test_a_nas_entry_without_each_sources_lines_is_read_from_the_file(self) -> None:
         """An entry naming its sources without their lines: the NAS's file is read and counted per source."""
         from compass.history.store import NasCopy

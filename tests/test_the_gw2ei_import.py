@@ -527,6 +527,76 @@ class TheWordsAfterAPowerCut(CommandLine, unittest.TestCase):
         self.assertEqual(sha256_of(root / "daily" / "19721.jsonl.gz"), sha256_of(nas / "daily" / "19721.jsonl.gz"))
 
 
+class TheEndsSayWhatIsSetAside(CommandLine, unittest.TestCase):
+    """Block 38, section 3 (the check of fd67704, his 59): the pull and the import end, after their done line, with
+    the lines status prints for a file set aside and the line to run - status's own function, so status's own words -
+    and with nothing more when nothing is set aside.  The moment a file is set aside can be hours up the screen of a
+    pull of eight."""
+
+    def two_sources_then_a_power_cut(self) -> tuple[Path, Path, Path]:
+        """Glob of Ectoplasm's daily file holding both sources (the ends of a run with nothing set aside looked at on
+        the way), then left as a power cut leaves it: its last write in the journal, its bytes never on the disk."""
+        from tests.datawars2_standin import StandIn
+
+        base = temp_root()
+        (base / "GW2EI").mkdir()
+        db = make_market_db(base / "GW2EI" / "market.db", items=(19721,))
+        root, nas = base / "history", base / "nas"
+        code, said = self.run_cli("history", "import-gw2ei", "--db", str(db), "--into", str(root), "--nas", str(nas),
+                                  "--kinds", "daily")
+        self.assertEqual(code, 0, said)
+        self.assertFalse([l for l in said.splitlines() if "set aside or unreadable" in l], "nothing set aside")
+        with StandIn() as site:
+            code, said = self.run_cli("history", "pull-datawars2", "--into", str(root), "--nas", str(nas),
+                                      "--items", "19721", "--site", site.url)
+        self.assertEqual(code, 0, said)
+        lines = said.splitlines()
+        done = next(n for n, line in enumerate(lines) if line.startswith("DataWars2 pull: done - "))
+        self.assertTrue(lines[done + 1].startswith(f"The NAS copy at {nas}: "), "nothing set aside: nothing more")
+        entry = HistoryStore(root).manifest.entry(19721, "daily")
+        with open(root / "manifest.journal.jsonl", "a", encoding="utf-8") as journal:
+            journal.write(json.dumps({"item": "19721", "kind": "daily", "entry": entry}) + "\n")
+        (root / "daily" / "19721.jsonl.gz").write_bytes(b"\0" * 64)
+        return db, root, nas
+
+    def after_the_done_line(self, said: str, done_starts: str, log: Path) -> tuple[str, str]:
+        """The line the screen and the tool's log say right after the (last) done line."""
+        lines = said.splitlines()
+        done = max(n for n, line in enumerate(lines) if line.startswith(done_starts))
+        logged = log.read_text(encoding="utf-8").splitlines()
+        at = max(n for n, line in enumerate(logged) if done_starts in line)
+        return lines[done + 1], logged[at + 1]
+
+    def test_the_pull_ends_with_the_set_aside_line_and_the_line_to_run(self) -> None:
+        from tests.datawars2_standin import StandIn
+
+        db, root, nas = self.two_sources_then_a_power_cut()
+        with StandIn() as site:
+            code, said = self.run_cli("history", "pull-datawars2", "--into", str(root), "--nas", str(nas),
+                                      "--items", "19721", "--site", site.url)
+        self.assertEqual(code, 0, said)
+        named = ("  1 file set aside or unreadable: daily/19721 (GW2EI's lines): run the GW2EI import line again to put "
+                 "them back.")
+        on_screen, in_the_log = self.after_the_done_line(said, "DataWars2 pull: done - ",
+                                                         root / "logs" / "pull-datawars2.log")
+        self.assertEqual(on_screen, named, "right after the done line")
+        self.assertTrue(in_the_log.endswith(named), in_the_log)
+        self.assertIn(named, self.status(root), "status's own words")
+
+    def test_the_import_ends_with_the_set_aside_line_and_the_line_to_run(self) -> None:
+        db, root, nas = self.two_sources_then_a_power_cut()
+        code, said = self.run_cli("history", "import-gw2ei", "--db", str(db), "--into", str(root), "--nas", str(nas),
+                                  "--kinds", "daily")
+        self.assertEqual(code, 0, said)
+        named = ("  1 file set aside or unreadable: daily/19721 (DataWars2's lines): run the DataWars2 pull line again "
+                 "to put them back.")
+        on_screen, in_the_log = self.after_the_done_line(said, "GW2EI import, daily: done in ",
+                                                         root / "logs" / "import-gw2ei.log")
+        self.assertEqual(on_screen, named, "right after the done line")
+        self.assertTrue(in_the_log.endswith(named), in_the_log)
+        self.assertIn(named, self.status(root), "status's own words")
+
+
 class TheRefusals(unittest.TestCase):
     def setUp(self) -> None:
         self.base = temp_root()

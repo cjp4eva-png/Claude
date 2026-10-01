@@ -236,6 +236,12 @@ def import_gw2ei(db: str | os.PathLike[str], store: HistoryStore, *, kinds: Iter
                 f"{said.skipped:,} already there, {counted(said.rows, 'row')}, {said.bytes / 1e6:,.1f} MB")
     finally:
         connection.close()
+    # After the last done line, status's own lines for a file set aside, with the line to run (block 38, section 3;
+    # his 59).  Nothing when nothing is.
+    from .status import not_whole_lines
+
+    for line in not_whole_lines(store):
+        say(line)
     if store.nas is not None:
         caught = store.catch_up_the_nas()
         waiting = store.waiting_for_the_nas()

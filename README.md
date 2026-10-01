@@ -771,9 +771,11 @@ the hour, the minute and every reading) and DataWars2's daily rows back to 12 Oc
 moment from one source with every field the source gave, and a manifest that says what
 each file holds. The tools write only into the folder `--into` names, and a second copy
 into `--nas` when it is given: every file is checked there by size and sha256 and never
-removed or replaced by a file holding less - fewer lines, or without a source's lines the
-NAS copy holds (such a file waits as "not there yet" until the other tool's line puts
-those lines back). `status` prints the store on one page: the
+removed or replaced by a file holding less - fewer lines, without a source's lines the
+NAS copy holds, or fewer lines of any one source than the NAS copy (such a file waits as
+"not there yet" until the other tool's line puts those lines back). The import and the
+pull end, after their done line, with the lines `status` prints for a file set aside and
+the line to run. `status` prints the store on one page: the
 items per kind and source, the earliest and latest day, its size, what is missing, and
 Glob of Ectoplasm's daily lines as the charts will read them (`compass.history.read`,
 both sources side by side on the days both hold). `python -m compass check` holds the
