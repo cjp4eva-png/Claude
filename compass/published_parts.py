@@ -218,9 +218,13 @@ def keeper_listings(settings: Any) -> dict[str, Callable[[], list[tuple[Path, st
 
 
 def keeper_parts(settings: Any, keeper: Any) -> list[Part]:
-    """The keeper's parts of the recorder's publish, on their own lane (block 34, section 12)."""
+    """The keeper's parts of the recorder's publish, on their own lane (block 34, section 12) - and the keeper
+    told which they are, so it says "every record" only once each has had its first round (block 37, section 4)."""
+    listings = keeper_listings(settings)
+    if hasattr(keeper, "expects"):
+        keeper.expects(listings)
     return [Part(name, listing, every=KEEPER_EVERY[name], lane=KEEPER_LANE, keeper=keeper)
-            for name, listing in keeper_listings(settings).items()]
+            for name, listing in listings.items()]
 
 
 def refresh_parts(settings: Any) -> list[Part]:

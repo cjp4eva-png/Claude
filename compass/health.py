@@ -122,10 +122,12 @@ class Cell:
     problem: bool = False
     #: A line across the page rather than one of the paired cells.
     wide: bool = False
+    #: The value in the muted colour: nothing is wrong, it is on its way (the keeper's first round, block 37, 4).
+    muted: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {"key": self.key, "label": self.label, "value": self.value,
-                "detail": self.detail, "problem": self.problem, "wide": self.wide}
+                "detail": self.detail, "problem": self.problem, "wide": self.wide, "muted": self.muted}
 
 
 # ------------------------------------------------------------- small words --
@@ -809,6 +811,12 @@ def _kept_cell(health: Mapping[str, Any] | None) -> Cell | None:
         # No keeper folder named in the settings (block 36, section 5): the sentence, in red, the row's own box.
         return Cell("kept", "Kept on the NAS", str(said.get("words") or ""), "", problem=True, wide=True)
     detail = f"{int(said.get('kept') or 0):,} files, {_bytes(int(said.get('kept_bytes') or 0))} · {said.get('to') or ''}"
+    if isinstance(said.get("first_round"), Mapping):
+        # The keeper's first round goes on (block 37, section 4): its files on their way are not "waiting", and
+        # nothing is wrong - the muted colour; red only for a NAS that does not answer, or a refusal.
+        problem = bool(said.get("waiting_since") or said.get("refused"))
+        return Cell("kept", "Kept on the NAS", str(said.get("words") or ""), detail, problem=problem, wide=True,
+                    muted=not problem)
     problem = bool(said.get("waiting_since") or said.get("waiting_files") or said.get("refused"))
     return Cell("kept", "Kept on the NAS", str(said.get("words") or ""), detail, problem=problem, wide=True)
 

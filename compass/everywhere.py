@@ -226,6 +226,10 @@ KEEPER_HOLDS = "the NAS holds every record up to {clock}"
 KEEPER_WAITING = "{files} waiting for the NAS since {clock}"
 KEEPER_REFUSED = "{files} refused: shorter than the copy on the NAS ({names})"
 KEEPER_NOT_YET = "the keeper has not been to the NAS yet"
+#: ...and until every part of it has had its first round since the recorder started: never "every record" before
+#: that, and nothing is wrong - the health row draws it in the muted colour (block 37, section 4; the check of
+#: f5bae75, Finding 4; his 78).
+KEEPER_FIRST_ROUND = "The keeper's first round: {done} of {parts} parts done."
 #: ...and where the settings name no keeper folder: no keeper, said in the health window's row and by `check`
 #: (block 36, section 5; the check of cef1e4f, Finding 15; his 56: the default pointed at his real archive).
 KEEPER_NONE_NAMED = "No NAS keeper folder is named in the settings: nothing is kept on the NAS."
@@ -238,7 +242,8 @@ SENTENCES: tuple[str, ...] = (NOT_KNOWN_ROW, NOT_KNOWN_COST, NOT_KNOWN_UNLOCK, C
                               NOT_KNOWN_HOW, NOT_KNOWN_ORDINARY, NO_KILL_COUNTS, NO_SPECIES_NAME,
                               NO_KILLS_OR_POSITIONS, NO_POSITION_FOR_THE_MAP, NOTHING_BEFORE_THE_RUN,
                               NO_KILL_OF_YOURS, WHERE_LAST_SEEN, NOT_SINCE_DAILY_RESET, NOT_SINCE_WEEKLY_RESET,
-                              KEEPER_HOLDS, KEEPER_WAITING, KEEPER_REFUSED, KEEPER_NOT_YET, NOT_SAID_WHERE_FROM,
+                              KEEPER_HOLDS, KEEPER_WAITING, KEEPER_REFUSED, KEEPER_NOT_YET, KEEPER_FIRST_ROUND,
+                              NOT_SAID_WHERE_FROM,
                               NO_KILL_COUNTED_YET, KEEPER_NONE_NAMED, KEEPER_NONE_NAMED_CHECK)
 
 def store_price_unknown(asked: Iterable[str]) -> str:
@@ -1634,7 +1639,7 @@ def _who(words: str) -> str:
     return said.split(",")[0].strip()
 
 
-__all__ = ["KEEPER_HOLDS", "KEEPER_WAITING", "KEEPER_REFUSED", "KEEPER_NOT_YET", "KEEPER_NONE_NAMED",
+__all__ = ["KEEPER_HOLDS", "KEEPER_WAITING", "KEEPER_REFUSED", "KEEPER_NOT_YET", "KEEPER_FIRST_ROUND", "KEEPER_NONE_NAMED",
            "KEEPER_NONE_NAMED_CHECK", "Everywhere", "Way", "Ingredient", "SENTENCES", "NOT_KNOWN_ROW", "NOT_KNOWN_COST",
            "PartThatOpens",
            "NOT_KNOWN_UNLOCK", "CANNOT_TELL", "NO_TIME", "NO_TIMER", "no_time", "NO_STORE_PRICE",

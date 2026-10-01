@@ -411,6 +411,8 @@ dialog .err{color:var(--down);font-size:12px}
 .hcelllabel{font-size:11px;color:var(--muted)}
 .hcellvalue{font-size:15px;margin:1px 0 2px;font-variant-numeric:tabular-nums}
 .hcellvalue.bad{color:var(--down)}
+/* On its way, nothing wrong: the keeper's first round (block 37, section 4). */
+.hcellvalue.muted{color:var(--muted)}
 .hcelldetail{font-size:11px;color:var(--muted);line-height:1.4}
 .hfoot{font-size:11px;color:var(--muted);line-height:1.45;border-top:1px solid var(--line);
   padding-top:9px}

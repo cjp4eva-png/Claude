@@ -48,7 +48,7 @@ import re
 import threading
 import time
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 from gw2api.observability import fields
 from gw2api.storage import replace_patiently, write_json_atomically
@@ -237,6 +237,26 @@ class Keeper:
         self._manifest_mark: tuple[int, int] | None = None
         self._short_write_said = False
         self._manifest_owed = False
+        #: The parts the recorder hands it (``expects``), and those that have had their first round since this
+        #: keeper began (block 37, section 4; the check of f5bae75, Finding 4): until every one has, its sentence
+        #: never says the NAS holds every record.  4 s after a recorder started, with 36 files kept and the market
+        #: part (6,100 files) not begun, the health row said "the NAS holds every record up to 13:57".
+        self.expected: tuple[str, ...] = ()
+        self.first_rounds: set[str] = set()
+
+    def expects(self, names: Iterable[str]) -> None:
+        """The parts it will be handed, by name: every part of the recorder's publish on the keeper's lane."""
+        with self._lock:
+            self.expected = tuple(dict.fromkeys(str(name) for name in names))
+
+    def first_round(self) -> tuple[int, int] | None:
+        """(parts done, parts) while its first round goes on; None once every part it expects has had one - and
+        for a keeper never told its parts."""
+        with self._lock:
+            if not self.expected:
+                return None
+            done = sum(1 for name in self.expected if name in self.first_rounds)
+            return None if done >= len(self.expected) else (done, len(self.expected))
 
     def _note_dated(self, name: str, entry: dict[str, Any]) -> None:
         """Remember a kept dated copy as its file's newest when it is newer than the one known."""
@@ -429,6 +449,8 @@ class Keeper:
             if self._manifest_owed:
                 self.write_manifest()                  # a short write was refused: the full list now
             state.state, state.published_at, state.files, state.bytes = "done", now, len(listing), total
+            with self._lock:
+                self.first_rounds.add(part.name)
             self._ended_waiting()
             return state
         # The files waiting longest first - what the NAS missed while it did not answer.
@@ -456,6 +478,8 @@ class Keeper:
             if not left and state.done >= state.total:
                 self.pending_since.pop(part.name, None)
                 self.held_at[part.name] = now
+            if state.done >= state.total:
+                self.first_rounds.add(part.name)       # every file of it looked at: its round is over
         state.state, state.published_at = "done", now
         state.files, state.bytes, state.copied = len(listing), total, kept_now
         state.seconds = round(time.monotonic() - started, 1)
@@ -648,8 +672,10 @@ class Keeper:
 
     def words(self) -> str:
         """The health sentence: "the NAS holds every record up to 17:05", or "3 files waiting for the NAS since
-        17:05" - and what was refused."""
-        from .everywhere import KEEPER_HOLDS, KEEPER_NOT_YET, KEEPER_REFUSED, KEEPER_WAITING
+        17:05" - and what was refused.  While its first round goes on: "The keeper's first round: 1 of 5 parts
+        done." (block 37, section 4), or before any part of it has begun "the keeper has not been to the NAS yet";
+        a NAS that does not answer is said as ever."""
+        from .everywhere import KEEPER_FIRST_ROUND, KEEPER_HOLDS, KEEPER_NOT_YET, KEEPER_REFUSED, KEEPER_WAITING
         from .words import counted
 
         with self._lock:
@@ -657,7 +683,13 @@ class Keeper:
             since = self.waiting_since or (min(self.pending_since.values()) if self.pending_since else None)
             held = min(self.held_at.values()) if self.held_at else None
             refused = sorted(self.refused)
-        if self.waiting_since or waiting:
+            begun = bool(self.parts)
+        first = self.first_round()
+        if self.waiting_since:
+            said = KEEPER_WAITING.format(files=counted(waiting, "file"), clock=_clock(since))
+        elif first is not None:
+            said = KEEPER_FIRST_ROUND.format(done=first[0], parts=first[1]) if begun else KEEPER_NOT_YET
+        elif waiting:
             said = KEEPER_WAITING.format(files=counted(waiting, "file"), clock=_clock(since))
         elif held:
             said = KEEPER_HOLDS.format(clock=_clock(held))
@@ -674,10 +706,13 @@ class Keeper:
             kept_bytes = sum(int(said.get("size") or 0) for said in self.kept.values())
             refused = {rel: dict(said) for rel, said in self.refused.items()}
             parts = {name: state.to_dict() for name, state in self.parts.items()}
+        first = self.first_round()
         return {"words": self.words(), "to": str(self.root), "waiting_since": self.waiting_since,
                 "waiting_reason": self.waiting_reason or None, "waiting_files": self.waiting_files(),
                 "kept": kept, "kept_bytes": kept_bytes, "refused": refused, "unverified": sorted(self.unverified),
-                "parts": parts}
+                "parts": parts,
+                # While the first round goes on (block 37, section 4): how far it is, for the health row's colour.
+                "first_round": {"done": first[0], "parts": first[1]} if first is not None else None}
 
 
 # -- what the manifest says, for `compass check` --------------------------------------------------

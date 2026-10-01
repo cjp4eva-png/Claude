@@ -20,7 +20,8 @@ from pathlib import Path
 from unittest import mock
 
 from compass import keeper as kept
-from compass.everywhere import KEEPER_HOLDS, KEEPER_NOT_YET, KEEPER_REFUSED, KEEPER_WAITING, SENTENCES
+from compass.everywhere import (KEEPER_FIRST_ROUND, KEEPER_HOLDS, KEEPER_NOT_YET, KEEPER_REFUSED, KEEPER_WAITING,
+                               SENTENCES)
 from compass.keeper import KEPT, MANIFEST, REFUSED, REFUSED_NOW, Keeper, kind_of
 from compass.publish import Part, PublishWorker
 from compass.published_parts import KEEPER_EVERY, KEEPER_LANE, keeper_listings, keeper_parts
@@ -69,6 +70,67 @@ class AStore:
         for part in keeper_parts(self.settings, keeper):
             keeper.publish(part)
 
+
+
+class EveryRecordOnlyAfterEveryPartsFirstRound(unittest.TestCase):
+    """Block 37, section 4 (the check of f5bae75, Finding 4; his 78): 4 s after a scratch recorder started, with 36
+    files kept and the market part (about 6,100 files) not begun, the health row read "the NAS holds every record up
+    to 13:57", not red, while the same page said "publishing: 35 of 2,308 files".  Now the row says "every record"
+    only once every part of the keeper has had its first round since the recorder started; before that, "The
+    keeper's first round: N of M parts done." in the muted colour - nothing is wrong."""
+
+    def test_the_first_round_counts_its_parts_and_then_holds_every_record(self) -> None:
+        store = AStore()
+        keeper = store.keeper()
+        parts = keeper_parts(store.settings, keeper)
+        self.assertEqual(KEEPER_NOT_YET, keeper.words(), "before any part has begun")
+        for done, part in enumerate(parts[:-1], start=1):
+            keeper.publish(part)
+            self.assertEqual(KEEPER_FIRST_ROUND.format(done=done, parts=len(parts)), keeper.words())
+        self.assertEqual("The keeper's first round: 4 of 5 parts done.", keeper.words())
+        self.assertEqual({"done": 4, "parts": 5}, keeper.to_health()["first_round"])
+        keeper.publish(parts[-1])
+        self.assertRegex(keeper.words(), r"^the NAS holds every record up to \d\d:\d\d$")
+        self.assertIsNone(keeper.to_health()["first_round"])
+
+    def test_a_record_of_an_earlier_run_never_says_every_record_before_this_run_s_rounds(self) -> None:
+        store = AStore()
+        store.a_round(store.keeper())                # an earlier run: every part held, written in its record
+        again = store.keeper()                       # the recorder started again
+        parts = keeper_parts(store.settings, again)
+        self.assertEqual(KEEPER_NOT_YET, again.words())
+        again.publish(parts[0])
+        self.assertEqual("The keeper's first round: 1 of 5 parts done.", again.words())
+
+    def test_the_health_row_is_muted_while_the_first_round_goes_on(self) -> None:
+        from compass.health import _kept_cell
+
+        said = {"words": "The keeper's first round: 1 of 5 parts done.", "kept": 36, "kept_bytes": 4096,
+                "to": "N:/x", "waiting_since": None, "waiting_files": 6094, "refused": {},
+                "first_round": {"done": 1, "parts": 5}}
+        cell = _kept_cell({"keeper": said})
+        self.assertEqual(("The keeper's first round: 1 of 5 parts done.", False, True),
+                         (cell.value, cell.problem, cell.muted), "its files on their way are not 'waiting'")
+        self.assertTrue(cell.to_dict()["muted"])
+        self.assertTrue(_kept_cell({"keeper": dict(said, waiting_since="2026-09-30T18:00:00+00:00")}).problem,
+                        "a NAS that does not answer is red, first round or not")
+        self.assertTrue(_kept_cell({"keeper": dict(said, refused={"a": {}})}).problem, "and so is a refusal")
+        after = _kept_cell({"keeper": dict(said, words="the NAS holds every record up to 13:58", waiting_files=0,
+                                           first_round=None)})
+        self.assertEqual((False, False), (after.problem, after.muted))
+
+    def test_a_nas_that_does_not_answer_in_the_first_round_is_said_as_ever(self) -> None:
+        store = AStore()
+        keeper = store.keeper()
+        parts = keeper_parts(store.settings, keeper)
+        keeper.publish(parts[0])
+        keeper.waiting(OSError("the NAS does not answer"))
+        self.assertTrue(keeper.words().startswith("0 files waiting for the NAS since "), keeper.words())
+
+    def test_the_page_draws_the_muted_value(self) -> None:
+        web = Path(kept.__file__).resolve().parent / "web"
+        self.assertIn('(c.muted ? " muted" : "")', (web / "health.js").read_text(encoding="utf-8"))
+        self.assertIn(".hcellvalue.muted{color:var(--muted)}", (web / "app.css").read_text(encoding="utf-8"))
 
 class TheFirstRoundAndAfter(unittest.TestCase):
     def test_the_first_round_writes_every_file_and_the_manifest_names_each_with_its_sha256(self) -> None:
