@@ -47,6 +47,10 @@ def run_window(settings: Settings, *, path: str = "/", logger: Any = None, state
     server = make_server(settings, state)
     port = server.server_address[1]
     url = f"http://127.0.0.1:{port}{path}"
+    if load_data:
+        # Where the in-game overlay finds this window (overlay 1, section 1): the port, beside the
+        # window's other files, for as long as it serves.
+        note_the_port(settings, port, state)
     if on_port is not None:
         on_port(port)
     if load_data:
@@ -90,10 +94,37 @@ def run_window(settings: Settings, *, path: str = "/", logger: Any = None, state
                 recorder_program.window_visible = window.visible
             error = window.run(url)
     finally:
+        if load_data:
+            unnote_the_port(settings, state)
         state.stop()
         server.shutdown()
         server.server_close()
     return error
 
 
-__all__ = ["run_window", "browser_command"]
+def note_the_port(settings: Settings, port: int, state: Any = None) -> None:
+    """The port note written (compass.overlay.write_note); a note that cannot be written is said in the
+    window's log and is never why a window does not open."""
+    from . import overlay
+
+    try:
+        overlay.write_note(settings, port)
+    except OSError as exc:
+        log = getattr(state, "log", None)
+        if log is not None:
+            log.warning("the overlay's port note could not be written: %s", exc)
+
+
+def unnote_the_port(settings: Settings, state: Any = None) -> None:
+    """...and removed at the window's exit, when it is still this window's own."""
+    from . import overlay
+
+    try:
+        overlay.remove_note(settings)
+    except OSError as exc:
+        log = getattr(state, "log", None)
+        if log is not None:
+            log.warning("the overlay's port note could not be removed: %s", exc)
+
+
+__all__ = ["run_window", "browser_command", "note_the_port", "unnote_the_port"]
