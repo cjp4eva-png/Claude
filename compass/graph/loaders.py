@@ -700,11 +700,35 @@ class MarketData:
                 "exchange_minutes": age(self.exchange.observed_at) if self.exchange else None}
 
 
+#: One builder of an index at a time in this program (block 40, section 1i; the block-35 check's Finding 16): two
+#: parts of one window built the same index at the same moment, every builder wrote the same half-written path, and
+#: a save gave up after ten tries ("[WinError 32] ... being used by another process").  A second asker for the same
+#: index waits for the first and reads what it built.
+_BUILDING: dict[str, threading.Lock] = {}
+_BUILDING_LOCK = threading.Lock()
+#: A half-written index file is a running builder's only while it is written: a build is one pass over one
+#: snapshot (seconds, for the 161 MB copy), so one untouched for an hour is a leftover no builder owns - a build
+#: that ended on its way, or a window closed under it - and the clean-up takes it.
+LEFTOVER_SECONDS = 3600.0
+
+
+def _builder_lock(path: Path) -> threading.Lock:
+    key = str(path).replace("\\", "/").lower()
+    with _BUILDING_LOCK:
+        found = _BUILDING.get(key)
+        if found is None:
+            found = _BUILDING[key] = threading.Lock()
+        return found
+
+
 class SnapshotIndex:
     """An uncompressed copy of one listings snapshot beside a table of where each item's
     row starts, kept under ``state/`` (a derived cache: rebuilt from the archive at
     will, never the other way round).  Older copies for the same kind are removed
-    when a newer snapshot is indexed."""
+    when a newer snapshot is indexed, and half-written ones no builder owns any more."""
+
+    #: How many indexes this program has built (the block-40 check counts them).
+    builds = 0
 
     def __init__(self, rows_path: Path, table_path: Path) -> None:
         self.rows_path = rows_path
@@ -731,31 +755,64 @@ class SnapshotIndex:
         try:
             if rows_path.is_file() and table_path.is_file():
                 return cls(rows_path, table_path)
-            index_dir.mkdir(parents=True, exist_ok=True)
-            header, rows, trailer = iter_snapshot(snapshot)
-            offsets: dict[str, list[int]] = {}
-            tmp_rows = rows_path.with_suffix(".tmp")
-            with tmp_rows.open("wb") as out:
-                position = 0
-                for row in rows:
-                    line = (json.dumps(row, separators=(",", ":")) + "\n").encode("utf-8")
-                    try:
-                        offsets[str(int(row["id"]))] = [position, len(line)]
-                    except (KeyError, TypeError, ValueError):
-                        pass
-                    out.write(line)
-                    position += len(line)
-            tmp_table = table_path.with_suffix(".tmp")
-            tmp_table.write_text(json.dumps({"snapshot": snapshot.name, "header": header,
-                                             "missing_ids": trailer.get("missing_ids", []), "offsets": offsets}), encoding="utf-8")
-            replace_patiently(tmp_rows, rows_path)
-            replace_patiently(tmp_table, table_path)
-            for old in index_dir.iterdir():
-                if old.is_file() and old not in (rows_path, table_path) and old.suffix != ".tmp":
-                    old.unlink(missing_ok=True)
-            return cls(rows_path, table_path)
+            with _builder_lock(rows_path):
+                if rows_path.is_file() and table_path.is_file():
+                    return cls(rows_path, table_path)        # built by the asker this one waited for
+                return cls._build(snapshot, index_dir, rows_path, table_path)
         except (OSError, ValueError):
             return None                         # a cache that cannot be built is simply not used
+
+    @classmethod
+    def _build(cls, snapshot: Path, index_dir: Path, rows_path: Path, table_path: Path) -> "SnapshotIndex":
+        """The index made, under its builder's lock; each half-written file named for its own builder (this
+        program and thread), so no two builders - of two programs either - ever write one file."""
+        import os
+
+        index_dir.mkdir(parents=True, exist_ok=True)
+        header, rows, trailer = iter_snapshot(snapshot)
+        offsets: dict[str, list[int]] = {}
+        mine = f"{os.getpid()}-{threading.get_ident()}"
+        tmp_rows = rows_path.with_name(f"{rows_path.name}.{mine}.tmp")
+        with tmp_rows.open("wb") as out:
+            position = 0
+            for row in rows:
+                line = (json.dumps(row, separators=(",", ":")) + "\n").encode("utf-8")
+                try:
+                    offsets[str(int(row["id"]))] = [position, len(line)]
+                except (KeyError, TypeError, ValueError):
+                    pass
+                out.write(line)
+                position += len(line)
+        tmp_table = table_path.with_name(f"{table_path.name}.{mine}.tmp")
+        tmp_table.write_text(json.dumps({"snapshot": snapshot.name, "header": header,
+                                         "missing_ids": trailer.get("missing_ids", []), "offsets": offsets}), encoding="utf-8")
+        replace_patiently(tmp_rows, rows_path)
+        replace_patiently(tmp_table, table_path)
+        cls.builds += 1
+        cls.clear_leftovers(index_dir, keep=(rows_path, table_path))
+        return cls(rows_path, table_path)
+
+    @staticmethod
+    def clear_leftovers(index_dir: Path, *, keep: Iterable[Path] = (), now: float | None = None) -> list[str]:
+        """Older index files removed (a newer snapshot is indexed), and half-written ones no running builder owns:
+        untouched for LEFTOVER_SECONDS (block 40, section 1i: a 161 MB ".rows.tmp" stayed in a scratch state, the
+        clean-up passing every ".tmp" by).  A fresh one may be a builder's at work and stays.  The names removed."""
+        import time
+
+        now = time.time() if now is None else now
+        kept = {Path(p) for p in keep}
+        removed: list[str] = []
+        for old in index_dir.iterdir():
+            try:
+                if not old.is_file() or old in kept:
+                    continue
+                if old.suffix == ".tmp" and now - old.stat().st_mtime < LEFTOVER_SECONDS:
+                    continue
+                old.unlink(missing_ok=True)
+                removed.append(old.name)
+            except OSError:
+                continue                        # held by a builder elsewhere: its own clean-up takes it later
+        return removed
 
     def rows(self, ids: Iterable[int]) -> Iterable[dict[str, Any]]:
         with self.rows_path.open("rb") as handle:
