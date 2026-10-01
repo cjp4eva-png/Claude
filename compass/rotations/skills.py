@@ -14,7 +14,8 @@ skill's slot, in this order:
 3. the weapons: the profession's weapon skills (``weapons[type].skills``) by id, then the skill's own
    ``Weapon_N`` when its weapon type is in a set of the bar - so a chain's follow-up (Entangling Asp,
    72896) is weapon skill 2 like its lead;
-4. the skill's own type when it can only be one place: ``Heal`` and ``Elite``;
+4. the skill's own type when it can only be one place: ``Heal`` and ``Elite``; a shroud's, a kit's or a
+   bundle's skill on the weapon key of its number (``Weapon_N`` with no weapon of a set, ``Downed_N``);
 5. else no slot: the step is drawn without a key and a press of a later step's key passes over it.
 """
 
@@ -203,6 +204,10 @@ class Reference:
                     return "weapon" + slot.split("_")[1], set_name
         if slot.startswith("Profession_"):
             return "profession" + slot.split("_")[1], ""
+        # A shroud's, a kit's or a bundle's skill: the game casts it with the weapon key of its number (the list
+        # gives Reaper's Shroud skills as "Weapon_5" and "Downed_2" with no weapon of a set).
+        if (slot.startswith("Weapon_") or slot.startswith("Downed_")) and slot.split("_")[1].isdigit():
+            return "weapon" + slot.split("_")[1], ""
         if slot == "Heal":
             return "heal", ""
         if slot == "Elite":

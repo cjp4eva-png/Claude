@@ -64,6 +64,8 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping
 
+from .rotations.feed import rotation_for
+
 # ---------------------------------------------------------------- the port note --
 
 #: The note's name, under the state directory's ``window`` folder beside the window's placement files.
@@ -785,6 +787,7 @@ class Feed:
         said["kill"] = kill
         said["drop"] = self._newest_drop()
         said["icons"] = self._icons()
+        said["rotation"] = rotation_for(self, character)
         with self._lock:
             self._kept = said
             self._kept_at = time.monotonic()

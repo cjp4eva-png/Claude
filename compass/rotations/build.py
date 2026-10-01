@@ -23,49 +23,69 @@ from __future__ import annotations
 from typing import Any, Iterable, Mapping, Sequence
 
 from ..everywhere import BEFORE_THE_LOG, NO_CAST_IN_THE_LOG
-from .shapes import full_name, weapon_sets
+from .shapes import SWAP, full_name, weapon_sets
 from .skills import Reference
 
 #: Raise by one whenever how a build file is made changes: every file made by older code is made again from
 #: the sources kept on this PC at the next pass - no request.
-MADE_BY = 1
+MADE_BY = 3
 #: The longest the first repetition of the loop may stretch over the log, in ms: past it, a "match" is chance.
-LOOP_SPAN_MS = 60_000
+LOOP_SPAN_MS = 120_000
+#: A weapon swap's name on a step (the game's own control is "Swap Weapons"; the pages write "Weapon Swap").
+WEAPON_SWAP = "Weapon Swap"
 
 
 def _step(ref: Reference, skill_id: int, *, profession: str, bar: Mapping[str, Any],
           sets: Mapping[str, tuple[str, ...]], swaps: Iterable[int], log_names: Mapping[int, str]) -> dict[str, Any]:
+    if skill_id == SWAP or skill_id in set(swaps):
+        return {"skill_id": int(skill_id), "name": WEAPON_SWAP, "icon": "", "slot": "swap", "set": ""}
     row = ref.skill(skill_id) or {}
     slot, weapon_set = ref.slot_of(skill_id, profession=profession, bar=bar, sets=sets, swaps=swaps)
     return {"skill_id": int(skill_id), "name": str(row.get("name") or log_names.get(int(skill_id)) or ""),
             "icon": str(row.get("icon") or ""), "slot": slot, "set": weapon_set}
 
 
-def first_repetition(loop: Sequence[int], casts: Sequence[Mapping[str, Any]]) -> tuple[list[int | None], int]:
+def first_repetition(loop: Sequence[int], casts: Sequence[Mapping[str, Any]],
+                     names: Mapping[int, str] | None = None) -> tuple[list[int | None], int]:
     """Where each step of the loop falls among the log's casts (time order) in the loop's first full
-    repetition: the first start at a cast of the loop's first skill from which every later step is found in
-    order (other casts in between are passed over), within ``LOOP_SPAN_MS``.  When no start completes, the
-    start that matched the most steps.  Returns (each step's cast index or None, the steps matched)."""
+    repetition: from a cast of the loop's first skill, each later step is the next cast of that skill (other
+    casts in between are passed over), within ``LOOP_SPAN_MS`` of the start; a step the log never casts there
+    is passed over too (it says "no cast in the log") and the steps after it are still looked for.  A cast is
+    the step's skill by its number or by its name in the log (a page may write a skill under one number and the
+    log cast it under another: Well of Darkness).  The start whose repetition finds every step, else the one that
+    finds the most.  Returns (each step's cast index or None, the steps found)."""
+    names = dict(names or {})
+    by_name: dict[str, set[int]] = {}
+    for skill_id, name in names.items():
+        by_name.setdefault(name.casefold(), set()).add(int(skill_id))
+
+    def same(wanted: int) -> set[int]:
+        found = {int(wanted)}
+        name = names.get(int(wanted))
+        if name:
+            found |= by_name.get(name.casefold(), set())
+        return found
+
+    wanted_ids = [same(w) for w in loop]
     best: tuple[list[int | None], int] = ([None] * len(loop), 0)
     if not loop:
         return best
     for start, cast in enumerate(casts):
-        if cast["id"] != loop[0]:
+        if cast["id"] not in wanted_ids[0]:
             continue
         found: list[int | None] = [start]
         at = start + 1
-        for wanted in loop[1:]:
+        for ids in wanted_ids[1:]:
             hit = None
-            while at < len(casts) and casts[at]["ms"] - cast["ms"] <= LOOP_SPAN_MS:
-                if casts[at]["id"] == wanted:
-                    hit = at
-                    at += 1
+            look = at
+            while look < len(casts) and casts[look]["ms"] - cast["ms"] <= LOOP_SPAN_MS:
+                if casts[look]["id"] in ids:
+                    hit = look
                     break
-                at += 1
+                look += 1
             found.append(hit)
-            if hit is None:
-                break
-        found += [None] * (len(loop) - len(found))
+            if hit is not None:
+                at = hit + 1
         matched = sum(1 for f in found if f is not None)
         if matched == len(loop):
             return found, matched
@@ -190,8 +210,12 @@ def make(row: Mapping[str, Any], page: Mapping[str, Any], log: Mapping[str, Any]
         return _step(ref, skill_id, profession=profession, bar=bar, sets=sets, swaps=swaps, log_names=log_names)
 
     casts = list(log.get("casts") or ())
-    loop_ids = [skill for sequence in page["sequences"] for skill in sequence]
-    found, matched = first_repetition(loop_ids, casts)
+    # A weapon swap the page writes as a step is the log's own swap (Elite Insights' id for it).
+    swap_id = swaps[0] if swaps else SWAP
+    loop_ids = [swap_id if skill == SWAP else skill for sequence in page["sequences"] for skill in sequence]
+    # Names to match a step to the log's cast of the same skill: the reference's for the page's numbers, the log's own.
+    match_names = {**{sid: ref.skill_name(sid) for sid in loop_ids if sid > 0}, **log_names}
+    found, matched = first_repetition(loop_ids, casts, match_names)
     start_ms = casts[found[0]]["ms"] if found and found[0] is not None else None
     loop: list[dict[str, Any]] = []
     for index, skill_id in enumerate(loop_ids):

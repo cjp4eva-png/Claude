@@ -233,11 +233,18 @@ class SnowCrowsRotationsSource(ReferenceSource):
         settings = store.settings
         reference = self._reference(settings)
         wanted = self._wanted(settings, said)
-        missing = [slug for slug, row in wanted.items() if not build_path(reference, row["profession"], slug).is_file()]
+        # A refusal waits for the next game build - or for newer code, which reads the page kept here again.
+        refused = {slug for slug, b in (said.get("builds") or {}).items()
+                   if b.get("refused_at_game_build") is not None and b.get("refused_at_game_build") == self.game_build
+                   and int(b.get("refused_by") or 0) >= build_module.MADE_BY}
+        missing = [slug for slug, row in wanted.items()
+                   if slug not in refused and not build_path(reference, row["profession"], slug).is_file()]
         if missing:
             return True, f"{len(missing)} build(s) matched, picked or offered with no file: {', '.join(sorted(missing))}"
         older = []
         for slug, row in wanted.items():
+            if slug in refused:
+                continue
             made = _read_json(build_path(reference, row["profession"], slug))
             if not isinstance(made, Mapping) or int(made.get("made_by") or 0) < build_module.MADE_BY:
                 older.append(slug)
@@ -323,9 +330,11 @@ class SnowCrowsRotationsSource(ReferenceSource):
                 builds[slug] = self._index(row, old, "read before, at this game build")
                 flags[slug] = (old.get("simulator") or {}).get("up_to_date")
                 continue
+            refused_here = (live.get("builds") or {}).get(slug, {}).get("refused_at_game_build") == game_build
             try:
                 document, order = self._one(row, ref, puller, manifests, kept_dir, now, game_build,
-                                            offline=old is not None and old.get("game_build") == game_build)
+                                            offline=(old is not None and old.get("game_build") == game_build)
+                                            or refused_here)
             except (shapes.ShapeChanged, RefreshError, ValueError) as exc:
                 said["refused"].append(f"{slug}: {exc}")
                 if old is not None:
@@ -333,6 +342,9 @@ class SnowCrowsRotationsSource(ReferenceSource):
                 else:
                     builds[slug] = {"slug": slug, "name": shapes.full_name(row), "profession": row["profession"],
                                     "file": None, "said": f"refused: {exc}"}
+                # Read again at the next game build, never at the next pass: a refusal is not "nothing read yet".
+                builds[slug]["refused_at_game_build"] = game_build
+                builds[slug]["refused_by"] = build_module.MADE_BY
                 continue
             out = nxt / row["profession"] / f"{slug}.json"
             out.parent.mkdir(parents=True, exist_ok=True)
@@ -376,15 +388,16 @@ class SnowCrowsRotationsSource(ReferenceSource):
         page_bytes = _kept(here / "page.html.gz", packed=True) if offline else None
         if page_bytes is None:
             page_bytes = puller.get(row["url"])
+            # Kept as it came before it is read: a page refused for its shape can be looked at without asking again.
+            _keep(here / "page.html.gz", page_bytes, packed=True)
         page = shapes.build_page(page_bytes.decode("utf-8", "replace"))
         sources["log"] = f"https://dps.report/{page['log']}"
         sources["log_json"] = LOG_JSON_URL.format(permalink=page["log"])
         log_bytes = _kept(here / "log.json.gz", packed=True) if offline else None
         if log_bytes is None:
             log_bytes = puller.get(sources["log_json"])
+            _keep(here / "log.json.gz", log_bytes, packed=True)
         log = shapes.log(json.loads(log_bytes.decode("utf-8", "replace")))
-        _keep(here / "page.html.gz", page_bytes, packed=True)
-        _keep(here / "log.json.gz", log_bytes, packed=True)
 
         # The simulator: the profession's manifest once a pass, then the build's two files when it has a preset.
         preset = None

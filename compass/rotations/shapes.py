@@ -122,6 +122,12 @@ _ROW = re.compile(r"<tr>(.*?)</tr>", re.S)
 _LABEL = re.compile(r'<p class="mb-1">(.*?)</p>', re.S)
 _LI = re.compile(r"<li>(.*?)</li>", re.S)
 _ARROW = "fa-arrow-right"
+_ARROW_TAG = re.compile(r'<i class="fas fa-arrow-right[^"]*"></i>')
+#: A named part of the loop: an expander whose title ends with "Loop" ("Shroud Loop", "Spear Loop"), its list after it.
+_SUBLOOP = re.compile(r'font-medium cursor-pointer"><i[^>]*></i>\s*([^<]*?Loop)\s*</div>(.*?)(?=font-medium cursor-pointer"|\Z)',
+                      re.S)
+#: A weapon swap the page writes as a step of its loop ("Weapon Swap to Greatsword").
+SWAP = -1
 
 
 def _skill_ids(fragment: str) -> list[int]:
@@ -223,17 +229,12 @@ def build_page(page: str) -> dict[str, Any]:
     said["precast"] = precast
     said["opener"] = opener
 
-    # The loop: every list item of the rotation's own part that joins skills with arrows.
-    start, end = _region(page, ("Rotation Concept", 'id="rotation'), ("Rotation Notes", 'id="crowd-control"'),
+    # The loop, in one of the two ways the pages write it (``loop_of``).
+    start, end = _region(page, ("Rotation Concept", 'id="rotation', 'id="loop"'), ("Rotation Notes", 'id="crowd-control"'),
                          begin=start if start >= 0 else 0)
-    sequences: list[list[int]] = []
-    if start >= 0:
-        for item in _LI.findall(page[start:end]):
-            ids = _skill_ids(item)
-            if len(ids) >= 2 and _ARROW in item:
-                sequences.append(ids)
+    sequences = loop_of(page[start:end]) if start >= 0 else []
     if not sequences:
-        raise ShapeChanged("the build page's rotation has no skill sequence (skills joined by arrows)")
+        raise ShapeChanged("the build page's rotation has no skill sequence (skills joined by arrows, or named loops)")
     said["sequences"] = sequences
     # Which artifacts or kits the page sorts as offensive and defensive (Antiquary's F2 and F3), by its tables.
     said["offensive"] = _skill_ids(page[slice(*_region(page, ("Offensive Artifact",), ("Defensive Artifact",)))]) \
@@ -241,6 +242,47 @@ def build_page(page: str) -> dict[str, Any]:
     said["defensive"] = _skill_ids(page[slice(*_region(page, ("Defensive Artifact",), ("Equipment Notes", "Rotation")))]) \
         if "Defensive Artifact" in page else []
     return said
+
+
+def loop_of(region: str) -> list[list[int]]:
+    """The loop of a build page's rotation part, as the page writes it:
+
+    * NAMED LOOPS (the Reaper's page: a "Loop" list - "Spear -> Weapon Swap to Greatsword", "Shroud", ... - and an
+      expander per named loop, "Shroud Loop", "Spear Loop", each an ordered list of skills): the list's parts in
+      its order, each part the named loop's skills (a list item's skills in order) or a weapon swap (``SWAP``);
+      with no such list, the named loops in the page's order;
+    * SEQUENCES (the Antiquary's page, "Rotation Concept"): every list item that joins skills with arrows.
+    """
+    named: dict[str, list[int]] = {}
+    for match in _SUBLOOP.finditer(region):
+        title = _text(match.group(1)).lower()
+        first_list = re.search(r"<ol>(.*?)</ol>", match.group(2), re.S)
+        if first_list is None:
+            continue
+        ids = [skill for item in _LI.findall(first_list.group(1)) for skill in _skill_ids(item)]
+        if ids:
+            named[title[: -len(" loop")].strip() if title.endswith(" loop") else title] = ids
+    if named:
+        first_expander = region.find('font-medium cursor-pointer"')
+        top = re.search(r"<ol>(.*?)</ol>", region[: first_expander if first_expander > 0 else len(region)], re.S)
+        sequences: list[list[int]] = []
+        if top is not None:
+            for item in _LI.findall(top.group(1)):
+                for part in _ARROW_TAG.split(item):
+                    words = _text(part).lower()
+                    if "weapon swap" in words:
+                        sequences.append([SWAP])
+                    elif words in named:
+                        sequences.append(list(named[words]))
+                    elif _skill_ids(part):
+                        sequences.append(_skill_ids(part))
+        return sequences or [ids for ids in named.values()]
+    sequences = []
+    for item in _LI.findall(region):
+        ids = _skill_ids(item)
+        if len(ids) >= 2 and _ARROW in item:
+            sequences.append(ids)
+    return sequences
 
 
 # ---------------------------------------------------------------- the log --
@@ -261,6 +303,10 @@ def log(data: Any) -> dict[str, Any]:
     build = data.get("gW2Build")
     if not isinstance(build, int):
         raise ShapeChanged("the log names no game build (gW2Build)")
+    def number(key: str) -> int | None:
+        text = key[1:]
+        return int(text) if text.lstrip("-").isdigit() else None
+
     casts: list[dict[str, Any]] = []
     for entry in rotation:
         if not isinstance(entry, Mapping) or not isinstance(entry.get("id"), int):
@@ -273,8 +319,8 @@ def log(data: Any) -> dict[str, Any]:
                           "quickness": one.get("quickness")})
     casts.sort(key=lambda c: (c["ms"], c["id"]))
     dps_all = player.get("dpsAll") or [{}]
-    swaps = sorted(int(key[1:]) for key, value in skill_map.items()
-                   if isinstance(value, Mapping) and value.get("isSwap") and key[1:].isdigit())
+    swaps = sorted(n for key, value in skill_map.items()
+                   if isinstance(value, Mapping) and value.get("isSwap") and (n := number(key)) is not None)
     buffs = data.get("buffMap") or {}
     consumables = [{"buff_id": int(c["id"]), "name": str((buffs.get(f"b{c['id']}") or {}).get("name") or ""),
                     "ms": c.get("time")} for c in player.get("consumables") or () if isinstance(c, Mapping) and "id" in c]
@@ -282,8 +328,8 @@ def log(data: Any) -> dict[str, Any]:
             "fight": data.get("fightName"), "started": data.get("timeStartStd"),
             "duration_ms": data.get("durationMS"), "log_start_offset_ms": data.get("logStartOffset"),
             "profession": player.get("profession"), "dps": (dps_all[0] or {}).get("dps"), "casts": casts,
-            "names": {int(k[1:]): str(v.get("name") or "") for k, v in skill_map.items()
-                      if isinstance(v, Mapping) and k[1:].isdigit()},
+            "names": {n: str(v.get("name") or "") for k, v in skill_map.items()
+                      if isinstance(v, Mapping) and (n := number(k)) is not None},
             "auto_attacks": sorted(int(k[1:]) for k, v in skill_map.items()
                                    if isinstance(v, Mapping) and v.get("autoAttack") and k[1:].isdigit()),
             "swaps": swaps, "consumables": consumables, "weapon_sets": player.get("weaponSets") or []}
@@ -322,5 +368,5 @@ def preset_rotation(data: Any) -> list[Any]:
     return list(data["rotation"])
 
 
-__all__ = ["ShapeChanged", "benchmarks", "full_name", "weapon_sets", "build_page", "log", "preset_manifest",
+__all__ = ["ShapeChanged", "loop_of", "SWAP", "benchmarks", "full_name", "weapon_sets", "build_page", "log", "preset_manifest",
            "preset_build", "preset_rotation", "LIST_FLOOR", "SITE_WEAPON"]

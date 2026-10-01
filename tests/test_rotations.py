@@ -14,6 +14,7 @@ import gzip
 import json
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from gw2api.transport import Headers, HTTPResponse
 
@@ -93,6 +94,37 @@ class TheSamplesRead(unittest.TestCase):
     def test_the_weapon_words(self) -> None:
         self.assertEqual([("Rifle",), ("Dagger", "Dagger")], shapes.weapon_sets("Made - Rifle / Dagger &amp; Dagger"))
         self.assertEqual([("Longbow",), ("Axe", "Torch")], shapes.weapon_sets("Longbow / Axe & Torch"))
+
+
+#: The Reaper's page writes its loop as named loops (its own markup, cut to the parts the reader reads).
+NAMED_LOOPS = (
+    '<h3 id="loop">Loop</h3><span class="md"><ol>'
+    '<li>Spear <i class="fas fa-arrow-right mx-1"></i> Weapon Swap to Greatsword</li><li>Shroud</li></ol></span>'
+    '<div x-on:click="showExpander = !showExpander" class="text-lg font-medium cursor-pointer"><i class="fa-solid mr-4">'
+    '</i>Shroud Loop</div><div><span class="md"><ol><li><span data-armory-embed="skills" data-armory-ids="10672" '
+    'data-armory-size="20"></span></li><li>Enter <span data-armory-embed="skills" data-armory-ids="30792" '
+    'data-armory-size="20"></span></li></ol></span></div>'
+    '<div x-on:click="showExpander = !showExpander" class="text-lg font-medium cursor-pointer"><i class="fa-solid mr-4">'
+    '</i>Spear Loop</div><div><span class="md"><ol><li><span data-armory-embed="skills" data-armory-ids="73013" '
+    'data-armory-size="20"></span></li><li><span data-armory-embed="skills" data-armory-ids="73012" data-armory-size="20">'
+    '</span> <i class="fas fa-arrow-right mx-1"></i> <span data-armory-embed="skills" data-armory-ids="73116" '
+    'data-armory-size="20"></span></li></ol></span></div>')
+
+
+class TheTwoWaysAPageWritesItsLoop(unittest.TestCase):
+    def test_named_loops_in_the_order_the_loop_list_names_them(self) -> None:
+        self.assertEqual([[73013, 73012, 73116], [shapes.SWAP], [10672, 30792]], shapes.loop_of(NAMED_LOOPS))
+
+    def test_sequences_joined_by_arrows(self) -> None:
+        _, page, _, _ = parsed()
+        self.assertEqual(3, len(page["sequences"]))
+
+    def test_a_step_the_log_lacks_does_not_stop_the_rest(self) -> None:
+        log = shapes.log(json.loads(LOG))
+        found, matched = build_module.first_repetition([73041, 13096, 72896, 73076], log["casts"])
+        self.assertIsNone(found[1])
+        self.assertEqual(3, matched)
+        self.assertEqual([72896, 73076], [log["casts"][found[i]]["id"] for i in (2, 3)])
 
 
 class ShapeChecks(unittest.TestCase):
@@ -301,6 +333,30 @@ class ThePass(unittest.TestCase):
         self.assertEqual(before, build_path(self.reference, "thief", SLUG).read_text(encoding="utf-8"))
         said = json.loads(builds_path(self.reference).read_text(encoding="utf-8"))
         self.assertIn("kept: the new read was refused", said["builds"][SLUG]["said"])
+
+    def test_a_page_refused_at_this_game_build_waits_for_the_next(self) -> None:
+        self.sites.page = PAGE.replace(b"fa-arrow-right", b"fa-arrow-left")
+        store, _ = self.store(207970, only={SLUG})
+        store.refresh("snowcrows-rotations")
+        asked = len(self.sites.asked)
+        said = json.loads(builds_path(self.reference).read_text(encoding="utf-8"))
+        self.assertEqual(207970, said["builds"][SLUG]["refused_at_game_build"])
+        self.assertTrue((self.reference / "rotations" / "rotation-sources" / "thief" / SLUG / "page.html.gz").is_file())
+        store, _ = self.store(207970, only={SLUG})
+        self.assertFalse(store.is_due("snowcrows-rotations")[0])
+        self.assertEqual(asked, len(self.sites.asked))
+
+    def test_newer_code_makes_the_file_again_from_what_is_kept_with_no_request(self) -> None:
+        store, _ = self.store(207970, only={SLUG})
+        store.refresh("snowcrows-rotations")
+        asked = len(self.sites.asked)
+        with mock.patch.object(build_module, "MADE_BY", build_module.MADE_BY + 1):
+            store, _ = self.store(207970, only={SLUG})
+            self.assertTrue(store.is_due("snowcrows-rotations")[0])
+            self.assertEqual("adopted", store.refresh("snowcrows-rotations").action)
+            made = json.loads(build_path(self.reference, "thief", SLUG).read_text(encoding="utf-8"))
+            self.assertEqual(build_module.MADE_BY, made["made_by"])
+        self.assertEqual(asked, len(self.sites.asked))
 
     def test_every_request_is_written_down_with_its_host_path_and_bytes(self) -> None:
         store, _ = self.store(207970, only={SLUG})
