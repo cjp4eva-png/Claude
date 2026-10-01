@@ -3791,6 +3791,15 @@ class PlanBuilder:
         word for it, and not a note about not having checked.
         """
         paid = self.paid_by_collection.get((line.item_id, line.step))
+        if paid is not None and line.have >= line.need:
+            # He holds enough of it: the row is done, whatever road would have
+            # paid it, and the DONE branch below says so in its usual words.
+            # The collection's words are for a step he is short of.  This was
+            # the one road out of here that skipped that branch: "Earn Gift of
+            # Inner Nayos - 43 lanterns to light" sat on his Do next for a gift
+            # he held, on the days his currency rates made the seller's road the
+            # cheaper one (block 37, section 1; the overlay-1 check, Finding 1).
+            return False
         if paid is not None and self._the_collection_is_the_way(line, paid):
             return True
         found = self._ASKS_FOR.search(line.how or "")

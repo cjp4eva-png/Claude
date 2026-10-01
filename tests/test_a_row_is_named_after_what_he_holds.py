@@ -28,10 +28,11 @@ import json
 import unittest
 from pathlib import Path
 
-from compass.account import AccountState, AchievementProgress, AreaStatus
+from compass.account import AccountState, AchievementProgress, AreaStatus, Holding
 from compass.everywhere import Everywhere
 from compass.graph import Graph
-from compass.projects import BLOCKED, Line, Plan, PlanBuilder, Project, READY, WAITING
+from compass.graph.model import Step
+from compass.projects import BLOCKED, DONE, Line, Plan, PlanBuilder, Project, READY, WAITING
 
 from tests.compass_support import temp_root
 from tests.test_compass_asks_every_source import A_FLOOR, a_page
@@ -281,6 +282,50 @@ class ARequirementIsNamedByWhatItIsTests(unittest.TestCase):
         self.assertFalse(builder._check_the_requirement(line))
         self.assertEqual(WAITING, line.state)
         self.assertIn("10 of 55 done", line.how)
+
+
+class AGiftHeAlreadyHoldsIsDoneTests(unittest.TestCase):
+    """(Block 37, section 1; the overlay-1 check's Finding 1) A step he holds enough of is done, whatever road would
+    have paid it.  "Earn Gift of Inner Nayos: light the 43 lanterns" sat on his Do next for a gift he held, on the days
+    the currency rates made the seller's road the cheaper one: the collection rewrote the row as an earn before the
+    rule that a held row is done was ever asked.  The collection's words are for a step he is short of."""
+
+    def setUp(self) -> None:
+        self.root = temp_root()
+        ref, market = build_world(self.root)
+        # Round the lanterns once already, as he has been round Inner Nayos's.
+        self.account = an_account(7053, 0, 55, repeated=1)
+        self.graph = Graph(ref, market, self.account)
+        self.builder = PlanBuilder(graph=self.graph, achievements={7053: LANTERNS})
+        a_floor(Path(self.root) / "reference")
+        self.builder._everywhere = Everywhere(reference_dir=Path(self.root) / "reference",
+                                              graph=self.graph, achievements={7053: LANTERNS})
+        self.builder.paid_by_collection[(100798, "Gift of Amnytas")] = {
+            "record": LANTERNS, "chest": "Chest of the Obscure", "seller": "Gharr Leadclaw",
+            "cost": "13 Pouch of Stardust"}
+        self.plan = Plan(project=Project(name="Obsidian Light Pants", item_id=1))
+
+    def the_seller_s_road(self) -> Step:
+        """The road the cost model priced on those days: the seller, who asks for the collection first."""
+        return Step("vendor_buy", 100798, "Gift of Amnytas", 1, None, "confirmed",
+                    note="requires Illuminating Amnytas", where="Gharr Leadclaw, Outer Ring")
+
+    def test_a_gift_he_holds_is_done_on_the_seller_s_road(self) -> None:
+        self.account.holdings[100798] = Holding(total=1, by_location={"bank": 1})
+        line = self.builder._line(self.the_seller_s_road(), self.plan)
+        self.assertEqual(DONE, line.state, "he holds the gift: the row is done")
+        self.assertEqual("have", line.kind)
+        self.assertEqual("nothing", line.get)
+        self.assertEqual("done", line.marked)
+        self.assertNotIn("Light the", line.how, "the lanterns are for a gift he is short of")
+        self.assertEqual("", line.explain)
+
+    def test_a_gift_he_is_short_of_still_takes_the_lanterns(self) -> None:
+        line = self.builder._line(self.the_seller_s_road(), self.plan)
+        self.assertEqual(READY, line.state)
+        self.assertEqual("earn", line.kind)
+        self.assertEqual("55 lanterns to light · 0 of 55 are lit", line.get)
+        self.assertIn("Light the 55", line.how)
 
 
 if __name__ == "__main__":  # pragma: no cover
