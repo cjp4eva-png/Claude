@@ -2538,8 +2538,8 @@ class AppState:
             return self._today_whole_for_since(day, which, search, at_least, view)
 
         def shows(one: Any) -> bool:
-            return one is not None and screen.matches({"kind": one[0], "name": one[1], "worth": one[2]},
-                                                      which=which, search=search, at_least=at_least)
+            return one is not None and screen.matches({"kind": one[0], "name": one[1], "worth": one[2],
+                                                       "from": one[3]}, which=which, search=search, at_least=at_least)
 
         with self.judging_lock():
             slept = (changed is not None and built == kept.built and changed <= kept.seq

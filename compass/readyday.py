@@ -30,8 +30,9 @@ from dataclasses import fields, replace
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
 
-#: The files' own shape: another shape is read whole again and kept anew.
-VERSION = 1
+#: The files' own shape: another shape is read whole again and kept anew.  2 since block 40 (section 1b): each
+#: row's "it gave" names beside its name, for a search that matches them too.
+VERSION = 2
 INDEX = ".ready"
 LINES = ".ready.lines"
 
@@ -99,6 +100,8 @@ class Ready:
         self.path = path
         self.index = index
         self.names: list[str] = index["names"]
+        #: The names each row's "it gave" words show, lower case ("" for a row that gave nothing).
+        self.gave: list[str] = index["gave"]
         self.kinds: list[str] = index["kinds"]
         self.starts: list[int] = index["starts"]
         self.read: int = int(index["read"])
@@ -118,10 +121,11 @@ class Ready:
 
     def pairs(self, which: Any, search: str) -> list[tuple[Any, Any]]:
         """The (event, verdict) of each row the kind and the search keep, in the day's order; the prices
-        are the day's as it was read (``repriced`` gives the newest)."""
+        are the day's as it was read (``repriced`` gives the newest).  A search finds a row by its name or by the
+        names its "it gave" words show - the rule of the tab's own search (``screens.drops.found_by``)."""
         wanted = search.lower() if search else ""
-        chosen = [n for n, (name, kind) in enumerate(zip(self.names, self.kinds))
-                  if which(kind) and (not wanted or wanted in name)]
+        chosen = [n for n, (name, gave, kind) in enumerate(zip(self.names, self.gave, self.kinds))
+                  if which(kind) and (not wanted or wanted in name or wanted in gave)]
         if not chosen:
             return []
         missing = [n for n in chosen if n not in self._read]
@@ -149,12 +153,12 @@ def keep(state_dir: str | Path, day: str, key: str, pairs: Sequence[tuple[Any, A
     """The day, kept ready: every row's event and verdict a line, and its index.  ``prices``: each market
     price its judging looked at (as the kept verdicts name them).  Written beside its place and put in it
     whole; a day that cannot be kept is simply read again next time."""
-    from .drops import KIND_FOLDED
+    from .drops import KIND_FOLDED, what_it_gave
     from .screens.drops import row_name
 
     path = path_of(state_dir, day)
     lines_path = path.with_name(path.name + ".lines")
-    names, kinds, starts, folds = [], [], [], set()
+    names, gave, kinds, starts, folds = [], [], [], [], set()
     folded = 0
     body = bytearray()
     for event, verdict in pairs:
@@ -164,12 +168,13 @@ def keep(state_dir: str | Path, day: str, key: str, pairs: Sequence[tuple[Any, A
             continue
         starts.append(len(body))
         names.append(row_name(event).lower())
+        gave.append(what_it_gave(verdict.says).lower())
         kinds.append(verdict.kind)
         body += json.dumps([_event_values(event), _verdict_values(verdict)], separators=(",", ":"),
                            default=str).encode("utf-8") + b"\n"
     index = {"version": VERSION, "day": day, "key": key, "read": len(starts), "folded": folded,
              "folds": sorted(folds), "prices": dict(prices), "said": dict(said),
-             "names": names, "kinds": kinds, "starts": starts}
+             "names": names, "gave": gave, "kinds": kinds, "starts": starts}
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         spare = lines_path.with_name(f"{lines_path.name}.{os.getpid()}.part")

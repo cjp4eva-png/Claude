@@ -123,11 +123,13 @@ _FIELDS: dict[tuple[str, ...], tuple[str, ...]] = {}
 _PLACES: dict[tuple[tuple[str, ...], str], int] = {}
 
 
-def small(entry: Entry | None) -> tuple[str, str, Any] | None:
-    """What a view's counts read of a row: its kind, its name, its worth (None: no row)."""
+def small(entry: Entry | None) -> tuple[str, str, Any, str] | None:
+    """What a view's counts read of a row: its kind, its name, its worth and its "from" words - a search matches
+    the names they say it gave too (block 40, section 1b) - (None: no row)."""
     if entry is None or not entry.shown:
         return None
-    return (str(entry.said("kind") or ""), str(entry.said("name") or ""), entry.said("worth"))
+    return (str(entry.said("kind") or ""), str(entry.said("name") or ""), entry.said("worth"),
+            str(entry.said("from") or ""))
 
 
 class _Bases(Sequence):

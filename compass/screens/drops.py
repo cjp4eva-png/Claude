@@ -29,7 +29,7 @@ from ..blackbox import (KIND_COIN, KIND_CURRENCY, KIND_DROP, KIND_MOVE, KIND_PUR
                         KIND_SALE, KIND_SPENT, Event, today)
 from ..blackbox import LIVE_EVERY_SECONDS
 from gw2api.clock import full_stamp
-from ..drops import KIND_FOLDED, MOVED, NO_WORTH_NOT_A_DROP, NOT_A_DROP_KINDS, Verdict, map_not_known
+from ..drops import KIND_FOLDED, MOVED, NO_WORTH_NOT_A_DROP, NOT_A_DROP_KINDS, Verdict, map_not_known, what_it_gave
 from ..droprecord import NO_BUYER_BASIS, VENDOR_BASIS
 from ..everywhere import BEYOND_THE_PLANS, NO_MAGIC_FIND, NO_MAP, NO_MAP_HEARD
 from ..graph.currencies import rungs_of
@@ -537,6 +537,14 @@ def under(kind: str, which: str) -> bool:
     return kind in UNDER.get(which, ())
 
 
+def found_by(search: str, name: str, says: str = "") -> bool:
+    """Whether a search finds a row: in its own name, or among the names its "it gave" words show (block 40,
+    section 1b; his 150) - "Ursus Oblige" finds the 33 rows named Ursus Oblige and the Commander's Choice Chest's
+    own row, "opened: it gave Ursus Oblige".  The kept days answer by the same rule (``readyday.Ready.pairs``)."""
+    wanted = str(search or "").lower()
+    return not wanted or wanted in str(name or "").lower() or wanted in what_it_gave(says).lower()
+
+
 def matches(row: Mapping[str, Any], *, which: str = ALL, search: str = "",
             at_least: int = 0) -> bool:
     """Whether a row survives the kind, the search and the floor.
@@ -545,7 +553,7 @@ def matches(row: Mapping[str, Any], *, which: str = ALL, search: str = "",
     """
     if not under(str(row.get("kind") or ""), which):
         return False
-    if search and search.lower() not in str(row.get("name") or "").lower():
+    if search and not found_by(search, str(row.get("name") or ""), str(row.get("from") or "")):
         return False
     if at_least > 0:
         worth = row.get("worth")

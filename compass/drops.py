@@ -36,6 +36,7 @@ from __future__ import annotations
 from .everywhere import NO_MAP, NO_MAP_HEARD, NO_MAP_NAME  # the words live in the one lookup (block 14, 4d)
 
 import datetime as _dt
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Sequence
@@ -119,6 +120,20 @@ SALVAGED_OUT_OF = "salvaged from {names}"
 #: gear, "used: it gave ..." for the rest.
 IT_GAVE = "{verb}: it gave {what}"
 SALVAGED_IT_GAVE = IT_GAVE.format(verb="salvaged", what="{what}")
+_IT_GAVE_LEAD = ": it gave "
+_AND_MORE = re.compile(r" and [\d,]+ more$")
+
+
+def what_it_gave(says: Any) -> str:
+    """The names a row's "it gave" words show - "Ursus Oblige" of "opened: it gave Ursus Oblige", "Ursus Oblige,
+    Piece of Unidentified Gear" of "... it gave Ursus Oblige, Piece of Unidentified Gear and 1 more" - or "" for
+    a row that gave nothing.  What a search matches besides the row's own name (block 40, section 1b; his 150):
+    "Ursus Oblige" listed the 33 rows named so and not the chest's own row that gave it."""
+    said = str(says or "")
+    _, found, what = said.partition(_IT_GAVE_LEAD)
+    return _AND_MORE.sub("", what) if found else ""
+
+
 USED_IT_SALVAGED = "used: it salvaged {names}"
 WENT_INTO = "used: it went into {what}"
 WENT_INTO_THE_FORGE = "used: it went into the Mystic Forge"
@@ -2512,7 +2527,8 @@ __all__ = ["Verdict", "Holdings", "Seen", "seen_lately", "seen_today", "read_day
            "KIND_TAKEN_OUT", "TAKEN_OUT", "TAKEN_OUT_VERDICT", "PUT_INTO", "YOUR_GEAR", "NOT_A_DROP_KINDS",
            "KIND_FORGED", "FORGED_FROM", "FORGED_VERDICT", "one_message", "DAY_ROWS", "same_row",
            "KIND_CRAFTED", "CRAFTED_FROM", "CRAFTED_VERDICT", "KIND_MADE", "MADE_FROM", "MADE_VERDICT",
-           "SALVAGED_OUT_OF", "IT_GAVE", "SALVAGED_IT_GAVE", "USED_IT_SALVAGED", "WENT_INTO", "WENT_INTO_THE_FORGE",
+           "SALVAGED_OUT_OF", "IT_GAVE", "SALVAGED_IT_GAVE", "what_it_gave", "USED_IT_SALVAGED", "WENT_INTO",
+           "WENT_INTO_THE_FORGE",
            "USED_IT_OPENED", "KEY_OF", "ON_TP_UNSETTLED",
            "SALVAGE_FEE", "SALVAGE_FEES", "SALVAGE_KIT", "SALVAGED_GEAR", "Makers", "Made", "made_by",
            "BOUGHT_ON_TP", "SOLD_ON_TP", "LISTED_ON_TP", "KIND_FOLDED", "Fill", "TradingPost",
