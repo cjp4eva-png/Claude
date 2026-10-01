@@ -775,10 +775,12 @@ def appointments(store: ProjectStore, plans: Mapping[str, Plan], mine: Any,
                 continue
             name, event = found
             where, code = where_words(event)
+            # "schedule": the schedule's entry the row's time is worked out from (the overlay's "Next" counts from
+            # the same one, block 38, section 4); "" where the time is the plan's own.
             needed.append({"what": name, "project": project.name,
                            "when": when_words(event, now),
                            "where": where, "waypoint": code,
-                           "why": f"{project.name} needs {line.step}"})
+                           "why": f"{project.name} needs {line.step}", "schedule": name})
     # The metas his plans actually need, from the rows themselves: a material
     # that comes out of a map's daily chest carries which meta pays it and when
     # it next runs (block 11, section 6).  A chest he has already taken today
@@ -799,10 +801,11 @@ def appointments(store: ProjectStore, plans: Mapping[str, Plan], mine: Any,
                            "when": (NO_TIMER if getattr(line, "meta_no_timer", False)
                                     else _when_the_meta_runs(line, now)),
                            "where": "", "waypoint": line.meta_waypoint or "",
-                           "why": f"{project.name} needs {line.step}"})
+                           "why": f"{project.name} needs {line.step}", "schedule": ""})
     pinned = []
     for pin in getattr(mine, "pins", ()):
         event = events.get(pin.what, {})
+        timed_by = pin.what if event else ""
         if not event and pin.kind in ("world boss", "map chest"):
             # A boss or a chest of ArenaNet's list, pinned once with both halves
             # (block 12, section 5b): the time from the schedule's entry for the
@@ -814,10 +817,11 @@ def appointments(store: ProjectStore, plans: Mapping[str, Plan], mine: Any,
                            name=pin.what, metas=(lists or {}).get("metas"),
                            names_by_id=(lists or {}).get("map_names"))
             event = dict(pair[1]) if pair else {}
+            timed_by = pair[0] if pair else ""
         where, code = where_words(event)
         row = {"id": pin.id, "what": pin.what, "kind": pin.kind,
                "when": when_words(event, now) if event else _no_time_for(pin, lists),
-               "where": where, "waypoint": code}
+               "where": where, "waypoint": code, "schedule": timed_by}
         # ...and the game's own tick for it, read the way the checklist reads it.
         if pin.kind in ("world boss", "map chest") and ":" in str(pin.key or ""):
             row["tick"], row["done"] = api_progress(account, pin, lists, judged)
@@ -830,6 +834,16 @@ def appointments(store: ProjectStore, plans: Mapping[str, Plan], mine: Any,
             # "What Appointments will say" shows - one function makes both
             # (compass.gemstore.watched, block 13, section 5d).
             "watched_title": WATCHED_IN_THE_STORE, "watched": [dict(one) for one in (watched or ())]}
+
+
+def rows_in_order(box: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The Appointments box's rows in the order the box shows them: what his plans need, then what he pinned
+    (command.js draws them so, the sentence for none between), each with the part it is in ("needed", "pinned").
+
+    The in-game overlay's "Next" is the first of these the schedule puts a clock on (block 38, section 4; his 104
+    and 107): this function, so the overlay never keeps a copy of the box's order."""
+    return ([{**row, "part": "needed"} for row in box.get("needed") or ()]
+            + [{**row, "part": "pinned"} for row in box.get("pinned") or ()])
 
 
 # ------------------------------------------------------ what is shut -----
@@ -1585,7 +1599,7 @@ def print_do_next(store: ProjectStore, plans: Mapping[str, Plan], account: Any =
 
 __all__ = ["Action", "actions_for", "print_do_next", "the_rest", "why_now", "short_cap", "group_key",
            "WORKING_OUT", "WORKING_OUT_SECONDS", "WORKING_OUT_UNMEASURED",
-           "Gauge", "gauges_for", "map_panel", "appointments", "checklist", "daily_crafts",
+           "Gauge", "gauges_for", "map_panel", "appointments", "rows_in_order", "checklist", "daily_crafts",
            "what_is_shut", "BLOCKED_TITLE", "BLOCKED_SUBLINE", "NOTHING_SHUT", "NOT_KNOWN_LINE",
            "vault_row", "next_window", "build",
            "SHOWN", "TITLE", "SUBLINE", "COLUMNS", "VIEW_THE_REST", "PLAN_LINK", "TICK",

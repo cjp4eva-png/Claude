@@ -58,6 +58,15 @@ AMNYTAS = {"id": 1517, "name": "Amnytas", "default_floor": 1,
                                            "coord": [40500.0, 30500.0], "id": 3860, "chat_link": "[&BDQOAAA=]"}},
            "sectors": {}, "mastery_points": [], "tasks": {}, "skill_challenges": [], "adventures": []}
 
+#: Lowland Shore, the map of Harvest Den Waypoint where his pinned Convergence starts (the schedule: "Mount
+#: Balrior"); made numbers.
+LOWLAND_SHORE = {"id": 1550, "name": "Lowland Shore", "default_floor": 1,
+                 "continent_rect": [[36000.0, 20000.0], [37000.0, 21000.0]],
+                 "map_rect": [[-12288.0, -12288.0], [12288.0, 12288.0]],
+                 "points_of_interest": {"4014": {"name": "Harvest Den Waypoint", "type": "waypoint", "floor": 1,
+                                                 "coord": [36500.0, 20500.0], "id": 4014, "chat_link": "[&BK4OAAA=]"}},
+                 "sectors": {}, "mastery_points": [], "tasks": {}, "skill_challenges": [], "adventures": []}
+
 #: Mount Maelstrom, as the game's map data spells it (the schedule: "Mount Malestrom"); made numbers.
 MAELSTROM = {"id": 39, "name": "Mount Maelstrom", "default_floor": 1,
              "continent_rect": [[17000.0, 25000.0], [20000.0, 28000.0]],
@@ -78,11 +87,12 @@ MOMENT = _dt.datetime(2026, 9, 30, 18, 42, 13, tzinfo=UTC)
 
 
 def a_schedule(root: Path) -> Path:
-    """Seven entries in the schedule's shape: the Fire Elemental of the picture; a day-night clock that turns
+    """Eight entries in the schedule's shape: the Fire Elemental of the picture; a day-night clock that turns
     before it (never an appointment); a festival that would start before it (left out: no dates); a boss
     at Homestead Waypoint an hour later (a target on Hearth's Glow); the Defense of Amnytas at 16:00 his
-    clock, the meta a plan of his needs; the Megadestroyer on the schedule's "Mount Malestrom"; and a boss
-    with no waypoint (overlay 1b)."""
+    clock, the meta a plan of his needs; the Megadestroyer on the schedule's "Mount Malestrom"; a boss
+    with no waypoint (overlay 1b); and the Convergence he pinned, at 17:00 his clock every 3 hours, on the
+    schedule's "Mount Balrior" from Harvest Den Waypoint on Lowland Shore (block 38)."""
     document = {"version": "3.3.0", "eventCategories": [
         {"key": "dayNightCycle", "name": "Day-Night Cycle", "events": [
             {"key": "dusk", "name": "Dusk", "offset": "00:40", "repeat": "02:00", "duration": 5,
@@ -104,7 +114,11 @@ def a_schedule(root: Path) -> Path:
             {"key": "mega", "name": "Megadestroyer", "offset": "00:30", "repeat": "03:00", "duration": 15,
              "waypoint": "[&BM0CAAA=]", "location": "Mount Malestrom"},
             {"key": "nowhere", "name": "Nowhere Boss", "offset": "02:50", "repeat": "03:00", "duration": 15,
-             "waypoint": "", "location": "Somewhere In The Schedule's Words"}]}]}
+             "waypoint": "", "location": "Somewhere In The Schedule's Words"}]},
+        # His pin (block 38): the schedule names the place "Mount Balrior", the waypoint's map is Lowland Shore.
+        {"key": "convergences", "name": "Convergences", "events": [
+            {"key": "convergence", "name": "Convergence", "offset": "00:00", "repeat": "03:00", "duration": 20,
+             "waypoint": "[&BK4OAAA=]", "location": "Mount Balrior"}]}]}
     path = root / "reference" / "estreya" / "events.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(document), encoding="utf-8")
@@ -121,7 +135,8 @@ def the_maps(root: Path) -> None:
              "regions": {"1": {"name": "Kryta", "maps": {"35": METRICA}},
                          "2": {"name": "Janthir", "maps": {"1558": HEARTHS_GLOW}},
                          "3": {"name": "Skywatch Archipelago", "maps": {"1517": AMNYTAS}},
-                         "4": {"name": "Maguuma Wastes", "maps": {"39": MAELSTROM}}}}]
+                         "4": {"name": "Maguuma Wastes", "maps": {"39": MAELSTROM}},
+                         "5": {"name": "Janthir", "maps": {"1550": LOWLAND_SHORE}}}}]
     path.write_text("\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
     maps_on_disk.cache_clear()
     overlay._WAYPOINTS.clear()
@@ -183,6 +198,7 @@ class AWindow:
         self._last_own = None
         self._built = None
         self.warming_now = ""
+        self.pins: tuple = ()
 
     def warming(self) -> str:
         """The part of the warm-up the window is on, or "" (compass.server.AppState.warming)."""
@@ -211,7 +227,7 @@ class AWindow:
                        "reservations": None, "overlaps": []}
 
     def mine(self):
-        return SimpleNamespace(pins=())
+        return SimpleNamespace(pins=self.pins)
 
     def playing(self, reading: dict, at: _dt.datetime) -> None:
         """The game's block, as the position sender reads it each second."""
@@ -447,6 +463,74 @@ class TheFeed(unittest.TestCase):
         self.assertEqual(("Fire Elemental", "next at 14:45, every 2 hours",
                           "None of your plans needs a timed meta today."),
                          (appointment["name"], appointment["when"], appointment["project_words"]))
+
+    #: His one pin, as the Command Center's box reads it: "Convergence · next at 17:00, every 3 hours".
+    CONVERGENCE = SimpleNamespace(id="pin-convergence", what="Convergence", kind="event", key="event:convergence")
+
+    def test_while_the_event_his_plan_needs_runs_next_stays_on_it_until_it_ends(self) -> None:
+        """Block 38, section 4 (his 104): at 16:10 the box said "The Defense of Amnytas · on now" while the
+        overlay already said "in 110 min · next at 18:00".  Now the same event, seconds_to_start 0 - the add-on
+        draws "now" - until its 25 minutes are over, then its next run."""
+        from compass.screens import command as command_screen
+
+        window = AWindow(self.root)
+        window.plans_need(("Obsidian Light Pants", a_meta_row("Pouch of Stardust", "The Defense of Amnytas",
+                                                              "[&BDQOAAA=]")))
+        at = _dt.datetime(2026, 9, 30, 20, 10, tzinfo=UTC)                  # 16:10 his clock
+        feed = overlay.Feed(window, clock=lambda: at, fetch=None)
+        appointment = feed.keep()["appointment"]
+        self.assertEqual(("The Defense of Amnytas", "2026-09-30T20:00:00+00:00", 0.0, "next at 16:00, every 2 hours",
+                          "Obsidian Light Pants needs Pouch of Stardust"),
+                         (appointment["name"], appointment["starts_at"], appointment["seconds_to_start"],
+                          appointment["when"], appointment["project_words"]))
+        self.assertEqual(0.0, feed.answer(at + _dt.timedelta(minutes=14))["appointment"]["seconds_to_start"],
+                         "never below 0 while it runs")
+        built = window.plans_ready()
+        box = command_screen.appointments(built["store"], built["plans"], window.mine(), events=window.events(),
+                                          now=at)
+        self.assertEqual(("The Defense of Amnytas", "on now"), (box["needed"][0]["what"], box["needed"][0]["when"]))
+        last = overlay.Feed(window, clock=lambda: at + _dt.timedelta(minutes=14, seconds=59), fetch=None).keep()
+        self.assertEqual(("2026-09-30T20:00:00+00:00", 0.0),
+                         (last["appointment"]["starts_at"], last["appointment"]["seconds_to_start"]))
+        over = at + _dt.timedelta(minutes=15)                               # 16:25: its 25 minutes are over
+        after = overlay.Feed(window, clock=lambda: over, fetch=None).keep()["appointment"]
+        self.assertEqual(("The Defense of Amnytas", "2026-09-30T22:00:00+00:00", 5700.0, "next at 18:00, every 2 hours"),
+                         (after["name"], after["starts_at"], after["seconds_to_start"], after["when"]))
+
+    def test_when_no_plan_needs_a_timed_event_next_is_his_pin_as_the_box_shows_it(self) -> None:
+        """Block 38, section 4 (his 107): the box shows "None of your plans needs a timed meta today." and then
+        his pin, "Convergence · next at 17:00, every 3 hours"; the overlay showed the schedule's first event."""
+        from compass.screens import command as command_screen
+
+        window = AWindow(self.root)
+        window.pins = (self.CONVERGENCE,)
+        window.plans_need(("Nothing Timed", a_named_row("Gift of Nothing", "buy it from the vendor")))
+        appointment = self.a_feed(window).keep()["appointment"]
+        self.assertEqual(("Convergence", "next at 17:00, every 3 hours", "[&BK4OAAA=]", 8267.0,
+                          "None of your plans needs a timed meta today."),
+                         (appointment["name"], appointment["when"], appointment["link"],
+                          appointment["seconds_to_start"], appointment["project_words"]))
+        built = window.plans_ready()
+        box = command_screen.appointments(built["store"], built["plans"], window.mine(), events=window.events(),
+                                          now=MOMENT)
+        self.assertEqual([], box["needed"])
+        pin = box["pinned"][0]
+        self.assertEqual((pin["what"], pin["when"], pin["waypoint"]),
+                         (appointment["name"], appointment["when"], appointment["link"]), "the box's own row")
+        window.pins = ()
+        fire = self.a_feed(window).keep()["appointment"]
+        self.assertEqual("Fire Elemental", fire["name"], "no pin either: the schedule's first to start")
+
+    def test_his_pin_stands_while_the_plans_are_read_and_a_need_comes_before_it(self) -> None:
+        window = AWindow(self.root)
+        window.pins = (self.CONVERGENCE,)
+        reading = self.a_feed(window).keep()["appointment"]
+        self.assertEqual(("Convergence", "Plans being read; what they need at a set time is filled in after that."),
+                         (reading["name"], reading["project_words"]), "the box while the plans are read: his pin")
+        window.plans_need(("Obsidian Light Pants", a_meta_row("Pouch of Stardust", "The Defense of Amnytas",
+                                                              "[&BDQOAAA=]")))
+        self.assertEqual("The Defense of Amnytas", self.a_feed(window).keep()["appointment"]["name"],
+                         "a plan's need before his pin, as the box orders them")
 
     def test_a_need_the_schedule_has_no_clock_for_is_passed_over(self) -> None:
         window = AWindow(self.root)

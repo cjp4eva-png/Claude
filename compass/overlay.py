@@ -25,12 +25,13 @@ Two things here make that possible:
   - ``run``: that character's row of the Diminishing returns tab, in the tab's own words
     (``compass.screens.returns.table``): "Last 25 kills: 19 {KR}, 76% of full" and
     "175 kills · 159 {KR}", or ``none`` with the tab's own words when the character has no run;
-  - ``appointment``: what the Command Center's Appointments box shows first - the appointment a
-    plan of his needs, by the box's own join (overlay 1b), and only when no plan needs a timed
-    event, the next timed event or boss of the schedule after the clock - with the Command Center's
-    words for it ("next at 14:45, every 2 hours"), its waypoint and link, whether it is on his map,
-    and where on his map in the game's metres when it is (the needle's target: the build report's
-    formula turned round);
+  - ``appointment``: the Command Center's Appointments box's own first row (block 38, section 4) - the
+    appointment a plan of his needs, by the box's own join (overlay 1b), and while it runs that run,
+    kept until it ends ("seconds_to_start" 0: the add-on draws "now"); then his pinned appointment
+    when no plan needs one; and only when none of the box's rows has a clock, the next timed event or
+    boss of the schedule after the clock - with the Command Center's words for it ("next at 14:45,
+    every 2 hours"), its waypoint and link, whether it is on his map, and where on his map in the
+    game's metres when it is (the needle's target: the build report's formula turned round);
   - ``kill``: the newest kill of today in the karma record, as the tab counts a kill (the add-on's
     "tagged" line with his killing blow), with its count today and whether no record held a kill of
     that creature before today;
@@ -234,6 +235,21 @@ def next_start(event: Mapping[str, Any], now: _dt.datetime) -> _dt.datetime | No
     return start
 
 
+def current_run(event: Mapping[str, Any], now: _dt.datetime) -> tuple[_dt.datetime, _dt.datetime] | None:
+    """The run of this event that is on at ``now`` - (its start, its end) - or None.
+
+    The schedule's own clock again (``next_start``), its duration the length of a run: the first start after
+    ``now`` less one run's length is a run still going when it is not after ``now`` (block 38, section 4)."""
+    minutes = int(str(event.get("duration") or 0) or 0)
+    if minutes <= 0:
+        return None
+    length = _dt.timedelta(minutes=minutes)
+    start = next_start(event, now - length)
+    if start is None or start > now:
+        return None
+    return start, start + length
+
+
 def when_words(event: Mapping[str, Any], start: _dt.datetime) -> str:
     """"next at 14:45, every 2 hours": the Command Center's words (``estreya.when_words``) for the start
     the overlay counts down to, in his own clock."""
@@ -267,27 +283,32 @@ def next_appointment(events: Mapping[str, Mapping[str, Any]], now: _dt.datetime
     return best
 
 
-def needed_appointment(rows: Iterable[Mapping[str, Any]], events: Mapping[str, Mapping[str, Any]],
-                       now: _dt.datetime) -> tuple[Mapping[str, Any], Mapping[str, Any], _dt.datetime] | None:
-    """The first appointment his plans need that the schedule puts a clock on: ``rows`` are the Command
-    Center's own "needed" rows (``compass.screens.command.appointments``), in the order it shows them.
+def box_appointment(rows: Iterable[Mapping[str, Any]], events: Mapping[str, Mapping[str, Any]],
+                    now: _dt.datetime) -> tuple[Mapping[str, Any], Mapping[str, Any], _dt.datetime] | None:
+    """The Command Center's first appointment row that the schedule puts a clock on (block 38, section 4; his 104
+    and 107): ``rows`` are the Appointments box's own rows in the order it shows them - what his plans need, then
+    his pins (``compass.screens.command.rows_in_order``).
 
-    A row names its schedule entry by the schedule's own name (a plan's words matched by
-    ``compass.schedule.named_in``) or by the meta a daily chest pays - the wiki's name, "The Defense of
-    Amnytas" for the schedule's "Defense of Amnytas" - which the product's own matcher pairs
-    (``compass.schedule.for_meta``: "The " and the punctuation set aside).  A row the schedule has no clock
-    for (a meta players start) is passed over; so is a festival, as everywhere in the overlay."""
+    A row names its schedule entry - "schedule", the entry the box worked its time out from, else the schedule's
+    own name - or the meta a daily chest pays, by the wiki's name ("The Defense of Amnytas" for the schedule's
+    "Defense of Amnytas"), which the product's own matcher pairs (``compass.schedule.for_meta``: "The " and the
+    punctuation set aside).  A row the schedule has no clock for (a meta players start, a pin with no time on
+    record) is passed over; so is a festival, as everywhere in the overlay.
+
+    While its event runs, the start is this run's - the box says "on now" - and the row is kept until the run ends
+    (``current_run``; the seconds to it are handed over as 0, so the add-on draws "now"); after that, its next start."""
     from .schedule import for_meta
 
     for row in rows:
         what = str(row.get("what") or "")
-        event = events.get(what)
+        event = events.get(str(row.get("schedule") or "")) or events.get(what)
         if event is None:
             paired = for_meta(events, what)
             event = paired[1] if paired is not None else None
         if event is None or not an_appointment(event):
             continue
-        start = next_start(event, now)
+        run = current_run(event, now)
+        start = run[0] if run is not None else next_start(event, now)
         if start is not None:
             return row, event, start
     return None
@@ -643,6 +664,13 @@ SEEN_DROPS = 20_000
 FEED_MADE = threading.Lock()
 
 
+class _NoPlansYet:
+    """What the Command Center's box is given while the plans are read: no project served, so its pins and its
+    own "Plans being read" words only (``compass.screens.command.appointments`` with ``reading``)."""
+
+    active: tuple[Any, ...] = ()
+
+
 def _utc_now() -> _dt.datetime:
     return _dt.datetime.now(tz=_dt.timezone.utc)
 
@@ -719,7 +747,8 @@ class Feed:
             if appointment is not None:
                 appointment = dict(appointment)
                 starts = _dt.datetime.fromisoformat(appointment["starts_at"])
-                appointment["seconds_to_start"] = round((starts - now).total_seconds(), 1)
+                # 0 while its run is on (block 38, section 4): the add-on draws "now" until the run ends.
+                appointment["seconds_to_start"] = max(0.0, round((starts - now).total_seconds(), 1))
                 said["appointment"] = appointment
             for part in ("kill", "drop"):
                 if said.get(part) is not None:
@@ -822,22 +851,26 @@ class Feed:
         return state._returns(build, at)
 
     def _appointment(self, reading: Mapping[str, Any] | None, now: _dt.datetime) -> dict[str, Any] | None:
-        """What the Command Center would show first (overlay 1b, section 1): the appointment a plan of his
-        needs, with the Command Center's name, waypoint and sentence for it; only when no plan needs a
-        timed event, the schedule's first event to start.  The clock is the schedule's either way: when it
-        next STARTS after the moment."""
+        """The Command Center's own first appointment row (block 38, section 4; his 104 and 107): the
+        appointment a plan of his needs - while it runs, that run, kept until it ends -, then his pinned
+        appointment when no plan needs one, by the box's own rows in the box's own order; only when none of
+        them has a clock, the schedule's first event to start.  The name, the waypoint and the sentence are
+        the box's; the clock is the schedule's."""
         from .sources.estreya import where_words
 
         state = self.state
         events = state.events()
-        rows, none_words = self._needs(now)
-        needed = needed_appointment(rows, events, now)
-        if needed is not None:
-            row, event, start = needed
+        rows, none_words = self._box(now)
+        needs = [row for row in rows if row.get("part") == "needed"]
+        found = box_appointment(rows, events, now)
+        if found is not None:
+            row, event, start = found
             name = str(row.get("what") or "")
             location, link = where_words(event)
             link = str(row.get("waypoint") or "") or link
-            words = row.get("why")
+            # A plan's need says the box's sentence for it; his pin stands where the box shows it, under
+            # "None of your plans needs a timed meta today." when no plan needs any.
+            words = row.get("why") if row.get("part") == "needed" else (none_words if not needs else None)
         else:
             found = next_appointment(events, now)
             if found is None:
@@ -846,7 +879,7 @@ class Feed:
             location, link = where_words(event)
             # "None of your plans needs a timed meta today." only when none needs any; nothing when his
             # plans need appointments the schedule cannot put a clock on.
-            words = none_words if not rows else None
+            words = none_words if not needs else None
         table = waypoints(state.settings.reference.directory)
         place, one_map = table.get(link, (None, None))
         here = int(reading["map_id"]) if reading and reading.get("map_id") else None
@@ -857,7 +890,7 @@ class Feed:
             # waypoint of the game's map data is known for the event.
             "name": name, "map": one_map.name if one_map is not None else location,
             "when": when_words(event, start), "starts_at": start.isoformat(),
-            "seconds_to_start": round((start - now).total_seconds(), 1),
+            "seconds_to_start": max(0.0, round((start - now).total_seconds(), 1)),
             "waypoint": place.name if place is not None else None, "link": link or None,
             "waypoint_map": one_map.name if one_map is not None else None,
             "map_id": int(one_map.id) if one_map is not None else None,
@@ -872,11 +905,12 @@ class Feed:
     NEEDS_KEPT_SECONDS = 60.0
     NEEDS_KEPT_WHILE_READING = 5.0
 
-    def _needs(self, now: _dt.datetime) -> tuple[list[Mapping[str, Any]], str]:
-        """The Command Center's appointments box as far as his plans go: its "needed" rows in the order it
-        shows them - its own join and its own name matching (``compass.screens.command.appointments``) -
-        and its sentence for none.  From the plans already worked out, never a plan build started here:
-        while they are being read there are no rows and the box's own "Plans being read" words."""
+    def _box(self, now: _dt.datetime) -> tuple[list[Mapping[str, Any]], str]:
+        """The Command Center's Appointments box: its rows in the order it shows them - what his plans need,
+        then his pins (``compass.screens.command.rows_in_order``), by its own join, its own name matching and
+        its own pairing of a pin with the schedule (``compass.screens.command.appointments``) - and its
+        sentence for no need.  From the plans already worked out, never a plan build started here: while they
+        are being read the box has his pins and its own "Plans being read" words."""
         from .screens import command as command_screen
 
         when, kept = self._projects
@@ -890,13 +924,27 @@ class Feed:
         except Exception:  # noqa: BLE001 - the plans' words, never the feed
             built = None
         if built is None:
-            rows, words, read = [], command_screen.NO_TIMED_META_UNREAD, False
+            box = command_screen.appointments(_NoPlansYet(), {}, state.mine(), events=state.events(), now=now,
+                                              reading=True, lists=self._pairing())
+            read = False
         else:
             box = command_screen.appointments(built["store"], built["plans"], state.mine(), events=state.events(),
-                                              now=now)
-            rows, words, read = list(box["needed"]), str(box["none_needed"]), True
+                                              now=now, lists=self._pairing())
+            read = True
+        rows, words = command_screen.rows_in_order(box), str(box["none_needed"])
         self._projects = (time.monotonic(), (rows, words, read))
         return rows, words
+
+    def _pairing(self) -> Mapping[str, Any] | None:
+        """What pairs a pinned boss or map chest with its schedule entry, as the Command Center's own box is given
+        it (``AppState._schedule_pairing``: the wiki's metas and the maps' names)."""
+        pairing = getattr(self.state, "_schedule_pairing", None)
+        if pairing is None:
+            return None
+        try:
+            return pairing(Path(self.state.settings.reference.directory))
+        except Exception:  # noqa: BLE001 - a pairing is a courtesy, never the feed
+            return None
 
     def _newest_drop(self) -> dict[str, Any] | None:
         """The newest line this window judged since it started, as the overlay judges it."""
@@ -984,8 +1032,8 @@ KR_ITEM_ID = 86374
 
 
 __all__ = ["NOTE_FILENAME", "note_path", "write_note", "remove_note", "addon_note_path", "ADDON_NOTE_FILENAME",
-           "ADDON_UNDER_DOCUMENTS", "ADDON_DIR_ENV", "next_start", "next_appointment",
-           "an_appointment", "needed_appointment", "when_words",
+           "ADDON_UNDER_DOCUMENTS", "ADDON_DIR_ENV", "next_start", "current_run", "next_appointment",
+           "an_appointment", "box_appointment", "when_words",
            "waypoints", "target_in_metres", "run_of", "cell_words", "newest_kill", "local_midnight", "judge_drop",
            "unlock_answer", "coins", "UnlockRows", "Icons", "Feed", "KEEP_SECONDS", "ICON_PX", "NOT_AN_APPOINTMENT",
            "FESTIVALS", "NO_RUN_TO_SHOW", "KIND_WITH_ARTICLE", "fetch_from_the_render_service", "KR_ITEM_ID",
