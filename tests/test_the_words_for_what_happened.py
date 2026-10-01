@@ -73,7 +73,8 @@ class OpenedTests(unittest.TestCase):
         said = judged(rows)
         for thing in ((PRIMER, 1), (STATUETTE, 1), (CUCKOO, 1), (CRAFTING_BAG, 2)):
             self.assertEqual((KIND_DROP, "opened: Black Lion Chest"), (said[thing].kind, said[thing].says))
-        self.assertEqual("used: it gave Utility Primer, Black Lion Statuette and 2 more", said[(CHEST, -1)].says)
+        # The chest's own row with the chest's own verb (block 39, section 2): it is opened.
+        self.assertEqual("opened: it gave Utility Primer, Black Lion Statuette and 2 more", said[(CHEST, -1)].says)
 
     def test_one_thing_out_of_a_box_while_something_else_left_is_never_forged(self) -> None:
         # Item 115: a box gave one thing in the second something else left.
@@ -197,7 +198,7 @@ class TheTwoWordsOfBlock21Tests(unittest.TestCase):
                 a_row(CUCKOO, 1, "Mini Blue Cuckoo Hatchling"), a_row(CRAFTING_BAG, 2, "Large Crafting Bag")]
         said = judged(rows)
         self.assertEqual((KIND_USED, "used: it opened Black Lion Chest"), (said[(KEY, -1)].kind, said[(KEY, -1)].says))
-        self.assertEqual("used: it gave Utility Primer, Black Lion Statuette and 2 more", said[(CHEST, -1)].says)
+        self.assertEqual("opened: it gave Utility Primer, Black Lion Statuette and 2 more", said[(CHEST, -1)].says)
 
     def test_other_things_that_left_beside_a_box_opened_nothing(self) -> None:
         # 11 August 16:54:13 his time: -248 Quartz Crystal and -2 Zephyrite Supply Box, +1

@@ -41,7 +41,8 @@ class CompassOwnRecordRowsSeeEachOtherTests(unittest.TestCase):
         rows = [a_row(1, 30, -1, self.AT, name="A Box", record=True),
                 a_row(2, 31, 3, self.AT, name="Dust", source=30, record=True)]
         judged = classify_all(rows, item_types=TYPES)
-        self.assertEqual((KIND_USED, "used: it gave Dust"), (judged[0][1].kind, judged[0][1].says))
+        # A Container's own row is opened (block 39, section 2).
+        self.assertEqual((KIND_USED, "opened: it gave Dust"), (judged[0][1].kind, judged[0][1].says))
 
     def test_a_trophy_sold_to_a_vendor(self) -> None:
         rows = [a_row(1, 40, -1, self.AT, name="A Trophy", record=True),

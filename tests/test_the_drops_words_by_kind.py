@@ -167,6 +167,63 @@ class OneRowOfEachRule(unittest.TestCase):
         self.assertEqual(["opened: Castora: Hero's Choice Chest"], [r["from"] for r in said["rows"]])
 
 
+class TheChestsOwnRow(unittest.TestCase):
+    """Block 39, section 2 (the block-37 check's FINDING 3; his 115): what comes out of a chest reads "opened: Bag of
+    Fractal Relics" since blocks 36 and 37, but the chest's own row - the chest leaving his bags - read "used: it gave
+    Fractal Relic" for every source, Containers too ("21:44:03 Bag of Fractal Relics -5 · used: it gave Fractal
+    Relic").  Its verb is now the chest's own way, by the rule the rows of what came out of it are said by
+    (``verb_of``): "opened: it gave ..." for a thing that is opened, "salvaged: it gave ..." for gear, "used: it
+    gave ..." for the rest."""
+
+    BAG, CHOICE, RELIC, URSUS = 75919, 101848, 7, 100589
+    MORE_TYPES = {BAG: "Consumable", CHOICE: "Gizmo"}
+    MORE_WAYS = {BAG: way_of("Contains 15 Fractal Relics."),
+                 CHOICE: way_of("Double-click to pick your choice of rewards.")}
+
+    def judged(self, *rows: Event, ways: dict | None = None) -> dict:
+        types = {**TYPES, **self.MORE_TYPES}
+        ways = {**WAYS, **self.MORE_WAYS} if ways is None else ways
+        return {(e.entity_id, e.quantity): v.says
+                for e, v in classify_all(list(rows), item_types=types, item_ways=ways)}
+
+    def test_a_bag_that_contains_things_reads_opened_it_gave(self) -> None:
+        said = self.judged(row(20, "item", self.BAG, -5, "Bag of Fractal Relics"),
+                           row(20, "currency", self.RELIC, 75, "Fractal Relic", source_id=self.BAG,
+                               source="Bag of Fractal Relics"))
+        self.assertEqual("opened: it gave Fractal Relic", said[(self.BAG, -5)])
+        self.assertEqual("opened: Bag of Fractal Relics", said[(self.RELIC, 75)], "the same verb as what came out")
+
+    def test_a_choice_chest_reads_opened_it_gave(self) -> None:
+        said = self.judged(row(21, "item", self.CHOICE, -1, "Bava Nisos: Commander's Choice Chest"),
+                           row(21, "item", self.URSUS, 75, "Ursus Oblige", source_id=self.CHOICE,
+                               source="Bava Nisos: Commander's Choice Chest"))
+        self.assertEqual("opened: it gave Ursus Oblige", said[(self.CHOICE, -1)])
+
+    def test_a_container_that_gave_only_coin_reads_opened_it_gave(self) -> None:
+        said = self.judged(row(22, "item", BOX, -1, NAMES[BOX]), row(22, "currency", 1, 500, "Coin", source_id=BOX))
+        self.assertEqual("opened: it gave 500 copper", said[(BOX, -1)])
+
+    def test_gear_reads_salvaged_it_gave(self) -> None:
+        said = self.judged(row(23, "item", AXE, -1, NAMES[AXE]),
+                           row(23, "item", GLOB, 1, "Glob of Ectoplasm", source_id=AXE))
+        self.assertEqual("salvaged: it gave Glob of Ectoplasm", said[(AXE, -1)])
+
+    def test_a_thing_he_uses_reads_used_it_gave(self) -> None:
+        said = self.judged(row(24, "item", KR, -1, NAMES[KR]), row(24, "currency", 2, 200, "Karma", source_id=KR))
+        self.assertEqual("used: it gave Karma", said[(KR, -1)])
+
+    def test_a_thing_with_no_type_on_record_reads_used_it_gave_as_before(self) -> None:
+        said = self.judged(row(25, "item", 999999, -1, "Something New"),
+                           row(25, "item", MOTE, 1, "Lucent Mote", source_id=999999, source="Something New"))
+        self.assertEqual("used: it gave Lucent Mote", said[(999999, -1)])
+
+    def test_without_the_words_a_bag_reads_as_its_type_says(self) -> None:
+        said = self.judged(row(26, "item", self.BAG, -5, "Bag of Fractal Relics"),
+                           row(26, "currency", self.RELIC, 75, "Fractal Relic", source_id=self.BAG,
+                               source="Bag of Fractal Relics"), ways={})
+        self.assertEqual("used: it gave Fractal Relic", said[(self.BAG, -5)], "a Consumable, no words read: used")
+
+
 class TheWordsAreReadWithTheReference(unittest.TestCase):
     def test_the_reference_holds_the_words_of_the_things_that_say_them(self) -> None:
         from compass.graph.loaders import ReferenceData

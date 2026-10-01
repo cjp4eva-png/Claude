@@ -113,8 +113,12 @@ KIND_MADE = "made"
 MADE_FROM = "made from {names}"
 MADE_VERDICT = "not a drop · made"
 SALVAGED_OUT_OF = "salvaged from {names}"
-#: ...and what the things that went in read.
-SALVAGED_IT_GAVE = "salvaged: it gave {what}"
+#: ...and what the things that went in read: a thing's own row as it leaves the bags and gives what came out of
+#: it, its verb the thing's own way, by the rule the rows of what came out are said by (``verb_of``; block 39,
+#: section 2; his 115) - "opened: it gave Fractal Relic" for the Bag of Fractal Relics, "salvaged: it gave ..." for
+#: gear, "used: it gave ..." for the rest.
+IT_GAVE = "{verb}: it gave {what}"
+SALVAGED_IT_GAVE = IT_GAVE.format(verb="salvaged", what="{what}")
 USED_IT_SALVAGED = "used: it salvaged {names}"
 WENT_INTO = "used: it went into {what}"
 WENT_INTO_THE_FORGE = "used: it went into the Mystic Forge"
@@ -1590,7 +1594,7 @@ def made_by(event: Event, siblings: Sequence[Event], item_types: Mapping[int, st
 
 def _what_arrived(rows: Sequence[Event]) -> str:
     """"Salvaged Excellence, 2 Stabilizing Matrix" - the quantities in front, the
-    first two and how many more, as "used: it gave" says it."""
+    first two and how many more, as "it gave" says it."""
     said = [(f"{r.quantity:,} " if r.quantity > 1 else "") + (r.name or f"item {r.entity_id}") for r in rows[:2]]
     more = f" and {len(rows) - 2:,} more" if len(rows) > 2 else ""
     return ", ".join(said) + more
@@ -1655,7 +1659,7 @@ def classify(event: Event, *, siblings: Sequence[Event] = (), holdings: Holdings
         piece = put_into(event, day_rows, holdings)
         if piece is not None:
             return Verdict(KIND_USED, says=PUT_INTO.format(piece=piece))
-        return _left(event, siblings, item_types or {}, recipes, made)
+        return _left(event, siblings, item_types or {}, recipes, made, item_ways)
 
     return _arrived(event, siblings, holdings, now, item_types, day_rows, trading_post, recipes, item_ways)
 
@@ -1772,9 +1776,20 @@ def _currency(event: Event, siblings: Sequence[Event], item_types: Mapping[int, 
     return Verdict(kind, says="")
 
 
+def _its_own_verb(event: Event, item_types: Mapping[int, str], ways: Mapping[int, str] | None) -> str:
+    """The verb of a thing's own row as it leaves the bags and gives what came out of it: the thing's own way, by
+    THE rule the rows of what came out of it are said by (``verb_of``; block 39, section 2; his 115) - "opened" for
+    a thing that is opened, "salvaged" for gear and a thing described "Salvage Item", "used" for the rest, a thing
+    whose type is not on record too."""
+    thing = int(event.entity_id or 0)
+    return verb_of(str(item_types.get(thing, "")), str((ways or {}).get(thing, ""))) or USED
+
+
 def _left(event: Event, siblings: Sequence[Event], item_types: Mapping[int, str],
-          recipes: "Makers | None" = None, made: "Made | None" = None) -> Verdict:
-    """A thing that left the account: used up, or sold."""
+          recipes: "Makers | None" = None, made: "Made | None" = None,
+          ways: Mapping[int, str] | None = None) -> Verdict:
+    """A thing that left the account: used up, or sold.  ``ways``: what each thing's description says is done with
+    it (``way_of``), for the verb of its own row."""
     if made is None:
         made = made_by(event, siblings, item_types, recipes)
     if made is not None and made.how != "opened":
@@ -1800,11 +1815,15 @@ def _left(event: Event, siblings: Sequence[Event], item_types: Mapping[int, str]
     if coin and len(out_of_it) == len(coin):
         if str(item_types.get(int(event.entity_id or 0), "")) != CONTAINER:
             return Verdict(KIND_SALE, says=f"sold to a vendor for {coin[0].quantity:,} copper")
-        return Verdict(KIND_USED, says=f"used: it gave {coin[0].quantity:,} copper")
+        return Verdict(KIND_USED, says=IT_GAVE.format(verb=_its_own_verb(event, item_types, ways),
+                                                      what=f"{coin[0].quantity:,} copper"))
     if out_of_it:
         what = ", ".join(s.name for s in out_of_it[:2])
         more = f" and {len(out_of_it) - 2:,} more" if len(out_of_it) > 2 else ""
-        return Verdict(KIND_USED, says=f"used: it gave {what}{more}")
+        # The chest's own row says what it gave with the chest's own verb (block 39, section 2): "Bag of Fractal
+        # Relics -5 · opened: it gave Fractal Relic", as the relics out of it read "opened: Bag of Fractal Relics".
+        return Verdict(KIND_USED, says=IT_GAVE.format(verb=_its_own_verb(event, item_types, ways),
+                                                      what=f"{what}{more}"))
     if made is not None and made.how == "opened" and made.container is not None and made.container.name \
             and str(item_types.get(int(event.entity_id or 0), "")) != CONTAINER \
             and (event.name or "") == KEY_OF.format(name=made.container.name):
@@ -2493,7 +2512,7 @@ __all__ = ["Verdict", "Holdings", "Seen", "seen_lately", "seen_today", "read_day
            "KIND_TAKEN_OUT", "TAKEN_OUT", "TAKEN_OUT_VERDICT", "PUT_INTO", "YOUR_GEAR", "NOT_A_DROP_KINDS",
            "KIND_FORGED", "FORGED_FROM", "FORGED_VERDICT", "one_message", "DAY_ROWS", "same_row",
            "KIND_CRAFTED", "CRAFTED_FROM", "CRAFTED_VERDICT", "KIND_MADE", "MADE_FROM", "MADE_VERDICT",
-           "SALVAGED_OUT_OF", "SALVAGED_IT_GAVE", "USED_IT_SALVAGED", "WENT_INTO", "WENT_INTO_THE_FORGE",
+           "SALVAGED_OUT_OF", "IT_GAVE", "SALVAGED_IT_GAVE", "USED_IT_SALVAGED", "WENT_INTO", "WENT_INTO_THE_FORGE",
            "USED_IT_OPENED", "KEY_OF", "ON_TP_UNSETTLED",
            "SALVAGE_FEE", "SALVAGE_FEES", "SALVAGE_KIT", "SALVAGED_GEAR", "Makers", "Made", "made_by",
            "BOUGHT_ON_TP", "SOLD_ON_TP", "LISTED_ON_TP", "KIND_FOLDED", "Fill", "TradingPost",
