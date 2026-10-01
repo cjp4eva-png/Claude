@@ -1474,6 +1474,51 @@ def _history_bag_slot_expansion(ctx: Mapping[str, Any]) -> tuple[bool, str, str]
     return True, f"since {first['from']}, still {first['to']}; {counted(len(periods), 'period')} on its page", ""
 
 
+#: Glob of Ectoplasm's first day on the trading post, as DataWars2 has it (history 1): one
+#: reading, buy 1,464 and sell 1,499 copper - the saved answer of 29 September 2026.
+ECTOPLASM_FIRST_DAY = ("2012-10-12", 1464, 1499)
+
+
+def _ectoplasm_has_its_whole_history(ctx: Mapping[str, Any]) -> tuple[bool, str, str]:
+    """Glob of Ectoplasm has a daily price on 12 Oct 2012 and on 23 Sep 2026 from both sources.
+
+    Asked of the price history store through the charts' own door (history 1, section 4):
+    its first day from DataWars2 with the very prices DataWars2 gave, and GW2EI's last day
+    with a line from each source.  It waits while the store is not filled on this PC, or
+    while a tool has not reached Ectoplasm yet: a fact about data that is not there is not
+    a failure of the data.
+    """
+    from ..history import read
+    from ..history.contract import root_of
+    from ..history.store import Manifest
+
+    settings = ctx.get("settings")
+    state = getattr(getattr(settings, "storage", None), "state_directory", "") if settings is not None else ""
+    if not state:
+        return False, "nobody said where the state folder is", ""
+    root = root_of(state)
+    if not (root / "manifest.json").is_file() and not (root / "manifest.journal.jsonl").is_file():
+        return True, "", "the price history store is not filled on this PC yet (his run of history 1 fills it)"
+    manifest = Manifest(root)
+    waiting = [words for source, words in (("datawars2", "the DataWars2 pull"), ("gw2ei", "the GW2EI import"))
+               if manifest.source(19721, "daily", source) is None]
+    if waiting:
+        return True, "", f"{' and '.join(waiting)} has not reached Glob of Ectoplasm yet"
+    day, buy, sell = ECTOPLASM_FIRST_DAY
+    first = [line for line in read(root, 19721, "daily", since=day, until=day) if line["source"] == "datawars2"]
+    last = read(root, 19721, "daily", since="2026-09-23", until="2026-09-23")
+    sources = {line["source"]: line for line in last if line.get("buy") and line.get("sell")}
+    if not first:
+        return False, f"no DataWars2 line on {day}", ""
+    if (first[0].get("buy"), first[0].get("sell")) != (buy, sell):
+        return False, f"on {day} DataWars2's line says buy {first[0].get('buy')}, sell {first[0].get('sell')}", ""
+    if set(sources) != {"datawars2", "gw2ei"}:
+        return False, f"on 2026-09-23 a priced line from {', '.join(sorted(sources)) or 'no source'} only", ""
+    return True, (f"yes: on 12 Oct 2012 from DataWars2 (buy {buy:,}, sell {sell:,} copper), and on 23 Sep 2026 from "
+                  f"DataWars2 (buy {sources['datawars2']['buy']:,}, sell {sources['datawars2']['sell']:,}) and from "
+                  f"GW2EI (buy {sources['gw2ei']['buy']:,}, sell {sources['gw2ei']['sell']:,})"), ""
+
+
 ASKERS: dict[str, Callable[[Mapping[str, Any]], tuple[bool, str]]] = {
     "waypoint-icon-is-the-games-own": _waypoint_icon,
     "mistlock-sanctuary-is-drawn-by-the-service": _mistlock_is_drawn,
@@ -1529,6 +1574,8 @@ ASKERS: dict[str, Callable[[Mapping[str, Any]], tuple[bool, str]]] = {
     # Block 13, section 2's two loads: each contract is asked something real.
     "gemstore-catalogue-bag-slot-expansion": _catalogue_bag_slot_expansion,
     "gemstore-history-bag-slot-expansion": _history_bag_slot_expansion,
+    # History 1, section 4: the price history store, asked through the charts' own door.
+    "ectoplasm-has-its-whole-history": _ectoplasm_has_its_whole_history,
 }
 
 

@@ -2645,6 +2645,150 @@ def cmd_karma_import_arcdps(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_history_status(args: argparse.Namespace) -> int:
+    """The price history store on one page (history 1, section 1): items per kind and source,
+    the earliest and latest day, the store's bytes, what is missing against the item list."""
+    from .history.status import item_list, page
+    from .history.store import HistoryStore
+
+    root = Path(args.into)
+    if not root.is_dir():
+        print(f"{BAD} there is no history store at {root}")
+        return 2
+    store = HistoryStore(root, nas=args.nas or None)
+    for line in page(store, items=item_list(root)):
+        print(line)
+    return 0
+
+
+def cmd_history_import_gw2ei(args: argparse.Namespace) -> int:
+    """GW2EI's price history into the store, once (history 1, section 2): its daily, hourly,
+    minute and raw tables, read only, item by item; resumable.  Run on DEDICATED-PC with
+    GW2EI closed."""
+    from .history.gw2ei import Refused, import_gw2ei
+    from .history.logbook import close, tool_log
+    from .history.store import KINDS, HistoryStore, StoreBusy, UnreadableFile, refuse_outside_the_guard
+
+    kinds = [k.strip() for k in str(args.kinds).split(",") if k.strip()]
+    unknown = [k for k in kinds if k not in KINDS]
+    if unknown:
+        print(f"{BAD} not a kind of the history store: {', '.join(unknown)} (the kinds are {', '.join(KINDS)})")
+        return 2
+    items = [int(i) for i in str(args.items).split(",") if i.strip()] if args.items else None
+    root = Path(args.into)
+    if args.nas:
+        refuse_outside_the_guard(args.nas, "a NAS copy of the history store")
+    # The tool's log first (refused outside the tests' folder before anything is made): what the store
+    # says as it opens - a damaged file set aside - lands in the log as well as on the screen (history 1b).
+    log, say = tool_log(root, "import-gw2ei")
+    say(f"GW2EI import into {root}" + (f", a copy of every file to {args.nas}" if args.nas else "")
+        + f"; reading {args.db} read only")
+    try:
+        store = HistoryStore(root, nas=args.nas or None, log=log, say=say, writer="the GW2EI import")
+    except StoreBusy as exc:
+        log.error("%s", exc)
+        print(f"{BAD} {exc}")
+        close(log)
+        return 1
+    try:
+        import_gw2ei(args.db, store, kinds=kinds, items=items, say=say)
+    except Refused as exc:
+        say(f"refused: {exc}")
+        print(f"{BAD} {exc}")
+        return 1
+    except UnreadableFile as exc:
+        log.error("%s", exc)
+        print(f"{BAD} {exc}")
+        return 1
+    except KeyboardInterrupt:
+        say("Stopped. Everything written so far is kept; the same line again continues where this stopped.")
+        raise
+    finally:
+        store.checkpoint()
+        store.unlock()
+        close(log)
+    print(f"{OK} the GW2EI import is done; python -m compass history status --into \"{root}\" shows the store")
+    return 0
+
+
+def cmd_history_pull_datawars2(args: argparse.Namespace) -> int:
+    """DataWars2's daily history of every item since 2012 into the store, once (history 1,
+    section 3): two items a request, a request a second at most; resumable, stoppable with
+    Ctrl+C and continued by the same line.  Never a daily pull."""
+    import datetime as _dtm
+
+    from .history.datawars2 import item_list, pull_datawars2
+    from .history.logbook import close, tool_log
+    from .history.status import ITEMS_FILE
+    from .history.store import HistoryStore, StoreBusy, UnreadableFile, refuse_outside_the_guard
+
+    if args.seconds_between < 1.0:
+        print(f"{BAD} the pull never asks faster than one request a second "
+              f"(--seconds-between {args.seconds_between:g})")
+        return 2
+    if args.per_request < 1:
+        print(f"{BAD} at least one item a request (--per-request {args.per_request})")
+        return 2
+    root = Path(args.into)
+    refuse_outside_the_guard(root, "a history store")
+    if args.nas:
+        refuse_outside_the_guard(args.nas, "a NAS copy of the history store")
+    if args.all:
+        prices = Path(args.prices) if args.prices else Path(load_settings(args.config).storage.directory) \
+            / "market" / "prices"
+        try:
+            items, snapshot = item_list(prices)
+        except FileNotFoundError as exc:
+            print(f"{BAD} {exc}")
+            return 1
+    else:
+        items, snapshot = [int(i) for i in str(args.items).split(",") if i.strip()], "the items named"
+    # The tool's log first: what the store says as it opens lands in it (history 1b).
+    log, say = tool_log(root, "pull-datawars2")
+    say(f"DataWars2 pull into {root}" + (f", a copy of every file to {args.nas}" if args.nas else "")
+        + f"; the item list: {snapshot}; asking {args.site}")
+    try:
+        store = HistoryStore(root, nas=args.nas or None, log=log, say=say, writer="the DataWars2 pull")
+    except StoreBusy as exc:
+        log.error("%s", exc)
+        print(f"{BAD} {exc}")
+        close(log)
+        return 1
+    if args.all:
+        write_json_atomically(root / ITEMS_FILE, {
+            "what": "the item list the DataWars2 pull was pointed at: every item of the newest prices snapshot",
+            "snapshot": snapshot, "taken_at": _dtm.datetime.now(_dtm.timezone.utc).isoformat(), "items": items})
+    try:
+        said = pull_datawars2(store, items, per_request=args.per_request, seconds_between=args.seconds_between,
+                              say=say, base=args.site, note=lambda text: log.info("%s", text))
+        if store.nas is not None:
+            caught = store.catch_up_the_nas()
+            waiting = store.waiting_for_the_nas()
+            say(f"The NAS copy at {store.nas.root}: " + (f"{counted(caught, 'file')} caught up; " if caught else "")
+                + ("it holds every file of the store" if not waiting else f"{counted(waiting, 'file')} not there yet"
+                   + (f" ({store.nas.down})" if store.nas.down else "")))
+            # Each already in the tool's log, written the moment it happened: the screen gets it once
+            # too (history 1c: a refusal was said twice).
+            for sentence in store.nas.refused + store.nas.failed:
+                print(f"  {sentence}", flush=True)
+    except UnreadableFile as exc:
+        log.error("%s", exc)
+        print(f"{BAD} {exc}")
+        return 1
+    except KeyboardInterrupt:
+        say("Stopped. Every item pulled so far is kept; the same line again continues at the next one.")
+        raise
+    finally:
+        store.checkpoint()
+        store.unlock()
+        close(log)
+    if said.stopped:
+        print(f"{BAD} the pull stopped: {said.stopped}")
+        return 1
+    print(f"{OK} the DataWars2 pull is done; python -m compass history status --into \"{root}\" shows the store")
+    return 0
+
+
 def _clock_of(t: float) -> str:
     import datetime as _dtm
 
@@ -2968,6 +3112,38 @@ def build_parser() -> argparse.ArgumentParser:
                                                "under a folder into the karma record (block DR1)")
     p.add_argument("folder", help="the folder holding the saved logs (.zevtc), searched with its subfolders")
     p.set_defaults(func=cmd_karma_import_arcdps)
+    history = sub.add_parser("history", help="the price history store: GW2EI's eight weeks and DataWars2's years, "
+                                             "kept per item (history 1)").add_subparsers(dest="history_command")
+    p = history.add_parser("status", help="what the store holds: items per kind and source, the earliest and latest "
+                                          "day, its bytes, and what is missing against the item list")
+    p.add_argument("--into", required=True, help="the store's folder")
+    p.add_argument("--nas", help="the NAS copy's folder, to say which files are not there yet")
+    p.set_defaults(func=cmd_history_status)
+    p = history.add_parser("import-gw2ei", help="GW2EI's price history into the store, once: its daily, hourly, "
+                                                "minute and raw tables, read only and item by item; resumable")
+    p.add_argument("--db", required=True, help="GW2EI's market.db (opened read only; GW2EI must be closed)")
+    p.add_argument("--into", required=True, help="the store's folder")
+    p.add_argument("--nas", help="a second copy of every file, checked and never shortened (the permanent record)")
+    p.add_argument("--kinds", default="daily,hourly,minute,raw", help="which tables, comma separated "
+                                                                      "(default: all four)")
+    p.add_argument("--items", help="only these item ids, comma separated")
+    p.set_defaults(func=cmd_history_import_gw2ei)
+    p = history.add_parser("pull-datawars2", help="DataWars2's daily history of every item since 2012 into the "
+                                                  "store, once: two items a request, a request a second at most; "
+                                                  "resumable (Ctrl+C stops, the same line continues)")
+    p.add_argument("--into", required=True, help="the store's folder")
+    p.add_argument("--nas", help="a second copy of every file, checked and never shortened (the permanent record)")
+    which = p.add_mutually_exclusive_group(required=True)
+    which.add_argument("--items", help="only these item ids, comma separated")
+    which.add_argument("--all", action="store_true", help="every item of the newest prices snapshot on this PC")
+    p.add_argument("--per-request", type=int, default=2, help="items asked in one request (default 2)")
+    p.add_argument("--seconds-between", type=float, default=1.0,
+                   help="the pause after each answer before the next request; never under 1.0 (default 1.0)")
+    p.add_argument("--prices", help="the prices snapshots' folder the item list is read from (default: the "
+                                    "archive's market/prices in the settings)")
+    p.add_argument("--site", default="https://api.datawars2.ie",
+                   help="the site's address (default https://api.datawars2.ie; another only for a test stand-in)")
+    p.set_defaults(func=cmd_history_pull_datawars2)
     p = sub.add_parser("recorder-task", help="the Compass Recorder's logon task: --install registers it and removes "
                                              "the three it replaces; --remove removes it")
     which = p.add_mutually_exclusive_group(required=True)
@@ -3118,7 +3294,10 @@ PRODUCERS = {"cmd_market_run": "market recorder", "cmd_market_start": "market re
              "cmd_refresh": "refresh",
              # The karma record's master is DEDICATED-PC's (block DR1, section 3): an import on a
              # viewer would write a record that never travels.
-             "cmd_karma_import_arcdps": "karma record's import"}
+             "cmd_karma_import_arcdps": "karma record's import",
+             # The price history is DEDICATED-PC's, beside GW2EI's database and the NAS (history 1).
+             "cmd_history_import_gw2ei": "GW2EI history import",
+             "cmd_history_pull_datawars2": "DataWars2 history pull"}
 
 
 def _refused_on_a_viewer(args: argparse.Namespace) -> str:

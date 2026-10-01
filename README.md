@@ -764,6 +764,60 @@ as the runs before the add-on. It refuses on a PC that only views.
 python -m compass karma import-arcdps "C:\Users\Alvar\Claude\tools\kr\cache\logs"
 ```
 
+**The price history store** (history 1) - every price row Compass cannot record
+again, kept per item: GW2EI's eight weeks (28 July to 23 September 2026, by the day,
+the hour, the minute and every reading) and DataWars2's daily rows back to 12 October
+2012. One file per item and kind (`daily`, `hourly`, `minute`, `raw`), each line one
+moment from one source with every field the source gave, and a manifest that says what
+each file holds. The tools write only into the folder `--into` names, and a second copy
+into `--nas` when it is given: every file is checked there by size and sha256 and never
+removed or replaced by a file holding less - fewer lines, or without a source's lines the
+NAS copy holds (such a file waits as "not there yet" until the other tool's line puts
+those lines back). `status` prints the store on one page: the
+items per kind and source, the earliest and latest day, its size, what is missing, and
+Glob of Ectoplasm's daily lines as the charts will read them (`compass.history.read`,
+both sources side by side on the days both hold). `python -m compass check` holds the
+store to its contract and asks it one question: Ectoplasm's first day in 2012 and its
+day of 23 September 2026 from both sources.
+
+```
+python -m compass history status --into "C:\Users\Alvar\GW2Compass\state\market\history"
+```
+
+`import-gw2ei` reads GW2EI's four price tables (PriceHistoryDaily, PriceHistoryHourly,
+PriceHistoryMinute and PriceHistory) item by item through their index. The database is
+opened read only and nothing is ever written beside it; so it refuses while a GW2EI
+program runs or a `market.db-wal` file lies beside the database. It prints a line every
+500 items and ends each table with its time and size; a stopped run continues where it
+was, and an item already there is skipped. Its log is `logs\import-gw2ei.log` in the store.
+Every file is on the disk before it takes its name. Should one still be damaged - a power
+cut, a failing disk - the tool that meets it sets it aside beside itself
+(`<name>.damaged-<time>`, every byte kept), says so on the screen and in the log, reads
+the item again and goes on. When the file also held the other tool's lines, the sentence
+says which line to run again to put them back, and `status` says it too until the item
+is whole ("1 file set aside or unreadable: daily/2394 (GW2EI's lines): run the GW2EI
+import line again to put them back.").
+
+```
+python -m compass history import-gw2ei --db "C:\Users\Alvar\AppData\Local\GW2EI\market.db" --into "C:\Users\Alvar\GW2Compass\state\market\history" --nas "N:\GW2 Compass\archive\history"
+```
+
+`pull-datawars2` loads DataWars2's daily history (from 12 October 2012) once - never
+again on a clock. `--all` takes every item of the newest prices snapshot the recorder
+wrote, so no site is asked for the list; `--items` names a few. It asks for two items at
+a time, waits at least a second after every answer, and says who it is. An error or a
+timeout is asked again after 5, 30 and 120 seconds, and five in a row stop it with a
+plain line. An item that came back with no rows is asked once more, alone, when a run
+reaches the end of its list, and one still empty then is named in the log ("DataWars2
+had nothing for item 12345 (asked twice)."). Ctrl+C stops it; the same line continues
+at the next item. It prints a line
+every 100 items with the hours left, and its log `logs\pull-datawars2.log` has a line for
+every item and every answer.
+
+```
+python -m compass history pull-datawars2 --all --into "C:\Users\Alvar\GW2Compass\state\market\history" --nas "N:\GW2 Compass\archive\history"
+```
+
 **What the other PC changed, folded in** - the market recorder does this once a
 minute on its own; this runs the same pass by hand and prints what it merged. A
 window on another PC never writes your files: it writes down what you changed
