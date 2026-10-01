@@ -104,7 +104,7 @@ KNOWN_REFERENCE_SOURCES: tuple[str, ...] = (
     "wiki-metas", "wiki-unlocks", "wiki-ranks", "wiki-achievement-parts",
     "legendaries", "blacklion-odds", "gemstore", "gemstore-catalogue", "wiki-gemstore-history",
     "gw2efficiency-blacklist", "gw2app-psna", "peu-research",
-    "map-icons", "maps-without-tiles",
+    "map-icons", "maps-without-tiles", "snowcrows-rotations",
 )
 #: The sources above that are downloaded from websites; ``reference.web_sources``
 #: says which of them to load.  Everything else in the list is copied from the
@@ -115,6 +115,7 @@ WEB_REFERENCE_SOURCES: tuple[str, ...] = (
     "wiki-ranks", "wiki-achievement-parts",
     "legendaries", "blacklion-odds", "gemstore", "gemstore-catalogue", "wiki-gemstore-history",
     "gw2efficiency-blacklist", "gw2app-psna", "peu-research", "map-icons", "maps-without-tiles",
+    "snowcrows-rotations",
 )
 #: Black Box's combined drop archive, as it is published to the NAS.  Compass
 #: reads it and never writes it; see compass/blackbox.py for why this copy and

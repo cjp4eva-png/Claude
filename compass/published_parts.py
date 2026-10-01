@@ -44,7 +44,10 @@ OWNER_ELSEWHERE = ((("peers", "merged.json"), "owner/merged.json"),)
 OWNER_SKIPPED = ("log.jsonl", "watch.jsonl")
 #: Folders in the reference directory that belong to someone else or to one PC:
 #: the puller's pages, the window's tiles, WvW objectives and web engine loader.
-REFERENCE_SKIPPED_DIRS = ("gw2app", "tiles", "webview2", "wvw", "staging")
+REFERENCE_SKIPPED_DIRS = ("gw2app", "tiles", "webview2", "wvw", "staging",
+                          # What the rotation puller read, kept for him alone on the PC that read it - the Combat
+                          # Simulator's preset files among it - never in the mirror a viewer reads (rotation 1).
+                          "rotation-sources")
 #: The refresh marker: who is refreshing this folder right now, on this PC.
 REFERENCE_SKIPPED_FILES = ("refresh-job.json",)
 #: The drop record under the state folder, and its name in the mirror (block 18).

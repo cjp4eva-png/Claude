@@ -1,0 +1,355 @@
+"""The rotation helper's reference data and its part of the overlay's feed (rotation 1, sections 1 and 2).
+
+On the saved samples of the survey of 29 Sep (prompts/rotations/sites/, kept here gzipped under
+tests/fixtures/rotations/): Snow Crows' benchmarks list and the build page of Condition Antiquary - Spear, and
+its benchmark log's JSON from dps.report - never the network.  The Combat Simulator's preset is a MADE one in
+the same shape (its own files are kept on his PC alone and never enter this repository).  Compass's reference
+is a slice of his (the thief's and the necromancer's skills, the two professions, their specialisations, the
+page's items).
+"""
+
+from __future__ import annotations
+
+import gzip
+import json
+import unittest
+from pathlib import Path
+
+from gw2api.transport import Headers, HTTPResponse
+
+from compass.everywhere import BEFORE_THE_LOG, NO_CAST_IN_THE_LOG
+from compass.http import HttpClient
+from compass.pipeline import ReferenceStore
+from compass.rotations import build as build_module
+from compass.rotations import builds_path, build_path, match, shapes
+from compass.rotations.skills import Reference
+from compass.rotations.source import (BENCHMARKS_URL, Puller, SIMULATOR_MANIFEST, SIMULATOR_RAW,
+                                      SnowCrowsRotationsSource)
+
+from tests.compass_support import make_settings, temp_root
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures" / "rotations"
+REFERENCE = FIXTURES / "reference"
+SLUG = "made-spear"
+PAGE_URL = "https://snowcrows.com/builds/raids/thief/" + SLUG
+PERMALINK = "made-20260101-000000_golem"
+
+
+def unzipped(name: str) -> bytes:
+    return gzip.decompress((FIXTURES / name).read_bytes())
+
+
+PAGE = unzipped("made-build.html.gz")
+LIST = unzipped("made-benchmarks.html.gz")
+LOG = unzipped("made-log.json.gz")
+#: A MADE preset in the simulator's shape (the survey's section 3.1): the manifest, the build, the rotation.
+MANIFEST = json.dumps([{"section": "Antiquary", "presets": [{
+    "label": "Condition (Spear)", "build": "data/gw2/builds/thief/b-made.json",
+    "rotation": "data/gw2/rotations/thief/r-made.json", "snowCrowsUrl": PAGE_URL,
+    "benchmarkDps": 42022, "upToDate": True}]}]).encode()
+PRESET_BUILD = json.dumps({"schemaVersion": 3, "profession": "thief", "rune": "Trapper", "relic": "Blightbringer",
+                           "food": "Cilantro and Cured Meat Flatbread", "utility": "Tuning Icicle",
+                           "selectedSkills": {"Heal": "Signet of Malice", "Elite": "Skritt Scuffle"}}).encode()
+PRESET_ROTATION = json.dumps({"rotation": [
+    "Prepare Thousand Needles", {"type": "wait", "durationMs": 30000}, "__combat_start", "Distracting Throw",
+    "Prepare Thousand Needles", "Mistburn Mortar", "Forged Surfer Dash", "Skritt Scuffle", "Entangling Asp",
+    "Falling Spider", {"type": "cast", "skillId": 56898, "concurrentOffsetMs": 280}, "Chak Shield"]}).encode()
+
+
+def parsed() -> tuple[dict, dict, dict, list]:
+    rows = shapes.benchmarks(LIST.decode())
+    row = next(r for r in rows if r["slug"] == SLUG)
+    return row, shapes.build_page(PAGE.decode()), shapes.log(json.loads(LOG)), rows
+
+
+class TheSamplesRead(unittest.TestCase):
+    def test_the_log_sample_is_its_186_casts(self) -> None:
+        log = shapes.log(json.loads(LOG))
+        self.assertEqual(186, len(log["casts"]))
+        self.assertEqual(40694, log["dps"])
+        self.assertEqual(203989, log["game_build"])
+        self.assertEqual({57409, 9967, 9283}, {c["buff_id"] for c in log["consumables"]})
+        self.assertEqual({"id": 72927, "ms": -198, "duration": 362}, {k: log["casts"][0][k] for k in ("id", "ms", "duration")})
+
+    def test_the_page_by_number(self) -> None:
+        _, page, _, _ = parsed()
+        self.assertEqual(PERMALINK, page["log"])
+        self.assertEqual({"heal": 13050, "utilities": [13037, 13026, 13028], "elite": 77255}, page["bar"])
+        self.assertEqual((91878, 9476), (page["food"], page["utility"]))
+        self.assertEqual([13026], page["precast"])
+        self.assertEqual([[13028, 77397, 56898], [72927], [77255]], page["opener"])
+        self.assertEqual([[73041, 72896, 73076], [72927, 72896, 73076], [72927, 72896, 72904, 73005]], page["sequences"])
+        self.assertEqual([28, 44, 77], [s["id"] for s in page["specializations"]])
+
+    def test_the_list_of_188_builds_in_its_own_order(self) -> None:
+        rows = shapes.benchmarks(LIST.decode())
+        self.assertEqual(188, len(rows))
+        row = rows[2]
+        self.assertEqual((3, SLUG, "Antiquary", "Condition Antiquary", "Spear", 45559, PERMALINK),
+                         (row["rank"], row["slug"], row["specialisation"], row["name"], row["weapons"], row["best"],
+                          row["log"]))
+        self.assertEqual("Condition Antiquary - Spear", shapes.full_name(row))
+
+    def test_the_weapon_words(self) -> None:
+        self.assertEqual([("Rifle",), ("Dagger", "Dagger")], shapes.weapon_sets("Made - Rifle / Dagger &amp; Dagger"))
+        self.assertEqual([("Longbow",), ("Axe", "Torch")], shapes.weapon_sets("Longbow / Axe & Torch"))
+
+
+class ShapeChecks(unittest.TestCase):
+    def test_a_page_with_no_log_is_refused(self) -> None:
+        with self.assertRaisesRegex(shapes.ShapeChanged, "links no benchmark log"):
+            shapes.build_page(PAGE.decode().replace("dps.report", "elsewhere.example"))
+
+    def test_a_page_with_no_skill_sequence_is_refused(self) -> None:
+        with self.assertRaisesRegex(shapes.ShapeChanged, "no skill sequence"):
+            shapes.build_page(PAGE.decode().replace("fa-arrow-right", "fa-arrow-left"))
+
+    def test_a_log_with_no_rotation_is_refused(self) -> None:
+        said = json.loads(LOG)
+        said["players"][0]["rotation"] = []
+        with self.assertRaisesRegex(shapes.ShapeChanged, "no rotation"):
+            shapes.log(said)
+
+    def test_a_list_that_lost_its_rows_is_refused(self) -> None:
+        with self.assertRaisesRegex(shapes.ShapeChanged, "at least 50"):
+            shapes.benchmarks(LIST.decode()[:200_000])
+
+
+class TheBuildFile(unittest.TestCase):
+    def setUp(self) -> None:
+        self.row, self.page, self.log, _ = parsed()
+        self.ref = Reference(REFERENCE)
+
+    def test_the_slots_of_the_bar(self) -> None:
+        bar = self.page["bar"]
+        sets = {"A": ("Spear",)}
+        slot = lambda s: self.ref.slot_of(s, profession="thief", bar=bar, sets=sets)  # noqa: E731
+        self.assertEqual(("weapon2", "A"), slot(72896))      # a chain's follow-up: weapon skill 2, like its lead
+        self.assertEqual(("weapon4", "A"), slot(72927))
+        self.assertEqual(("utility2", ""), slot(13026))
+        self.assertEqual(("utility2", ""), slot(56898))      # Prepare Thousand Needles flipped
+        self.assertEqual(("profession2", ""), slot(77277))   # Mistburn Mortar, an artifact
+        self.assertEqual(("profession2", ""), slot(76633))   # the log's Forged Surfer Dash, by the list's name
+        self.assertEqual(("profession1", ""), slot(77397))
+        self.assertEqual(("elite", ""), slot(77255))
+
+    def test_the_loop_as_the_page_writes_it_timed_by_the_log(self) -> None:
+        document, _ = build_module.make(self.row, self.page, self.log, self.ref, read_at="t", game_build=207970)
+        loop = document["loop"]
+        self.assertEqual([73041, 72896, 73076, 72927, 72896, 73076, 72927, 72896, 72904, 73005],
+                         [s["skill_id"] for s in loop])
+        self.assertEqual({"steps": 10, "matched": 10, "from_ms": 12082}, {k: document["loop_in_the_log"][k]
+                                                                         for k in ("steps", "matched", "from_ms")})
+        self.assertEqual([0, 1007, 1519, 2132, 2485, 3005, 4204, 4565, 14887, 15528], [s["ms"] for s in loop])
+        self.assertEqual(["weapon2", "weapon2", "weapon2", "weapon4", "weapon2", "weapon2", "weapon4", "weapon2",
+                          "weapon3", "weapon1"], [s["slot"] for s in loop])
+        self.assertEqual(["Mantis Sting", "Entangling Asp"], [s["name"] for s in loop[:2]])
+        self.assertEqual(401, loop[0]["duration"])
+        self.assertTrue(all(s["note"] == "" for s in loop))
+
+    def test_the_food_and_utility_from_the_page_with_the_logs_buffs_beside_them(self) -> None:
+        document, _ = build_module.make(self.row, self.page, self.log, self.ref, read_at="t", game_build=207970)
+        self.assertEqual({"item_id": 91878, "name": "Cilantro and Cured Meat Flatbread", "log_buff_id": 57409,
+                          "log_buff_name": "Cilantro and Cured Meat Flatbread"}, document["food"])
+        self.assertEqual((9476, 9967), (document["utility"]["item_id"], document["utility"]["log_buff_id"]))
+        self.assertEqual(40694, document["log"]["dps"])
+        self.assertIn("Snow Crows shows 45,559 beside the log; the log's own 40,694 is shown", document["disagreements"])
+        self.assertEqual("Superior Rune of the Trapper", document["gear"]["rune"]["name"])
+        self.assertEqual(18, document["gear"]["infusions"]["count"])
+
+    def test_the_precast_as_the_page_lists_it(self) -> None:
+        document, _ = build_module.make(self.row, self.page, self.log, self.ref, read_at="t", game_build=207970)
+        self.assertEqual([13026, 13028, 77397, 56898, 72927, 77255], [s["skill_id"] for s in document["precast"]])
+        self.assertEqual(["precast", "opener"], sorted({s["part"] for s in document["precast"]}, reverse=True))
+
+    def test_a_step_the_log_never_cast_says_so(self) -> None:
+        page = dict(self.page, sequences=[[73041, 72896], [13096]])   # 13096: a utility the benchmark never cast
+        document, _ = build_module.make(self.row, page, self.log, self.ref, read_at="t", game_build=1)
+        self.assertEqual(NO_CAST_IN_THE_LOG, document["loop"][2]["note"])
+        self.assertIsNone(document["loop"][2]["ms"])
+        precast = dict(self.page, precast=[13002])
+        document, _ = build_module.make(self.row, precast, self.log, self.ref, read_at="t", game_build=1)
+        self.assertEqual(BEFORE_THE_LOG, document["precast"][0]["note"])
+
+    def test_the_simulators_order_matched_to_the_log_and_its_utility_overruled(self) -> None:
+        preset = {"label": "Condition (Spear)", "up_to_date": True, "benchmark_dps": 42022,
+                  "build_file": json.loads(PRESET_BUILD), "rotation_list": json.loads(PRESET_ROTATION)["rotation"]}
+        document, order = build_module.make(self.row, self.page, self.log, self.ref, read_at="t", game_build=1,
+                                            preset=preset)
+        self.assertIn("the simulator's utility is Tuning Icicle; the page's Master Tuning Crystal is used "
+                      "(the gear, the food and the utility come from the page)", document["disagreements"])
+        rows = order["order"]
+        self.assertEqual({"wait_ms": 30000}, rows[1])
+        self.assertEqual({"combat_start": True}, rows[2])
+        self.assertEqual((72927, -198), (rows[3]["skill_id"], rows[3]["ms"]))
+        self.assertEqual(None, rows[-1]["ms"])          # Chak Shield: in the preset, not in the log
+        self.assertEqual(1, order["counts"]["not_in_the_log"])
+        self.assertNotIn("order", document)             # the preset's list stays on this PC
+
+
+# ---------------------------------------------------------------- the pass --
+
+class FakeSites:
+    """The three hosts, answered from the samples: every address asked is written down."""
+
+    def __init__(self, *, page: bytes = PAGE) -> None:
+        self.page = page
+        self.asked: list[str] = []
+
+    def request(self, method: str, url: str, *, headers=None, timeout=None, body=None) -> HTTPResponse:  # noqa: ANN001
+        self.asked.append(url)
+        answers = {BENCHMARKS_URL: LIST, PAGE_URL: self.page,
+                   f"https://dps.report/getJson?permalink={PERMALINK}": LOG,
+                   SIMULATOR_MANIFEST.format(profession="thief"): MANIFEST,
+                   SIMULATOR_RAW + "data/gw2/builds/thief/b-made.json": PRESET_BUILD,
+                   SIMULATOR_RAW + "data/gw2/rotations/thief/r-made.json": PRESET_ROTATION}
+        if url in answers:
+            return HTTPResponse(200, url, Headers({"Content-Length": str(len(answers[url]) // 10)}), answers[url])
+        return HTTPResponse(404, url, Headers(), b"")
+
+
+def antiquary_record(name: str = "Seianyx") -> dict:
+    """A made character whose active bar is the survey's build: Antiquary (77), a spear (Yassith's Impaler)."""
+    return {"name": name, "value": {
+        "name": name, "profession": "Thief", "level": 80,
+        "build_tabs": [{"is_active": True, "build": {
+            "specializations": [{"id": 28, "traits": [1164, 1292, 1291]}, {"id": 44, "traits": [1252, 1190, 1706]},
+                                {"id": 77, "traits": [2346, 2431, 2348]}],
+            "skills": {"heal": 13050, "utilities": [13037, 13026, 13028], "elite": 77255}}}],
+        "equipment_tabs": [{"is_active": True, "equipment": [{"slot": "WeaponA1", "id": 73580, "stats": {"id": 1268}}]}]}}
+
+
+def deadeye_record(name: str = "El Chavo") -> dict:
+    """A Deadeye (58) with two pistols and a short bow: no benchmark build has those."""
+    return {"name": name, "value": {
+        "name": name, "profession": "Thief", "level": 80,
+        "build_tabs": [{"is_active": True, "build": {
+            "specializations": [{"id": 28, "traits": []}, {"id": 35, "traits": []}, {"id": 58, "traits": []}],
+            "skills": {"heal": 13050, "utilities": [13002, 13035, 13046], "elite": 13082}}}],
+        "equipment_tabs": [{"is_active": True, "equipment": [
+            {"slot": "WeaponA1", "id": 95808, "stats": {"id": 161}}, {"slot": "WeaponA2", "id": 30693, "stats": {"id": 161}},
+            {"slot": "WeaponB1", "id": 46771}]}]}}
+
+
+class ThePass(unittest.TestCase):
+    """The source as the refresh job's pass runs it: once per game build, and no request when nothing is new."""
+
+    def setUp(self) -> None:
+        self.root = temp_root()
+        self.settings = make_settings(self.root)
+        reference = Path(self.settings.reference.directory)
+        reference.mkdir(parents=True, exist_ok=True)
+        for part in ("api-skills", "api-professions", "api-specializations", "api-items", "api-itemstats"):
+            target = reference / part
+            target.mkdir(parents=True, exist_ok=True)
+            for f in (REFERENCE / part).iterdir():
+                (target / f.name).write_bytes(f.read_bytes())
+        self.reference = reference
+        self.sites = FakeSites()
+        self.records = [antiquary_record(), deadeye_record()]
+
+    def store(self, build: int, *, only=None) -> tuple[ReferenceStore, SnowCrowsRotationsSource]:
+        http = HttpClient(transport=self.sites, throttle_seconds=0.0, max_attempts=1)
+        puller = Puller(self.reference / "rotations" / "requests.log", http=http, sleep=lambda s: None)
+        source = SnowCrowsRotationsSource(puller=puller, only=only, addon_dir=self.root / "no-add-on",
+                                          characters_of=lambda: (self.records, "2026-10-01T18:52:00+00:00", "x.jsonl.gz"))
+        store = ReferenceStore(self.settings, [source])
+        store.note_game_build(build)
+        return store, source
+
+    def logged(self) -> list[str]:
+        path = self.reference / "rotations" / "requests.log"
+        return path.read_text(encoding="utf-8").splitlines()[1:] if path.is_file() else []
+
+    def test_one_pass_then_nothing_at_the_same_build_then_one_read_per_build_at_a_new_one(self) -> None:
+        store, _ = self.store(207970, only={SLUG})
+        outcome = store.refresh("snowcrows-rotations")
+        self.assertEqual("adopted", outcome.action, outcome.message)
+        first = list(self.sites.asked)
+        self.assertEqual([BENCHMARKS_URL, PAGE_URL, f"https://dps.report/getJson?permalink={PERMALINK}",
+                          SIMULATOR_MANIFEST.format(profession="thief"), SIMULATOR_RAW + "data/gw2/builds/thief/b-made.json",
+                          SIMULATOR_RAW + "data/gw2/rotations/thief/r-made.json"], first)
+        self.assertEqual(6, len(self.logged()))
+        said = json.loads(builds_path(self.reference).read_text(encoding="utf-8"))
+        self.assertEqual(207970, said["game_build"])
+        made = json.loads(build_path(self.reference, "thief", SLUG).read_text(encoding="utf-8"))
+        self.assertEqual(("Condition Antiquary - Spear", 207970, 40694), (made["name"], made["game_build"], made["log"]["dps"]))
+        self.assertTrue((self.reference / "rotations" / "rotation-sources" / "thief" / SLUG / "simulator-rotation.json").is_file())
+        self.assertTrue((self.reference / "rotations" / "rotation-sources" / "thief" / SLUG / "order.json").is_file())
+
+        # The same game build: not due, no request at all.
+        store, _ = self.store(207970, only={SLUG})
+        self.assertFalse(store.is_due("snowcrows-rotations")[0])
+        self.assertEqual("not_due", store.refresh("snowcrows-rotations").action)
+        self.assertEqual(first, self.sites.asked)
+        self.assertEqual(6, len(self.logged()))
+
+        # A new game build: the list once, and the build read once again.
+        store, _ = self.store(207971, only={SLUG})
+        self.assertEqual("adopted", store.refresh("snowcrows-rotations").action)
+        again = self.sites.asked[len(first):]
+        self.assertEqual(first, again)
+        self.assertEqual(12, len(self.logged()))
+
+    def test_a_page_that_changed_shape_keeps_the_old_file(self) -> None:
+        store, _ = self.store(207970, only={SLUG})
+        store.refresh("snowcrows-rotations")
+        before = build_path(self.reference, "thief", SLUG).read_text(encoding="utf-8")
+        self.sites.page = PAGE.replace(b"dps.report", b"elsewhere.example")
+        store, _ = self.store(207971, only={SLUG})
+        store.refresh("snowcrows-rotations")
+        self.assertEqual(before, build_path(self.reference, "thief", SLUG).read_text(encoding="utf-8"))
+        said = json.loads(builds_path(self.reference).read_text(encoding="utf-8"))
+        self.assertIn("kept: the new read was refused", said["builds"][SLUG]["said"])
+
+    def test_every_request_is_written_down_with_its_host_path_and_bytes(self) -> None:
+        store, _ = self.store(207970, only={SLUG})
+        store.refresh("snowcrows-rotations")
+        cells = self.logged()[2].split("\t")
+        self.assertEqual(("dps.report", f"/getJson?permalink={PERMALINK}", "200", str(len(LOG))), tuple(cells[1:5]))
+
+    def test_a_host_not_on_the_list_is_never_asked(self) -> None:
+        puller = Puller(self.root / "r.log", http=HttpClient(transport=self.sites, throttle_seconds=0.0), sleep=lambda s: None)
+        with self.assertRaisesRegex(Exception, "not one of the rotation puller's hosts"):
+            puller.get("https://example.com/")
+        self.assertEqual([], self.sites.asked)
+
+
+class TheMatch(unittest.TestCase):
+    def setUp(self) -> None:
+        _, _, _, self.rows = parsed()
+        self.ref = Reference(REFERENCE)
+
+    def test_his_bar_matched_or_the_sentence_with_the_builds_to_pick_from(self) -> None:
+        answered = match.match([antiquary_record(), deadeye_record()], self.rows, self.ref)
+        antiquary, deadeye = answered
+        self.assertEqual(SLUG, antiquary["matched"]["slug"])
+        self.assertIn("Thief, Antiquary, Spear; condition by the gear's stats", antiquary["why"])
+        self.assertIsNone(deadeye["matched"])
+        self.assertEqual("no benchmark build matches El Chavo's bar: Thief, Deadeye, Pistol & Pistol / Shortbow",
+                         deadeye["sentence"])
+        self.assertTrue(deadeye["choices"])
+        self.assertTrue(all(c["specialisation"] == "Deadeye" for c in deadeye["choices"]))
+
+    def test_a_bar_with_no_elite_says_so(self) -> None:
+        core = deadeye_record("Mule")
+        core["value"]["build_tabs"][0]["build"]["specializations"] = [{"id": None, "traits": []}] * 3
+        answered = match.match([core], self.rows, self.ref)
+        self.assertEqual("no benchmark build matches Mule's bar: Thief, no elite specialisation, "
+                         "Pistol & Pistol / Shortbow", answered[0]["sentence"])
+
+    def test_his_pick_is_read_from_the_add_ons_own_settings(self) -> None:
+        root = temp_root()
+        (root / "overlay.json").write_text(json.dumps({"rotation_picks": {"El Chavo": "made-p-deadeye-axe"}}),
+                                           encoding="utf-8")
+        answered = match.match([deadeye_record()], self.rows, self.ref, match.read_picks(root))
+        self.assertEqual("made-p-deadeye-axe", answered[0]["pick"])
+
+    def test_two_sets_of_the_page_are_two_sets_of_his(self) -> None:
+        self.assertTrue(match.sets_match([("Rifle",), ("Dagger", "Dagger")], {"A": ("Rifle",), "B": ("Dagger", "Dagger")}))
+        self.assertFalse(match.sets_match([("Dagger", "Dagger"), ("Dagger", "Dagger")], {"A": ("Dagger", "Dagger")}))
+        self.assertFalse(match.sets_match([("Spear",)], {"A": ("Staff",)}))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -206,6 +206,27 @@ NOT_SAID_WHERE_FROM = "the feed does not say where it came from"
 #: only by a placeholder ("ch27033-5399"), and every other source was asked (THE GATE,
 #: tools/design-session/find_everywhere.py): it is said by its number, "species 27033".
 NO_SPECIES_NAME = "(the game gives it no name)"
+#: THE ROTATION HELPER (rotation 1; THE list item 187).  A step of a pulled loop the benchmark log never cast, in its
+#: first full repetition of the loop (Snow Crows writes a skill the benchmark did not need there).
+NO_CAST_IN_THE_LOG = "no cast in the log"
+#: ...a precast step cast before the log began: the build page says how long before the fight it may be cast.
+BEFORE_THE_LOG = "cast before the log began"
+#: A character whose active bar no Snow Crows benchmark build matches (his 64: then a list to pick from).
+NO_BENCHMARK_MATCH = "no benchmark build matches {name}'s bar: {profession}, {specialisation}, {weapons}"
+#: ...the parts of that sentence a bar can lack.
+NO_ELITE_SPECIALISATION = "no elite specialisation"
+NO_WEAPONS = "no weapons"
+#: A character in no characters record (a new one, or the record not read yet).
+NOT_IN_THE_CHARACTERS_RECORD = "{name} is not in the characters record yet, so no build can be matched"
+#: A build matched or picked whose rotation the refresh job has not read yet (it reads one at its next hourly pass,
+#: on the PC the refresh job runs on).
+ROTATION_NOT_READ_YET = "{build}: its rotation is not read yet"
+#: The food or the utility of a build, none held anywhere the holdings record reads.
+NONE_HELD = "none in your bags, bank or materials"
+#: ...and the same row while this window has not read his holdings yet: never "none" for a count not read.
+HOLDINGS_NOT_READ = "your holdings are not read yet"
+#: No builds.json at all: the refresh job has not made its first pass of the rotations.
+NO_ROTATIONS_YET = "no rotations are read yet: Compass's refresh job reads them at its next pass"
 
 
 def no_time(meta: str = "", on_a_timer: bool = True) -> str:
@@ -1646,6 +1667,10 @@ __all__ = ["KEEPER_HOLDS", "KEEPER_WAITING", "KEEPER_REFUSED", "KEEPER_NOT_YET",
            "NO_KILL_COUNTS", "NO_SPECIES_NAME", "NO_KILLS_OR_POSITIONS", "NO_POSITION_FOR_THE_MAP",
            "NOTHING_BEFORE_THE_RUN", "NO_KILL_OF_YOURS", "WHERE_LAST_SEEN", "NOT_SINCE_DAILY_RESET",
            "NOT_SINCE_WEEKLY_RESET", "NOT_SAID_WHERE_FROM", "NO_KILL_COUNTED_YET",
+           "NO_CAST_IN_THE_LOG", "BEFORE_THE_LOG", "NO_BENCHMARK_MATCH", "NO_ELITE_SPECIALISATION", "NO_WEAPONS",
+           "NOT_IN_THE_CHARACTERS_RECORD", "ROTATION_NOT_READ_YET", "NONE_HELD", "HOLDINGS_NOT_READ", "NO_ROTATIONS_YET",
+           "NO_CAST_IN_THE_LOG", "BEFORE_THE_LOG", "NO_BENCHMARK_MATCH", "NO_ELITE_SPECIALISATION", "NO_WEAPONS",
+           "NOT_IN_THE_CHARACTERS_RECORD", "ROTATION_NOT_READ_YET", "NONE_HELD", "HOLDINGS_NOT_READ", "NO_ROTATIONS_YET",
            "NO_STORE_DATES", "NO_DISCOUNT", "STORE_PRICE_SOURCES",
            "STORE_DATE_SOURCES", "store_price_unknown", "store_dates_unknown",
            "NO_BOX_CONTENTS", "BOX_CONTENT_SOURCES", "box_contents_unknown", "BoxContents", "Box", "BoxPart",

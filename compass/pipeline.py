@@ -141,6 +141,8 @@ class ReferenceSource(ABC):
     description: str = ""
     #: Name of the live copy inside ``reference/<name>/``.
     live_filename: str = ""
+    #: The folder under the reference directory when it is not the source's name ("" = the name).
+    folder: str = ""
     #: Used when the settings file has no entry for this source.
     default_cadence_days: float = 0
     default_auto_adopt: bool = False
@@ -438,7 +440,11 @@ class ReferenceStore:
     # ------------------------------------------------------------- layout --
 
     def source_dir(self, name: str) -> Path:
-        return self.root / name
+        # A source may keep its data in a folder of another name (``folder``): the rotations' source
+        # "snowcrows-rotations" keeps builds.json beside the per-build files in reference\rotations
+        # (rotation 1, section 1).
+        source = self.sources.get(name)
+        return self.root / (str(getattr(source, "folder", "") or "") or name)
 
     def live_path(self, source: ReferenceSource) -> Path:
         return self.source_dir(source.name) / source.live_filename

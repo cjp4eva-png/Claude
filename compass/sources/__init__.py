@@ -43,6 +43,7 @@ from .wiki_achievement_parts import WikiAchievementPartsSource
 from .wiki_spots import WikiSpotsSource
 from .wiki_promotions import WikiPromotionsSource
 from .wiki_requirements import WikiRequirementsSource
+from ..rotations.source import SnowCrowsRotationsSource
 
 WEB_SOURCE_CLASSES = (
     EstreyaEventsSource, WardrobeAnalyserSource, DropRatesSource, SalvageRatesSource,
@@ -55,6 +56,8 @@ WEB_SOURCE_CLASSES = (
     GemStoreCatalogueSource, WikiGemStoreHistorySource,
     CommerceBlacklistSource, Gw2AppPsnaSource,
     PeuResearchSource, MapIconsSource, MapsWithoutTilesSource,
+    # The rotations of the benchmark builds his bars match, read once per game build (rotation 1).
+    SnowCrowsRotationsSource,
 )
 
 
@@ -107,5 +110,5 @@ __all__ = [
     "DropRatesSource", "SalvageRatesSource", "WikiRequirementsSource", "WikiAcquisitionSource", "WikiPromotionsSource", "WikiEventsSource", "WikiMetasSource", "WikiUnlocksSource", "WikiRanksSource",
            "WikiAchievementPartsSource", "WikiSpotsSource", "LegendariesSource", "GemStoreSource", "DisclosureOfOddsSource",
     "GemStoreCatalogueSource", "WikiGemStoreHistorySource",
-    "CommerceBlacklistSource", "MapIconsSource", "MapsWithoutTilesSource",
+    "CommerceBlacklistSource", "MapIconsSource", "MapsWithoutTilesSource", "SnowCrowsRotationsSource",
 ]
