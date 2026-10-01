@@ -31,7 +31,7 @@ from pathlib import Path
 from compass.account import AccountState, AchievementProgress, AreaStatus, Holding
 from compass.everywhere import Everywhere
 from compass.graph import Graph
-from compass.graph.model import Step
+from compass.graph.model import Item, Step
 from compass.projects import BLOCKED, DONE, Line, Plan, PlanBuilder, Project, READY, WAITING
 
 from tests.compass_support import temp_root
@@ -326,6 +326,66 @@ class AGiftHeAlreadyHoldsIsDoneTests(unittest.TestCase):
         self.assertEqual("earn", line.kind)
         self.assertEqual("55 lanterns to light · 0 of 55 are lit", line.get)
         self.assertIn("Light the 55", line.how)
+
+
+class AHeldRowReadsTheHeldWordsOnEveryRoadTests(unittest.TestCase):
+    """(Block 39, section 1; his 113 on the block-37 check, its Finding 1) A row he holds enough of reads the same
+    words whatever road priced it.  On the days his currency rates made the seller's road the cheaper one, his done
+    Gift of Inner Nayos read "Gharr Leadclaw/Weekly, Map Currency & Essence, Outer Ring; in The Wizard's Tower (exact
+    spot not on record); requires Illuminating Inner Nayos" - the seller's words, not where he goes - and on the
+    other days the owned road's "you already hold them, reserved to this project; costs nothing in gold (cannot be
+    sold, so nothing is given up)".  Now both roads read the owned road's own words."""
+
+    HELD = ("you already hold them, reserved to this project; "
+            "costs nothing in gold (cannot be sold, so nothing is given up)")
+
+    def setUp(self) -> None:
+        self.root = temp_root()
+        ref, market = build_world(self.root)
+        # The gift as the game files his: account bound and no vendor value, so it cannot be sold.
+        ref.items[100798] = Item(id=100798, name="Gift of Amnytas", type="CraftingMaterial", rarity="Exotic",
+                                 level=0, vendor_value=0,
+                                 flags=frozenset({"AccountBound", "NoSalvage", "AccountBindOnUse"}))
+        ref.currencies[61] = "Research Note"
+        self.account = an_account(7053, 0, 55, repeated=1)
+        for area in ("materials", "bank", "shared", "characters", "wallet"):
+            self.account.areas[area] = AreaStatus(area, True)
+        self.account.holdings[100798] = Holding(total=1, by_location={"bank": 1})
+        self.account.wallet[61] = 5000
+        self.graph = Graph(ref, market, self.account)
+        self.builder = PlanBuilder(graph=self.graph, achievements={7053: LANTERNS})
+        a_floor(Path(self.root) / "reference")
+        self.builder._everywhere = Everywhere(reference_dir=Path(self.root) / "reference",
+                                              graph=self.graph, achievements={7053: LANTERNS})
+        self.builder.paid_by_collection[(100798, "Gift of Amnytas")] = {
+            "record": LANTERNS, "chest": "Chest of the Obscure", "seller": "Gharr Leadclaw",
+            "cost": "13 Pouch of Stardust"}
+        self.plan = Plan(project=Project(name="Obsidian Light Pants", item_id=1))
+
+    def the_row(self, step: Step) -> Line:
+        """The row as the plan shows it: built, then said in plain words as every row of a plan is."""
+        line = self.builder._line(step, self.plan)
+        self.builder._plain_words(Plan(project=self.plan.project, lines=[line]))
+        return line
+
+    def test_a_held_gift_on_the_seller_s_road_reads_the_held_words(self) -> None:
+        seller = self.the_row(Step("vendor_buy", 100798, "Gift of Amnytas", 1, None, "confirmed",
+                                   note="requires Illuminating Amnytas", where="Gharr Leadclaw, Outer Ring"))
+        self.assertEqual((DONE, "have", "nothing", "done"), (seller.state, seller.kind, seller.get, seller.time))
+        self.assertEqual(self.HELD, seller.how, "the held row's words, not the seller's")
+        owned = self.the_row(self.graph.held_step(self.graph.reference.items[100798], 1))
+        self.assertEqual((owned.how, owned.waypoints, owned.explain, owned.unconfirmed),
+                         (seller.how, seller.waypoints, seller.explain, seller.unconfirmed),
+                         "the same how cell on both roads, the owned road's own")
+        self.assertEqual(("owned", DONE), (owned.source, owned.state))
+        self.assertEqual("vendor_buy", seller.source, "the road that priced it stays its source")
+
+    def test_a_held_currency_keeps_its_own_words(self) -> None:
+        line = self.the_row(Step("currency", None, "Research Note", 50, None, "unknown",
+                                 note="earned in Inner Nayos"))
+        self.assertEqual((DONE, "have"), (line.state, line.kind))
+        self.assertTrue(line.how.startswith("50 Research Note, you hold 5,000"), line.how)
+        self.assertNotIn("you already hold them", line.how)
 
 
 if __name__ == "__main__":  # pragma: no cover

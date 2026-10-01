@@ -1439,6 +1439,28 @@ class Graph:
                 "forge": "if forged into something that sells"}.get(result.method, "if realised")
         return result.total, f"uses up {quantity:,} of yours, worth about {self._money(result.total)} {verb}"
 
+    def _owned_step(self, item: Item, need: int, have: int, owned_note: str, opportunity: int | None,
+                    phrase: str) -> Step:
+        """The step for a need what he holds covers: where his are, and that using them costs nothing in gold
+        but what they would fetch - "costs nothing in gold, uses up 1 of yours (cannot be sold, so nothing is
+        given up)".  The one place that sentence is made: the cost tree's own owned step, and the step a plan
+        row he holds enough of is said by whatever road priced it (``held_step``; block 39, section 1)."""
+        note = f"{owned_note}; costs nothing in gold, {phrase}"
+        # An owned input whose value is unknown makes the route unknown: it can
+        # never rank on a cost that pretends that input is free.
+        certainty = "unknown" if have > 0 and opportunity is None else "confirmed"
+        return Step("owned", item.id, item.name, need, 0, certainty, note, have=have,
+                    opportunity=0, owned_opportunity=opportunity)
+
+    def held_step(self, item: Item, quantity: int) -> Step:
+        """The owned step for ``quantity`` units he holds, as ``cost`` makes it when what he holds covers the
+        need.  A plan row he holds enough of that another road priced asks for it, so the row says what the
+        owned road says (block 39, section 1; his 113)."""
+        quantity = max(1, int(quantity))
+        owned_note = self.account.holdings_note(item.id) if self.account is not None else ""
+        opportunity, phrase = self._opportunity(item, quantity)
+        return self._owned_step(item, quantity, quantity, owned_note, opportunity, phrase)
+
     def _cost(self, item: Item, need: int, *, depth: int, stack: frozenset[int]) -> CostResult:
         key = (item.id, need)
         # A subtree that never touched the ledger (nothing owned, no wallet, no gate) is the
@@ -1455,12 +1477,8 @@ class Graph:
         unsellable = have > 0 and "cannot be sold" in phrase
 
         if shortfall == 0:
-            note = f"{owned_note}; costs nothing in gold, {phrase}"
-            # An owned input whose value is unknown makes the route unknown: it can
-            # never rank on a cost that pretends that input is free.
-            certainty = "unknown" if opportunity_unknown else "confirmed"
-            step = Step("owned", item.id, item.name, need, 0, certainty, note, have=have,
-                        opportunity=0, owned_opportunity=opportunity)
+            step = self._owned_step(item, need, have, owned_note, opportunity, phrase)
+            certainty = step.confidence
             return CostResult(item, need, 0, certainty, "owned", [step], have=have,
                               opportunity=0, owned_opportunity=opportunity, owned_unsellable=unsellable,
                               opportunity_unknown=opportunity_unknown, owned_vendored="if vendored" in phrase,

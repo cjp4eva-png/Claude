@@ -2884,6 +2884,26 @@ class PlanBuilder:
         armory = account.in_armory(item_id)
         return from_the_engine + (armory if armory else len(account.equipped_by(item_id)))
 
+    #: What a row's how cell shows (projects.js draws them there): the words, the
+    #: waypoint chips, whose recipe it is, a disagreement, "unconfirmed", and the
+    #: rest of the explanation behind its icon.
+    _THE_HOW_CELL = ("how", "waypoints", "told_by", "disagrees", "unconfirmed", "explain")
+
+    def _say_it_is_held(self, line: Line, step: Step, plan: Plan) -> None:
+        """A row he holds enough of, priced by another road, says what the owned
+        road says (block 39, section 1; his 113): its how cell is the owned
+        road's own, worked out by the owned road from the step the cost model
+        makes for what he holds (``Graph.held_step``) - "you already hold them,
+        reserved to this project; costs nothing in gold (cannot be sold, so
+        nothing is given up)".  The road that priced it stays its source."""
+        held_step = getattr(self.graph, "held_step", None)
+        item = self.graph.reference.items.get(int(step.item_id)) if held_step is not None else None
+        if item is None:
+            return
+        owned = self._line(held_step(item, line.need), plan)
+        for part in self._THE_HOW_CELL:
+            setattr(line, part, getattr(owned, part))
+
     def _line(self, step: Step, plan: Plan) -> Line:
         # What the whole plan wants, not what the parent this step hangs off
         # happens to want.  Everything below reads `need` rather than
@@ -3042,6 +3062,13 @@ class PlanBuilder:
                 worth = self._worth_of(step, need)
                 if worth:
                     line.how = _join(line.how, f"worth about {worth}")
+            elif step.kind != "owned" and step.item_id is not None:
+                # A thing he holds enough of reads the held row's words, whatever
+                # road priced it (block 39, section 1; his 113).  On the days his
+                # currency rates made the seller's road the cheaper one, his Gift
+                # of Inner Nayos read "Gharr Leadclaw/Weekly, ... requires
+                # Illuminating Inner Nayos": the seller's words, not where he goes.
+                self._say_it_is_held(line, step, plan)
             return line
         if said:
             line.state, line.marked, line.said_done_at = DONE, "done today, you said", said
